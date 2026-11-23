@@ -147,7 +147,7 @@ games = [
   "drawing-fire",
   "zombies-aint-my-neighbors",
 ]
-demos = ["dt-demo", "joystick-demo", "sound-board-demo", "text-input-demo"]
+demos = ["dt-demo", "joystick-demo", "mascot-demo", "sound-board-demo", "text-input-demo"]
 apps = ["bitmappy"]
 
 [tool.uv.workspace]
@@ -162,6 +162,7 @@ members = [
   "src/games/zombies-aint-my-neighbors",
   "src/demos/dt-demo",
   "src/demos/joystick-demo",
+  "src/demos/mascot-demo",
   "src/demos/sound-board-demo",
   "src/demos/text-input-demo",
   "src/apps/bitmappy",
@@ -177,6 +178,7 @@ drawing-fire = { workspace = true }
 zombies-aint-my-neighbors = { workspace = true }
 dt-demo = { workspace = true }
 joystick-demo = { workspace = true }
+mascot-demo = { workspace = true }
 sound-board-demo = { workspace = true }
 text-input-demo = { workspace = true }
 bitmappy = { workspace = true }
@@ -195,6 +197,7 @@ dev = [
   "zombies-aint-my-neighbors",
   "dt-demo",
   "joystick-demo",
+  "mascot-demo",
   "sound-board-demo",
   "text-input-demo",
   "bitmappy",
@@ -213,7 +216,7 @@ packages = ["src/glitchygames"]
 # The engine's recording, replay and measurement tools read this project's layout from here
 # (glitchygames/replay/tools/settings.py; a project without this table gets the defaults there)
 [tool.glitchygames]
-# Every workspace member's console script: the six games, the four demos and Bitmappy
+# Every workspace member's console script: the six games, the five demos and Bitmappy
 games = [
   "bitmappy",
   "brave-adventurer",
@@ -221,6 +224,7 @@ games = [
   "drawing-fire",
   "dt-demo",
   "joystick-demo",
+  "mascot-demo",
   "mr-muncher",
   "paddleslap",
   "sound-board-demo",
@@ -282,6 +286,7 @@ testpaths = [
   "src/games/zombies-aint-my-neighbors/tests",
   "src/demos/dt-demo/tests",
   "src/demos/joystick-demo/tests",
+  "src/demos/mascot-demo/tests",
   "src/demos/sound-board-demo/tests",
   "src/demos/text-input-demo/tests",
   "src/apps/bitmappy/tests",
@@ -311,7 +316,7 @@ norecursedirs = [
   ".hypothesis",
   "__pycache__",
 ]
-addopts = "--import-mode=importlib -p no:randomly -n auto --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
+addopts = "--import-mode=importlib -p no:randomly -n auto --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
 # A test still running after this many seconds (its fixtures included) gets every thread's
 # traceback printed, once, so a hang names its test and where it waits; the test is not stopped.
 # Far past any test's own time. A crash is reported at once instead (tests/harness.py,
@@ -340,6 +345,7 @@ source = [
   "zombies_aint_my_neighbors",
   "dt_demo",
   "joystick_demo",
+  "mascot_demo",
   "sound_board_demo",
   "text_input_demo",
   "bitmappy",
@@ -399,6 +405,10 @@ joystick_demo = [
   "src/demos/joystick-demo/src/joystick_demo",
   "*/site-packages/joystick_demo",
 ]
+mascot_demo = [
+  "src/demos/mascot-demo/src/mascot_demo",
+  "*/site-packages/mascot_demo",
+]
 sound_board_demo = [
   "src/demos/sound-board-demo/src/sound_board_demo",
   "*/site-packages/sound_board_demo",
@@ -449,6 +459,7 @@ src = [
   "src/games/zombies-aint-my-neighbors/src",
   "src/demos/dt-demo/src",
   "src/demos/joystick-demo/src",
+  "src/demos/mascot-demo/src",
   "src/demos/sound-board-demo/src",
   "src/demos/text-input-demo/src",
   "src/apps/bitmappy/src",
@@ -464,6 +475,7 @@ include = [
   "src/games/zombies-aint-my-neighbors/**/*.py",
   "src/demos/dt-demo/**/*.py",
   "src/demos/joystick-demo/**/*.py",
+  "src/demos/mascot-demo/**/*.py",
   "src/demos/sound-board-demo/**/*.py",
   "src/demos/text-input-demo/**/*.py",
   "src/apps/bitmappy/**/*.py",
@@ -486,6 +498,7 @@ namespace-packages = [
   "src/games/zombies-aint-my-neighbors/tests",
   "src/demos/dt-demo/tests",
   "src/demos/joystick-demo/tests",
+  "src/demos/mascot-demo/tests",
   "src/demos/sound-board-demo/tests",
   "src/demos/text-input-demo/tests",
   "src/apps/bitmappy/tests",
@@ -745,6 +758,7 @@ known-first-party = [
   "zombies_aint_my_neighbors",
   "dt_demo",
   "joystick_demo",
+  "mascot_demo",
   "sound_board_demo",
   "text_input_demo",
   "bitmappy",
@@ -768,6 +782,7 @@ root = [
   "src/games/zombies-aint-my-neighbors/src",
   "src/demos/dt-demo/src",
   "src/demos/joystick-demo/src",
+  "src/demos/mascot-demo/src",
   "src/demos/sound-board-demo/src",
   "src/demos/text-input-demo/src",
   "src/apps/bitmappy/src",
@@ -785,6 +800,7 @@ include = [
   "src/games/zombies-aint-my-neighbors",
   "src/demos/dt-demo",
   "src/demos/joystick-demo",
+  "src/demos/mascot-demo",
   "src/demos/sound-board-demo",
   "src/demos/text-input-demo",
   "src/apps/bitmappy",
@@ -864,6 +880,7 @@ known_first_party = ["glitchygames"]
 "zombies-aint-my-neighbors" = ["zombies_aint_my_neighbors"]
 "dt-demo" = ["dt_demo"]
 "joystick-demo" = ["joystick_demo"]
+"mascot-demo" = ["mascot_demo"]
 "sound-board-demo" = ["sound_board_demo"]
 "text-input-demo" = ["text_input_demo"]
 "bitmappy" = ["bitmappy"]
@@ -881,6 +898,7 @@ DEP003 = ["pydantic_core"]
 DEP002 = [
   "dt-demo",
   "joystick-demo",
+  "mascot-demo",
   "sound-board-demo",
   "text-input-demo",
   "numpy",

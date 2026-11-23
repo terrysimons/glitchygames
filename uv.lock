@@ -15,6 +15,7 @@ members = [
     "dt-demo",
     "glitchygames",
     "joystick-demo",
+    "mascot-demo",
     "mr-muncher",
     "paddleslap",
     "sound-board-demo",
@@ -845,6 +846,7 @@ apps = [
 demos = [
     { name = "dt-demo" },
     { name = "joystick-demo" },
+    { name = "mascot-demo" },
     { name = "sound-board-demo" },
     { name = "text-input-demo" },
 ]
@@ -908,6 +910,7 @@ dev = [
     { name = "drawing-fire" },
     { name = "dt-demo" },
     { name = "joystick-demo" },
+    { name = "mascot-demo" },
     { name = "mr-muncher" },
     { name = "paddleslap" },
     { name = "sound-board-demo" },
@@ -936,6 +939,7 @@ requires-dist = [
     { name = "httpx2" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.151.9" },
     { name = "joystick-demo", marker = "extra == 'demos'", editable = "src/demos/joystick-demo" },
+    { name = "mascot-demo", marker = "extra == 'demos'", editable = "src/demos/mascot-demo" },
     { name = "miniaudio" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = "<2.0" },
     { name = "mkdocs-autorefs", marker = "extra == 'docs'" },
@@ -992,6 +996,7 @@ dev = [
     { name = "drawing-fire", editable = "src/games/drawing-fire" },
     { name = "dt-demo", editable = "src/demos/dt-demo" },
     { name = "joystick-demo", editable = "src/demos/joystick-demo" },
+    { name = "mascot-demo", editable = "src/demos/mascot-demo" },
     { name = "mr-muncher", editable = "src/games/mr-muncher" },
     { name = "paddleslap", editable = "src/games/paddleslap" },
     { name = "sound-board-demo", editable = "src/demos/sound-board-demo" },
@@ -1390,6 +1395,21 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/81/99/157e10966b033b363aeda5263e82596ee232a0b1d082fdbf90aa417ff083/markupsafe-3.0.4-cp315-cp315t-win32.whl", hash = "sha256:e49fb0d1ce92cfa0cb198cc5b1b11cdf9d0638658e2a2db2687e39db7c87fc78", size = 14300, upload-time = "2026-10-02T23:06:53.241Z" },
     { url = "https://files.pythonhosted.org/packages/33/05/55884815414c9706a23deca150b72c25a62109e65b0b6ce232077802c719/markupsafe-3.0.4-cp315-cp315t-win_amd64.whl", hash = "sha256:4f6e0852a0283b1b1fd776eeb7b766a5f440b3e2bd31ab51af3b400585f3965c", size = 14522, upload-time = "2026-10-02T23:06:54.729Z" },
     { url = "https://files.pythonhosted.org/packages/92/f9/ecbde7149e95b8a0f18e16d5d747f7dc06049d5da2e4f77f6f5e4a1f46a8/markupsafe-3.0.4-cp315-cp315t-win_arm64.whl", hash = "sha256:39dbacefc411633db5b4378b066a9aca70a3d7e2922c9e578d825f844026eeba", size = 14417, upload-time = "2026-10-02T23:06:56.246Z" },
+]
+
+[[package]]
+name = "mascot-demo"
+version = "1.0.0"
+source = { editable = "src/demos/mascot-demo" }
+dependencies = [
+    { name = "glitchygames" },
+    { name = "pygame-ce" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glitchygames", editable = "." },
+    { name = "pygame-ce" },
 ]
 
 [[package]]

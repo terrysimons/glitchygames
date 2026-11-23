@@ -1,0 +1,122 @@
+"""The Mascot demo's controls: which keys move the owl, which play which emote, and the facings.
+
+Pure data and small functions with no engine state, so the whole mapping can be checked on its
+own. Every key is a physical key position (a scancode, the same place on every keyboard layout),
+as ``glitchygames.input.action_map`` advises for positional controls.
+
+The eight facings are the suffixes of the sprites' ``idle_``, ``walk_`` and ``fly_`` animations.
+The screen's y axis points down, so "south" (``s``) faces the viewer and "north" (``n``) faces
+away.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Final
+
+import pygame
+
+if TYPE_CHECKING:
+    from glitchygames.input.state import InputSnapshot
+
+# The facings, in the order the sprite files list them
+FACINGS: Final[tuple[str, ...]] = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
+# The facing a new owl starts with: toward the viewer
+DEFAULT_FACING: Final = 's'
+
+# (horizontal, vertical) -> facing; each is -1, 0 or 1, and the pair (0, 0) is standing still
+FACING_OF_DIRECTION: Final[dict[tuple[int, int], str]] = {
+    (0, 1): 's',
+    (1, 1): 'se',
+    (1, 0): 'e',
+    (1, -1): 'ne',
+    (0, -1): 'n',
+    (-1, -1): 'nw',
+    (-1, 0): 'w',
+    (-1, 1): 'sw',
+}
+
+# The physical keys that push the owl each way (arrows and WASD)
+LEFT_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_LEFT, pygame.KSCAN_A)
+RIGHT_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_RIGHT, pygame.KSCAN_D)
+UP_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_UP, pygame.KSCAN_W)
+DOWN_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_DOWN, pygame.KSCAN_S)
+
+# The ten emotes, in the order of the keys 1 to 9 and then 0
+EMOTE_NAMES: Final[tuple[str, ...]] = (
+    'emote_happy',
+    'emote_laugh',
+    'emote_love',
+    'emote_surprised',
+    'emote_confused',
+    'emote_sad',
+    'emote_angry',
+    'emote_sleepy',
+    'emote_thinking',
+    'emote_idea',
+)
+EMOTE_SCANCODES: Final[tuple[int, ...]] = (
+    pygame.KSCAN_1,
+    pygame.KSCAN_2,
+    pygame.KSCAN_3,
+    pygame.KSCAN_4,
+    pygame.KSCAN_5,
+    pygame.KSCAN_6,
+    pygame.KSCAN_7,
+    pygame.KSCAN_8,
+    pygame.KSCAN_9,
+    pygame.KSCAN_0,
+)
+EMOTE_OF_SCANCODE: Final[dict[int, str]] = dict(zip(EMOTE_SCANCODES, EMOTE_NAMES, strict=True))
+SWITCH_SCANCODE: Final = pygame.KSCAN_TAB
+
+# Either Shift key held, in a snapshot's modifier bits
+SHIFT_MODIFIERS: Final = pygame.KMOD_SHIFT
+
+
+def axis_of_keys(
+    *, snapshot: InputSnapshot, negative: tuple[int, ...], positive: tuple[int, ...]
+) -> int:
+    """Return one axis of the held direction keys: -1, 0 or 1.
+
+    Args:
+        snapshot: The frame's polled input.
+        negative: The scancodes that push toward the axis's negative end.
+        positive: The scancodes that push toward its positive end.
+
+    Returns:
+        -1 when only a negative key is held, 1 when only a positive key is held, else 0 (no key,
+        or opposing keys that cancel).
+
+    """
+    toward_negative = any(snapshot.scancode_pressed(scancode=code) for code in negative)
+    toward_positive = any(snapshot.scancode_pressed(scancode=code) for code in positive)
+    return int(toward_positive) - int(toward_negative)
+
+
+def held_direction(*, snapshot: InputSnapshot) -> tuple[int, int]:
+    """Return the direction the held movement keys ask for.
+
+    Args:
+        snapshot: The frame's polled input.
+
+    Returns:
+        (horizontal, vertical), each -1, 0 or 1: right and down are positive, as on the screen.
+
+    """
+    return (
+        axis_of_keys(snapshot=snapshot, negative=LEFT_SCANCODES, positive=RIGHT_SCANCODES),
+        axis_of_keys(snapshot=snapshot, negative=UP_SCANCODES, positive=DOWN_SCANCODES),
+    )
+
+
+def shift_is_held(*, snapshot: InputSnapshot) -> bool:
+    """Return whether either Shift key is held (the owl then flies instead of walking).
+
+    Args:
+        snapshot: The frame's polled input.
+
+    Returns:
+        True when a Shift modifier bit is set.
+
+    """
+    return bool(snapshot.modifiers & SHIFT_MODIFIERS)

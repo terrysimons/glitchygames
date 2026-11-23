@@ -10,6 +10,7 @@
     "src/games/zombies-aint-my-neighbors",
     "src/demos/dt-demo",
     "src/demos/joystick-demo",
+    "src/demos/mascot-demo",
     "src/demos/sound-board-demo",
     "src/demos/text-input-demo",
     "src/apps/bitmappy",
@@ -78,6 +79,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -118,6 +120,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -162,6 +165,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -206,6 +210,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -250,6 +255,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -294,6 +300,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -338,6 +345,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -382,6 +390,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -426,6 +435,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -458,6 +468,47 @@
       "extraPaths": ["src", "src/demos/joystick-demo/src"]
     },
     {
+      "root": "src/demos/mascot-demo/tests",
+      "extraPaths": [
+        ".",
+        "src",
+        "src/games/mr-muncher/src",
+        "src/games/brave-adventurer/src",
+        "src/games/clockwork-keep/src",
+        "src/games/paddleslap/src",
+        "src/games/drawing-fire/src",
+        "src/games/zombies-aint-my-neighbors/src",
+        "src/demos/dt-demo/src",
+        "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
+        "src/demos/sound-board-demo/src",
+        "src/demos/text-input-demo/src",
+        "src/apps/bitmappy/src"
+      ],
+      "reportArgumentType": false,
+      "reportFunctionMemberAccess": false,
+      "reportGeneralTypeIssues": false,
+      "reportIncompatibleMethodOverride": false,
+      "reportReturnType": false,
+      "reportUnnecessaryTypeIgnoreComment": false,
+      "reportUnknownMemberType": false,
+      "reportUnknownVariableType": false,
+      "reportUnknownArgumentType": false,
+      "reportUnknownParameterType": false,
+      "reportPrivateUsage": false,
+      "reportAttributeAccessIssue": false,
+      "reportOptionalMemberAccess": false,
+      "reportMissingTypeArgument": false,
+      "reportUnusedCallResult": false,
+      "reportImplicitOverride": false,
+      "reportImplicitStringConcatenation": false,
+      "reportMissingParameterType": false,
+      "reportUninitializedInstanceVariable": false,
+      "reportUnknownLambdaType": false,
+      "reportUnusedVariable": false,
+      "reportUnusedFunction": false
+    },
+    {
       "root": "src/demos/sound-board-demo/tests",
       "extraPaths": [
         ".",
@@ -470,6 +521,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -510,6 +562,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"
@@ -538,6 +591,10 @@
       "reportUnusedFunction": false
     },
     {
+      "root": "src/demos/mascot-demo",
+      "extraPaths": ["src", "src/demos/mascot-demo/src"]
+    },
+    {
       "root": "src/demos/sound-board-demo",
       "extraPaths": ["src", "src/demos/sound-board-demo/src"]
     },
@@ -558,6 +615,7 @@
         "src/games/zombies-aint-my-neighbors/src",
         "src/demos/dt-demo/src",
         "src/demos/joystick-demo/src",
+        "src/demos/mascot-demo/src",
         "src/demos/sound-board-demo/src",
         "src/demos/text-input-demo/src",
         "src/apps/bitmappy/src"

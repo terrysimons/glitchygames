@@ -91,6 +91,7 @@ OUR_GAMES = (
     'drawing-fire',
     'dt-demo',
     'joystick-demo',
+    'mascot-demo',
     'mr-muncher',
     'paddleslap',
     'sound-board-demo',

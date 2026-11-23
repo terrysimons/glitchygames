@@ -1,0 +1,35 @@
+# Mascot Demo
+
+The Mascot Demo shows the two candidate mascots of Lucid Circuit (the engine's AI platform): the
+owls Nixie and Grimwire, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
+up to 64 colors with partial alpha) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
+eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
+at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
+window). It is a member of the demos layer (distribution `mascot-demo`, import package
+`mascot_demo`, under `src/demos/mascot-demo/`), with its tests beside it. Demos get no browser
+build.
+
+| Key | Does |
+| --- | --- |
+| Arrow keys or WASD | move in eight directions (two keys at once make a diagonal); plays `walk_<direction>`, and `idle_<direction>` facing the last direction when you stop |
+| Shift, while moving | plays `fly_<direction>` instead, and moves faster |
+| `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
+| Tab | switch between Nixie and Grimwire, keeping position, facing and state |
+| Esc (or Q) | quit: the engine's own key, not this demo's |
+
+An emote plays facing the viewer and **plays through once**, then the owl returns to
+`idle_<direction>` facing where it was. Why once and not until the next key: an emote is a
+reaction, so it ends by itself and leaves the owl in a pose that reads as "standing there" rather
+than frozen on its last frame; with no key to remember, a short loop costs nothing. Moving
+cancels an emote (and an emote key pressed while a direction key is held does nothing, so a held
+key never flickers an emote for one frame). Tab during an emote plays that emote again, from its
+start, on the other owl.
+
+The sprite files, `src/mascot_demo/sprites/nixie.toml` and `grimwire.toml`, are package data
+copied unchanged from the mascot art folder; they are read through the package's own path and
+checked by the engine's sprite-file checks (`glitchygames.testing.sprite_files`).
+
+From the repository root, `uv sync --all-extras --all-groups --all-packages` installs it, `uv run
+mascot-demo` (or `uv run python -m mascot_demo`) runs it, and `uv run pytest --no-cov
+src/demos/mascot-demo/tests` (`--no-cov`: only the whole run meets the coverage gate) runs its
+tests (the engine's `uv run pytest` runs them too).

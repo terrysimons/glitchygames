@@ -18,10 +18,11 @@ src/
   games/<game>/        one member per game: every game (mr-muncher, clockwork-keep,
                        brave-adventurer, paddleslap, drawing-fire,
                        zombies-aint-my-neighbors)
-  demos/<demo>/        one member per demo (dt-demo, joystick-demo, sound-board-demo,
-                       text-input-demo): a small
+  demos/<demo>/        one member per demo (dt-demo, joystick-demo, mascot-demo,
+                       sound-board-demo, text-input-demo): a small
                        program that shows one engine feature (console scripts `dt-demo`,
-                       `joystick-demo`, `sound-board-demo`, `text-input-demo`; no browser build)
+                       `joystick-demo`, `mascot-demo`, `sound-board-demo`, `text-input-demo`; no browser
+                       build)
   apps/<app>/          one member per application (Bitmappy)
 tests/                 the engine's own tests
 scripts/               tools

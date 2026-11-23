@@ -25,6 +25,7 @@ class LocalScene(Scene):
         ('drawing_fire.game', 'games.drawing_fire.game'),
         ('zombies_aint_my_neighbors.title', 'games.zombies_aint_my_neighbors.title'),
         ('joystick_demo', 'demos.joystick_demo'),
+        ('mascot_demo', 'demos.mascot_demo'),
         ('sound_board_demo', 'demos.sound_board_demo'),
         ('text_input_demo', 'demos.text_input_demo'),
         ('glitchygames.scenes.builtin_scenes.pause', 'glitchygames.scenes.builtin_scenes.pause'),
@@ -81,6 +82,7 @@ def test_every_member_has_a_layer():
         'bitmappy': 'apps',
         'dt_demo': 'demos',
         'joystick_demo': 'demos',
+        'mascot_demo': 'demos',
         'sound_board_demo': 'demos',
         'text_input_demo': 'demos',
     }
