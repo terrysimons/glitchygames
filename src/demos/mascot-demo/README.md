@@ -29,6 +29,11 @@ The sprite files, `src/mascot_demo/sprites/nixie.toml` and `grimwire.toml`, are 
 copied unchanged from the mascot art folder; they are read through the package's own path and
 checked by the engine's sprite-file checks (`glitchygames.testing.sprite_files`).
 
+`sheets/nixie-sheet.png` and `sheets/grimwire-sheet.png` are the two owls' character sheets:
+every frame of all 34 animations, one row per animation, rendered from the same sprite files.
+They are reference art for reviewing the owls, not something the demo loads, and they sit outside
+`src/mascot_demo` so the wheel does not ship them.
+
 From the repository root, `uv sync --all-extras --all-groups --all-packages` installs it, `uv run
 mascot-demo` (or `uv run python -m mascot_demo`) runs it, and `uv run pytest --no-cov
 src/demos/mascot-demo/tests` (`--no-cov`: only the whole run meets the coverage gate) runs its
