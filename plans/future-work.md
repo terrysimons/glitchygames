@@ -142,6 +142,16 @@ local branches are deleted. The decisions made on the way, for the record:
 - Finder thumbnails can't animate (Finder shows still images only). Options if the thumbnail
   should say more: a better-chosen frame, a small grid of frames, or an "animated" corner badge.
   Not checked yet: whether Finder's preview pane plays the full animated preview.
+- **To do (the owner, 2026-11-23): show each frame unshaded and shaded, and the light source.**
+  The animated preview draws "both the unshaded and shaded versions of each frame", side by side,
+  and marks "the light source in the swift preview from the top-left corner". **No format changes**
+  ("just draw it with both in the animated preview"). The owner then decided that sprite files store
+  the *unshaded* art and the engine lights it ("the sprite should store the un-shaded version and be
+  shaded by the engine", with real physics and multiple light sources; see the engine lighting
+  plan). So the preview shows the stored frame as it is, beside the engine's shading of it under a
+  default sun from the upper left, and the light marker is a small sun or arrow in the top-left
+  corner pointing down and right. The Swift preview cannot call the engine, so it needs the
+  lighting's default-sun case in Swift, kept equal to the engine's by a shared golden test.
 - Later ideas, not built: hitbox and frame-anchor overlays in the preview; a swatch (palette-swap)
   picker; `[[transition]]` playback; syntax highlighting in the plain-text fallback for
   non-sprite `.toml` files.
