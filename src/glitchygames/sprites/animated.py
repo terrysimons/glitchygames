@@ -35,7 +35,7 @@ from . import sprite_toml
 from .animated_interface import AnimatedSpriteInterface
 from .constants import DEFAULT_FILE_FORMAT
 from .file_format import detect_file_format
-from .frame import FrameManager, SpriteFrame
+from .frame import FrameManager, SharedFrameSurfaces, SpriteFrame
 from .glyphs import sprite_glyphs
 from .pixel_utils import (
     PADDING_GLYPH,
@@ -61,7 +61,8 @@ from .tags import TAGS_KEY, normalize_sprite_tags
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
-    from glitchygames.sprites.compiled_sprites import CompiledSprite
+    from glitchygames.lighting.scene import SpriteLighting
+    from glitchygames.sprites.compiled_sprites import CompiledSprite, SpriteKey
 
 # The toml_* writers live in sprite_toml; they stay importable from here for existing importers
 toml_basic_string = sprite_toml.toml_basic_string
@@ -213,6 +214,16 @@ ERR_TOO_MANY_COLORS = 'Too many colors (max {})'
 # its own; it is outside SPRITE_GLYPHS
 TRANSPARENCY_KEY_GLYPH = '\u2588'
 
+# What reading or setting the old hitbox_flip_x says (AnimatedSprite.hitbox_flip_x)
+_HITBOX_FLIP_X_RENAMED = (
+    'AnimatedSprite.hitbox_flip_x is now AnimatedSprite.mirrored: the engine draws the mirror '
+    'itself (the image, the hitbox and the lighting follow it), so set mirrored instead of '
+    'flipping image'
+)
+
+# The fewest bytes per pixel a frame needs to be lit (lighting.pipeline lights 24- and 32-bit)
+_LIT_FRAME_MINIMUM_BYTES_PER_PIXEL = 3
+
 # How a transparent pixel is stored in a per-pixel alpha sprite image: the magenta key at alpha 0
 TRANSPARENT_MAGENTA = (*MAGENTA_TRANSPARENCY_KEY, 0)
 
@@ -293,9 +304,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """The effective hitbox for the current frame.
 
         Hitboxes are in native (TOML) pixels and are multiplied by scale, offset
-        and size, for sprites drawn scaled up (Papyrus draws at 2x). When hitbox_flip_x is
-        True (the game draws the image mirrored, e.g. facing left) the result is mirrored
-        within the drawn frame width: x = drawn_width - (x + width).
+        and size, for sprites drawn scaled up (Papyrus draws at 2x). When ``mirrored`` is True
+        (the engine draws the image mirrored, e.g. facing left) the result is mirrored within
+        the drawn frame width: x = drawn_width - (x + width).
 
         Resolution order:
         1. Current frame's explicit hitbox (per-frame override)
@@ -386,7 +397,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         )
         drawn_offset_x = doubled_offset_x * self._scale // 2
         drawn_offset_y = doubled_offset_y * self._scale // 2
-        if self.hitbox_flip_x and horizontal_edge is not None:
+        if self._mirrored and horizontal_edge is not None:
             # Mirrored with the image. Each frame flips within its own width, so mirror the
             # anchored point against one common axis (the widest frame): frames narrower than
             # it are moved right by the difference, which is exact for differing widths
@@ -405,7 +416,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         With a frame_anchor other than NONE, each frame is moved so the anchor point of its
         hitbox (see FrameAnchor) lands on the same point of the reference hitbox, in drawn
-        pixels (times scale; computed in authored space and, when hitbox_flip_x,
+        pixels (times scale; computed in authored space and, when ``mirrored``,
         mirrored with the image about the widest frame's width, so frames of differing widths
         stay exact). The engine adds it when placing a world-space sprite's rect
         (glitchygames.world.screen_position_for); a screen-space game adds it itself. hitbox
@@ -444,7 +455,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """Return the horizontal hitbox span shared by every animation frame.
 
         The intersection of all frames' hitbox x-ranges (drawn pixels, after scale and
-        hitbox_flip_x), relative to the sprite's position. Unlike ``hitbox`` it does not
+        ``mirrored``), relative to the sprite's position. Unlike ``hitbox`` it does not
         change from frame to frame, so games use it for support (standing on ledges and wall
         tops): a wider falling frame then cannot catch a player that just walked off an edge
         with a narrower idle frame, which would make it land, fall and land again forever.
@@ -480,7 +491,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _native_frame_hitbox(self: Self, frame: SpriteFrame) -> pygame.Rect:
         """Return a frame's hitbox in native, unflipped pixels (resolution order of hitbox).
 
-        The visible-pixel fallback is measured on the unflipped frame image; hitbox_flip_x
+        The visible-pixel fallback is measured on the unflipped frame image; ``mirrored``
         mirrors it (and the TOML hitboxes) afterwards in _drawn_hitbox.
 
         Returns:
@@ -510,7 +521,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         drawn_x = native_hitbox.x * self._scale
         drawn_width = native_hitbox.width * self._scale
-        if self.hitbox_flip_x:
+        if self._mirrored:
             drawn_x = native_frame_width * self._scale - (drawn_x + drawn_width)
         return pygame.Rect(
             drawn_x,
@@ -606,6 +617,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # the index alone would keep the old animation's frame 0 image
         self._last_drawn_frame: tuple[str, int] | None = None
         self._surface_cache: dict[str, pygame.Surface] = {}
+        # The scene's lighting for this sprite, set by the scene's refresh (set_lighting); None
+        # draws the unlit frames, exactly as before lighting existed
+        self._lighting: SpriteLighting | None = None
+        # The lighting change key image was last drawn with (SpriteLighting.change_key); None
+        # when drawn unlit
+        self._last_drawn_lighting_key: tuple[object, ...] | None = None
+        # Lit frames as drawn (at scale), by (animation, frame index, SpriteLighting.draw_key)
+        self._lit_surface_cache: dict[tuple[object, ...], pygame.Surface] = {}
 
         # Initialize with default surface
         self._gg_image = pygame.Surface((32, 32))
@@ -617,8 +636,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Integer multiplier from native TOML pixels to drawn pixels (see the scale property):
         # frame surfaces, rect, hitboxes and draw_offset all follow it
         self._scale: int = 1
-        # True while the game draws this sprite mirrored horizontally (see hitbox)
-        self.hitbox_flip_x: bool = False
+        # The look the engine gives image after lighting (see mirrored and alpha): mirrored
+        # left to right (the hitbox, draw_offset and the lighting follow it), and a whole-sprite
+        # fade, None drawing the frame as it is
+        self._mirrored: bool = False
+        self._alpha: int | None = None
         # How frames of different shapes line up when drawn (see draw_offset); NONE draws
         # each frame as authored. When set, rect must include draw_offset: the engine adds it
         # for world sprites, a game placing rect itself must (see FrameAnchor's contract)
@@ -654,8 +676,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return self.frame_manager.get_frame_data()
 
     # Sprite properties - return current frame's surface information
-    def _get_current_surface(self: Self) -> pygame.Surface:
-        """Get the current frame's surface with caching.
+    def _get_current_surface(self: Self, *, mirrored: bool = False) -> pygame.Surface:
+        """Get the current frame's unlit surface at the sprite's scale, with caching.
+
+        Args:
+            mirrored: Return the frame mirrored left to right. At scale 1 a frame still
+                sharing a compile's pixels draws the compile's mirror, made once for every
+                sprite (``SharedFrameSurfaces.mirrored_drawn_surface``); otherwise the sprite
+                mirrors its own and keeps it in its surface cache.
 
         Returns:
             pygame.Surface: The current surface.
@@ -673,10 +701,24 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self._surface_cache[cache_key] = surface
             return surface
 
-        # Use cached surface if available
+        # Use cached surface if available (a mirror's key keeps the '<animation>_' prefix that
+        # rename_animation drops entries by)
         cache_key = f'{self.frame_manager.current_animation}_{self.frame_manager.current_frame}'
+        if mirrored:
+            cache_key = f'{cache_key}_mirrored'
         if cache_key in self._surface_cache:
             return self._surface_cache[cache_key]
+
+        if mirrored:
+            shared = frame.shared_surfaces if self._scale == 1 else None
+            shared_mirror = None if shared is None else shared.mirrored_drawn_surface()
+            surface = (
+                shared_mirror
+                if shared_mirror is not None
+                else pygame.transform.flip(self._get_current_surface(), flip_x=True, flip_y=False)
+            )
+            self._surface_cache[cache_key] = surface
+            return surface
 
         # Create and cache surface if not available, drawn at the sprite's scale: a frame still
         # sharing a compile's pixels draws the compile's surface, made once for every sprite
@@ -691,18 +733,237 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return surface
 
     def drawn_frame_surface(self: Self) -> pygame.Surface:
-        """Return the current frame's surface as drawn (at scale), before any game effects.
+        """Return the current frame's surface as drawn (at scale), before its look.
 
-        The surface is the sprite's cached one: never change it in place. image is only redrawn
-        when the frame changes, so a game that flips image each tick starts from this again
-        (``pygame.transform.flip`` returns a new surface, leaving it untouched), and one that
-        changes image in place (``set_alpha``) copies it first.
+        The surface is the sprite's cached one: never change it in place. image is
+        ``drawn_frame_with_look()``: this with the sprite's look applied (``mirrored``,
+        ``alpha``), rebuilt by the engine whenever the frame, the light or the look changes, so a
+        game sets the look rather than flipping or fading image itself. A game composing its own
+        image (a silhouette, a fade of its own) composes from ``drawn_frame_with_look()``, so the
+        engine's mirror stays, making a new surface from it or copying it first.
+
+        A sprite its scene lights (``lighting``, glitchygames/lighting/scene.py) gets its lit
+        frame: lit at native size, then scaled as the unlit frame is. A ``mirrored`` sprite's
+        frame is lit with its lights mirrored about the frame's center line (exactly its normals
+        flipped), so once the look mirrors it, light falls on the side the light is on. A sprite
+        without lighting gets exactly the unlit frame.
 
         Returns:
             pygame.Surface: The cached surface for the current frame.
 
         """
-        return self._get_current_surface()
+        return self._frame_surface(mirrored=False)
+
+    def drawn_frame_with_look(self: Self) -> pygame.Surface:
+        """Return the current frame as image shows it: drawn (and lit), mirrored, then faded.
+
+        With no look this is ``drawn_frame_surface()`` itself. A mirrored frame is a cached
+        surface: shared by every sprite of the compile at scale 1 while unlit, the sprite's own
+        otherwise (a lit one kept with its lit frame, for the current light only). A faded frame
+        is a fresh copy on each call. Never change the result in place.
+
+        Returns:
+            pygame.Surface: The surface image shows.
+
+        """
+        surface = self._frame_surface(mirrored=self._mirrored)
+        if self._alpha is not None:
+            surface = surface.copy()
+            surface.set_alpha(self._alpha)
+        return surface
+
+    def _frame_surface(self: Self, *, mirrored: bool) -> pygame.Surface:
+        """Return the current frame, lit when bound, mirrored when asked.
+
+        Returns:
+            pygame.Surface: The cached surface.
+
+        """
+        if self._lighting is None:
+            return self._get_current_surface(mirrored=mirrored)
+        return self._lit_frame_surface(lighting=self._lighting, mirrored=mirrored)
+
+    def _lit_frame_surface(
+        self: Self, *, lighting: SpriteLighting, mirrored: bool
+    ) -> pygame.Surface:
+        """Return the current frame lit (see drawn_frame_surface), cached per frame and light.
+
+        The lit frame, and its mirror when asked for, are kept in the lit cache, which holds the
+        current light key's frames only (``set_lighting`` empties it on a new key or an unbind).
+        A frame with no current frame, or one under 24 bits per pixel (the pipeline lights only
+        24- and 32-bit frames; every loaded frame is 32-bit), draws unlit.
+
+        Args:
+            lighting: The sprite's binding.
+            mirrored: Return the lit frame mirrored left to right.
+
+        Returns:
+            pygame.Surface: The lit frame at the sprite's scale.
+
+        """
+        frame = self.get_current_frame()
+        if not frame:
+            return self._get_current_surface()
+        native_size = frame.read_only_image.get_size()
+        # A mirrored sprite is lit with its lights mirrored (drawn_frame_surface's docstring)
+        flipped = self._mirrored
+        cache_key = (
+            self.frame_manager.current_animation,
+            self.frame_manager.current_frame,
+            *lighting.draw_key(sprite_size=native_size, flipped=flipped),
+        )
+        mirror_key = (*cache_key, 'mirrored')
+        if mirrored and mirror_key in self._lit_surface_cache:
+            return self._lit_surface_cache[mirror_key]
+        surface = self._lit_surface_cache.get(cache_key)
+        if surface is None:
+            # At scale 1 the unlit frame is the native one; at a larger scale, the unscaled frame
+            native = (
+                self._get_current_surface()
+                if self._scale == 1
+                else frame.shared_drawn_surface or self._create_optimized_surface(frame)
+            )
+            if native.get_bytesize() < _LIT_FRAME_MINIMUM_BYTES_PER_PIXEL:
+                return self._get_current_surface(mirrored=mirrored)
+            # The compile names a shared frame; a frame of the sprite's own is read per relight
+            shared = frame.shared_surfaces
+            fingerprint = None if shared is None else shared.fingerprint
+            if fingerprint is None:
+                fingerprint = hashlib.sha256(pygame.image.tobytes(native, 'RGBA')).hexdigest()
+            surface = lighting.lit_surface(
+                frame_surface=native, frame_fingerprint=fingerprint, flipped=flipped
+            )
+            if self._scale > 1:
+                surface = pygame.transform.scale(
+                    surface,
+                    (surface.get_width() * self._scale, surface.get_height() * self._scale),
+                )
+            self._lit_surface_cache[cache_key] = surface
+        if not mirrored:
+            return surface
+        mirrored_surface = pygame.transform.flip(surface, flip_x=True, flip_y=False)
+        self._lit_surface_cache[mirror_key] = mirrored_surface
+        return mirrored_surface
+
+    @property
+    def mirrored(self: Self) -> bool:
+        """Whether the engine draws the sprite mirrored left to right (facing left, say).
+
+        Part of the sprite's look, applied to image after lighting; the hitbox, draw_offset and
+        the lighting's normals follow it, so a game sets this one value instead of flipping
+        image. Setting a new value rebuilds image once and marks the sprite dirty; rect is never
+        changed by it.
+        """
+        return self._mirrored
+
+    @mirrored.setter
+    def mirrored(self: Self, value: bool) -> None:
+        """Set the mirror, rebuilding image once when it changes.
+
+        Raises:
+            TypeError: If value is not a bool.
+
+        """
+        if type(value) is not bool:
+            message = f'AnimatedSprite.mirrored must be a bool, not {value!r}'
+            raise TypeError(message)
+        if value != self._mirrored:
+            self._mirrored = value
+            self._apply_look()
+
+    @property
+    def hitbox_flip_x(self: Self) -> bool:
+        """Renamed ``mirrored``: the engine now draws the mirror itself.
+
+        Raises:
+            AttributeError: Always, naming ``mirrored``.
+
+        """
+        raise AttributeError(_HITBOX_FLIP_X_RENAMED)
+
+    @hitbox_flip_x.setter
+    def hitbox_flip_x(self: Self, value: bool) -> None:
+        """Refuse the old name loudly, so a game setting it never silently draws unmirrored.
+
+        Raises:
+            AttributeError: Always, naming ``mirrored`` and the value given.
+
+        """
+        message = f'{_HITBOX_FLIP_X_RENAMED} (it was set to {value!r})'
+        raise AttributeError(message)
+
+    @property
+    def alpha(self: Self) -> int | None:
+        """The whole sprite's opacity, 0 (invisible) to 255, or None: drawn as the frame is.
+
+        Part of the sprite's look, applied to image after lighting and the mirror (a copy of
+        the frame with that surface alpha, as ``Surface.set_alpha`` draws it). Setting a new
+        value rebuilds image once and marks the sprite dirty; it never changes rect or visible.
+        """
+        return self._alpha
+
+    @alpha.setter
+    def alpha(self: Self, value: int | None) -> None:
+        """Set the fade, rebuilding image once when it changes.
+
+        Raises:
+            ValueError: If value is not None or an int from 0 to 255.
+
+        """
+        if value is not None and (
+            type(value) is not int or not 0 <= value <= MAX_COLOR_CHANNEL_VALUE
+        ):
+            message = f'AnimatedSprite.alpha must be None or an int from 0 to 255, not {value!r}'
+            raise ValueError(message)
+        if value != self._alpha:
+            self._alpha = value
+            self._apply_look()
+
+    def _apply_look(self: Self) -> None:
+        """Rebuild image from the current frame with the new look and mark it dirty.
+
+        A sprite with no current frame keeps its image. rect is left alone: a look never changes
+        the frame's size.
+        """
+        if self.get_current_frame() is None:
+            return
+        self.image = self.drawn_frame_with_look()
+        self.dirty = 1
+
+    @property
+    def lighting(self: Self) -> SpriteLighting | None:
+        """The scene's lighting for this sprite (set by the scene's refresh), or None: unlit."""
+        return self._lighting
+
+    def set_lighting(self: Self, *, lighting: SpriteLighting | None) -> None:
+        """Take the scene's lighting for this sprite (None: unlit), redrawing image on a change.
+
+        image is redrawn only when the current frame's lighting change key differs from the one
+        it was drawn with (``SpriteLighting.change_key``: the quantized light key and settings),
+        so a light moving within its bands redraws nothing.
+
+        Args:
+            lighting: The binding, or None to draw unlit.
+
+        """
+        self._lighting = lighting
+        if self._current_lighting_key() != self._last_drawn_lighting_key:
+            self._lit_surface_cache.clear()
+            self._update_surface_and_mark_dirty()
+
+    def _current_lighting_key(self: Self) -> tuple[object, ...] | None:
+        """Return the current frame's lighting change key, None when unlit or frameless.
+
+        Returns:
+            tuple[object, ...] | None: The key.
+
+        """
+        if self._lighting is None:
+            return None
+        frame = self.get_current_frame()
+        if not frame:
+            return None
+        return self._lighting.change_key(sprite_size=frame.read_only_image.get_size())
 
     @staticmethod
     def _create_optimized_surface(frame: SpriteFrame) -> pygame.Surface:
@@ -1035,6 +1296,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         for cache_key in list(self._surface_cache):
             if cache_key.startswith((f'{old_name}_', f'{new_name}_')):
                 del self._surface_cache[cache_key]
+        # Lit frames are keyed by animation name too; relighting from the caches is cheap
+        self._lit_surface_cache.clear()
 
         if self.frame_manager.current_animation == old_name:
             current_frame = self.frame_manager.current_frame
@@ -1433,7 +1696,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         elif require_sprite_content and not compiled.is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
         # Even the sprite that compiled takes sharing frames: the templates stay the cache's
-        self._apply_compiled_sprite(compiled)
+        self._apply_compiled_sprite(compiled, key=key)
 
     def compile_text_by_loading(
         self: Self, *, text: str, source_name: str, require_sprite_content: bool = False
@@ -1503,8 +1766,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             byte_count=compiled_sprite_bytes(animations=animations, drawn_surfaces=drawn_surfaces),
         )
 
-    def _apply_compiled_sprite(self: Self, compiled: CompiledSprite) -> None:
-        """Take what a compile holds: frames of this sprite's own sharing it, copies of the rest."""
+    def _apply_compiled_sprite(self: Self, compiled: CompiledSprite, *, key: SpriteKey) -> None:
+        """Take what a compile holds: frames of this sprite's own sharing it, copies of the rest.
+
+        Each frame is named by the compile's key with its animation and index
+        (``SpriteFrame.shared_surfaces``), so lighting never reads a shared frame's pixels.
+        """
+        # One digest per load; each frame's fingerprint adds its animation and index
+        compile_digest = hashlib.sha256(repr(key).encode('utf-8')).hexdigest()
         self.name = compiled.name
         self.description = compiled.description
         self.tags = list(compiled.tags)
@@ -1514,15 +1783,27 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.frame_anchor = compiled.frame_anchor
         self.profile = compiled.profile
         self.color_space = compiled.color_space
-        self._animations = {
-            name: [
-                SpriteFrame.sharing(
-                    template, drawn_surface=compiled.drawn_surfaces.get((name, index))
+        self._animations = {}
+        for name, templates in compiled.animations.items():
+            frames: list[SpriteFrame] = []
+            for index, template in enumerate(templates):
+                drawn_surface = compiled.drawn_surfaces.get((name, index))
+                # The compile's one shared object per frame, made by the first load to share it
+                shared = compiled.shared_frame_surfaces.get((name, index))
+                if shared is None:
+                    shared = compiled.shared_frame_surfaces.setdefault(
+                        (name, index),
+                        SharedFrameSurfaces(
+                            drawn_surface=drawn_surface,
+                            fingerprint=f'{compile_digest}:{index}:{name}',
+                        ),
+                    )
+                frames.append(
+                    SpriteFrame.sharing(
+                        template, drawn_surface=drawn_surface, shared_surfaces=shared
+                    )
                 )
-                for index, template in enumerate(templates)
-            ]
-            for name, templates in compiled.animations.items()
-        }
+            self._animations[name] = frames
         self._animation_order = list(compiled.animation_order)
         self._animation_frame_intervals = dict(compiled.animation_frame_intervals)
         self._loop_flags = dict(compiled.loop_flags)
@@ -2909,25 +3190,31 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.frame_manager.current_frame >= len(frames):
             return
 
-        # Check if the animation or frame actually changed
+        # Check if the animation or frame, or the lighting it is drawn with, actually changed
         current_frame_key = (
             self.frame_manager.current_animation,
             self.frame_manager.current_frame,
         )
-        if self._last_drawn_frame == current_frame_key:
+        lighting_key = self._current_lighting_key()
+        frame_changed = self._last_drawn_frame != current_frame_key
+        if not frame_changed and self._last_drawn_lighting_key == lighting_key:
             return  # No change needed
 
-        # Update the sprite's image and rect
-        new_surface = self._get_current_surface()
+        # Update the sprite's image: lit when the scene lights it, then mirrored and faded as
+        # the sprite's look says
+        new_surface = self.drawn_frame_with_look()
         self.image = new_surface
 
-        # Preserve the current position when updating rect
-        old_center = self.rect.center
-        self.rect = new_surface.get_rect()
-        self.rect.center = old_center
+        # A new frame may differ in size: preserve the current position when updating rect.
+        # A light change alone keeps the size, and lighting never writes rect
+        if frame_changed:
+            old_center = self.rect.center
+            self.rect = new_surface.get_rect()
+            self.rect.center = old_center
 
         # Update frame tracking
         self._last_drawn_frame = current_frame_key
+        self._last_drawn_lighting_key = lighting_key
 
         # Mark as dirty for pygame's dirty sprite system
         self.dirty = 1
@@ -2995,8 +3282,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # AnimatedSprite doesn't have nested sprites, so this is a no-op
 
     def clear_surface_cache(self: Self) -> None:
-        """Clear the surface cache to free memory."""
+        """Clear the surface cache (unlit and lit frames, and their mirrors) to free memory."""
         self._surface_cache.clear()
+        self._lit_surface_cache.clear()
         self.log.debug('Surface cache cleared')
 
     def _get_animation_data(self: Self) -> dict[str, dict[str, object]]:

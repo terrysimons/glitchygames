@@ -1,4 +1,4 @@
-"""A kid on screen: which animation it plays, its mirrored right side, and the shared flip cache.
+"""A kid on screen: which animation it plays, its mirrored right side, and the shared flips.
 
 Feature plan 4 (plans/2026-11-14-zombies-aint-my-neighbors-4-walking.md), Task 1; the facing and
 mirroring rules are the character BOM's section 1.
@@ -26,7 +26,6 @@ from zombies_aint_my_neighbors.kid import (
     Kid,
     KidFacing,
     KidState,
-    MirrorCache,
 )
 from zombies_aint_my_neighbors.laser import (
     BEAM_ALPHA_HIGH,
@@ -61,15 +60,9 @@ def same_pixels(first: pygame.Surface, second: pygame.Surface) -> bool:
 
 
 @pytest.fixture
-def cache() -> MirrorCache:
-    """A fresh flip cache, as a scene owns one."""
-    return MirrorCache()
-
-
-@pytest.fixture
-def kid(cache: MirrorCache) -> Kid:
+def kid() -> Kid:
     """Dex, standing in the yard."""
-    return Kid(look_name='dex', world_x=100.0, world_y=200.0, mirror_cache=cache, groups=None)
+    return Kid(look_name='dex', world_x=100.0, world_y=200.0, groups=None)
 
 
 def test_a_new_kid_stands_facing_down(kid):
@@ -140,14 +133,14 @@ def test_facing_left_shows_the_frame_as_drawn(kid):
 
 
 def test_the_hitbox_mirrors_only_when_facing_right(kid):
-    """``hitbox_flip_x`` follows the mirrored side."""
+    """``mirrored`` follows the mirrored side."""
     kid.walk(direction_x=1.0, direction_y=0.0)
     kid.dt_tick(0.0)
-    assert kid.hitbox_flip_x
+    assert kid.mirrored
 
     kid.walk(direction_x=-1.0, direction_y=0.0)
     kid.dt_tick(0.0)
-    assert not kid.hitbox_flip_x
+    assert not kid.mirrored
 
 
 def test_the_walk_cycle_advances_across_ticks_and_is_never_restarted(kid):
@@ -189,27 +182,29 @@ def test_update_does_not_advance_the_animation(kid):
     assert kid.current_frame == 0
 
 
-def test_kids_sharing_a_cache_flip_each_frame_once(cache):
-    """The cache flips each (sprite, animation, frame) once, when first shown, then reuses it."""
-    first = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=None)
-    second = Kid(look_name='dex', world_x=50.0, world_y=0.0, mirror_cache=cache, groups=None)
+def test_kids_of_one_look_flip_each_frame_once_between_them(mocker):
+    """The engine shares a mirrored frame between every sprite drawing it: one flip for two kids."""
+    first = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=None)
+    second = Kid(look_name='dex', world_x=50.0, world_y=0.0, groups=None)
+    flips = mocker.spy(pygame.transform, 'flip')
     for kid in (first, second):
         kid.walk(direction_x=1.0, direction_y=0.0)
         kid.dt_tick(0.0)
 
-    assert cache.flips == 1
+    assert flips.call_count == 1
     assert first.image is second.image
 
 
-def test_different_kids_never_share_a_mirrored_frame(cache):
-    """The cache keys by sprite too: Marisol's mirrored frame is hers, not Dex's."""
-    dex = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=None)
-    marisol = Kid(look_name='marisol', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=None)
+def test_different_kids_never_share_a_mirrored_frame(mocker):
+    """Each sprite file shares its own mirrors: Marisol's mirrored frame is hers, not Dex's."""
+    dex = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=None)
+    marisol = Kid(look_name='marisol', world_x=0.0, world_y=0.0, groups=None)
+    flips = mocker.spy(pygame.transform, 'flip')
     for kid in (dex, marisol):
         kid.walk(direction_x=1.0, direction_y=0.0)
         kid.dt_tick(0.0)
 
-    assert cache.flips == 2
+    assert flips.call_count == 2
     assert not same_pixels(dex.image, marisol.image)
 
 
@@ -235,7 +230,7 @@ def test_every_right_hand_facing_shows_its_left_frame_mirrored(kid, direction, a
     assert kid.current_animation == animation
     mirrored = pygame.transform.flip(kid.drawn_frame_surface(), flip_x=True, flip_y=False)
     assert same_pixels(kid.image, mirrored)
-    assert kid.hitbox_flip_x
+    assert kid.mirrored
 
 
 @pytest.mark.parametrize('direction', [(-0.7, 0.7), (-0.7, -0.7)])
@@ -246,7 +241,7 @@ def test_left_hand_diagonals_show_their_frames_as_drawn(kid, direction):
     kid.dt_tick(0.0)
 
     assert kid.image is kid.drawn_frame_surface()
-    assert not kid.hitbox_flip_x
+    assert not kid.mirrored
 
 
 # --- Knocked out (feature plan 5, Task 6) -----------------------------------------------------
@@ -351,7 +346,7 @@ def test_knocked_out_frames_are_never_mirrored(kid):
     kid.dt_tick(0.0)
 
     assert kid.image is kid.drawn_frame_surface()
-    assert not kid.hitbox_flip_x
+    assert not kid.mirrored
 
 
 @pytest.mark.parametrize(
@@ -464,7 +459,7 @@ def test_a_standing_shot_poses_the_nearest_straight_facing(kid, direction, anima
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
 
     assert kid.current_animation == animation
-    assert kid.hitbox_flip_x is mirrored
+    assert kid.mirrored is mirrored
 
 
 def test_the_standing_pose_ends_after_its_two_frames(kid):
@@ -559,7 +554,7 @@ def test_the_remote_is_centred_on_the_hand_point(kid, direction, namespace, mirr
         kid.world_x + hand_x,
         kid.world_y + hand_y,
     )
-    assert kid.remote.hitbox_flip_x is mirrored
+    assert kid.remote.mirrored is mirrored
 
 
 @pytest.mark.parametrize(
@@ -620,10 +615,10 @@ def test_a_blinking_kid_hides_its_remote_with_itself(kid):
     assert kid.remote.hidden
 
 
-def test_killing_a_kid_takes_its_remote(cache):
+def test_killing_a_kid_takes_its_remote():
     """An unplugged pad's kid leaves the yard with its remote."""
     group = pygame.sprite.LayeredDirty()
-    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=group)
+    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=group)
 
     kid.kill()
 
@@ -741,7 +736,7 @@ def test_a_cheering_kid_cheers_facing_down_and_is_safe_and_still(kid):
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
 
     assert kid.current_animation == 'cheer'
-    assert kid.hitbox_flip_x is False
+    assert kid.mirrored is False
     assert not kid.can_move
     assert not kid.is_touchable
     assert not kid.pull_trigger(held=True)
@@ -833,14 +828,14 @@ def test_a_kid_already_fading_when_the_stage_clears_fades_out(kid):
 WARM_UP_FRAMES = 24
 
 
-def laser_kid(cache: MirrorCache, *, bounds=None) -> Kid:
+def laser_kid(*, bounds=None) -> Kid:
     """Return Dex, holding the laser pointer.
 
     Returns:
         The kid.
 
     """
-    kid = Kid(look_name='dex', world_x=400.0, world_y=300.0, mirror_cache=cache, groups=None)
+    kid = Kid(look_name='dex', world_x=400.0, world_y=300.0, groups=None)
     kid.bounds = bounds
     kid.switch_weapon()
     kid.dt_tick(0.0)
@@ -864,9 +859,9 @@ def feet(kid: Kid) -> tuple[float, float]:
     return (kid.world_x + 16, kid.world_y + 48)
 
 
-def test_shining_fires_no_zap_and_lights_the_dot_ahead(cache):
+def test_shining_fires_no_zap_and_lights_the_dot_ahead():
     """Facing left: the dot is 160 px left of the kid's feet; no shot is fired."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     kid.walk(direction_x=-1.0, direction_y=0.0)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
     kid.walk(direction_x=0.0, direction_y=0.0)
@@ -881,9 +876,9 @@ def test_shining_fires_no_zap_and_lights_the_dot_ahead(cache):
     assert kid.dot.centre() == pytest.approx((feet_x - DOT_DISTANCE, feet_y))
 
 
-def test_the_dot_follows_the_eight_way_aim(cache):
+def test_the_dot_follows_the_eight_way_aim():
     """Down-right: the dot is along the diagonal."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     kid.walk(direction_x=0.7, direction_y=0.7)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
     kid.walk(direction_x=0.0, direction_y=0.0)
@@ -894,9 +889,9 @@ def test_the_dot_follows_the_eight_way_aim(cache):
     assert kid.dot.centre() == pytest.approx((feet_x + step, feet_y + step))
 
 
-def test_the_dot_stays_inside_the_yard(cache):
+def test_the_dot_stays_inside_the_yard():
     """Near the left edge, facing left: the dot stops at the edge."""
-    kid = laser_kid(cache, bounds=pygame.Rect(0, 0, 1600, 960))
+    kid = laser_kid(bounds=pygame.Rect(0, 0, 1600, 960))
     kid.world_x = 50.0
     kid.walk(direction_x=-1.0, direction_y=0.0)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
@@ -908,13 +903,13 @@ def test_the_dot_stays_inside_the_yard(cache):
     assert kid.dot.centre()[0] == pytest.approx(16.0)
 
 
-def test_a_dot_at_the_top_edge_keeps_a_zombie_standing_on_it_inside_the_yard(cache):
+def test_a_dot_at_the_top_edge_keeps_a_zombie_standing_on_it_inside_the_yard():
     """Facing up near the top: the dot stops a zombie's height (48 px) below the edge.
 
     The final review found a dot clamped at y = 0 pulled zombies to world_y = -48, above the yard
     and out of the camera's reach.
     """
-    kid = laser_kid(cache, bounds=pygame.Rect(0, 0, 1600, 960))
+    kid = laser_kid(bounds=pygame.Rect(0, 0, 1600, 960))
     kid.world_y = 30.0
     kid.walk(direction_x=0.0, direction_y=-1.0)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
@@ -925,9 +920,9 @@ def test_a_dot_at_the_top_edge_keeps_a_zombie_standing_on_it_inside_the_yard(cac
     assert kid.dot.centre()[1] == pytest.approx(48.0)
 
 
-def test_a_standing_kid_holds_its_aim_while_shining(cache):
+def test_a_standing_kid_holds_its_aim_while_shining():
     """shoot_<f>, its first frame (arm out), for as long as the laser shines."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=60)
 
     assert (kid.current_animation, kid.current_frame) == ('shoot_down', 0)
@@ -935,9 +930,9 @@ def test_a_standing_kid_holds_its_aim_while_shining(cache):
     assert kid.remote.hidden
 
 
-def test_a_walking_kid_shines_with_walk_shoot(cache):
+def test_a_walking_kid_shines_with_walk_shoot():
     """Moving while shining: walk-shoot_<f>."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     kid.walk(direction_x=0.0, direction_y=-1.0)
     kid.pull_trigger(held=True)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
@@ -945,9 +940,9 @@ def test_a_walking_kid_shines_with_walk_shoot(cache):
     assert kid.current_animation == 'walk-shoot_up'
 
 
-def test_the_laser_pointer_sits_on_the_hand_point_and_mirrors(cache):
+def test_the_laser_pointer_sits_on_the_hand_point_and_mirrors():
     """Facing right: the pointer's grip (column 5 mirrored) on the mirrored hand point."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     kid.walk(direction_x=1.0, direction_y=0.0)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
     kid.walk(direction_x=0.0, direction_y=0.0)
@@ -958,13 +953,13 @@ def test_the_laser_pointer_sits_on_the_hand_point_and_mirrors(cache):
         kid.world_x + 31 - hand_x,
         kid.world_y + hand_y,
     )
-    assert kid.laser_pointer.hitbox_flip_x is True
+    assert kid.laser_pointer.mirrored is True
 
 
 @pytest.mark.parametrize('stop', ['release', 'switch', 'knock-out'])
-def test_the_dot_goes_out_at_once(cache, stop):
+def test_the_dot_goes_out_at_once(stop):
     """Released, switched away from, or knocked out: the dot is hidden that frame."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=30)
     assert kid.laser_lit
     if stop == 'release':
@@ -980,9 +975,9 @@ def test_the_dot_goes_out_at_once(cache, stop):
     assert kid.dot.hidden
 
 
-def test_the_dot_goes_out_when_the_battery_dies(cache):
+def test_the_dot_goes_out_when_the_battery_dies():
     """Three seconds of shine, then dark though fire is still held."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=180)
     assert kid.battery.is_dead
 
@@ -992,9 +987,9 @@ def test_the_dot_goes_out_when_the_battery_dies(cache):
     assert kid.dot.hidden
 
 
-def test_the_battery_refills_while_the_channel_changer_is_held(cache):
+def test_the_battery_refills_while_the_channel_changer_is_held():
     """Whatever the kid holds, a resting laser refills."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=90)
     kid.switch_weapon()
 
@@ -1003,9 +998,9 @@ def test_the_battery_refills_while_the_channel_changer_is_held(cache):
     assert kid.battery.charge_seconds == pytest.approx(1.5 + 0.3)
 
 
-def test_a_channel_changer_kid_never_lights_the_dot(cache):
+def test_a_channel_changer_kid_never_lights_the_dot():
     """Holding fire with the remote zaps; the dot stays out."""
-    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=None)
+    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=None)
     kid.dt_tick(0.0)
 
     assert kid.pull_trigger(held=True)
@@ -1020,10 +1015,10 @@ def test_a_channel_changer_kid_never_lights_the_dot(cache):
 # for WARM_UP_SECONDS before the dot appears; the battery drains from the first frame
 
 
-def test_the_dot_appears_only_after_the_warm_up_on_its_exact_frame(cache):
+def test_the_dot_appears_only_after_the_warm_up_on_its_exact_frame():
     """0.4 s is 24 frames: aiming but dark for 23, lit on the 24th."""
     assert WARM_UP_SECONDS == 0.4
-    kid = laser_kid(cache)
+    kid = laser_kid()
 
     shine(kid, frames=23)
     assert kid.laser_aiming
@@ -1036,18 +1031,18 @@ def test_the_dot_appears_only_after_the_warm_up_on_its_exact_frame(cache):
     assert not kid.dot.hidden
 
 
-def test_the_battery_draws_during_the_warm_up(cache):
+def test_the_battery_draws_during_the_warm_up():
     """Twenty frames of warm-up spend a third of a second of charge."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
 
     shine(kid, frames=20)
 
     assert kid.battery.charge_seconds == pytest.approx(FULL_SECONDS - 20 / 60)
 
 
-def test_tapping_the_trigger_never_lights_the_laser_but_drains_it(cache):
+def test_tapping_the_trigger_never_lights_the_laser_but_drains_it():
     """Ten-frame taps: the warm-up starts again each time; charge spent stays spent."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
 
     for _ in range(5):
         shine(kid, frames=10)
@@ -1058,13 +1053,13 @@ def test_tapping_the_trigger_never_lights_the_laser_but_drains_it(cache):
     assert kid.battery.charge_seconds < FULL_SECONDS - 0.8
 
 
-def test_switching_to_the_remote_with_fire_held_fires_on_the_fresh_press_rhythm(cache):
+def test_switching_to_the_remote_with_fire_held_fires_on_the_fresh_press_rhythm():
     """Fire held through a switch from the laser: the remote's first shot is a fresh press.
 
     The final review found the laser's held seconds banked into the remote's rhythm: zaps on
     frames 0 and 1, then 15 and 30. Time not firing the remote is never banked.
     """
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=60)
     kid.switch_weapon()
 
@@ -1073,9 +1068,9 @@ def test_switching_to_the_remote_with_fire_held_fires_on_the_fresh_press_rhythm(
     assert fired == [0, 15, 30]
 
 
-def test_a_knockout_puts_the_laser_out_at_once(cache):
+def test_a_knockout_puts_the_laser_out_at_once():
     """The frame a shining kid is knocked out, the dot is out and the pointer away (no tick)."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=30)
     assert kid.laser_lit
 
@@ -1086,9 +1081,9 @@ def test_a_knockout_puts_the_laser_out_at_once(cache):
     assert kid.dot.hidden
 
 
-def test_a_dead_battery_shows_no_pointer_walking_or_standing(cache):
+def test_a_dead_battery_shows_no_pointer_walking_or_standing():
     """With the battery flat, fire held shows no laser pointer, walking as standing."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=180)
     assert kid.battery.is_dead
 
@@ -1100,9 +1095,9 @@ def test_a_dead_battery_shows_no_pointer_walking_or_standing(cache):
     assert kid.laser_pointer.hidden
 
 
-def test_switching_right_after_a_zap_leaves_no_shot_pose(cache):
+def test_switching_right_after_a_zap_leaves_no_shot_pose():
     """Zap, then switch to the laser at once: no remote pose holding the laser pointer."""
-    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=None)
+    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=None)
     kid.dt_tick(0.0)
     kid.walk(direction_x=-1.0, direction_y=0.0)
     kid.pull_trigger(held=True)
@@ -1121,14 +1116,14 @@ def test_switching_right_after_a_zap_leaves_no_shot_pose(cache):
 # and out with alpha"
 
 
-def lit_kid(cache: MirrorCache) -> Kid:
+def lit_kid() -> Kid:
     """Return Dex facing left with the laser just lit (its warm-up done).
 
     Returns:
         The kid.
 
     """
-    kid = laser_kid(cache)
+    kid = laser_kid()
     kid.walk(direction_x=-1.0, direction_y=0.0)
     kid.dt_tick(SIXTIETH_OF_A_SECOND)
     kid.walk(direction_x=0.0, direction_y=0.0)
@@ -1136,9 +1131,9 @@ def lit_kid(cache: MirrorCache) -> Kid:
     return kid
 
 
-def test_the_beam_shows_only_once_the_dot_does(cache):
+def test_the_beam_shows_only_once_the_dot_does():
     """Dark through the warm-up; shining with the dot."""
-    kid = laser_kid(cache)
+    kid = laser_kid()
     shine(kid, frames=WARM_UP_FRAMES - 1)
     assert kid.beam.hidden
 
@@ -1147,9 +1142,9 @@ def test_the_beam_shows_only_once_the_dot_does(cache):
     assert not kid.beam.hidden
 
 
-def test_the_beam_runs_from_the_pointers_tip_to_the_dot(cache):
+def test_the_beam_runs_from_the_pointers_tip_to_the_dot():
     """Its box holds both ends."""
-    kid = lit_kid(cache)
+    kid = lit_kid()
     tip_x, tip_y = kid.laser_pointer.muzzle()
     dot_x, dot_y = kid.dot.centre()
     width, height = kid.beam.image.get_size()
@@ -1159,10 +1154,10 @@ def test_the_beam_runs_from_the_pointers_tip_to_the_dot(cache):
         assert kid.beam.world_y <= y <= kid.beam.world_y + height
 
 
-def test_the_beam_fades_in_and_out(cache):
+def test_the_beam_fades_in_and_out():
     """Over a second of shine its opacity rises and falls within its range, twice."""
     assert (BEAM_ALPHA_LOW, BEAM_ALPHA_HIGH, BEAM_PULSES_PER_SECOND) == (64, 192, 2.0)
-    kid = lit_kid(cache)
+    kid = lit_kid()
     alphas = []
     for _ in range(60):
         shine(kid, frames=1)
@@ -1174,9 +1169,9 @@ def test_the_beam_fades_in_and_out(cache):
     assert 20 < rises < 40
 
 
-def test_two_kids_shining_alike_pulse_alike(cache):
+def test_two_kids_shining_alike_pulse_alike():
     """The pulse follows the frame clock, nothing else: replays repeat it."""
-    first, second = lit_kid(cache), lit_kid(MirrorCache())
+    first, second = lit_kid(), lit_kid()
     shine(first, frames=17)
     shine(second, frames=17)
 
@@ -1184,9 +1179,9 @@ def test_two_kids_shining_alike_pulse_alike(cache):
 
 
 @pytest.mark.parametrize('stop', ['release', 'switch', 'knock-out'])
-def test_the_beam_goes_out_with_the_dot(cache, stop):
+def test_the_beam_goes_out_with_the_dot(stop):
     """Released, switched away from, or knocked out: the beam is hidden at once."""
-    kid = lit_kid(cache)
+    kid = lit_kid()
     if stop == 'release':
         shine(kid, frames=1, held=False)
     elif stop == 'switch':
@@ -1198,10 +1193,10 @@ def test_the_beam_goes_out_with_the_dot(cache, stop):
     assert kid.beam.hidden
 
 
-def test_killing_a_kid_takes_its_beam(cache):
+def test_killing_a_kid_takes_its_beam():
     """An unplugged pad's kid leaves with its beam."""
     group = pygame.sprite.LayeredDirty()
-    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, mirror_cache=cache, groups=group)
+    kid = Kid(look_name='dex', world_x=0.0, world_y=0.0, groups=group)
 
     kid.kill()
 

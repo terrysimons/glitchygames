@@ -12,8 +12,9 @@ Before this, sixteen zombies loaded from one file held sixteen copies of its fra
 compiled), least recently used first out past ``limit_bytes``, emptied by the test harness
 around every test. It is a read-only cache in the engine context's sense
 (plans/2026-10-25-engine-context.md): its values are computed only from their keys and never
-written after they are made. A sprite already loaded keeps its frames when its entry goes, as it
-holds them.
+written after they are made, except each frame's mirror, made on first use from the frame alone
+(``SharedFrameSurfaces``; the cache counts it in its bytes and checks it as it checks the frames).
+A sprite already loaded keeps its frames when its entry goes, as it holds them.
 
 The compile is the loader run on the first sprite that loads the text, so a subclass that changes
 how a file loads (overriding a loader step such as ``build_color_map``) loads as it always did;
@@ -29,10 +30,13 @@ from types import MappingProxyType  # ruff: ignore[typing-only-standard-library-
 from typing import TYPE_CHECKING, Any, Final
 
 import pygame
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.sprites.animated import FrameAnchor  # ruff: ignore[typing-only-first-party-import] - pydantic resolves CompiledSprite.frame_anchor at runtime
-from glitchygames.sprites.frame import SpriteFrame  # ruff: ignore[typing-only-first-party-import] - pydantic resolves CompiledSprite.animations at runtime
+from glitchygames.sprites.frame import (  # ruff: ignore[typing-only-first-party-import] - pydantic resolves CompiledSprite.animations and shared_frame_surfaces at runtime
+    SharedFrameSurfaces,
+    SpriteFrame,
+)
 
 if TYPE_CHECKING:
     from glitchygames.sprites.animated import AnimatedSprite
@@ -96,7 +100,11 @@ class CompiledSprite(BaseModel):
     The fields are AnimatedSprite's of the same names (without the leading underscore): a
     sprite loaded from the cache copies the mutable ones for itself and shares the frames.
     ``drawn_surfaces`` holds each frame's drawn surface at scale 1, by (animation, frame index);
-    ``byte_count`` is what the entry counts against the cache's limit.
+    ``byte_count`` is what the entry counts against the cache's limit, besides its built mirrors.
+    ``shared_frame_surfaces`` holds, by (animation, frame index), the one ``SharedFrameSurfaces``
+    every sprite sharing that frame is handed: filled by the first load that shares the frame
+    (``AnimatedSprite._apply_compiled_sprite``), its mirror made on first use. The cache counts
+    built mirrors in its byte total and reports a mirror written into (``changed_entries``).
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
@@ -120,6 +128,7 @@ class CompiledSprite(BaseModel):
     color_map: MappingProxyType[str, tuple[int, ...]]
     color_order: tuple[str, ...]
     drawn_surfaces: MappingProxyType[tuple[str, int], pygame.Surface]
+    shared_frame_surfaces: dict[tuple[str, int], SharedFrameSurfaces] = Field(default_factory=dict)
     # Whether the text is one static or animated sprite (sprite_toml.is_one_sprite): a load
     # that requires it (SpriteFactory) checks it here instead of parsing the text again
     is_one_sprite: bool
@@ -171,6 +180,26 @@ def compiled_sprite_bytes(
     return surface_bytes + sum(8 * len(frame.read_only_pixels) for frame in frames)
 
 
+def built_mirror_bytes(*, compiled: CompiledSprite) -> int:
+    """Return the pixel bytes of a compile's mirrors built so far.
+
+    Returns:
+        int: The byte count (0 before any is built).
+
+    """
+    return sum(shared.mirror_byte_count for shared in compiled.shared_frame_surfaces.values())
+
+
+def mirrors_are_unchanged(*, compiled: CompiledSprite) -> bool:
+    """Say whether every mirror the compile built still matches its drawn surface, flipped.
+
+    Returns:
+        bool: False when something wrote into a shared mirror.
+
+    """
+    return all(shared.mirror_is_unchanged() for shared in compiled.shared_frame_surfaces.values())
+
+
 def compiled_sprite_fingerprint(*, compiled: CompiledSprite) -> str:
     """Return a digest of a compile's surfaces: their pixels, colorkeys and surface alphas.
 
@@ -217,9 +246,23 @@ class SharedSpriteCache:
 
     @property
     def bytes_held(self) -> int:
-        """The bytes every kept compile counts against the limit."""
+        """The bytes every kept compile counts against the limit, its built mirrors included."""
         with self._lock:
-            return self._held
+            return self._held_with_mirrors()
+
+    def _held_with_mirrors(self) -> int:
+        """Return the kept compiles' bytes plus their mirrors built so far (call with the lock).
+
+        Mirrors are built after a compile is kept, so they are summed when asked for rather
+        than kept in the running total.
+
+        Returns:
+            int: The byte count.
+
+        """
+        return self._held + sum(
+            built_mirror_bytes(compiled=compiled) for compiled in self._compiled.values()
+        )
 
     def compiled(self, *, key: SpriteKey) -> CompiledSprite | None:
         """Return the compile kept under key, if any (it becomes the most recently used).
@@ -263,7 +306,8 @@ class SharedSpriteCache:
         """Return the keys of kept compiles whose surfaces changed since they were kept.
 
         A compile is never written after it is made: a change is a path that wrote around a
-        frame's copy-on-write. The test harness fails a test that leaves one.
+        frame's copy-on-write, or into a shared mirror (a built mirror that no longer matches a
+        fresh flip of its frame). The test harness fails a test that leaves one.
 
         Returns:
             list[SpriteKey]: The changed compiles' keys, in the cache's order.
@@ -274,6 +318,7 @@ class SharedSpriteCache:
                 key
                 for key, compiled in self._compiled.items()
                 if compiled_sprite_fingerprint(compiled=compiled) != self._fingerprints[key]
+                or not mirrors_are_unchanged(compiled=compiled)
             ]
 
     def clear(self) -> None:
@@ -284,13 +329,19 @@ class SharedSpriteCache:
             self._held = 0
 
     def _evict_past_the_limit(self, *, keep: SpriteKey) -> None:
-        """Drop the least recently used compiles, never keep, until the rest fit the limit."""
+        """Drop the least recently used compiles, never keep, until the rest fit the limit.
+
+        A compile's built mirrors count with it.
+        """
+        held = self._held_with_mirrors()
         for key in list(self._compiled):
-            if self._held <= self.limit_bytes:
+            if held <= self.limit_bytes:
                 return
             if key == keep:
                 continue
-            self._held -= self._compiled.pop(key).byte_count
+            evicted = self._compiled.pop(key)
+            self._held -= evicted.byte_count
+            held -= evicted.byte_count + built_mirror_bytes(compiled=evicted)
             del self._fingerprints[key]
 
 

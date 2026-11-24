@@ -786,7 +786,7 @@ class BraveAdventurerSceneBase(Scene):
             # Fade back in
             self.tweens.tween(
                 target=self.player,
-                property_name='alpha',
+                property_name='fade_alpha',
                 end_value=255.0,
                 duration=0.3,
                 easing='ease_out_quad',
@@ -796,7 +796,7 @@ class BraveAdventurerSceneBase(Scene):
         # Fade out
         self.tweens.tween(
             target=self.player,
-            property_name='alpha',
+            property_name='fade_alpha',
             end_value=0.0,
             duration=0.2,
             easing='ease_in_quad',

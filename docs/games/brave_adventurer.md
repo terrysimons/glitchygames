@@ -730,10 +730,10 @@ classDiagram
   and it fills the base's voice hooks, which Papyrus leaves empty.
 - **`PapyrusPlayer`** has the same `PhysicsBody` and move methods as `Player`. Each `dt_tick`
   ticks physics, evaluates the TOML state machine, advances the TOML animation
-  (`AnimatedSprite.update(self, dt)`), starts image from a fresh copy of the drawn frame
-  (`refresh_drawn_image`), and
-  mirrors image and hitbox when facing left (`hitbox_flip_x`), then refits the world-edge
-  bound. That keeps the pose rule: the frame collision uses is the one drawn this frame.
+  (`AnimatedSprite.update(self, dt)`), sets the engine's `mirrored` when facing left (the
+  engine mirrors the image, the hitbox and the lighting together), then refits the world-edge
+  bound, and hands its respawn fade (`fade_alpha`, which the scene tweens) to the engine's
+  `alpha`. That keeps the pose rule: the frame collision uses is the one drawn this frame.
   `frame_anchor = FrameAnchor.BOTTOM` draws each frame lower by its `draw_offset`, so frames
   whose feet end on rows 24 to 27 all stand on the 27-row foot line. Its standing support uses
   the engine's `AnimatedSprite.common_hitbox_x_range()` (the x-span every frame's hitbox
@@ -743,8 +743,8 @@ classDiagram
 - **`sprite_utils.py`**: `prepare_papyrus_sprite()` converts every loaded frame from the
   magenta colour key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
   `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1 since the 2026-11-23 rework; 2 before, BUGS.md #144);
-  `refresh_drawn_image()` copies the engine's drawn frame each tick, so the facing flip and the
-  respawn fade never stack or reach the engine's cached surface.
+  the facing flip and the respawn fade are the engine's look (`mirrored`, `alpha`), so they
+  never stack or reach the engine's cached surface (`refresh_drawn_image` is gone).
 
 | Papyrus TOML sprite | Animations | Hitbox | State machine |
 |---|---|---|---|

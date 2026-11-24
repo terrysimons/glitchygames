@@ -171,8 +171,8 @@ yard, a mown checkerboard lawn; the group never spans more than the screen less 
 aims at the middle of the group's bounding box, so everyone is always on screen. Kids are drawn
 in order of their feet. A kid faces the nearest of eight directions: down, up and left, and the
 diagonals down-left and up-left (three-quarter views), each drawn; right, down-right and
-up-right show their left-hand frames mirrored, each frame flipped once
-into a cache the scene owns, with `hitbox_flip_x` set. A pad unplugged here takes its kid with
+up-right show their left-hand frames mirrored by the engine's `mirrored` (it mirrors the hitbox
+and the lighting too), each frame flipped once and shared by every kid showing it. A pad unplugged here takes its kid with
 it; with nobody left, the game goes back to the title.
 
 Each player's fire (`controls.player_firing`) fires their kid's Channel Changer (feature plan 6,

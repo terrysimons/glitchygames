@@ -28,10 +28,7 @@ from brave_adventurer_papyrus.constants import (
 from brave_adventurer_papyrus.enemies import PapyrusCobra, PapyrusScarab, PapyrusScorpion
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.player import PapyrusPlayer
-from brave_adventurer_papyrus.sprite_utils import (
-    prepare_papyrus_sprite,
-    refresh_drawn_image,
-)
+from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from brave_adventurer_papyrus.terrain import PapyrusGoldScarab
 from glitchygames.animation.state_machine import AnimationStateMachine
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
@@ -111,7 +108,7 @@ class TestPapyrusFacingLeftHitbox:
         """Facing right the hitbox is the TOML hitbox, unmirrored."""
         player = papyrus_scene.player
         player.dt_tick(0.0)
-        assert player.hitbox_flip_x is False
+        assert player.mirrored is False
         visible = player.image.get_bounding_rect()
         drawn_left = visible.x + player.draw_offset[0]
         assert get_sprite_collision_rect(player).x - round(player.world_x) == drawn_left
@@ -207,7 +204,6 @@ class TestPapyrusFeetAnchoring:
         for animation_name, frame_index in self._all_frames(player):
             player.set_animation(animation_name)
             player.set_frame(frame_index)
-            refresh_drawn_image(player)
             # The engine places the player: snap(world) - snap(camera) plus the frame's offset
             position_world_sprites(sprites=[player], camera=scene.camera, screen_size=SCREEN_SIZE)
             screen_ground = GROUND_Y - snap_to_pixel(
@@ -406,7 +402,6 @@ class TestPapyrusEngineWorldSpace:
         player = scene.player
         player.set_animation('running')
         player.set_frame(1)
-        refresh_drawn_image(player)
         draw_offset_x, draw_offset_y = player.draw_offset
         assert draw_offset_y != 0  # a running frame is drawn lower than the idle one
         player.world_x = 200.4
@@ -463,15 +458,13 @@ class TestPapyrusSpriteUtilities:
         assert sprite.scale == SPRITE_SCALE
 
     def test_scale_one_draws_the_frame_itself(self):
-        """A refresh resets image to the drawn frame, not a copy (BUGS.md #270)."""
+        """At scale 1 image is the drawn frame itself, not a copy (BUGS.md #270)."""
         _start_display()
         sprite = AnimatedSprite(
             filename=str(SPRITES_DIR / 'cobra.toml'), groups=pygame.sprite.LayeredDirty()
         )
-        prepare_papyrus_sprite(sprite, scale_factor=1)
-        sprite.image = pygame.Surface((1, 1))
 
-        refresh_drawn_image(sprite)
+        prepare_papyrus_sprite(sprite, scale_factor=1)
 
         assert sprite.image is sprite.drawn_frame_surface()
         assert sprite.image.get_size() == sprite.get_current_frame().image.get_size()
@@ -502,11 +495,11 @@ class TestPapyrusSpriteUtilities:
         assert sprite.image is sprite.drawn_frame_surface()
 
     def test_the_players_fade_never_reaches_the_cached_frame(self):
-        """set_alpha changes a surface in place, so the fading player draws a copy."""
+        """The fade is the engine's alpha: it draws a faded copy, never the cached frame."""
         _start_display()
         player = PapyrusPlayer(world_x=100.0, world_y=100.0, groups=pygame.sprite.LayeredDirty())
         player.facing_right = True
-        player.alpha = 100.0
+        player.fade_alpha = 100.0
 
         player.dt_tick(1 / 60)
 
@@ -514,42 +507,49 @@ class TestPapyrusSpriteUtilities:
         assert player.image.get_alpha() == 100
         assert player.drawn_frame_surface().get_alpha() in {None, 255}
 
-        player.alpha = 255.0
+        player.fade_alpha = 255.0
         player.dt_tick(1 / 60)
 
         # Faded in again: the frame itself, never faded
         assert player.image is player.drawn_frame_surface()
         assert player.drawn_frame_surface().get_alpha() in {None, 255}
 
-    def test_a_flipped_player_fades_its_flipped_image_without_another_copy(self):
-        """Facing left, the image is already the flip's new surface: it fades that one."""
+    def test_a_flipped_player_fades_its_flipped_image(self):
+        """Facing left and fading, the image is the mirrored frame faded; the frame is untouched."""
         _start_display()
         player = PapyrusPlayer(world_x=100.0, world_y=100.0, groups=pygame.sprite.LayeredDirty())
         player.facing_right = False
-        player.alpha = 100.0
+        player.fade_alpha = 100.0
 
         player.dt_tick(1 / 60)
 
+        mirrored_frame = pygame.transform.flip(
+            player.drawn_frame_surface(), flip_x=True, flip_y=False
+        )
+        assert player.mirrored is True
+        assert player.alpha == 100
         assert player.image is not player.drawn_frame_surface()
         assert player.image.get_alpha() == 100
+        assert _surface_bytes(player.image) == _surface_bytes(mirrored_frame)
         assert player.drawn_frame_surface().get_alpha() in {None, 255}
 
     def test_a_flip_each_tick_does_not_stack(self):
-        """Refreshing before each flip draws the same mirrored image every tick."""
+        """A scorpion facing left draws the same mirrored image every tick."""
         _start_display()
-        sprite = AnimatedSprite(
-            filename=str(SPRITES_DIR / 'cobra.toml'), groups=pygame.sprite.LayeredDirty()
-        )
-        prepare_papyrus_sprite(sprite)
+        scorpion = PapyrusScorpion(world_x=100.0, groups=pygame.sprite.LayeredDirty())
+        scorpion.patrol_speed = 0.0
+        scorpion.facing_right = False
 
         flipped_images = []
         for _ in range(2):
-            refresh_drawn_image(sprite)
-            sprite.image = pygame.transform.flip(sprite.image, flip_x=True, flip_y=False)
-            flipped_images.append(_surface_bytes(sprite.image))
+            scorpion.dt_tick(0.0)
+            flipped_images.append(_surface_bytes(scorpion.image))
 
         assert flipped_images[0] == flipped_images[1]
-        assert _surface_bytes(sprite.drawn_frame_surface()) != flipped_images[0]
+        assert _surface_bytes(scorpion.drawn_frame_surface()) != flipped_images[0]
+        assert flipped_images[0] == _surface_bytes(
+            pygame.transform.flip(scorpion.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
 
     @pytest.mark.parametrize(
         'make_sprite',
@@ -569,8 +569,6 @@ class TestPapyrusSpriteUtilities:
         _start_display()
         sprite = make_sprite(pygame.sprite.LayeredDirty())
         native_size = sprite.get_current_frame().image.get_size()
-
-        refresh_drawn_image(sprite)
 
         assert sprite.image.get_size() == (
             native_size[0] * SPRITE_SCALE,

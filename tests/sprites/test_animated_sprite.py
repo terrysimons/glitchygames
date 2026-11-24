@@ -1,6 +1,7 @@
 """Tests for animated sprite functionality."""
 
 import gc
+import hashlib
 import logging
 import math
 import shutil
@@ -22,6 +23,9 @@ import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import HashableEvent, KeyboardEvents, MouseEvents
+from glitchygames.lighting import scene as scene_lighting_module
+from glitchygames.lighting.lights import DirectionalLight, LightSet
+from glitchygames.lighting.scene import SpriteLighting, default_lighting_settings
 from glitchygames.sprites import (
     AnimatedSpriteInterface,
     BitmappySprite,
@@ -36,7 +40,7 @@ from glitchygames.sprites.animated import (
     frame_tables_in_load_order,
 )
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE, SHARED_SPRITE_FIELDS
-from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.frame import SharedFrameSurfaces, SpriteFrame
 from glitchygames.sprites.pixel_utils import (
     OPAQUE_FRAME_DEPTH,
     OPAQUE_FRAME_MASKS,
@@ -2773,11 +2777,11 @@ class TestAnimatedSpriteVisiblePixelHitbox:
 
         assert sprite.hitbox == pygame.Rect(9, 12, 30, 54)
 
-    def test_hitbox_flip_x_defaults_to_false(self):
+    def test_mirrored_defaults_to_false(self):
         """Unflipped sprites keep their hitboxes where the TOML puts them."""
-        assert AnimatedSprite().hitbox_flip_x is False
+        assert AnimatedSprite().mirrored is False
 
-    def test_hitbox_flip_x_mirrors_explicit_hitbox_within_drawn_width(self):
+    def test_mirrored_mirrors_explicit_hitbox_within_drawn_width(self):
         """Facing left, a 2x sprite's hitbox is mirrored inside its 32 px drawn width."""
         sprite = AnimatedSprite()
         frame = self._frame_with_visible_box(
@@ -2786,18 +2790,18 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
         sprite.scale = 2
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         # Drawn (6, 0, 22, 54) mirrored in 16 * 2 = 32 px: x = 32 - (6 + 22) = 4
         assert sprite.hitbox == pygame.Rect(4, 0, 22, 54)
 
-    def test_hitbox_flip_x_mirrors_default_and_trimmed_hitboxes(self):
+    def test_mirrored_mirrors_default_and_trimmed_hitboxes(self):
         """The default hitbox and the visible-pixel fallback are mirrored too."""
         sprite = AnimatedSprite()
         frame = self._frame_with_visible_box(pygame.Rect(3, 4, 10, 18))
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         assert sprite.hitbox == pygame.Rect(16 - (3 + 10), 4, 10, 18)
         sprite.default_hitbox = pygame.Rect(1, 2, 12, 20)
@@ -2819,7 +2823,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         assert sprite.common_hitbox_x_range() == (3, 10)
         sprite.scale = 2
         assert sprite.common_hitbox_x_range() == (6, 20)
-        sprite.hitbox_flip_x = True  # mirrored in 16 * 2 = 32 px
+        sprite.mirrored = True  # mirrored in 16 * 2 = 32 px
         assert sprite.common_hitbox_x_range() == (12, 26)
 
     def test_default_hitbox_wins_over_trimming(self):
@@ -3057,7 +3061,7 @@ class TestAnimatedSpriteFrameAnchor:
         pygame.Rect(0, 5, 19, 19),
     )
 
-    def _sprite(self, frame_anchor, *, scale=1, hitbox_flip_x=False):
+    def _sprite(self, frame_anchor, *, scale=1, mirrored=False):
         """A three-frame sprite in one animation, anchored as given.
 
         Returns:
@@ -3074,7 +3078,7 @@ class TestAnimatedSpriteFrameAnchor:
         sprite.set_animation('cycle')
         sprite.frame_anchor = frame_anchor
         sprite.scale = scale
-        sprite.hitbox_flip_x = hitbox_flip_x
+        sprite.mirrored = mirrored
         return sprite
 
     @staticmethod
@@ -3113,22 +3117,20 @@ class TestAnimatedSpriteFrameAnchor:
             sprite.set_frame(frame_index)
             frame = sprite.get_current_frame()
             hitbox_points.append(
-                self._anchor_point(
-                    sprite.hitbox, sprite.frame_anchor, mirrored=sprite.hitbox_flip_x
-                )
+                self._anchor_point(sprite.hitbox, sprite.frame_anchor, mirrored=sprite.mirrored)
             )
             # Where the frame's visible pixels land when drawn at rect = position + draw_offset
             visible = frame.image.get_bounding_rect()
             scale = sprite.scale
             drawn_x = visible.x * scale
-            if sprite.hitbox_flip_x:
+            if sprite.mirrored:
                 drawn_x = frame.rect.width * scale - (drawn_x + visible.width * scale)
             drawn = pygame.Rect(
                 drawn_x, visible.y * scale, visible.width * scale, visible.height * scale
             )
             drawn.move_ip(sprite.draw_offset)
             drawn_points.append(
-                self._anchor_point(drawn, sprite.frame_anchor, mirrored=sprite.hitbox_flip_x)
+                self._anchor_point(drawn, sprite.frame_anchor, mirrored=sprite.mirrored)
             )
         return hitbox_points, drawn_points
 
@@ -3177,7 +3179,7 @@ class TestAnimatedSpriteFrameAnchor:
 
     def test_left_anchor_on_a_flipped_sprite_keeps_the_visual_right_edge(self):
         """Mirrored drawing: LEFT (computed in authored space) pins the on-screen right edge."""
-        sprite = self._sprite(FrameAnchor.LEFT, hitbox_flip_x=True)
+        sprite = self._sprite(FrameAnchor.LEFT, mirrored=True)
         right_edges = set()
         drawn_right_edges = set()
         for frame_index in range(len(self.FRAME_HITBOXES)):
@@ -3216,7 +3218,7 @@ class TestAnimatedSpriteFrameAnchor:
         sprite.set_animation('cycle')
         sprite.frame_anchor = frame_anchor
         sprite.scale = 2
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
 
         hitbox_points, drawn_points = self._points_per_frame(sprite)
 
@@ -5336,3 +5338,392 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
         large = self._logged_characters(caplog, size=64)
 
         assert large - small < 64
+
+
+# Lighting (glitchygames/lighting/scene.py): a sprite its scene lights draws its lit frame; the
+# compile names each shared frame, so lighting never reads a shared frame's pixels
+
+LIGHT_FROM_THE_LEFT = LightSet(directionals=(DirectionalLight(direction=(1.0, 0.0, -1.0)),))
+
+
+def _sprite_lighting(*, light_set: LightSet = LIGHT_FROM_THE_LEFT) -> SpriteLighting:
+    """A binding at the world origin, scale 1, the default settings.
+
+    Returns:
+        SpriteLighting: The binding.
+
+    """
+    return SpriteLighting(
+        light_set=light_set,
+        sprite_world_x=0.0,
+        sprite_world_y=0.0,
+        scale=1,
+        settings=default_lighting_settings(),
+    )
+
+
+def _bumpy_surface(*, depth: int = 32) -> pygame.Surface:
+    """A 6x6 frame built in code: a red square with a blue middle, on magenta.
+
+    Returns:
+        pygame.Surface: The frame.
+
+    """
+    surface = pygame.Surface((6, 6), depth=depth)
+    surface.fill((255, 0, 255))
+    surface.fill((200, 40, 40), pygame.Rect(1, 1, 4, 4))
+    surface.fill((40, 60, 200), pygame.Rect(2, 2, 2, 2))
+    surface.set_colorkey((255, 0, 255))
+    return surface
+
+
+def _rgba_bytes(surface: pygame.Surface) -> bytes:
+    return pygame.image.tobytes(surface, 'RGBA')
+
+
+class TestSharedFrameFingerprints:
+    """Each frame of a compile is named by the compile's key with its animation and index."""
+
+    def test_sprites_of_one_text_share_each_frames_fingerprint(self):
+        """Two loads of one text name each frame alike; the frames of one load differ."""
+        first = AnimatedSprite(groups=None)
+        first.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        second = AnimatedSprite(groups=None)
+        second.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        names = [
+            frame.shared_surfaces.fingerprint
+            for frames in first.animation_data.values()
+            for frame in frames
+        ]
+        assert names == [
+            frame.shared_surfaces.fingerprint
+            for frames in second.animation_data.values()
+            for frame in frames
+        ]
+        assert all(name is not None for name in names)
+        assert len(set(names)) == len(names) == 3
+
+    def test_another_text_or_class_names_its_frames_apart(self):
+        """A changed text, or another loading class, never shares a frame's fingerprint."""
+
+        class Walker(AnimatedSprite):
+            """Another loading class."""
+
+        plain = AnimatedSprite(groups=None)
+        plain.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        subclassed = Walker(groups=None)
+        subclassed.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        changed = AnimatedSprite(groups=None)
+        changed.load_text(text=TWO_ANIMATIONS_TOML + '\n', source_name='walker.toml')
+
+        fingerprint = plain.animation_data['walk'][0].shared_surfaces.fingerprint
+        assert fingerprint != subclassed.animation_data['walk'][0].shared_surfaces.fingerprint
+        assert fingerprint != changed.animation_data['walk'][0].shared_surfaces.fingerprint
+
+    def test_a_frame_whose_pixels_are_written_has_no_fingerprint(self):
+        """Writing a frame's pixels makes them its own: the compile no longer names them."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        frame = sprite.animation_data['walk'][0]
+
+        frame.pixels[0] = (1, 2, 3)
+
+        assert frame.shared_surfaces is None
+        assert SpriteFrame(pygame.Surface((2, 2))).shared_surfaces is None
+
+
+class TestLitDrawing:
+    """drawn_frame_surface() with and without the scene's lighting."""
+
+    def test_a_sprite_without_lighting_draws_its_cached_unlit_frame(self):
+        """No binding: drawn_frame_surface() is the unlit cache's surface itself."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        assert sprite.lighting is None
+        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+
+    def test_a_bound_sprite_draws_its_lit_frame_and_unbinding_restores_it(self):
+        """Binding relights image; unbinding puts the unlit frame back, the rect never moved."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+        unlit = _rgba_bytes(sprite.drawn_frame_surface())
+        rect = sprite.rect.copy()
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.lighting is not None
+        assert sprite.image is sprite.drawn_frame_surface()
+        assert _rgba_bytes(sprite.image) != unlit
+        assert sprite.rect == rect
+
+        sprite.set_lighting(lighting=None)
+
+        assert _rgba_bytes(sprite.image) == unlit
+        assert sprite.image is sprite._get_current_surface()
+        assert sprite.rect == rect
+
+    def test_a_frame_of_the_sprites_own_is_keyed_by_its_pixels(self, mocker):
+        """A frame no compile names is fingerprinted from its drawn pixels, once per relight."""
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+        expected = hashlib.sha256(_rgba_bytes(sprite._get_current_surface())).hexdigest()
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.drawn_frame_surface()
+
+        assert light_frames.call_count == 1
+        assert light_frames.call_args.kwargs['frame_fingerprint'] == expected
+
+    def test_a_shared_frame_is_lit_by_its_compile_name(self, mocker):
+        """A shared frame is keyed by its fingerprint, its pixels never read for it."""
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert light_frames.call_args.kwargs['frame_fingerprint'] == (
+            sprite.get_current_frame().shared_surfaces.fingerprint
+        )
+
+    def test_a_frame_under_24_bits_draws_unlit(self):
+        """The pipeline lights 24- and 32-bit frames: an 8-bit one draws as it is."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface(depth=8))])
+        sprite.set_animation('still')
+        unlit = _rgba_bytes(sprite.drawn_frame_surface())
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+        assert _rgba_bytes(sprite.image) == unlit
+
+    def test_a_bound_sprite_without_frames_draws_its_default_surface(self):
+        """Nothing to light: the default surface, and no redraw."""
+        sprite = AnimatedSprite(groups=None)
+
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+
+    def test_lit_frames_are_cached_until_the_surface_cache_is_cleared(self, mocker):
+        """One relight per frame and light; clearing or renaming drops the lit frames too."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        sprite.set_lighting(lighting=_sprite_lighting())
+        light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+
+        first = sprite.drawn_frame_surface()
+        assert sprite.drawn_frame_surface() is first
+        light_frames.assert_not_called()
+
+        sprite.clear_surface_cache()
+        # At scale 1 the lit frame is the shared cache's own surface: asked for again, not new
+        assert sprite.drawn_frame_surface() is first
+        assert light_frames.call_count == 1
+        sprite.rename_animation(old_name='walk', new_name='stride')
+        sprite.drawn_frame_surface()
+
+        assert light_frames.call_count == 2
+
+    def test_a_new_frame_is_drawn_lit(self):
+        """A frame change while bound draws the new frame lit."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        sprite.set_frame(1)
+
+        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.lighting is not None
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            sprite.lighting.lit_surface(
+                frame_surface=sprite.get_current_frame().shared_drawn_surface,
+                frame_fingerprint=sprite.get_current_frame().shared_surfaces.fingerprint,
+                flipped=False,
+            )
+        )
+
+
+class TestLook:
+    """mirrored and alpha: the look the engine gives image after lighting."""
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        return sprite
+
+    def test_no_look_draws_the_frame_itself(self):
+        """Unmirrored and unfaded, image is drawn_frame_surface() itself."""
+        sprite = self._walker()
+
+        assert (sprite.mirrored, sprite.alpha) == (False, None)
+        assert sprite.image is sprite.drawn_frame_surface()
+
+    def test_mirroring_rebuilds_image_once_and_keeps_the_rect(self, mocker):
+        """A new mirror redraws image mirrored and marks it dirty; the same value does nothing."""
+        sprite = self._walker()
+        rect = sprite.rect.copy()
+        sprite.dirty = 0
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.mirrored = True
+        sprite.mirrored = True
+
+        assert looks.call_count == 1
+        assert sprite.dirty == 1
+        assert sprite.rect == rect
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
+        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+
+        sprite.mirrored = False
+
+        assert sprite.image is sprite.drawn_frame_surface()
+
+    def test_sprites_of_one_compile_share_one_mirror_per_frame(self, mocker):
+        """Two sprites mirroring one frame flip it once between them, and keep it."""
+        flips = mocker.spy(pygame.transform, 'flip')
+        first = self._walker()
+        second = self._walker()
+
+        first.mirrored = True
+        second.mirrored = True
+        first.set_frame(1)
+        first.set_frame(0)
+        first.clear_surface_cache()
+        first._last_drawn_frame = None
+        first._update_surface_and_mark_dirty()
+
+        assert first.image is second.image
+        # Frame 0 once for both sprites, frame 1 once
+        assert flips.call_count == 2
+
+    def test_a_scaled_sprite_mirrors_its_own_frames(self):
+        """At scale 2 the mirror is the sprite's own, of its scaled frame."""
+        first = self._walker()
+        second = self._walker()
+        first.scale = 2
+        second.scale = 2
+
+        first.mirrored = True
+        second.mirrored = True
+
+        assert first.image is not second.image
+        assert _rgba_bytes(first.image) == _rgba_bytes(
+            pygame.transform.flip(first.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_a_frame_of_its_own_is_mirrored_by_the_sprite(self):
+        """A frame no compile shares is mirrored by the sprite, kept in its surface cache."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
+        sprite.set_animation('still')
+
+        sprite.mirrored = True
+
+        assert sprite.image is sprite._get_current_surface(mirrored=True)
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_fading_draws_a_faded_copy_and_never_the_cached_frame(self):
+        """A fade draws a faded copy; None draws the frame itself again."""
+        sprite = self._walker()
+        sprite.dirty = 0
+
+        sprite.alpha = 100
+
+        assert sprite.dirty == 1
+        assert sprite.image is not sprite.drawn_frame_surface()
+        assert sprite.image.get_alpha() == 100
+        assert sprite.drawn_frame_surface().get_alpha() in {None, 255}
+
+        sprite.alpha = None
+
+        assert sprite.image is sprite.drawn_frame_surface()
+
+    def test_a_new_frame_keeps_the_look(self):
+        """A frame change draws the new frame mirrored and faded."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.alpha = 50
+
+        sprite.set_frame(1)
+
+        assert sprite.image.get_alpha() == 50
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    @pytest.mark.parametrize('value', [-1, 256, 1.5, True, '100'])
+    def test_alpha_refuses_a_value_outside_0_to_255(self, value):
+        """The fade is None or an int from 0 to 255."""
+        with pytest.raises(ValueError, match='alpha must be None or an int from 0 to 255'):
+            AnimatedSprite(groups=None).alpha = value
+
+    @pytest.mark.parametrize('value', [1, None, 'yes'])
+    def test_mirrored_refuses_anything_but_a_bool(self, value):
+        """The mirror is a bool."""
+        with pytest.raises(TypeError, match='mirrored must be a bool'):
+            AnimatedSprite(groups=None).mirrored = value
+
+    def test_the_old_hitbox_flip_x_name_fails_loudly(self):
+        """Reading or setting hitbox_flip_x names mirrored, never silently drawing unmirrored."""
+        sprite = AnimatedSprite(groups=None)
+
+        with pytest.raises(AttributeError, match=r'now AnimatedSprite\.mirrored'):
+            sprite.hitbox_flip_x = True
+        with pytest.raises(AttributeError, match=r'now AnimatedSprite\.mirrored'):
+            _ = sprite.hitbox_flip_x
+
+    def test_a_sprite_without_frames_keeps_its_image_when_its_look_changes(self):
+        """Nothing to draw: the default image stays."""
+        sprite = AnimatedSprite(groups=None)
+        image = sprite.image
+
+        sprite.mirrored = True
+        sprite.alpha = 10
+
+        assert sprite.image is image
+
+    def test_a_lit_mirror_is_kept_with_its_lit_frame(self):
+        """A bound, mirrored sprite reuses its lit mirror until the light changes."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        first = sprite.drawn_frame_with_look()
+
+        assert sprite.drawn_frame_with_look() is first
+        assert sprite.image is first
+        assert _rgba_bytes(first) == _rgba_bytes(
+            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+        )
+
+    def test_a_shared_frame_without_a_drawn_surface_has_no_mirror(self):
+        """Nothing drawn to mirror: None."""
+        assert (
+            SharedFrameSurfaces(drawn_surface=None, fingerprint=None).mirrored_drawn_surface()
+            is None
+        )
+
+    def test_setting_the_same_fade_rebuilds_nothing(self, mocker):
+        """An unchanged alpha leaves image alone."""
+        sprite = self._walker()
+        sprite.alpha = 100
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.alpha = 100
+
+        looks.assert_not_called()

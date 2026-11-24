@@ -13,7 +13,7 @@ import weakref
 import pygame
 import pytest
 
-from zombies_aint_my_neighbors.kid import Kid, MirrorCache
+from zombies_aint_my_neighbors.kid import Kid
 from zombies_aint_my_neighbors.laser import LaserDot
 from zombies_aint_my_neighbors.neighbor import Neighbor
 from zombies_aint_my_neighbors.neighborhood import WALK_SPEED
@@ -33,32 +33,26 @@ from zombies_aint_my_neighbors.zombie import (
 SIXTIETH = 1.0 / 60.0
 
 
-@pytest.fixture
-def cache() -> MirrorCache:
-    """The scene's flip cache."""
-    return MirrorCache()
-
-
-def kid_at(cache: MirrorCache, x: float, y: float) -> Kid:
+def kid_at(x: float, y: float) -> Kid:
     """Return Dex standing at a place.
 
     Returns:
         The kid.
 
     """
-    kid = Kid(look_name='dex', world_x=x, world_y=y, mirror_cache=cache, groups=None)
+    kid = Kid(look_name='dex', world_x=x, world_y=y, groups=None)
     kid.dt_tick(0.0)
     return kid
 
 
-def zombie_at(cache: MirrorCache, x: float, y: float) -> Zombie:
+def zombie_at(x: float, y: float) -> Zombie:
     """Return a Lawn Zombie at a place.
 
     Returns:
         The zombie.
 
     """
-    return Zombie(world_x=x, world_y=y, mirror_cache=cache, groups=None)
+    return Zombie(world_x=x, world_y=y, groups=None)
 
 
 def shamble(zombie: Zombie, kids: list[Kid], *, seconds: float) -> None:
@@ -68,10 +62,10 @@ def shamble(zombie: Zombie, kids: list[Kid], *, seconds: float) -> None:
         zombie.dt_tick(SIXTIETH)
 
 
-def test_a_zombie_shambles_toward_a_kid_at_zombie_speed(cache):
+def test_a_zombie_shambles_toward_a_kid_at_zombie_speed():
     """A second of chasing a kid to its right covers the zombie's speed."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    kid = kid_at(cache, 500.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
+    kid = kid_at(500.0, 100.0)
 
     shamble(zombie, [kid], seconds=1.0)
 
@@ -84,11 +78,11 @@ def test_a_zombie_is_slower_than_a_kid():
     assert ZOMBIE_SPEED < WALK_SPEED / 2
 
 
-def test_a_zombie_chases_the_nearest_standing_kid(cache):
+def test_a_zombie_chases_the_nearest_standing_kid():
     """Of two kids, the nearer; once that one is knocked out, the other."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    near = kid_at(cache, 160.0, 100.0)
-    far = kid_at(cache, 100.0, 400.0)
+    zombie = zombie_at(100.0, 100.0)
+    near = kid_at(160.0, 100.0)
+    far = kid_at(100.0, 400.0)
 
     shamble(zombie, [near, far], seconds=0.25)
     assert zombie.facing is ZombieFacing.RIGHT
@@ -98,10 +92,10 @@ def test_a_zombie_chases_the_nearest_standing_kid(cache):
     assert zombie.facing is ZombieFacing.DOWN
 
 
-def test_a_zombie_stands_when_no_kid_is_up(cache):
+def test_a_zombie_stands_when_no_kid_is_up():
     """With every kid knocked out, the zombie holds still on walk frame 0 (its idle, BOM 5.1)."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    kid = kid_at(cache, 300.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
+    kid = kid_at(300.0, 100.0)
     kid.knock_out()
 
     shamble(zombie, [kid], seconds=0.5)
@@ -120,21 +114,21 @@ def test_a_zombie_stands_when_no_kid_is_up(cache):
         ((400.0, 100.0), ZombieFacing.RIGHT, 'walk_left'),
     ],
 )
-def test_a_zombie_faces_the_way_it_shambles(cache, kid_place, facing, animation):
+def test_a_zombie_faces_the_way_it_shambles(kid_place, facing, animation):
     """Four facings; right plays the left walk, mirrored."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
 
-    shamble(zombie, [kid_at(cache, *kid_place)], seconds=0.1)
+    shamble(zombie, [kid_at(*kid_place)], seconds=0.1)
 
     assert zombie.facing is facing
     assert zombie.current_animation == animation
 
 
-def test_a_zombie_facing_right_shows_its_left_frame_mirrored(cache):
-    """Right is left flipped, through the scene's cache, with the hitbox flipped."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+def test_a_zombie_facing_right_shows_its_left_frame_mirrored():
+    """Right is left flipped, by the engine's mirrored, with the hitbox flipped."""
+    zombie = zombie_at(100.0, 100.0)
 
-    shamble(zombie, [kid_at(cache, 400.0, 100.0)], seconds=0.1)
+    shamble(zombie, [kid_at(400.0, 100.0)], seconds=0.1)
 
     mirrored = pygame.transform.flip(zombie.drawn_frame_surface(), flip_x=True, flip_y=False)
     width, height = mirrored.get_size()
@@ -143,13 +137,13 @@ def test_a_zombie_facing_right_shows_its_left_frame_mirrored(cache):
         for y in range(height)
         for x in range(width)
     )
-    assert zombie.hitbox_flip_x
+    assert zombie.mirrored
 
 
-def test_a_grab_plays_then_the_zombie_walks_on(cache):
+def test_a_grab_plays_then_the_zombie_walks_on():
     """The lunge and clamp (0.2 s), then the shamble again."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    kid = kid_at(cache, 100.0, 300.0)
+    zombie = zombie_at(100.0, 100.0)
+    kid = kid_at(100.0, 300.0)
     shamble(zombie, [kid], seconds=0.1)
 
     zombie.grab()
@@ -160,10 +154,10 @@ def test_a_grab_plays_then_the_zombie_walks_on(cache):
     assert zombie.current_animation == 'walk_down'
 
 
-def test_a_grabbing_zombie_stands_still(cache):
+def test_a_grabbing_zombie_stands_still():
     """While it grabs, the zombie does not move."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    kid = kid_at(cache, 100.0, 300.0)
+    zombie = zombie_at(100.0, 100.0)
+    kid = kid_at(100.0, 300.0)
     zombie.grab()
     before = (zombie.world_x, zombie.world_y)
 
@@ -172,25 +166,25 @@ def test_a_grabbing_zombie_stands_still(cache):
     assert (zombie.world_x, zombie.world_y) == before
 
 
-def test_touching_means_the_hitboxes_meet_with_the_forgiveness_margin(cache):
+def test_touching_means_the_hitboxes_meet_with_the_forgiveness_margin():
     """Overlapping bodies touch; frames that only brush within the margin do not."""
-    zombie = zombie_at(cache, 100.0, 100.0)
-    overlapping = kid_at(cache, 110.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
+    overlapping = kid_at(110.0, 100.0)
     # Both bodies are 20 wide from x+6 (106-126 and 122-142): they overlap by 4 px, which the
     # 4 px margin on each side forgives
-    brushing = kid_at(cache, 116.0, 100.0)
-    apart = kid_at(cache, 300.0, 100.0)
+    brushing = kid_at(116.0, 100.0)
+    apart = kid_at(300.0, 100.0)
 
     assert touches(zombie=zombie, kid=overlapping)
     assert not touches(zombie=zombie, kid=brushing)
     assert not touches(zombie=zombie, kid=apart)
 
 
-def test_a_zombie_never_walks_faster_diagonally(cache):
+def test_a_zombie_never_walks_faster_diagonally():
     """Chasing diagonally covers the same distance a second."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
 
-    shamble(zombie, [kid_at(cache, 500.0, 500.0)], seconds=1.0)
+    shamble(zombie, [kid_at(500.0, 500.0)], seconds=1.0)
 
     travelled = math.hypot(zombie.world_x - 100.0, zombie.world_y - 100.0)
     assert travelled == pytest.approx(ZOMBIE_SPEED, abs=1.0)
@@ -215,9 +209,9 @@ def visible_and_clear_pixels(surface: pygame.Surface) -> tuple[tuple[int, int], 
     return drawn, clear
 
 
-def test_a_zapped_zombie_crumbles(cache):
+def test_a_zapped_zombie_crumbles():
     """One zap: it plays crumble, facing down, never mirrored."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
     zombie.facing = ZombieFacing.RIGHT
     zombie.dt_tick(SIXTIETH)
 
@@ -226,30 +220,30 @@ def test_a_zapped_zombie_crumbles(cache):
 
     assert zombie.current_animation == 'crumble'
     assert zombie.is_dying
-    assert zombie.hitbox_flip_x is False
+    assert zombie.mirrored is False
 
 
-def test_a_dying_zombies_animation_is_its_crumble(cache):
+def test_a_dying_zombies_animation_is_its_crumble():
     """Asked for its animation while it crumbles, a zombie names its crumble."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
 
     zombie.zap()
 
     assert zombie.animation_name() == 'crumble'
 
 
-def test_a_crumbling_zombie_takes_no_second_zap(cache):
+def test_a_crumbling_zombie_takes_no_second_zap():
     """A zap passing a dying zombie is not spent on it."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
     zombie.zap()
 
     assert not zombie.zap()
 
 
-def test_a_crumbling_zombie_neither_chases_nor_touches(cache):
+def test_a_crumbling_zombie_neither_chases_nor_touches():
     """It stays where it fell, and a kid standing in it is not knocked out."""
-    kid = kid_at(cache, 100.0, 100.0)
-    zombie = zombie_at(cache, 100.0, 100.0)
+    kid = kid_at(100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
     zombie.zap()
 
     shamble(zombie, [kid], seconds=0.25)
@@ -258,10 +252,10 @@ def test_a_crumbling_zombie_neither_chases_nor_touches(cache):
     assert not touches(zombie=zombie, kid=kid)
 
 
-def test_a_zapped_zombie_flashes_white_for_its_flash_time(cache):
+def test_a_zapped_zombie_flashes_white_for_its_flash_time():
     """For 0.05 s its drawn pixels are white and its clear ones stay clear; then it crumbles."""
     assert FLASH_SECONDS == 0.05
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
     zombie.zap()
     zombie.dt_tick(SIXTIETH)
     drawn, clear = visible_and_clear_pixels(zombie.drawn_frame_surface())
@@ -273,9 +267,9 @@ def test_a_zapped_zombie_flashes_white_for_its_flash_time(cache):
     assert zombie.image is zombie.drawn_frame_surface()
 
 
-def test_the_crumble_lasts_its_five_frames_then_the_slippers_fade(cache):
+def test_the_crumble_lasts_its_five_frames_then_the_slippers_fade():
     """30 frames of crumble at full strength; then each frame fainter than the last."""
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
     zombie.zap()
     for _ in range(round(CRUMBLE_SECONDS / SIXTIETH)):
         zombie.dt_tick(SIXTIETH)
@@ -288,14 +282,14 @@ def test_the_crumble_lasts_its_five_frames_then_the_slippers_fade(cache):
     assert all(later < earlier for earlier, later in itertools.pairwise(alphas))
 
 
-def test_a_faded_zombie_is_gone(cache):
+def test_a_faded_zombie_is_gone():
     """After its crumble and fade (1.0 s) it is gone: hidden, but still in its group.
 
     The scene's pool reuses it, and a sprite removed from every group must not be held
     (tests/replay/test_removed_sprites_are_freed.py), so it is hidden, never removed.
     """
     group = pygame.sprite.LayeredDirty()
-    zombie = Zombie(world_x=0.0, world_y=0.0, mirror_cache=cache, groups=group)
+    zombie = Zombie(world_x=0.0, world_y=0.0, groups=group)
     zombie.zap()
     total = round((CRUMBLE_SECONDS + FADE_SECONDS) / SIXTIETH)
     for _ in range(total - 1):
@@ -309,10 +303,10 @@ def test_a_faded_zombie_is_gone(cache):
     assert zombie.alive()
 
 
-def test_a_faded_zombie_comes_back_fresh(cache):
+def test_a_faded_zombie_comes_back_fresh():
     """Reused from the pool: standing, walking, untouched by its last life."""
     group = pygame.sprite.LayeredDirty()
-    zombie = Zombie(world_x=0.0, world_y=0.0, mirror_cache=cache, groups=group)
+    zombie = Zombie(world_x=0.0, world_y=0.0, groups=group)
     zombie.zap()
     for _ in range(round((CRUMBLE_SECONDS + FADE_SECONDS) / SIXTIETH)):
         zombie.dt_tick(SIXTIETH)
@@ -331,14 +325,14 @@ def test_a_faded_zombie_comes_back_fresh(cache):
     assert zombie.image is zombie.drawn_frame_surface()
 
 
-def test_a_zombie_chases_the_nearest_of_kids_and_standing_neighbors(cache):
+def test_a_zombie_chases_the_nearest_of_kids_and_standing_neighbors():
     """Feature plan 7: neighbors are prey too; a saved or lost one is not."""
     from zombies_aint_my_neighbors.neighbor import Neighbor
     from zombies_aint_my_neighbors.run_state import NeighborKind
 
-    kid = kid_at(cache, 400.0, 100.0)
+    kid = kid_at(400.0, 100.0)
     neighbor = Neighbor(kind=NeighborKind.PIZZA_TEEN, world_x=100.0, world_y=160.0, groups=None)
-    zombie = zombie_at(cache, 100.0, 100.0)
+    zombie = zombie_at(100.0, 100.0)
 
     zombie.chase(kids=[kid], neighbors=[neighbor], dt=0.5)
     assert zombie.facing is ZombieFacing.DOWN
@@ -374,10 +368,10 @@ def zombie_feet(zombie: Zombie) -> tuple[float, float]:
     return (zombie.world_x + 16, zombie.world_y + 48)
 
 
-def test_a_zombie_near_a_dot_chases_it_over_a_nearer_kid(cache):
+def test_a_zombie_near_a_dot_chases_it_over_a_nearer_kid():
     """The kid is right beside it; the dot 200 px off: it turns for the dot."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 440.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(440.0, 300.0)
     dot = dot_at(416.0, 348.0 + 200.0)
 
     zombie.chase(kids=[kid], dt=0.5, dots=[dot])
@@ -386,11 +380,11 @@ def test_a_zombie_near_a_dot_chases_it_over_a_nearer_kid(cache):
     assert zombie.world_y > 300.0
 
 
-def test_a_zombie_beyond_the_lures_reach_ignores_the_dot(cache):
+def test_a_zombie_beyond_the_lures_reach_ignores_the_dot():
     """250 px away (feet to dot), it keeps after the kid."""
     assert LURE_DISTANCE == 240
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     dot = dot_at(416.0, 348.0 + 250.0)
 
     zombie.chase(kids=[kid], dt=0.5, dots=[dot])
@@ -398,9 +392,9 @@ def test_a_zombie_beyond_the_lures_reach_ignores_the_dot(cache):
     assert zombie.facing is ZombieFacing.RIGHT
 
 
-def test_a_lured_zombie_stands_on_the_dot(cache):
+def test_a_lured_zombie_stands_on_the_dot():
     """It walks until its feet are on the dot, then stands still there."""
-    zombie = zombie_at(cache, 400.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
     dot = dot_at(500.0, 400.0)
 
     for _ in range(round(10.0 * 60)):
@@ -411,9 +405,9 @@ def test_a_lured_zombie_stands_on_the_dot(cache):
     assert not zombie.moving
 
 
-def test_a_zombie_goes_for_the_nearest_of_two_dots(cache):
+def test_a_zombie_goes_for_the_nearest_of_two_dots():
     """Two lit dots in reach: the nearer wins."""
-    zombie = zombie_at(cache, 400.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
     near = dot_at(416.0 - 100.0, 348.0)
     far = dot_at(416.0 + 200.0, 348.0)
 
@@ -422,10 +416,10 @@ def test_a_zombie_goes_for_the_nearest_of_two_dots(cache):
     assert zombie.facing is ZombieFacing.LEFT
 
 
-def test_a_dot_that_has_gone_out_lures_nobody(cache):
+def test_a_dot_that_has_gone_out_lures_nobody():
     """Only a shining dot pulls."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     dot = dot_at(416.0, 348.0 + 100.0)
     dot.go_out()
 
@@ -437,10 +431,10 @@ def test_a_dot_that_has_gone_out_lures_nobody(cache):
 # What a zombie chases (feature plan 10): a new target is a chance to groan
 
 
-def test_a_zombies_first_target_is_new(cache):
+def test_a_zombies_first_target_is_new():
     """Spawned, the first thing it sees to chase is new to it."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
 
     zombie.chase(kids=[kid], dt=SIXTIETH)
 
@@ -448,10 +442,10 @@ def test_a_zombies_first_target_is_new(cache):
     assert zombie.new_target
 
 
-def test_chasing_the_same_target_again_is_not_new(cache):
+def test_chasing_the_same_target_again_is_not_new():
     """Still after the same kid next frame: nothing new."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     zombie.chase(kids=[kid], dt=SIXTIETH)
 
     zombie.chase(kids=[kid], dt=SIXTIETH)
@@ -460,11 +454,11 @@ def test_chasing_the_same_target_again_is_not_new(cache):
     assert not zombie.new_target
 
 
-def test_turning_to_a_nearer_kid_is_a_new_target(cache):
+def test_turning_to_a_nearer_kid_is_a_new_target():
     """Another kid comes closer than the one it chased: that one is new."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    far = kid_at(cache, 600.0, 300.0)
-    near = kid_at(cache, 700.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    far = kid_at(600.0, 300.0)
+    near = kid_at(700.0, 300.0)
     zombie.chase(kids=[far, near], dt=SIXTIETH)
     assert zombie.target is far
 
@@ -475,10 +469,10 @@ def test_turning_to_a_nearer_kid_is_a_new_target(cache):
     assert zombie.new_target
 
 
-def test_a_laser_dot_is_a_new_target_and_so_is_the_kid_after_it(cache):
+def test_a_laser_dot_is_a_new_target_and_so_is_the_kid_after_it():
     """Lured off a kid by a dot, then back to the kid when the dot goes out: both are new."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     dot = dot_at(416.0, 348.0 + 100.0)
     zombie.chase(kids=[kid], dt=SIXTIETH)
 
@@ -492,10 +486,10 @@ def test_a_laser_dot_is_a_new_target_and_so_is_the_kid_after_it(cache):
     assert zombie.new_target
 
 
-def test_nobody_to_chase_is_no_target(cache):
+def test_nobody_to_chase_is_no_target():
     """With every kid down, it chases nothing, and nothing is new."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     zombie.chase(kids=[kid], dt=SIXTIETH)
     kid.knock_out(last_life=False)
 
@@ -505,10 +499,10 @@ def test_nobody_to_chase_is_no_target(cache):
     assert not zombie.new_target
 
 
-def test_a_grabbing_zombie_finds_nothing_new(cache):
+def test_a_grabbing_zombie_finds_nothing_new():
     """Busy grabbing, it does not look for anything, so nothing is new that frame."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     zombie.chase(kids=[kid], dt=SIXTIETH)
     zombie.grab()
 
@@ -517,10 +511,10 @@ def test_a_grabbing_zombie_finds_nothing_new(cache):
     assert not zombie.new_target
 
 
-def test_a_zombie_back_from_its_pool_starts_fresh(cache):
+def test_a_zombie_back_from_its_pool_starts_fresh():
     """Put away and spawned again, the kid it chased before is new to its new life."""
-    zombie = zombie_at(cache, 400.0, 300.0)
-    kid = kid_at(cache, 480.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
+    kid = kid_at(480.0, 300.0)
     zombie.chase(kids=[kid], dt=SIXTIETH)
     zombie.put_away()
     zombie.spawn_at(world_x=400.0, world_y=300.0)
@@ -532,7 +526,7 @@ def test_a_zombie_back_from_its_pool_starts_fresh(cache):
 
 
 @pytest.mark.parametrize('state', ['crumbling', 'grabbing', 'put away'])
-def test_a_zombie_keeps_no_target_alive_after_it_leaves_the_yard(cache, state):
+def test_a_zombie_keeps_no_target_alive_after_it_leaves_the_yard(state):
     """A neighbor it chased, rescued and gone, is freed whatever the zombie is doing.
 
     A crumbling or grabbing zombie stops looking, and a pooled one waits: none may keep its old
@@ -541,7 +535,7 @@ def test_a_zombie_keeps_no_target_alive_after_it_leaves_the_yard(cache, state):
     """
     group = pygame.sprite.LayeredDirty()
     neighbor = Neighbor(kind=NeighborKind.PIZZA_TEEN, world_x=500.0, world_y=300.0, groups=group)
-    zombie = zombie_at(cache, 400.0, 300.0)
+    zombie = zombie_at(400.0, 300.0)
     zombie.chase(kids=[], neighbors=[neighbor], dt=SIXTIETH)
     assert zombie.target is neighbor
     if state == 'crumbling':

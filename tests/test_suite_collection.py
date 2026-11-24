@@ -1080,10 +1080,6 @@ MEMBER_IMPORT_EXEMPT_NAMES: dict[str, dict[tuple[str, str], str]] = {
         ('brave_adventurer.player', 'Player'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('brave_adventurer_core', 'constants'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('brave_adventurer_papyrus.player', 'PapyrusPlayer'): GOLDEN_TRACE_WORLD_RULES_REASON,
-        (
-            'brave_adventurer_papyrus.sprite_utils',
-            'refresh_drawn_image',
-        ): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.constants', 'PLAYER_HEIGHT'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.constants', 'PLAYER_WIDTH'): GOLDEN_TRACE_WORLD_RULES_REASON,
         ('clockwork_keep.drawing', 'draw_tinker'): GOLDEN_TRACE_WORLD_RULES_REASON,

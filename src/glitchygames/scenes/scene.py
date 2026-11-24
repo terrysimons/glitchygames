@@ -42,6 +42,7 @@ from glitchygames.input.state import (
 )
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.interfaces import SceneInterface, SpriteInterface
+from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, make_opaque
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.randomness import restore_stream_states
@@ -3261,6 +3262,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # http://n0nick.github.io/blog/2012/06/03/quick-dirty-using-pygames-dirtysprite-layered/
         self.all_sprites = groups
 
+        # No lights: nothing is lit until the game gives the scene a light set
+        # (glitchygames/lighting/scene.py); update() refreshes which sprites are lit
+        self.lighting: SceneLighting = SceneLighting()
+
         # Initial screen state.
 
         screen = required(display_surface(), what=SCENE_SCREEN)
@@ -3580,6 +3585,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     @override
     def update(self: Self) -> None:
         """Update the active scene."""
+        # Bind or unbind each sprite's lighting, redrawing a lit sprite whose light key changed,
+        # before the sprites update (a scene without lights returns at once)
+        self.lighting.refresh(sprites=self.all_sprites)
+
         # Tweak to enable compound sprites to manage their own subsprites dirty states
         #
         # Ideally we'd just make dirty a property with a setter and getter on each

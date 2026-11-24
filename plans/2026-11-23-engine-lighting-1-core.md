@@ -46,9 +46,11 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
    exactly. Test in Task 6.
 3. **A point light at a pixel's own position** (distance zero): the minimum distance clamps the
    falloff; no infinity or NaN reaches the output. Test in Task 6.
-4. **A sprite drawn scaled and flipped** (Papyrus at scale, `hitbox_flip_x`): lighting runs on the
+4. **A sprite drawn scaled and flipped** (Papyrus at scale, `mirrored`): lighting runs on the
    native frame, normals flip with the sprite, and the lit frame is then scaled as the unlit one is.
-   Test in Task 8.
+   Test in Task 8. **(Changed in Task 8, owner 2026-11-24:** the engine owns flip and fade:
+   `AnimatedSprite.mirrored` (formerly `hitbox_flip_x`) and `alpha` apply when the engine builds
+   the image, after lighting, so games no longer flip or fade `image` themselves.)
 5. **A 1x1 sprite and a sprite one pixel wide**: shape and normals are defined (flat), no index
    errors. Test in Task 3.
 
@@ -336,8 +338,8 @@ and `tests/scenes/test_scene.py`.
 - `Scene.lighting: SceneLighting`, created empty in `Scene.__init__`.
 - `AnimatedSprite.drawn_frame_surface()`: unchanged when the sprite has no lighting binding; when
   bound (set by the scene's refresh), returns `light_frame(...).surface` for the current frame,
-  lit at native size, flipped normals when `hitbox_flip_x` (Review focus 4), then scaled as the
-  unlit frame is.
+  lit at native size (with mirrored lights when `mirrored`, equivalent to flipped normals; Review
+  focus 4), then scaled as the unlit frame is; `mirrored` and `alpha` apply after lighting.
 - The sprite's world position for lighting: `world_x`/`world_y` when `is_world_positioned(sprite)`,
   otherwise its `rect.topleft` (screen space, camera at the origin).
 - `Scene.update()`: before sprites update, for each sprite in `all_sprites`, binds or unbinds it per

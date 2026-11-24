@@ -251,7 +251,7 @@ class Tv(AnimatedSprite):
             self._started_animation = name
         AnimatedSprite.update(self, dt)
         self.flash_seconds = max(0.0, self.flash_seconds - dt)
-        frame = self.drawn_frame_surface()
+        frame = self.drawn_frame_with_look()
         image = white_silhouette(frame) if self.flash_seconds > TIME_TOLERANCE else frame
         if self.image is not image:
             self.image = image

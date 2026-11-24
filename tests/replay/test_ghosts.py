@@ -395,7 +395,7 @@ class TestAppearance:
     def test_default_appearance_of_an_animated_sprite(self):
         sprite = two_frame_sprite()
         sprite.set_frame(1)
-        sprite.hitbox_flip_x = True
+        sprite.mirrored = True
         assert default_appearance(sprite) == {
             'animation': 'walk',
             'frame': 1,

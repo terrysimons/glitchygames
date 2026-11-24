@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Self, override
-
-import pygame
+from typing import TYPE_CHECKING, Any, Self, override
 
 from brave_adventurer_papyrus.constants import (
     GRAVITY,
@@ -16,13 +14,13 @@ from brave_adventurer_papyrus.constants import (
     PAPYRUS_SCORPION_HEIGHT,
     SPRITES_DIR,
 )
-from brave_adventurer_papyrus.sprite_utils import (
-    prepare_papyrus_sprite,
-    refresh_drawn_image,
-)
+from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from glitchygames.checks import required
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
+
+if TYPE_CHECKING:
+    import pygame
 
 
 class PapyrusCobra(AnimatedSprite):
@@ -219,12 +217,9 @@ class PapyrusScorpion(AnimatedSprite):
             self.facing_right = True
 
         AnimatedSprite.update(self, dt)
-        refresh_drawn_image(self)
 
-        # Flip image when facing left, and mirror the hitbox with it
-        self.hitbox_flip_x = not self.facing_right
-        if not self.facing_right:
-            self.image = pygame.transform.flip(self.image, flip_x=True, flip_y=False)
+        # Face left mirrored: the engine mirrors the image, the hitbox and the lighting together
+        self.mirrored = not self.facing_right
 
     @override
     def update(self: Self, dt: float = 0.016) -> None:

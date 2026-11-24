@@ -42,9 +42,6 @@ from brave_adventurer.drawing import draw_player, draw_scarab
 from brave_adventurer.player import Player as AdventurerPlayer
 from brave_adventurer_core import constants as brave_core_constants
 from brave_adventurer_papyrus.player import PapyrusPlayer
-from brave_adventurer_papyrus.sprite_utils import (
-    refresh_drawn_image,
-)
 from clockwork_keep.constants import PLAYER_HEIGHT, PLAYER_WIDTH
 from clockwork_keep.drawing import draw_tinker
 from clockwork_keep.player import Tinker
@@ -809,14 +806,13 @@ def papyrus_running_and_falling_poses() -> tuple[int, frozenset[int]]:
     old_draw_offsets_y: set[int] = set()
     for facing_right in (True, False):
         player.facing_right = facing_right
-        player.hitbox_flip_x = not facing_right
+        player.mirrored = not facing_right
         edges: dict[str, dict[str, set[int]]] = {}
         for state in (*PAPYRUS_OLD_FALL_POSES, PapyrusPlayer.FALLING):
             edges[state] = {'left': set(), 'right': set()}
             player.set_animation(state)
             for frame_index in range(player.current_animation_frame_count):
                 player.set_frame(frame_index)
-                refresh_drawn_image(player)
                 offset_x, _ = collision_rect_offset(player)
                 hitbox_width = get_sprite_collision_rect(player).width
                 edges[state]['left'].add(offset_x)

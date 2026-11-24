@@ -74,8 +74,33 @@ frame's `image`, `rect`, `hitbox` or `pixels` changes that sprite's frame only.
 !!! warning "Never change `drawn_frame_surface()` in place"
 
     At scale 1 the surface a sprite draws is the compile's, shared by every sprite of that file.
-    A game that changes its image in place (`set_alpha`, `fill`) copies it first, as
-    Brave Adventurer Papyrus's fade does.
+    A game that composes its own image from it changes a copy (`fill`), never the surface; to
+    mirror or fade a sprite, set its look instead (below).
+
+## The look: `mirrored` and `alpha`
+
+An `AnimatedSprite`'s look is applied by the engine every time it builds `image`: after the frame
+is drawn (and lit, when its scene has lights), so a frame change or a moving light keeps it.
+
+- `mirrored` (a bool, default False) draws the sprite mirrored left to right, facing left, say.
+  The hitbox, `draw_offset` and the lighting follow it: a mirrored sprite is lit with its normals
+  mirrored, so light falls on the side of the drawn image it comes from. It replaces
+  `hitbox_flip_x`, from when games flipped `image` themselves; that name now raises an
+  `AttributeError` naming `mirrored`.
+- `alpha` (None, the default, or an int from 0 to 255) fades the whole sprite: image is a copy of
+  the frame with that surface alpha, the shared frame never changed. It is an int, checked when
+  set: a subclass that kept its own float `self.alpha` (a tweened fade, say) now raises a
+  `ValueError` and must rename it (Brave Adventurer's became `fade_alpha`, handed to `alpha`).
+- A mirrored frame is made once: unlit at scale 1, every sprite drawing the frame shares the
+  compile's mirror (four kids facing right flip each frame once between them); a lit or scaled
+  frame's mirror is the sprite's own.
+
+Setting either to a new value rebuilds `image` once and marks the sprite dirty. Neither changes
+`rect` or `visible`, so recordings (sprite ids, rects and visibility) are unchanged. With no look,
+`image` is `drawn_frame_surface()` itself. A game sets these instead of flipping or fading
+`image`; one that composes its own image (a white flash) composes it from
+`drawn_frame_with_look()`, so the mirror stays, and that image is replaced whenever the engine
+rebuilds `image`.
 
 ::: glitchygames.sprites.compiled_sprites
     options:

@@ -20,6 +20,8 @@ from glitchygames.engine_context import EngineContext
 from glitchygames.events import ALL_EVENTS, FPSEVENT
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.interfaces import SceneInterface
+from glitchygames.lighting.lights import DEFAULT_LIGHT_SET
+from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
@@ -837,6 +839,42 @@ class TestSceneAnimatesByTime:
         scene.update()
 
         update.assert_not_called()
+
+
+class TestSceneLighting:
+    """Every scene has lighting, empty at first, refreshed before its sprites update."""
+
+    def test_a_new_scene_has_lighting_without_lights(self):
+        """Scene.lighting exists from the start and lights nothing."""
+        scene = Scene()
+
+        assert isinstance(scene.lighting, SceneLighting)
+        assert scene.lighting.lights is None
+
+    def test_update_refreshes_the_lighting_before_the_sprites_update(self, mocker):
+        """The refresh sees the scene's sprites first, so their update draws them lit."""
+        scene = Scene()
+        sprite = TestSceneAnimatesByTime._two_frame_sprite(scene)
+        calls = []
+        mocker.patch.object(
+            scene.lighting, 'refresh', side_effect=lambda **_: calls.append('refresh')
+        )
+        mocker.patch.object(sprite, 'update', side_effect=lambda *_: calls.append('update'))
+
+        scene.update()
+
+        assert calls == ['refresh', 'update']
+        scene.lighting.refresh.assert_called_once_with(sprites=scene.all_sprites)
+
+    def test_a_scene_with_lights_draws_its_sprites_lit(self):
+        """Lights given, an update binds the scene's animated sprites."""
+        scene = Scene()
+        sprite = TestSceneAnimatesByTime._two_frame_sprite(scene)
+        scene.lighting.lights = DEFAULT_LIGHT_SET
+
+        scene.update()
+
+        assert sprite.lighting is not None
 
 
 class TestSceneCleanup:

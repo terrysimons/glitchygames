@@ -221,7 +221,7 @@ def default_appearance(sprite: object) -> dict[str, Any]:
 
     Returns:
         For an ``AnimatedSprite``: its ``animation`` name, ``frame`` index, ``flip_x``
-        (``hitbox_flip_x``, set by games that draw it facing left) and ``draw_offset`` (its
+        (``mirrored``: the engine draws it mirrored, facing left) and ``draw_offset`` (its
         frame anchor's offset, as a list). For any other sprite: ``{}``.
 
     """
@@ -231,7 +231,7 @@ def default_appearance(sprite: object) -> dict[str, Any]:
     return {
         'animation': sprite.current_animation,
         'frame': sprite.current_frame,
-        'flip_x': bool(sprite.hitbox_flip_x),
+        'flip_x': sprite.mirrored,
         'draw_offset': [draw_offset_x, draw_offset_y],
     }
 

@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Self, override
-
-import pygame
+from typing import TYPE_CHECKING, Any, Self, override
 
 from brave_adventurer_papyrus.constants import (
     GRAVITY,
@@ -17,10 +15,7 @@ from brave_adventurer_papyrus.constants import (
     SPRITES_DIR,
     STARTING_LIVES,
 )
-from brave_adventurer_papyrus.sprite_utils import (
-    prepare_papyrus_sprite,
-    refresh_drawn_image,
-)
+from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset
 from glitchygames.opacity import OPAQUE
@@ -32,6 +27,9 @@ from glitchygames.physics import (
 )
 from glitchygames.sprites import AnimatedSprite, FrameAnchor
 from glitchygames.world import CoordinateSpace
+
+if TYPE_CHECKING:
+    import pygame
 
 
 class PapyrusPlayer(AnimatedSprite):
@@ -114,8 +112,9 @@ class PapyrusPlayer(AnimatedSprite):
         self.bonus_points: int = 0
         self.max_distance: float = 0.0
 
-        # Visual effects
-        self.alpha: float = 255.0
+        # Visual effects: the respawn fade, 0-255, which the scene tweens; dt_tick hands it to
+        # the engine's alpha (AnimatedSprite.alpha is the engine's own, an int or None)
+        self.fade_alpha: float = 255.0
         self.is_respawning: bool = False
 
         # Start idle animation
@@ -213,28 +212,21 @@ class PapyrusPlayer(AnimatedSprite):
         context = self.physics.get_animation_context()
         state_machine.evaluate(context, dt)
 
-        # Advance TOML animation frames, then start from the drawn frame (the flip below
-        # makes a new surface, so it must start afresh each tick)
+        # Advance TOML animation frames; the engine draws image from the frame and the look
         AnimatedSprite.update(self, dt)
-        refresh_drawn_image(self)
 
-        # Flip image when facing left, and mirror the hitbox with it
-        self.hitbox_flip_x = not self.facing_right
-        if not self.facing_right:
-            self.image = pygame.transform.flip(self.image, flip_x=True, flip_y=False)
+        # Face left mirrored: the engine mirrors the image, the hitbox and the lighting together
+        self.mirrored = not self.facing_right
 
         # The frame and facing may have changed the hitbox's offset since physics clamped
         # against the world edge, so refit and clamp again with the hitbox now drawn
         self._fit_world_edge_to_hitbox()
         self._world_edge_bounds.apply(self.physics, dt)
 
-        # Apply alpha for respawn fade effect. set_alpha changes the surface in place, so an
-        # image that is still the engine's cached frame (not flipped) is copied first
-        alpha = round(self.alpha)
-        if alpha < OPAQUE:
-            if self.image is self.drawn_frame_surface():
-                self.image = self.image.copy()
-            self.image.set_alpha(alpha)
+        # The respawn fade is part of the look: the engine fades a copy, never the cached frame,
+        # and drawing the frame itself again once opaque
+        alpha = min(OPAQUE, max(0, round(self.fade_alpha)))
+        self.alpha = None if alpha == OPAQUE else alpha
 
     def jump(self) -> None:
         """Initiate a jump if the player is on the ground."""
