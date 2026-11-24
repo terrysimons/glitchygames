@@ -1782,6 +1782,16 @@ Loading and memory:
 
 ## Sprite color profiles and a glyph generator (the owner, 2026-11-16)
 
+### Waiting for the next sprite format change (remind the owner then)
+
+The owner asked (2026-11-23) to hold these until the sprite format changes for other reasons, and
+to be reminded at that time:
+
+- **Per-sprite lighting opt-in in the file.** Engine lighting (`plans/2026-11-23-engine-lighting.md`)
+  starts with every animated sprite in a lit scene lit and a code-side opt-out; the alternative the
+  owner saved is a key in the sprite file saying whether the sprite takes lighting.
+
+
 Being built: the approved master plan is `plans/2026-11-17-sprite-color-profiles.md`, on
 `feature/sprite-color-profiles` (what ships first, the converter and the AI's tools, and in what
 order). Part 1, sprites as text, is done (2026-11-17); what it left is in the master plan's

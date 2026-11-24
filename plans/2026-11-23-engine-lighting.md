@@ -1,0 +1,248 @@
+# Engine lighting: unshaded sprites, lit by the engine with real light — master plan
+
+- **Date:** 2026-11-23
+- **Status:** Draft for the owner's review. Nothing built.
+- **Branch:** `feature/mascot-demo` (the owner: everything in this round stays on this branch).
+- **Related:** the sprite color profiles plans
+  ([master](2026-11-17-sprite-color-profiles.md), [the converter](2026-11-20-sprite-color-profiles-2-converter.md),
+  owner decisions 2026-11-23 #3 and #4) and the glyph list (`plans/future-work.md`, "Sprite color
+  profiles and a glyph generator"). The Mascot demo: `src/demos/mascot-demo/`.
+
+Marking: **(owner)** the owner decided it, in their words where useful; **(proposal)** mine, open
+to change; unmarked text explains or connects.
+
+## 1. Intent
+
+The 2026-11-23 sprite rework baked shading into the art: each sprite file holds its colors already
+lit from the upper left. The owner reversed where that belongs:
+
+- **(owner)** "The sprite should store the un-shaded version and be shaded by the engine."
+- **(owner)** "Use real physics to simulate a light source. In fact, support multiple light
+  sources." "That should all happen internally in the engine."
+- **(owner)** "To support dynamic lighting, we need to be able to calculate and cache this on the
+  fly, almost similar to our load path, but taking a sprite as an input, and then returning an
+  'upgraded' sprite."
+- **(owner)** No 3D data in the files: "Let's give it a shot without the 3d data." The engine
+  works out each pixel's shape from the art.
+- **(owner)** No format changes: "I want to do it without any format changes."
+- **(owner)** The lit result in all three ways, held to the sprite's profile, free gradients, or a
+  per-scene choice: "I like all 3 options."
+- **(owner)** Built into the owl demo: "let's plan on building all of this into our owl demo app.
+  Let's plan this properly."
+
+Why it is better: the stored art stays flat (a material's own colors), so it is simple to edit,
+uses few colors, and converts cleanly between profiles; the look comes from one shared, tested
+engine path; and the same sprite looks right in a dim room, under a torch, or beside a glowing TV,
+because the light is the scene's, not the file's.
+
+## 2. Goals, non-goals, anti-goals
+
+**Goals**
+
+1. An engine lighting step: an unshaded sprite and a scene's lights in, a lit ("upgraded") sprite
+   out, computed on demand and cached, sharing the load path's shape and its cache discipline.
+2. Real light: point lights with inverse-square falloff, directional lights (a sun), ambient light;
+   diffuse (Lambert) and an optional specular highlight (Blinn-Phong); any number of lights, summed.
+3. Surface shape derived from the art alone (no format change).
+4. Glowing parts that lighting does not darken, and that may cast their own light.
+5. Three output modes: held to the sprite's profile, free 32-bit gradients, chosen per scene.
+6. The owl demo shows it: owls stored unshaded, lit by movable, colored lights, with the modes
+   switchable live.
+
+**Non-goals (this plan)**
+
+- Moving the rest of this round's reworked sprites (Zombies, Bitmappy, Paddleslap, Clockwork Keep,
+  Brave, Drawing Fire, the engine assets) to unshaded storage. **(owner)** That waits until the demo
+  proves lighting: a later sub-plan.
+- Shadows cast by one sprite onto another; GPU shaders (pygame has none usable in the browser or on
+  the Pi); normal maps or height data in files.
+- The QuickLook preview's lit view: on the backlog (`plans/future-work.md`, Sprite QuickLook); it
+  reuses this plan's default-sun case.
+
+**Anti-goals (a failure even if it works)**
+
+- Golden replays or recordings that stop matching because lighting differs between machines.
+- A frame that stalls: lighting recomputed every frame for sprites and lights that did not move.
+- Sprites that look worse lit than baked (muddy, flat, noisy) without a way to tune them.
+- A format change, or a second sprite format.
+
+## 3. Constraints (from the project)
+
+- **Determinism:** golden replays and the replay plugin compare recorded runs. Lit pixels must be
+  the same on every platform (macOS, Linux, Windows, the Pi, the browser's Pyodide).
+- **The browser:** Pyodide (Python 3.14, numpy available); no threads in the game (master plan,
+  decision 6).
+- **The Pi:** frame budget; the refresh plan's pacing.
+- **The engine context** (plans/2026-10-25-engine-context.md): caches are read-only, keyed by what
+  they compute, and listed in the process-state audit (`tests/test_process_state_guard.py`).
+- **Game code may not reach for the process's display** (`tests/test_workspace_config.py`).
+- numpy is already an engine dependency (audio uses it).
+
+## 4. Approaches
+
+1. **(chosen, proposal)** **Per-sprite lighting on the CPU with numpy, cached.** Each sprite's
+   current frame is lit as a whole array (albedo, a derived normal map, the lights in the sprite's
+   space) and the lit frame is cached by (frame, quantized light state, mode). It is the owner's
+   "sprite in, upgraded sprite out" shape, fits the load path and its cache, and costs nothing for
+   sprites and lights that did not move.
+2. **Screen-space (deferred) lighting.** Draw every sprite's albedo and normals to two screen-sized
+   buffers, then light the screen once. Scales with many lights and allows screen-space effects, but
+   is a large render-pipeline change, and without shaders a full-screen numpy pass per frame
+   (800 x 480 = 384,000 pixels per light) is too slow on the Pi and in the browser.
+3. **Precomputed light directions.** Bake each sprite under a fixed set of light directions at load
+   and blend at draw time. Fast, but not real point lights (no falloff, no position), so it fails
+   the owner's "real physics".
+
+Approach 1 keeps the render pipeline as it is, matches the owner's description, and caches well.
+
+## 5. Design
+
+### 5.1 The step: `light_sprite`
+
+**(proposal)** A new engine package, `glitchygames/lighting/`, pure numpy plus pygame surfaces at
+its edge:
+
+- `light_sprite(*, sprite, lights, mode) -> LitFrame` (names to settle in the sub-plan): the current
+  frame of an `AnimatedSprite` (its stored, unshaded pixels) and a `LightSet` in, the lit surface
+  out, from the cache when the inputs repeat.
+- **Where it hooks in (proposal, from the builder check):** inside `AnimatedSprite`. Games and
+  sprites read a frame through `drawn_frame_surface()` (`sprites/animated.py`) and assign it to
+  `image`, then fade, copy or tint it (Zombies, Brave, Clockwork Keep), so there is no central draw
+  point to intercept. Instead, a lit sprite's `drawn_frame_surface()` returns its lit frame (and
+  `_update_surface_and_mark_dirty` uses it), so every game's post-processing works on the lit
+  frame unchanged, `image`, `rect`, dirty tracking and hitbox stay one surface, and a sprite that is
+  not lit returns exactly today's surface (byte-identical).
+- **Which sprites are lit: (owner)** every `AnimatedSprite` in a scene that declares lights is lit,
+  and a sprite can opt out (UI, HUD, backgrounds); the opt-out is code-side (`lighting.exclude`,
+  name to settle). **(owner)** A per-sprite opt-in stored in the sprite file waits for the next
+  time the format changes for other reasons (a backlog to-do, with a reminder to the owner then).
+
+### 5.2 Surface shape from the art (no format change)
+
+**(owner)** No 3D data; **(proposal)** derived once per compiled frame, cached with the compile
+(it depends only on the stored pixels):
+
+1. **Regions:** each run of one color is a material region; the transparent key is outside.
+2. **Height:** each pixel's height is its distance (Euclidean distance transform) to the sprite's
+   silhouette edge and, more weakly, to its region's edge, smoothed; a pixel deep inside rises, an
+   edge pixel sits low. This is the bevel Zombies' shading pass computes (`art/shading.py`), made
+   general.
+3. **Normals:** the gradient of the height field (central differences), normalized, with z up.
+   A sprite drawn flipped flips its normals' x with it.
+4. **The distance transform (proposal):** written in numpy (no scipy, which is not a dependency and
+   must not be needed in Pyodide), exact and deterministic, starting from Zombies' `art/shading.py`
+   bevel as the reference.
+5. **Tuning without format changes:** a per-sprite (or per-region) shape setting in code, for
+   example a flatness factor for flat objects (a blade, a brick, a sign), which the side agent
+   warned a pillow-like guess will get wrong. **(owner)** "give it a shot": the demo judges it.
+
+### 5.3 Lights and the light model
+
+**(proposal)** Frozen pydantic models:
+
+- Lights live in **world coordinates** (`world.py`, `camera.py`), so a camera-following scene lights
+  sprites where they are in the world, not on the screen (proposal).
+- `PointLight(position, height, color, intensity)`: a world position plus a height above the play
+  plane (so a light can sit "in front of" the sprite); irradiance falls with the inverse square of
+  distance (with a small minimum distance so it never divides by zero).
+- `DirectionalLight(direction, color, intensity)`: a sun; the default when a lit scene declares
+  none is the upper left, matching the baked look.
+- `AmbientLight(color, intensity)`: a floor so nothing is pure black.
+- `LightSet`: the scene's lights, hashable, quantized for the cache key (position to whole pixels,
+  intensity and color to steps), so a light moving smoothly reuses lit frames when it moves less
+  than a step.
+
+Per pixel: `albedo * (ambient + sum over lights of light_color * intensity * max(0, n · l) *
+falloff)`, plus an optional Blinn-Phong specular term `light_color * ks * max(0, n · h)^shininess`
+(per-sprite setting in code); computed in linear light (sRGB decoded, then encoded), then clamped.
+
+### 5.4 Glow (emissive parts), without a format change
+
+**(owner)** No format change. **(proposal)** The game marks a sprite's glowing colors through the
+engine, per sprite file and class (glow belongs to the art, so every owl loaded from one file glows
+alike and shares its lit frames), for example `lighting.set_emissive(sprite_class_or_file,
+colors=(...))`; a light attached to one sprite instance is per instance: those
+pixels keep their stored color (lighting never darkens them), and a sprite may carry a `PointLight`
+that moves with it, lighting its neighbors (Kelvin's breath is not emissive; an owl's eyes, Nixie's
+filaments, Cinder's embers, Glamour's sheen highlights may be). Because it is code, not the file,
+the QuickLook preview cannot know a color glows; it lights everything (noted on the backlog item).
+
+### 5.5 The three output modes
+
+**(owner)** All three:
+
+- **Held to the profile:** the lit frame is reduced to its sprite's budget (8-bit+: up to 64 colors
+  per sprite, the NES master palette's count) by the converter's merge step (closest pairs in
+  OKLab, deterministic), so lit sprites keep a pixel-art look. **(proposal)** The palette is chosen
+  per animation and light state (not per frame), so colors do not flicker as the animation plays.
+  Depends on the converter (`2026-11-20-sprite-color-profiles-2-converter.md`, approved for this
+  branch, not built): its color math and merge step are built first (sub-plan 2's first task).
+- **Free gradients:** full 32-bit color.
+- **Per scene:** a scene chooses; the default is held to the profile.
+
+### 5.6 Caching and cost
+
+- Normal maps: per compiled frame, in or beside the compile cache (`ENGINE_SPRITE_CACHE`), read-only.
+- Lit frames: a new process cache (shaped like `SharedSpriteCache`, least recently used out past a
+  byte limit), keyed by (compiled frame fingerprint, scale, flip, mode, the file's glow settings, and
+  each light relative to the sprite **quantized coarsely** (proposal: direction in 64 angle steps,
+  distance in logarithmic bands, color and intensity in steps), so a walking owl under a still torch
+  reuses lit frames instead of relighting each pixel step); listed in the process-state audit.
+- A sprite and its lights that did not move hit the cache; measured cost targets per frame on the
+  Pi and in the browser come from the sub-plan's measurements, with the demo as the benchmark.
+
+### 5.7 Determinism
+
+**(proposal)** The risk is smaller than it looks: every game's golden replays kept matching through
+the 2026-11-23 art rework (pixels changed, nothing failed), so replays compare state and rects, not
+drawn pixels. Lighting computes in float64 numpy and rounds once to 8-bit channels at the end,
+with no platform-specific math (no `pow` on denormals, a fixed order of summing lights). A golden
+test lights reference sprites under fixed light sets and compares bytes on every CI platform; if
+platforms differ, the step moves to fixed-point integer math. Recordings stay comparable because
+lighting is a pure function of recorded state (sprite frames and light positions).
+
+### 5.8 The owl demo
+
+- **(owner)** The owls are re-exported unshaded from their generators. The generators live outside
+  the repository, in `~/Documents/lucid-circuit-mascots/characters/<owl>/` (one per owl, with
+  NOTES.md and MODEL.md); most are lit 3D-ish models whose albedo exports directly, and the round-1
+  owls (Nixie, Grimwire) are composed from colored parts, exporting each part's base ramp color; **(owner)** the current baked owl
+  files are kept as a backup. **(proposal)** In `src/demos/mascot-demo/originals/` (committed,
+  outside the package, so the wheel does not ship them, like `sheets/`).
+- **(proposal)** Demo controls (to settle in the sub-plan): a light that follows the mouse; keys to
+  add, remove and recolor lights; a key cycling the output mode (held, free); a key toggling
+  lighting off (the stored, flat art) to compare; each owl's glowing parts set through the engine.
+
+## 6. Sub-plans, in order
+
+1. **Lighting core:** `glitchygames/lighting/` (shape from art, lights, the light model, the cache),
+   with the free-gradients mode; the integration point in the scene's drawing; determinism golden.
+2. **Profile-held mode:** after (or with) the converter's color math and merge; the per-scene
+   choice.
+3. **Owl demo:** re-export the 33 owls unshaded, back up the baked originals, glow settings, the
+   demo's lights and controls.
+4. **Tuning:** shape settings for flat and sharp sprites, judged in the demo.
+5. **Later (owner: after the demo proves it):** move this round's reworked sprites to unshaded
+   storage (Zombies first: its rig already has the flat art); the QuickLook lit view.
+
+## 7. Tests (behaviors)
+
+- A flat-colored disc lit from the upper left is lighter on its upper-left rim than its lower right
+  (shape from art works); a sprite with no lights in the scene draws byte-identical to today.
+- Doubling a point light's distance quarters its contribution (inverse square); two lights add.
+- A glowing color is unchanged under any light; a sprite's own light brightens a neighbor.
+- Held-to-profile output never exceeds the sprite's profile budget; free output may.
+- The same sprite, frame and light set give the same lit bytes twice and on every CI platform
+  (golden); a cache hit returns the same object without recomputing.
+- The lit-frame cache is listed in the process-state audit and emptied by the test harness.
+- The owl demo: every owl file is unshaded (no baked light), the backups equal the pre-rework files
+  byte for byte, the controls do what the demo's README says.
+
+## 8. Open questions
+
+1. The demo's lighting controls (5.8): the owner's preferences.
+2. Where emissive colors are named for the owls (5.4): in the demo's code per owl, from each owl's
+   generator notes.
+3. Measured cost targets (5.6), from the sub-plan's measurements.
+4. ~~Whether lighting is on by default~~: decided (owner, 2026-11-23): on for every animated sprite
+   in a lit scene, with a code-side opt-out; opt-in in the file waits for a format change.
