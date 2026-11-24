@@ -32,10 +32,10 @@ from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR, SK
 from brave_adventurer_core.drawing import draw_pyramids, draw_sky
 from brave_adventurer_core.sounds import EFFECTS
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
-from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import bundled_font, render_line
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
-from glitchygames.scenes.builtin_scenes.game_over_scene import TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.sprites import Sprite
 
 if TYPE_CHECKING:
@@ -48,15 +48,15 @@ log = logging.getLogger('game')
 
 # The title, and the line of help under the cards
 TITLE_TEXT = 'BRAVE ADVENTURER'
-TITLE_FONT_SIZE = 72
+TITLE_FONT_SIZE = 46
 TITLE_CENTER_Y = 70
 # Drawn this far down and right of the title, in HUD_SHADOW_COLOR, so it reads over the sky
 TITLE_SHADOW_OFFSET = 3
 SUBTITLE_TEXT = 'Choose your adventure'
-SUBTITLE_FONT_SIZE = 30
+SUBTITLE_FONT_SIZE = 18
 SUBTITLE_CENTER_Y = 120
 HELP_TEXT = 'Arrows or D-pad: choose    Return, Space or A: start    Q or Back: quit'
-HELP_FONT_SIZE = 24
+HELP_FONT_SIZE = 14
 HELP_BOTTOM_MARGIN = 28
 
 # The cards: one per game, stacked, centred
@@ -64,8 +64,8 @@ CARD_SIZE = (620, 96)
 CARD_TOP_Y = 160
 CARD_GAP = 20
 CARD_PADDING = 16
-CARD_NAME_FONT_SIZE = 40
-CARD_DESCRIPTION_FONT_SIZE = 26
+CARD_NAME_FONT_SIZE = 25
+CARD_DESCRIPTION_FONT_SIZE = 15
 CARD_BORDER_RADIUS = 10
 # The chosen card: a darker panel with a gold border and a gold name; the other is fainter
 CHOSEN_PANEL_COLOR = (20, 16, 8, 190)
@@ -186,8 +186,10 @@ class GameChoiceCard(Sprite):
         )
         self.choice = choice
         self.selected = selected
-        self._name_font = pygame.font.Font(None, CARD_NAME_FONT_SIZE)
-        self._description_font = pygame.font.Font(None, CARD_DESCRIPTION_FONT_SIZE)
+        self._name_font = bundled_font(bold=True, size=CARD_NAME_FONT_SIZE, relative=True)
+        self._description_font = bundled_font(
+            bold=True, size=CARD_DESCRIPTION_FONT_SIZE, relative=True
+        )
         self._draw()
 
     def select(self: Self, *, selected: bool) -> None:
@@ -213,11 +215,9 @@ class GameChoiceCard(Sprite):
         pygame.draw.rect(
             image, border_color, card_rect, width=border_width, border_radius=CARD_BORDER_RADIUS
         )
-        name = self._name_font.render(self.choice.title, FontManager.antialias(), name_color)
-        description = self._description_font.render(
-            self.choice.description,
-            FontManager.antialias(),
-            DESCRIPTION_COLOR,
+        name = render_line(font=self._name_font, text=self.choice.title, color=name_color)
+        description = render_line(
+            font=self._description_font, text=self.choice.description, color=DESCRIPTION_COLOR
         )
         image.blit(name, (CARD_PADDING, CARD_PADDING))
         image.blit(
@@ -271,7 +271,7 @@ class TitleScene(Scene):
         TitleBackdrop(size=(self.screen_width, self.screen_height), groups=self.all_sprites)
         for color, offset in ((HUD_SHADOW_COLOR, TITLE_SHADOW_OFFSET), (CHOSEN_NAME_COLOR, 0)):
             self.all_sprites.add(
-                TextSprite(
+                CenteredLineSprite(
                     TITLE_TEXT,
                     (center_x + offset, TITLE_CENTER_Y + offset),
                     color=color,
@@ -279,7 +279,7 @@ class TitleScene(Scene):
                 )
             )
         self.all_sprites.add(
-            TextSprite(
+            CenteredLineSprite(
                 SUBTITLE_TEXT,
                 (center_x, SUBTITLE_CENTER_Y),
                 color=HUD_TEXT_COLOR,
@@ -297,7 +297,7 @@ class TitleScene(Scene):
             for index, choice in enumerate(GAME_CHOICES)
         ]
         self.all_sprites.add(
-            TextSprite(
+            CenteredLineSprite(
                 HELP_TEXT,
                 (center_x, self.screen_height - HELP_BOTTOM_MARGIN),
                 color=HUD_TEXT_COLOR,

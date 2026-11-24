@@ -74,6 +74,10 @@ from glitchygames.events.touch import TouchEventManager
 from glitchygames.events.window import WindowEventManager
 from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import (
+    FONT_SYSTEM_MEANING_HEADER_FIELD,
+    FONT_SYSTEM_THREE_VALUE_MEANING,
+)
 from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import ReplayController
@@ -2480,6 +2484,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             'pygame_version': pygame.version.ver,
             'python_version': platform.python_version(),
             'screen_size': [self.screen_width, self.screen_height],
+            # Says --font-system's three values (auto, pygame, freetype) are what `options` holds;
+            # a recording without it is older, and its freetype replays as auto
+            FONT_SYSTEM_MEANING_HEADER_FIELD: FONT_SYSTEM_THREE_VALUE_MEANING,
             # Path options relative to the project root (stored_options)
             'options': {
                 str(name): json_safe_value(value)

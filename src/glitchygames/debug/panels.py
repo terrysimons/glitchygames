@@ -17,6 +17,7 @@ from glitchygames.collision.detection import is_world_rect_sprite, snapped_world
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.debug.protocols import HasPhysicsBody
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -120,6 +121,8 @@ AUDIO_CHANNEL_STOLEN_COLOR: Color = (255, 255, 255)
 AUDIO_PANEL_TOP = HUD_MARGIN + HUD_LINE_HEIGHT
 # Under All panels only the header is drawn, below the camera panel's three possible lines
 ALL_PANEL_AUDIO_HEADER_TOP = HUD_MARGIN + 4 * HUD_LINE_HEIGHT + HUD_MARGIN
+# The debug text's point size at the default --font-size (debug/overlay.py loads it)
+DEBUG_FONT_SIZE = 13
 AUDIO_HEADER_SCALE = 2  # the cache mode is drawn in type this many times larger
 AUDIO_SECTION_GAP = 4
 AUDIO_LABEL_WIDTH = 52
@@ -239,7 +242,7 @@ def draw_collision_panel(
     surface: pygame.Surface,
     scene: object,
     screen_offset: tuple[int, int],
-    font: pygame.font.Font,
+    font: TextFont,
 ) -> None:
     """Draw hitbox outlines coloured by collision layer, plus a legend.
 
@@ -252,7 +255,7 @@ def draw_collision_panel(
         surface (pygame.Surface): The presented frame to draw onto.
         scene (object): The active scene (its `all_sprites` and `collisions` are optional).
         screen_offset (tuple[int, int]): Extra offset applied to the whole frame.
-        font (pygame.font.Font): Font used for the legend.
+        font (TextFont): Font used for the legend.
 
     """
     collisions = getattr(scene, 'collisions', None)
@@ -320,7 +323,7 @@ def blit_text(
 
 
 def _draw_legend(
-    *, surface: pygame.Surface, layers: list[tuple[str, Color, list[Any]]], font: pygame.font.Font
+    *, surface: pygame.Surface, layers: list[tuple[str, Color, list[Any]]], font: TextFont
 ) -> None:
     """Draw one legend row per layer along the bottom-left, last layer lowest."""
     row_bottom = surface.get_height() - LEGEND_MARGIN
@@ -364,7 +367,7 @@ def draw_physics_panel(
     surface: pygame.Surface,
     scene: object,
     screen_offset: tuple[int, int],
-    font: pygame.font.Font,
+    font: TextFont,
 ) -> None:
     """Draw velocity arrows, ground state bars and velocity text for physics sprites.
 
@@ -376,7 +379,7 @@ def draw_physics_panel(
         surface (pygame.Surface): The presented frame to draw onto.
         scene (object): The active scene (its `all_sprites` and `collisions` are optional).
         screen_offset (tuple[int, int]): Extra offset applied to the whole frame.
-        font (pygame.font.Font): Font used for the velocity text.
+        font (TextFont): Font used for the velocity text.
 
     """
     for sprite in getattr(scene, 'all_sprites', ()):
@@ -487,7 +490,7 @@ def draw_camera_panel(
     surface: pygame.Surface,
     camera: Camera2D,
     screen_offset: tuple[int, int],
-    font: pygame.font.Font,
+    font: TextFont,
     frame_info: DebugFrameInfo,
 ) -> None:
     """Draw camera bounds, the lead crosshair and camera text readouts.
@@ -504,7 +507,7 @@ def draw_camera_panel(
         surface (pygame.Surface): The presented frame to draw onto.
         camera (Camera2D): The active camera.
         screen_offset (tuple[int, int]): Extra offset applied to the whole frame.
-        font (pygame.font.Font): Font used for the text readouts.
+        font (TextFont): Font used for the text readouts.
         frame_info (DebugFrameInfo): Supplies the mouse position and SCREEN shake offset.
 
     """
@@ -542,7 +545,7 @@ def draw_camera_panel(
 def _draw_text_lines(
     *,
     surface: pygame.Surface,
-    font: pygame.font.Font,
+    font: TextFont,
     lines: list[str],
     top: int,
     right_aligned: bool = False,
@@ -693,7 +696,7 @@ def draw_performance_panel(
     *,
     surface: pygame.Surface,
     overlay: DebugOverlay,
-    font: pygame.font.Font,
+    font: TextFont,
     frame_info: DebugFrameInfo,
 ) -> None:
     """Draw FPS text, the 1% low, optional audio/rumble lines and a frame-time graph.
@@ -706,7 +709,7 @@ def draw_performance_panel(
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
         overlay (DebugOverlay): The overlay holding the frame history.
-        font (pygame.font.Font): Font used for the text.
+        font (TextFont): Font used for the text.
         frame_info (DebugFrameInfo): Supplies the target FPS, audio readings and rumble levels.
 
     """
@@ -747,7 +750,7 @@ def draw_performance_panel(
 
 
 def draw_audio_header(
-    *, surface: pygame.Surface, font: pygame.font.Font, frame_info: DebugFrameInfo, top: int
+    *, surface: pygame.Surface, font: TextFont, frame_info: DebugFrameInfo, top: int
 ) -> int:
     """Draw the Audio panel's header: the cache mode in large type, then the engine's readings.
 
@@ -758,7 +761,7 @@ def draw_audio_header(
 
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
-        font (pygame.font.Font): Font used for the text.
+        font (TextFont): Font used for the text.
         frame_info (DebugFrameInfo): Supplies the audio snapshot.
         top (int): The y coordinate of the header's first line.
 
@@ -771,12 +774,12 @@ def draw_audio_header(
         return _draw_text_lines(surface=surface, font=font, lines=['audio: not started'], top=top)
 
     cache_mode_color = AUDIO_COMPILE_COLOR if audio.cache_mode.value == 'none' else HUD_TEXT_COLOR
-    cache_mode_text = font.render(
-        f'CACHE: {audio.cache_mode.value.upper()}',
-        antialias=FontManager.antialias(),
+    # Rendered at the larger size, not scaled up from the small one: scaling blurs antialiased text
+    large_text = render_line(
+        font=bundled_font(bold=False, size=DEBUG_FONT_SIZE * AUDIO_HEADER_SCALE, relative=True),
+        text=f'CACHE: {audio.cache_mode.value.upper()}',
         color=cache_mode_color,
     )
-    large_text = pygame.transform.scale_by(cache_mode_text, AUDIO_HEADER_SCALE)
     blit_text(surface=surface, text_surface=large_text, position=(HUD_MARGIN, top))
     hit_rate = 'n/a' if audio.cache_hit_rate is None else f'{audio.cache_hit_rate * 100:.1f}%'
     return _draw_text_lines(
@@ -798,7 +801,7 @@ def draw_audio_header(
 def _draw_channel_strip(
     *,
     surface: pygame.Surface,
-    font: pygame.font.Font,
+    font: TextFont,
     channels: tuple[ChannelState, ...],
     recently_stolen: frozenset[int],
     top: int,
@@ -843,7 +846,7 @@ def _draw_channel_strip(
 def _draw_bus_meters(
     *,
     surface: pygame.Surface,
-    font: pygame.font.Font,
+    font: TextFont,
     audio: AudioDiagnosticsSnapshot,
     top: int,
 ) -> int:
@@ -892,7 +895,7 @@ def _draw_bus_meters(
 def _draw_bus_mark(
     *,
     surface: pygame.Surface,
-    font: pygame.font.Font,
+    font: TextFont,
     label: str,
     position: tuple[int, int],
     color: Color | None,
@@ -914,7 +917,7 @@ def _draw_bus_mark(
 
 
 def _draw_compile_log(
-    *, surface: pygame.Surface, font: pygame.font.Font, audio: AudioDiagnosticsSnapshot, top: int
+    *, surface: pygame.Surface, font: TextFont, audio: AudioDiagnosticsSnapshot, top: int
 ) -> None:
     """Draw the last compiles: frame, sound, milliseconds, and setup or gameplay (gameplay red)."""
     line_top = top
@@ -968,7 +971,7 @@ def _kind_order(kind: str) -> int:
 
 
 def _draw_audio_time_graph(
-    *, surface: pygame.Surface, overlay: DebugOverlay, font: pygame.font.Font, target_fps: float
+    *, surface: pygame.Surface, overlay: DebugOverlay, font: TextFont, target_fps: float
 ) -> None:
     """Draw one bar per frame of audio work, stacked by kind, in the frame-time graph's place.
 
@@ -1018,7 +1021,7 @@ def _draw_audio_time_graph(
 
 
 def _draw_audio_graph_legend(
-    *, surface: pygame.Surface, font: pygame.font.Font, graph_rect: pygame.Rect
+    *, surface: pygame.Surface, font: TextFont, graph_rect: pygame.Rect
 ) -> None:
     """Name the four kinds of audio work above the graph, each beside its colour swatch."""
     entry_left = graph_rect.left
@@ -1040,7 +1043,7 @@ def draw_audio_panel(
     *,
     surface: pygame.Surface,
     overlay: DebugOverlay,
-    font: pygame.font.Font,
+    font: TextFont,
     frame_info: DebugFrameInfo,
 ) -> None:
     """Draw the Audio panel: header, channel strip, bus meters, compile log and audio-time graph.
@@ -1052,7 +1055,7 @@ def draw_audio_panel(
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
         overlay (DebugOverlay): The overlay holding the frame and audio-work history.
-        font (pygame.font.Font): Font used for the text.
+        font (TextFont): Font used for the text.
         frame_info (DebugFrameInfo): Supplies the audio snapshot and the target FPS.
 
     """
@@ -1078,14 +1081,12 @@ def draw_audio_panel(
     )
 
 
-def draw_ai_panel(
-    *, surface: pygame.Surface, font: pygame.font.Font, frame_info: DebugFrameInfo
-) -> None:
+def draw_ai_panel(*, surface: pygame.Surface, font: TextFont, frame_info: DebugFrameInfo) -> None:
     """Draw the AI panel: the local AI's state, or that this run has none.
 
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
-        font (pygame.font.Font): Font used for the text.
+        font (TextFont): Font used for the text.
         frame_info (DebugFrameInfo): Supplies the status lines.
 
     """
@@ -1096,7 +1097,7 @@ def draw_ai_panel(
 def draw_mode_line(
     *,
     surface: pygame.Surface,
-    font: pygame.font.Font,
+    font: TextFont,
     panel: DebugPanel,
     inspected_scene_label: str | None = None,
 ) -> None:
@@ -1104,7 +1105,7 @@ def draw_mode_line(
 
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
-        font (pygame.font.Font): Font used for the text.
+        font (TextFont): Font used for the text.
         panel (DebugPanel): The selected panel, named in the text.
         inspected_scene_label (str | None): The paused scene being shown, if any.
 

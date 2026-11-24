@@ -63,10 +63,10 @@ from glitchygames.collision.layers import collision_rect_offset, get_sprite_coll
 from glitchygames.collision.solids import feet_land_on_surface
 from glitchygames.effects.shake import RumbleSettings, Shake, ShakeAxis, ShakeStyle, ShakeTarget
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
-from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene, TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.state import SaveManager, open_saves
@@ -94,6 +94,9 @@ if TYPE_CHECKING:
     from glitchygames.transitions import Transition
 
 log = logging.getLogger('game')
+
+# The HUD's bold Vera size at the default --font-size (as wide as the old default font's 28)
+HUD_FONT_SIZE = 17
 
 # Background drawing functions per floor
 _FLOOR_BACKGROUNDS = [
@@ -345,7 +348,7 @@ class ClockworkKeepScene(Scene):
         self.actions = self._create_action_map(options=self.options)
 
         # HUD
-        self.hud_font: pygame.font.Font | None = None
+        self.hud_font: TextFont | None = None
 
     def _build_platforms(self: Self, *, theme: str) -> list[Platform]:
         """Build the floor's platforms from its level data.
@@ -479,7 +482,7 @@ class ClockworkKeepScene(Scene):
     def setup(self: Self) -> None:
         """Set up the floor scene."""
         super().setup()
-        self.hud_font = pygame.font.Font(None, 28)
+        self.hud_font = bundled_font(bold=True, size=HUD_FONT_SIZE, relative=True)
         # The engine aims the camera at the player each frame (both axes; the bounds above
         # keep it from scrolling sideways) and places every world sprite from it
         self.camera.follow(target=self.player, axes=FollowAxes.BOTH)
@@ -1180,28 +1183,27 @@ class ClockworkKeepScene(Scene):
         if self.hud_font is None:
             return
 
-        antialias = FontManager.antialias()
         score_text = f'Score: {self.player.score}'
         lives_text = f'Lives: {self.player.lives}'
         floor_text = f'Floor: {self.floor_data.name}'
 
         # Score (top left)
-        shadow = self.hud_font.render(score_text, antialias, HUD_SHADOW_COLOR)
+        shadow = render_line(font=self.hud_font, text=score_text, color=HUD_SHADOW_COLOR)
         screen.blit(shadow, (11, 11))
-        text = self.hud_font.render(score_text, antialias, HUD_TEXT_COLOR)
+        text = render_line(font=self.hud_font, text=score_text, color=HUD_TEXT_COLOR)
         screen.blit(text, (10, 10))
 
         # Lives (top right)
-        shadow = self.hud_font.render(lives_text, antialias, HUD_SHADOW_COLOR)
+        shadow = render_line(font=self.hud_font, text=lives_text, color=HUD_SHADOW_COLOR)
         screen.blit(shadow, (self.screen_width - 109, 11))
-        text = self.hud_font.render(lives_text, antialias, HUD_TEXT_COLOR)
+        text = render_line(font=self.hud_font, text=lives_text, color=HUD_TEXT_COLOR)
         screen.blit(text, (self.screen_width - 110, 10))
 
         # Floor name (top center)
-        shadow = self.hud_font.render(floor_text, antialias, HUD_SHADOW_COLOR)
+        shadow = render_line(font=self.hud_font, text=floor_text, color=HUD_SHADOW_COLOR)
         floor_x = (self.screen_width - shadow.get_width()) // 2
         screen.blit(shadow, (floor_x + 1, 11))
-        text = self.hud_font.render(floor_text, antialias, HUD_TEXT_COLOR)
+        text = render_line(font=self.hud_font, text=floor_text, color=HUD_TEXT_COLOR)
         screen.blit(text, (floor_x, 10))
 
 
@@ -1221,11 +1223,11 @@ class ClockworkKeepVictoryScene(GameOverScene):
         title = required(self.text_sprite, what='the game-over title')
         title_center_x, title_center_y = title.rect.center
         title.kill()
-        self.text_sprite = TextSprite(
+        self.text_sprite = CenteredLineSprite(
             'VICTORY!',
             (round(title_center_x), round(title_center_y)),
             color=self.VICTORY_TITLE_COLOR,
-            font_size=48,
+            font_size=30,
         )
         self.all_sprites.add(self.text_sprite)
 

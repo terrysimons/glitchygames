@@ -118,6 +118,18 @@ SMALLEST_FONT_SIZE = 8
 # (BUGS.md #210), and both font systems draw the same size at any --font-dpi.
 BASE_FONT_DPI = 72
 
+# --font-system's values: auto leaves each site on the renderer it always used (the widgets draw
+# with pygame.freetype, the text_font sites with pygame.font); the other two force every site
+FONT_SYSTEM_AUTO = 'auto'
+FONT_SYSTEM_FREETYPE = 'freetype'
+FONT_SYSTEM_PYGAME = 'pygame'
+# The recording header field a run writes to say its ``font_system`` option is the three-value
+# one. A recording without it is older (its ``freetype`` was then the default, which left the
+# games' text lines on pygame.font), and replays it as ``auto`` (replay/driver.py
+# apply_recorded_options)
+FONT_SYSTEM_MEANING_HEADER_FIELD = 'font_system_meaning'
+FONT_SYSTEM_THREE_VALUE_MEANING = 'three-value'
+
 # The style options a font configuration may give, and the values used when neither it nor the
 # engine's font options (_font_options()) give one. Antialiasing is on, as pygame.freetype's is.
 FONT_STYLE_DEFAULTS: dict[str, bool | int] = {
@@ -208,28 +220,408 @@ def bundled_font_path(*, font_name: str) -> Path | None:
     return BUNDLED_FONT_DIRECTORY / file_name
 
 
-# The text helpers games share (plans/2026-11-20-game-code-into-the-engine.md, sub-plan 1; were
-# copies in Mr. Muncher's scenery.py and Zombies' text.py). Uncached on purpose: a scene asks once
-# per size in setup() and keeps the font, so there is no module state for the process-state guard
+# The text helpers the engine, its games and its tools share (plans/2026-11-20-game-code-into-the-
+# engine.md, sub-plan 1; were copies in Mr. Muncher's scenery.py and Zombies' text.py). The text
+# sites that draw a line of text with an engine font (screens, HUDs, the debug overlay, the demos)
+# ask bundled_font, so --font-name, --font-dpi and --font-system reach them, and --font-size
+# reaches those whose size is relative (Zombies and Mr. Muncher keep absolute sizes); the widgets
+# (TextSprite and the rest) ask FontManager.get_font() and the channel 3 digit loads pygame.font
+# itself, hard-edged on purpose. bundled_font's fonts are FontManager's cached ones (one per
+# configuration).
 
 
-def bundled_font(*, bold: bool, size: int) -> pygame.font.Font:
-    """Return the bundled Bitstream Vera Bold, or Vera, at a size.
+class TextFont:
+    """An engine font as the text sites that draw lines of text use it, in the selected system.
+
+    ``--font-system`` has three values, and ``FontManager.text_font`` picks this wrapper's mode
+    from it:
+
+    - ``auto`` (the default): pygame.font, as these sites always drew. A pass-through: ``render``
+      returns pygame.font's own surface and ``size``, ``get_height`` and ``get_ascent`` are its
+      own, so pixels and rects are byte-identical to using the pygame.font font directly.
+    - ``pygame``: the same font, with every render padded to one pixel more than the font's
+      height (``pad_to_line_height``), so lines of different letters share a baseline when
+      centered. Text sprites are that pixel taller than under ``auto``.
+    - ``freetype``: pygame.freetype's render, on a line box that is pygame.font's height and
+      ascent (the metrics font), so a line has the height pygame.font gave it. Freetype does not
+      kern as SDL_ttf does, so its ink and pygame.font's advance differ; the surface is as wide as
+      both the advance and the ink (and the ink's left bearing), so no glyph is ever clipped, and
+      ink that reaches past the line grows the render equally above and below
+      (``level_on_line_box``). A text sprite's rect can therefore differ from ``auto``'s by a
+      pixel or two in width or height.
+
+    Calls: ``render``, ``size``, ``get_height``, ``get_ascent``, ``get_linesize``, ``point_size``.
+    Fonts are never restyled: antialiasing is the font's own, which is the engine's setting
+    (``FontManager.antialias()``) for every font FontManager makes, so a freetype font does not
+    read ``render``'s ``antialias`` argument.
+
+    Cost (measured 2026-11-23 on this machine, Vera 14, 'Press SPACE to start', repeated
+    renders, microseconds each): ``auto`` 3.5, ``pygame`` 6.5, ``freetype`` 12.9 (33.5 before the
+    metrics twin's ``size`` was remembered per text). The HUD and overlay lines are drawn every
+    frame, so only an explicit ``freetype`` pays the larger cost.
+    """
+
+    def __init__(
+        self: Self,
+        *,
+        font: GameFont,
+        metrics_font: pygame.font.Font | None = None,
+        padded: bool = False,
+    ) -> None:
+        """Wrap a font.
+
+        Args:
+            font: FontManager's font (freetype or pygame.font).
+            metrics_font: For a freetype font, the pygame.font font of the same file, size and
+                style, whose size, height and ascent the line takes. None for a pygame.font font
+                (its own metrics).
+            padded: For a pygame.font font, pad every render to the font's height plus one
+                (``--font-system pygame``); False passes pygame.font's render through (``auto``).
+
+        """
+        self.font = font
+        self.is_freetype = hasattr(font, 'render_to')
+        self.metrics_font = metrics_font
+        self.padded = padded
+        self._measures: dict[str, tuple[int, int]] = {}
+
+    @property
+    def _line_metrics(self: Self) -> pygame.font.Font:
+        return (
+            self.metrics_font
+            if self.metrics_font is not None
+            else cast('pygame.font.Font', self.font)
+        )
+
+    @property
+    def point_size(self: Self) -> int:
+        """The font's size in points (as FontManager scaled it for --font-dpi).
+
+        Returns:
+            The size.
+
+        """
+        return self._line_metrics.point_size
+
+    def get_ascent(self: Self) -> int:
+        """Return the pixels from the line's top to the baseline.
+
+        Returns:
+            The ascent.
+
+        """
+        return self._line_metrics.get_ascent()
+
+    def get_height(self: Self) -> int:
+        """Return the line's height in pixels.
+
+        Returns:
+            pygame.font's height, plus the pixel ``pad_to_line_height`` adds when padded.
+
+        """
+        return self._line_metrics.get_height() + (1 if self.padded else 0)
+
+    def get_linesize(self: Self) -> int:
+        """Return the distance between lines (the line's height).
+
+        Returns:
+            The line size.
+
+        """
+        return self.get_height()
+
+    def _measure(self: Self, text: str) -> tuple[int, int]:
+        """Return pygame.font's own size of a text (remembered: SDL_ttf's measure is not free).
+
+        Args:
+            text: The text.
+
+        Returns:
+            The width and height pygame.font measures.
+
+        """
+        if text not in self._measures:
+            if len(self._measures) >= MEASURES_KEPT:
+                self._measures.clear()
+            self._measures[text] = self._line_metrics.size(text)
+        return self._measures[text]
+
+    def size(self: Self, text: str) -> tuple[int, int]:
+        """Return the size a line of text renders at.
+
+        Args:
+            text: The text.
+
+        Returns:
+            Under ``auto``, pygame.font's own size, a pixel taller than its line for some texts
+            (empty text included). Under ``pygame`` and ``freetype``, pygame.font's width and the
+            line's height, the same for every text.
+
+        """
+        if not self.padded and not self.is_freetype:
+            return self._measure(text)
+        return self._measure(text)[0], self.get_height()
+
+    def render(
+        self: Self,
+        text: str,
+        *,
+        antialias: bool = True,
+        color: tuple[int, ...] = (255, 255, 255),
+    ) -> pygame.Surface:
+        """Render a line of text, transparent behind it.
+
+        Args:
+            text: The text.
+            antialias: pygame.font's flag (freetype fonts carry their own setting).
+            color: The text's color.
+
+        Returns:
+            The line: ``size(text)`` large, or larger when freetype's ink needs more room.
+
+        """
+        if self.is_freetype:
+            ink_surface, _ink_rect = cast(
+                'tuple[pygame.Surface, pygame.Rect]',
+                self.font.render(text, fgcolor=color),
+            )
+            return level_on_line_box(
+                font=self.font,
+                text=text,
+                ink_surface=ink_surface,
+                layout=(
+                    self._measure(text)[0],
+                    self.get_ascent(),
+                    self.get_height() - self.get_ascent(),
+                ),
+            )
+        pygame_font = cast('pygame.font.Font', self.font)
+        rendered = pygame_font.render(text, antialias=antialias, color=color)
+        if self.padded:
+            return pad_to_line_height(font=pygame_font, text_surface=rendered)
+        return rendered
+
+
+# How many texts' measures a TextFont remembers before it starts again
+MEASURES_KEPT = 256
+
+
+# The bundled family's faces by (bold, italic), and the style each bundled name already has: a
+# bundled name asked bold or italic (by the site or by --font-bold and --font-italic) loads the
+# file of the combined style
+BUNDLED_FACES: dict[tuple[bool, bool], str] = {
+    (False, False): 'Vera',
+    (True, False): 'VeraBd',
+    (False, True): 'VeraIt',
+    (True, True): 'VeraBI',
+}
+BUNDLED_FACE_STYLES: dict[str, tuple[bool, bool]] = {
+    'vera': (False, False),
+    'verabd': (True, False),
+    'verait': (False, True),
+    'verabi': (True, True),
+}
+
+
+def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
+    """Return the engine's font at a size, honoring every font option.
+
+    At the default options this is Bitstream Vera (Vera Bold when ``bold``), loaded from its
+    file. A bundled --font-name picks that family member (bold asked of Vera is VeraBd); any
+    other name is a system font, bold when asked. --font-bold and --font-italic pick the real
+    bold and italic faces. The size is scaled by --font-dpi, and by --font-size too when
+    ``relative`` (a site whose size is a proportion of the default size, ``DEFAULT_FONT_SIZE``).
+    --font-system picks the renderer: ``auto`` (the default) pygame.font, ``pygame`` pygame.font
+    with lines padded to a shared baseline, ``freetype`` pygame.freetype (see ``TextFont``); the
+    result is a ``TextFont`` in every case. The font is cached: asking again returns the same
+    font, which callers never restyle (tests/test_shared_font_cache_guard.py).
 
     Args:
-        bold: Vera Bold rather than Vera.
-        size: The point size.
+        bold: A bold face rather than the regular one.
+        size: The point size (at the default --font-size, when ``relative``).
+        relative: Scale the size by --font-size / DEFAULT_FONT_SIZE.
 
     Returns:
         The font.
 
     """
-    return pygame.font.Font(bundled_font_path(font_name='VeraBd' if bold else 'Vera'), size)
+    options = _font_options()
+    name = options.get('font_name') or DEFAULT_FONT_NAME
+    font_size = relative_font_size(size=size) if relative else size
+    font_config: dict[str, Any] = {'font_name': name, 'font_size': font_size}
+    # --font-bold and --font-italic count as asked by the site, so a site that did not ask for
+    # bold looks as one that did under --font-bold (the real bold face, never a synthetic one)
+    bold = bold or bool(options.get('font_bold'))
+    italic = bool(options.get('font_italic'))
+    bundled_style = BUNDLED_FACE_STYLES.get(name.lower())
+    if bundled_style is None:
+        if bold:
+            font_config['font_bold'] = True
+    else:
+        font_config['font_name'] = BUNDLED_FACES[
+            bold or bundled_style[0], italic or bundled_style[1]
+        ]
+        # The face is the style: FontManager must not embolden or slant it again
+        font_config['font_bold'] = False
+        font_config['font_italic'] = False
+    return FontManager.text_font(font_config=font_config)
 
 
-def fitted_font(
-    *, texts: Sequence[str], width: int, largest: int, bold: bool = True
-) -> pygame.font.Font:
+def relative_font_size(*, size: int) -> int:
+    """Return a size that is a proportion of the default size, scaled by --font-size.
+
+    Args:
+        size: The size at the default --font-size (``DEFAULT_FONT_SIZE``).
+
+    Returns:
+        The size at the current --font-size (at least 1).
+
+    """
+    font_size = _font_options().get('font_size') or DEFAULT_FONT_SIZE
+    return max(1, round(size * font_size / DEFAULT_FONT_SIZE))
+
+
+def relative_font(*, size: int) -> GameFont:
+    """Return the engine's font (freetype, or pygame.font under --font-system pygame) at a size.
+
+    The size is relative: --font-size scales it, --font-dpi scales it again, --font-name picks
+    the face. Use it, not a per-call ``size=`` (only pygame.freetype fonts take one: it raised on
+    a pygame.font font), for text sized differently from the default font.
+
+    Args:
+        size: The size at the default --font-size.
+
+    Returns:
+        The cached font.
+
+    """
+    font_name = _font_options().get('font_name') or DEFAULT_FONT_NAME
+    return FontManager.get_font(
+        font_config={'font_name': font_name, 'font_size': relative_font_size(size=size)}
+    )
+
+
+def level_on_line_box(
+    *,
+    font: GameFont,
+    text: str,
+    ink_surface: pygame.Surface,
+    fill_color: tuple[int, ...] | None = None,
+    layout: tuple[int, int, int] | None = None,
+) -> pygame.Surface:
+    """Put a freetype render on the font's line box, so every label shares one baseline.
+
+    pygame.freetype crops a render to its ink: "Save" is 10 pixels tall and "gyp" 11, with
+    their baselines at rows 10 and 8. Centering each on its ink moved the baseline by a pixel
+    or two with the letters (Bitmappy's "New", "Save" and "Load" sat at different heights). The
+    ink is copied onto a surface as tall as the font's line (ascender plus descender), its
+    baseline at the ascender, so centering that surface centers the line, never the ink. Ink that
+    reaches past the line (accented capitals: 'ÀÉÇ' on Vera 14 rises 14 pixels above the baseline
+    to the ascender's 13) grows the box equally above and below, so nothing is cut off and the
+    baseline stays where it is relative to the box's center.
+
+    Args:
+        font: The freetype font the text was rendered with.
+        text: The text.
+        ink_surface: The render, or a larger transparent surface with the ink at its top left
+            (what render_to draws on); it is cropped to the ink's size.
+        fill_color: The color behind the text (None: transparent).
+        layout: The surface's width (the text's advance, with the ink at its left bearing), the
+            pixels from the line's top to its baseline, and from the baseline to its bottom
+            (None: the ink's own width at the left edge, the font's ascender and the depth of
+            its descender).
+
+    Returns:
+        A surface of the ink's width (or the layout's) and the line's height.
+
+    """
+    freetype_font = cast('pygame.freetype.Font', font)
+    ink_bounds = freetype_font.get_rect(str(text))
+    # Size 0 is the font's own size (the stubs ask for the argument)
+    advance_width, ascender, descender_depth = (
+        (None, freetype_font.get_sized_ascender(0), -freetype_font.get_sized_descender(0))
+        if layout is None
+        else layout
+    )
+    ink = ink_surface.subsurface(pygame.Rect((0, 0), ink_bounds.size).clip(ink_surface.get_rect()))
+    overhang = max(0, ink_bounds.y - ascender, (ink_bounds.height - ink_bounds.y) - descender_depth)
+    ascender += overhang
+    line_height = ascender + descender_depth + overhang
+    if advance_width is None:
+        surface_width, left = max(ink.get_width(), 1), 0
+    else:
+        # The ink may start left of the origin or run past the advance (freetype does not kern as
+        # SDL_ttf does): shift right past any left overhang and widen to hold both
+        shift = max(0, -ink_bounds.x)
+        left = ink_bounds.x + shift
+        surface_width = max(advance_width + shift, left + ink.get_width())
+    line_surface = pygame.Surface((surface_width, line_height), pygame.SRCALPHA)
+    if fill_color is not None:
+        line_surface.fill(fill_color)
+    # The ink's baseline row is its bounds' y (freetype's get_rect: the ink's top above the
+    # baseline); the line's baseline is the ascender
+    line_surface.blit(ink, (left, ascender - ink_bounds.y))
+    return line_surface
+
+
+def pad_to_line_height(*, font: pygame.font.Font, text_surface: pygame.Surface) -> pygame.Surface:
+    """Pad a pygame.font render to the font's line height, its top (so its baseline) unchanged.
+
+    SDL_ttf sizes a render by its glyphs: at size 12, "Sale" is 14 pixels tall and "Sgyp" 15
+    (the font reports 14), with the same ascent, so centering both put their baselines a pixel
+    apart on some rows. Every render is padded to one more than the font's height, which no
+    bundled glyph run exceeds (measured: sizes 10 to 25). A taller render (a system font from
+    ``--font-name`` may have one) goes on a surface that is the line plus twice the excess, the
+    render at the excess from the top, so the baseline stays at the same place relative to the
+    surface's center.
+
+    Args:
+        font: The pygame.font font the text was rendered with.
+        text_surface: The render.
+
+    Returns:
+        The render itself when it is already that tall, else a copy on a taller surface.
+
+    """
+    line_height = font.get_height() + 1
+    # A taller render sits below as much extra space as it is taller than the line, and gets the
+    # same again under it: the baseline then keeps its distance from the surface's center
+    overhang = max(0, text_surface.get_height() - line_height)
+    if overhang == 0 and text_surface.get_height() == line_height:
+        return text_surface
+    line_surface = pygame.Surface(
+        (text_surface.get_width(), line_height + 2 * overhang), pygame.SRCALPHA
+    )
+    line_surface.blit(text_surface, (0, overhang))
+    return line_surface
+
+
+def render_label(*, font: GameFont, text: str, color: tuple[int, int, int]) -> pygame.Surface:
+    """Render a label with either font system, on the font's line box (transparent behind).
+
+    Args:
+        font: A freetype or pygame.font font.
+        text: The text.
+        color: Its color.
+
+    Returns:
+        The label's surface: as tall as the font's line, so centered labels share a baseline.
+
+    """
+    if hasattr(font, 'render_to'):
+        ink_surface, _ink_rect = cast(
+            'tuple[pygame.Surface, pygame.Rect]', font.render(text, fgcolor=color)
+        )
+        return level_on_line_box(font=font, text=text, ink_surface=ink_surface)
+    return pad_to_line_height(
+        font=cast('pygame.font.Font', font),
+        text_surface=cast('pygame.font.Font', font).render(
+            text, antialias=FontManager.antialias(), color=color
+        ),
+    )
+
+
+def fitted_font(*, texts: Sequence[str], width: int, largest: int, bold: bool = True) -> TextFont:
     """Return the largest bundled font, up to a size, in which every text fits a width.
 
     Sizes are tried from ``largest`` down to one above ``SMALLEST_FONT_SIZE``; when none fits,
@@ -253,9 +645,7 @@ def fitted_font(
     return bundled_font(bold=bold, size=SMALLEST_FONT_SIZE)
 
 
-def render_line(
-    *, font: pygame.font.Font, text: str, color: tuple[int, int, int]
-) -> pygame.Surface:
+def render_line(*, font: TextFont, text: str, color: tuple[int, int, int]) -> pygame.Surface:
     """Render a line of text, antialiased as the current engine context's fonts are.
 
     Args:
@@ -264,8 +654,7 @@ def render_line(
         color: Its color.
 
     Returns:
-        The rendered line: per-pixel alpha when antialiased, an 8-bit surface with a color key
-        when not (pygame's own choice).
+        The rendered line, with per-pixel alpha (see ``TextFont.render``).
 
     """
     return font.render(text, antialias=FontManager.antialias(), color=color)
@@ -277,7 +666,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
     Supports both pygame.font and pygame.freetype font systems:
 
     Examples:
-        # Use default font system (pygame.font)
+        # Use the default font system (--font-system auto: freetype for the widgets' fonts)
         font = FontManager.get_font()
 
         # Force pygame.font
@@ -291,7 +680,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         font = FontManager.get_font()  # Now uses freetype by default
 
         # Check current system
-        system = FontManager.get_font_system()  # Returns "pygame" or "freetype"
+        system = FontManager.get_font_system()  # Returns "auto", "pygame" or "freetype"
 
     """
 
@@ -364,8 +753,9 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             font_options[style_option] = self.game.engine_options.get(style_option, default_value)
 
         # Set font system based on command line argument
-        font_system: str = self.game.engine_options.get('font_system', 'freetype')
-        font_options['use_freetype'] = font_system == 'freetype'
+        font_system: str = self.game.engine_options.get('font_system', FONT_SYSTEM_AUTO)
+        font_options['font_system'] = font_system
+        font_options['use_freetype'] = font_system != FONT_SYSTEM_PYGAME
         log.info('Font system initialized: %s', font_system)
 
         # pygame's one default resolution per process, not this context's: the last
@@ -427,7 +817,8 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             type=int,
             default=14,
             help=(
-                'size of the default font, used by text that asks for no font of its own '
+                'size of the default font, and the scale of every other engine text size, in '
+                f'proportion to {DEFAULT_FONT_SIZE} (--font-size 28 draws text twice as large) '
                 '(default: %(default)s)'
             ),
         )
@@ -465,9 +856,14 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         )
         group.add_argument(
             '--font-system',
-            choices=['pygame', 'freetype'],
-            default='freetype',
-            help='Font system to use: freetype (enhanced, default) or pygame (built-in)',
+            choices=[FONT_SYSTEM_AUTO, FONT_SYSTEM_PYGAME, FONT_SYSTEM_FREETYPE],
+            default=FONT_SYSTEM_AUTO,
+            help=(
+                'Font system: auto (default: each site keeps the renderer it always used, widgets '
+                "with freetype and the games' and screens' lines with pygame), or freetype or "
+                'pygame to draw every site with it (under pygame each line is one pixel taller, '
+                "and under freetype a line can differ from pygame's by a pixel in size)"
+            ),
         )
 
         return parser
@@ -588,8 +984,11 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
                 ),
             )
         except TypeError, FileNotFoundError:
-            # Fall back to default font
-            fallback_font = pygame.font.Font(None, settings.pygame_font_size)
+            # Fall back to the bundled Vera, as the freetype path does (pygame's own default font,
+            # freesansbold, would be a different face from every other text)
+            fallback_font = pygame.font.Font(
+                BUNDLED_FONT_DIRECTORY / BUNDLED_FONT_FILE_NAMES['vera'], settings.pygame_font_size
+            )
             fallback_font.set_bold(settings.bold)
             fallback_font.set_italic(settings.italic)
             loaded_font = cast('GameFont', fallback_font)
@@ -597,6 +996,37 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         # Cache the result
         FontManager._font_cache[cache_key] = loaded_font
         return loaded_font
+
+    @classmethod
+    def text_font(cls, *, font_config: dict[str, Any]) -> TextFont:
+        """Return a cached TextFont of a font configuration, in the font system the options select.
+
+        ``--font-system auto`` gives pygame.font (these sites' own renderer), ``pygame`` the same
+        padded to a shared baseline, ``freetype`` pygame.freetype's render (see ``TextFont``).
+
+        Args:
+            font_config: The font configuration.
+
+        Returns:
+            The font, one per configuration and font system.
+
+        """
+        settings = cls.font_settings(font_config)
+        font_system = _font_options().get('font_system', FONT_SYSTEM_AUTO)
+        cache_key = f'text_{font_system}_{settings.cache_key}'
+        if cache_key not in cls._font_cache:
+            pygame_font = cast('pygame.font.Font', cls.pygame_font(font_config=font_config))
+            if font_system == FONT_SYSTEM_FREETYPE:
+                text_font = TextFont(
+                    font=cls.get_font(font_system='freetype', font_config=font_config),
+                    metrics_font=pygame_font,
+                )
+            else:
+                text_font = TextFont(
+                    font=cast('GameFont', pygame_font), padded=font_system == 'pygame'
+                )
+            cls._font_cache[cache_key] = cast('GameFont', text_font)
+        return cast('TextFont', cls._font_cache[cache_key])
 
     @classmethod
     def antialias(cls) -> bool:
@@ -680,14 +1110,16 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             return cls.pygame_font(font_config)
 
     @classmethod
-    def set_font_system(cls, font_system: Literal['pygame', 'freetype']) -> None:
+    def set_font_system(cls, font_system: Literal['auto', 'pygame', 'freetype']) -> None:
         """Set the default font system preference.
 
         Args:
-            font_system: Either "pygame" or "freetype" to specify the font system.
+            font_system: "auto" (each site keeps its renderer), "pygame" or "freetype" (every
+                site uses it).
 
         """
-        _font_options()['use_freetype'] = font_system == 'freetype'
+        _font_options()['font_system'] = font_system
+        _font_options()['use_freetype'] = font_system != FONT_SYSTEM_PYGAME
         log.info('Font system set to: %s', font_system)
 
     @classmethod
@@ -695,9 +1127,12 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """Get the current font system preference.
 
         Returns:
-            str: "freetype" or "pygame" indicating the current font system.
+            str: "auto", "freetype" or "pygame" as set (before any is set, "freetype" or "pygame"
+                by whether fonts are freetype).
 
         """
+        if 'font_system' in _font_options():
+            return str(_font_options()['font_system'])
         return 'freetype' if _font_options().get('use_freetype', False) else 'pygame'
 
     @classmethod

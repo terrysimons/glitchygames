@@ -28,6 +28,7 @@ from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import post_input_event
@@ -319,6 +320,22 @@ class TestTheTitleScreen:
             assert 'code' in GAME_CHOICES[0].description
             assert 'Egyptian' in GAME_CHOICES[1].description
             assert 'sprite-sheet' in GAME_CHOICES[1].description
+
+    @pytest.mark.draws_frames
+    def test_the_cards_are_drawn_in_the_engines_bold_vera(self, tmp_path):
+        """Gap: the cards' fonts were pygame's default (freesansbold), made per card."""
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
+
+            assert all(
+                card._name_font is bundled_font(bold=True, size=25, relative=True) for card in cards
+            )
+            assert all(
+                card._description_font is bundled_font(bold=True, size=15, relative=True)
+                for card in cards
+            )
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(

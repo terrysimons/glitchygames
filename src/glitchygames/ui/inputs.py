@@ -6,14 +6,14 @@ This module contains the InputBox, InputDialog, and ConfirmDialog widget classes
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Self, cast, override
+from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
 from pygame import Rect
 
 from glitchygames import clock
-from glitchygames.fonts import FontManager, GameFont
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import bundled_font, relative_font, render_label
 from glitchygames.input.state import current_input
 from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
@@ -54,6 +54,12 @@ LOG.addHandler(logging.NullHandler())
 CURSOR_BLINK_HALF_SECOND = 0.5
 # The input box's text color; `color` is its border and cursor (BUGS.md #178 item 30)
 INPUT_BOX_TEXT_COLOR = (255, 255, 255)
+# The text's font size (at the default --font-size) and its distance from the box's left edge
+INPUT_BOX_FONT_SIZE = 14
+INPUT_BOX_TEXT_MARGIN = 4
+# The confirmation dialog's message and button label sizes (at the default --font-size)
+CONFIRM_TEXT_FONT_SIZE = 14
+CONFIRM_BUTTON_FONT_SIZE = 12
 
 
 class InputBox(Sprite):
@@ -96,15 +102,14 @@ class InputBox(Sprite):
         # then overwritten, is gone: BUGS.md #165)
         self.rect = pygame.Rect(x, y, width, height)
         self.color = color
-        # The bundled default font, loaded from its file through FontManager (cached): never a
-        # system font scan (BUGS.md #156). It is a pygame.font font: render() below takes
-        # (text, antialias, color).
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': 14}),
-        )
+        # The engine's font, loaded from the bundled file through FontManager (cached): never a
+        # system font scan (BUGS.md #156). It is a TextFont, in the font system the options
+        # select (pygame.font under the default `auto`).
+        self.font = bundled_font(bold=False, size=INPUT_BOX_FONT_SIZE, relative=True)
         self.text = text
-        self.text_image = self.font.render(self.text, FontManager.antialias(), INPUT_BOX_TEXT_COLOR)
+        self.text_image = self.font.render(
+            self.text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
+        )
         self.is_active = False
         # Keep convert()'s result: the converted copy is the one in the display's format (#143)
         self.image = pygame.Surface((self.width, self.height)).convert()
@@ -143,17 +148,28 @@ class InputBox(Sprite):
                     '%s: Submitted "%s" but no parent is configured.', self.name, self.text
                 )
 
+    def _text_topleft(self: Self) -> tuple[int, int]:
+        """Return where the text is drawn: its font's line centered vertically in the box.
+
+        The line (not the ink) is centered, so the baseline stays put as the letters change.
+
+        Returns:
+            The text's top-left corner in the box.
+
+        """
+        return (INPUT_BOX_TEXT_MARGIN, int(self.rect.height - self.font.get_height()) // 2)
+
     @override
     def update(self: Self) -> None:
         """Update the input box."""
         self.image.fill((0, 0, 0))
-        self.image.blit(self.text_image, (4, 4))
+        self.image.blit(self.text_image, self._text_topleft())
 
         pygame.draw.rect(self.image, self.color, (0, 0, self.rect.width, self.rect.height), 1)
 
         # Blit the  cursor
         if clock.frame_clock_seconds() % 1 > CURSOR_BLINK_HALF_SECOND and self.is_active:
-            self.cursor_rect = self.text_image.get_rect(topleft=(5, 2))
+            self.cursor_rect = self.text_image.get_rect(topleft=self._text_topleft())
 
             self.cursor.midleft = self.cursor_rect.midright
 
@@ -171,7 +187,9 @@ class InputBox(Sprite):
             screen (pygame.Surface | None): The surface to render to.
 
         """
-        self.text_image = self.font.render(self.text, FontManager.antialias(), INPUT_BOX_TEXT_COLOR)
+        self.text_image = self.font.render(
+            self.text, antialias=FontManager.antialias(), color=INPUT_BOX_TEXT_COLOR
+        )
 
     def on_mouse_up_event(self: Self, _event: HashableEvent) -> None:
         """Handle mouse up events.
@@ -557,29 +575,26 @@ class ConfirmDialog(BitmappySprite):
         # Draw border
         pygame.draw.rect(self.image, (100, 100, 100), self.image.get_rect(), 2)
 
-        # Render text
-        font: GameFont = FontManager.get_font()
-        text_surface = font.render(self.text, fgcolor=(255, 255, 255), size=14)
-        if isinstance(text_surface, tuple):
-            text_surface, text_rect = text_surface
-        else:
-            text_rect = text_surface.get_rect()
-
+        # Render text: the engine's font (either font system) at sizes relative to --font-size
+        text_surface = render_label(
+            font=relative_font(size=CONFIRM_TEXT_FONT_SIZE),
+            text=self.text,
+            color=(255, 255, 255),
+        )
+        text_rect = text_surface.get_rect()
         text_rect.centerx = self.image.get_width() // 2
         text_rect.y = 20
         self.image.blit(text_surface, text_rect)
+
+        button_font = relative_font(size=CONFIRM_BUTTON_FONT_SIZE)
 
         # Draw Yes button
         yes_color = (60, 120, 60) if self.hover_button == 'yes' else (40, 100, 40)
         pygame.draw.rect(self.image, yes_color, self.yes_button_rect)
         pygame.draw.rect(self.image, (80, 140, 80), self.yes_button_rect, 2)
 
-        yes_text = font.render('Yes', fgcolor=(255, 255, 255), size=12)
-        if isinstance(yes_text, tuple):
-            yes_text, yes_text_rect = yes_text
-        else:
-            yes_text_rect = yes_text.get_rect()
-        yes_text_rect.center = self.yes_button_rect.center
+        yes_text = render_label(font=button_font, text='Yes', color=(255, 255, 255))
+        yes_text_rect = yes_text.get_rect(center=self.yes_button_rect.center)
         self.image.blit(yes_text, yes_text_rect)
 
         # Draw No button
@@ -587,12 +602,8 @@ class ConfirmDialog(BitmappySprite):
         pygame.draw.rect(self.image, no_color, self.no_button_rect)
         pygame.draw.rect(self.image, (140, 80, 80), self.no_button_rect, 2)
 
-        no_text = font.render('No', fgcolor=(255, 255, 255), size=12)
-        if isinstance(no_text, tuple):
-            no_text, no_text_rect = no_text
-        else:
-            no_text_rect = no_text.get_rect()
-        no_text_rect.center = self.no_button_rect.center
+        no_text = render_label(font=button_font, text='No', color=(255, 255, 255))
+        no_text_rect = no_text.get_rect(center=self.no_button_rect.center)
         self.image.blit(no_text, no_text_rect)
 
         self.dirty = 0

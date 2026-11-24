@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -19,8 +19,7 @@ import pytest
 import joystick_demo
 from glitchygames.color import BLACK, WHITE, YELLOW
 from glitchygames.events.base import HashableEvent
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.input.devices import ReplayJoystick
 from glitchygames.input.input_devices import CONTROLLER_INPUT_EVENT_TYPES, ConnectedInputDevice
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -182,12 +181,8 @@ def _demo_font() -> pygame.font.Font:
         The font.
 
     """
-    return cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(
-            font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': joystick_demo.FONT_SIZE}
-        ),
-    )
+    # pygame.font's own font: the reference the engine's text must reproduce byte for byte
+    return pygame.font.Font(bundled_font_path(font_name='Vera'), joystick_demo.FONT_SIZE)
 
 
 def _demo_text(text: str, *, color: tuple[int, int, int] = WHITE) -> pygame.Surface:

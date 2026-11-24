@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -26,7 +26,7 @@ from drawing_fire.swatches import (
     load_swatch_sets,
 )
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -185,17 +185,14 @@ def _wobbled(*, x: float, y: float, salt: int) -> tuple[float, float]:
     return (x + offset_x, y + offset_y)
 
 
-def _font(*, size: int) -> pygame.font.Font:
+def _font(*, size: int) -> TextFont:
     """Get the bundled font at a size: FontManager builds each size once and keeps it.
 
     Returns:
         The font.
 
     """
-    return cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': size}),
-    )
+    return bundled_font(bold=False, size=size, relative=True)
 
 
 def draw_terrain(surface: pygame.Surface, terrain: Terrain) -> None:

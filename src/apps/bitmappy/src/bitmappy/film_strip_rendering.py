@@ -8,7 +8,7 @@ multi-controller indicators, and film sprockets.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any
 
 import pygame
 
@@ -16,7 +16,7 @@ from bitmappy.film_strip_layout import render_label_text
 from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import FilmStripWidget
@@ -25,7 +25,7 @@ if TYPE_CHECKING:
 LOG = logging.getLogger('game.tools.film_strip')
 
 
-def _counter_font(size: int) -> pygame.font.Font:
+def _counter_font(size: int) -> TextFont:
     """The bundled font for the frame counters, built once per size and cached by FontManager.
 
     Each thumbnail and preview built pygame's default font on every draw (BUGS.md #178 item 6).
@@ -34,13 +34,14 @@ def _counter_font(size: int) -> pygame.font.Font:
         size: The font size.
 
     Returns:
-        pygame.font.Font: The font.
+        TextFont: The font.
 
     """
-    return cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': size}),
-    )
+    return bundled_font(bold=False, size=size, relative=True)
+
+
+# How far above the thumbnail's bottom edge the frame counter's line ends
+FRAME_NUMBER_BOTTOM_MARGIN = 5
 
 
 class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
@@ -173,7 +174,8 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         # Position at bottom center of the frame (like animation preview)
         target_rect = pygame.Rect(0, 0, self.widget.frame_width, self.widget.frame_height)
         text_rect.centerx = target_rect.centerx
-        text_rect.bottom = target_rect.bottom - 2  # Small margin from bottom edge
+        # Clear of the 3 pixel selection border: the counter's slash descends below its digits
+        text_rect.bottom = target_rect.bottom - FRAME_NUMBER_BOTTOM_MARGIN
 
         # Draw text
         surface.blit(text_surface, text_rect)

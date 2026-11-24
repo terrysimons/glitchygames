@@ -8,7 +8,7 @@ screen is shown when it leaves.
 from __future__ import annotations
 
 import argparse
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal
 
 import pygame
 import pytest
@@ -17,7 +17,7 @@ import dt_demo
 from glitchygames.color import WHITE
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import TextSprite
 from tests.demo_runs import engine_run_environment, run_demo_main
@@ -79,13 +79,9 @@ def _demo_text(text: str) -> pygame.Surface:
         The rendered text.
 
     """
-    font = cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(
-            font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': DEMO_FONT_SIZE}
-        ),
-    )
-    return font.render(text, True, WHITE)  # ruff: ignore[boolean-positional-value-in-call]
+    # pygame.font's own font: the reference the engine's text must reproduce byte for byte
+    font = pygame.font.Font(bundled_font_path(font_name='Vera'), DEMO_FONT_SIZE)
+    return font.render(text, antialias=True, color=WHITE)
 
 
 def _shows(screen: pygame.Surface, *, image: pygame.Surface, topleft: tuple[int, int]) -> bool:
@@ -376,3 +372,17 @@ def test_main_runs_the_demo_until_it_quits(mocker: MockerFixture) -> None:
     screen = pygame.display.get_surface()
     assert screen is not None
     assert _shows(screen, image=_demo_text('Time: 0.0'), topleft=(0, 0))
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+def test_the_demo_text_follows_the_font_system(
+    font_system: Literal['auto', 'freetype', 'pygame'],
+) -> None:
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+    FontManager.set_font_system(font_system=font_system)
+    scene = dt_demo.Game(options={})
+
+    _draw_frame(scene)
+
+    assert scene.font.is_freetype is (font_system == 'freetype')

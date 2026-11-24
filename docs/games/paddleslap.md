@@ -664,7 +664,7 @@ docstring of `scripts/record_scripted_session.py`). Replay performance for both 
 | `src/glitchygames/game_objects/paddle.py` | `BasePaddle`, `VerticalPaddle`, `HorizontalPaddle` |
 | `src/games/paddleslap/src/paddleslap/sounds/` | The two WAV files and `sounds.toml`, which names them |
 | `src/glitchygames/scenes/builtin_scenes/pause_scene.py` | `PauseScene` |
-| `src/glitchygames/scenes/builtin_scenes/game_over_scene.py` | `GameOverScene`, `TextSprite` |
+| `src/glitchygames/scenes/builtin_scenes/game_over_scene.py` | `GameOverScene`, `CenteredLineSprite` |
 | `src/glitchygames/input/action_map.py` | `ActionMap` |
 | `scripts/golden_inputs.py`, `scripts/record_golden_traces.py` | The golden script (`paddleslap_script`, `PaddleTracker`) and the golden trace recorder (on the engine's harness, `src/glitchygames/replay/tools/golden_traces.py`) |
 | `scripts/record_scripted_session.py` | The golden replay and demo recorder, on the engine's scripted-session recorder (`src/glitchygames/replay/tools/scripted_sessions.py`); the controls tail, `paddleslap_controls`, is in `scripts/golden_inputs.py` |

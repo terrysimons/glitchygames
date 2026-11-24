@@ -14,7 +14,7 @@ import pygame
 from pygame import Rect
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
-from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
     BitmappySprite,
@@ -51,6 +51,10 @@ MAX_COLOR_TEXT_INPUT_LENGTH = 3
 # The slider text box formats, as the tab control names them
 DECIMAL_INPUT_FORMAT = '%d'
 HEX_INPUT_FORMAT = '%X'
+# The tab labels' bold Vera size at the default --font-size (the old default font's 16)
+TAB_FONT_SIZE = 10
+# The value boxes' text size (the default font's 14 filled the 13 pixel rows of the sliders)
+SLIDER_VALUE_FONT_SIZE = 11
 HEX_DIGIT_LETTERS = 'abcdef'
 
 
@@ -253,6 +257,7 @@ class SliderSprite(BitmappySprite):
             width=text_width,
             height=text_height,
             text='0',
+            font_size=SLIDER_VALUE_FONT_SIZE,
             background_color=(0, 0, 0),  # Solid black background like color well
             groups=groups,
         )
@@ -588,7 +593,7 @@ class TabControlSprite(BitmappySprite):
         self.text_color = (0, 0, 0)
 
         # Built on the first draw and kept: the tab labels never change size (BUGS.md #155 item 2)
-        self._tab_font: pygame.font.Font | None = None
+        self._tab_font: TextFont | None = None
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
@@ -636,9 +641,9 @@ class TabControlSprite(BitmappySprite):
                 # Draw tab text
                 try:
                     if self._tab_font is None:
-                        self._tab_font = pygame.font.Font(None, 16)
-                    text_surface = self._tab_font.render(
-                        tab_text, FontManager.antialias(), self.text_color
+                        self._tab_font = bundled_font(bold=True, size=TAB_FONT_SIZE, relative=True)
+                    text_surface = render_line(
+                        font=self._tab_font, text=tab_text, color=self.text_color
                     )
                     text_rect = text_surface.get_rect(center=tab_rect.center)
                     self.image.blit(text_surface, text_rect)

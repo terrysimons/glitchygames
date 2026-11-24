@@ -10,6 +10,7 @@ import argparse
 import types
 import warnings
 from pathlib import Path
+from typing import cast
 
 import pygame
 import pygame.font
@@ -17,6 +18,7 @@ import pygame.freetype
 import pygame.sysfont
 import pytest
 
+from glitchygames.debug.overlay import load_debug_font
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import FontManager
@@ -28,9 +30,11 @@ from glitchygames.fonts.font_manager import (
     bundled_font,
     bundled_font_path,
     fitted_font,
+    level_on_line_box,
+    pad_to_line_height,
     render_line,
 )
-from glitchygames.scenes.builtin_scenes.game_over_scene import TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.ui import InputBox
 
 # A system font name no machine has: the fake_system_fonts fixture registers it in pygame's
@@ -412,18 +416,21 @@ class TestFontManagerCompareFontSystems:
 
 
 class TestFontManagerPygameFontFallback:
-    """FontManager.pygame_font falls back to pygame's own font when SysFont fails."""
+    """FontManager.pygame_font falls back to the bundled Vera when SysFont fails."""
 
     @pytest.mark.parametrize('system_font_error', [TypeError, FileNotFoundError])
     def test_pygame_font_fallback_to_default(self, mocker, system_font_error):
+        """Gap: the fallback was pygame's own freesansbold, not the face of all other text."""
         real_font_class = pygame.font.Font
         mocker.patch.object(pygame.font, 'SysFont', side_effect=system_font_error('no font'))
         file_font = mocker.spy(pygame.font, 'Font')
 
         loaded_font = FontManager.pygame_font({'font_name': 'nonexistent_font', 'font_size': 16})
 
-        file_font.assert_called_once_with(None, 16)
+        file_font.assert_called_once_with(DEFAULT_FONT_FILE, 16)
         assert isinstance(loaded_font, real_font_class)
+        reference = pygame.font.Font(DEFAULT_FONT_FILE, 16)
+        assert loaded_font.size(SAMPLE_TEXT) == reference.size(SAMPLE_TEXT)
 
 
 class TestFontProxy:
@@ -572,13 +579,14 @@ class TestInputBoxFont:
     def test_input_box_font_comes_from_the_font_manager(self, display):
         input_box = InputBox(x=10, y=20, width=200, height=30)
 
+        assert input_box.font is bundled_font(bold=False, size=14, relative=True)
+        # Under the default (auto) the box draws with the cached pygame.font font itself
         assert (
-            input_box.font
+            input_box.font.font
             is FontManager._font_cache[
                 'pygame_' + cache_key(font_name=DEFAULT_FONT_NAME, font_size=14)
             ]
         )
-        assert isinstance(input_box.font, pygame.font.Font)
 
 
 def engine_font_manager(*arguments: str) -> FontManager:
@@ -696,7 +704,7 @@ class TestFontStyleOptions:
 
         assert styled_font is not plain_font
 
-    @pytest.mark.parametrize('font_system', ['freetype', 'pygame'])
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
     def test_loading_leaves_the_configuration_unchanged(self, font_system):
         """A configuration's missing keys are filled in a copy, not written into it."""
         font_config = {'font_size': 12}
@@ -733,9 +741,12 @@ class TestTheAntialiasSetting:
     def test_the_game_over_text_follows_the_setting(self, display, antialias):
         """The game-over scene's text used to be antialiased whatever the option said."""
         FontManager.OPTIONS['font_antialias'] = antialias
-        expected_text = pygame.font.Font(None, 48).render('GAME OVER', antialias, (255, 0, 0))
+        # The reference is pygame.font's own render, which `auto` must reproduce byte for byte
+        expected_text = pygame.font.Font(bundled_font_path(font_name='VeraBd'), 30).render(
+            'GAME OVER', antialias, (255, 0, 0)
+        )
 
-        text_sprite = TextSprite('GAME OVER', (160, 120), color=(255, 0, 0), font_size=48)
+        text_sprite = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 0, 0), font_size=30)
 
         assert pygame.image.tobytes(text_sprite.image, 'RGBA') == pygame.image.tobytes(
             expected_text, 'RGBA'
@@ -755,15 +766,106 @@ def rendered_bytes(surface: pygame.Surface) -> bytes:
 class TestBundledTextHelpers:
     """bundled_font, fitted_font and render_line: the text helpers games share."""
 
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
     @pytest.mark.parametrize(('bold', 'font_name'), [(True, 'VeraBd'), (False, 'Vera')])
-    def test_a_bundled_font_is_vera_bold_or_vera_at_the_size_asked(self, bold, font_name):
+    def test_a_bundled_font_is_vera_bold_or_vera_at_the_size_asked(
+        self, bold, font_name, font_system
+    ):
+        FontManager.set_font_system(font_system=font_system)
         font = bundled_font(bold=bold, size=20)
         reference = pygame.font.Font(bundled_font_path(font_name=font_name), 20)
 
         assert font.point_size == 20
-        assert rendered_bytes(
-            font.render('Glitchy', antialias=True, color=(255, 255, 255))
-        ) == rendered_bytes(reference.render('Glitchy', antialias=True, color=(255, 255, 255)))
+        assert font.size('Glitchy')[0] == reference.size('Glitchy')[0]
+        if font_system == 'pygame':
+            # pygame.font draws what it always drew (only the line's padding is new)
+            assert rendered_bytes(
+                font.render('Glitchy', antialias=True, color=(255, 255, 255)).subsurface((
+                    0,
+                    0,
+                    *reference.size('Glitchy'),
+                ))
+            ) == rendered_bytes(reference.render('Glitchy', antialias=True, color=(255, 255, 255)))
+
+    def test_a_bundled_font_is_cached(self):
+        """Asking twice gives the same font: no site builds one per call."""
+        assert bundled_font(bold=True, size=20) is bundled_font(bold=True, size=20)
+        assert bundled_font(bold=True, size=20) is not bundled_font(bold=False, size=20)
+
+    @pytest.mark.parametrize('font_dpi', [72, 96, 144])
+    def test_a_bundled_font_follows_font_dpi(self, mocker, font_dpi):
+        """--font-dpi scales the size as it does for every FontManager font (gap: it ignored it)."""
+        mocker.patch.dict(FontManager.OPTIONS, {'font_dpi': font_dpi})
+
+        font = bundled_font(bold=False, size=20)
+
+        assert font.point_size == round(20 * font_dpi / BASE_FONT_DPI)
+
+    @pytest.mark.parametrize(('font_size', 'expected_size'), [(14, 20), (28, 40), (7, 10)])
+    def test_a_relative_size_follows_font_size(self, mocker, font_size, expected_size):
+        mocker.patch.dict(FontManager.OPTIONS, {'font_size': font_size})
+
+        assert bundled_font(bold=False, size=20, relative=True).point_size == expected_size
+        assert bundled_font(bold=False, size=20).point_size == 20
+
+    @pytest.mark.parametrize(
+        ('font_name', 'bold', 'file_name'),
+        [
+            ('Vera', True, 'VeraBd'),
+            ('VeraBd', False, 'VeraBd'),
+            ('VeraIt', True, 'VeraBI'),
+            ('VeraIt', False, 'VeraIt'),
+        ],
+    )
+    def test_a_bundled_font_follows_font_name(self, mocker, font_name, bold, file_name):
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': font_name})
+        reference = pygame.font.Font(bundled_font_path(font_name=file_name), 20)
+
+        font = bundled_font(bold=bold, size=20)
+
+        assert font.size('Glitchy Games') == (
+            reference.size('Glitchy Games')[0],
+            reference.get_height(),
+        )
+
+    @pytest.mark.parametrize('bold', [True, False])
+    @pytest.mark.parametrize(
+        ('font_options', 'file_name'),
+        [
+            ({'font_bold': True}, 'VeraBd'),
+            ({'font_italic': True}, 'VeraIt'),
+            ({'font_bold': True, 'font_italic': True}, 'VeraBI'),
+        ],
+    )
+    def test_global_bold_and_italic_pick_the_real_face_not_a_synthetic_one(
+        self, mocker, bold, font_options, file_name
+    ):
+        """Gap: under --font-bold a site asking bold=False got Vera emboldened by SDL_ttf."""
+        mocker.patch.dict(FontManager.OPTIONS, font_options)
+        loader = mocker.spy(FontManager, 'pygame_font')
+        font = bundled_font(bold=bold, size=20)
+        wanted = bold or font_options.get('font_bold', False)
+        face = (
+            'VeraBI'
+            if wanted and font_options.get('font_italic')
+            else ('VeraBd' if wanted else file_name)
+        )
+        reference = pygame.font.Font(bundled_font_path(font_name=face), 20)
+
+        assert font.size('Glitchy Games')[0] == reference.size('Glitchy Games')[0]
+        # The face is the file; FontManager is asked for no further embolden or slant
+        loaded = loader.call_args.kwargs['font_config']
+        assert loaded['font_name'] == face
+        assert loaded['font_bold'] is False
+        assert loaded['font_italic'] is False
+
+    def test_a_system_font_name_is_asked_bold_through_the_style(self, mocker, fake_system_fonts):
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
+        spy = mocker.spy(FontManager, 'pygame_font')
+
+        bundled_font(bold=True, size=20)
+
+        assert spy.call_args.kwargs['font_config']['font_bold'] is True
 
     @pytest.mark.parametrize('bold', [True, False])
     @pytest.mark.parametrize('width', [60, 150, 400])
@@ -848,3 +950,330 @@ class TestBundledTextHelpers:
         assert rendered_bytes(outer_line) == rendered_bytes(
             font.render('Lives 3', antialias=True, color=(255, 255, 255))
         )
+
+
+class TestLinesShareABaseline:
+    """level_on_line_box, pad_to_line_height and TextFont keep every line's baseline in place."""
+
+    @staticmethod
+    def baseline_from_center(*, surface, letter_rows):
+        """Return the first letter's bottom row minus the surface's center row.
+
+        Returns:
+            float: The distance, the same for every line of one font when baselines are shared.
+        """
+        bottom = max(
+            y
+            for x in range(letter_rows)
+            for y in range(surface.get_height())
+            if surface.get_at((x, y)).a > 128
+        )
+        return bottom - surface.get_height() / 2
+
+    @pytest.mark.parametrize('size', [14, 20])
+    def test_accented_capitals_keep_their_top_row_and_their_baseline(self, size):
+        """Gap: the box was exactly ascender + descender, so 'ÀÉÇ' lost its top row.
+
+        On Vera 14 it rises 14 above the baseline, the ascender 13; growing the box one-sided
+        would move the baseline, so it grows equally above and below.
+        """
+        font = FontManager.font({'font_name': 'Vera', 'font_size': size})
+        plain_ink, _ = font.render('AEC', fgcolor=(255, 255, 255))
+        accented_ink, _accented_rect = font.render('ÀÉÇ', fgcolor=(255, 255, 255))
+
+        plain = level_on_line_box(font=font, text='AEC', ink_surface=plain_ink)
+        accented = level_on_line_box(font=font, text='ÀÉÇ', ink_surface=accented_ink)
+
+        lit = pygame.mask.from_surface(accented, threshold=1).count()
+        assert lit == pygame.mask.from_surface(accented_ink, threshold=1).count()
+        assert accented.get_height() >= plain.get_height()
+        assert self.baseline_from_center(surface=accented, letter_rows=3) == (
+            self.baseline_from_center(surface=plain, letter_rows=3)
+        )
+
+    def test_a_pygame_render_taller_than_the_line_keeps_its_ink_and_its_baseline(self, mocker):
+        """Gap: the padding assumed a render never exceeds get_height() + 1 (a system font may)."""
+        font = mocker.Mock()
+        font.get_height.return_value = 10  # the line is 11
+        standard = pygame.Surface((8, 11), pygame.SRCALPHA)
+        standard.fill((255, 255, 255, 255), (0, 0, 8, 8))  # ink rows 0-7: the baseline row is 7
+        tall = pygame.Surface((8, 17), pygame.SRCALPHA)
+        tall.fill((255, 255, 255, 255), (0, 0, 8, 8))  # the same ink, more below it
+
+        padded_standard = pad_to_line_height(font=font, text_surface=standard)
+        padded_tall = pad_to_line_height(font=font, text_surface=tall)
+
+        assert padded_standard is standard
+        assert padded_tall.get_height() >= tall.get_height()
+        assert pygame.mask.from_surface(padded_tall, threshold=1).count() == 8 * 8
+        assert self.baseline_from_center(surface=padded_tall, letter_rows=4) == (
+            self.baseline_from_center(surface=padded_standard, letter_rows=4)
+        )
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_text_font_lines_of_different_letters_share_a_baseline(self, font_system):
+        FontManager.set_font_system(font_system=font_system)
+        font = bundled_font(bold=True, size=20)
+
+        plain = font.render('Sale', antialias=True, color=(255, 255, 255))
+        descending = font.render('Sgyp', antialias=True, color=(255, 255, 255))
+
+        assert plain.get_height() == descending.get_height() == font.size('Sale')[1]
+        assert self.baseline_from_center(surface=plain, letter_rows=5) == (
+            self.baseline_from_center(surface=descending, letter_rows=5)
+        )
+
+    def test_the_freetype_line_has_the_layout_pygame_font_gave_it(self):
+        """Replays record text sprites' rects: the freetype system lays out as pygame.font did."""
+        FontManager.set_font_system(font_system='freetype')
+        font = bundled_font(bold=False, size=14)
+        reference = pygame.font.Font(DEFAULT_FONT_FILE, 14)
+
+        for text in ('SCORE', '1/1', 'Press SPACE to start', ''):
+            assert font.size(text) == (reference.size(text)[0], reference.get_height())
+        assert font.get_ascent() == reference.get_ascent()
+
+
+@pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+class TestEngineSitesFollowTheFontSystem:
+    """Gap: every bundled_font site drew with pygame.font whatever --font-system said."""
+
+    @staticmethod
+    def drew_text(surface):
+        """Return whether a surface has text-colored pixels.
+
+        Returns:
+            bool: True when any pixel is lit.
+        """
+        return pygame.mask.from_threshold(surface, (255, 255, 255), (60, 60, 60, 255)).count() > 0
+
+    def test_bundled_font_is_the_selected_system(self, font_system):
+        FontManager.set_font_system(font_system=font_system)
+
+        font = bundled_font(bold=True, size=20)
+
+        assert font.is_freetype is (font_system == 'freetype')
+        assert self.drew_text(font.render('Hi', antialias=True, color=(255, 255, 255)))
+
+    def test_the_pause_and_replay_screens(self, font_system, mocker):
+        from glitchygames.replay.controls import ReplayStartScreen
+        from glitchygames.ui import message_screen
+
+        FontManager.set_font_system(font_system=font_system)
+        spy = mocker.spy(message_screen, 'render_line')
+
+        for screen_class in (message_screen.MessageScreen, ReplayStartScreen):
+            screen = screen_class()
+            screen.render(backdrop=pygame.Surface((400, 300)))
+
+        assert all(
+            call.kwargs['font'].is_freetype is (font_system == 'freetype')
+            for call in spy.call_args_list
+        )
+        assert len(spy.call_args_list) >= 3
+
+    def test_game_over_lines(self, font_system, display_for_sprites):
+        FontManager.set_font_system(font_system=font_system)
+
+        line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 255, 255), font_size=30)
+
+        assert self.drew_text(line.image)
+        expected_width, expected_height = bundled_font(bold=True, size=30, relative=True).size(
+            'GAME OVER'
+        )
+        if font_system == 'freetype':
+            # freetype's ink may need more room than pygame.font's advance (never clipped)
+            assert line.image.get_width() >= expected_width
+            assert line.image.get_height() >= expected_height
+        else:
+            assert line.image.get_size() == (expected_width, expected_height)
+
+    def test_the_debug_font(self, font_system):
+        FontManager.set_font_system(font_system=font_system)
+
+        font = load_debug_font()
+
+        assert font.is_freetype is (font_system == 'freetype')
+
+    def test_the_tab_labels(self, font_system, display_for_sprites):
+        from glitchygames.ui import TabControlSprite
+
+        FontManager.set_font_system(font_system=font_system)
+        tab_control = TabControlSprite(
+            x=0, y=0, width=100, height=30, parent=types.SimpleNamespace()
+        )
+
+        tab_control.update()
+
+        assert tab_control._tab_font.is_freetype is (font_system == 'freetype')
+
+    def test_the_input_box(self, font_system, display_for_sprites):
+        FontManager.set_font_system(font_system=font_system)
+
+        input_box = InputBox(x=0, y=0, width=200, height=20, text='Test')
+        input_box.update()
+
+        assert input_box.font.is_freetype is (font_system == 'freetype')
+        assert self.drew_text(input_box.image)
+
+
+@pytest.fixture
+def display_for_sprites():
+    """A real display surface (sprites convert their images for it).
+
+    Returns:
+        The display surface.
+    """
+    if not pygame.get_init():
+        pygame.init()
+    return set_display_mode(size=(320, 240))
+
+
+class TestTextFontCalls:
+    """TextFont's remaining calls, and the system-font branches of bundled_font."""
+
+    def test_the_line_size_is_the_line_height(self):
+        font = bundled_font(bold=False, size=14)
+
+        assert font.get_linesize() == font.get_height()
+
+    def test_measures_are_remembered_and_forgotten_past_the_limit(self, mocker):
+        font = bundled_font(bold=False, size=12)
+        mocker.patch('glitchygames.fonts.font_manager.MEASURES_KEPT', 2)
+
+        for text in ('Sale', 'Sgyp', 'Sale', 'Sgyp', 'third'):
+            font.size(text)
+
+        assert set(font._measures) == {'third'}
+
+    def test_a_system_font_not_asked_bold_is_not_made_bold(self, mocker, fake_system_fonts):
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
+        loader = mocker.spy(FontManager, 'pygame_font')
+
+        bundled_font(bold=False, size=20)
+
+        assert 'font_bold' not in loader.call_args.kwargs['font_config']
+
+
+INK_TEXTS = ('', 'jump', 'ÀÉÇ', 'Test', 'Time: 0.0', 'Press SPACE to start', 'gyp')
+BUNDLED_FACE_NAMES = ('Vera', 'VeraBd', 'VeraIt', 'VeraBI')
+
+
+def lit_pixels(surface):
+    """Return a surface's lit pixels, cropped to their bounding box: the alpha values and the box.
+
+    Returns:
+        tuple: (alpha rows as bytes, width, height); empty text gives ((), 0, 0).
+    """
+    bounds = pygame.mask.from_surface(surface, threshold=0).get_bounding_rects()
+    if not bounds:
+        return (), 0, 0
+    box = bounds[0].unionall(bounds[1:])
+    alpha = pygame.surfarray.array_alpha(surface)[box.left : box.right, box.top : box.bottom]
+    return alpha.tobytes(), box.width, box.height
+
+
+class TestTextNeverLosesInk:
+    """The invariant: a TextFont's lit pixels are the underlying font's own, whatever the text.
+
+    Gap: freetype does not kern as SDL_ttf does, and its ink sits at its left bearing, so a
+    surface made as wide as pygame.font's advance cut glyphs off ('Test' at 14 lost 5 pixels;
+    1,138 face, size and text combinations lost ink over sizes 6-72).
+    """
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    @pytest.mark.parametrize('face', BUNDLED_FACE_NAMES)
+    def test_every_pixel_the_font_draws_is_in_the_render(self, mocker, font_system, face):
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': face})
+        FontManager.set_font_system(font_system=font_system)
+        white = (255, 255, 255)
+        lost = []
+
+        for size in range(6, 73):
+            font = bundled_font(bold=False, size=size)
+            for text in INK_TEXTS:
+                if font.is_freetype:
+                    own_render = cast('pygame.freetype.Font', font.font).render(
+                        text, fgcolor=white
+                    )[0]
+                else:
+                    own_render = font.font.render(text, antialias=True, color=white)
+                if lit_pixels(font.render(text, antialias=True, color=white)) != (
+                    lit_pixels(own_render)
+                ):
+                    lost.append((size, text))
+
+        assert not lost, f'{face} under {font_system} lost ink in {len(lost)} cases: {lost[:5]}'
+
+
+class TestAutoIsPygameFontByteForByte:
+    """Under `auto` the text sites' pixels and rects are pygame.font's own, as before."""
+
+    @pytest.mark.parametrize('face', BUNDLED_FACE_NAMES)
+    def test_the_render_and_size_are_pygame_fonts_own(self, mocker, face):
+        """Gap: an empty text came out 2 pixels taller than SDL's at 26 sizes, and accents grew."""
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': face})
+        FontManager.set_font_system(font_system='auto')
+        differing = []
+
+        for size in range(6, 73):
+            font = bundled_font(bold=False, size=size)
+            reference = pygame.font.Font(bundled_font_path(font_name=face), size)
+            for text in INK_TEXTS:
+                rendered = font.render(text, antialias=True, color=(255, 255, 255))
+                expected = reference.render(text, antialias=True, color=(255, 255, 255))
+                if (
+                    pygame.image.tobytes(rendered, 'RGBA') != pygame.image.tobytes(expected, 'RGBA')
+                    or rendered.get_size() != expected.get_size()
+                    or font.size(text) != reference.size(text)
+                    or font.get_height() != reference.get_height()
+                    or font.get_ascent() != reference.get_ascent()
+                ):
+                    differing.append((size, text))
+
+        assert not differing, f'{face}: {len(differing)} differ: {differing[:5]}'
+
+
+class TestTheThreeFontSystems:
+    """--font-system auto (the default), freetype and pygame."""
+
+    def test_auto_is_the_default_and_all_three_parse(self):
+        parser = FontManager.args(argparse.ArgumentParser())
+
+        assert parser.parse_args([]).font_system == 'auto'
+        assert [
+            parser.parse_args(['--font-system', value]).font_system
+            for value in ('auto', 'pygame', 'freetype')
+        ] == ['auto', 'pygame', 'freetype']
+
+    @pytest.mark.parametrize(
+        ('font_system', 'widgets_use_freetype', 'sites_use_freetype', 'padded'),
+        [
+            ('auto', True, False, False),
+            ('freetype', True, True, False),
+            ('pygame', False, False, True),
+        ],
+    )
+    def test_each_value_picks_the_renderer_of_widgets_and_of_text_sites(
+        self, font_system, widgets_use_freetype, sites_use_freetype, padded
+    ):
+        """auto: widgets freetype, text sites pygame.font as always; the others force both."""
+        engine_font_manager('--font-system', font_system)
+
+        widget_font = FontManager.get_font()
+        site_font = bundled_font(bold=False, size=14)
+
+        assert hasattr(widget_font, 'render_to') is widgets_use_freetype
+        assert site_font.is_freetype is sites_use_freetype
+        assert site_font.padded is padded
+        assert FontManager.get_font_system() == font_system
+
+    def test_an_engine_that_names_no_font_system_is_auto(self):
+        font_manager = FontManager(
+            game=types.SimpleNamespace(
+                engine_options={'font_name': DEFAULT_FONT_NAME, 'font_size': 14}
+            )
+        )
+
+        assert font_manager is not None
+        assert FontManager.get_font_system() == 'auto'

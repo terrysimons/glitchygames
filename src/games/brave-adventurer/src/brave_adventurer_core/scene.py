@@ -62,7 +62,7 @@ from glitchygames.collision.solids import (
     world_x_flush_left_of,
     world_x_flush_right_of,
 )
-from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
@@ -88,6 +88,9 @@ if TYPE_CHECKING:
     )
 
 log = logging.getLogger('game')
+
+# The HUD's bold Vera size at the default --font-size (as wide as the old default font's 28)
+HUD_FONT_SIZE = 17
 
 
 class BraveAdventurerSceneBase(Scene):
@@ -205,7 +208,7 @@ class BraveAdventurerSceneBase(Scene):
         self.sounds: BraveAdventurerSounds = request_sounds(audio=self.scene_manager.audio)
 
         # HUD font
-        self.hud_font: pygame.font.Font | None = None
+        self.hud_font: TextFont | None = None
 
         # Input action mapping (unifies keyboard + controller)
         self.actions = self._create_action_map(options=self.options)
@@ -266,7 +269,7 @@ class BraveAdventurerSceneBase(Scene):
     def setup(self: Self) -> None:
         """Set up the game scene."""
         super().setup()
-        self.hud_font = pygame.font.Font(None, 28)
+        self.hud_font = bundled_font(bold=True, size=HUD_FONT_SIZE, relative=True)
         # The engine aims the camera at the player each frame (x only: the camera stays at the
         # top of the world) and places every world sprite from it
         self.camera.follow(target=self.player, axes=FollowAxes.X)
@@ -1073,13 +1076,12 @@ class BraveAdventurerSceneBase(Scene):
         lives_text = f'Lives: {self.player.lives}'
 
         # Shadow for readability
-        antialias = FontManager.antialias()
-        shadow_surface = self.hud_font.render(score_text, antialias, HUD_SHADOW_COLOR)
+        shadow_surface = render_line(font=self.hud_font, text=score_text, color=HUD_SHADOW_COLOR)
         screen.blit(shadow_surface, (11, 11))
-        text_surface = self.hud_font.render(score_text, antialias, HUD_TEXT_COLOR)
+        text_surface = render_line(font=self.hud_font, text=score_text, color=HUD_TEXT_COLOR)
         screen.blit(text_surface, (10, 10))
 
-        shadow_surface = self.hud_font.render(lives_text, antialias, HUD_SHADOW_COLOR)
+        shadow_surface = render_line(font=self.hud_font, text=lives_text, color=HUD_SHADOW_COLOR)
         screen.blit(shadow_surface, (self.screen_width - 109, 11))
-        text_surface = self.hud_font.render(lives_text, antialias, HUD_TEXT_COLOR)
+        text_surface = render_line(font=self.hud_font, text=lives_text, color=HUD_TEXT_COLOR)
         screen.blit(text_surface, (self.screen_width - 110, 10))

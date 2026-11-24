@@ -11,7 +11,9 @@ session again, and every frame's sprites are compared with the recorded frame. T
    for an unreadable file or a malformed one (``decoded_replay_sources``), or
    ``ExitCode.MISSING_INPUT`` for a missing one;
    glitchygames/exit_codes.py), warns once about a different engine version, applies the
-   recorded options (all but ``REPLAY_LOCAL_OPTIONS``) and seeds the random streams with the
+   recorded options (all but ``REPLAY_LOCAL_OPTIONS``; a recorded ``font_system: freetype``
+   replays as ``auto`` unless the header's ``font_system_meaning`` is ``three-value``) and
+   seeds the random streams with the
    recorded seed. Games read the display's size, so the window opens at the header's
    ``screen_size`` (the size the recorded display had, which a window manager may have made
    other than the recorded ``--resolution``): ``apply_recorded_screen_size`` sets the
@@ -258,6 +260,10 @@ from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.events import FPSEVENT
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.font_manager import (
+    FONT_SYSTEM_MEANING_HEADER_FIELD,
+    FONT_SYSTEM_THREE_VALUE_MEANING,
+)
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import (
     DeviceDescriptor,
@@ -3063,17 +3069,35 @@ def check_recorded_game(
         raise ReplayRefusedError(message)
 
 
-def apply_recorded_options(*, options: dict[str, Any], recorded: dict[str, Any]) -> None:
+def apply_recorded_options(
+    *,
+    options: dict[str, Any],
+    recorded: dict[str, Any],
+    font_system_meaning: str | None = None,
+) -> None:
     """Put every recorded option except ``REPLAY_LOCAL_OPTIONS`` into ``options``.
+
+    A recorded ``--font-system freetype`` becomes ``auto`` unless the recording says its
+    ``font_system`` is the three-value option (see the comment in the body).
 
     Args:
         options: The run's options (the engine's ``options``), changed in place.
         recorded: The header's ``options`` (JSON-safe; read back with ``value_from_json``).
+        font_system_meaning: The header's ``font_system_meaning``, or None (an older recording).
 
     """
     for name, value in recorded.items():
         if name not in REPLAY_LOCAL_OPTIONS:
             options[name] = value_from_json(value)
+    # A recording without the font_system_meaning field was made before --font-system had `auto`:
+    # its freetype was then the default and left the games' text lines on pygame.font. As the
+    # explicit freetype it is now, it would move their rects, so it replays as `auto`, the
+    # default it stood for. A recording with the field replays its font_system as recorded.
+    if (
+        font_system_meaning != FONT_SYSTEM_THREE_VALUE_MEANING
+        and recorded.get('font_system') == 'freetype'
+    ):
+        options['font_system'] = 'auto'
 
 
 def apply_recorded_screen_size(
@@ -3213,7 +3237,11 @@ def start_replay(
             recorded_version,
             installed_version,
         )
-    apply_recorded_options(options=options, recorded=sources.header.get(OPTIONS_HEADER_FIELD, {}))
+    apply_recorded_options(
+        options=options,
+        recorded=sources.header.get(OPTIONS_HEADER_FIELD, {}),
+        font_system_meaning=sources.header.get(FONT_SYSTEM_MEANING_HEADER_FIELD),
+    )
     if sources.is_reseeded:
         # The run's options name the seed it runs under (rule 19), as a rebaseline's NEW does
         options['random_seed'] = sources.random_seed

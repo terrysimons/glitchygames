@@ -17,6 +17,8 @@ from glitchygames.display_mode import set_display_mode
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
 TRANSPARENT = (0, 0, 0, 0)
+# The sliders' rows are 13 pixels apart: text at most this tall leaves four rows of air between
+MOST_INK_ROWS = 9
 
 
 class _EditorStandIn:
@@ -117,6 +119,47 @@ class TestSetup:
 
         assert editor_stand_in.color_well.rect.right == SCREEN_WIDTH - 20
         assert editor_stand_in.canvas is None
+
+
+def _ink_rows(sprite):
+    """Return the rows of a text sprite's image that hold text.
+
+    Returns:
+        list[int]: The rows with any visible, non-black pixel.
+    """
+    image = sprite.image
+    return [
+        y
+        for y in range(image.get_height())
+        if any(
+            image.get_at((x, y)).a > 0 and sum(image.get_at((x, y))[:3]) > 300
+            for x in range(image.get_width())
+        )
+    ]
+
+
+class TestTextRowsHaveRoom:
+    """Gap: the "A R G B" letters and the "255" numbers filled their boxes, touching their edges."""
+
+    @pytest.mark.parametrize('channel', ['alpha', 'red', 'green', 'blue'])
+    def test_each_letter_leaves_a_row_of_air_above_and_below(self, editor, channel):
+        label = getattr(editor.slider_manager, f'{channel}_label')
+
+        rows = _ink_rows(label)
+
+        assert rows[0] >= 2
+        assert label.image.get_height() - 1 - rows[-1] >= 2
+        assert rows[-1] - rows[0] + 1 <= MOST_INK_ROWS
+
+    @pytest.mark.parametrize('channel', ['alpha', 'red', 'green', 'blue'])
+    def test_each_number_leaves_a_row_of_air_above_and_below(self, editor, channel):
+        number = getattr(editor, f'{channel}_slider').text_sprite
+
+        rows = _ink_rows(number)
+
+        assert rows[0] >= 2
+        assert number.image.get_height() - 1 - rows[-1] >= 2
+        assert rows[-1] - rows[0] + 1 <= MOST_INK_ROWS
 
 
 class TestHoverEffects:

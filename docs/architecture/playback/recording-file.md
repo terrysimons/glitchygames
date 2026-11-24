@@ -17,7 +17,7 @@ header has mtime 0 and no file name, so identical traces give identical bytes (`
 ```mermaid
 flowchart TD
     file[("PATH.jsonl.gz")]
-    header["Line 1: header<br/>format_version, source, game (logical name), game_class, game_module,<br/>scene_class, options, screen_size, random_seed, recorded_at,<br/>custom_event_types, engine/pygame/Python versions, saves, devices, device_enumeration,<br/>measurement_runs, rebaselined_from"]
+    header["Line 1: header<br/>format_version, source, game (logical name), game_class, game_module,<br/>scene_class, options, font_system_meaning, screen_size, random_seed, recorded_at,<br/>custom_event_types, engine/pygame/Python versions, saves, devices, device_enumeration,<br/>measurement_runs, rebaselined_from"]
     key["Frame line: keyframe<br/>(frame 0, a new scene object, or forced)<br/>frame, scene, sprites (full list)"]
     delta["Frame line: delta<br/>changed / added / removed / order<br/>against the previous frame"]
     always["On every frame line:<br/>dt, event_batches,<br/>content_hash [history], processing_seconds [history]"]
@@ -42,6 +42,7 @@ bool}` for every sprite in the scene's `all_sprites`, in draw order (`sample_sce
 | Field | Why it is kept | Read by |
 |---|---|---|
 | `random_seed` | every random stream derives from it, so the replay draws the same numbers (`src/glitchygames/randomness.py`) | replay startup (driver rule 1) |
+| `font_system_meaning` | `three-value` on every recording made since `--font-system` had `auto` (no format version: an added header field, as `input_capture_format_version` is). A recording without it is older: its recorded `font_system: freetype` was then the default, which left the games' text lines on pygame.font, so it replays as `auto`; with it, `font_system` replays as recorded, an explicit `freetype` included. A rebaseline carries the field as OLD had it, so an old golden stays old (its NEW was replayed as `auto`) | `apply_recorded_options` |
 | `options`, `screen_size` | the replay applies the recorded options (all but the replay's own) and opens the recorded display size (driver rule 1) | replay startup |
 | `game`, `scene_start.scene` (logical names) | the game and scenes are found by logical name, not by where their code lives (`src/glitchygames/logical_names.py`) | `check_recorded_game`, `find_scene_class` |
 | `recorded_at` | the wall clock of the recording, and of its replay, is this stamp plus the frame clock (driver rule 9) | `clock.wall_clock_time()` |

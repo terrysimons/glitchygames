@@ -47,6 +47,8 @@ from glitchygames.collision.layers import collision_rect_offset, get_sprite_coll
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -1144,6 +1146,28 @@ class TestHud:
         real_scene._draw_hud(surface)
 
         assert _surface_bytes(surface) == before
+
+    def test_the_hud_is_drawn_in_the_engines_bold_vera(self, real_scene):
+        """Gap: nothing named the HUD's font; it was pygame's default font.
+
+        The Classic edition draws its sprites in code on purpose, but its text is the engine's.
+        """
+        real_scene.setup()
+
+        assert real_scene.hud_font is bundled_font(bold=True, size=17, relative=True)
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_hud_follows_the_font_system(self, real_scene, font_system):
+        """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+        FontManager.set_font_system(font_system=font_system)
+        real_scene.setup()
+        surface = _filled_surface()
+        before = _surface_bytes(surface)
+
+        real_scene._draw_hud(surface)
+
+        assert real_scene.hud_font.is_freetype is (font_system == 'freetype')
+        assert _surface_bytes(surface) != before
 
     def test_after_setup_score_and_lives_are_drawn(self, real_scene):
         real_scene.setup()

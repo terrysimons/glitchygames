@@ -33,6 +33,10 @@ from glitchygames.engine_context import EngineContext
 from glitchygames.events import FPSEVENT, allow_every_event_type
 from glitchygames.events.sprite_spawn import SpriteSpawn, post_sprite_spawn
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.font_manager import (
+    FONT_SYSTEM_MEANING_HEADER_FIELD,
+    FONT_SYSTEM_THREE_VALUE_MEANING,
+)
 from glitchygames.input.devices import JOYSTICK_KIND, DeviceDescriptor
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_module_name, logical_name
@@ -1309,6 +1313,99 @@ class TestReplayDoors:
         options = {'debug_events': True}
         apply_recorded_options(options=options, recorded={'debug_events': False})
         assert options == {'debug_events': True}
+
+    @pytest.mark.parametrize(
+        ('recorded_system', 'meaning', 'replayed_system'),
+        [
+            ('freetype', None, 'auto'),
+            ('freetype', FONT_SYSTEM_THREE_VALUE_MEANING, 'freetype'),
+            ('pygame', None, 'pygame'),
+            ('pygame', FONT_SYSTEM_THREE_VALUE_MEANING, 'pygame'),
+            ('auto', FONT_SYSTEM_THREE_VALUE_MEANING, 'auto'),
+        ],
+        ids=[
+            'old-freetype-is-auto',
+            'new-freetype-is-freetype',
+            'old-pygame',
+            'new-pygame',
+            'new-auto',
+        ],
+    )
+    def test_the_recorded_font_system_replays_by_what_its_header_says_it_means(
+        self, recorded_system, meaning, replayed_system
+    ):
+        """Gap: every recording made before `auto` says freetype, its then default.
+
+        Applied as the explicit freetype that now forces every text site, it moved the text
+        sprites' rects and every golden diverged. A recording without the
+        ``font_system_meaning`` field is old: its freetype replays as auto. One with it replays
+        its font_system as recorded.
+        """
+        options = {'font_system': 'auto'}
+
+        apply_recorded_options(
+            options=options,
+            recorded={'font_system': recorded_system},
+            font_system_meaning=meaning,
+        )
+
+        assert options == {'font_system': replayed_system}
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('marked', 'replayed_system'), [(True, 'freetype'), (False, 'auto')], ids=['new', 'old']
+    )
+    def test_a_recorded_freetype_replays_by_its_headers_marker(
+        self, mocker, tmp_path, marked, replayed_system
+    ):
+        """The header field reaches the replay: the real recording path, then the real replay.
+
+        Gap: ``apply_recorded_options`` was tested alone, so the replay could pass it no marker.
+        """
+        recording_path = record_session(
+            tmp_path=tmp_path, mocker=mocker, extra_arguments=('--font-system', 'freetype')
+        )
+        assert read_trace_result(path=recording_path).trace['options']['font_system'] == 'freetype'
+        if not marked:
+            # An older recording: the field is not there
+            rewrite_recording(
+                recording_path=recording_path,
+                change=lambda trace: trace.pop(FONT_SYSTEM_MEANING_HEADER_FIELD),
+            )
+
+        engine = replay_session(recording_path=recording_path, mocker=mocker)
+
+        assert engine.options['font_system'] == replayed_system
+
+    @pytest.mark.draws_frames
+    def test_a_new_recording_writes_the_font_system_meaning(self, mocker, tmp_path):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+
+        header = read_trace_result(path=recording_path).trace
+
+        assert header[FONT_SYSTEM_MEANING_HEADER_FIELD] == FONT_SYSTEM_THREE_VALUE_MEANING
+
+    def test_a_rebaseline_carries_the_header_as_it_is(self, tmp_path):
+        """An old golden stays old (NEW was replayed as auto); a marked one stays marked."""
+        from glitchygames.replay.rebaseline import rebaseline_header
+
+        def rebaselined(original_header):
+            return rebaseline_header(
+                original_header=original_header,
+                original_path=tmp_path / 'old.jsonl.gz',
+                measurement_run=rebaseline_measurement_run(),
+                game_class=DepartureRecordedScene,
+                original_recording=None,
+            )
+
+        old = rebaselined({'random_seed': 5})
+        new = rebaselined({
+            'random_seed': 5,
+            FONT_SYSTEM_MEANING_HEADER_FIELD: FONT_SYSTEM_THREE_VALUE_MEANING,
+        })
+
+        assert FONT_SYSTEM_MEANING_HEADER_FIELD not in old
+        assert new[FONT_SYSTEM_MEANING_HEADER_FIELD] == FONT_SYSTEM_THREE_VALUE_MEANING
 
     @pytest.mark.draws_frames
     def test_the_real_queue_is_drained_with_the_engines_fastevents_setting(self, mocker, tmp_path):

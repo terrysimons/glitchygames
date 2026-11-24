@@ -1,4 +1,4 @@
-"""A message centred over a dimmed picture of the game: the pause screen's look, shared.
+"""A message centered over a dimmed picture of the game: the pause screen's look, shared.
 
 ``MessageScreen`` is the one drawing path for "pause-style message over the game": the pause
 screen (glitchygames/scenes/builtin_scenes/pause_scene.py) draws its ``PAUSED`` with it, and the
@@ -9,31 +9,28 @@ class attributes (and ``hint_text`` for a hint worked out at draw time).
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, ClassVar, Self
+from typing import ClassVar, Self
 
 import pygame
 
 from glitchygames.color import BLACK, WHITE
-from glitchygames.fonts import FontManager
-
-if TYPE_CHECKING:
-    from pathlib import Path
+from glitchygames.fonts.font_manager import bundled_font, render_line
 
 
 class MessageScreen:
-    """Draws a centred message (and an optional hint line under it) over a dimmed surface.
+    """Draws a centered message (and an optional hint line under it) over a dimmed surface.
 
     The defaults are the pause screen's look: the whole surface dimmed with black at alpha 128,
-    then ``PAUSED`` in pygame's default font at size 72, white, centred on the surface. Fonts and
+    then ``PAUSED`` in the engine's bold Vera at size 45, white, centered on the surface. Fonts and
     rendered text are made on the first draw and reused, so drawing every frame costs blits only.
 
     Attributes:
-        MESSAGE: The message, centred on the surface.
-        MESSAGE_FONT_PATH: The message's font file, or None for pygame's default font.
-        MESSAGE_FONT_SIZE: The message's font size.
+        MESSAGE: The message, centered on the surface.
+        MESSAGE_FONT_BOLD: Whether the message is drawn in the engine's bold font.
+        MESSAGE_FONT_SIZE: The message's font size (at the default --font-size).
         MESSAGE_COLOR: The message's colour.
-        HINT_FONT_PATH: The hint line's font file, or None for pygame's default font.
-        HINT_FONT_SIZE: The hint line's font size.
+        HINT_FONT_BOLD: Whether the hint line is drawn in the engine's bold font.
+        HINT_FONT_SIZE: The hint line's font size (at the default --font-size).
         HINT_COLOR: The hint line's colour.
         HINT_GAP: Pixels between the message's bottom and the hint line's top.
         DIM_COLOR: The colour laid over the whole surface.
@@ -42,11 +39,11 @@ class MessageScreen:
     """
 
     MESSAGE: ClassVar[str] = 'PAUSED'
-    MESSAGE_FONT_PATH: ClassVar[Path | None] = None
-    MESSAGE_FONT_SIZE: ClassVar[int] = 72
+    MESSAGE_FONT_BOLD: ClassVar[bool] = True
+    MESSAGE_FONT_SIZE: ClassVar[int] = 45
     MESSAGE_COLOR: ClassVar[tuple[int, int, int]] = WHITE
-    HINT_FONT_PATH: ClassVar[Path | None] = None
-    HINT_FONT_SIZE: ClassVar[int] = 24
+    HINT_FONT_BOLD: ClassVar[bool] = True
+    HINT_FONT_SIZE: ClassVar[int] = 14
     HINT_COLOR: ClassVar[tuple[int, int, int]] = WHITE
     HINT_GAP: ClassVar[int] = 16
     DIM_COLOR: ClassVar[tuple[int, int, int]] = BLACK
@@ -76,7 +73,7 @@ class MessageScreen:
 
         Args:
             backdrop: The picture of the game (left unchanged).
-            area_size: The (width, height) dimmed and centred on, from the top-left corner;
+            area_size: The (width, height) dimmed and centered on, from the top-left corner;
                 None for the backdrop's own size.
 
         Returns:
@@ -90,11 +87,11 @@ class MessageScreen:
     def draw(
         self: Self, *, surface: pygame.Surface, area_size: tuple[int, int] | None = None
     ) -> None:
-        """Dim ``surface``, then draw the message centred on it and the hint line under it.
+        """Dim ``surface``, then draw the message centered on it and the hint line under it.
 
         Args:
             surface: The surface to draw onto (changed in place).
-            area_size: The (width, height) dimmed and centred on, from the top-left corner;
+            area_size: The (width, height) dimmed and centered on, from the top-left corner;
                 None for the surface's own size (the pause screen passes the game's screen
                 size, which a custom screenshot need not have).
 
@@ -114,7 +111,7 @@ class MessageScreen:
             size: The surface's (width, height).
 
         Returns:
-            The message's rect, centred on the surface, and the hint line's rect, centred
+            The message's rect, centered on the surface, and the hint line's rect, centered
             horizontally ``HINT_GAP`` pixels under the message (None without a hint).
 
         """
@@ -130,9 +127,11 @@ class MessageScreen:
 
     def _message(self: Self) -> pygame.Surface:
         if self._message_surface is None:
-            font = pygame.font.Font(self.MESSAGE_FONT_PATH, self.MESSAGE_FONT_SIZE)
-            self._message_surface = font.render(
-                self.MESSAGE, antialias=FontManager.antialias(), color=self.MESSAGE_COLOR
+            font = bundled_font(
+                bold=self.MESSAGE_FONT_BOLD, size=self.MESSAGE_FONT_SIZE, relative=True
+            )
+            self._message_surface = render_line(
+                font=font, text=self.MESSAGE, color=self.MESSAGE_COLOR
             )
         return self._message_surface
 
@@ -141,10 +140,8 @@ class MessageScreen:
         if hint is None:
             return None
         if self._hint_surface is None or hint != self._rendered_hint:
-            font = pygame.font.Font(self.HINT_FONT_PATH, self.HINT_FONT_SIZE)
-            self._hint_surface = font.render(
-                hint, antialias=FontManager.antialias(), color=self.HINT_COLOR
-            )
+            font = bundled_font(bold=self.HINT_FONT_BOLD, size=self.HINT_FONT_SIZE, relative=True)
+            self._hint_surface = render_line(font=font, text=hint, color=self.HINT_COLOR)
             self._rendered_hint = hint
         return self._hint_surface
 

@@ -15,6 +15,7 @@ from bitmappy.controllers.manager import (
 from bitmappy.controllers.modes import ControllerMode
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmStripWidget
+from bitmappy.film_strip_rendering import _counter_font
 from glitchygames import clock
 from glitchygames.fonts import FontManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
@@ -235,6 +236,22 @@ class TestDecorationFailuresAreLogged:
 
         assert surface_pixels(surface) == pixels_before
         assert 'Font rendering failed' in caplog.text
+
+
+class TestCounterFollowsTheFontSystem:
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_frame_counter_is_drawn_in_the_selected_system(
+        self, film_strip_with_two_frames, font_system
+    ):
+        FontManager.set_font_system(font_system=font_system)
+        surface = pygame.Surface((64, 64), pygame.SRCALPHA)
+
+        film_strip_with_two_frames.renderer._draw_frame_number(surface, 0)
+
+        assert surface_contains_color(surface=surface, color=(255, 255, 255))
+        assert _counter_font(12).is_freetype is (font_system == 'freetype')
 
 
 class TestCounterFont:
@@ -612,3 +629,27 @@ class TestDrawFilmSprockets:
 
         assert top_sprocket_pixels_in_label(current_animation='idle') == 0
         assert top_sprocket_pixels_in_label(current_animation='') > 0
+
+
+class TestFrameNumberClearsTheBorder:
+    """Gap: the "1/1" counter was placed by its line box and sat on the thumbnail's border."""
+
+    SELECTION_BORDER_WIDTH = 3
+    CLEAR_ROWS_WANTED = 3
+
+    def test_the_counter_leaves_clear_rows_above_the_selection_border(
+        self, film_strip_with_two_frames
+    ):
+        widget = film_strip_with_two_frames
+        surface = pygame.Surface((widget.frame_width, widget.frame_height), pygame.SRCALPHA)
+
+        widget.renderer._draw_frame_number(surface, 0)
+
+        ink_rows = [
+            y
+            for y in range(surface.get_height())
+            if any(surface.get_at((x, y)).a > 0 for x in range(surface.get_width()))
+        ]
+        border_top = surface.get_height() - self.SELECTION_BORDER_WIDTH
+        assert ink_rows
+        assert border_top - 1 - ink_rows[-1] >= self.CLEAR_ROWS_WANTED

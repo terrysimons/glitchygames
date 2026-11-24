@@ -177,7 +177,7 @@ class TestGameOverSceneScoreDisplay:
 
     @staticmethod
     def _shown_texts(mocker, scene):
-        """Set the scene up and return the texts of every TextSprite it made, top to bottom.
+        """Set the scene up and return the texts of every CenteredLineSprite it made, top to bottom.
 
         Returns:
             list[str]: The texts in the order the scene laid them out.
@@ -186,7 +186,7 @@ class TestGameOverSceneScoreDisplay:
         from glitchygames.scenes.builtin_scenes import game_over_scene
 
         text_sprite_class = mocker.patch.object(
-            game_over_scene, 'TextSprite', wraps=game_over_scene.TextSprite
+            game_over_scene, 'CenteredLineSprite', wraps=game_over_scene.CenteredLineSprite
         )
         scene.screen_width = 800
         scene.screen_height = 600

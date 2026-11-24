@@ -61,6 +61,8 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import bundled_font, bundled_font_path
 from glitchygames.pixel_snap import PixelSnapMode, snap_to_pixel
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -1346,7 +1348,7 @@ class TestFloorInput:
 class TestFloorRendering:
     """The floor's frame: the world, then the HUD once setup() has loaded its font."""
 
-    # The score text's place: top left, (10, 10), one line of the 28 px font
+    # The score text's place: top left, (10, 10), one line of the 17 px bold Vera
     SCORE_AREA = pygame.Rect(10, 10, 100, 20)
 
     @staticmethod
@@ -1365,6 +1367,23 @@ class TestFloorRendering:
         screen = pygame.Surface(SCREEN_SIZE, depth=32)
         scene.render(screen)
         return screen
+
+    def test_the_hud_is_drawn_in_the_engines_bold_vera(self, clockwork_scene):
+        """Gap: nothing named the HUD's font; it was pygame's default (freesansbold)."""
+        clockwork_scene.setup()
+
+        assert clockwork_scene.hud_font is bundled_font(bold=True, size=17, relative=True)
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_hud_follows_the_font_system(self, clockwork_scene, font_system):
+        """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+        FontManager.set_font_system(font_system=font_system)
+        clockwork_scene.setup()
+
+        screen = self._rendered_frame(clockwork_scene)
+
+        assert clockwork_scene.hud_font.is_freetype is (font_system == 'freetype')
+        assert self._hud_text_pixel_count(screen, self.SCORE_AREA) > 0
 
     def test_floor_draws_the_hud_after_setup(self, clockwork_scene):
         clockwork_scene.setup()
@@ -1594,8 +1613,9 @@ class TestClockFaceVictory:
 
         victory.setup()
 
-        antialias = True
-        title_size = pygame.font.Font(None, 48).render('VICTORY!', antialias, (0, 0, 0)).get_size()
+        # The title is bold Vera at 30 (it was pygame's default font at 48: as wide), measured
+        # by pygame.font itself, not by the code under test
+        title_size = pygame.font.Font(bundled_font_path(font_name='VeraBd'), 30).size('VICTORY!')
         assert victory.text_sprite is not None
         assert victory.text_sprite.image.get_size() == title_size
         assert victory.text_sprite in victory.all_sprites

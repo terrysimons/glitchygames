@@ -36,6 +36,9 @@ if TYPE_CHECKING:
 
     from .protocols import EditorContext
 
+# The A R G B letters' size at the default --font-size: the sliders' rows are 13 pixels apart, and
+# the default 14 left their letters touching the rows above and below
+SLIDER_LABEL_FONT_SIZE = 11
 # The editor attributes holding the four channel sliders, in R, G, B, A order: every loop
 # over the sliders (text format, click-away commits, typed keys) goes through this tuple
 CHANNEL_SLIDER_ATTRIBUTES = ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider')
@@ -164,12 +167,6 @@ class SliderManager:
         label_width = 16  # Width for text labels
         label_height = 16  # Height for text labels
 
-        from glitchygames.fonts import FontManager
-        from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
-
-        # The bundled Vera rather than the system's Courier (no system font scan: BUGS.md #156)
-        label_font_config = {'font_name': DEFAULT_FONT_NAME, 'font_size': 14}
-
         # Alpha slider label
         self.alpha_label = TextSprite(
             text=ColorChannel.ALPHA,
@@ -177,13 +174,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.ALPHA] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.alpha_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Red slider label
         self.red_label = TextSprite(
@@ -192,13 +188,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.RED] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.red_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Green slider label
         self.green_label = TextSprite(
@@ -207,13 +202,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.GREEN] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.green_label.font = FontManager.get_font(font_config=label_font_config)
 
         # Blue slider label
         self.blue_label = TextSprite(
@@ -222,13 +216,12 @@ class SliderManager:
             y=slider_y_positions[ColorChannel.BLUE] + (slider_height - label_height) // 2,
             width=label_width,
             height=label_height,
+            font_size=SLIDER_LABEL_FONT_SIZE,
             background_color=(0, 0, 0, 0),  # Transparent background
             text_color=(255, 255, 255),  # White text
             alpha=0,  # Transparent
             groups=self.editor.all_sprites,
         )
-        # Set monospaced font for the label
-        self.blue_label.font = FontManager.get_font(font_config=label_font_config)
 
     def _create_slider_sprites(
         self,

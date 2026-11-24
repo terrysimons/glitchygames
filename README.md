@@ -259,12 +259,14 @@ The other replay options (`--replay-fps`, `--audit`, `--compare-processing`, `--
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `--font-name` | Font to use: the bundled `Vera`, `VeraBd`, `VeraIt`, `VeraBI`, or a system font | `Vera` |
-| `--font-size` | Size of the default font (text that asks for no font of its own) | `14` |
-| `--font-dpi` | Resolution font sizes are scaled at (a size is in pixels at 72) | `72` |
+| `--font-name` | Font for the engine's text (screens, HUDs, widgets, the debug overlay, Bitmappy's menus): the bundled `Vera`, `VeraBd`, `VeraIt`, `VeraBI`, or a system font; a bold site picks the bold face. Exception: the channel 3 screen's digit | `Vera` |
+| `--font-size` | Size of the default font, and the scale of the other engine text sizes, in proportion to 14 (`28` draws that text twice as large). Exceptions: Zombies and Mr. Muncher keep absolute sizes (their layouts are fitted to them) | `14` |
+| `--font-dpi` | Resolution font sizes are scaled at (a size is in pixels at 72); reaches every engine font, absolute sizes included (not the channel 3 digit) | `72` |
 | `--font-bold`, `--font-italic` | Draw text bold or italic | `False` |
 | `--font-antialias`, `--no-font-antialias` | Antialias text (all but the channel 3 screen's digit) | on |
-| `--font-system` | `freetype` or `pygame` | `freetype` |
+| `--font-system` | `auto` (default): every site keeps the renderer it always used (widgets freetype, the games' and screens' text lines pygame.font), so the option changes nothing by default; `freetype` or `pygame`: every site draws with it (under `pygame` each text line is one pixel taller; under `freetype` a line's size can differ from pygame's by a pixel or two, never losing ink) | `auto` |
+
+The font fixes changed the default look on purpose, apart from `--font-system`: the pause and game-over screens, the Brave Adventurer and Clockwork Keep text and tab labels are bold Vera (they were pygame's default font); labels are centered on the font's line, so they share a baseline; slider letters and numbers are smaller (size 11); the film strip's frame counter sits clear of the border; the text input's text is centered vertically; the debug audio header is drawn at size 26, not scaled; Mr. Muncher's key hints are brighter; and Bitmappy honors `--font-name`.
 
 ### Controller Options
 

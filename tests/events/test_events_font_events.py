@@ -440,7 +440,7 @@ class TestFontManagerCoverage:
         )
 
     def test_pygame_font_method_fallback(self, mocker):
-        """Test pygame_font method with fallback to pygame's default font."""
+        """Test pygame_font method with fallback to the bundled Vera."""
         # A missing system font cannot be produced portably: simulate SysFont failing
         system_font_lookup = mocker.patch(
             'pygame.font.SysFont', side_effect=FileNotFoundError('Font not found')
@@ -451,8 +451,9 @@ class TestFontManagerCoverage:
 
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert isinstance(result, pygame.font.Font)
-        # pygame's default font at the requested size
-        assert result.get_height() == pygame.font.Font(None, 16).get_height()
+        # The bundled Vera at the requested size (not pygame's own freesansbold)
+        assert result.get_height() == bundled_pygame_font(size=16).get_height()
+        assert result.size('Glitchy') == bundled_pygame_font(size=16).size('Glitchy')
 
     def test_pygame_font_method_default_config(self, mocker):
         """Test pygame_font method with default configuration."""

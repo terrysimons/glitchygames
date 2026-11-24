@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import dataclasses
 import sys
-from typing import TYPE_CHECKING, Final, Self, cast, override
+from typing import TYPE_CHECKING, Final, Self, override
 
 if TYPE_CHECKING:
     import argparse
@@ -32,7 +32,7 @@ import pygame
 from glitchygames.audio import Instrument, Noise, Scale
 from glitchygames.engine import GameEngine
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.action_map import ActionMap
 from glitchygames.scenes import Scene
 
@@ -152,12 +152,7 @@ class Game(Scene):
         self.chord_sounds: dict[int, Sound] = {}
         self.action_map = self._create_action_map(options=options)
         # The bundled default font, loaded from its file through FontManager (as the other demos)
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(
-                font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': FONT_SIZE}
-            ),
-        )
+        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:
@@ -304,7 +299,9 @@ class Game(Scene):
             position: The top left of the text.
 
         """
-        screen.blit(self.font.render(text, FontManager.antialias(), TEXT_RGB), position)
+        screen.blit(
+            self.font.render(text, antialias=FontManager.antialias(), color=TEXT_RGB), position
+        )
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:

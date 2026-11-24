@@ -449,8 +449,23 @@ def test_the_hud_counts_the_living(paper, battle):
     assert pygame.image.tobytes(paper, 'RGB') != before
 
 
+@pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+def test_the_penciled_text_follows_the_font_system(font_system):
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+    FontManager.set_font_system(font_system=font_system)
+    text_surface.cache_clear()
+
+    text = text_surface('Pencil Platoon', size=14)
+
+    assert drawing_module._font(size=14).is_freetype is (font_system == 'freetype')
+    assert PENCIL_COLOR in pixels_in(text, text.get_rect())
+
+
 def test_the_hud_font_and_text_are_made_once(paper, battle, mocker):
-    """The HUD builds its two fonts once (through pygame.font.Font) and renders each text once."""
+    """The HUD builds its two fonts once and renders each text once.
+
+    The default `auto` font system builds them with pygame.font.Font, which the spy counts.
+    """
     mocker.patch.dict(FontManager._font_cache, clear=True)
     text_surface.cache_clear()
     font_constructor = mocker.spy(pygame.font, 'Font')
@@ -506,7 +521,10 @@ def test_a_two_line_banner_letters_its_second_line_under_the_first(paper):
 
 
 def test_the_banner_font_and_lettering_are_made_once(paper, mocker):
-    """The banner builds its font once (through pygame.font.Font) and letters each message once."""
+    """The banner builds its font once and letters each message once.
+
+    The default `auto` font system builds it with pygame.font.Font, which the spy counts.
+    """
     mocker.patch.dict(FontManager._font_cache, clear=True)
     _banner_surface.cache_clear()
     font_constructor = mocker.spy(pygame.font, 'Font')

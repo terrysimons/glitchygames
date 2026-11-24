@@ -5,7 +5,7 @@ Run it with the ``dt-demo`` console script or ``python -m dt_demo``; Space start
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Self, cast, override
+from typing import TYPE_CHECKING, Self, override
 
 if TYPE_CHECKING:
     import argparse
@@ -16,8 +16,7 @@ import pygame
 
 from glitchygames.color import BLACK, WHITE
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
@@ -69,15 +68,10 @@ class Game(Scene):
             groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
-        # The bundled default font, loaded from its file through FontManager (cached): never a
-        # system font scan (BUGS.md #156, #173 item 3: this asked for Calibri). It is a
-        # pygame.font font: render() below takes (text, antialias, color).
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(
-                font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': FONT_SIZE}
-            ),
-        )
+        # The engine's font, loaded from the bundled file by the shared helper (cached): never a
+        # system font scan (BUGS.md #156, #173 item 3: this asked for Calibri). It follows the
+        # font options, --font-system included; render() below takes (text, antialias, color).
+        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
         self.rect_pos = 0
         # Pixels per second; use a visible speed
         self.velocity = 300

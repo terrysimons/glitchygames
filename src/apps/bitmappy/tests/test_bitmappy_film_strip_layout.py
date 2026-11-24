@@ -4,7 +4,9 @@ import pygame
 import pytest
 
 from bitmappy.film_strip import FilmStripWidget
+from bitmappy.film_strip_layout import LABEL_FONT_SIZE, render_label_text
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import relative_font
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 8
@@ -48,7 +50,9 @@ class TestCalculateAnimationLayouts:
         short_label = film_strip.animation_layouts['idle']
         long_label = film_strip.animation_layouts['a much longer name']
         assert long_label.width > short_label.width
-        font = FontManager.get_font()
+        # The labels are drawn in the font at LABEL_FONT_SIZE (the pygame.font path used to draw
+        # them at the default size, ignoring it)
+        font = relative_font(size=LABEL_FONT_SIZE)
         assert short_label.width == font.size('idle')[0] + 20
 
 
@@ -99,3 +103,45 @@ class TestRefresh:
         film_strip.refresh()
 
         assert (calculate_layout.call_count, create_film_tabs.call_count) == (1, 1)
+
+
+class TestRenderLabelText:
+    """render_label_text: the film strip's labels, in the engine's font."""
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_labels_of_different_letters_share_a_height_and_a_baseline(self, font_system):
+        """Gap: labels were cropped to their ink, so "idle" and "gyp" differed in height."""
+        FontManager.set_font_system(font_system=font_system)
+
+        plain, plain_rect = render_label_text(text='Sale', color=(255, 255, 255))
+        descending, descending_rect = render_label_text(text='Sgyp', color=(255, 255, 255))
+
+        assert plain.get_height() == descending.get_height() == plain_rect.height
+        assert descending_rect.height == descending.get_height()
+        assert self._first_letter_bottom_row(plain) == self._first_letter_bottom_row(descending)
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_label_font_follows_font_size(self, mocker, font_system):
+        """--font-size scales the label (the per-call size=12 ignored it, and raised on pygame)."""
+        FontManager.set_font_system(font_system=font_system)
+        _surface, small = render_label_text(text='idle', color=(255, 255, 255))
+        mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
+
+        _surface, large = render_label_text(text='idle', color=(255, 255, 255))
+
+        assert large.width > small.width
+        assert large.height > small.height
+
+    @staticmethod
+    def _first_letter_bottom_row(surface):
+        columns = [
+            x
+            for x in range(surface.get_width())
+            if any(surface.get_at((x, y)).a > 0 for y in range(surface.get_height()))
+        ]
+        return max(
+            y
+            for x in range(columns[0], columns[0] + 4)
+            for y in range(surface.get_height())
+            if surface.get_at((x, y)).a > 100
+        )

@@ -16,7 +16,6 @@ import pygame
 # so this import always succeeds
 from glitchygames.engine import ASSET_PATH
 from glitchygames.events.voice import VoiceEventManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui import (
     MenuBar,
@@ -547,8 +546,4 @@ class EditorSetup:
         if not hasattr(self.editor, '_initialized'):
             self.editor.log.info('Game Options: %s', self.editor.options)
 
-            # The bundled Vera: the same on every machine, with no system font scan (which
-            # warns without fontconfig or when it times out: BUGS.md #156)
-            self.editor.options['font_name'] = DEFAULT_FONT_NAME
-            self.editor.log.info('Font overridden to: %s', self.editor.options['font_name'])
             self.editor._initialized = True  # pyright: ignore[reportPrivateUsage]

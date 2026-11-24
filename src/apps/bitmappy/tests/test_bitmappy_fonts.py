@@ -42,6 +42,26 @@ def fontconfig_unavailable(mocker):
     )
 
 
+class TestBitmappyFontName:
+    """Gap: the editor overwrote the engine's --font-name with Vera, so the option did nothing.
+
+    The override was for #156 (no system font scan), which the bundled default already gives.
+    """
+
+    def test_font_name_survives_the_editor_and_reaches_its_menu_text(self, mocker):
+        from bitmappy.controllers.manager import MultiControllerManager
+        from bitmappy.editor import BitmapEditorScene
+
+        mocker.patch.object(MultiControllerManager, '_instance', None)
+        mocker.patch.dict(FontManager._font_cache, {}, clear=True)
+        mocker.patch.dict(FontManager.OPTIONS, {'font_name': 'VeraBd', 'font_size': 14})
+
+        editor = BitmapEditorScene(options={'font_name': 'VeraBd', 'font_size': 14})
+
+        assert editor.options['font_name'] == 'VeraBd'
+        assert FontManager.get_font().path.endswith('VeraBd.ttf')
+
+
 class TestBitmappyFonts:
     """The Bitmappy editor draws its text with the bundled Vera, not system fonts."""
 
@@ -59,7 +79,7 @@ class TestBitmappyFonts:
 
         with warnings.catch_warnings():
             warnings.simplefilter('error')
-            editor = BitmapEditorScene(options={})
+            editor = BitmapEditorScene(options={'font_name': DEFAULT_FONT_NAME})
 
         fontconfig_unavailable.assert_not_called()
         assert editor.options['font_name'] == DEFAULT_FONT_NAME

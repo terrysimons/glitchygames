@@ -1666,6 +1666,33 @@ class TestInputBoxCoverage:
         # The text, drawn at (4, 4), lights pixels inside the border
         assert _lit_pixel_count(inputbox.image, (2, 2, 196, 26)) > 0
 
+    def test_the_text_is_centered_vertically_in_a_short_box(self):
+        """Gap: the box drew its text 4 px down whatever its height.
+
+        The text-input demo's 20 px box had its text on the bottom edge. Capitals with no
+        descenders: their top and bottom margins inside the border must be about equal.
+        """
+        inputbox = InputBox(x=0, y=0, width=200, height=20, text='HEH')
+
+        inputbox.update()
+
+        lit_rows = [y for y in range(1, 19) if _lit_pixel_count(inputbox.image, (2, y, 196, 1)) > 0]
+        top_margin = lit_rows[0] - 1
+        bottom_margin = 18 - lit_rows[-1]
+        assert abs(top_margin - bottom_margin) <= 2
+        assert bottom_margin >= 2
+
+    def test_the_cursor_follows_the_text(self):
+        """The cursor sits right after the text, on the text's own line."""
+        inputbox = InputBox(x=0, y=0, width=200, height=20, text='HEH')
+        inputbox.is_active = True
+        advance_frame_clock(seconds=1.7)
+
+        inputbox.update()
+
+        text_top = (20 - inputbox.font.get_height()) // 2
+        assert inputbox.cursor_rect.topleft == (4, text_top)
+
     def test_inputbox_text_is_white_before_and_after_a_render(self):
         """The first text is drawn white, as render() redraws it (BUGS.md #178 item 30)."""
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='hello')
@@ -3488,7 +3515,9 @@ class TestTextSpiteRenderPygameFont:
             is_transparent=False,
         )
 
-        assert surface.get_size() == font.size('hello')
+        # The text's width, on a line of the font's height (one more than SDL_ttf reports: every
+        # label then shares a baseline)
+        assert surface.get_size() == (font.size('hello')[0], font.get_height() + 1)
         assert _pixel_count_of(surface, (255, 255, 255)) > 0
 
     def test_render_with_pygame_font_transparent(self):
@@ -3503,7 +3532,9 @@ class TestTextSpiteRenderPygameFont:
             is_transparent=True,
         )
 
-        assert surface.get_size() == font.size('hello')
+        # The text's width, on a line of the font's height (one more than SDL_ttf reports: every
+        # label then shares a baseline)
+        assert surface.get_size() == (font.size('hello')[0], font.get_height() + 1)
         assert _pixel_count_of(surface, (255, 255, 255)) > 0
 
     def test_render_with_a_freetype_font_returns_the_surface_of_its_tuple(self):
@@ -3610,8 +3641,9 @@ class TestInputBoxCursorBlink:
         input_box = _input_box(text='hello', parent=_RecordingParent(x=0, y=0))
         input_box.is_active = True
         advance_frame_clock(seconds=frame_clock_seconds)
-        # Where the cursor goes: right after the text, which is drawn at (5, 2)
-        text_rect = input_box.text_image.get_rect(topleft=(5, 2))
+        # Where the cursor goes: right after the text, which is drawn at the left margin, its
+        # line centered vertically
+        text_rect = input_box.text_image.get_rect(topleft=input_box._text_topleft())
         cursor_area = pygame.Rect(0, 0, 3, text_rect.height)
         cursor_area.midleft = text_rect.midright
 
@@ -4168,30 +4200,19 @@ class TestMultiLineTextBoxMouseWheel:
         assert textbox.scroll_offset == 5
 
 
-class _SurfaceOnlyFont:
-    """The real default font, whose render returns only the surface (no rect)."""
+class TestConfirmDialogWithAPygameFont:
+    """ConfirmDialog drawn with a pygame.font font (the font under --font-system pygame)."""
 
-    def __init__(self, font):
-        """Wrap a real freetype font."""
-        self._font = font
+    def test_update_draws_the_message_and_labels_with_a_pygame_font(self, mocker):
+        """ConfirmDialog draws its message and both buttons' labels with a pygame.font font.
 
-    def render(self, text, fgcolor, size):
-        """Render text with the real font, returning only the surface.
-
-        Returns:
-            pygame.Surface: The rendered text.
+        Its render returns a surface (freetype's returns a surface and a rect); the dialog
+        still draws the message and both labels, and Yes still confirms.
         """
-        return self._font.render(text, fgcolor=fgcolor, size=size)[0]
-
-
-class TestConfirmDialogNonTupleRender:
-    """Test ConfirmDialog render fallbacks for a font whose render returns only a surface."""
-
-    def test_update_with_non_tuple_font_render(self, mocker):
-        """ConfirmDialog draws its message and both buttons' labels from surface-only renders."""
         from glitchygames.ui.inputs import ConfirmDialog
 
-        surface_only_font = _SurfaceOnlyFont(FontManager.get_font())
+        # A pygame.font font: its render returns only the surface
+        surface_only_font = pygame.font.Font(None, 24)
         mocker.patch('glitchygames.fonts.FontManager.get_font', return_value=surface_only_font)
         confirm_calls = []
         dialog = ConfirmDialog(
@@ -4472,3 +4493,52 @@ class TestColorWellSpriteOnTheRealDisplay:
 
         assert tuple(color_well.image.get_at((0, 0))) == (128, 128, 255, 255)
         assert tuple(color_well.image.get_at((25, 15))) == (200, 100, 50, 255)
+
+
+def _first_letter_bottom_row(surface):
+    """Return the bottom row of the first letter's ink on a surface (alpha or white text).
+
+    The first letter must have no descender, so its bottom row is the text's baseline.
+
+    Returns:
+        int: The row.
+    """
+    width, height = surface.get_size()
+    lit_columns = [
+        x
+        for x in range(width)
+        if any(
+            surface.get_at((x, y)).a > 0 and surface.get_at((x, y))[:3] != (0, 0, 0)
+            for y in range(height)
+        )
+    ]
+    first_letter_columns = range(lit_columns[0], lit_columns[0] + 5)
+    return max(
+        y
+        for x in first_letter_columns
+        for y in range(height)
+        if surface.get_at((x, y)).a > 0
+        and sum(surface.get_at((x, y))[:3]) > LIT_CHANNEL_THRESHOLD * 3
+    )
+
+
+class TestLabelsShareOneBaseline:
+    """Gap: labels were centered on their ink, so the baseline moved with the letters (1px)."""
+
+    @pytest.mark.parametrize(
+        ('plain', 'with_descenders'),
+        [('Save', 'Sgyp'), ('Load', 'Lgyp'), ('New', 'Ngyp'), ('Create', 'Cgyp'), ('1/1', '1gyp')],
+    )
+    @pytest.mark.parametrize('transparent', [False, True])
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_labels_with_different_letters_sit_on_one_row(
+        self, plain, with_descenders, transparent, font_system
+    ):
+        FontManager.set_font_system(font_system=font_system)
+        background = (0, 0, 0, 0) if transparent else (0, 0, 0)
+        first = _text_sprite(text=plain, background_color=background, text_color=(255, 255, 255))
+        second = _text_sprite(
+            text=with_descenders, background_color=background, text_color=(255, 255, 255)
+        )
+
+        assert _first_letter_bottom_row(first.image) == _first_letter_bottom_row(second.image)

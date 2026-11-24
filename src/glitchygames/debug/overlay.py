@@ -6,12 +6,12 @@ import collections
 import enum
 import logging
 import math
-from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pygame
 
 from glitchygames.debug import panels
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -22,10 +22,9 @@ if TYPE_CHECKING:
 
 log: logging.Logger = logging.getLogger('game.debug.overlay')
 
-# The engine's bundled Bitstream Vera Sans: crisp at small sizes, unlike pygame's default font,
-# and the same file every game can rely on (bitmappy.spec bundles this directory).
-DEBUG_FONT_PATH = Path(__file__).parent.parent / 'fonts' / 'bitstream_vera' / 'Vera.ttf'
-DEBUG_FONT_SIZE = 13
+# The debug text's size at the default --font-size: --font-size, --font-dpi and --font-name apply
+# to it as to every engine font (it was a fixed 13 loaded from the bundled Vera's file)
+DEBUG_FONT_SIZE = panels.DEBUG_FONT_SIZE
 
 # The overlay's keys: SceneManager.on_key_down_event and a watched replay's real keys
 # (glitchygames/replay/driver.py) hand them to DebugOverlay.handle_key
@@ -43,14 +42,14 @@ ONE_PERCENT = 0.01
 WINDOW_TOLERANCE_SECONDS = 1e-9
 
 
-def load_debug_font() -> pygame.font.Font:
-    """Load the debug text font (``DEBUG_FONT_PATH`` at ``DEBUG_FONT_SIZE``); callers keep it.
+def load_debug_font() -> TextFont:
+    """Return the debug text font (``DEBUG_FONT_SIZE``, relative to --font-size); callers keep it.
 
     Returns:
-        A new Font (pygame's font module must be initialised).
+        The engine's cached font (pygame's font module must be initialized).
 
     """
-    return pygame.font.Font(DEBUG_FONT_PATH, DEBUG_FONT_SIZE)
+    return bundled_font(bold=False, size=DEBUG_FONT_SIZE, relative=True)
 
 
 class DebugPanel(enum.Enum):
@@ -101,7 +100,7 @@ class DebugOverlay:
         self._audio_work: collections.deque[Mapping[str, float]] = collections.deque(
             maxlen=FRAME_HISTORY_LENGTH,
         )
-        self._font: pygame.font.Font | None = None
+        self._font: TextFont | None = None
         # Every debug_draw hook owner that raised, keyed by id(). Holding the owner keeps it
         # alive, so a freed object's id can never be reused by a new object and wrongly disable it.
         self._disabled_hook_owners: dict[int, object] = {}

@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -18,8 +18,7 @@ import pytest
 import text_input_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.process import OutputCapture, run_command
 from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.display_canvas import show_canvas_on_new_display
@@ -41,9 +40,10 @@ WHITE_RGB = (255, 255, 255)
 CHILD_TIMEOUT_SECONDS = 60.0
 # The demo's starting text
 STARTING_TEXT = 'Test'
-# InputBox's text: the bundled font at 14 points, 4 pixels in from the box's corner
+# InputBox's text: the bundled font at 14 points, 4 pixels in from the box's left edge, its line
+# centered vertically (it sat 4 pixels down, on the bottom edge of the 20 pixel box)
 BOX_FONT_SIZE = 14
-TEXT_INSET = (4, 4)
+TEXT_LEFT_INSET = 4
 # A display the demo's box at (320, 240) fits on (the tests' default 800x600 would too; the
 # demo runs set their own size)
 DEMO_DISPLAY_SIZE = (640, 480)
@@ -127,15 +127,12 @@ def _expected_box(*, text: str, text_rgb: tuple[int, int, int]) -> pygame.Surfac
         The box's picture.
 
     """
-    font = cast(
-        'pygame.font.Font',
-        FontManager.pygame_font(
-            font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': BOX_FONT_SIZE}
-        ),
-    )
+    # pygame.font's own font: the reference the engine's text must reproduce byte for byte
+    font = pygame.font.Font(bundled_font_path(font_name='Vera'), BOX_FONT_SIZE)
+    text_inset = (TEXT_LEFT_INSET, (BOX_SIZE[1] - font.get_height()) // 2)
     box = pygame.Surface(BOX_SIZE)
     box.fill(BLACK_RGB)
-    box.blit(font.render(text, True, text_rgb), TEXT_INSET)  # ruff: ignore[boolean-positional-value-in-call]
+    box.blit(font.render(text, antialias=True, color=text_rgb), text_inset)
     pygame.draw.rect(box, BOX_BORDER_RGB, (0, 0, *BOX_SIZE), 1)
     return box
 

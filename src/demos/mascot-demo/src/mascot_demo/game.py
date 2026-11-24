@@ -36,8 +36,7 @@ import pygame
 
 from glitchygames.color import WHITE, YELLOW
 from glitchygames.engine import GameEngine
-from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
@@ -157,12 +156,7 @@ class Game(Scene):
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
         self.background_color = BACKGROUND_COLOR
-        self.font = cast(
-            'pygame.font.Font',
-            FontManager.pygame_font(
-                font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': FONT_SIZE}
-            ),
-        )
+        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
         self.owl_scale = max(1, self.screen_height // WINDOW_HEIGHT_PER_SCALE_STEP)
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start

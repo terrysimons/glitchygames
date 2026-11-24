@@ -45,7 +45,7 @@ from glitchygames.fonts.font_manager import bundled_font, fitted_font, render_li
 from glitchygames.input import ActionMap
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
-from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene, TextSprite
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
@@ -180,7 +180,8 @@ PANEL_LAYER = 6
 TITLE_COLOR: Color = (255, 200, 80)
 LABEL_COLOR: Color = (190, 170, 150)
 VALUE_COLOR: Color = (255, 255, 255)
-HINT_COLOR: Color = (150, 135, 120)
+# 7:1 against the film strip (tests/test_mr_muncher.py): the hints are the smallest text on screen
+HINT_COLOR: Color = (225, 210, 190)
 MESSAGE_COLOR: Color = (255, 200, 80)
 THE_END_COLOR: Color = (255, 90, 90)
 MUNCHER_POINTS_COLOR: Color = (255, 255, 255)
@@ -430,7 +431,13 @@ class MrMuncherScene(Scene):
         )
 
     def _create_text_sprites(self: Self) -> None:
-        """Create the fonts, the points pop-ups, the message under the house and the panels."""
+        """Create the fonts, the points pop-ups, the message under the house and the panels.
+
+        The sizes are absolute, so ``--font-size`` does not scale them (``--font-name`` and
+        ``--font-dpi`` do): the maze's tile size sets the message and pop-ups, and the panel texts
+        are fitted to the panel's width (``fitted_font`` picks the largest size that fits), so a
+        larger text would overflow the tile or shrink back to fit.
+        """
         self.message_font = bundled_font(bold=True, size=MESSAGE_FONT_SIZE)
         self.popup_font = bundled_font(bold=True, size=POPUP_FONT_SIZE)
         holes_width = drawing.SPROCKET_HOLE_MARGIN * 2 + drawing.SPROCKET_HOLE_WIDTH
@@ -1461,11 +1468,11 @@ class MrMuncherGameOverScene(GameOverScene):
             else f'You reached reel {self.level_reached}'
         )
         self.all_sprites.add(
-            TextSprite(
+            CenteredLineSprite(
                 headline,
                 (self.screen_width // 2, self.screen_height // 4 - 50),
                 color=TITLE_COLOR,
-                font_size=28,
+                font_size=17,
             )
         )
 

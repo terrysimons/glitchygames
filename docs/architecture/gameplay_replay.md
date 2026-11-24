@@ -280,7 +280,9 @@ Draw random numbers only after `super().__init__()`: the capture begins there.
 ## Replay (`--replay-trace PATH`)
 
 At startup the replay reads the recording, applies its recorded options and seeds the random
-streams with its seed. It refuses, logging the reason and exiting with one of the
+streams with its seed. A recorded `font_system: freetype` replays as `auto` unless the header
+holds `font_system_meaning: three-value` (recordings made before `--font-system` had `auto`
+record `freetype` for what is now `auto`; `recording-file.md` has the field). It refuses, logging the reason and exiting with one of the
 [exit codes](#exit-codes), when:
 
 - the recording is of another game (the header's `game` and each scene start's `scene` name

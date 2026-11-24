@@ -22,6 +22,7 @@ import pygame
 import pytest
 
 from glitchygames.events.base import HashableEvent
+from glitchygames.fonts import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.scenes import Scene
 from glitchygames.ui import ConfirmDialog, InputDialog
@@ -1358,6 +1359,20 @@ def _create_confirm_dialog(confirm_callback=None, cancel_callback=None, groups=N
     )
 
 
+def _lit_in(surface, area):
+    """Count the white-ish pixels (the text color) in an area.
+
+    Returns:
+        int: The number of pixels whose three channels are all above 200.
+    """
+    return sum(
+        1
+        for x in range(area.left, area.right)
+        for y in range(area.top, area.bottom)
+        if min(surface.get_at((x, y))[:3]) > 200
+    )
+
+
 def _inside_corner(rect):
     """Return a point just inside a button, past its 2-pixel border and clear of its label.
 
@@ -1487,6 +1502,34 @@ class TestConfirmDialogRender:
         right_half = pygame.Rect(middle, 20, middle, yes_rect.top - 20)
         assert _text_pixel_count(dialog.image, left_half) > 0
         assert _text_pixel_count(dialog.image, right_half) > 0
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_render_draws_its_texts_under_either_font_system(self, font_system):
+        """Gap: the texts asked a freetype font for a per-call size.
+
+        That raised TypeError under --font-system pygame (a pygame.font font has no such argument).
+        """
+        FontManager.set_font_system(font_system=font_system)
+        dialog = _create_confirm_dialog()
+
+        dialog.render()
+
+        for button_rect in (dialog.yes_button_rect, dialog.no_button_rect):
+            inside = button_rect.inflate(-6, -6)
+            assert _lit_in(dialog.image, inside) > 0
+
+    def test_the_texts_follow_font_size(self, mocker):
+        """The message and labels are sized from --font-size, as every engine font is."""
+        small = _create_confirm_dialog()
+        small.render()
+        mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
+        large = _create_confirm_dialog()
+
+        large.render()
+
+        assert _lit_in(large.image, large.image.get_rect()) > _lit_in(
+            small.image, small.image.get_rect()
+        )
 
     def test_render_sets_dirty_to_zero(self):
         """Test render sets dirty to 0 after rendering."""

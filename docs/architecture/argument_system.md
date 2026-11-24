@@ -267,15 +267,15 @@ Added by `ControllerEventManager.args()` in `src/glitchygames/events/controller.
 
 Added by `FontManager.args()` in `src/glitchygames/fonts/font_manager.py`.
 
-- `--font-name FONT_NAME` (`str`): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other name is looked up among the system's fonts)
-- `--font-size FONT_SIZE` (`int`): size of the default font, used by text that asks for no font of its own (default: 14)
+- `--font-name FONT_NAME` (`str`): Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any other name is looked up among the system's fonts). It reaches the text sites that draw through `bundled_font` (`glitchygames.fonts.font_manager`) and the widgets: the pause and game-over screens, HUDs, the debug overlay and Bitmappy's menus (Bitmappy no longer forces Vera); a site that wants bold gets the bold face of the named family (VeraBd for Vera), or the system font asked bold
+- `--font-size FONT_SIZE` (`int`): size of the default font, and the scale of every other engine text size, in proportion to 14 (`--font-size 28` draws text twice as large) (default: 14). Sites whose layout is built for one size (Zombies and Mr. Muncher) keep absolute sizes and ignore it
 - `--font-bold` (`store_true`, default `False`): draw text bold
 - `--font-italic` (`store_true`, default `False`): draw text italic
 - `--font-antialias`, `--no-font-antialias` (`BooleanOptionalAction`): antialias text (default: True). freetype fonts carry it; every `pygame.font` render call passes `FontManager.antialias()`, except the channel 3 screen's digit, which stays hard-edged on purpose
-- `--font-dpi FONT_DPI` (`int`): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72)
+- `--font-dpi FONT_DPI` (`int`): the resolution, in dots per inch, font sizes are scaled at (a size is in pixels at 72) (default: 72). It reaches every `bundled_font` and `FontManager` font, absolute sizes included (not the channel 3 digit)
 
 The style options reach every font `FontManager` loads; a font configuration that gives its own `font_bold`, `font_italic`, `font_antialias` or `font_dpi` overrides them. All four are in the font cache key.
-- `--font-system {pygame,freetype}` (`choice`, default `freetype`): Font system to use: freetype (enhanced, default) or pygame (built-in)
+- `--font-system {auto,pygame,freetype}` (`choice`, default `auto`): `auto` leaves each site on the renderer it always used: `TextSprite` and the other widgets draw with freetype (`FontManager.get_font()`), and the games', screens', overlay's and demos' lines (`bundled_font`, a `TextFont`) with pygame.font; the option itself changes nothing by default (the fonts' own default-look fixes are listed in the README's Font Options). `pygame` or `freetype` forces every site. Under `pygame` a `bundled_font` line is padded to one pixel more than the font's height (`pad_to_line_height`), so text sprites are that pixel taller. Under `freetype` a line is laid out on pygame.font's height and ascent but is as wide as both pygame.font's advance and freetype's ink (freetype does not kern as SDL_ttf does), so no glyph is clipped and a text sprite's rect can be a pixel or two wider or taller than under `auto`. The Zombies channel 3 screen's digit always uses pygame.font
 
 #### Game Options
 

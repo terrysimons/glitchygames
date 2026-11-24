@@ -22,6 +22,7 @@ from glitchygames.camera import Camera2D
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import FontManager
 from glitchygames.randomness import reset_streams
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -183,6 +184,59 @@ def _clear_the_way(scene: MrMuncherScene) -> None:
         muncher.place_at(position=scene.maze.house_centre)
         muncher.state = MuncherState.WAITING
     scene.life_seconds = -1000.0  # Nobody is released
+
+
+def _relative_luminance(color):
+    """Return a color's relative luminance (WCAG 2.x).
+
+    Returns:
+        float: The luminance, 0 (black) to 1 (white).
+    """
+
+    def linear(channel):
+        value = channel / 255
+        return value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+
+    red, green, blue = (linear(channel) for channel in color[:3])
+    return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+
+class TestPanelTextContrast:
+    """Gap: nothing measured the panel's text colors against the film strip they are drawn on."""
+
+    @pytest.mark.parametrize(
+        'text_color',
+        [mr_muncher_game.HINT_COLOR, mr_muncher_game.LABEL_COLOR],
+        ids=['hint', 'label'],
+    )
+    def test_the_key_hints_are_easy_to_read_on_the_film_strip(self, text_color):
+        """WCAG AAA (7:1) for small text, against the panel's film color."""
+        light = _relative_luminance(text_color)
+        dark = _relative_luminance(drawing.FILM_COLOR)
+
+        assert (light + 0.05) / (dark + 0.05) >= 7
+
+
+class TestTextFollowsTheFontSystem:
+    """Gap: every engine text site drew with pygame.font whatever --font-system said."""
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_every_font_of_the_game_is_in_the_selected_system(self, save_directory, font_system):
+        FontManager.set_font_system(font_system=font_system)
+        reset_streams(seed=TEST_SEED)
+
+        scene = MrMuncherScene(options={'input_mode': 'joystick'})
+
+        fonts = (
+            scene.message_font,
+            scene.popup_font,
+            scene.title_font,
+            scene.label_font,
+            scene.value_font,
+            scene.key_font,
+            scene.hint_font,
+        )
+        assert all(font.is_freetype is (font_system == 'freetype') for font in fonts)
 
 
 class TestLayout:
