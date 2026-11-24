@@ -91,9 +91,18 @@ OWL_NAMES = (
     'Triode',
     'Ohm',
     'Hertz',
+    'Kelvin',
+    'Henry',
     'Watt',
+    'Relay',
+    'Patch',
+    'Hex',
+    'Byte',
+    'Athanor',
+    'Cantrip',
     'Cinder',
     'Púca',
+    'Ogham',
 )
 
 

@@ -20,9 +20,18 @@ SPRITE_WHEEL_PATHS = tuple(
         'triode',
         'ohm',
         'hertz',
+        'kelvin',
+        'henry',
         'watt',
+        'relay',
+        'patch',
+        'hex',
+        'byte',
+        'athanor',
+        'cantrip',
         'cinder',
         'puca',
+        'ogham',
     )
 )
 # Building the member's wheel resolves its build backend: allow for a cold uv cache

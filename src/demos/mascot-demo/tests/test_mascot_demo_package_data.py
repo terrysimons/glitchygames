@@ -25,9 +25,18 @@ OWL_SPRITE_FILE_NAMES = [
     'triode.toml',
     'ohm.toml',
     'hertz.toml',
+    'kelvin.toml',
+    'henry.toml',
     'watt.toml',
+    'relay.toml',
+    'patch.toml',
+    'hex.toml',
+    'byte.toml',
+    'athanor.toml',
+    'cantrip.toml',
     'cinder.toml',
     'puca.toml',
+    'ogham.toml',
 ]
 SPRITE_FILES = [SPRITES_DIRECTORY / file_name for file_name in OWL_SPRITE_FILE_NAMES]
 # The animations each owl has: a pose in each of eight directions, and ten emotes
