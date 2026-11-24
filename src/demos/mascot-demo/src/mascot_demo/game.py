@@ -1,4 +1,4 @@
-"""The Mascot demo's scene: one of the two Lucid Circuit owls, Nixie or Grimwire, to play with.
+"""The Mascot demo's scene: one of the five Lucid Circuit owls to play with, one at a time.
 
 Run it with the ``mascot-demo`` console script or ``python -m mascot_demo``.
 
@@ -12,11 +12,11 @@ Controls:
   thinking, idea), facing the viewer. An emote plays through once, then the owl returns to
   ``idle_<direction>``. Moving cancels an emote, and an emote key pressed while a direction key
   is held does nothing, so a held key never flickers an emote for one frame.
-* Tab switches between Nixie and Grimwire. The other owl takes over the position, facing and
-  state (walking, flying, standing or the emote, which restarts).
+* Tab switches to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz, then Nixie again). It takes
+  over the position, facing and state (walking, flying, standing or the emote, which restarts).
 * Esc (or Q) quits, as in every demo: the engine's own quit, not this scene's.
 
-Every game object is a sprite: the two owls (``AnimatedSprite``, loaded from the TOML files in
+Every game object is a sprite: the five owls (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text. Movement is in ``dt_tick``
 (by the frame's ``dt``), and the keys held are read from the frame's input snapshot
 (``current_input()``), never from pygame.
@@ -56,17 +56,20 @@ if TYPE_CHECKING:
 
 # The sprite files, package data read through the package's own path (never the repository's)
 SPRITE_DIRECTORY: Final = Path(__file__).parent / 'sprites'
-# The two owls, in Tab's order: (name shown, sprite file)
+# The five owls, in Tab's order: (name shown, sprite file)
 OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Nixie', 'nixie.toml'),
     ('Grimwire', 'grimwire.toml'),
+    ('Triode', 'triode.toml'),
+    ('Ohm', 'ohm.toml'),
+    ('Hertz', 'hertz.toml'),
 )
 
 # The screen behind the owl: a gunmetal blue, dark enough for the owls' glow to read and light
 # enough that dark-bodied owls do not vanish into it
 BACKGROUND_COLOR: Final = (38, 54, 80)
 
-# Every frame of both sprite files is this many pixels a side
+# Every frame of every sprite file is this many pixels a side
 FRAME_SIZE: Final = 32
 # The owl is drawn at the largest whole scale that keeps it under about two fifths of the window's
 # height: one scale step per this many pixels of window height (480 high: 6x, 192 pixels)
@@ -99,7 +102,7 @@ class Pose(enum.Enum):
 
 
 class Game(Scene):
-    """The Mascot demo scene: Nixie and Grimwire, one on screen at a time."""
+    """The Mascot demo scene: the five owls, one on screen at a time."""
 
     NAME = 'Mascot Demo'
     VERSION = '1.0'
@@ -109,7 +112,7 @@ class Game(Scene):
         options: dict[str, object],
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
     ) -> None:
-        """Load both owls, show the first and put up the legend.
+        """Load every owl, show the first and put up the legend.
 
         Args:
             options (dict[str, object]): The options passed to the game.

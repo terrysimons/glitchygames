@@ -1,4 +1,4 @@
-"""The two owls' sprite files ship inside the package and pass the engine's sprite-file checks.
+"""The owls' sprite files ship inside the package and pass the engine's sprite-file checks.
 
 The files are the Lucid Circuit mascot candidates' finished art: nothing here edits them, and a
 check that one fails is reported, not worked around.
@@ -18,7 +18,9 @@ from glitchygames.testing import sprite_files
 from mascot_demo import game
 
 SPRITES_DIRECTORY = Path(mascot_demo.__file__).resolve().parent / 'sprites'
-SPRITE_FILES = [SPRITES_DIRECTORY / 'nixie.toml', SPRITES_DIRECTORY / 'grimwire.toml']
+# Tab's order
+OWL_SPRITE_FILE_NAMES = ['nixie.toml', 'grimwire.toml', 'triode.toml', 'ohm.toml', 'hertz.toml']
+SPRITE_FILES = [SPRITES_DIRECTORY / file_name for file_name in OWL_SPRITE_FILE_NAMES]
 # The animations each owl has: a pose in each of eight directions, and ten emotes
 DIRECTIONS = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
 POSES = ('idle', 'walk', 'fly')
@@ -58,13 +60,12 @@ def test_the_sprite_directory_is_inside_the_package():
     assert SPRITES_DIRECTORY.is_relative_to(package_directory)
 
 
-def test_both_sprite_files_are_in_the_package():
-    """The demo's two owls are the two files in the package's sprites folder, and only those."""
-    assert sorted(path.name for path in SPRITES_DIRECTORY.glob('*.toml')) == [
-        'grimwire.toml',
-        'nixie.toml',
-    ]
-    assert [file_name for _name, file_name in game.OWL_FILES] == ['nixie.toml', 'grimwire.toml']
+def test_every_owl_sprite_file_is_in_the_package():
+    """The demo's five owls are the five files in the package's sprites folder, and only those."""
+    assert sorted(path.name for path in SPRITES_DIRECTORY.glob('*.toml')) == sorted(
+        OWL_SPRITE_FILE_NAMES
+    )
+    assert [file_name for _name, file_name in game.OWL_FILES] == OWL_SPRITE_FILE_NAMES
 
 
 @pytest.mark.usefixtures('real_display')

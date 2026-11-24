@@ -1,7 +1,7 @@
 # Mascot Demo
 
-The Mascot Demo shows the two candidate mascots of Lucid Circuit (the engine's AI platform): the
-owls Nixie and Grimwire, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
+The Mascot Demo shows the five candidate mascots of Lucid Circuit (the engine's AI platform): the
+owls Nixie, Grimwire, Triode, Ohm and Hertz, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
 up to 64 colors with partial alpha) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
 at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
@@ -15,7 +15,7 @@ build.
 | Numeric keypad | the same eight directions, one key each, laid out as a compass: 7 `nw`, 8 `n`, 9 `ne`, 4 `w`, 6 `e`, 1 `sw`, 2 `s`, 3 `se` (scancodes, so Num Lock does not matter) |
 | Shift, while moving | plays `fly_<direction>` instead, and moves faster |
 | `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
-| Tab | switch between Nixie and Grimwire, keeping position, facing and state |
+| Tab | switch to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz, then Nixie again), keeping position, facing and state |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to
@@ -24,13 +24,13 @@ reaction, so it ends by itself and leaves the owl in a pose that reads as "stand
 than frozen on its last frame; with no key to remember, a short loop costs nothing. Moving
 cancels an emote (and an emote key pressed while a direction key is held does nothing, so a held
 key never flickers an emote for one frame). Tab during an emote plays that emote again, from its
-start, on the other owl.
+start, on the next owl.
 
-The sprite files, `src/mascot_demo/sprites/nixie.toml` and `grimwire.toml`, are package data
+The sprite files, `src/mascot_demo/sprites/<owl>.toml` (one per owl), are package data
 copied unchanged from the mascot art folder; they are read through the package's own path and
 checked by the engine's sprite-file checks (`glitchygames.testing.sprite_files`).
 
-`sheets/nixie-sheet.png` and `sheets/grimwire-sheet.png` are the two owls' character sheets:
+`sheets/<owl>-sheet.png` (`nixie`, `grimwire`, `triode`, `ohm`, `hertz`) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.
 They are reference art for reviewing the owls, not something the demo loads, and they sit outside
 `src/mascot_demo` so the wheel does not ship them.

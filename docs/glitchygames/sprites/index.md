@@ -136,8 +136,8 @@ text `AnimatedSprite.save` writes to its file.
 
 ## The Mascot demo
 
-`uv run mascot-demo` (`src/demos/mascot-demo/`) shows animated sprites in play: the two candidate
-mascots of Lucid Circuit, the owls Nixie and Grimwire, each a TOML sprite of 32 by 32 pixel frames
+`uv run mascot-demo` (`src/demos/mascot-demo/`) shows animated sprites in play: the five candidate
+mascots of Lucid Circuit, the owls Nixie, Grimwire, Triode, Ohm and Hertz, each a TOML sprite of 32 by 32 pixel frames
 with 34 animations (`idle_`, `walk_` and `fly_` in each of the eight directions `s`, `se`, `e`,
 `ne`, `n`, `nw`, `w`, `sw`, and ten emotes). The sprite files are package data, loaded with
 `SpriteFactory.load_sprite` and drawn at a whole `scale`; the scene picks the animation by name
@@ -148,7 +148,7 @@ with `AnimatedSprite.play`.
 | Arrow keys, WASD or the numeric keypad | move in eight directions (two keys make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key); walks, and stops facing its last direction |
 | Shift, while moving | fly instead of walk (faster) |
 | `1`-`9`, `0` | play an emote once, facing the viewer: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
-| Tab | switch between Nixie and Grimwire, keeping position, facing and state |
+| Tab | switch to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz), keeping position, facing and state |
 | Esc | quit (the engine's own key) |
 
 An emote plays through once and then the owl returns to `idle_<direction>`: an emote is a

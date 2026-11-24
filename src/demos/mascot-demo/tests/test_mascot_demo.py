@@ -1,10 +1,10 @@
 """Test the Mascot demo (the mascot_demo package): real pygame, the real display, real sprites.
 
-One of the two Lucid Circuit owls, Nixie or Grimwire, is on screen. Arrow keys or WASD move it in
-eight directions, as does the numeric keypad with one key per direction (it walks, or flies with
-Shift, and idles facing where it last went), the keys 1 to 9 and 0 play the ten emotes, and Tab
-switches owls. The expectations here are written from that
-spec: the compass table and the emote order are spelled out, never read from the demo.
+One of the five Lucid Circuit owls (Nixie, Grimwire, Triode, Ohm, Hertz) is on screen. Arrow keys
+or WASD move it in eight directions, as does the numeric keypad with one key per direction (it
+walks, or flies with Shift, and idles facing where it last went), the keys 1 to 9 and 0 play the
+ten emotes, and Tab moves to the next owl. The expectations here are written from that spec: the
+compass table, the emote order and the owls' order are spelled out, never read from the demo.
 """
 
 from __future__ import annotations
@@ -84,7 +84,7 @@ EMOTE_KEYS = (
 )
 # The screen behind the owl
 GUNMETAL_BLUE = (38, 54, 80)
-OWL_NAMES = ('Nixie', 'Grimwire')
+OWL_NAMES = ('Nixie', 'Grimwire', 'Triode', 'Ohm', 'Hertz')
 
 
 @pytest.fixture
@@ -195,13 +195,13 @@ def held_keys(family: str, *, left: bool, right: bool, up: bool, down: bool) -> 
     return tuple(keys[direction] for direction, asked in wanted.items() if asked)
 
 
-def test_the_two_owls_are_loaded_with_their_names_and_nixie_is_shown(
+def test_every_owl_is_loaded_with_its_name_and_nixie_is_shown(
     scene: mascot_demo.Game,
 ) -> None:
-    """Both owls are sprites in the scene; Nixie is on screen, standing and facing the viewer."""
+    """All five owls are sprites in the scene; only Nixie is shown, standing, facing the viewer."""
     assert [owl.name for owl in scene.owls] == list(OWL_NAMES)
     assert all(owl in scene.all_sprites for owl in scene.owls)
-    assert [owl.visible for owl in scene.owls] == [True, False]
+    assert [owl.visible for owl in scene.owls] == [True, False, False, False, False]
     assert scene.active_owl.current_animation == 'idle_s'
     assert scene.name_line.text == 'Nixie'
 
@@ -301,7 +301,7 @@ def test_a_keypad_diagonal_moves_the_owl_both_ways_at_once(scene: mascot_demo.Ga
     assert moved_y < start[1]
 
 
-@pytest.mark.parametrize('owl_index', [0, 1], ids=OWL_NAMES)
+@pytest.mark.parametrize('owl_index', range(len(OWL_NAMES)), ids=OWL_NAMES)
 def test_every_owl_has_idle_walk_and_fly_in_all_eight_directions(
     scene: mascot_demo.Game, owl_index: int
 ) -> None:
@@ -521,19 +521,16 @@ def test_an_emote_key_pressed_while_a_direction_is_held_does_nothing(
     assert scene.active_owl.current_animation == 'walk_s'
 
 
-def test_tab_switches_between_the_owls_and_back(scene: mascot_demo.Game) -> None:
-    """Tab shows the other owl and its name; a second Tab brings the first back."""
-    scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+def test_tab_cycles_through_every_owl_and_back_to_the_first(scene: mascot_demo.Game) -> None:
+    """Each Tab shows the next owl and its name, alone; after the last, Nixie comes back."""
+    for expected_index in [*range(1, len(OWL_NAMES)), 0]:
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
 
-    assert scene.active_owl.name == 'Grimwire'
-    assert [owl.visible for owl in scene.owls] == [False, True]
-    assert scene.name_line.text == 'Grimwire'
-
-    scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
-
-    assert scene.active_owl.name == 'Nixie'
-    assert [owl.visible for owl in scene.owls] == [True, False]
-    assert scene.name_line.text == 'Nixie'
+        assert scene.active_owl.name == OWL_NAMES[expected_index]
+        assert [owl.visible for owl in scene.owls] == [
+            index == expected_index for index in range(len(OWL_NAMES))
+        ]
+        assert scene.name_line.text == OWL_NAMES[expected_index]
 
 
 @pytest.mark.parametrize(
