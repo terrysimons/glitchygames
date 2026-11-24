@@ -48,14 +48,14 @@ from mascot_demo_art.drawing.wings import (
     side_wing_shape,
     spread_wing_edges,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, reserved_module_glyphs
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, reserved_module_glyphs
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 OUTLINE: Final = 'o'
 
 # glyph: (red, green, blue, alpha). Mustard, teal and plum felt, oatmeal burlap, denim, cream
@@ -419,14 +419,15 @@ def draw_feet(canvas: Canvas, *, yaw: float, pose: Pose, center_x: float, bottom
             canvas.paint(x=base_x - 1, y=base_y + 1, glyph='B')
 
 
-# A chrome jack plug seen tip up, down, right or left; '@' is the colored collar
+# A chrome jack plug seen tip up, down, right or left; '*' marks the colored collar (no palette
+# glyph and not the key: draw_plug paints the cable's ring color there)
 PLUGS: Final[Mapping[str, list[str]]] = {
-    'up': ['.Z.', 'ZyY', '@@@'],
-    'down': ['@@@', 'ZyY', '.Z.'],
-    'right': ['@yy', '@yZ', '@YY'],
-    'left': ['yy@', 'Zy@', 'YY@'],
+    'up': ['.Z.', 'ZyY', '***'],
+    'down': ['***', 'ZyY', '.Z.'],
+    'right': ['*yy', '*yZ', '*YY'],
+    'left': ['yy*', 'Zy*', 'YY*'],
 }
-COLLAR: Final = '@'
+COLLAR: Final = '*'
 
 
 def draw_plug(canvas: Canvas, *, tip_direction: str, corner: Cell, ring: str) -> None:

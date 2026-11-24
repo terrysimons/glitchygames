@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, override
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.drawing import canvas as shared_canvas
-from mascot_demo_art.owl_sprite import DIRECTIONS
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -45,7 +45,7 @@ class GlyphPicker(Protocol):
 
 
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 CLEAR: Final = '.'
 
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({

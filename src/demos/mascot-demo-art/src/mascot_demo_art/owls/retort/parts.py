@@ -24,11 +24,12 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 OUTLINE: Final = 'o'
 CLEAR: Final = '.'
 

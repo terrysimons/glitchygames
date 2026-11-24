@@ -47,14 +47,19 @@ from mascot_demo_art.drawing.wings import (
     side_wing_shape,
     spread_wing_samples,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, check_eye_name, reserved_module_glyphs
+from mascot_demo_art.owl_sprite import (
+    DIRECTIONS,
+    TRANSPARENCY_KEY,
+    check_eye_name,
+    reserved_module_glyphs,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 OUTLINE: Final = 'o'
 
 # glyph: (red, green, blue, alpha). Bark and moss, amber eyes, cyan fiber light.

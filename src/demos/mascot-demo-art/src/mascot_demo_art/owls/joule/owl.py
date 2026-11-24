@@ -36,14 +36,14 @@ from mascot_demo_art.drawing.geometry import (
     view_to_world,
     world_to_view,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     KEY: (255, 0, 255, 255),  # transparency key

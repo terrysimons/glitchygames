@@ -75,6 +75,6 @@ def test_an_eye_at_the_faces_center_takes_its_inner_corner_from_its_side():
     assert left != right
     # The lid's slant mirrors (the eye's outline and lid glyphs), the glint stays upper left
     lid = 'oTr'
-    left_lid = [''.join(glyph if glyph in lid else '@' for glyph in row[13:19]) for row in left]
-    right_lid = [''.join(glyph if glyph in lid else '@' for glyph in row[13:19]) for row in right]
+    left_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[13:19]) for row in left]
+    right_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[13:19]) for row in right]
     assert left_lid == [row[::-1] for row in right_lid]

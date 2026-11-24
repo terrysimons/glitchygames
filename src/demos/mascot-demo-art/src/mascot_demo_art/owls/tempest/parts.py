@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 from mascot_demo_art.drawing.geometry import CAMERA_PITCH
-from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE
+from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE, TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -30,7 +30,7 @@ type Vector = tuple[float, float, float]
 type Extras = Callable[[Canvas, Point], None]
 
 SIZE: Final = FRAME_SIZE
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 
 # --- palette -------------------------------------------------------------------------------

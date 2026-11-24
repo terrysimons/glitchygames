@@ -17,11 +17,14 @@ import pygame
 import pytest
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
 from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from mascot_demo_art import add_owls_to_demo, build, demo_files, roster, sheet
 from mascot_demo_art.owl_sprite import (
     BRIEF_CHARACTERS,
     MAXIMUM_COLORS,
+    RESERVABLE_CHARACTERS,
+    TRANSPARENCY_KEY,
     DrawingModule,
     OwlCharacter,
     OwlSpriteError,
@@ -108,6 +111,40 @@ def test_each_owl_rebuilds_its_sprite_file_byte_for_byte(owl, tmp_path, run_art_
         built=built_path.read_text(encoding='utf-8'),
         committed=committed_path.read_text(encoding='utf-8'),
     )
+
+
+@pytest.mark.parametrize('owl', OWLS)
+def test_each_owl_writes_magenta_only_as_the_engines_key_glyph(owl):
+    """Every owl's key is the engine's key glyph, the one glyph its file maps to magenta."""
+    character = build.load_character(stem=owl)
+    committed_path = SPRITES_DIRECTORY / f'{owl}.toml'
+    document = parse_sprite_toml(
+        text=committed_path.read_text(encoding='utf-8'), source_name=str(committed_path)
+    )
+
+    magenta_glyphs = [
+        glyph
+        for glyph, color in document['colors'].items()
+        if (color['red'], color['green'], color['blue']) == (255, 0, 255)
+    ]
+
+    assert character.transparency_key == TRANSPARENCY_KEY_GLYPH
+    assert magenta_glyphs == [TRANSPARENCY_KEY_GLYPH]
+
+
+def test_the_brief_holds_the_engines_key_and_reserves_neither_it_nor_the_old_key():
+    """The brief's 64 are '.', the letters, the digits and the key; '@' (the old key) is in none."""
+    assert TRANSPARENCY_KEY == TRANSPARENCY_KEY_GLYPH
+    assert len(BRIEF_CHARACTERS) == MAXIMUM_COLORS
+    assert TRANSPARENCY_KEY in BRIEF_CHARACTERS
+    assert set(RESERVABLE_CHARACTERS) == BRIEF_CHARACTERS - {'.', TRANSPARENCY_KEY}
+    assert '@' not in BRIEF_CHARACTERS
+    # A palette holding all but the last 24 leaves the 24 the modules reserve at the list's end
+    last_characters = RESERVABLE_CHARACTERS[-3 * 8 :]
+    palette = dict.fromkeys(RESERVABLE_CHARACTERS.removesuffix(last_characters), ())
+    reserved = ''.join(reserved_module_glyphs(palette=palette).values())
+    assert reserved == last_characters
+    assert '@' not in reserved
 
 
 def test_the_owl_list_is_every_owl_package():
@@ -205,14 +242,16 @@ MISSING_DEPENDENCY_CHARACTER = 'import no_such_dependency\n'
 NO_CHARACTER = 'NAME = "nameless"\n'
 # An owl whose only frame is 31 pixels wide, so its sprite file cannot hold it
 NARROW_FRAME_CHARACTER = """
-from mascot_demo_art.owl_sprite import DrawingModule, OwlCharacter
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, DrawingModule, OwlCharacter
 
 CHARACTER = OwlCharacter(
     stem='narrow',
-    palette={'@': (255, 0, 255, 255)},
-    transparency_key='@',
+    palette={TRANSPARENCY_KEY: (255, 0, 255, 255)},
+    transparency_key=TRANSPARENCY_KEY,
     modules=(
-        DrawingModule(name='idle', animations=lambda: [('idle_s', 0.5, [['@' * 31] * 32])]),
+        DrawingModule(
+            name='idle', animations=lambda: [('idle_s', 0.5, [[TRANSPARENCY_KEY * 31] * 32])]
+        ),
     ),
 )
 """
@@ -504,10 +543,11 @@ def test_add_owls_to_demo_left_alone_keeps_the_repositorys_lists_as_they_are(
         ), relative
 
 
-# The palette the cases draw with: the key, a digit (sorts before '@'), the period, a body color
-# a translucent shadow, and '#', a character outside the brief's
+# The palette the cases draw with: the key (the engine's glyph, which sorts after every ordinary
+# glyph), a digit, the period, a body color, a translucent shadow, and '#', a character outside
+# the brief's
 OPTION_CASE_PALETTE = {
-    '@': (255, 0, 255, 255),
+    TRANSPARENCY_KEY: (255, 0, 255, 255),
     '1': (200, 40, 40, 255),
     '.': (10, 10, 10, 255),
     'a': (120, 90, 60, 255),
@@ -532,7 +572,7 @@ def option_frame(*, pixels: dict[tuple[int, int], str]) -> list[str]:
         The frame's rows.
 
     """
-    rows = [['@'] * FRAME_PIXELS for _ in range(FRAME_PIXELS)]
+    rows = [[TRANSPARENCY_KEY] * FRAME_PIXELS for _ in range(FRAME_PIXELS)]
     for (x, y), glyph in pixels.items():
         rows[y][x] = glyph
     return [''.join(row) for row in rows]
@@ -560,7 +600,7 @@ def build_option_case(
     character = OwlCharacter(
         stem='diode',
         palette=OPTION_CASE_PALETTE,
-        transparency_key='@',
+        transparency_key=TRANSPARENCY_KEY,
         modules=(DrawingModule(name='idle', animations=lambda: animations),),
         allowed_characters=(
             None if allowed_except is None else BRIEF_CHARACTERS - set(allowed_except)
@@ -579,14 +619,14 @@ def build_option_case(
 
 
 def test_the_key_goes_first_only_when_the_owl_asks_for_it():
-    """transparency_key_first puts '@' before a digit; off, every color is sorted ('1' < '@')."""
+    """transparency_key_first puts the key before a digit; off, every color is sorted (key last)."""
     animations = [('idle_s', 0.5, [option_frame(pixels={(3, 3): '1', INSIDE_PIXEL: 'a'})])]
 
     key_first = build_option_case(animations=animations, key_first=True)
     sorted_colors = build_option_case(animations=animations, key_first=False)
 
-    assert key_first['colors'] == ['@', '1', 'a']
-    assert sorted_colors['colors'] == ['1', '@', 'a']
+    assert key_first['colors'] == [TRANSPARENCY_KEY, '1', 'a']
+    assert sorted_colors['colors'] == ['1', 'a', TRANSPARENCY_KEY]
 
 
 def test_the_key_is_written_even_when_no_frame_uses_it():
@@ -594,10 +634,13 @@ def test_the_key_is_written_even_when_no_frame_uses_it():
     full_frame = ['a' * FRAME_PIXELS] * FRAME_PIXELS
     animations = [('idle_s', 0.5, [full_frame])]
 
-    for key_first in (True, False):
+    for key_first, expected in (
+        (True, [TRANSPARENCY_KEY, 'a']),
+        (False, ['a', TRANSPARENCY_KEY]),
+    ):
         result = build_option_case(animations=animations, key_first=key_first)
 
-        assert result['colors'] == ['@', 'a'], key_first
+        assert result['colors'] == expected, key_first
 
 
 def test_allowed_characters_refuses_a_character_outside_the_set_and_names_it():
@@ -609,7 +652,7 @@ def test_allowed_characters_refuses_a_character_outside_the_set_and_names_it():
     accepted = build_option_case(animations=without_period, allowed_except='.')
 
     assert refused == {'refused': "diode: characters it does not allow: ['.']"}
-    assert accepted['colors'] == ['@', 'a']
+    assert accepted['colors'] == ['a', TRANSPARENCY_KEY]
 
 
 def test_no_allowed_characters_accepts_every_palette_character():
@@ -618,7 +661,7 @@ def test_no_allowed_characters_accepts_every_palette_character():
 
     result = build_option_case(animations=animations)
 
-    assert result['colors'] == ['#', '.', '@']
+    assert result['colors'] == ['#', '.', TRANSPARENCY_KEY]
 
 
 def test_the_brief_characters_accept_the_period_digits_and_letters():
@@ -628,7 +671,7 @@ def test_the_brief_characters_accept_the_period_digits_and_letters():
 
     result = build_option_case(animations=animations, allowed_except='')
 
-    assert result['colors'] == ['.', '1', '@', 'a', 'z']
+    assert result['colors'] == ['.', '1', 'a', 'z', TRANSPARENCY_KEY]
 
 
 @pytest.mark.parametrize('side', sorted(EDGE_PIXELS))
@@ -638,7 +681,7 @@ def test_a_flight_frame_with_a_body_pixel_on_any_side_is_refused(side):
     touching = option_frame(pixels={INSIDE_PIXEL: 'a', EDGE_PIXELS[side]: 'a'})
     animations = [('fly_e', 0.2, [still, touching])]
 
-    result = build_option_case(animations=animations, flight_border='@z')
+    result = build_option_case(animations=animations, flight_border=TRANSPARENCY_KEY + 'z')
 
     assert result == {'refused': 'fly_e frame 1: touches the canvas edge'}
 
@@ -650,7 +693,7 @@ def test_a_flight_frame_touching_the_edge_only_with_border_characters_is_accepte
     )
     animations = [('fly_e', 0.2, [shadow_on_every_side])]
 
-    result = build_option_case(animations=animations, flight_border='@z')
+    result = build_option_case(animations=animations, flight_border=TRANSPARENCY_KEY + 'z')
 
     assert result['namespaces'] == ['fly_e']
 
@@ -660,7 +703,7 @@ def test_the_flight_border_checks_only_flight_frames():
     touching = option_frame(pixels={EDGE_PIXELS['left']: 'a'})
     animations = [('walk_e', 0.2, [touching]), ('idle_s', 0.5, [touching])]
 
-    result = build_option_case(animations=animations, flight_border='@z')
+    result = build_option_case(animations=animations, flight_border=TRANSPARENCY_KEY + 'z')
 
     assert result['namespaces'] == ['idle_s', 'walk_e']
 
@@ -691,8 +734,8 @@ def one_module_owl(
     frames = animations or [('idle_s', 0.5, [option_frame(pixels={})])]
     return OwlCharacter(
         stem='diode',
-        palette=palette or {'@': (255, 0, 255, 255)},
-        transparency_key='@',
+        palette=palette or {TRANSPARENCY_KEY: (255, 0, 255, 255)},
+        transparency_key=TRANSPARENCY_KEY,
         modules=(
             DrawingModule(
                 name='idle',
@@ -717,7 +760,11 @@ def test_a_module_color_is_added_with_its_alpha_or_opaque():
 @pytest.mark.parametrize(
     ('extension', 'reserved', 'refusal'),
     [
-        ({'@': (1, 2, 3)}, None, "idle: '@' is already in the palette"),
+        (
+            {TRANSPARENCY_KEY: (1, 2, 3)},
+            None,
+            f'idle: {TRANSPARENCY_KEY!r} is already in the palette',
+        ),
         ({'b': (1, 2, 3)}, 'a', "idle: 'b' is not reserved for it (a)"),
         ({'a': (1, 2)}, None, '(1, 2): a color has three or four channels'),
     ],
@@ -736,7 +783,7 @@ def test_a_module_color_the_palette_cannot_take_is_refused(extension, reserved, 
     ('animations', 'refusal'),
     [
         ([('idle_s', 0.5, [])], 'idle_s: no frames'),
-        ([('idle_s', 0.5, [['@' * 32] * 31])], 'idle_s frame 0: not 32x32'),
+        ([('idle_s', 0.5, [[TRANSPARENCY_KEY * 32] * 31])], 'idle_s frame 0: not 32x32'),
         (
             [('idle_s', 0.5, [option_frame(pixels={INSIDE_PIXEL: 'q'})])],
             "characters not in the palette: ['q']",
@@ -757,10 +804,10 @@ def test_more_colors_than_the_profile_allows_are_refused():
     glyphs = [
         chr(code)
         for code in range(ord('!'), ord('!') + MAXIMUM_COLORS + 8)
-        if chr(code) not in '@"\\'
+        if chr(code) not in '"\\'
     ]
     glyphs = glyphs[:MAXIMUM_COLORS]
-    palette = {'@': (255, 0, 255, 255)} | {
+    palette = {TRANSPARENCY_KEY: (255, 0, 255, 255)} | {
         glyph: (index, 0, 0, 255) for index, glyph in enumerate(glyphs)
     }
     pixels = {(index % 32, index // 32): glyph for index, glyph in enumerate(glyphs)}

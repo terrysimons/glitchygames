@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -30,7 +31,7 @@ type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 type Overlay = Callable[[Canvas], None]
 
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 # Azimuth of the facing direction: 0 faces the viewer, 90 faces screen-right, 180 faces away.
 THETA: Final = {'s': 0, 'se': 45, 'e': 90, 'ne': 135, 'n': 180, 'nw': -135, 'w': -90, 'sw': -45}
 

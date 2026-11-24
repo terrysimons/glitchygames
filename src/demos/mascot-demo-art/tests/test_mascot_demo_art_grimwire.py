@@ -17,13 +17,13 @@ LOOK = owl.Look()
 
 
 def layers(canvas: owl.Canvas) -> list[list[str]]:
-    """Return every layer of a canvas as rows (``@`` where empty).
+    """Return every layer of a canvas as rows (the key where empty).
 
     Returns:
         The layers' rows.
 
     """
-    return [layer.rows(empty='@') for layer in canvas.layers.values()]
+    return [layer.rows(empty=owl.KEY) for layer in canvas.layers.values()]
 
 
 def test_draw_owl_spreads_and_flaps_its_wings_when_asked():

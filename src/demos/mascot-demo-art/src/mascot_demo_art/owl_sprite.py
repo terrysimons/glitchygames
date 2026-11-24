@@ -14,6 +14,7 @@ from typing import Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
 from glitchygames.sprites.sprite_file_schema import validate_sprite_file
 from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
 from mascot_demo_art.roster import display_name
@@ -42,13 +43,17 @@ EMOTE_PREFIX: Final = 'emote'
 # The module every build includes (``--only`` adds one more)
 BASE_MODULE: Final = 'idle'
 OPAQUE_ALPHA: Final = 255
+# The glyph every owl writes its magenta transparency key as: the engine's own, outside the
+# ordinary glyphs. Each owl's ``KEY`` is this, so no owl chooses a key of its own
+TRANSPARENCY_KEY: Final = TRANSPARENCY_KEY_GLYPH
 # The 64 characters the owl briefs draw with: the period, the letters, the digits and the key
 BRIEF_CHARACTERS: Final = frozenset(
-    '.aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@'
+    '.aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789' + TRANSPARENCY_KEY
 )
 # The brief's colors in the order an owl reserves them for its modules ('.' stays transparent in
-# bitmaps, so it is never a color), the modules that may add colors, and how many each reserves
-RESERVABLE_CHARACTERS: Final = 'aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@'
+# bitmaps, so it is never a color), the modules that may add colors, and how many each reserves.
+# '@' is not among them: it was the owls' key until 2026-11-23, and stays unreserved
+RESERVABLE_CHARACTERS: Final = 'aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789'
 EXTENDING_MODULES: Final = ('locomotion', 'emotes_a', 'emotes_b')
 CHARACTERS_PER_MODULE: Final = 8
 FLIGHT_PREFIX: Final = 'fly_'
@@ -146,7 +151,7 @@ class OwlCharacter(BaseModel):
     # touches the canvas edge (Diode: the key and its translucent shadows); None: no check
     flight_border_characters: frozenset[str] | None = None
     # The ``[colors]`` order: True writes the transparency key first and the rest sorted (Ohm and
-    # Grimwire, whose digits sort before the key); False sorts them all
+    # Grimwire); False sorts them all, which puts the key ('\u2588') after every ordinary glyph
     transparency_key_first: bool = False
     # How the triage tool draws a chosen pose (None: the owl offers no pose preview)
     pose_preview: PosePreview | None = None

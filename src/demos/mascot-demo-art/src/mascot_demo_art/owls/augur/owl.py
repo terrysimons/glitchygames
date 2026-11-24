@@ -23,14 +23,14 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import DIRECTIONS
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from mascot_demo_art.owl_sprite import Frame
 
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 # Yaw in degrees per direction
 DIRECTION_ANGLES: Final[Mapping[str, int]] = MappingProxyType(
     dict(zip(DIRECTIONS, (0, 45, 90, 135, 180, 225, 270, 315), strict=True))

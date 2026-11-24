@@ -38,14 +38,14 @@ from mascot_demo_art.drawing.geometry import (
     world_to_view,
 )
 from mascot_demo_art.drawing.wings import WingEdges
-from mascot_demo_art.owl_sprite import DIRECTIONS, reserved_module_glyphs
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, reserved_module_glyphs
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 OUTLINE: Final = 'o'
 
 # glyph: (red, green, blue, alpha). 39 entries, magenta key included.

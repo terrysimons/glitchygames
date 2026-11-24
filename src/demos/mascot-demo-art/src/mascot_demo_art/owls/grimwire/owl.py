@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE
+from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE, TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 __all__ = ['DIRECTIONS']
 
 SIZE: Final = FRAME_SIZE
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 OUTLINE: Final = 'o'
 
 type Cell = tuple[int, int]

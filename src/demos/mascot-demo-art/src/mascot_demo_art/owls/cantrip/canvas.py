@@ -8,12 +8,13 @@ which part each pixel shows) cover the canvas's bounds, and ``raycast.part_index
 from typing import TYPE_CHECKING, Final
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 # The glyph a pixel the owl does not cover keeps (the sprite's transparency key)
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 # The glyph that marks a pixel of an overlay art as empty (the art leaves what is under it)
 EMPTY_GLYPH: Final = '.'
 

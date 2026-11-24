@@ -44,7 +44,7 @@ from mascot_demo_art.drawing.wings import (
     WING_MIDDLE_BAND,
     WING_TRAILING_BAND,
 )
-from mascot_demo_art.owl_sprite import check_eye_name
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, check_eye_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -52,7 +52,7 @@ if TYPE_CHECKING:
 DIRECTIONS = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY = '@'
+KEY: Final = TRANSPARENCY_KEY
 
 # glyph: (red, green, blue, alpha). Iron gray body, tawny face, amber eyes, red and blue poles.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({

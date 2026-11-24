@@ -22,12 +22,13 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 DIRECTIONS: Final = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 RAMP: Final = '12345'  # dark brown ... cream; the tone glyphs the shading pass may shift
 ORIGIN_X: Final = 4
 ORIGIN_Y: Final = 6

@@ -41,7 +41,13 @@ from mascot_demo_art.clipping import (
     edge_report,
     measure_owl,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, DrawingModule, OwlCharacter, collect_animations
+from mascot_demo_art.owl_sprite import (
+    DIRECTIONS,
+    TRANSPARENCY_KEY,
+    DrawingModule,
+    OwlCharacter,
+    collect_animations,
+)
 from mascot_demo_art.owls.grimwire.owl import Ellipse, fill_ellipse, new_canvas
 
 if TYPE_CHECKING:
@@ -362,7 +368,7 @@ def test_a_margin_draws_what_the_frame_drops_and_measures_it(run_art_tool):
 
 
 def key_owl(*, stem: str, animations, palette=None) -> OwlCharacter:
-    """Return a one-module owl drawing ``animations`` (its key is ``@``).
+    """Return a one-module owl drawing ``animations`` (its key is the engine's key glyph).
 
     Returns:
         The owl.
@@ -370,8 +376,8 @@ def key_owl(*, stem: str, animations, palette=None) -> OwlCharacter:
     """
     return OwlCharacter(
         stem=stem,
-        palette=palette or {'@': (255, 0, 255, 255), 'a': (0, 0, 0, 255)},
-        transparency_key='@',
+        palette=palette or {TRANSPARENCY_KEY: (255, 0, 255, 255), 'a': (0, 0, 0, 255)},
+        transparency_key=TRANSPARENCY_KEY,
         modules=(DrawingModule(name='idle', animations=animations),),
     )
 
@@ -380,7 +386,7 @@ def test_an_owl_whose_canvas_has_no_bounds_hook_is_refused_not_reported_clean():
     """An unhooked owl would drop paints silently: measuring it is refused by name."""
 
     def animations():
-        return [('idle_s', 0.1, [['@' * 32 for _ in range(32)]])]
+        return [('idle_s', 0.1, [[TRANSPARENCY_KEY * 32 for _ in range(32)]])]
 
     with pytest.raises(ClipError, match=r'unhooked: its canvas keeps no canvas_bounds\.GlyphGrid'):
         measure_owl(character=key_owl(stem='unhooked', animations=animations))
@@ -406,7 +412,7 @@ def test_a_fill_past_the_frame_edge_is_drawn_into_the_margin_and_measured(margin
     def animations():
         canvas = new_canvas('s')
         fill_ellipse(canvas, Ellipse(center_x=0, center_y=16, radius_x=3, radius_y=3), 'a')
-        return [('idle_s', 0.1, [canvas.layers['body'].rows(empty='@')])]
+        return [('idle_s', 0.1, [canvas.layers['body'].rows(empty=TRANSPARENCY_KEY)])]
 
     measurement = measure_owl(character=key_owl(stem='fill', animations=animations), margin=margin)
 
@@ -434,7 +440,7 @@ def test_a_cell_owls_extent_is_placed_by_its_first_whole_cell(margin, expected):
     cell_pixels = 2
 
     def animations():
-        grid = GlyphGrid(fill='@', cell_pixels=cell_pixels)
+        grid = GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=cell_pixels)
         grid.set(x=grid.low, y=grid.low, glyph='a')
         grid.set(x=grid.high - 1, y=grid.high - 1, glyph='a')
         frame = [
@@ -456,8 +462,8 @@ def test_grids_that_start_at_different_pixels_are_refused_not_guessed():
     """A pixel grid and a 2x2-cell grid start at -3 and -2 at margin 3: placement is ambiguous."""
 
     def animations():
-        GlyphGrid(fill='@', cell_pixels=2)
-        return [('idle_s', 0.1, [GlyphGrid(fill='@').rows()])]
+        GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=2)
+        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY).rows()])]
 
     with pytest.raises(
         ClipError, match=r'mixed: its canvases start at different pixels \[-3, -2\]'
@@ -469,7 +475,7 @@ def test_an_owl_that_draws_nothing_has_no_extent_and_no_margin_line():
     """A frame of the key alone holds no pixel: no extent, so no margin line is reported."""
 
     def animations():
-        return [('idle_s', 0.1, [GlyphGrid(fill='@').rows()])]
+        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY).rows()])]
 
     measurement = measure_owl(character=key_owl(stem='empty', animations=animations), margin=2)
 
@@ -627,7 +633,7 @@ def test_pose_draws_the_frame_the_owls_own_drawing_gives(tmp_path, run_art_tool)
         x, y = index % FRAME_SIZE, index // FRAME_SIZE
         center = (ZOOM_PADDING + x * ZOOM_SCALE + 1, ZOOM_PADDING + y * ZOOM_SCALE + 1)
         is_background = tuple(image.get_at(center))[:3] == DEMO_BACKGROUND
-        assert is_background == (glyph == '@'), (x, y, glyph)
+        assert is_background == (glyph == TRANSPARENCY_KEY), (x, y, glyph)
 
 
 def test_pose_is_refused_for_an_owl_without_a_preview_a_bad_field_and_a_bad_direction(
@@ -717,8 +723,9 @@ def test_clip_and_pose_report_an_owl_package_without_a_character(
 # as every owl's canvas is; its idle module draws the frame)
 EASEL_OWL = """
 from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
-SETTINGS = CanvasSettings(transparency_key='@')
+SETTINGS = CanvasSettings(transparency_key=TRANSPARENCY_KEY)
 
 
 class Easel(Canvas):
@@ -743,8 +750,9 @@ def animations():
 # drawing module, and the owl's function that called it, in that module too, painted
 PALETTE_IDLE = """
 from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
 
-SETTINGS = CanvasSettings(transparency_key='@')
+SETTINGS = CanvasSettings(transparency_key=TRANSPARENCY_KEY)
 
 
 class Palette(Canvas):
@@ -813,7 +821,7 @@ def test_a_paint_with_no_owl_or_drawing_module_on_the_stack_is_unattributed():
 
     measurement.record(x=-1, y=0, caller=None)
     with measure_canvas(drawing_modules=frozenset({'no.such.module'})) as measured:
-        GlyphGrid(fill='@').set(x=40, y=0, glyph='a')
+        GlyphGrid(fill=TRANSPARENCY_KEY).set(x=40, y=0, glyph='a')
 
     (unattributed,) = measurement.dropped
     assert (unattributed.drawn_by, unattributed.painter) == (UNATTRIBUTED, UNATTRIBUTED)
@@ -850,29 +858,29 @@ def test_dropped_paints_are_grouped_by_drawing_function_and_name_three_painters(
 
 def test_a_glyph_grid_bounds_every_paint_and_records_only_while_measured():
     """The frame normally, grown by the margin while measured; drops recorded only then."""
-    plain = GlyphGrid(fill='@')
+    plain = GlyphGrid(fill=TRANSPARENCY_KEY)
     plain.set(x=0, y=0, glyph='a')
     plain.set(x=31, y=31, glyph='b')
     plain.set(x=-1, y=5, glyph='c')
     plain.set(x=5, y=32, glyph='c')
     with measure_canvas(drawing_modules=frozenset(), margin=2) as measurement:
-        grown = GlyphGrid(fill='@')
+        grown = GlyphGrid(fill=TRANSPARENCY_KEY)
         grown.set(x=-2, y=-2, glyph='a')
         grown.set(x=-3, y=0, glyph='c')
         layers = GlyphGrid[str | None](fill=None)
         layers.set(x=0, y=0, glyph='z')
     with measure_canvas(drawing_modules=frozenset(), margin=3) as odd_measurement:
-        cells = GlyphGrid(fill='@', cell_pixels=2)
+        cells = GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=2)
         cells.set(x=17, y=0, glyph='c')
-    copied = GlyphGrid(fill='@')
+    copied = GlyphGrid(fill=TRANSPARENCY_KEY)
     copied.copy_from(other=plain)
 
     assert (plain.low, plain.high) == (0, FRAME_SIZE)
-    assert plain.rows()[0] == 'a' + '@' * (FRAME_SIZE - 1)
-    assert plain.rows()[-1] == '@' * (FRAME_SIZE - 1) + 'b'
+    assert plain.rows()[0] == 'a' + TRANSPARENCY_KEY * (FRAME_SIZE - 1)
+    assert plain.rows()[-1] == TRANSPARENCY_KEY * (FRAME_SIZE - 1) + 'b'
     # The paints off the frame wrapped nowhere: every other row is still the key
-    assert plain.rows()[1:-1] == ['@' * FRAME_SIZE] * (FRAME_SIZE - 2)
-    assert plain.get(x=-1, y=5) == '@'
+    assert plain.rows()[1:-1] == [TRANSPARENCY_KEY * FRAME_SIZE] * (FRAME_SIZE - 2)
+    assert plain.get(x=-1, y=5) == TRANSPARENCY_KEY
     assert plain.contains(x=31, y=0)
     assert not plain.contains(x=32, y=0)
     assert list(plain.cells())[:3] == [(0, 0), (1, 0), (2, 0)]
@@ -885,7 +893,7 @@ def test_a_glyph_grid_bounds_every_paint_and_records_only_while_measured():
     assert measurement.canvases_made == 2
     # Cell 17 is past the cells' canvas, recorded at its top-left pixel
     assert [(paint.x, paint.y) for paint in odd_measurement.dropped] == [(34, 0)]
-    assert layers.rows(empty='@')[-2] == '@' * (FRAME_SIZE + 4)
+    assert layers.rows(empty=TRANSPARENCY_KEY)[-2] == TRANSPARENCY_KEY * (FRAME_SIZE + 4)
     assert copied.rows() == plain.rows()
     with pytest.raises(ValueError, match='bounds differ'):
         plain.copy_from(other=grown)
@@ -1011,7 +1019,7 @@ def test_a_frame_with_no_pixels_is_skipped_by_check_and_the_edge_report(tmp_path
 
     problems = triage.frame_problems(
         sprite_file=emptied_file,
-        soft=frozenset('@'),
+        soft=frozenset({TRANSPARENCY_KEY}),
         sides=(Side.TOP,),
         patterns=['walk_s'],
     )

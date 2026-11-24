@@ -79,7 +79,7 @@ def test_no_shadow_draws_no_ground_shadow():
 
 def test_a_pixel_off_the_canvas_belongs_to_no_part():
     """A cast's part lookup off the canvas is no part, not the pixel a negative index wraps to."""
-    canvas = GlyphGrid(fill='@')
+    canvas = GlyphGrid(fill=parts.KEY)
     identity = np.zeros((canvas.high - canvas.low, canvas.high - canvas.low), dtype=np.int64)
 
     assert raycast.part_index_at(identity, canvas, column=-1, row=0) == raycast.NO_PART
@@ -125,10 +125,10 @@ def test_a_cheek_turned_away_gets_no_blush_even_beside_a_visible_eye():
     """
     pose = parts.Pose(direction='n', blush=1)
     _parts, _stars, head_center = parts.build_parts(pose)
-    canvas = GlyphGrid(fill='@')
+    canvas = GlyphGrid(fill=parts.KEY)
 
     eyes.draw_blush(
         canvas, side=1, pose=pose, renderer=raycast.Renderer(pose), head_center=head_center
     )
 
-    assert canvas.rows() == GlyphGrid(fill='@').rows()
+    assert canvas.rows() == GlyphGrid(fill=parts.KEY).rows()

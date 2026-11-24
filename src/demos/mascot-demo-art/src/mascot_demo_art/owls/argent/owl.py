@@ -39,7 +39,7 @@ from mascot_demo_art.drawing.wings import (
     WING_MIDDLE_BAND,
     WING_TRAILING_BAND,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, check_eye_name
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, check_eye_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -50,7 +50,7 @@ type Vector = tuple[float, float, float]
 
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
-KEY: Final = '@'
+KEY: Final = TRANSPARENCY_KEY
 
 # glyph: (red, green, blue, alpha). Navy body, phosphor-green screens and accents.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
