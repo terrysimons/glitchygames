@@ -6,7 +6,7 @@ This module contains TextSprite, TextBoxSprite, Scrollbar, and MultiLineTextBox 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
 from pygame import Rect
@@ -367,6 +367,90 @@ class TextSprite(BitmappySprite):
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
         """Handle mouse motion events for hover effects (disabled)."""
         # Hover effects disabled for TextSprite
+
+
+class TextLine(TextSprite):
+    """One line of text in a given font, drawn from its top-left corner, sized to its text.
+
+    TextSprite draws the engine's default font centered in a box of fixed size. A TextLine
+    draws the font it is given, starting at its top-left corner, and its rect is exactly as big
+    as its text, so a replay comparing the rect follows the text. A subclass naming
+    ``WIDEST_TEXT`` (a readout whose text changes every frame, such as a measured frame rate)
+    is instead sized once for that text and keeps that rect whatever it shows, the text drawn
+    at its left.
+    """
+
+    # The widest text the line can show, for a line of a fixed size; None for a line exactly as
+    # big as its text
+    WIDEST_TEXT: ClassVar[str | None] = None
+
+    def __init__(
+        self: Self,
+        *,
+        font: pygame.font.Font,
+        text: str,
+        color: tuple[int, ...] = WHITE,
+        name: str,
+        groups: pygame.sprite.LayeredDirty[Any],
+        topleft: tuple[int, int] = (0, 0),
+    ) -> None:
+        """Show a line of text with its top-left corner at ``topleft`` (or move it with ``place``).
+
+        Args:
+            font: The font to draw the text in.
+            text: The text; it may be empty (the sprite is then made a pixel wide).
+            color: The text's color.
+            name: The sprite's name.
+            groups: The sprite group to add it to.
+            topleft: Where the text starts on the screen.
+
+        """
+        # Set before TextSprite's __init__, which draws the text (update_text)
+        self.line_font = font
+        self.fixed_size: tuple[int, int] | None = (
+            None if self.WIDEST_TEXT is None else font.size(self.WIDEST_TEXT)
+        )
+        width, height = font.size(text) if self.fixed_size is None else self.fixed_size
+        super().__init__(
+            x=topleft[0],
+            y=topleft[1],
+            # A sprite is made at least a pixel wide; the drawn text then sets its size
+            width=max(width, 1),
+            height=height,
+            name=name,
+            text_color=color,
+            text=text,
+            groups=groups,
+        )
+
+    @override
+    def update_text(self: Self, text: str) -> None:
+        """Draw the text in the line's font: the sprite takes the text's size, or keeps its own.
+
+        Args:
+            text: The text.
+
+        """
+        rendered_text = self.line_font.render(text, FontManager.antialias(), self.text_color)
+        if self.fixed_size is None:
+            self.image = rendered_text
+            self.rect.size = self.image.get_size()
+            return
+        # A transparent surface of the line's fixed size, the text copied in at its left: the
+        # maximum of each channel against all zeroes is the text's own pixels, alpha included,
+        # so the line looks exactly as the rendered text does, and its rect never changes
+        self.image = pygame.Surface(self.fixed_size, pygame.SRCALPHA)
+        self.image.blit(rendered_text, (0, 0), special_flags=pygame.BLEND_RGBA_MAX)
+
+    def place(self: Self, *, topleft: tuple[int, int]) -> None:
+        """Move the line's top-left corner to ``topleft`` (redrawn only when it moves).
+
+        Args:
+            topleft: Where the text starts on the screen.
+
+        """
+        if (self.x, self.y) != topleft:
+            self.x, self.y = topleft
 
 
 class TextBoxSprite(BitmappySprite):

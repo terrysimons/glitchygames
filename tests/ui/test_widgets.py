@@ -38,6 +38,7 @@ from glitchygames.ui import (
     MultiLineTextBox,
     SliderSprite,
     TextBoxSprite,
+    TextLine,
     TextSprite,
 )
 from glitchygames.ui.inputs import InputBox
@@ -605,6 +606,77 @@ class TestTextSpriteFunctionality:
         assert text_sprite.text == 'Updated Text'
         assert text_sprite.dirty == 2
         assert _lit_pixel_count(text_sprite.image) > short_text_pixels
+
+
+class _FixedWidthLine(TextLine):
+    """A line sized once for its widest text, as a frame-rate readout is."""
+
+    WIDEST_TEXT = 'FPS: 99999.99'
+
+
+class TestTextLine:
+    """A TextLine draws its own font from its top-left corner, sized to its text."""
+
+    def test_a_line_is_exactly_as_big_as_its_text_where_it_was_put(self):
+        """The rect is the font's size of the text, its top-left where the line was put."""
+        font = _pygame_font()
+        line = TextLine(
+            font=font,
+            text='Hello',
+            name='greeting',
+            groups=pygame.sprite.LayeredDirty(),
+            topleft=(12, 34),
+        )
+        assert line.rect.topleft == (12, 34)
+        assert line.rect.size == font.size('Hello')
+        assert line.text_color == WHITE
+
+    def test_new_text_resizes_the_line(self):
+        """Changing the text redraws it, and the rect follows the new text's size."""
+        font = _pygame_font()
+        line = TextLine(font=font, text='Hi', name='line', groups=pygame.sprite.LayeredDirty())
+        line.text = 'A much longer line'
+        assert line.rect.size == font.size('A much longer line')
+
+    def test_an_empty_line_is_still_made(self):
+        """Empty text makes a sprite (a pixel wide at first), then takes the text's size."""
+        font = _pygame_font()
+        line = TextLine(font=font, text='', name='empty', groups=pygame.sprite.LayeredDirty())
+        assert line.rect.height == font.size('')[1]
+
+    def test_a_fixed_width_line_keeps_its_rect_whatever_it_shows(self):
+        """A WIDEST_TEXT line is sized for that text once and never resized; text is at its left."""
+        font = _pygame_font()
+        line = _FixedWidthLine(
+            font=font,
+            text='FPS: 1',
+            color=(0, 255, 0),
+            name='fps',
+            groups=pygame.sprite.LayeredDirty(),
+        )
+        widest_size = font.size('FPS: 99999.99')
+        line.text = 'FPS: 60.00'
+        assert line.rect.size == widest_size
+        assert line.image.get_size() == widest_size
+        drawn_width = font.size('FPS: 60.00')[0]
+        assert _lit_pixel_count(line.image, (0, 0, drawn_width, widest_size[1]), channel=1) > 0
+        assert (
+            _lit_pixel_count(
+                line.image, (drawn_width, 0, widest_size[0] - drawn_width, widest_size[1])
+            )
+            == 0
+        )
+
+    def test_place_moves_the_line_only_when_it_moves(self):
+        """place() moves the top-left; placing it where it already is leaves it clean."""
+        line = TextLine(
+            font=_pygame_font(), text='Hi', name='line', groups=pygame.sprite.LayeredDirty()
+        )
+        line.place(topleft=(5, 6))
+        assert line.rect.topleft == (5, 6)
+        line.dirty = 0
+        line.place(topleft=(5, 6))
+        assert line.dirty == 0
 
 
 class TestTextBoxSpriteFunctionality:
