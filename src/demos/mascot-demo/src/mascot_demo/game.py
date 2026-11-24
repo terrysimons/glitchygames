@@ -12,11 +12,12 @@ Controls:
   thinking, idea), facing the viewer. An emote plays through once, then the owl returns to
   ``idle_<direction>``. Moving cancels an emote, and an emote key pressed while a direction key
   is held does nothing, so a held key never flickers an emote for one frame.
-* Tab switches to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz, then Nixie again). It takes
-  over the position, facing and state (walking, flying, standing or the emote, which restarts).
+* Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
+  the previous one. The new owl takes over the position, facing and state (walking, flying,
+  standing or the emote, which restarts).
 * Esc (or Q) quits, as in every demo: the engine's own quit, not this scene's.
 
-Every game object is a sprite: the five owls (``AnimatedSprite``, loaded from the TOML files in
+Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text. Movement is in ``dt_tick``
 (by the frame's ``dt``), and the keys held are read from the frame's input snapshot
 (``current_input()``), never from pygame.
@@ -43,6 +44,7 @@ from mascot_demo.controls import (
     DEFAULT_FACING,
     EMOTE_OF_SCANCODE,
     FACING_OF_DIRECTION,
+    SHIFT_MODIFIERS,
     SWITCH_SCANCODE,
     held_direction,
     shift_is_held,
@@ -56,7 +58,7 @@ if TYPE_CHECKING:
 
 # The sprite files, package data read through the package's own path (never the repository's)
 SPRITE_DIRECTORY: Final = Path(__file__).parent / 'sprites'
-# The five owls, in Tab's order: (name shown, sprite file)
+# The owls, in Tab's order: (name shown, sprite file)
 OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Nixie', 'nixie.toml'),
     ('Grimwire', 'grimwire.toml'),
@@ -86,7 +88,8 @@ LINE_SPACING: Final = 4
 # Pixels between the owl's feet and its name
 NAME_GAP: Final = 6
 LEGEND_LINES: Final[tuple[str, ...]] = (
-    'Arrows / WASD / keypad: move     Shift: fly     Tab: switch owl     Esc: quit',
+    'Arrows / WASD / keypad: move     Shift: fly     Esc: quit',
+    'Tab: next owl     Shift+Tab: previous owl',
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
 )
@@ -102,7 +105,7 @@ class Pose(enum.Enum):
 
 
 class Game(Scene):
-    """The Mascot demo scene: the five owls, one on screen at a time."""
+    """The Mascot demo scene: the owls, one on screen (and loaded) at a time."""
 
     NAME = 'Mascot Demo'
     VERSION = '1.0'
@@ -112,7 +115,7 @@ class Game(Scene):
         options: dict[str, object],
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
     ) -> None:
-        """Load every owl, show the first and put up the legend.
+        """Load the first owl, show it and put up the legend.
 
         Args:
             options (dict[str, object]): The options passed to the game.
@@ -131,11 +134,12 @@ class Game(Scene):
             ),
         )
         self.owl_scale = max(1, self.screen_height // WINDOW_HEIGHT_PER_SCALE_STEP)
-        self.owls = tuple(
-            self._load_owl(name=name, file_name=file_name) for name, file_name in OWL_FILES
-        )
+        # Only the owl on screen is loaded: each takes about a tenth of a second to load and
+        # holds its scaled frames, so loading every owl up front would cost seconds at start
+        # and memory for each owl added. Tab swaps the sprite for the next owl's
         self.active_index = 0
-        # What the owl is doing, kept apart from the sprites so Tab hands it to the other owl
+        self.active_owl = self._load_owl(index=self.active_index)
+        # What the owl is doing, kept apart from the sprites so Tab hands it to the next owl
         self.facing = DEFAULT_FACING
         self.pose = Pose.IDLE
         self.emote_name: str | None = None
@@ -181,30 +185,24 @@ class Game(Scene):
             help='print the game version and exit',
         )
 
-    def _load_owl(self: Self, *, name: str, file_name: str) -> AnimatedSprite:
-        """Load one owl from its sprite file and add it to the scene, hidden, at the demo's scale.
+    def _load_owl(self: Self, *, index: int) -> AnimatedSprite:
+        """Load one owl from its sprite file and add it to the scene at the demo's scale.
 
         Args:
-            name: The name shown for it.
-            file_name: Its file in ``sprites/``.
+            index: Its place in ``OWL_FILES``.
 
         Returns:
             The owl.
 
         """
+        name, file_name = OWL_FILES[index]
         owl = SpriteFactory.load_sprite(filename=str(SPRITE_DIRECTORY / file_name))
         owl.name = name
         owl.scale = self.owl_scale
-        owl.visible = False
         # Always redrawn: the owl moves by setting its rect, which marks nothing dirty itself
         owl.dirty = 2
         self.all_sprites.add(owl)
         return owl
-
-    @property
-    def active_owl(self: Self) -> AnimatedSprite:
-        """The owl on screen."""
-        return self.owls[self.active_index]
 
     def name_room(self: Self) -> int:
         """Return the height below the owl kept free for its name.
@@ -223,17 +221,15 @@ class Game(Scene):
         return f'{self.pose.value}_{self.facing}'
 
     def show_active_owl(self: Self, *, restart: bool) -> None:
-        """Show the active owl (and hide the other) playing the animation the pose calls for.
+        """Show the active owl playing the animation the pose calls for.
 
         An animation already playing is left alone, so a held key does not restart it every
-        frame; ``restart`` plays it from its first frame (a new emote, or the other owl).
+        frame; ``restart`` plays it from its first frame (a new emote, or a new owl).
 
         Args:
             restart: Play the animation from the start even if the owl is on it already.
 
         """
-        for index, owl in enumerate(self.owls):
-            owl.visible = index == self.active_index
         owl = self.active_owl
         if restart or owl.current_animation != self.animation_name or not owl.is_playing:
             # play(name) starts from the first frame, even on the animation already showing
@@ -306,7 +302,7 @@ class Game(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Play an emote (1 to 9, 0), switch owls (Tab) or hand any other key on.
+        """Play an emote (1 to 9, 0), switch owls (Tab, Shift+Tab) or hand any other key on.
 
         Args:
             event (KeyEvent): The event to handle.
@@ -315,7 +311,7 @@ class Game(Scene):
         if event.scancode in EMOTE_OF_SCANCODE:
             self.play_emote(name=EMOTE_OF_SCANCODE[event.scancode])
         elif event.scancode == SWITCH_SCANCODE:
-            self.switch_owl()
+            self.switch_owl(step=-1 if event.mod & SHIFT_MODIFIERS else 1)
         else:
             super().on_key_down_event(event)
 
@@ -332,11 +328,18 @@ class Game(Scene):
         self.emote_name = name
         self.show_active_owl(restart=True)
 
-    def switch_owl(self: Self) -> None:
-        """Show the other owl, with the position, facing and state of the one it replaces."""
-        self.active_index = (self.active_index + 1) % len(self.owls)
-        for owl in self.owls:
-            owl.stop()
+    def switch_owl(self: Self, *, step: int) -> None:
+        """Show the next owl (or the previous), with the position, facing and state of this one.
+
+        The owl leaving is taken out of the scene and dropped; the next is loaded in its place.
+
+        Args:
+            step: 1 for the next owl in ``OWL_FILES``, -1 for the previous; it wraps around.
+
+        """
+        self.active_owl.kill()
+        self.active_index = (self.active_index + step) % len(OWL_FILES)
+        self.active_owl = self._load_owl(index=self.active_index)
         self.show_active_owl(restart=True)
 
 

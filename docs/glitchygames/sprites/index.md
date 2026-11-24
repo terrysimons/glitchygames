@@ -148,7 +148,7 @@ with `AnimatedSprite.play`.
 | Arrow keys, WASD or the numeric keypad | move in eight directions (two keys make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key); walks, and stops facing its last direction |
 | Shift, while moving | fly instead of walk (faster) |
 | `1`-`9`, `0` | play an emote once, facing the viewer: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
-| Tab | switch to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz), keeping position, facing and state |
+| Tab, Shift+Tab | switch to the next or previous owl, keeping position, facing and state |
 | Esc | quit (the engine's own key) |
 
 An emote plays through once and then the owl returns to `idle_<direction>`: an emote is a

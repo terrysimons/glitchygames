@@ -5,7 +5,8 @@ owls Nixie, Grimwire, Triode, Ohm and Hertz, each a TOML animated sprite of 32 b
 up to 64 colors with partial alpha) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
 at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
-window). It is a member of the demos layer (distribution `mascot-demo`, import package
+window), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second
+each), so start-up time and memory stay the same however many owls the demo offers. It is a member of the demos layer (distribution `mascot-demo`, import package
 `mascot_demo`, under `src/demos/mascot-demo/`), with its tests beside it. Demos get no browser
 build.
 
@@ -15,7 +16,8 @@ build.
 | Numeric keypad | the same eight directions, one key each, laid out as a compass: 7 `nw`, 8 `n`, 9 `ne`, 4 `w`, 6 `e`, 1 `sw`, 2 `s`, 3 `se` (scancodes, so Num Lock does not matter) |
 | Shift, while moving | plays `fly_<direction>` instead, and moves faster |
 | `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
-| Tab | switch to the next owl (Nixie, Grimwire, Triode, Ohm, Hertz, then Nixie again), keeping position, facing and state |
+| Tab | switch to the next owl (in `OWL_FILES` order; after the last, the first again), keeping position, facing and state |
+| Shift+Tab | switch to the previous owl |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to

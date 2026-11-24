@@ -21,6 +21,7 @@ import mascot_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.sprites import AnimatedSprite
 from tests.demo_runs import engine_run_environment, run_demo_main
 
 if TYPE_CHECKING:
@@ -151,14 +152,25 @@ def hold(*scancodes: int, shift: bool = False) -> None:
     )
 
 
-def key_down(scancode: int) -> HashableEvent:
-    """Return a key down event for a physical key.
+def key_down(scancode: int, *, shift: bool = False) -> HashableEvent:
+    """Return a key down event for a physical key (with Shift held, when asked).
 
     Returns:
         The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=scancode)
+    modifiers = pygame.KMOD_LSHIFT if shift else 0
+    return HashableEvent(pygame.KEYDOWN, key=0, mod=modifiers, unicode='', scancode=scancode)
+
+
+def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:
+    """Return the owl sprites in the scene's group.
+
+    Returns:
+        The owls.
+
+    """
+    return [sprite for sprite in scene.all_sprites if isinstance(sprite, AnimatedSprite)]
 
 
 def frame(scene: mascot_demo.Game, *, seconds: float = FRAME_SECONDS) -> None:
@@ -195,20 +207,23 @@ def held_keys(family: str, *, left: bool, right: bool, up: bool, down: bool) -> 
     return tuple(keys[direction] for direction, asked in wanted.items() if asked)
 
 
-def test_every_owl_is_loaded_with_its_name_and_nixie_is_shown(
-    scene: mascot_demo.Game,
-) -> None:
-    """All five owls are sprites in the scene; only Nixie is shown, standing, facing the viewer."""
-    assert [owl.name for owl in scene.owls] == list(OWL_NAMES)
-    assert all(owl in scene.all_sprites for owl in scene.owls)
-    assert [owl.visible for owl in scene.owls] == [True, False, False, False, False]
+def test_the_demo_offers_every_owl_in_order(scene: mascot_demo.Game) -> None:
+    """Tab's order is Nixie, Grimwire, Triode, Ohm, Hertz."""
+    assert [name for name, _file_name in mascot_demo.game.OWL_FILES] == list(OWL_NAMES)
+
+
+def test_only_nixie_is_loaded_and_shown_at_the_start(scene: mascot_demo.Game) -> None:
+    """One owl sprite is in the scene, Nixie, standing and facing the viewer."""
+    assert owls_in_the_scene(scene) == [scene.active_owl]
+    assert scene.active_owl.name == 'Nixie'
+    assert scene.active_owl.visible
     assert scene.active_owl.current_animation == 'idle_s'
     assert scene.name_line.text == 'Nixie'
 
 
 def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_demo.Game) -> None:
     """On the default window the owl is drawn 6 times as big (192 pixels), whole on screen."""
-    assert all(owl.scale == scene.owl_scale == 6 for owl in scene.owls)
+    assert scene.active_owl.scale == scene.owl_scale == 6
     owl_rect = scene.active_owl.rect
     assert owl_rect.size == (192, 192)
     assert pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE).contains(owl_rect)
@@ -217,7 +232,7 @@ def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_de
 def test_the_legend_lists_every_control(scene: mascot_demo.Game) -> None:
     """The legend sprites name the movement keys, Shift, Tab, Esc and every emote."""
     text = ' '.join(line.text for line in scene.legend_lines)
-    for expected in ('Arrows', 'WASD', 'Shift', 'Tab', 'Esc'):
+    for expected in ('Arrows', 'WASD', 'keypad', 'Shift', 'Tab', 'Shift+Tab', 'Esc'):
         assert expected in text
     for emote in ('happy', 'laugh', 'love', 'surprised', 'confused', 'sad'):
         assert emote in text
@@ -306,7 +321,9 @@ def test_every_owl_has_idle_walk_and_fly_in_all_eight_directions(
     scene: mascot_demo.Game, owl_index: int
 ) -> None:
     """Each owl has idle_, walk_ and fly_ for s se e ne n nw w sw: 24 looping animations."""
-    owl = scene.owls[owl_index]
+    scene.switch_owl(step=owl_index)
+    owl = scene.active_owl
+    assert owl.name == OWL_NAMES[owl_index]
     for pose in ('idle', 'walk', 'fly'):
         for suffix in COMPASS.values():
             owl.play(f'{pose}_{suffix}')
@@ -527,10 +544,22 @@ def test_tab_cycles_through_every_owl_and_back_to_the_first(scene: mascot_demo.G
         scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
 
         assert scene.active_owl.name == OWL_NAMES[expected_index]
-        assert [owl.visible for owl in scene.owls] == [
-            index == expected_index for index in range(len(OWL_NAMES))
-        ]
+        assert owls_in_the_scene(scene) == [scene.active_owl]
         assert scene.name_line.text == OWL_NAMES[expected_index]
+
+
+def test_shift_tab_goes_back_through_the_owls(scene: mascot_demo.Game) -> None:
+    """Shift+Tab shows the previous owl: from Nixie, the last one (Hertz), then back down."""
+    for expected_index in [len(OWL_NAMES) - 1, len(OWL_NAMES) - 2]:
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB, shift=True))
+
+        assert scene.active_owl.name == OWL_NAMES[expected_index]
+        assert owls_in_the_scene(scene) == [scene.active_owl]
+        assert scene.name_line.text == OWL_NAMES[expected_index]
+
+    scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+
+    assert scene.active_owl.name == OWL_NAMES[-1]
 
 
 @pytest.mark.parametrize(
@@ -584,12 +613,15 @@ def test_tab_during_an_emote_plays_that_emote_on_the_other_owl(scene: mascot_dem
     assert scene.active_owl.current_animation == 'idle_s'
 
 
-def test_the_hidden_owl_stands_still(scene: mascot_demo.Game) -> None:
-    """The owl Tab hides stops playing, so only the one on screen animates."""
+def test_the_owl_tab_leaves_is_taken_out_of_the_scene(scene: mascot_demo.Game) -> None:
+    """Tab removes the old owl's sprite from every group, so only the new one is drawn."""
+    leaving = scene.active_owl
+
     scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
 
-    assert not scene.owls[0].is_playing
-    assert scene.owls[1].is_playing
+    assert not leaving.alive()
+    assert scene.active_owl is not leaving
+    assert scene.active_owl.is_playing
 
 
 def test_an_unbound_key_is_handed_to_the_scene(
@@ -678,7 +710,7 @@ def test_a_scene_given_sprite_groups_keeps_them(
     group, game = scene_with_given_groups
 
     assert game.all_sprites is group
-    assert all(owl in group for owl in game.owls)
+    assert game.active_owl in group
 
 
 @pytest.mark.draws_frames
