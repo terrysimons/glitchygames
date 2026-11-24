@@ -47,6 +47,9 @@ def frozen_copy(
 ) -> np.ndarray:
     """Copy an array into the required dtype and rank, read-only.
 
+    Floating-point arrays are canonicalized: negative zeros become positive zeros, so values that
+    compare equal also hash equal in `fingerprint_arrays`.
+
     Returns:
         np.ndarray: A non-writeable copy; the caller's array is left alone.
 
@@ -61,6 +64,10 @@ def frozen_copy(
         message = f'{name} must have {dimensions} dimensions, not {array.ndim}'
         raise ValueError(message)
     copied: NumpyArray = array.copy()
+    if np.issubdtype(copied.dtype, np.floating):
+        # Adding +0.0 turns -0.0 into +0.0 (and changes nothing else), so equal values always
+        # have equal bytes and so equal fingerprints.
+        copied += 0.0
     copied.flags.writeable = False
     return copied
 

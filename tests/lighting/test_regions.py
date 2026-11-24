@@ -9,7 +9,9 @@ import pytest
 
 from glitchygames.lighting.color import linear_to_srgb, srgb_to_linear
 from glitchygames.lighting.maps import AlbedoMap, albedo_from_surface
+from glitchygames.lighting.normals import NormalMap
 from glitchygames.lighting.regions import RegionMap, label_regions
+from glitchygames.lighting.shape import HeightField
 
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
@@ -350,3 +352,33 @@ def test_region_counts_must_match_the_labels():
     for colors, areas in [((RED,), (1, 1)), ((RED, GREEN), (1,)), ((RED, GREEN, BLUE), (1, 1, 1))]:
         with pytest.raises(pydantic.ValidationError, match='regions'):
             RegionMap(labels=labels, colors=colors, areas=areas)
+
+
+def _albedo_with_zero(*, zero: float) -> AlbedoMap:
+    color = np.full((2, 2, 3), 0.5, dtype=np.float64)
+    color[0, 0] = zero
+    return AlbedoMap(
+        color=color, alpha=np.full((2, 2), 255, dtype=np.uint8), opaque=np.ones((2, 2), dtype=bool)
+    )
+
+
+def _height_with_zero(*, zero: float) -> HeightField:
+    height = np.full((2, 2), 1.0, dtype=np.float64)
+    height[0, 0] = zero
+    return HeightField(height=height)
+
+
+def _normals_with_zero(*, zero: float) -> NormalMap:
+    normals = np.zeros((2, 2, 3), dtype=np.float64)
+    normals[..., 2] = 1.0
+    normals[0, 0, 0] = zero
+    return NormalMap(normals=normals)
+
+
+@pytest.mark.parametrize(
+    'build', [_albedo_with_zero, _height_with_zero, _normals_with_zero], ids=lambda f: f.__name__
+)
+def test_equal_float_values_give_equal_fingerprints_whatever_the_sign_of_zero(build):
+    """Conservation: every float stage map hashes -0.0 and +0.0 alike, as they compare equal."""
+    negative, positive = build(zero=-0.0), build(zero=0.0)
+    assert negative.fingerprint == positive.fingerprint
