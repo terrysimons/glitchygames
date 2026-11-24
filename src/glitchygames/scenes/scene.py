@@ -3588,13 +3588,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
-        # #115). Games that animate in dt_tick override update() as a no-op taking dt
+        # #115). Games that animate in dt_tick override update() as a no-op taking dt. A playing
+        # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
+        # dirty froze every animation not pinned at dirty 2 after its first frame change
         for sprite in self.all_sprites:
-            if not sprite.dirty:
-                continue
             if isinstance(sprite, AnimatedSprite):
-                sprite.update(self.dt)
-            else:
+                if sprite.dirty or sprite.is_playing:
+                    sprite.update(self.dt)
+                continue
+            if sprite.dirty:
                 sprite.update()
 
         # Make all of the new scene's sprites dirty to force a redraw

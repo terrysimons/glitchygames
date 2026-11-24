@@ -806,6 +806,38 @@ class TestSceneAnimatesByTime:
 
         assert sprite.frame_manager.current_frame == 0
 
+    def test_a_playing_sprite_keeps_animating_once_drawn(self):
+        """A playing sprite whose dirty flag the draw cleared still advances, frame after frame.
+
+        LayeredDirty resets dirty 1 to 0 when it draws a sprite, so gating the update on dirty
+        froze any animation not pinned at dirty 2 after its first frame change.
+        """
+        scene = Scene()
+        sprite = self._two_frame_sprite(scene)
+        sprite.is_looping = True
+        sprite.dirty = 1
+        shown_frames = []
+        for _ in range(4):
+            sprite.dirty = 0  # what drawing it does
+            scene.dt_tick(0.1)
+            scene.update()
+            shown_frames.append(sprite.frame_manager.current_frame)
+
+        assert shown_frames == [1, 0, 1, 0]
+
+    def test_a_paused_clean_sprite_is_left_alone(self, mocker):
+        """A clean sprite that is not playing is still skipped: nothing of it changes."""
+        scene = Scene()
+        sprite = self._two_frame_sprite(scene)
+        sprite.pause()
+        sprite.dirty = 0
+        update = mocker.spy(sprite, 'update')
+
+        scene.dt_tick(0.1)
+        scene.update()
+
+        update.assert_not_called()
+
 
 class TestSceneCleanup:
     """Test Scene.cleanup() method."""

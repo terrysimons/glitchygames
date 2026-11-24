@@ -72,7 +72,10 @@ class AnimatedSpriteInterface(abc.ABC):
     # Animation control methods
     @abc.abstractmethod
     def play(self: Self, animation_name: str | None = None) -> None:
-        """Start playing the specified animation (or current if None)."""
+        """Start the named animation from its first frame (even if it is already showing).
+
+        None resumes the current animation on the frame it was paused or stopped on.
+        """
         raise NotImplementedError
 
     @abc.abstractmethod

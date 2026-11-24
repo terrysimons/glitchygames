@@ -858,9 +858,19 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     # Animation control methods
     @override
     def play(self: Self, animation_name: str | None = None) -> None:
-        """Start playing the specified animation (or current if None)."""
+        """Start an animation from its first frame, or resume the current one.
+
+        Args:
+            animation_name: The animation to start from its first frame, even when it is the one
+                already showing (so a finished one-shot plays again). None resumes the current
+                animation on the frame it was paused or stopped on.
+
+        """
         if animation_name:
             self.set_animation(animation_name)
+            # set_animation rewinds only when the name changes; replaying the same name rewinds too
+            self.frame_manager.current_frame = 0
+            self._update_surface_and_mark_dirty()
         self._is_playing = True
         self._frame_timer = 0.0
 

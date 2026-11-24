@@ -1090,6 +1090,33 @@ class TestAnimatedSpriteControlMethods:
         assert sprite_with_animation.current_animation == 'run'
         assert sprite_with_animation.is_playing is True
 
+    def test_playing_the_current_animation_by_name_starts_it_from_its_first_frame(
+        self, sprite_with_animation
+    ):
+        """play(name) on the animation already showing rewinds it, as on any other animation."""
+        sprite_with_animation.set_frame(1)
+        sprite_with_animation.play('walk')
+        assert sprite_with_animation.current_frame == 0
+        assert sprite_with_animation.is_playing is True
+
+    def test_playing_a_finished_one_shot_by_name_plays_it_again(self, sprite_with_animation):
+        """A non-looping animation that ran to its end replays from frame 0 on play(name)."""
+        sprite_with_animation.is_looping = False
+        sprite_with_animation.play('walk')
+        sprite_with_animation.update(FRAME_DURATION + 0.01)
+        sprite_with_animation.update(FRAME_DURATION + 0.01)
+        assert sprite_with_animation.is_playing is False
+        sprite_with_animation.play('walk')
+        assert (sprite_with_animation.current_frame, sprite_with_animation.is_playing) == (0, True)
+
+    def test_play_without_a_name_resumes_where_it_paused(self, sprite_with_animation):
+        """play() with no name resumes the current animation on the frame it paused on."""
+        sprite_with_animation.set_frame(1)
+        sprite_with_animation.pause()
+        sprite_with_animation.play()
+        assert sprite_with_animation.current_frame == 1
+        assert sprite_with_animation.is_playing is True
+
     def test_play_animation_alias(self, sprite_with_animation):
         """Test play_animation is an alias for play."""
         sprite_with_animation.play_animation()
