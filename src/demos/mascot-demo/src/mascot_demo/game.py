@@ -31,7 +31,7 @@ from typing import TYPE_CHECKING, Final, Self, cast, override
 
 import pygame
 
-from glitchygames.color import BLACK, WHITE, YELLOW
+from glitchygames.color import WHITE, YELLOW
 from glitchygames.engine import GameEngine
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
@@ -61,6 +61,10 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Nixie', 'nixie.toml'),
     ('Grimwire', 'grimwire.toml'),
 )
+
+# The screen behind the owl: a gunmetal blue, dark enough for the owls' glow to read and light
+# enough that dark-bodied owls do not vanish into it
+BACKGROUND_COLOR: Final = (38, 54, 80)
 
 # Every frame of both sprite files is this many pixels a side
 FRAME_SIZE: Final = 32
@@ -116,7 +120,7 @@ class Game(Scene):
             groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
-        self.background_color = BLACK
+        self.background_color = BACKGROUND_COLOR
         self.font = cast(
             'pygame.font.Font',
             FontManager.pygame_font(

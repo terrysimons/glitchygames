@@ -82,6 +82,8 @@ EMOTE_KEYS = (
     (pygame.KSCAN_9, 'emote_thinking'),
     (pygame.KSCAN_0, 'emote_idea'),
 )
+# The screen behind the owl
+GUNMETAL_BLUE = (38, 54, 80)
 OWL_NAMES = ('Nixie', 'Grimwire')
 
 
@@ -624,10 +626,21 @@ def test_the_screen_shows_the_owl_pixels_and_the_name(scene: mascot_demo.Game) -
     assert sampled > 20
     name_area = scene.name_line.rect
     assert any(
-        tuple(scene.screen.get_at((x_position, y_position)))[:3] != (0, 0, 0)
+        tuple(scene.screen.get_at((x_position, y_position)))[:3] != GUNMETAL_BLUE
         for x_position in range(name_area.left, name_area.right)
         for y_position in range(name_area.top, name_area.bottom)
     )
+
+
+@pytest.mark.draws_frames
+def test_the_background_is_gunmetal_blue(scene: mascot_demo.Game) -> None:
+    """Away from the owl and the text, the screen is gunmetal blue."""
+    assert scene.screen is not None
+    scene.update()
+    scene.render(scene.screen)
+
+    width, height = scene.screen.get_size()
+    assert tuple(scene.screen.get_at((width - 2, height - 2)))[:3] == GUNMETAL_BLUE
 
 
 @pytest.mark.draws_frames
