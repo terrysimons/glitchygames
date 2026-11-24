@@ -85,7 +85,16 @@ EMOTE_KEYS = (
 )
 # The screen behind the owl
 GUNMETAL_BLUE = (38, 54, 80)
-OWL_NAMES = ('Nixie', 'Grimwire', 'Triode', 'Ohm', 'Hertz')
+OWL_NAMES = (
+    'Nixie',
+    'Grimwire',
+    'Triode',
+    'Ohm',
+    'Hertz',
+    'Watt',
+    'Cinder',
+    'Púca',
+)
 
 
 @pytest.fixture

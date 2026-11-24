@@ -13,7 +13,17 @@ from glitchygames.process import OutputCapture, run_command
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 # The sprites, package data: the demo reads them through mascot_demo's own path
 SPRITE_WHEEL_PATHS = tuple(
-    f'mascot_demo/sprites/{name}.toml' for name in ('nixie', 'grimwire', 'triode', 'ohm', 'hertz')
+    f'mascot_demo/sprites/{name}.toml'
+    for name in (
+        'nixie',
+        'grimwire',
+        'triode',
+        'ohm',
+        'hertz',
+        'watt',
+        'cinder',
+        'puca',
+    )
 )
 # Building the member's wheel resolves its build backend: allow for a cold uv cache
 WHEEL_BUILD_TIMEOUT_SECONDS = 300.0

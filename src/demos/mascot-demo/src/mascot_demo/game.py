@@ -65,6 +65,9 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Triode', 'triode.toml'),
     ('Ohm', 'ohm.toml'),
     ('Hertz', 'hertz.toml'),
+    ('Watt', 'watt.toml'),
+    ('Cinder', 'cinder.toml'),
+    ('Púca', 'puca.toml'),
 )
 
 # The screen behind the owl: a gunmetal blue, dark enough for the owls' glow to read and light

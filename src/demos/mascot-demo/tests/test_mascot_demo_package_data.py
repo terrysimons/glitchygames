@@ -19,7 +19,16 @@ from mascot_demo import game
 
 SPRITES_DIRECTORY = Path(mascot_demo.__file__).resolve().parent / 'sprites'
 # Tab's order
-OWL_SPRITE_FILE_NAMES = ['nixie.toml', 'grimwire.toml', 'triode.toml', 'ohm.toml', 'hertz.toml']
+OWL_SPRITE_FILE_NAMES = [
+    'nixie.toml',
+    'grimwire.toml',
+    'triode.toml',
+    'ohm.toml',
+    'hertz.toml',
+    'watt.toml',
+    'cinder.toml',
+    'puca.toml',
+]
 SPRITE_FILES = [SPRITES_DIRECTORY / file_name for file_name in OWL_SPRITE_FILE_NAMES]
 # The animations each owl has: a pose in each of eight directions, and ten emotes
 DIRECTIONS = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
