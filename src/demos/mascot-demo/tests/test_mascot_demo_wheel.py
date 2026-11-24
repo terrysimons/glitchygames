@@ -24,6 +24,7 @@ SPRITE_WHEEL_PATHS = tuple(
         'henry',
         'watt',
         'farad',
+        'joule',
         'diode',
         'relay',
         'fuse',
@@ -43,6 +44,7 @@ SPRITE_WHEEL_PATHS = tuple(
         'bramble',
         'lich',
         'strix',
+        'glamour',
         'puca',
         'ogham',
     )

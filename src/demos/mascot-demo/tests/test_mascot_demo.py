@@ -95,6 +95,7 @@ OWL_NAMES = (
     'Henry',
     'Watt',
     'Farad',
+    'Joule',
     'Diode',
     'Relay',
     'Fuse',
@@ -114,6 +115,7 @@ OWL_NAMES = (
     'Bramble',
     'Lich',
     'Strix',
+    'Glamour',
     'Púca',
     'Ogham',
 )

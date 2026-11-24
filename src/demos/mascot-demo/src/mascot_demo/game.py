@@ -69,6 +69,7 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Henry', 'henry.toml'),
     ('Watt', 'watt.toml'),
     ('Farad', 'farad.toml'),
+    ('Joule', 'joule.toml'),
     ('Diode', 'diode.toml'),
     ('Relay', 'relay.toml'),
     ('Fuse', 'fuse.toml'),
@@ -88,6 +89,7 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Bramble', 'bramble.toml'),
     ('Lich', 'lich.toml'),
     ('Strix', 'strix.toml'),
+    ('Glamour', 'glamour.toml'),
     ('Púca', 'puca.toml'),
     ('Ogham', 'ogham.toml'),
 )

@@ -29,6 +29,7 @@ OWL_SPRITE_FILE_NAMES = [
     'henry.toml',
     'watt.toml',
     'farad.toml',
+    'joule.toml',
     'diode.toml',
     'relay.toml',
     'fuse.toml',
@@ -48,6 +49,7 @@ OWL_SPRITE_FILE_NAMES = [
     'bramble.toml',
     'lich.toml',
     'strix.toml',
+    'glamour.toml',
     'puca.toml',
     'ogham.toml',
 ]
