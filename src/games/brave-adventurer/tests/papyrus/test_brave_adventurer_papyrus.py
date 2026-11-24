@@ -17,7 +17,14 @@ from brave_adventurer_core.constants import (
 from brave_adventurer_papyrus.constants import (
     FALLING_VELOCITY_THRESHOLD as PAPYRUS_FALLING_VELOCITY_THRESHOLD,
 )
-from brave_adventurer_papyrus.constants import PAPYRUS_PLAYER_HEIGHT, SPRITES_DIR
+from brave_adventurer_papyrus.constants import (
+    PAPYRUS_COBRA_HEIGHT,
+    PAPYRUS_PLAYER_HEIGHT,
+    PAPYRUS_SCARAB_HEIGHT,
+    PAPYRUS_SCORPION_HEIGHT,
+    SPRITE_SCALE,
+    SPRITES_DIR,
+)
 from brave_adventurer_papyrus.enemies import PapyrusCobra, PapyrusScarab, PapyrusScorpion
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.player import PapyrusPlayer
@@ -138,6 +145,11 @@ class TestPapyrusFacingLeftHitbox:
         assert get_sprite_collision_rect(player).left == 0
 
 
+# The player's foot row in its native 40x56 TOML (the 2026-11-23 rework drew it at twice the old
+# 20x28, whose foot row was 27, and set SPRITE_SCALE to 1 so the on-screen height is unchanged)
+PLAYER_NATIVE_FOOT_ROW = 54
+
+
 class TestPapyrusFeetAnchoring:
     """Papyrus frames stand their visible feet on one fixed foot line.
 
@@ -175,7 +187,7 @@ class TestPapyrusFeetAnchoring:
         ]
 
     def test_foot_row_is_the_sprite_hitbox_bottom_and_the_tallest_frame(self, standing_player):
-        """The [sprite.hitbox] bottom and the tallest frame's hitbox bottom agree: 27 rows."""
+        """The [sprite.hitbox] bottom and the tallest frame's hitbox bottom: the native foot row."""
         _, player = standing_player
         tallest_bottom = max(
             frame.hitbox.bottom
@@ -184,9 +196,9 @@ class TestPapyrusFeetAnchoring:
             if frame.has_explicit_hitbox
         )
         assert player.default_hitbox is not None
-        assert player.default_hitbox.bottom == tallest_bottom == 27
+        assert player.default_hitbox.bottom == tallest_bottom == PLAYER_NATIVE_FOOT_ROW
         assert player.frame_anchor is FrameAnchor.BOTTOM
-        assert player.scale * 27 == PAPYRUS_PLAYER_HEIGHT
+        assert player.scale * PLAYER_NATIVE_FOOT_ROW == PAPYRUS_PLAYER_HEIGHT
 
     def test_every_frame_stands_its_visible_feet_on_the_ground(self, standing_player):
         """Lowest visible row on screen == ground line - 1 and hitbox bottom == ground line."""
@@ -214,7 +226,7 @@ class TestPapyrusFeetAnchoring:
         assert misplaced == []
 
     def test_head_bob_is_the_frame_anchor_offset(self, standing_player):
-        """Each frame is drawn (27 - its hitbox bottom) * 2 px lower: idle 0, running 4-6."""
+        """Each frame is drawn (foot row - its hitbox bottom) * SPRITE_SCALE px lower: idle 0."""
         _, player = standing_player
         offsets = {}
         for animation_name, frame_index in self._all_frames(player):
@@ -223,7 +235,10 @@ class TestPapyrusFeetAnchoring:
             frame = player.get_current_frame()
             offsets[animation_name, frame_index] = player.draw_offset
             # BOTTOM moves frames only vertically: no horizontal shift per frame
-            assert player.draw_offset == (0, (27 - frame.hitbox.bottom) * 2)
+            assert player.draw_offset == (
+                0,
+                (PLAYER_NATIVE_FOOT_ROW - frame.hitbox.bottom) * SPRITE_SCALE,
+            )
         assert offsets['idle', 0] == (0, 0)
 
     def test_running_cycle_never_leaves_the_ground(self, standing_player):
@@ -444,7 +459,8 @@ class TestPapyrusSpriteUtilities:
         prepare_papyrus_sprite(sprite)
 
         assert sprite.image is image
-        assert sprite.scale == 2
+        # 2026-11-23 rework: the scale is the constant (now 1), not a literal
+        assert sprite.scale == SPRITE_SCALE
 
     def test_scale_one_draws_the_frame_itself(self):
         """A refresh resets image to the drawn frame, not a copy (BUGS.md #270)."""
@@ -546,15 +562,45 @@ class TestPapyrusSpriteUtilities:
         ids=['player', 'cobra', 'scarab', 'scorpion'],
     )
     def test_the_rect_is_the_scaled_images_size(self, make_sprite):
-        """A 2x sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59)."""
+        """A scaled sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59).
+
+        Since the 2026-11-23 rework the scale is SPRITE_SCALE (1), applied to the double-size art.
+        """
         _start_display()
         sprite = make_sprite(pygame.sprite.LayeredDirty())
         native_size = sprite.get_current_frame().image.get_size()
 
         refresh_drawn_image(sprite)
 
-        assert sprite.image.get_size() == (native_size[0] * 2, native_size[1] * 2)
+        assert sprite.image.get_size() == (
+            native_size[0] * SPRITE_SCALE,
+            native_size[1] * SPRITE_SCALE,
+        )
         assert sprite.rect.size == sprite.image.get_size()
+
+
+@pytest.mark.parametrize(
+    ('make_sprite', 'on_screen_height'),
+    [
+        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 56),
+        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 32),
+        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 16),
+        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 20),
+    ],
+    ids=['player', 'cobra', 'scarab', 'scorpion'],
+)
+def test_on_screen_size_is_what_it_was_before_the_8_bit_plus_rework(make_sprite, on_screen_height):
+    """Each sprite is as tall on screen as before the 2026-11-23 rework (2x art drawn at 1x).
+
+    The literals are the old native rows times the old scale of 2 (28*2, 16*2, 8*2, 10*2); the
+    PAPYRUS_*_HEIGHT foot constants (27/16/8/10 old rows times 2) are unchanged too.
+    """
+    _start_display()
+    sprite = make_sprite(pygame.sprite.LayeredDirty())
+
+    assert sprite.rect.height == on_screen_height
+    assert PAPYRUS_PLAYER_HEIGHT == 54
+    assert (PAPYRUS_COBRA_HEIGHT, PAPYRUS_SCARAB_HEIGHT, PAPYRUS_SCORPION_HEIGHT) == (32, 16, 20)
 
 
 # A player running right that has just left the ground and started to fall

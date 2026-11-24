@@ -1,24 +1,18 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "cobra"
-description = "Egyptian cobra enemy with idle sway and strike animations"
+description = """Egyptian cobra enemy with idle sway and strike animations, 8-bit+ art drawn for 1x"""
+profile = "8-bit+"
 
 [sprite.hitbox]
-offset_x = 2
-offset_y = 1
-width = 8
-height = 13
+offset_x = 4
+offset_y = 2
+width = 16
+height = 26
 
-
-[colors]
-"█" = { red = 255, green = 0, blue = 255 }
-"G" = { red = 80, green = 120, blue = 60 }
-"g" = { red = 60, green = 100, blue = 40 }
-"E" = { red = 200, green = 50, blue = 50 }
-# Second eye: a darker shade of E, like g is of G
-"e" = { red = 180, green = 30, blue = 30 }
-"d" = { red = 50, green = 80, blue = 30 }
-
-# Idle animation - gentle hood sway
 [[animation]]
 namespace = "idle"
 frame_interval = 0.4
@@ -27,60 +21,89 @@ loop = true
 [[animation.frame]]
 namespace = "idle"
 pixels = """
-████████████
-█████GG█████
-████GGGG████
-████GGGG████
-████GEeG████
-████GGGG████
-█████GG█████
-█████GG█████
-█████GG█████
-█████GG█████
-████████████
-███gggggg███
-██gggggggg██
-██gggggggg██
-████████████
-████████████
+████████████████████████
+████████████████████████
+███████████AB███████████
+█████████CCDCFG█████████
+█████████CHCAIG█████████
+████████CDHAIJFG████████
+████████AHCIJIKL████████
+████████ACACJFKL████████
+████████IIMEMeNL████████
+████████IAEOeOPL████████
+████████BANNNNQL████████
+█████████JFRSTL█████████
+█████████GIUVQL█████████
+██████████FVRL██████████
+██████████TUVW██████████
+██████████TVRL██████████
+██████████FUVL██████████
+██████████KVRL██████████
+██████████LUVL██████████
+███████████LL███████████
+████████████████████████
+████████████████████████
+███████XYZZZZabbW███████
+█████XcXdcfXXXfZcgG█████
+█████YYbbYYhYYaaghL█████
+████aabYaaihhhhigggL████
+████LZbYYgaaaagahhhL████
+█████LWLLLLLLLLLLLL█████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 2
-offset_y = 1
-width = 8
-height = 13
-
+offset_x = 4
+offset_y = 2
+width = 16
+height = 26
 
 [[animation.frame]]
 namespace = "idle"
 pixels = """
-████████████
-████GG██████
-███GGGG█████
-███GGGG█████
-███GEeG█████
-███GGGG█████
-████GG██████
-████GG██████
-█████GG█████
-█████GG█████
-████████████
-███gggggg███
-██gggggggg██
-██gggggggg██
-████████████
-████████████
+████████████████████████
+████████████████████████
+█████████AB█████████████
+███████CCHCIG███████████
+███████CHDAIG███████████
+██████CDHAIJFL██████████
+██████AHCIJFKW██████████
+██████ACAIJIKL██████████
+██████IFMEMeNL██████████
+██████IHEOeOPL██████████
+██████GJNNNNPL██████████
+███████KIRSjL███████████
+███████BFUVTL███████████
+████████TVRL████████████
+████████kUVL████████████
+█████████KVSL███████████
+█████████LUVL███████████
+██████████TVSL██████████
+██████████LUVW██████████
+███████████LL███████████
+████████████████████████
+████████████████████████
+███████XYZZZZabbW███████
+█████XcXdcfXXXfZcgG█████
+█████YYbbYYhYYaaghL█████
+████aabYaaihhhhigggL████
+████LZbYYgaaaagahhhL████
+█████LWLLLLLLLLLLLL█████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 2
-offset_y = 1
-width = 8
-height = 13
+offset_x = 4
+offset_y = 2
+width = 16
+height = 26
 
-
-# Strike animation - head lunges forward
 [[animation]]
 namespace = "strike"
 frame_interval = 0.15
@@ -89,59 +112,286 @@ loop = false
 [[animation.frame]]
 namespace = "strike"
 pixels = """
-████████████
-████████████
-████GGGG████
-███GGGGGG███
-███GGEegg███
-███GGGGGG███
-████GGGG████
-█████GG█████
-█████GG█████
-█████GG█████
-████████████
-███gggggg███
-██gggggggg██
-██gggggggg██
-████████████
-████████████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
+█████████CAAIJk█████████
+███████CCDHCAIJFW███████
+███████CDHCAIAFKL███████
+██████CDHCACJFKKKL██████
+██████AHCJMEMehhgL██████
+██████IDAIEOeOYaiL██████
+██████GJIINNNNPjTL██████
+███████TIJKRSKjjL███████
+███████kWKJUVPTLL███████
+█████████TJVRjL█████████
+█████████kFUVKL█████████
+██████████TVRL██████████
+██████████FUVL██████████
+██████████KVRL██████████
+██████████LUVL██████████
+███████████LL███████████
+████████████████████████
+████████████████████████
+███████XYZZZZabbW███████
+█████XcXdcfXXXfZcgG█████
+█████YYbbYYhYYaaghL█████
+████aabYaaihhhhigggL████
+████LZbYYgaaaagahhhL████
+█████LWLLLLLLLLLLLL█████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 2
-offset_y = 2
-width = 8
-height = 12
-
+offset_x = 4
+offset_y = 4
+width = 16
+height = 24
 
 [[animation.frame]]
 namespace = "strike"
 pixels = """
-████████████
-████████████
-████████████
-███GGGGGGG██
-██GGGEEGGG██
-███GGGGGGG██
-████GGGG████
-████GG██████
-█████GG█████
-█████GG█████
-████████████
-███gggggg███
-██gggggggg██
-██gggggggg██
-████████████
-████████████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
+███████CAAAAACIIJJk█████
+█████ACHHCCDCCAAAIJk████
+████AHHCCJMEMETIJIKL████
+████BCCHAIEOEOJIKTPL████
+█████lGFIINNNNNPTPNL████
+███████TIIKTRSjQjLL█████
+███████kFKFVVQPLL███████
+████████TKRRLLL█████████
+████████kVVL████████████
+█████████KRL████████████
+█████████LURL███████████
+██████████TVSL██████████
+██████████LUVW██████████
+███████████LL███████████
+████████████████████████
+████████████████████████
+███████XYZZZZabbW███████
+█████XcXdcfXXXfZcgG█████
+█████YYbbYYhYYaaghL█████
+████aabYaaihhhhigggL████
+████LZbYYgaaaagahhhL████
+█████LWLLLLLLLLLLLL█████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████████████████
 """
 
 [animation.frame.hitbox]
-offset_x = 2
-offset_y = 3
-width = 8
-height = 11
+offset_x = 4
+offset_y = 6
+width = 16
+height = 22
 
-# Timer-based state transitions -- cobra idles, then strikes periodically
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
+[colors."E"]
+red = 200
+green = 50
+blue = 50
+
+[colors."e"]
+red = 180
+green = 30
+blue = 30
+
+[colors."A"]
+red = 130
+green = 182
+blue = 85
+
+[colors."B"]
+red = 114
+green = 162
+blue = 92
+
+[colors."C"]
+red = 150
+green = 197
+blue = 100
+
+[colors."D"]
+red = 190
+green = 226
+blue = 130
+
+[colors."F"]
+red = 77
+green = 130
+blue = 57
+
+[colors."G"]
+red = 50
+green = 103
+blue = 72
+
+[colors."H"]
+red = 170
+green = 212
+blue = 115
+
+[colors."I"]
+red = 110
+green = 168
+blue = 70
+
+[colors."J"]
+red = 94
+green = 149
+blue = 64
+
+[colors."K"]
+red = 60
+green = 111
+blue = 50
+
+[colors."L"]
+red = 10
+green = 36
+blue = 40
+
+[colors."M"]
+red = 240
+green = 130
+blue = 100
+
+[colors."N"]
+red = 14
+green = 34
+blue = 30
+
+[colors."O"]
+red = 24
+green = 8
+blue = 10
+
+[colors."P"]
+red = 36
+green = 78
+blue = 40
+
+[colors."Q"]
+red = 22
+green = 48
+blue = 34
+
+[colors."R"]
+red = 142
+green = 110
+blue = 63
+
+[colors."S"]
+red = 120
+green = 88
+blue = 52
+
+[colors."T"]
+red = 44
+green = 92
+blue = 44
+
+[colors."U"]
+red = 185
+green = 153
+blue = 86
+
+[colors."V"]
+red = 163
+green = 131
+blue = 75
+
+[colors."W"]
+red = 30
+green = 70
+blue = 56
+
+[colors."X"]
+red = 94
+green = 146
+blue = 66
+
+[colors."Y"]
+red = 46
+green = 90
+blue = 44
+
+[colors."Z"]
+red = 78
+green = 128
+blue = 58
+
+[colors."a"]
+red = 34
+green = 73
+blue = 39
+
+[colors."b"]
+red = 62
+green = 109
+blue = 51
+
+[colors."c"]
+red = 113
+green = 162
+blue = 79
+
+[colors."d"]
+red = 150
+green = 196
+blue = 104
+
+[colors."f"]
+red = 131
+green = 179
+blue = 91
+
+[colors."g"]
+red = 19
+green = 43
+blue = 32
+
+[colors."h"]
+red = 26
+green = 58
+blue = 35
+
+[colors."i"]
+red = 12
+green = 28
+blue = 28
+
+[colors."j"]
+red = 29
+green = 63
+blue = 37
+
+[colors."k"]
+red = 78
+green = 134
+blue = 84
+
+[colors."l"]
+red = 150
+green = 190
+blue = 100
+
+
 [[transition]]
 from = "idle"
 to = "strike"

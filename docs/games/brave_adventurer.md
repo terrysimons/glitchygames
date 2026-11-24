@@ -602,8 +602,8 @@ data, terrain, background drawing, sounds and constants with the classic edition
 | Shared with the classic edition (`brave_adventurer_core`, unchanged) | Changed in Papyrus |
 |---|---|
 | `LEVEL_1` and `ScreenData` (re-exported by its `levels.py`) | The player, the three enemies and the gold scarab are `AnimatedSprite`s loaded from TOML files in `sprites/` |
-| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are scaled 2x (`SPRITE_SCALE`); TOML hitboxes are in native pixels, so `scale` is set to 2 |
-| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 27 × 2 px below its snapped world y, instead of its hitbox bottom |
+| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at `SPRITE_SCALE` = 1, the same on-screen size as before; TOML hitboxes are in native pixels |
+| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px below its snapped world y, instead of its hitbox bottom |
 | The five sound effects (`sounds.py`) | Animation state machines come from the TOML `[[transition]]` sections (the player's, the cobra's timed strike) |
 | Physics, camera, layer, parallax, scoring and colour constants (re-exported by its `constants.py`) | Its own save namespace (`brave-adventurer-papyrus`) and scene `NAME` |
 | The controls (move, jump, pause, quit) | No voice assistant and no mic binding |
@@ -742,7 +742,7 @@ classDiagram
   `update()` a no-op (`Scene.update()` would call it without a dt: BUGS.md #115).
 - **`sprite_utils.py`**: `prepare_papyrus_sprite()` converts every loaded frame from the
   magenta colour key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
-  `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at 2x (BUGS.md #144);
+  `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1 since the 2026-11-23 rework; 2 before, BUGS.md #144);
   `refresh_drawn_image()` copies the engine's drawn frame each tick, so the facing flip and the
   respawn fade never stack or reach the engine's cached surface.
 

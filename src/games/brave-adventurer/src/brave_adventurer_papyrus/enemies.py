@@ -55,7 +55,7 @@ class PapyrusCobra(AnimatedSprite):
         prepare_papyrus_sprite(self)
 
         self.world_x: float = world_x
-        # Cobra TOML sprite has 2 empty rows at the bottom (4px at 2x scale).
+        # Cobra TOML sprite has 4 empty rows at the bottom (4px at scale 1).
         # Offset Y so the visible coiled body sits on the ground.
         cobra_visual_padding = 4
         self.world_y: float = GROUND_Y - PAPYRUS_COBRA_HEIGHT + cobra_visual_padding

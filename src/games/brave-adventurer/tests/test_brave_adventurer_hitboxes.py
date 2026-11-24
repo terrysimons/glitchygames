@@ -54,15 +54,19 @@ class TestPapyrusHitboxScale:
         if pygame.display.get_surface() is None:
             set_display_mode(size=(800, 600))
 
-    def test_scaled_papyrus_player_collides_at_twice_the_toml_hitbox(self):
-        """After its first tick the player's collision rect is the TOML hitbox times 2."""
-        from brave_adventurer_papyrus.constants import SPRITE_SCALE
+    def test_a_player_scaled_to_two_collides_at_twice_the_toml_hitbox(self):
+        """At an explicit scale of 2 the collision rect is the TOML hitbox times 2.
+
+        Since the 2026-11-23 rework the game draws at SPRITE_SCALE 1, so this sets the scale
+        itself to keep proving that scaling scales the hitbox.
+        """
         from brave_adventurer_papyrus.player import PapyrusPlayer
 
         player = PapyrusPlayer(100.0, 200.0, pygame.sprite.LayeredDirty())
+        player.scale = 2
         player.dt_tick(0.0)
 
-        assert player.scale == SPRITE_SCALE == 2
+        assert player.scale == 2
         frame = player.get_current_frame()
         assert frame is not None
         native_hitbox = frame.hitbox if frame.has_explicit_hitbox else player.default_hitbox
@@ -87,6 +91,7 @@ class TestPapyrusHitboxScale:
             PapyrusScorpion,
         )
         from brave_adventurer_papyrus.player import PapyrusPlayer
+        from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
         from brave_adventurer_papyrus.terrain import PapyrusGoldScarab
 
         group = pygame.sprite.LayeredDirty()
@@ -100,6 +105,11 @@ class TestPapyrusHitboxScale:
         sprite = builders[sprite_name]()
 
         assert sprite.scale == SPRITE_SCALE
+        # The game's scale is 1 since the 2026-11-23 rework, which would make the check below
+        # vacuous, so also draw the built sprite at an explicit scale of 2
+        explicit_scale = 2
+        prepare_papyrus_sprite(sprite, scale_factor=explicit_scale)
+        assert sprite.scale == explicit_scale
         frame = sprite.get_current_frame()
         assert frame is not None
         if frame.has_explicit_hitbox:
@@ -109,8 +119,8 @@ class TestPapyrusHitboxScale:
         else:
             native_hitbox = frame.opaque_bounds()
         assert sprite.hitbox.size == (
-            native_hitbox.width * SPRITE_SCALE,
-            native_hitbox.height * SPRITE_SCALE,
+            native_hitbox.width * explicit_scale,
+            native_hitbox.height * explicit_scale,
         )
 
     def test_scale_one_keeps_native_hitbox(self):
@@ -118,6 +128,10 @@ class TestPapyrusHitboxScale:
         from brave_adventurer_papyrus.player import PapyrusPlayer
 
         player = PapyrusPlayer(100.0, 200.0, pygame.sprite.LayeredDirty())
+        # Drawn at 2 first (the game's own scale is 1 since the 2026-11-23 rework), then set to 1
+        player.scale = 2
+        player.dt_tick(0.0)
+        assert player.scale == 2
         player.scale = 1
 
         assert player.scale == 1

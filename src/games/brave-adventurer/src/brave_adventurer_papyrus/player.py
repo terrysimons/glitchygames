@@ -73,7 +73,7 @@ class PapyrusPlayer(AnimatedSprite):
         # Scale up TOML pixel art and set magenta transparency
         prepare_papyrus_sprite(self)
         # Frames are top-aligned with visible bottoms from 24 to 27 rows; anchor them at the
-        # hitbox bottom so the feet always sit on the 27-row foot line PAPYRUS_PLAYER_HEIGHT
+        # hitbox bottom so the feet always sit on the 54-row foot line PAPYRUS_PLAYER_HEIGHT
         # stands on (the engine adds the per-frame draw_offset when it places rect)
         self.frame_anchor = FrameAnchor.BOTTOM
 
