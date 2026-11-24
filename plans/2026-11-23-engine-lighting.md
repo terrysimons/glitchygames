@@ -209,9 +209,20 @@ lighting is a pure function of recorded state (sprite frames and light positions
   owls (Nixie, Grimwire) are composed from colored parts, exporting each part's base ramp color; **(owner)** the current baked owl
   files are kept as a backup. **(proposal)** In `src/demos/mascot-demo/originals/` (committed,
   outside the package, so the wheel does not ship them, like `sheets/`).
-- **(proposal)** Demo controls (to settle in the sub-plan): a light that follows the mouse; keys to
-  add, remove and recolor lights; a key cycling the output mode (held, free); a key toggling
-  lighting off (the stored, flat art) to compare; each owl's glowing parts set through the engine.
+- **(owner)** The demo is where every mode is tried: "build me a scene and have light sources and
+  allow me to walk around and experience each mode with a key to switch modes and play with
+  different settings and labels explaining which mode(s) are active." So:
+  - **A lit scene to walk around in** (proposal: a room larger than the window, the camera
+    following the owl, with props from this round's sprite library placed in it), lit by several
+    light sources: a still lamp or two, a light the player can carry or drop, and a colored light;
+    the owl walks (and flies) through them, so each mode is seen moving.
+  - **A key switches modes:** lighting off (the stored, unshaded art), lit with free gradients, lit
+    and held to the sprite's profile; and the per-scene choice shown as the scene's setting.
+  - **Settings to play with** (proposal, each on a key, shown live): the number and color of
+    lights, a light's intensity and height, ambient level, the specular highlight on or off, the
+    shape setting (rounded to flat), and the owl (Tab, as today).
+  - **Labels on screen** naming the active mode and every setting's value, in the engine's bundled
+    font, so it is always clear what is being seen.
 
 ## 6. Sub-plans, in order
 
@@ -240,7 +251,7 @@ lighting is a pure function of recorded state (sprite frames and light positions
 
 ## 8. Open questions
 
-1. The demo's lighting controls (5.8): the owner's preferences.
+1. ~~The demo's lighting controls~~: set by the owner (5.8); the exact keys are the sub-plan's.
 2. Where emissive colors are named for the owls (5.4): in the demo's code per owl, from each owl's
    generator notes.
 3. Measured cost targets (5.6), from the sub-plan's measurements.
