@@ -30,6 +30,7 @@ SPRITE_WHEEL_PATHS = tuple(
         'patch',
         'hex',
         'qubit',
+        'ferro',
         'byte',
         'retort',
         'argent',

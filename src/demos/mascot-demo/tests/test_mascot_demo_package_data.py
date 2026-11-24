@@ -35,6 +35,7 @@ OWL_SPRITE_FILE_NAMES = [
     'patch.toml',
     'hex.toml',
     'qubit.toml',
+    'ferro.toml',
     'byte.toml',
     'retort.toml',
     'argent.toml',

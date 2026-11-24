@@ -101,6 +101,7 @@ OWL_NAMES = (
     'Patch',
     'Hex',
     'Qubit',
+    'Ferro',
     'Byte',
     'Retort',
     'Argent',

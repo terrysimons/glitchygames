@@ -75,6 +75,7 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Patch', 'patch.toml'),
     ('Hex', 'hex.toml'),
     ('Qubit', 'qubit.toml'),
+    ('Ferro', 'ferro.toml'),
     ('Byte', 'byte.toml'),
     ('Retort', 'retort.toml'),
     ('Argent', 'argent.toml'),
