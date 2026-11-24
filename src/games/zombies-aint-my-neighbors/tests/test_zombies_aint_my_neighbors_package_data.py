@@ -15,7 +15,10 @@ def test_each_kid_ships_inside_the_package(name):
     sprite = resources.files(zombies_aint_my_neighbors) / 'sprites' / f'{name}.toml'
 
     assert sprite.is_file()
-    assert sprite.read_text().startswith('# Written by zombies_aint_my_neighbors.art.build')
+    text = sprite.read_text()
+    # The engine's writer makes the canonical form: the version 1 header, then the 8-bit+ label
+    assert text.startswith('[glitchygames]\nkind = "sprite"\nversion = 1\n')
+    assert 'profile = "8-bit+"' in text
 
 
 def test_the_attract_demo_ships_inside_the_package():

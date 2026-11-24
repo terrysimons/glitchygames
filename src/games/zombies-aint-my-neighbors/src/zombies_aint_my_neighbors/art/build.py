@@ -8,9 +8,11 @@ names a namespace in the same file. All four kids are built (feature plan 3).
 from __future__ import annotations
 
 import argparse
+import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
 from zombies_aint_my_neighbors.art import (
     door_rig,
     intro_rig,
@@ -18,6 +20,7 @@ from zombies_aint_my_neighbors.art import (
     palettes,
     poses,
     rig,
+    shading,
     tv_rig,
     weapon_rig,
     zombie_rig,
@@ -54,6 +57,12 @@ _NEIGHBOR_HEADER: Final = (
     '(plans/2026-11-15-zombies-aint-my-neighbors-7-neighbors-and-lives.md)',
 )
 _BUILT_HEADER: Final = 'rebuild, never this file'
+# Every Zombies sprite is 8-bit+ art (the NES's whole master palette): the rig's fifteen-color art
+# bible is shaded into it by ``shading`` (the owner, 2026-11-23)
+PROFILE: Final = '8-bit+'
+# Screens of static keep their noise crisp; lights and glows are never shaded darker than themselves
+STATIC_STYLE: Final = shading.ShadingStyle(center_weight=8.0)
+GLOW_STYLE: Final = shading.ShadingStyle(glow='gGdDwjJkr', center_weight=8.0)
 
 
 def _format_interval(seconds: float) -> str:
@@ -66,6 +75,27 @@ def _format_interval(seconds: float) -> str:
     return repr(seconds)
 
 
+def canonical_text(*, text: str, name: str) -> str:
+    """Return a sprite file's text in the engine's canonical saved form.
+
+    The text is parsed (which adds the version 1 header) and written back by the engine's
+    standard-library writer, with every frame naming its animation's namespace, as
+    ``AnimatedSprite`` saves it: the form the repository's round-trip check requires
+    (``test_save_keeps_the_parsed_document``). No pygame and no display are needed: game code may
+    not reach for the process's display (``tests/test_workspace_config.py``). The art tests check
+    that every regenerated file equals the committed one, so this stays the engine's form.
+
+    Returns:
+        The canonical text.
+
+    """
+    document = copy.deepcopy(parse_sprite_toml(text=text, source_name=f'{name}.toml'))
+    for animation in document.get('animation', []):
+        for frame in animation.get('frame', []):
+            frame.setdefault('namespace', animation.get('namespace'))
+    return write_sprite_toml(data=document)
+
+
 def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file has this many parts, each named
     *,
     header: Sequence[str],
@@ -76,8 +106,12 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
     palette: Mapping[str, tuple[int, int, int]],
     frames: Mapping[str, Sequence[rig.Grid]],
     specs: Sequence[poses.AnimationSpec],
+    style: shading.ShadingStyle = shading.DEFAULT_STYLE,
 ) -> str:
     """Return a sprite file, as TOML: any character or prop the rigs draw.
+
+    The rig's frames and fifteen-color palette are shaded into 8-bit+ art (``shading``), then
+    written in the engine's canonical form.
 
     A sprite of one animation with one frame is a still, written in the static layout (its
     pixels in ``[sprite]``, no ``[[animation]]``), as the engine saves it (sprites as text, #220),
@@ -93,6 +127,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
         frames: Namespace -> its frames, in the file's order.
         specs: The animation specs (by state); a Then naming a namespace in the file becomes a
             ``[[transition]]``.
+        style: How strongly the sprite is shaded.
 
     Returns:
         The file's text.
@@ -102,11 +137,13 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
             a still's animation after its sprite, so any other name would be lost).
 
     """
+    frames, palette = shading.shade_frames(frames=frames, palette=palette, style=style)
     lines = [
         *(f'# {line}' for line in header),
         '[sprite]',
         f'name = "{name}"',
         f'description = "{description}"',
+        f'profile = "{PROFILE}"',
         'tags = [' + ', '.join(f'"{tag}"' for tag in tags) + ']',
         'frame_anchor = "bottom"',
         '',
@@ -130,7 +167,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
             raise ValueError(message)
         sprite_end = lines.index('')
         lines[sprite_end:sprite_end] = ['pixels = """', *grid, '"""']
-        return '\n'.join(lines) + '\n'
+        return canonical_text(text='\n'.join(lines) + '\n', name=name)
     by_state = {spec.state: spec for spec in specs}
     transitions: list[tuple[str, str, str]] = []
     for namespace, grids in frames.items():
@@ -164,7 +201,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
             f'to = "{target}"',
             f'when = "{when}"',
         ]
-    return '\n'.join(lines) + '\n'
+    return canonical_text(text='\n'.join(lines) + '\n', name=name)
 
 
 def sprite_file_text(*, look: KidLook) -> str:
@@ -232,6 +269,7 @@ def tv_sprite_text() -> str:
         palette=tv_rig.TV_PALETTE,
         frames=tv_rig.tv_frames(),
         specs=tv_rig.TV_ANIMATIONS,
+        style=STATIC_STYLE,
     )
 
 
@@ -276,6 +314,7 @@ def zap_sprite_text() -> str:
         palette=weapon_rig.WEAPON_PALETTE,
         frames=weapon_rig.zap_frames(),
         specs=weapon_rig.ZAP_ANIMATIONS,
+        style=GLOW_STYLE,
     )
 
 
@@ -317,6 +356,7 @@ def saved_sprite_text() -> str:
         palette=neighbor_rig.EFFECT_PALETTE,
         frames=neighbor_rig.saved_frames(),
         specs=neighbor_rig.SAVED_ANIMATIONS,
+        style=GLOW_STYLE,
     )
 
 
@@ -336,6 +376,7 @@ def lost_sprite_text() -> str:
         palette=neighbor_rig.EFFECT_PALETTE,
         frames=neighbor_rig.lost_frames(),
         specs=neighbor_rig.LOST_ANIMATIONS,
+        style=STATIC_STYLE,
     )
 
 
@@ -382,6 +423,7 @@ def laser_dot_sprite_text() -> str:
         palette=weapon_rig.LASER_PALETTE,
         frames=weapon_rig.laser_dot_frames(),
         specs=weapon_rig.LASER_DOT_ANIMATIONS,
+        style=GLOW_STYLE,
     )
 
 
@@ -407,6 +449,7 @@ def door_sprite_text() -> str:
         palette=door_rig.DOOR_PALETTE,
         frames=door_rig.door_frames(),
         specs=door_rig.DOOR_ANIMATIONS,
+        style=STATIC_STYLE,
     )
 
 
@@ -425,6 +468,10 @@ INTRO_DESCRIPTIONS: Final = {
     'intro_lamp': ('The intro: the lamp beside the sleeping bags', 'prop'),
     'intro_snacks': ('The intro: a bowl of popcorn', 'prop'),
 }
+
+
+# The intro's TV is the TV's screen of static; its lamp glows
+INTRO_STYLES: Final = {'intro_tv': STATIC_STYLE, 'intro_lamp': GLOW_STYLE}
 
 
 def intro_sprite_text(*, sprite: str) -> str:
@@ -455,6 +502,7 @@ def intro_sprite_text(*, sprite: str) -> str:
         palette=intro_rig.intro_palette(sprite=sprite),
         frames=frames,
         specs=intro_rig.INTRO_ANIMATIONS[sprite],
+        style=INTRO_STYLES.get(sprite, shading.DEFAULT_STYLE),
     )
 
 

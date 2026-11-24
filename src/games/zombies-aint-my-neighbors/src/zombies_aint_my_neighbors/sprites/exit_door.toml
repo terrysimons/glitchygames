@@ -1,34 +1,19 @@
-# Written by zombies_aint_my_neighbors.art.build from the door's rig: edit the rig
-# and rebuild, never this file (plans/2026-11-14-zombies-aint-my-neighbors-props-bom.md)
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "exit_door"
-description = "The exit door: a garden gate in the hedge, open when a stage is cleared"
+description = """The exit door: a garden gate in the hedge, open when a stage is cleared"""
 tags = ["prop", "door"]
 frame_anchor = "bottom"
+profile = "8-bit+"
 
 [sprite.hitbox]
 offset_x = 8
 offset_y = 16
 width = 32
 height = 32
-
-[colors]
-"." = { red = 255, green = 0, blue = 255 }
-"O" = { red = 24, green = 16, blue = 32 }
-"a" = { red = 250, green = 248, blue = 240 }
-"b" = { red = 222, green = 218, blue = 206 }
-"c" = { red = 172, green = 168, blue = 158 }
-"h" = { red = 70, green = 50, blue = 36 }
-"g" = { red = 200, green = 240, blue = 255 }
-"G" = { red = 96, green = 200, blue = 255 }
-"d" = { red = 40, green = 140, blue = 230 }
-"D" = { red = 24, green = 84, blue = 170 }
-"j" = { red = 76, green = 120, blue = 70 }
-"J" = { red = 52, green = 92, blue = 52 }
-"k" = { red = 36, green = 66, blue = 40 }
-"r" = { red = 116, green = 84, blue = 56 }
-"w" = { red = 244, green = 244, blue = 236 }
-"m" = { red = 120, green = 124, blue = 146 }
 
 [[animation]]
 namespace = "closed"
@@ -47,46 +32,46 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhO......................OrrhjjjkJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO..O..O..O..O..O..O..O.OrrhjjjJJJJkk
-jjjjJkJJkrrhaOOaOOaOOaOOaOOaOOaOOaOOrrhjjjJkJJkk
-jjjjJJJJkrrhOO.OO.OO.OO.OO.OO.OO.OOOrrhjjjJJJJkk
-jjjjJJJJkrrhabOabOabOabOabOabOabOabOrrhjjjJJJJkk
-jjjjJJJJkrrhabOabOabOabOabOabOabOabOrrhjjjJJJJkk
-jjjkJJJJkrrhabOabOabOabOabOabOabOabOrrhjjkJJJJkk
-jjjjJJJkkrrhabOabOabOabOabOabOabOabOrrhjjjJJJkkk
-jjjJJJJkkrrhabOabOabOabOabOabOabOabOrrhjjJJJJkkk
-jjjJJJJkkrrhabcabcabcabcabcabcabcabcrrhjjJJJJkkk
-jjjJkJJkkrrhabOabOabOabOabOabOabOabOrrhjjJkJJkkk
-jjjJJJJkkrrhabOabOabOabOabOabOabOabOrrhjjJJJJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjJJkJkkrrhacOacOacOacOacOacOacOacOrrhjjJJkJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjkJJJkkrrhacOacOacOacOacOacOacOacOrrhjjkJJJkkk
-jjjJJJJkkrrhacOacOacOacOacOacOacOacOrrhjjJJJJkkk
-jjjJJJkkkrrhacOacOacOacOacOacOacOacOrrhjjJJJkkkk
-jjJJJJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJJkkkk
-jjJJkJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJkJkkkk
-jjJJJJkkkrrhbccbccbccbccbccbccbccbccrrhjJJJJkkkk
-jjJJJJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJJkkkk
-jjJJJJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJJkkkk
-jjJJJkkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJkkkkk
-jjJJJJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJJkkkk
-jjJJJJkkkrrhbcObcObcObcObcObcObcObcOrrhjJJJJkkkk
-jjJJJJkkkrrhOO.OO.OO.OO.OO.OO.OO.OOOrrhjJJJJkkkk
-jjJkJJkkkrrhO......................OrrhjJkJJkkkk
-jjJJJJkkkrrhO......................OrrhjJJJJkkkk
-OjJJJJkkkOrO........................OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkq......................rllkhhhIiiijj
+hhhHiiiIjllkq......................rllkhhhiiiijj
+hhhhiiiIjllkq......................rllkhhhiiiijj
+hhhhiiiIjllkn..N..N..N..N..N..N..N.rllkhhhiiiijj
+hhhhiIiIjllkaNNaNNaNNaNNaNNaNNaNNaNQllkhhhiIiijj
+hhhhiiiIjllknn.Nn.Nn.Nn.Nn.Nn.Nn.NnQllkhhhiiiijj
+hhhhiiiIjllkabNabNabNabNabNabNabNabnllkhhhiiiijj
+hhhHiiiIjllkabnabnabnabnabnabnabnabnllkhhhiiiijj
+hhhiiiiIjllkabnabnabnabnabnabnabnabnllkhhiiiiIjj
+hhhHiiijjllkabnabnabnabnabnabnabnabnllkhhHiiijjj
+hhhiiiIjjllkabnabnabnabnabnabnabnabnllkhhHiiijjj
+hhhiiiIjjllkabBabBabBabBabBabBabBabcllkhhiiiijjj
+hhhiIiIjjllkabnAbnAbnAbnAbnAbnAbnAbnllkhhiIiijjj
+hhhiiiIjjllkabnabnabnabnabnabnabnabnllkhhiiiijjj
+hhhiiiIjjllkABnABnABnABnABnABnABnABnllkhhHiiijjj
+hhhiiiIjjllkABnABnABnABnABnABnABnABnllkhhHiiIjjj
+hhhiiIIjjllkABnABnABnABnABnABnABnABnllkhhHiIIjjj
+hhhiiiIjjllkABnABnABnABnABnABnABnABnllkhhHiiIjjj
+hhhiiiIjjllkABnABnABnABnABnABnABnABnllkhhHiiijjj
+hhHiiiIjjllkABnABnABnABnABnABnABnABnllkhhiiiijjj
+hhHIiiIjjllkABnABnABnABnABnABnABnABnllkhhiiiijjj
+hhHiiiIjjllkABnABnABnABnABnABnABnABnllkhhiiiIjjj
+hhHiiijjjllkABnABnABnABnABnABnABnABnllkhhiiijjjj
+hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
+hhiiIIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiIIjjjj
+hhiiiIjjjllkbccbccbccbccbccbccbccbccllkhHiiIjjjj
+hhiiiijjjllkbcnBcnBcnBcnBcnBcnBcnBcnllkhHiiijjjj
+hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
+hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
+hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
+hhiiiijjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiijjjj
+hhiiiijjjllknn.Nn.Nn.Nn.Nn.Nn.Nn.NnQllkhHiiijjjj
+hhiIiijjjllkq......................rllkhHIiijjjj
+hhiiiijjjllkq......................rllkhHiiijjJj
+PhHiiijjjQlq........................rlphHiiijjjp
 """
 
 [[animation]]
@@ -106,46 +91,46 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhOOOOOOOOOOOOOOOOOOOOOOOOrrhjjjkJJJkk
-jjjjJJJJkrrhODDDDDDDDDDDDDDDDDDDDDDOrrhjjjJJJJkk
-jjjjJJJJkrrhDDDDDDDDDDDDDDDDDDDDDDDDrrhjjjJJJJkk
-jjjjJJJJkrrhDDDDDDDDDDDDDDDDDDDDDDDDrrhjjjJJJJkk
-jjjjJkJJkrrhaDDaDDaDDDDDDDDDaDDaDDaDrrhjjjJkJJkk
-jjjjJJJJkrrhDDDDDDDDDDDDDDDDDDDDDDDDrrhjjjJJJJkk
-jjjjJJJJkrrhabDabDabDDDDDDDDabDabDabrrhjjjJJJJkk
-jjjjJJJJkrrhabDabDabDDDDDDDDabDabDabrrhjjjJJJJkk
-jjjkJJJJkrrhabDabDabDDDDDDDDabDabDabrrhjjkJJJJkk
-jjjjJJJkkrrhabDabDabDDDDDDDDabDabDabrrhjjjJJJkkk
-jjjJJJJkkrrhabDabDabDDDDDDDDabDabDabrrhjjJJJJkkk
-jjjJJJJkkrrhabcabcabDDDDDDDDabcabcabrrhjjJJJJkkk
-jjjJkJJkkrrhabDabDabDDDDDDDDabDabDabrrhjjJkJJkkk
-jjjJJJJkkrrhabDabDabDDDDDDDDabDabDabrrhjjJJJJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjJJkJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJkJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjkJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjkJJJkkk
-jjjJJJJkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJJkkk
-jjjJJJkkkrrhacDacDacDDDDDDDDacDacDacrrhjjJJJkkkk
-jjJJJJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJJkkkk
-jjJJkJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJkJkkkk
-jjJJJJkkkrrhbccbccbcDDDDDDDDbccbccbcrrhjJJJJkkkk
-jjJJJJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJJkkkk
-jjJJJJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJJkkkk
-jjJJJkkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJkkkkk
-jjJJJJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJJkkkk
-jjJJJJkkkrrhbcDbcDbcDDDDDDDDbcDbcDbcrrhjJJJJkkkk
-jjJJJJkkkrrhDDDDDDDDDDDDDDDDDDDDDDDDrrhjJJJJkkkk
-jjJkJJkkkrrhDDDDDDDDDDDDDDDDDDDDDDDDrrhjJkJJkkkk
-jjJJJJkkkrrhODDDDDDDDDDDDDDDDDDDDDDOrrhjJJJJkkkk
-OjJJJJkkkOrO.OOOOOOOOOOOOOOOOOOOOOO.OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
+hhhHiiiIjllkoFgggggggggggggggggggggollkhhhiiiijj
+hhhhiiiIjllkFgggggggggggggggggggggggllkhhhiiiijj
+hhhhiiiIjllkggggggggggggggggggggggggllkhhhiiiijj
+hhhhiIiIjllkaggaggagggggggggaggaggagllkhhhiIiijj
+hhhhiiiIjllkggggggggggggggggggggggggllkhhhiiiijj
+hhhhiiiIjllkabgabgabggggggggabgabgabllkhhhiiiijj
+hhhHiiiIjllkabgabgabggggggggabgabgabllkhhhiiiijj
+hhhiiiiIjllkabgabgabggggggggabgabgabllkhhiiiiIjj
+hhhHiiijjllkabgabgabggggggggabgabgabllkhhHiiijjj
+hhhiiiIjjllkabgabgabggggggggabgabgabllkhhHiiijjj
+hhhiiiIjjllkabBabBAbggggggggabBabBAbllkhhiiiijjj
+hhhiIiIjjllkabgAbgAbggggggggabgAbgAbllkhhiIiijjj
+hhhiiiIjjllkabgabgabggggggggabgabgabllkhhiiiijjj
+hhhiiiIjjllkABgABgABggggggggABgABgABllkhhHiiijjj
+hhhiiiIjjllkABgABgABggggggggABgABgABllkhhHiiIjjj
+hhhiiIIjjllkABgABgABggggggggABgABgABllkhhHiIIjjj
+hhhiiiIjjllkABgABgABggggggggABgABgABllkhhHiiIjjj
+hhhiiiIjjllkABgABgABggggggggABgABgABllkhhHiiijjj
+hhHiiiIjjllkABgABgABggggggggABgABgABllkhhiiiijjj
+hhHIiiIjjllkABgABgABggggggggABgABgABllkhhiiiijjj
+hhHiiiIjjllkABgABgABggggggggABgABgABllkhhiiiIjjj
+hhHiiijjjllkABgABgABggggggggABgABgABllkhhiiijjjj
+hhiiiIjjjllkbcgbcgbcggggggggbcgbcgbcllkhHiiIjjjj
+hhiiIIjjjllkbcgbcgbcggggggggbcgbcgbcllkhHiIIjjjj
+hhiiiIjjjllkbccbccBcggggggggbccbccBcllkhHiiIjjjj
+hhiiiijjjllkbcgBcgBcggggggggbcgBcgBcllkhHiiijjjj
+hhiiiIjjjllkbcgbcgbcggggggggbcgbcgbcllkhHiiIjjjj
+hhiiiIjjjllkbcgbcgbcggggggggbcgbcgbcllkhHiiIjjjj
+hhiiiIjjjllkbcgbcgbcggggggggbcgbcgbcllkhHiiIjjjj
+hhiiiijjjllkbcgbcgbcFFggggggbcgbcgbcllkhHiiijjjj
+hhiiiijjjllkgFggFggFFggggggggFggFgggllkhHiiijjjj
+hhiIiijjjllkggggggggggggggggggggggggllkhHIiijjjj
+hhiiiijjjllkoggggggggggggggggggggggollkhHiiijjJj
+PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
 """
 
 [[animation.frame]]
@@ -160,46 +145,46 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhOOOOOOOOOOOOOOOOOOOOOOOOrrhjjjkJJJkk
-jjjjJJJJkrrhOddddddddddGGGGGGGGGdddOrrhjjjJJJJkk
-jjjjJJJJkrrhdddddddddddGGGGGGGGGddddrrhjjjJJJJkk
-jjjjJJJJkrrhddddddddddGGGGGGGGGGddddrrhjjjJJJJkk
-jjjjJkJJkrrhaddaddddddGGGGGGGGGdaddarrhjjjJkJJkk
-jjjjJJJJkrrhddddddddddGGGGGGGGGdddddrrhjjjJJJJkk
-jjjjJJJJkrrhabdbdddddggwwwGGGGGdabdbrrhjjjJJJJkk
-jjjjJJJJkrrhabdbdddgggwwwwwwGGGdabdbrrhjjjJJJJkk
-jjjkJJJJkrrhabdbddggggwwwwwwwGGdabdbrrhjjkJJJJkk
-jjjjJJJkkrrhabdbddggggwwwwwwwGddabdbrrhjjjJJJkkk
-jjjJJJJkkrrhabdbdggggwwwwwwwggddabdbrrhjjJJJJkkk
-jjjJJJJkkrrhabcbdggggwwwwwwwggddabcbrrhjjJJJJkkk
-jjjJkJJkkrrhabdbggggwwwwwwwggggdabdbrrhjjJkJJkkk
-jjjJJJJkkrrhabdbggggwwwwwwwggggdabdbrrhjjJJJJkkk
-jjjJJJJkkrrhacdbgggwwwwwwwwggggdacdbrrhjjJJJJkkk
-jjjJJJJkkrrhacdbgggwwwwwwwgggggdacdbrrhjjJJJJkkk
-jjjJJkJkkrrhacdbgggwwwwwwwgggggdacdbrrhjjJJkJkkk
-jjjJJJJkkrrhacdbggwwwwwwwggggggdacdbrrhjjJJJJkkk
-jjjJJJJkkrrhacdbggwwwwwwwggggggdacdbrrhjjJJJJkkk
-jjjJJJJkkrrhacdbgwwwwwwwgggggggdacdbrrhjjJJJJkkk
-jjjkJJJkkrrhacdbgwwwwwwwgggggggdacdbrrhjjkJJJkkk
-jjjJJJJkkrrhacdbwwwwwwwggggggggdacdbrrhjjJJJJkkk
-jjjJJJkkkrrhacdbdwwwwwwgggggggddacdbrrhjjJJJkkkk
-jjJJJJkkkrrhbcdbdwwwwwwgggggggddbcdbrrhjJJJJkkkk
-jjJJkJkkkrrhbcdbddwwwwgggggggdddbcdbrrhjJJkJkkkk
-jjJJJJkkkrrhbccbddwwwwgggggggdddbccbrrhjJJJJkkkk
-jjJJJJkkkrrhbcdbdGGwwgggggggddddbcdbrrhjJJJJkkkk
-jjJJJJkkkrrhbcdbdGGGGgggggGdddddbcdbrrhjJJJJkkkk
-jjJJJkkkkrrhbcdbdGGGGGGGGGddddddbcdbrrhjJJJkkkkk
-jjJJJJkkkrrhbcdbdGGGGGGGGGddddddbcdbrrhjJJJJkkkk
-jjJJJJkkkrrhbcdbdGGGGGGGGGddddddbcdbrrhjJJJJkkkk
-jjJJJJkkkrrhddddGGGGGGGGGGddddddddddrrhjJJJJkkkk
-jjJkJJkkkrrhddddGGGGGGGGGdddddddddddrrhjJkJJkkkk
-jjJJJJkkkrrhOdddGGGGGGGGGddddddddddOrrhjJJJJkkkk
-OjJJJJkkkOrO.OOOOOOOOOOOOOOOOOOOOOO.OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
+hhhHiiiIjllkoEffffffffEeeeeeeeeeEffollkhhhiiiijj
+hhhhiiiIjllkEffffffffEEeeeeeeeeeffffllkhhhiiiijj
+hhhhiiiIjllkffffffffffeeeeeeeeeEffffllkhhhiiiijj
+hhhhiIiIjllkaffaffffffEeeeeeeeEfaffallkhhhiIiijj
+hhhhiiiIjllkffffffffffEeeeeeeeEfffffllkhhhiiiijj
+hhhhiiiIjllkabfbffffEeDLLmeeeeEfabfbllkhhhiiiijj
+hhhHiiiIjllkabfbfEEDDDLLLmmmeeEfabfbllkhhhiiiijj
+hhhiiiiIjllkabfbfEDdddLLLmmmmeEfabfbllkhhiiiiIjj
+hhhHiiijjllkabfbEEddddLLmmmMMDEfabfbllkhhHiiijjj
+hhhiiiIjjllkabfbEDdddLLLmmMMCdffabfbllkhhHiiijjj
+hhhiiiIjjllkabBbeddddLLmmMMMCdEfabBbllkhhiiiijjj
+hhhiIiIjjllkabfbddddLLLmmMMCCdDfabfbllkhhiIiijjj
+hhhiiiIjjllkabfbddddLLmmmMMdddDEabfbllkhhiiiijjj
+hhhiiiIjjllkABfbdddLLLmmMMMCCdDEABfbllkhhHiiijjj
+hhhiiiIjjllkABfbdddLLmmmMMCCddDEABfbllkhhHiiIjjj
+hhhiiIIjjllkABfbdddLLmmMMMCCddDEABfbllkhhHiIIjjj
+hhhiiiIjjllkABfbddLLLmmMMCCdddDEABfbllkhhHiiIjjj
+hhhiiiIjjllkABfbddLLmmMMMCCdddDEABfbllkhhHiiijjj
+hhHiiiIjjllkABfbdLLLmmMMCCddddDEABfbllkhhiiiijjj
+hhHIiiIjjllkABfbdLLmmMMMCCddddDEABfbllkhhiiiijjj
+hhHiiiIjjllkABfbLLmmmMMCCdddddDfABfbllkhhiiiIjjj
+hhHiiijjjllkABfbfmmmmMMddddddDEfABfbllkhhiiijjjj
+hhiiiIjjjllkbcfbfmmmMMMCCddddDffbcfbllkhHiiIjjjj
+hhiiIIjjjllkbcfbffmmMMCCddddDEffbcfbllkhHiIIjjjj
+hhiiiIjjjllkbccbffmmMMCCddddDfffbccbllkhHiiIjjjj
+hhiiiijjjllkbcfbEeemMCCddddDEfffbcfbllkhHiiijjjj
+hhiiiIjjjllkbcfbEeeeDddddDeEffffbcfbllkhHiiIjjjj
+hhiiiIjjjllkbcfbEeeeDDeeeeEfffffbcfbllkhHiiIjjjj
+hhiiiIjjjllkbcfbEeeeeeeeeeffffffbcfbllkhHiiIjjjj
+hhiiiijjjllkbcfbEeeeeeeeeeffffffbcfbllkhHiiijjjj
+hhiiiijjjllkfEfEeeeeeeeeeEfffffffEffllkhHiiijjjj
+hhiIiijjjllkffffEeeeeeeeEfffffffffffllkhHIiijjjj
+hhiiiijjjllkofffEeeeeeeeEffffffffffollkhHiiijjJj
+PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
 """
 
 [[animation.frame]]
@@ -214,46 +199,46 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhOOOOOOOOOOOOOOOOOOOOOOOOrrhjjjkJJJkk
-jjjjJJJJkrrhOGGGGGGGGGGgggggggggGGGOrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGGGGGgggggggggGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGGGGggggggggggGGGGrrhjjjJJJJkk
-jjjjJkJJkrrhGGGGGGGGGGgggggggggGGGGGrrhjjjJkJJkk
-jjjjJJJJkrrhGGGGGGGGGggwwwgggggGGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGgggwwwwwwgggGGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGggggwwwwwwwggGGGGGrrhjjjJJJJkk
-jjjkJJJJkrrhGGGGGgggggwwwwwwwwgGGGGGrrhjjkJJJJkk
-jjjjJJJkkrrhGGGGgggggwwwwwwwwggGGGGGrrhjjjJJJkkk
-jjjJJJJkkrrhGGGGgggggwwwwwwwwggGGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGGggggwwwwwwwwgggGGGGGrrhjjJJJJkkk
-jjjJkJJkkrrhGGGgggggwwwwwwwwggggGGGGrrhjjJkJJkkk
-jjjJJJJkkrrhGGGggggwwwwwwwwgggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggggwwwwwwwwgggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGgggwwwwwwwwggggggGGGGrrhjjJJJJkkk
-jjjJJkJkkrrhGGGgggwwwwwwwwggggggGGGGrrhjjJJkJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjkJJJkkrrhGGGgwwwwwwwwggggggggGGGGrrhjjkJJJkkk
-jjjJJJJkkrrhGGGgwwwwwwwwggggggggGGGGrrhjjJJJJkkk
-jjjJJJkkkrrhGGGGwwwwwwwggggggggGGGGGrrhjjJJJkkkk
-jjJJJJkkkrrhGGGGwwwwwwwggggggggGGGGGrrhjJJJJkkkk
-jjJJkJkkkrrhGGGGwwwwwwgggggggggGGGGGrrhjJJkJkkkk
-jjJJJJkkkrrhGGGGGwwwwwggggggggGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGgwwwggggggggGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGggwwgggggggGGGGGGGGrrhjJJJJkkkk
-jjJJJkkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJkkkkk
-jjJJJJkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGggggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJkJJkkkrrhGGGGgggggggggGGGGGGGGGGGrrhjJkJJkkkk
-jjJJJJkkkrrhOGGGgggggggggGGGGGGGGGGOrrhjJJJJkkkk
-OjJJJJkkkOrO.OOOOOOOOOOOOOOOOOOOOOO.OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
+hhhHiiiIjllkoDeeeeeeeeDdddddddddDeeollkhhhiiiijj
+hhhhiiiIjllkDeeeeeeeeDDdddddddddDeeellkhhhiiiijj
+hhhhiiiIjllkeeeeeeeeeeDdddddddddeeeellkhhhiiiijj
+hhhhiIiIjllkeeeeeeeeeeDddddddddeeeeellkhhhiIiijj
+hhhhiiiIjllkeeeeeeeeeDDLLmdddddeeeeellkhhhiiiijj
+hhhhiiiIjllkeeeeeeeDDDLLLmmmdddeeeeellkhhhiiiijj
+hhhHiiiIjllkeeeeeeddddLLLmmmmddeeeeellkhhhiiiijj
+hhhiiiiIjllkeeeeedddddLLmmmmMMdDeeeellkhhiiiiIjj
+hhhHiiijjllkeeeeDddddLLLmmmMMCdDeeeellkhhHiiijjj
+hhhiiiIjjllkeeeedddddLLmmmMMMCdDeeeellkhhHiiijjj
+hhhiiiIjjllkeeeeddddLLLmmmMMCCdeeeeellkhhiiiijjj
+hhhiIiIjjllkeeeDddddLLmmmMMMCCdDeeeellkhhiIiijjj
+hhhiiiIjjllkeeDddddLLLmmmMMCCdddeeeellkhhiiiijjj
+hhhiiiIjjllkeeDddddLLmmmMMMCCdddeeeellkhhHiiijjj
+hhhiiiIjjllkeeDDddLLLmmmMMCCddddeeeellkhhHiiIjjj
+hhhiiIIjjllkeeDDddLLmmmMMMCCddddeeeellkhhHiIIjjj
+hhhiiiIjjllkeeeDdLLLmmmMMCCdddddeeeellkhhHiiIjjj
+hhhiiiIjjllkeeeDdLLmmmmMMdddddddeeeellkhhHiiijjj
+hhHiiiIjjllkeeeDdLLmmmMMMCCdddddeeeellkhhiiiijjj
+hhHIiiIjjllkeeeDLLLmmmMMCCddddddeeeellkhhiiiijjj
+hhHiiiIjjllkeeeDLLmmmMMMCCdddddDeeeellkhhiiiIjjj
+hhHiiijjjllkeeeeLLmmmMMCCddddddeeeeellkhhiiijjjj
+hhiiiIjjjllkeeeeLLmmMMMCCddddddeeeeellkhHiiIjjjj
+hhiiIIjjjllkeeeemmmmMMCCddddddDeeeeellkhHiIIjjjj
+hhiiiIjjjllkeeeeemmmMMCCddddddeeeeeellkhHiiIjjjj
+hhiiiijjjllkeeeeedmMMCCddddddeeeeeeellkhHiiijjjj
+hhiiiIjjjllkeeeeeddmMCCddddDeeeeeeeellkhHiiIjjjj
+hhiiiIjjjllkeeeeedddCCddddDeeeeeeeeellkhHiiIjjjj
+hhiiiIjjjllkeeeeedddCdddddeeeeeeeeeellkhHiiIjjjj
+hhiiiijjjllkeeeeedddddddddeeeeeeeeeellkhHiiijjjj
+hhiiiijjjllkeeeeDddddddddDeeeeeeeeeellkhHiiijjjj
+hhiIiijjjllkeeeeDdddddddDeeeeeeeeeeellkhHIiijjjj
+hhiiiijjjllkoeeeDdddddddDeeeeeeeeeeollkhHiiijjJj
+PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
 """
 
 [[animation]]
@@ -273,46 +258,46 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhOOOOOOOOOOOOOOOOOOOOOOOOrrhjjjkJJJkk
-jjjjJJJJkrrhOGGGGGGGGGGgggggggggGGGOrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGGGGGgggggggggGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGGGGggggggggggGGGGrrhjjjJJJJkk
-jjjjJkJJkrrhGGGGGGGGGGgggggggggGGGGGrrhjjjJkJJkk
-jjjjJJJJkrrhGGGGGGGGGggwwwgggggGGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGGgggwwwwwwgggGGGGGrrhjjjJJJJkk
-jjjjJJJJkrrhGGGGGGggggwwwwwwwggGGGGGrrhjjjJJJJkk
-jjjkJJJJkrrhGGGGGgggggwwwwwwwwgGGGGGrrhjjkJJJJkk
-jjjjJJJkkrrhGGGGgggggwwwwwwwwggGGGGGrrhjjjJJJkkk
-jjjJJJJkkrrhGGGGgggggwwwwwwwwggGGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGGggggwwwwwwwwgggGGGGGrrhjjJJJJkkk
-jjjJkJJkkrrhGGGgggggwwwwwwwwggggGGGGrrhjjJkJJkkk
-jjjJJJJkkrrhGGGggggwwwwwwwwgggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggggwwwwwwwwgggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGgggwwwwwwwwggggggGGGGrrhjjJJJJkkk
-jjjJJkJkkrrhGGGgggwwwwwwwwggggggGGGGrrhjjJJkJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjJJJJkkrrhGGGggwwwwwwwwgggggggGGGGrrhjjJJJJkkk
-jjjkJJJkkrrhGGGgwwwwwwwwggggggggGGGGrrhjjkJJJkkk
-jjjJJJJkkrrhGGGgwwwwwwwwggggggggGGGGrrhjjJJJJkkk
-jjjJJJkkkrrhGGGGwwwwwwwggggggggGGGGGrrhjjJJJkkkk
-jjJJJJkkkrrhGGGGwwwwwwwggggggggGGGGGrrhjJJJJkkkk
-jjJJkJkkkrrhGGGGwwwwwwgggggggggGGGGGrrhjJJkJkkkk
-jjJJJJkkkrrhGGGGGwwwwwggggggggGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGgwwwggggggggGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGggwwgggggggGGGGGGGGrrhjJJJJkkkk
-jjJJJkkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJkkkkk
-jjJJJJkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGGgggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJJJJkkkrrhGGGGggggggggggGGGGGGGGGGrrhjJJJJkkkk
-jjJkJJkkkrrhGGGGgggggggggGGGGGGGGGGGrrhjJkJJkkkk
-jjJJJJkkkrrhOGGGgggggggggGGGGGGGGGGOrrhjJJJJkkkk
-OjJJJJkkkOrO.OOOOOOOOOOOOOOOOOOOOOO.OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
+hhhHiiiIjllkoDeeeeeeeeDdddddddddDeeollkhhhiiiijj
+hhhhiiiIjllkDeeeeeeeeDDdddddddddDeeellkhhhiiiijj
+hhhhiiiIjllkeeeeeeeeeeDdddddddddeeeellkhhhiiiijj
+hhhhiIiIjllkeeeeeeeeeeDddddddddeeeeellkhhhiIiijj
+hhhhiiiIjllkeeeeeeeeeDDLLmdddddeeeeellkhhhiiiijj
+hhhhiiiIjllkeeeeeeeDDDLLLmmmdddeeeeellkhhhiiiijj
+hhhHiiiIjllkeeeeeeddddLLLmmmmddeeeeellkhhhiiiijj
+hhhiiiiIjllkeeeeedddddLLmmmmMMdDeeeellkhhiiiiIjj
+hhhHiiijjllkeeeeDddddLLLmmmMMCdDeeeellkhhHiiijjj
+hhhiiiIjjllkeeeedddddLLmmmMMMCdDeeeellkhhHiiijjj
+hhhiiiIjjllkeeeeddddLLLmmmMMCCdeeeeellkhhiiiijjj
+hhhiIiIjjllkeeeDddddLLmmmMMMCCdDeeeellkhhiIiijjj
+hhhiiiIjjllkeeDddddLLLmmmMMCCdddeeeellkhhiiiijjj
+hhhiiiIjjllkeeDddddLLmmmMMMCCdddeeeellkhhHiiijjj
+hhhiiiIjjllkeeDDddLLLmmmMMCCddddeeeellkhhHiiIjjj
+hhhiiIIjjllkeeDDddLLmmmMMMCCddddeeeellkhhHiIIjjj
+hhhiiiIjjllkeeeDdLLLmmmMMCCdddddeeeellkhhHiiIjjj
+hhhiiiIjjllkeeeDdLLmmmmMMdddddddeeeellkhhHiiijjj
+hhHiiiIjjllkeeeDdLLmmmMMMCCdddddeeeellkhhiiiijjj
+hhHIiiIjjllkeeeDLLLmmmMMCCddddddeeeellkhhiiiijjj
+hhHiiiIjjllkeeeDLLmmmMMMCCdddddDeeeellkhhiiiIjjj
+hhHiiijjjllkeeeeLLmmmMMCCddddddeeeeellkhhiiijjjj
+hhiiiIjjjllkeeeeLLmmMMMCCddddddeeeeellkhHiiIjjjj
+hhiiIIjjjllkeeeemmmmMMCCddddddDeeeeellkhHiIIjjjj
+hhiiiIjjjllkeeeeemmmMMCCddddddeeeeeellkhHiiIjjjj
+hhiiiijjjllkeeeeedmMMCCddddddeeeeeeellkhHiiijjjj
+hhiiiIjjjllkeeeeeddmMCCddddDeeeeeeeellkhHiiIjjjj
+hhiiiIjjjllkeeeeedddCCddddDeeeeeeeeellkhHiiIjjjj
+hhiiiIjjjllkeeeeedddCdddddeeeeeeeeeellkhHiiIjjjj
+hhiiiijjjllkeeeeedddddddddeeeeeeeeeellkhHiiijjjj
+hhiiiijjjllkeeeeDddddddddDeeeeeeeeeellkhHiiijjjj
+hhiIiijjjllkeeeeDdddddddDeeeeeeeeeeellkhHIiijjjj
+hhiiiijjjllkoeeeDdddddddDeeeeeeeeeeollkhHiiijjJj
+PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
 """
 
 [[animation.frame]]
@@ -327,47 +312,229 @@ pixels = """
 ................................................
 ................................................
 ................................................
-........OOOOO......................OOOOO........
-.OOOOOOOcccccO....................OcccccOOOOOOO.
-OjjjJJJJkOrOO......................OOrOjjjJJJJkO
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjJJJJkrrhO......................OrrhjjjJJJJkk
-jjjjkJJJkrrhOOOOOOOOOOOOOOOOOOOOOOOOrrhjjjkJJJkk
-jjjjJJJJkrrhOddddddddddGGGGGGGGGdddOrrhjjjJJJJkk
-jjjjJJJJkrrhdddddddddddGGGGGGGGGddddrrhjjjJJJJkk
-jjjjJJJJkrrhddddddddddGGGGGGGGGGddddrrhjjjJJJJkk
-jjjjJkJJkrrhddddddddddGGGGGGGGGdddddrrhjjjJkJJkk
-jjjjJJJJkrrhddddddddddGGGGGGGGGdddddrrhjjjJJJJkk
-jjjjJJJJkrrhdddddddddggwwwGGGGGdddddrrhjjjJJJJkk
-jjjjJJJJkrrhdddddddgggwwwwwwGGGdddddrrhjjjJJJJkk
-jjjkJJJJkrrhddddddggggwwwwwwwGGdddddrrhjjkJJJJkk
-jjjjJJJkkrrhddddddggggwwwwwwwGddddddrrhjjjJJJkkk
-jjjJJJJkkrrhdddddggggwwwwwwwggddddddrrhjjJJJJkkk
-jjjJJJJkkrrhdddddggggwwwwwwwggddddddrrhjjJJJJkkk
-jjjJkJJkkrrhddddggggwwwwwwwggggdddddrrhjjJkJJkkk
-jjjJJJJkkrrhddddggggwwwwwwwggggdddddrrhjjJJJJkkk
-jjjJJJJkkrrhddddgggwwwwwwwwggggdddddrrhjjJJJJkkk
-jjjJJJJkkrrhddddgggwwwwwwwgggggdddddrrhjjJJJJkkk
-jjjJJkJkkrrhddddgggwwwwwwwgggggdddddrrhjjJJkJkkk
-jjjJJJJkkrrhddddggwwwwwwwggggggdddddrrhjjJJJJkkk
-jjjJJJJkkrrhddddggwwwwwwwggggggdddddrrhjjJJJJkkk
-jjjJJJJkkrrhddddgwwwwwwwgggggggdddddrrhjjJJJJkkk
-jjjkJJJkkrrhddddgwwwwwwwgggggggdddddrrhjjkJJJkkk
-jjjJJJJkkrrhddddwwwwwwwggggggggdddddrrhjjJJJJkkk
-jjjJJJkkkrrhdddddwwwwwwgggggggddddddrrhjjJJJkkkk
-jjJJJJkkkrrhdddddwwwwwwgggggggddddddrrhjJJJJkkkk
-jjJJkJkkkrrhddddddwwwwgggggggdddddddrrhjJJkJkkkk
-jjJJJJkkkrrhddddddwwwwgggggggdddddddrrhjJJJJkkkk
-jjJJJJkkkrrhdddddGGwwgggggggddddddddrrhjJJJJkkkk
-jjJJJJkkkrrhdddddGGGGgggggGdddddddddrrhjJJJJkkkk
-jjJJJkkkkrrhdddddGGGGGGGGGddddddddddrrhjJJJkkkkk
-jjJJJJkkkrrhdddddGGGGGGGGGddddddddddrrhjJJJJkkkk
-jjJJJJkkkrrhdddddGGGGGGGGGddddddddddrrhjJJJJkkkk
-jjJJJJkkkrrhddddGGGGGGGGGGddddddddddrrhjJJJJkkkk
-jjJkJJkkkrrhddddGGGGGGGGGdddddddddddrrhjJkJJkkkk
-jjJJJJkkkrrhOdddGGGGGGGGGddddddddddOrrhjJJJJkkkk
-OjJJJJkkkOrO.OOOOOOOOOOOOOOOOOOOOOO.OrOjJJJJkkkO
+........NNNNN......................NNNNN........
+.PPPPPPNcccccN....................NcccccNPPPPPP.
+PGhhHiiijQlnn......................NQlnhhhHiiiIP
+GGhhHiiijKlkq......................rKlkhhhHiiiIj
+GhhhiiiIjllkq......................rllkhhhiiiijj
+hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
+hhhHiiiIjllkoEffffffffEeeeeeeeeeEffollkhhhiiiijj
+hhhhiiiIjllkEffffffffEEeeeeeeeeeEfffllkhhhiiiijj
+hhhhiiiIjllkffffffffffeeeeeeeeeeffffllkhhhiiiijj
+hhhhiIiIjllkffffffffffEeeeeeeeefffffllkhhhiIiijj
+hhhhiiiIjllkffffffffffEeeeeeeeefffffllkhhhiiiijj
+hhhhiiiIjllkffffffffEeDLLmeeeeefffffllkhhhiiiijj
+hhhHiiiIjllkffffffEDDDLLLmmmeeefffffllkhhhiiiijj
+hhhiiiiIjllkffffffDdddLLLmmmmeefffffllkhhiiiiIjj
+hhhHiiijjllkfffffEDdddLLmmmMMDEfffffllkhhHiiijjj
+hhhiiiIjjllkfffffDdddLLLmmMMCdEfffffllkhhHiiijjj
+hhhiiiIjjllkffffEDdddLLmmMMMCdEfffffllkhhiiiijjj
+hhhiIiIjjllkffffDdddLLLmmMMCCdDfffffllkhhiIiijjj
+hhhiiiIjjllkfffEDdddLLmmmMMdddDEffffllkhhiiiijjj
+hhhiiiIjjllkfffEDddLLLmmMMMCCdDEffffllkhhHiiijjj
+hhhiiiIjjllkfffEDddLLmmmMMCCddDEffffllkhhHiiIjjj
+hhhiiIIjjllkfffEDddLLmmMMMCCddDEffffllkhhHiIIjjj
+hhhiiiIjjllkfffEDdLLLmmMMCCdddDEffffllkhhHiiIjjj
+hhhiiiIjjllkffffDdLLmmMMMCCdddDEffffllkhhHiiijjj
+hhHiiiIjjllkffffDLLLmmMMCCddddDEffffllkhhiiiijjj
+hhHIiiIjjllkffffDLLmmMMMCCddddDEffffllkhhiiiijjj
+hhHiiiIjjllkffffLLmmmMMCCdddddDfffffllkhhiiiIjjj
+hhHiiijjjllkfffffmmmmMMddddddDEfffffllkhhiiijjjj
+hhiiiIjjjllkfffffmmmMMMCCddddDffffffllkhHiiIjjjj
+hhiiIIjjjllkffffffmmMMCCddddDEffffffllkhHiIIjjjj
+hhiiiIjjjllkffffffmmMMCCddddDfffffffllkhHiiIjjjj
+hhiiiijjjllkfffffEemMCCddddDEfffffffllkhHiiijjjj
+hhiiiIjjjllkfffffeeeDddddDeEffffffffllkhHiiIjjjj
+hhiiiIjjjllkfffffeeeDDeeeeEfffffffffllkhHiiIjjjj
+hhiiiIjjjllkfffffeeeeeeeeeffffffffffllkhHiiIjjjj
+hhiiiijjjllkfffffeeeeeeeeeffffffffffllkhHiiijjjj
+hhiiiijjjllkffffEeeeeeeeeEffffffffffllkhHiiijjjj
+hhiIiijjjllkffffEeeeeeeeEfffffffffffllkhHIiijjjj
+hhiiiijjjllkofffEeeeeeeeEffffffffffollkhHiiijjJj
+PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
 """
+
+[colors]
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 250
+green = 248
+blue = 240
+
+[colors."A"]
+red = 236
+green = 233
+blue = 223
+
+[colors."b"]
+red = 222
+green = 218
+blue = 206
+
+[colors."B"]
+red = 197
+green = 193
+blue = 182
+
+[colors."c"]
+red = 172
+green = 168
+blue = 158
+
+[colors."C"]
+red = 211
+green = 241
+blue = 246
+
+[colors."d"]
+red = 200
+green = 240
+blue = 255
+
+[colors."D"]
+red = 148
+green = 220
+blue = 255
+
+[colors."e"]
+red = 96
+green = 200
+blue = 255
+
+[colors."E"]
+red = 68
+green = 170
+blue = 242
+
+[colors."f"]
+red = 40
+green = 140
+blue = 230
+
+[colors."F"]
+red = 32
+green = 112
+blue = 200
+
+[colors."g"]
+red = 24
+green = 84
+blue = 170
+
+[colors."G"]
+red = 112
+green = 145
+blue = 98
+
+[colors."h"]
+red = 76
+green = 120
+blue = 70
+
+[colors."H"]
+red = 64
+green = 106
+blue = 61
+
+[colors."i"]
+red = 52
+green = 92
+blue = 52
+
+[colors."I"]
+red = 44
+green = 79
+blue = 46
+
+[colors."j"]
+red = 36
+green = 66
+blue = 40
+
+[colors."J"]
+red = 30
+green = 54
+blue = 42
+
+[colors."k"]
+red = 70
+green = 50
+blue = 36
+
+[colors."K"]
+red = 144
+green = 116
+blue = 86
+
+[colors."l"]
+red = 116
+green = 84
+blue = 56
+
+[colors."L"]
+red = 246
+green = 244
+blue = 230
+
+[colors."m"]
+red = 244
+green = 244
+blue = 236
+
+[colors."M"]
+red = 201
+green = 200
+blue = 212
+
+[colors."n"]
+red = 54
+green = 46
+blue = 57
+
+[colors."N"]
+red = 91
+green = 84
+blue = 89
+
+[colors."o"]
+red = 24
+green = 30
+blue = 60
+
+[colors."O"]
+red = 24
+green = 47
+blue = 94
+
+[colors."p"]
+red = 26
+green = 26
+blue = 34
+
+[colors."P"]
+red = 29
+green = 38
+blue = 36
+
+[colors."q"]
+red = 33
+green = 23
+blue = 33
+
+[colors."Q"]
+red = 42
+green = 30
+blue = 37
+
+[colors."r"]
+red = 65
+green = 47
+blue = 43
+
 
 [[transition]]
 from = "opening"
