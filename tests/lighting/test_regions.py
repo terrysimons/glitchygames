@@ -134,6 +134,15 @@ def test_srgb_curve_round_trips_and_has_known_points():
     assert srgb_to_linear(values=np.array([0.02, 1.0])) == pytest.approx([0.02 / 12.92, 1.0])
 
 
+def test_srgb_round_trips_every_byte():
+    """Every 8-bit channel value decodes and encodes back to itself once rounded."""
+    codes = np.arange(256, dtype=np.float64)
+
+    encoded = linear_to_srgb(values=srgb_to_linear(values=codes / 255.0)) * 255.0
+
+    assert np.array_equal(np.rint(encoded), codes)
+
+
 def test_maps_are_read_only():
     """Writing into a map's arrays raises ValueError, and the maps are frozen."""
     albedo = albedo_from_surface(surface=surface_from_rows([[opaque(RED)]]))
