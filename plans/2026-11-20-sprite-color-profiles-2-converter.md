@@ -263,8 +263,11 @@ These answers win over the question text below wherever they differ.
    the keys of the profile and color-space registry. Each registry entry carries its
    human-readable label, derived from the id ("8-bit+ · 9-bit RGB" on screen and in the docs);
    no label is ever stored in a file, so rewording one changes no file.
-3. **No labels on shipped sprites in this part.** `art.build` labels the Zombies sprites in the
-   step that holds the game to its profile.
+3. **Every shipped sprite is labeled `8-bit+`** (the owner, 2026-11-23, replacing 2026-11-20's
+   "no labels on shipped sprites in this part"): 8-bit+, the NES's whole 64-color master palette,
+   is the default profile, and every shipped sprite fits it, Zombies included (its art generator
+   writes the label, so its output still equals the committed files). Test and QuickLook fixtures
+   stay as they are.
 4. **Bitmappy: a warning only.** It keeps both keys through save and logs when a save no longer
    conforms. A palette-limited canvas is a later part.
 5. **Snapping:** grid spaces (`rgb24`, `rgb15`, `rgb12`, `rgb9`, `rgb6`, `web-safe`) snap each
@@ -290,7 +293,15 @@ These answers win over the question text below wherever they differ.
    an ordered 4 × 4 Bayer threshold on each pixel's alpha, so denser fog stays denser and half
    opacity is exactly the checkerboard. The builder defines "large" and "thin" and tests both
    with Kelvin's fog and a halo.)
-4. **The glyph generator is built first, on the same branch** (the 2026-11-16 design in
+4. **Shipped sprites below 8-bit+ are redrawn as full 8-bit+ art** (the owner, 2026-11-23:
+   "for anything that is using a tiny amount of colors, let's actually rework those to be
+   8-bit+", "anything below 8-bit+", Zombies included, on this branch). Each keeps its frames,
+   timing, animation names, silhouette and hitboxes; it may be drawn larger for detail ("You can
+   make the sprites larger, too"): Brave Adventurer's and Drawing Fire's sprites, drawn at 2x
+   today, are redrawn at twice the resolution and drawn at 1x, the same size on screen; Zombies,
+   drawn at 1x, keeps its size. Golden replays whose drawn frames change are re-recorded
+   deliberately.
+5. **The glyph generator is built first, on the same branch** (the 2026-11-16 design in
    `plans/future-work.md`), so profiles above 64 colors (16-bit+, High Color, True Color) can hold
    their colors; until a sprite has more than 64 colors, those profiles convert as relabels.
 
