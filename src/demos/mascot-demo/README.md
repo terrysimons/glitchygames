@@ -46,37 +46,9 @@ tests (the engine's `uv run pytest` runs them too).
 
 ## Art code
 
-`src/mascot_demo_art/` is the code that draws the owls: each owl's drawing modules in
-`owls/<owl>/` (its `character.py` declares it), the drawing code they share (`drawing/`: the
-canvas, the camera and vector helpers, the wing geometry; each owl passes in its own glyphs as a
-`CanvasSettings`), the shared build (`build.py`, `owl_sprite.py`, `roster.py`,
-`canvas_bounds.py`), and beside them the tools below (`sheet.py`, `triage.py` with
-`clipping.py`, `sheet_drawing.py` and `add_owls_to_demo.py`). It sits beside `mascot_demo` in
-the demo's `src/` so the editable install imports it and the type checkers resolve it, but the
-wheel does not ship it (`[tool.hatch.build.targets.wheel] packages` names only `mascot_demo`):
-it is how the art was made, not part of the demo. The engine's source guards scan it all the
-same (`scripts/workspace_packages.py` lists a member's unshipped packages with its shipped ones),
-and the demo declares what it imports (pydantic, numpy).
-
-Commands (the editable install imports the package from anywhere in the repository):
-
-| Command | Does |
-| --- | --- |
-| `uv run python -m mascot_demo_art.build OWL [OWL ...] [--sheet]` | rebuilds each owl's `src/mascot_demo/sprites/<owl>.toml` from its drawing code; `--sheet` also renders `sheets/<owl>-sheet.png`. `--output FILE` (one owl) writes elsewhere; `--only MODULE --output FILE` builds idle plus one module, to try it out |
-| `uv run python -m mascot_demo_art.sheet OWL [OWL ...] --output OUT.png` | one owl's character sheet, or several stacked in one PNG, from the shipped sprite files; `--sprite FILE` adds any sprite file (a fresh `--output` build, to see an edit before it lands), `--animation NAME` keeps one animation (or, for a prefix such as `emote_`, a family) |
-| `uv run python -m mascot_demo_art.triage zoom OWL [NAME[:FRAMES] ...] --output OUT.png` | chosen frames drawn large over the demo's background (`--background light`, `gray` or `checker`, `--scale`, `--flat`), with each frame's color count |
-| `uv run python -m mascot_demo_art.triage check OWL` | solid pixels on the canvas sides (`--sides`, `--soft GLYPHS`), repeated frames, missing animations, glyphs outside the brief's 64, colors close to the magenta key, and with `--frame-count NAME=LEAST[-MOST]` (repeatable: `idle=4-6`) animations whose frame count is outside the range; exits 65 on any |
-| `uv run python -m mascot_demo_art.triage clip OWL [--margin N]` | the frames whose visible pixels touch each side, and every paint the drawing code drops off the canvas, by drawing function and how far past each side; `--margin N` grows the canvas while measuring and reports what the frames hold, the size the frame would need. Every owl keeps its frame in `canvas_bounds.GlyphGrid`, and its fills and scans loop over the grid's bounds rather than the frame's size, so with a margin a shape that overflows the frame is drawn and measured (a fill looping over the frame's size, or a coordinate clamped to the frame, would hide it; the owls have none but two drawn to the frame by design, Kelvin's breath fog, which fades out at the frame's edge, and Tempest's clear outer ring, and a test keeps fills honest); an owl that bypassed the grid would be refused by name |
-| `uv run python -m mascot_demo_art.triage pose OWL [DIRECTION ...] --output OUT.png` | one pose drawn by the owl's own code facing each direction named (all eight when none is), in one row, as `zoom` draws; `--set FIELD=VALUE` (repeatable, the value read as JSON when it parses) changes one of the pose model's fields. Needs a `pose_preview` in the owl's `CHARACTER` (Cantrip, Farad, Retort, Tempest) |
-| `uv run python -m mascot_demo_art.add_owls_to_demo` | lists every owl the demo holds a sprite file for in the demo's four owl lists (`OWL_FILES` in `game.py` and the three tests that name them); run `ruff format` on the demo afterwards |
-
-The triage subcommands read the shipped sprite file, or with `--sprite FILE` another one. The
-per-owl helpers the owls were first drawn with (`zoom.py`, `preview.py`, `edgecheck.py`,
-`checks.py` and others) are replaced by these, and Ogham's `check_strokes.py` by a test that its
-chest and back spell its four letters in every frame; the originals are in commit 051a80f16.
-
-`tests/test_mascot_demo_art.py` rebuilds every owl in a child process and requires its file
-to equal the shipped one byte for byte, so a change to the drawing code or the shared build that
-changes a single pixel fails, and tests the build's per-owl options and `add_owls_to_demo`
-(against a temporary copy of the four files);
-`tests/test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools.
+The code that draws the owls, and the tools for drawing them (the build, character sheets,
+triage and the demo's owl lists), is a member of its own,
+[`mascot-demo-art`](../mascot-demo-art/README.md) (`src/demos/mascot-demo-art/`), so this demo's
+wheel ships the sprite files and no art code. `uv run python -m mascot_demo_art.build OWL`
+rebuilds an owl's `src/mascot_demo/sprites/<owl>.toml` here, and `--sheet` its
+`sheets/<owl>-sheet.png`; its README lists every command.

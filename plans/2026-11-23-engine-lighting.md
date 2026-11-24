@@ -295,16 +295,17 @@ the AI layer afterwards; nothing here waits for it.
 3. **Owl demo:** re-export the 33 owls unshaded, back up the baked originals, glow settings, the
    demo's lights and controls. **(owner)** The generator scripts may live in the game's folder:
    each owl's generator moves from `~/Documents/lucid-circuit-mascots/characters/` into
-   `src/demos/mascot-demo/src/mascot_demo_art/owls/<owl>/` (a package beside `mascot_demo` that
-   the wheel does not ship; the build, roster and tools sit flat beside `owls/`: the owner's
-   layout, 2026-11-24),
-   cleaned to the repository's lint and type checks, with a test that each regenerates its committed
-   sprite file exactly (as Zombies' rig test does).
+   `src/demos/mascot-demo-art/src/mascot_demo_art/owls/<owl>/`, the art code's own workspace
+   member `mascot-demo-art` (the build, roster and tools sit flat beside `owls/`: the owner's
+   layout, 2026-11-24; a member of its own, not a package the demo's wheel leaves out, so the 100%
+   coverage gate covers it: the owner, 2026-11-24), cleaned to the repository's lint and type
+   checks, with a test that each regenerates its committed sprite file exactly (as Zombies' rig
+   test does).
 4. **Tuning:** shape settings for flat and sharp sprites, judged in the demo.
 5. **Later (owner: after the demo proves it):** move this round's reworked sprites to unshaded
    storage (Zombies first: its rig already has the flat art), bringing each game's generator scripts
-   from `~/Documents/sprite-rework/<game>/` into its folder the same way (an unshipped
-   `<member>_art` package, cleaned, with a regeneration test); the QuickLook lit view.
+   from `~/Documents/sprite-rework/<game>/` into the workspace the same way (a `<member>-art`
+   member of its own, cleaned, with a regeneration test); the QuickLook lit view.
 
 ## 7. Tests (behaviors)
 

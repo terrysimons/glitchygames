@@ -147,7 +147,14 @@ games = [
   "drawing-fire",
   "zombies-aint-my-neighbors",
 ]
-demos = ["dt-demo", "joystick-demo", "mascot-demo", "sound-board-demo", "text-input-demo"]
+demos = [
+  "dt-demo",
+  "joystick-demo",
+  "mascot-demo",
+  "mascot-demo-art",
+  "sound-board-demo",
+  "text-input-demo",
+]
 apps = ["bitmappy"]
 
 [tool.uv.workspace]
@@ -163,6 +170,7 @@ members = [
   "src/demos/dt-demo",
   "src/demos/joystick-demo",
   "src/demos/mascot-demo",
+  "src/demos/mascot-demo-art",
   "src/demos/sound-board-demo",
   "src/demos/text-input-demo",
   "src/apps/bitmappy",
@@ -179,6 +187,7 @@ zombies-aint-my-neighbors = { workspace = true }
 dt-demo = { workspace = true }
 joystick-demo = { workspace = true }
 mascot-demo = { workspace = true }
+mascot-demo-art = { workspace = true }
 sound-board-demo = { workspace = true }
 text-input-demo = { workspace = true }
 bitmappy = { workspace = true }
@@ -198,6 +207,7 @@ dev = [
   "dt-demo",
   "joystick-demo",
   "mascot-demo",
+  "mascot-demo-art",
   "sound-board-demo",
   "text-input-demo",
   "bitmappy",
@@ -287,6 +297,7 @@ testpaths = [
   "src/demos/dt-demo/tests",
   "src/demos/joystick-demo/tests",
   "src/demos/mascot-demo/tests",
+  "src/demos/mascot-demo-art/tests",
   "src/demos/sound-board-demo/tests",
   "src/demos/text-input-demo/tests",
   "src/apps/bitmappy/tests",
@@ -324,7 +335,7 @@ norecursedirs = [
 # one worker busy 525 s and another 7 s. Locally (2026-11-23, -n 4, four files including the 42
 # inner-game replays) load put all 42 on one worker: 266 s for 94 s of work a worker; worksteal
 # spread them 21/5/6/10: 114 s for 107 s. One definition for every run (tests/test_ci_config.py)
-addopts = "--import-mode=importlib -p no:randomly -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
+addopts = "--import-mode=importlib -p no:randomly -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=mascot_demo_art --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
 # A test still running after this many seconds (its fixtures included) gets every thread's
 # traceback printed, once, so a hang names its test and where it waits; the test is not stopped.
 # Far past any test's own time. A crash is reported at once instead (tests/harness.py,
@@ -354,6 +365,7 @@ source = [
   "dt_demo",
   "joystick_demo",
   "mascot_demo",
+  "mascot_demo_art",
   "sound_board_demo",
   "text_input_demo",
   "bitmappy",
@@ -417,6 +429,10 @@ mascot_demo = [
   "src/demos/mascot-demo/src/mascot_demo",
   "*/site-packages/mascot_demo",
 ]
+mascot_demo_art = [
+  "src/demos/mascot-demo-art/src/mascot_demo_art",
+  "*/site-packages/mascot_demo_art",
+]
 sound_board_demo = [
   "src/demos/sound-board-demo/src/sound_board_demo",
   "*/site-packages/sound_board_demo",
@@ -468,6 +484,7 @@ src = [
   "src/demos/dt-demo/src",
   "src/demos/joystick-demo/src",
   "src/demos/mascot-demo/src",
+  "src/demos/mascot-demo-art/src",
   "src/demos/sound-board-demo/src",
   "src/demos/text-input-demo/src",
   "src/apps/bitmappy/src",
@@ -484,6 +501,7 @@ include = [
   "src/demos/dt-demo/**/*.py",
   "src/demos/joystick-demo/**/*.py",
   "src/demos/mascot-demo/**/*.py",
+  "src/demos/mascot-demo-art/**/*.py",
   "src/demos/sound-board-demo/**/*.py",
   "src/demos/text-input-demo/**/*.py",
   "src/apps/bitmappy/**/*.py",
@@ -507,6 +525,7 @@ namespace-packages = [
   "src/demos/dt-demo/tests",
   "src/demos/joystick-demo/tests",
   "src/demos/mascot-demo/tests",
+  "src/demos/mascot-demo-art/tests",
   "src/demos/sound-board-demo/tests",
   "src/demos/text-input-demo/tests",
   "src/apps/bitmappy/tests",
@@ -767,6 +786,7 @@ known-first-party = [
   "dt_demo",
   "joystick_demo",
   "mascot_demo",
+  "mascot_demo_art",
   "sound_board_demo",
   "text_input_demo",
   "bitmappy",
@@ -791,6 +811,7 @@ root = [
   "src/demos/dt-demo/src",
   "src/demos/joystick-demo/src",
   "src/demos/mascot-demo/src",
+  "src/demos/mascot-demo-art/src",
   "src/demos/sound-board-demo/src",
   "src/demos/text-input-demo/src",
   "src/apps/bitmappy/src",
@@ -809,6 +830,7 @@ include = [
   "src/demos/dt-demo",
   "src/demos/joystick-demo",
   "src/demos/mascot-demo",
+  "src/demos/mascot-demo-art",
   "src/demos/sound-board-demo",
   "src/demos/text-input-demo",
   "src/apps/bitmappy",
@@ -889,6 +911,7 @@ known_first_party = ["glitchygames"]
 "dt-demo" = ["dt_demo"]
 "joystick-demo" = ["joystick_demo"]
 "mascot-demo" = ["mascot_demo"]
+"mascot-demo-art" = ["mascot_demo_art"]
 "sound-board-demo" = ["sound_board_demo"]
 "text-input-demo" = ["text_input_demo"]
 "bitmappy" = ["bitmappy"]
@@ -907,6 +930,7 @@ DEP002 = [
   "dt-demo",
   "joystick-demo",
   "mascot-demo",
+  "mascot-demo-art",
   "sound-board-demo",
   "text-input-demo",
   "numpy",

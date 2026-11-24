@@ -72,6 +72,8 @@ EXPECTED_GAME_CONSOLE_SCRIPTS = frozenset({
     'zombies-aint-my-neighbors',
 })
 # Every member's console script, written out by hand: the six games, the five demos and Bitmappy
+# (mascot-demo-art, the Mascot Demo's art code, has none: a member's console script is a game
+# these tools start, and its tools run as python -m mascot_demo_art.<tool>)
 EXPECTED_ALL_CONSOLE_SCRIPTS = frozenset({
     'bitmappy',
     'brave-adventurer',

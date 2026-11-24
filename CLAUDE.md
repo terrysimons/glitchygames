@@ -11,9 +11,9 @@ pixel-art editor (Bitmappy), example games, and exact gameplay recording and rep
 
 - Engine: `src/glitchygames/`. Workspace members (plans/2026-10-24-workspace-packages.md): games
   in `src/games/` (paddleslap, brave-adventurer, clockwork-keep, mr-muncher, drawing-fire,
-  zombies-aint-my-neighbors), demos in `src/demos/` (dt, joystick, mascot, sound-board, text-input),
-  apps in `src/apps/` (bitmappy). Each is its own package with its own code, tests and golden replay
-  (recipe: docs/architecture/game_packages.md).
+  zombies-aint-my-neighbors), demos in `src/demos/` (dt, joystick, mascot, sound-board, text-input;
+  mascot-demo-art, the owl art, has no console script), apps in `src/apps/` (bitmappy): each its own
+  code and tests (recipe: docs/architecture/game_packages.md); each game also has a golden replay.
 - Nothing at the repository root is importable as the package: tests and tools import the
   installed engine. A script importing `scripts.*` runs as `uv run python -m scripts.<name>`.
 - Paths here are written from the repository root. Finished plans and resolved BUGS.md entries

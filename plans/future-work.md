@@ -1299,6 +1299,20 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 - Ghosty sprite: frames 1–7 have inferred outer outlines; canvas screenshots of each frame would
   make them exact (`src/apps/bitmappy/src/bitmappy/resources/sprites/ghosty.toml`).
 - Papyrus player art could be redrawn bottom-aligned, after which `frame_anchor` is unnecessary.
+- Mascot Demo owls: details Athanor's drawing code draws but no shipped frame shows. The code is
+  in the tree, in `src/demos/mascot-demo-art/src/mascot_demo_art/owls/athanor/`, and a test draws
+  each one on a canvas where it shows (2026-11-24). Owner to decide: make them show (Athanor's
+  file changes) or remove them. (Cantrip's sad lid, reported here earlier, is not one: see last.)
+  - The "thinking" sparks, `emotes_b.py` `draw_sparks`: each paints only over the key, and in the
+    thinking emote every spark lands on the body.
+  - The hip-band rivets (`owl.py` `_iron_band_glyph`, `HIP_RIVETS`, `HIP_RIVET_COLUMN`) and the
+    ash-door rivets (`owl.py` `_ash_door_glyph`, `DOOR_RIVET_COLUMN`): their condition is never
+    met by the body's columns.
+  - Cantrip's sad eyelid does draw (`lid_slant=-1`, in the sad emote and in `triage pose`); only a
+    steeper slant (-2 or below) lids nothing, by `eyes.py` `lidded_glyph`'s formula.
+- Mascot Demo sheets (`src/demos/mascot-demo/sheets/<owl>-sheet.png`) are older than the sheet
+  renderer: for all 33, `python -m mascot_demo_art.sheet OWL` draws a different picture from the
+  committed sheet (checked 2026-11-24). Regenerate them with `build OWL --sheet`, deliberately.
 
 ## Galimore
 

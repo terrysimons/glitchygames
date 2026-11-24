@@ -56,7 +56,7 @@ SPRITE_WHEEL_PATHS = tuple(
 WHEEL_BUILD_TIMEOUT_SECONDS = 300.0
 
 
-# The owl art code sits beside the package in the member's src/, for the repository only
+# The owl art code, a member of its own (src/demos/mascot-demo-art): never in the demo's wheel
 ART_PACKAGE = 'mascot_demo_art'
 
 
@@ -105,7 +105,7 @@ def test_the_owl_sprites_ship_in_the_wheel(member_wheel):
 
 
 def test_the_owl_generators_do_not_ship_in_the_wheel(member_wheel):
-    """The wheel holds mascot_demo only: the art code beside it stays in the repository."""
+    """The wheel holds mascot_demo only: the art code ships in its own member's wheel."""
     with zipfile.ZipFile(member_wheel) as archive:
         names = archive.namelist()
 

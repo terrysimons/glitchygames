@@ -223,8 +223,7 @@ def test_dependency_dead_code_security_and_complexity_scans_cover_every_member(m
     assert deptry['package_module_name_map'][member.distribution] == list(member.import_packages)
     # Members are projects of their own: the root's dependency check leaves their layer out
     assert repository_path(member.directory.parent) in deptry['extend_exclude']
-    # vulture and bandit scan every package the member keeps, its wheel's and the unshipped ones
-    for package_directory in member.source_package_directories:
+    for package_directory in member.package_directories:
         assert repository_path(package_directory) in noxfile._SOURCE_PACKAGE_DIRS
     assert repository_path(member.directory) in wily['wily']['path'].split(',')
 
@@ -849,6 +848,92 @@ def test_the_src_layout_guard_names_each_package_outside_src(tmp_path):
     assert offences == ['flat-game: flat_game', 'mixed-game: mixed_game']
 
 
+def test_every_package_in_a_members_src_is_its_wheels():
+    """No member keeps Python in its src/ that its wheel leaves out (a package, module or folder).
+
+    Every guard here (coverage, vulture, bandit, the declared imports) reads a member's packages
+    from its wheel's list, so a package kept beside them unshipped would be scanned by none: code
+    that is not shipped is a member of its own (the Mascot Demo's art code, mascot-demo-art; the
+    owner, 2026-11-24).
+    """
+    assert unshipped_packages_in_member_sources(members=MEMBERS) == []
+
+
+def unshipped_packages_in_member_sources(*, members: Sequence[WorkspaceMember]) -> list[str]:
+    """List each piece of Python in a member's ``src/`` that its wheel does not ship.
+
+    That is a top-level module (``src/tool.py``), or a folder holding a ``.py`` file at any depth
+    (a package, with or without ``__init__.py``); a folder of data alone is not.
+
+    Args:
+        members: The workspace's members.
+
+    Returns:
+        ``<distribution>: <path below the member>`` for each, in member order.
+
+    """
+    offences: list[str] = []
+    for member in members:
+        source_directory = member.directory / 'src'
+        if not source_directory.is_dir():
+            continue
+        shipped = set(member.package_directories)
+        offences.extend(
+            f'{member.distribution}: {candidate.relative_to(member.directory).as_posix()}'
+            for candidate in sorted(source_directory.iterdir())
+            if candidate not in shipped
+            and (
+                (candidate.is_file() and candidate.suffix == '.py')
+                or (candidate.is_dir() and any(candidate.rglob('*.py')))
+            )
+        )
+    return offences
+
+
+def test_the_unshipped_package_guard_names_python_the_wheel_leaves_out(tmp_path):
+    """An art package, a loose module and a folder of modules beside the shipped one are named.
+
+    A folder of data alone, and anything beside a flat member's package, are not.
+    """
+    src_member = WorkspaceMember(
+        directory=tmp_path / 'src' / 'games' / 'space-game',
+        distribution='space-game',
+        import_packages=('space_game',),
+        package_relative_paths=(Path('src') / 'space_game',),
+        console_scripts=(),
+    )
+    flat_member = WorkspaceMember(
+        directory=tmp_path / 'src' / 'games' / 'flat-game',
+        distribution='flat-game',
+        import_packages=('flat_game',),
+        console_scripts=(),
+    )
+    for package_directory in (
+        *src_member.package_directories,
+        src_member.directory / 'src' / 'space_game_art',
+        *flat_member.package_directories,
+    ):
+        package_directory.mkdir(parents=True)
+        (package_directory / '__init__.py').write_text('', encoding='utf-8')
+    source = src_member.directory / 'src'
+    # A loose module, and a folder of modules with no __init__.py (a namespace package)
+    (source / 'make_levels.py').write_text('', encoding='utf-8')
+    (source / 'level_tools' / 'deep').mkdir(parents=True)
+    (source / 'level_tools' / 'deep' / 'carve.py').write_text('', encoding='utf-8')
+    # Not Python: a folder of data, and a file that is not a module
+    (source / 'space_game_sheets').mkdir()
+    (source / 'space_game_sheets' / 'sheet.png').write_bytes(b'')
+    (source / 'NOTES.txt').write_text('', encoding='utf-8')
+
+    offences = unshipped_packages_in_member_sources(members=[src_member, flat_member])
+
+    assert offences == [
+        'space-game: src/level_tools',
+        'space-game: src/make_levels.py',
+        'space-game: src/space_game_art',
+    ]
+
+
 def load_noxfile_source_package_directories(*, project_root: Path) -> list[str]:
     """Read ``_SOURCE_PACKAGE_DIRS`` from the project's noxfile.py without executing it.
 
@@ -943,8 +1028,7 @@ def stale_member_paths_in_configuration(
     """List the configuration entries inside a member that the workspace does not derive.
 
     An entry inside a member's directory is derived when it is one of that member's import roots,
-    source package directories (shipped or not) or tests directory, or (in a list that takes it)
-    the member directory.
+    package directories or tests directory, or (in a list that takes it) the member directory.
 
     Args:
         project_root: The repository, whose configuration files are read.
@@ -969,7 +1053,7 @@ def stale_member_paths_in_configuration(
                         path.relative_to(project_root).as_posix()
                         for path in (
                             *member.import_roots,
-                            *member.source_package_directories,
+                            *member.package_directories,
                             member.tests_directory,
                         )
                     ),
@@ -1135,11 +1219,9 @@ def undeclared_imports(*, member: WorkspaceMember, owners: dict[str, set[str]]) 
 
     """
     problems: list[str] = []
-    # Every package the member keeps counts, shipped or not: an unshipped tool package (the
-    # Mascot Demo's art code) still runs from the member's own install
-    for package_directory in member.source_package_directories:
+    for package_directory in member.package_directories:
         for module in sorted(imported_top_level_modules(package_directory=package_directory)):
-            if module in sys.stdlib_module_names or module in member.source_import_packages:
+            if module in sys.stdlib_module_names or module in member.import_packages:
                 continue
             distributions = owners.get(module, set())
             if not distributions & set(member.dependencies):
@@ -1185,29 +1267,6 @@ def test_an_undeclared_import_is_found(tmp_path):
         directory=tmp_path,
         distribution='space-game',
         import_packages=('space_game',),
-        console_scripts=(),
-        dependencies=('glitchygames', 'pygame-ce'),
-    )
-
-    problems = undeclared_imports(member=member, owners=distributions_by_module(members=MEMBERS))
-
-    assert problems == ['space-game imports pydantic (pydantic) undeclared']
-
-
-def test_an_undeclared_import_in_a_package_the_wheel_leaves_out_is_found(tmp_path):
-    """An unshipped tools package beside the member's own still declares what it imports."""
-    source_directory = tmp_path / 'src'
-    for package in ('space_game', 'space_game_tools'):
-        (source_directory / package).mkdir(parents=True)
-        (source_directory / package / '__init__.py').write_text('', encoding='utf-8')
-    (source_directory / 'space_game_tools' / 'sheet.py').write_text(
-        'import pydantic\nimport space_game\nimport space_game_tools\n', encoding='utf-8'
-    )
-    member = WorkspaceMember(
-        directory=tmp_path,
-        distribution='space-game',
-        import_packages=('space_game',),
-        package_relative_paths=(Path('src') / 'space_game',),
         console_scripts=(),
         dependencies=('glitchygames', 'pygame-ce'),
     )

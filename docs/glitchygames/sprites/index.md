@@ -207,4 +207,6 @@ reaction, so it should end by itself rather than hold the owl on its last frame,
 movement key or Space cancels it. Movement runs in `dt_tick` by the frame's `dt`, and the held keys come
 from `current_input()`, so a replay of a run moves the owl the same way. Its package
 (`mascot_demo`) is a member of the demos layer: see [Games as their own
-packages](../../architecture/game_packages.md).
+packages](../../architecture/game_packages.md). The code that draws the owls, and the tools for
+drawing them, is a member of its own, `mascot-demo-art` (`src/demos/mascot-demo-art/`, its README
+lists the commands).

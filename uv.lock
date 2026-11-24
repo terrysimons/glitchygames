@@ -16,6 +16,7 @@ members = [
     "glitchygames",
     "joystick-demo",
     "mascot-demo",
+    "mascot-demo-art",
     "mr-muncher",
     "paddleslap",
     "sound-board-demo",
@@ -847,6 +848,7 @@ demos = [
     { name = "dt-demo" },
     { name = "joystick-demo" },
     { name = "mascot-demo" },
+    { name = "mascot-demo-art" },
     { name = "sound-board-demo" },
     { name = "text-input-demo" },
 ]
@@ -911,6 +913,7 @@ dev = [
     { name = "dt-demo" },
     { name = "joystick-demo" },
     { name = "mascot-demo" },
+    { name = "mascot-demo-art" },
     { name = "mr-muncher" },
     { name = "paddleslap" },
     { name = "sound-board-demo" },
@@ -940,6 +943,7 @@ requires-dist = [
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.151.9" },
     { name = "joystick-demo", marker = "extra == 'demos'", editable = "src/demos/joystick-demo" },
     { name = "mascot-demo", marker = "extra == 'demos'", editable = "src/demos/mascot-demo" },
+    { name = "mascot-demo-art", marker = "extra == 'demos'", editable = "src/demos/mascot-demo-art" },
     { name = "miniaudio" },
     { name = "mkdocs", marker = "extra == 'docs'", specifier = "<2.0" },
     { name = "mkdocs-autorefs", marker = "extra == 'docs'" },
@@ -997,6 +1001,7 @@ dev = [
     { name = "dt-demo", editable = "src/demos/dt-demo" },
     { name = "joystick-demo", editable = "src/demos/joystick-demo" },
     { name = "mascot-demo", editable = "src/demos/mascot-demo" },
+    { name = "mascot-demo-art", editable = "src/demos/mascot-demo-art" },
     { name = "mr-muncher", editable = "src/games/mr-muncher" },
     { name = "paddleslap", editable = "src/games/paddleslap" },
     { name = "sound-board-demo", editable = "src/demos/sound-board-demo" },
@@ -1401,6 +1406,21 @@ wheels = [
 name = "mascot-demo"
 version = "1.0.0"
 source = { editable = "src/demos/mascot-demo" }
+dependencies = [
+    { name = "glitchygames" },
+    { name = "pygame-ce" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "glitchygames", editable = "." },
+    { name = "pygame-ce" },
+]
+
+[[package]]
+name = "mascot-demo-art"
+version = "1.0.0"
+source = { editable = "src/demos/mascot-demo-art" }
 dependencies = [
     { name = "glitchygames" },
     { name = "numpy" },
