@@ -1474,6 +1474,15 @@ class TestParseTomlRobustly:
         result = parse_toml_robustly(content, logger)
         assert result['sprite']['name'] == 'test'
 
+    def test_the_result_carries_the_current_header_and_a_bad_one_is_refused(self, logger):
+        """No header is version 0 and gains one; another kind or a newer version is refused."""
+        assert parse_toml_robustly('[sprite]\nname = "t"\n', logger) == {
+            'glitchygames': {'kind': 'sprite', 'version': 1},
+            'sprite': {'name': 't'},
+        }
+        with pytest.raises(ValueError, match='newer than this engine reads'):
+            parse_toml_robustly('[glitchygames]\nkind = "sprite"\nversion = 3\n', logger)
+
     def test_invalid_toml_falls_back(self, logger):
         """Test that invalid TOML falls back to permissive parser."""
         # Duplicate keys cause standard TOML parsing to fail

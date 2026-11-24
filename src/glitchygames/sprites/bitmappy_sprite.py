@@ -10,7 +10,6 @@ This module contains:
 from __future__ import annotations
 
 import logging
-import tomllib
 from collections import Counter
 from pathlib import Path
 from types import MappingProxyType
@@ -37,6 +36,7 @@ from .glyphs import sprite_glyphs
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
+from .sprite_toml import parse_sprite_toml, upgrade_sprite_document
 
 LOG = logging.getLogger('game.sprites')
 
@@ -268,7 +268,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = tomllib.loads(raw_content)
+        data = parse_sprite_toml(text=raw_content, source_name=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -455,7 +455,10 @@ class BitmappySprite(Sprite):
 
         """
         self.log.debug('Starting static-only save in %s format to %s', file_format, filename)
-        config = self.deflate(file_format=file_format)
+        # Writers always write the current format version, the [glitchygames] header first
+        config = upgrade_sprite_document(
+            document=self.deflate(file_format=file_format), source_name=filename
+        )
         self.log.debug('Got config from deflate: %s', config)
 
         # deflate() refused any other format, so this is TOML
@@ -752,7 +755,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = tomllib.loads(raw_content)
+        data = parse_sprite_toml(text=raw_content, source_name=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -1054,8 +1057,9 @@ class BitmappySprite(Sprite):
         from glitchygames.tools.ascii_renderer import ASCIIRenderer
 
         # Load TOML data from file
-        with Path(filename).open('rb') as toml_file:
-            toml_data = tomllib.load(toml_file)
+        toml_data = parse_sprite_toml(
+            text=Path(filename).read_text(encoding='utf-8'), source_name=filename
+        )
 
         # Check if it's an animated sprite and show all frames
         if 'animation' in toml_data and len(toml_data['animation']) > 0:

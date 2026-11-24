@@ -367,6 +367,30 @@ blue = 0
         assert 'pixels' in sprite_data
         Path(temp_file.name).unlink()
 
+    def test_a_sprite_file_this_engine_cannot_read_is_refused_naming_the_file(self, tmp_path):
+        """The header is read first: a newer version says to update glitchygames."""
+        path = tmp_path / 'future.toml'
+        path.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "x"\n',
+            encoding='utf-8',
+        )
+
+        with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+            parse_toml_sprite_data(path)
+
+    def test_a_version_one_file_reads_like_a_version_zero_file(self, tmp_path):
+        """The header is not part of the sprite data the AI examples are built from."""
+        path = tmp_path / 'headed.toml'
+        path.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "x"\npixels = "#"\n',
+            encoding='utf-8',
+        )
+
+        _config_data, sprite_data = parse_toml_sprite_data(path)
+
+        assert sprite_data['name'] == 'x'
+        assert sprite_data['sprite_type'] == 'static'
+
     def test_parse_animated_sprite(self):
         """Parses a TOML file with animation data."""
         toml_content = b"""

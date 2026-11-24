@@ -12,10 +12,23 @@ import datetime as dt
 import math
 import tomllib
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
+
+from glitchygames.file_header import HEADER_TABLE, make_header, read_file_header
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
+
+# The format version a sprite file is written in, and the version of a file with no header
+# (every sprite file written before versioning). Same names and rules as the sound format
+# (glitchygames.audio.assets); the header is read by glitchygames.file_header.
+# Bump CURRENT only when a file uses something an older reader cannot read (a future ``enhance``
+# key and ``[ramps]`` table would be version 2), and register the converter from the version it
+# leaves in SPRITE_FORMAT_MIGRATIONS.
+CURRENT_SPRITE_FORMAT_VERSION: Final[int] = 1
+LEGACY_SPRITE_FORMAT_VERSION: Final[int] = 0
+# The header's kind: a sound file passed as a sprite is refused by it
+SPRITE_FILE_KIND: Final[str] = 'sprite'
 
 # The [sprite] key holding a sprite's tags (the engine's glitchygames.sprites.tags.TAGS_KEY;
 # a test keeps the two equal, as this module may import only the standard library)
@@ -26,7 +39,7 @@ TAGS_KEY = 'tags'
 # and omits it when it does not, never defaulting: a round trip keeps the parsed sprite exactly.
 # Inside these tables the writer refuses any other key rather than dropping it. A top-level table
 # the engine does not own (a game's own, such as Drawing Fire's [swatches]) is written back as is.
-DOCUMENT_KEYS = frozenset({'sprite', 'colors', 'animation', 'transition'})
+DOCUMENT_KEYS = frozenset({HEADER_TABLE, 'sprite', 'colors', 'animation', 'transition'})
 # profile and color_space are Part 2's keys (plans/2026-11-17-sprite-color-profiles.md): known here
 # so a file carrying them is written back, not refused
 SPRITE_KEYS = frozenset({
@@ -274,10 +287,88 @@ def parse_sprite_toml(*, text: str, source_name: str) -> dict[str, Any]:
 
     """
     try:
-        return tomllib.loads(text)
+        document = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         msg = f'{source_name} is not valid TOML: {error}'
         raise ValueError(msg) from error
+    return upgrade_sprite_document(document=document, source_name=source_name)
+
+
+def _version_zero_to_one(document: dict[str, Any]) -> dict[str, Any]:
+    """Convert a version 0 document (no header) to version 1: only the header is added.
+
+    Returns:
+        A new document with the same content (the header is stamped by the chain).
+
+    """
+    return dict(document)
+
+
+# The converter from each version to the next, by the version it starts from. Each is a small,
+# pure function of the parsed document (it never changes its argument) that returns the converted
+# document; upgrade_sprite_document stamps the new version in the header after each step, so a
+# converter changes content only.
+SPRITE_FORMAT_MIGRATIONS: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = (
+    MappingProxyType({LEGACY_SPRITE_FORMAT_VERSION: _version_zero_to_one})
+)
+
+
+def upgrade_sprite_document(*, document: Mapping[str, Any], source_name: str) -> dict[str, Any]:
+    """Read a parsed sprite document's header and convert it to the current format version.
+
+    A document with no header is version 0, as every sprite file written before versioning is.
+    The converters run in order, each from version N to N+1, up to
+    ``CURRENT_SPRITE_FORMAT_VERSION``; the result always carries the current header, first.
+
+    Args:
+        document: A parsed sprite file; not changed.
+        source_name: The file or text, named in an error.
+
+    Returns:
+        A new document at the current version, the header first.
+
+    Raises:
+        ValueError: (``FileHeaderError``) naming ``source_name``, for a header that is not a
+            table, whose kind is not ``sprite``, whose version is not an integer, is below 1 or
+            is newer than this engine reads. A gap in ``SPRITE_FORMAT_MIGRATIONS`` is also a
+            ValueError.
+
+    """
+    version = read_file_header(
+        document=document,
+        expected_kind=SPRITE_FILE_KIND,
+        current_version=CURRENT_SPRITE_FORMAT_VERSION,
+        legacy_version=LEGACY_SPRITE_FORMAT_VERSION,
+        source_name=source_name,
+    )
+    upgraded: dict[str, Any] = {
+        key: value for key, value in document.items() if key != HEADER_TABLE
+    }
+    while version < CURRENT_SPRITE_FORMAT_VERSION:
+        converter = SPRITE_FORMAT_MIGRATIONS.get(version)
+        if converter is None:
+            msg = f'{source_name}: no converter from sprite format version {version}'
+            raise ValueError(msg)
+        upgraded = converter(upgraded)
+        version += 1
+    return {
+        HEADER_TABLE: make_header(kind=SPRITE_FILE_KIND, version=CURRENT_SPRITE_FORMAT_VERSION),
+        **upgraded,
+    }
+
+
+def sprite_header_text() -> str:
+    """Return the ``[glitchygames]`` header every writer starts a sprite file's tables with.
+
+    Returns:
+        The header table in the current version, with its closing blank line.
+
+    """
+    return (
+        f'[{HEADER_TABLE}]\n'
+        f'kind = {toml_basic_string(SPRITE_FILE_KIND)}\n'
+        f'version = {CURRENT_SPRITE_FORMAT_VERSION}\n\n'
+    )
 
 
 # The error a document that is not one sprite's content raises (SpriteFactory.load_sprite)
@@ -375,6 +466,9 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
             parse returns (an object) in a game's own table raises TypeError instead.
 
     """
+    # Writers always write the current version: an older or header-less document is converted
+    # first, and a header that is not a sprite header, or is newer, is refused
+    data = upgrade_sprite_document(document=data, source_name='the sprite document')
     problems = _document_problems(data=data, check_unknown_keys=True)
     if problems:
         msg = 'Cannot write the sprite document: ' + '; '.join(problems)
@@ -387,6 +481,8 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
     ]
     # An empty array of tables has no header to write, so it is a value of the root
     lines.extend(f'{key} = []\n' for key in ('animation', 'transition') if data.get(key) == [])
+    # The header is the first table (a root value would join it, so those stay above)
+    lines.append(sprite_header_text())
     if 'sprite' in data:
         lines.append(_sprite_section(sprite=data['sprite']))
     lines.extend(_animation_section(animation=animation) for animation in data.get('animation', []))

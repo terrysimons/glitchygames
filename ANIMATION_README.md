@@ -115,6 +115,21 @@ blue = 255  # Magenta: the transparency key
 
 ### Section Definitions
 
+#### `[glitchygames]` Header (optional, version 1)
+A sprite file may start with the format header, as a sound file does (`src/glitchygames/audio/assets.py`):
+
+```toml
+[glitchygames]
+kind = "sprite"
+version = 1
+```
+
+- **No header is version 0**: every sprite file written before versioning. It loads exactly as it always did; a header is never required to read.
+- **Version 1** is the version 0 format plus the header. The engine always writes the header, first, when it saves a sprite or writes sprite text (`AnimatedSprite.save`, `to_text`, Bitmappy's save and PNG import, the AI tools' text). Committed sprite files are not rewritten: they stay version 0 and keep loading.
+- **When the version rises**: only when a file uses something an older reader cannot read (a future `enhance` key and `[ramps]` table would be version 2). Adding an optional key an older reader ignores does not raise it.
+- **Upgrade at load**: a registry of small pure converters, each from version N to N+1 (`SPRITE_FORMAT_MIGRATIONS` in `src/glitchygames/sprites/sprite_toml.py`), runs in order up to `CURRENT_SPRITE_FORMAT_VERSION`; the loaded document is always at the current version, and writers always write it. Version 0 to 1 only adds the header.
+- **Refused, naming the file and what to do**: a version newer than the engine reads (`version 2 is newer than this engine reads (version 1); update glitchygames`), a `kind` that is not `"sprite"` (a sound file passed as a sprite), a `version` that is not an integer (`true` is not one), and a `version` below 1 (version 0 means no header). The header is read by `src/glitchygames/file_header.py`, the one code path for it.
+
 #### `[sprite]` Section
 - **`name`** (required): The sprite's display name (a static sprite's single animation is named after it)
 - **`description`** (optional): Free text, kept on save

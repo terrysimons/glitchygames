@@ -1186,6 +1186,29 @@ class TestValidateAiResponsePixelRows:
             content, check_pixel_rows=False
         )
 
+    def test_a_header_the_engine_cannot_read_fails_validation_naming_what_to_do(self):
+        """A response of another kind, or from a newer format, is refused before it loads."""
+        body = (
+            '[sprite]\nname = "x"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
+        )
+        future = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body)
+        sounds = validate_ai_response('[glitchygames]\nkind = "sounds"\nversion = 1\n\n' + body)
+        current = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body)
+
+        assert future[0] is False
+        assert 'version 2 is newer than this engine reads' in future[1]
+        assert sounds[0] is False
+        assert "kind must be 'sprite'" in sounds[1]
+        assert current == (True, '')
+
+    def test_the_prompt_and_the_reconstructed_examples_carry_the_header(self):
+        """The text shown to the model is written the way the engine writes it."""
+        header = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+        assert SpriteGenerationPrompt.FORMAT_SPEC.count(header) == 2
+        assert _reconstruct_static_sprite({'name': 'a'}).startswith(header)
+        assert _reconstruct_animated_sprite({'name': 'a'}).startswith(header)
+
     def test_space_pyramid_passes(self):
         """Spaces are transparent pixels: a pyramid drawn with them needs no repair."""
         content = (

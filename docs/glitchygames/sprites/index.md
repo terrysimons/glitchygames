@@ -96,6 +96,30 @@ text `AnimatedSprite.save` writes to its file.
     server, a command-line converter) can parse and write sprite files. It deals in data;
     `sprite_text` turns that data into the `AnimatedSprite` the engine draws.
 
+### The format header and versions
+
+A sprite file may start with a `[glitchygames]` header, as a sound file does:
+
+```toml
+[glitchygames]
+kind = "sprite"
+version = 1
+```
+
+A file with no header is **version 0**, every sprite file that existed before versioning; it
+loads exactly as it always did, and no reader requires a header. **Version 1** is version 0 plus
+the header. Every writer (`AnimatedSprite.save` and `to_text`, `sprite_text_from_frames`,
+Bitmappy's save and PNG import, the AI tools' text) writes the current version, header first, and
+`split_sprite_text` carries it into each frame. The version rises only when a file uses something
+an older reader cannot read.
+
+Loading converts an older document up through a chain of small pure converters, each from version
+N to N+1 (`sprite_toml.SPRITE_FORMAT_MIGRATIONS`, applied by `upgrade_sprite_document`), so the
+loaded document is always at `CURRENT_SPRITE_FORMAT_VERSION`. A header the engine cannot read is
+refused, naming the file: a version newer than the engine reads ("update glitchygames"), a `kind`
+that is not `"sprite"`, a `version` that is not an integer, or a `version` below 1.
+`glitchygames.file_header` reads the header for every format that has one.
+
 ### Glyphs: one character per color
 
 A sprite file writes each pixel as one character, a glyph, and its `[colors]` table says what each

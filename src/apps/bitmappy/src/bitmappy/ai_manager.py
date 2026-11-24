@@ -45,6 +45,7 @@ from glitchygames.sprites.animated import (
     toml_tags_line,
 )
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.sprite_toml import sprite_header_text
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
@@ -714,7 +715,9 @@ class AIManager:
             TOML content string with preserved formatting
 
         """
-        lines: list[str] = []
+        # Writers always write the current format version, the [glitchygames] header first (an
+        # AI response's own header was read and replaced by parse_toml_robustly)
+        lines: list[str] = sprite_header_text().splitlines()
 
         # Add sprite section
         if 'sprite' in data:
@@ -1115,7 +1118,7 @@ class AIManager:
             )
 
         # Build complete TOML
-        return f"""[sprite]
+        return f"""{sprite_header_text()}[sprite]
 name = "current_frame"
 pixels = \"\"\"
 {pixel_string}

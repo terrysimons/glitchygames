@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.file_header import HEADER_TABLE, FileHeaderError
+from glitchygames.sprites.sprite_toml import SPRITE_FILE_KIND, upgrade_sprite_document
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 if TYPE_CHECKING:
@@ -95,8 +97,10 @@ class SpriteMatch:
 def read_sprite_text(path: Path) -> SpriteText | None:
     """Read a sprite file's text, or None for a TOML file that is not a sprite.
 
-    A file that is not valid TOML raises tomllib's ``TOMLDecodeError`` (``read_sprite_texts``
-    logs and skips it).
+    A file that is not valid TOML raises tomllib's ``TOMLDecodeError``, and a sprite header that
+    is invalid or newer than this engine reads raises ``FileHeaderError`` (``read_sprite_texts``
+    logs and skips both, both being ValueErrors). A ``[glitchygames]`` header of another kind (a
+    sound file) is not a sprite: None.
 
     Args:
         path: The file.
@@ -107,6 +111,13 @@ def read_sprite_text(path: Path) -> SpriteText | None:
     """
     with path.open('rb') as file:
         data = tomllib.load(file)
+    header = data.get(HEADER_TABLE)
+    if (
+        isinstance(header, dict)
+        and cast('dict[str, object]', header).get('kind') != SPRITE_FILE_KIND
+    ):
+        return None
+    data = upgrade_sprite_document(document=data, source_name=str(path))
     sprite = data.get('sprite')
     if not isinstance(sprite, dict):
         return None
@@ -141,6 +152,9 @@ def read_sprite_texts(paths: Iterable[Path]) -> list[SpriteText]:
             text = read_sprite_text(file)
         except tomllib.TOMLDecodeError as error:
             log.warning('Skipping %s: not valid TOML (%s)', file, error)
+            continue
+        except FileHeaderError as error:
+            log.warning('Skipping %s: %s', file, error)
             continue
         if text is not None:
             texts.append(text)

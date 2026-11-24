@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.color import ALPHA_TRANSPARENCY_THRESHOLD
 from glitchygames.sprites import CORE_GLYPH_COUNT, sprite_glyphs
+from glitchygames.sprites.sprite_toml import sprite_header_text, upgrade_sprite_document
 
 if TYPE_CHECKING:
     import logging
@@ -41,7 +42,23 @@ def parse_toml_robustly(content: str, log: logging.Logger | None = None) -> dict
         log: Optional logger for warnings
 
     Returns:
-        Parsed TOML data with duplicate keys resolved (last value wins)
+        Parsed TOML data with duplicate keys resolved (last value wins), converted to the current
+        sprite format version, the ``[glitchygames]`` header first (a response with no header is
+        version 0, as every older sprite file is). A sprite header the engine cannot read
+        (another kind, or a version that is not an integer, is below 1 or is newer than this
+        engine reads) is a ValueError from ``upgrade_sprite_document``.
+
+    """
+    return upgrade_sprite_document(
+        document=_parse_toml_with_recovery(content, log), source_name='the TOML content'
+    )
+
+
+def _parse_toml_with_recovery(content: str, log: logging.Logger | None) -> dict[str, Any]:
+    """Parse TOML content, recovering from duplicate keys and malformed content (see above).
+
+    Returns:
+        The parsed data, header untouched.
 
     """
     if log is None:
@@ -952,6 +969,7 @@ def generate_toml_content(
         log = LOG
 
     toml_content = (
+        f'{sprite_header_text()}'
         f'[sprite]\n'
         f'name = "imported_from_{Path(file_path).stem}"\n'
         f'pixels = """\n'

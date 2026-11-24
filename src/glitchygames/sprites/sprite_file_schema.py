@@ -16,10 +16,12 @@ Rules:
    animation or a frame. Color channels and alpha are whole numbers from 0 to 255. A hitbox's
    width and height are whole numbers from 0, its offsets whole numbers. A frame index is a whole
    number from 0. ``loop`` is a boolean. ``tags`` is a list of text.
-3. Inside the sections the engine reads (``[sprite]``, each ``[[animation]]`` and its frames, each
-   color, each hitbox, each ``[[transition]]``) an unknown key is refused, so a misspelling fails
-   at load. A top-level table the engine does not read is kept: games keep data of their own
-   beside the sprite (Drawing Fire's ``swatches``).
+3. The optional ``[glitchygames]`` header is ``kind = "sprite"`` and ``version = N`` (see
+   ``sprite_toml``: no header is version 0; the loaders convert older versions up and refuse
+   newer ones before this check). Inside the sections the engine reads (``[sprite]``, each
+   ``[[animation]]`` and its frames, each color, each hitbox, each ``[[transition]]``) an unknown
+   key is refused, so a misspelling fails at load. A top-level table the engine does not read is
+   kept: games keep data of their own beside the sprite (Drawing Fire's ``swatches``).
 4. Only types and ranges are checked here. The pixel rows and their glyphs keep their own rules
    (``pixel_utils.normalize_pixel_rows`` repairs rows, ``palette_key_problems`` reports keys),
    and a ``frame_anchor``'s name is checked by the loader that knows the anchors.
@@ -27,9 +29,11 @@ Rules:
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 
 # Whole numbers from 0 to 255: a color channel or an alpha
 ColorValue = Annotated[int, Field(ge=0, le=255)]
@@ -42,6 +46,18 @@ class _Section(BaseModel):
     """A section the engine reads: strict values, no unknown keys (rules 1 and 3)."""
 
     model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
+
+
+class Header(_Section):
+    """The ``[glitchygames]`` header: ``kind = "sprite"`` and the format ``version``.
+
+    ``sprite_toml.upgrade_sprite_document`` (through ``glitchygames.file_header``) reads the
+    header first and gives each problem its message; this model is the same rule for a document
+    checked on its own. A file with no header is version 0 and needs none.
+    """
+
+    kind: Literal['sprite']
+    version: Annotated[int, Field(ge=1, le=CURRENT_SPRITE_FORMAT_VERSION)]
 
 
 class Hitbox(_Section):
@@ -109,6 +125,7 @@ class SpriteFile(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='allow', strict=True)
 
+    glitchygames: Header | None = None
     sprite: Sprite | None = None
     animation: list[Animation] = Field(default_factory=list)
     transition: list[Transition] = Field(default_factory=list)

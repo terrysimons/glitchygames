@@ -517,12 +517,12 @@ blue = 255, 255, 255
     def test_edge_case_empty_content(self):
         """Test parsing empty content."""
         result = parse_toml_robustly('')
-        assert result == {}
+        assert result == {'glitchygames': {'kind': 'sprite', 'version': 1}}
 
     def test_edge_case_whitespace_only(self):
         """Test parsing whitespace-only content."""
         result = parse_toml_robustly('   \n  \t  \n  ')
-        assert result == {}
+        assert result == {'glitchygames': {'kind': 'sprite', 'version': 1}}
 
     def test_edge_case_comments_only(self):
         """Test parsing comments-only content."""
@@ -532,7 +532,7 @@ blue = 255, 255, 255
 # Yet another comment
 """
         result = parse_toml_robustly(content)
-        assert result == {}
+        assert result == {'glitchygames': {'kind': 'sprite', 'version': 1}}
 
 
 if __name__ == '__main__':

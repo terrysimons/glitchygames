@@ -14,7 +14,6 @@ here names a game: it is written to move into the engine.
 
 from __future__ import annotations
 
-import tomllib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -22,6 +21,7 @@ import pygame
 
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.pixel_utils import is_color_transparent
+from glitchygames.sprites.sprite_toml import parse_sprite_toml
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -120,8 +120,7 @@ def load_swatch_sets(*, path: Path) -> dict[str, SwatchSet]:
             a character is in two parts of one set.
 
     """
-    with path.open('rb') as sprite_file:
-        document = tomllib.load(sprite_file)
+    document = parse_sprite_toml(text=path.read_text(encoding='utf-8'), source_name=str(path))
     palette: dict[str, Color] = {
         character: (entry['red'], entry['green'], entry['blue'])
         for character, entry in document.get('colors', {}).items()

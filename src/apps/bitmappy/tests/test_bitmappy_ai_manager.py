@@ -37,6 +37,7 @@ from bitmappy.models import AIRequest, AIRequestState, AIResponse
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.sprite_toml import sprite_header_text
 
 STATIC_SPRITE_TOML = (
     '[sprite]\nname = "ball"\npixels = """\n#.\n.#\n"""\n\n'
@@ -1158,6 +1159,7 @@ class TestPrepareAiContent:
         prepared = manager._prepare_ai_content('id', content)
 
         assert tomllib.loads(prepared) == {
+            'glitchygames': {'kind': 'sprite', 'version': 1},
             'sprite': {'description': 'dot'},
             'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
         }
@@ -1223,7 +1225,7 @@ class TestConstructTomlWithPreservedFormatting:
             {'sprite': {}},
         )
 
-        assert content == '[sprite]\n'
+        assert content == sprite_header_text() + '[sprite]\n'
 
     def test_ai_rewrite_accepts_a_non_string_name(self):
         """An AI that writes name = 5 still gets a rewrite, as it did before escaping."""
@@ -1485,6 +1487,16 @@ class TestGenerateFrameTomlContent:
         assert len(data['colors']) <= 64
         assert set(data['sprite']['pixels'].strip()) <= set(SPRITE_GLYPHS[:64])
 
+    def test_the_frame_is_written_as_a_version_one_sprite_file(self):
+        """The training example starts with the format header and loads as a sprite."""
+        pixels = [(0, 0, 0), (255, 0, 0)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
+
+        assert content.startswith(sprite_header_text() + '[sprite]\n')
+        assert tomllib.loads(content)['glitchygames'] == {'kind': 'sprite', 'version': 1}
+
     def test_magenta_also_defines_the_transparent_glyph(self):
         """A frame with magenta defines the transparency glyph as magenta too."""
         pixels = [MAGENTA_TRANSPARENT, (0, 0, 0)]
@@ -1740,7 +1752,10 @@ class TestRemainingBranches:
             {'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}}},
         )
 
-        assert tomllib.loads(content) == {'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}}}
+        assert tomllib.loads(content) == {
+            'glitchygames': {'kind': 'sprite', 'version': 1},
+            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
+        }
 
     def test_cleanup_without_a_worker_does_nothing(self):
         """Cleaning up a manager that never started is safe."""

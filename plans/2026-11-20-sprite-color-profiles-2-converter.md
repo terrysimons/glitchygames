@@ -61,6 +61,11 @@ type-check as 3.14, the browser builds' Pyodide, so use only what 3.14 has), pyd
   `uv run ty check`, then the tests. Engine change: every game's, the demos' and Bitmappy's sprite
   tests run with it (`uv run pytest --dummy-only src/games src/demos src/apps tests/sprites
   tests/test_workspace_sprite_files.py`).
+- Converted files carry the format header (`[glitchygames]`, `kind = "sprite"`, the current
+  `version`; `sprites/sprite_toml.py`, docs/glitchygames/sprites/index.md): the converter writes
+  through `write_sprite_toml`, which always writes it, and reads through `parse_sprite_toml`, which
+  upgrades an older file. A key or table only the converter's output uses (a future `enhance` or
+  `[ramps]`) raises the version, with a converter from the version before it.
 - No file in the repository changes unless a task names it: no shipped sprite gains a `profile`
   or `color_space` key in this part (open question 3).
 

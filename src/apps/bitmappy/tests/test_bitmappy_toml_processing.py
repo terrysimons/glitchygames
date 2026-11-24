@@ -540,6 +540,12 @@ class TestGenerateTomlContent:
             '.': {'red': 255, 'green': 255, 'blue': 255},
         }
 
+    def test_content_starts_with_the_format_header(self):
+        """An imported PNG is written as a version 1 sprite file."""
+        content = generate_toml_content('/some/dir/hero.png', '#', {(0, 0, 0): '#'})
+
+        assert content.startswith('[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\n')
+
     def test_shared_glyph_is_defined_once_from_its_first_color(self):
         """Two colors sharing a glyph produce one color definition."""
         mapping = {(0, 0, 0): '#', (1, 1, 1): '#'}

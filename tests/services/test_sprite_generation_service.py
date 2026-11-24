@@ -111,6 +111,21 @@ blue = 0
         assert is_animated is False
         assert frame_count == 1
 
+    def test_extract_sprite_metadata_reads_a_versioned_sprite_and_not_a_newer_one(self):
+        """A version 1 header is read through; a newer file is not read as if it were old."""
+        service = SpriteGenerationService()
+        body = '[sprite]\nname = "heart"\npixels = "#"\n'
+
+        headed = service._extract_sprite_metadata(
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body
+        )
+        future = service._extract_sprite_metadata(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body
+        )
+
+        assert headed == ('heart', False, 1)
+        assert future == ('unknown', False, 1)
+
     def test_extract_sprite_metadata_animated(self):
         """Test metadata extraction from animated sprite."""
         service = SpriteGenerationService()

@@ -975,3 +975,46 @@ def test_text_with_a_value_out_of_range_is_refused_naming_the_text():
         sprite_from_text(text=text, source_name='console text')
 
     assert 'red' in str(raised.value)
+
+
+# --- The text form carries the [glitchygames] header (format versioning) -------------------
+
+HEADER = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+
+
+def test_the_text_a_sprite_is_written_as_starts_with_the_header():
+    """A written sprite file's first table is the version 1 header, for static and animated."""
+    for text in (SHORT_ROW_TEXT, ANIMATED_TEXT):
+        written = sprite_to_text(sprite=sprite_from_text(text=text, source_name='test'))
+        assert written.startswith(HEADER)
+
+
+def test_a_text_with_a_header_and_one_without_load_the_same_sprite():
+    """Version 1 text and version 0 text (no header) are the same sprite."""
+    old = sprite_from_text(text=ANIMATED_TEXT, source_name='old')
+    new = sprite_from_text(text=HEADER + '\n' + ANIMATED_TEXT, source_name='new')
+    assert sprite_to_text(sprite=old) == sprite_to_text(sprite=new)
+
+
+def test_sprite_text_from_frames_carries_the_header():
+    """The text an image's frames become is a version 1 sprite file."""
+    surface = pygame.Surface((1, 1), pygame.SRCALPHA)
+    surface.fill((10, 20, 30, 255))
+    text = sprite_text_from_frames(frames=[surface], frame_intervals=[0.1], name='dot')
+    assert text.startswith(HEADER)
+
+
+@pytest.mark.parametrize(
+    ('header', 'message'),
+    [
+        ('kind = "sprite"\nversion = 2', 'newer than this engine reads'),
+        ('kind = "sounds"\nversion = 1', "kind must be 'sprite'"),
+    ],
+)
+def test_a_text_with_a_header_the_engine_cannot_read_is_refused_naming_its_source(header, message):
+    """A loader refuses the text before reading anything else, naming where it came from."""
+    with pytest.raises(ValueError, match=f'hero from the console: .*{message}'):
+        sprite_from_text(
+            text=f'[glitchygames]\n{header}\n\n{SHORT_ROW_TEXT}',
+            source_name='hero from the console',
+        )

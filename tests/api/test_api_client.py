@@ -272,6 +272,14 @@ blue = 0
         captured = capsys.readouterr()
         assert 'Sprite Preview' in captured.out
 
+    def test_display_refuses_a_sprite_header_it_cannot_read_without_crashing(self, capsys):
+        """A newer file is not previewed as if it were old: the preview logs and prints nothing."""
+        display_sprite_ascii(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "x"\npixels = "#"\n'
+        )
+
+        assert 'Sprite Preview' not in capsys.readouterr().out
+
     def test_display_invalid_toml_logs_warning(self):
         """Test that invalid TOML content logs a warning instead of crashing."""
         # display_sprite_ascii catches exceptions internally

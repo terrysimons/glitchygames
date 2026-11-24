@@ -174,10 +174,12 @@ def parse_toml_sprite_data(config_file: Path) -> tuple[dict[str, Any], dict[str,
         Tuple of (config_data, sprite_data) dictionaries.
 
     """
-    import tomllib
+    from glitchygames.sprites.sprite_toml import parse_sprite_toml
 
-    with config_file.open(mode='rb') as f:
-        config_data = tomllib.load(f)
+    # parse_sprite_toml reads the [glitchygames] header: a newer or other-kind file is refused
+    config_data = parse_sprite_toml(
+        text=config_file.read_text(encoding='utf-8'), source_name=str(config_file)
+    )
 
     config_data = normalize_toml_data(config_data)
 

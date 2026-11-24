@@ -242,3 +242,33 @@ def test_the_schema_accepts_exactly_the_keys_the_writer_writes(model, writer_key
     makes a loaded sprite unsavable.
     """
     assert schema_keys(model) == writer_keys
+
+
+@pytest.mark.parametrize(
+    'header',
+    [
+        {'kind': 'sprite', 'version': 1},
+    ],
+)
+def test_a_valid_header_passes_the_schema(header):
+    """The version 1 header is a known top-level table, not an extra one."""
+    checked = validate_sprite_file(data={'glitchygames': header}, source_name='f.toml')
+    assert checked.glitchygames is not None
+    assert (checked.glitchygames.kind, checked.glitchygames.version) == ('sprite', 1)
+
+
+@pytest.mark.parametrize(
+    ('header', 'field'),
+    [
+        ({'kind': 'sounds', 'version': 1}, 'glitchygames.kind'),
+        ({'kind': 'sprite', 'version': 0}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': 2}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': True}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': '1'}, 'glitchygames.version'),
+        ({'kind': 'sprite', 'version': 1, 'extra': 1}, 'glitchygames.extra'),
+    ],
+)
+def test_a_header_the_engine_cannot_read_fails_the_schema_naming_the_field(header, field):
+    """A header is checked as strictly as any other table the engine reads."""
+    with pytest.raises(SpriteFileError, match=f'f.toml: {field}'):
+        validate_sprite_file(data={'glitchygames': header}, source_name='f.toml')

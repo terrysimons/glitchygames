@@ -4,15 +4,24 @@ import ast
 import re
 import sys
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
 
+from glitchygames import file_header
 from glitchygames.sprites import sprite_toml, tags
 from glitchygames.sprites.sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    SPRITE_FORMAT_MIGRATIONS,
     parse_sprite_toml,
     split_sprite_text,
+    sprite_header_text,
+    upgrade_sprite_document,
     write_sprite_toml,
 )
+
+# The header every parsed or written sprite document carries
+CURRENT_HEADER = {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
 
 # A static sprite: pixels in [sprite], three colors including the '#', 'é' and 'Ŧ' glyphs
 STATIC_SPRITE_TEXT = '''\
@@ -197,12 +206,29 @@ def test_a_document_without_colors_or_transitions_writes_neither():
     written = write_sprite_toml(data={'sprite': {'name': 'bare'}})
     assert '[colors]' not in written
     assert '[[transition]]' not in written
-    assert parse_sprite_toml(text=written, source_name='test') == {'sprite': {'name': 'bare'}}
+    assert parse_sprite_toml(text=written, source_name='test') == {
+        'glitchygames': CURRENT_HEADER,
+        'sprite': {'name': 'bare'},
+    }
 
 
 def test_the_module_imports_only_the_standard_library():
     """The module may be lifted into a pygame-free package: standard library only."""
     module = ast.parse(Path(sprite_toml.__file__).read_text(encoding='utf-8'))
+    imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
+    # glitchygames.file_header is the one other module it may import: it is standard library only
+    assert imported <= set(sys.stdlib_module_names) | {'__future__', 'glitchygames'}
+    glitchygames_imports = {
+        node.module
+        for node in ast.walk(module)
+        if isinstance(node, ast.ImportFrom) and top_level_name(node) == 'glitchygames'
+    }
+    assert glitchygames_imports == {'glitchygames.file_header'}
+
+
+def test_the_header_module_imports_only_the_standard_library():
+    """file_header is lifted with sprite_toml, so it too may import only the standard library."""
+    module = ast.parse(Path(file_header.__file__).read_text(encoding='utf-8'))
     imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
     assert imported <= set(sys.stdlib_module_names) | {'__future__'}
 
@@ -459,7 +485,7 @@ def test_pixels_round_trip_exactly_with_or_without_a_final_newline(pixels):
     animated = {'animation': [{'frame': [{'pixels': pixels}]}]}
     for document in (static, animated):
         written = parse_sprite_toml(text=write_sprite_toml(data=document), source_name='test')
-        assert written == document
+        assert written == {'glitchygames': CURRENT_HEADER, **document}
 
 
 def test_animations_with_the_same_namespace_give_frames_with_the_same_name():
@@ -650,3 +676,143 @@ def test_frame_tables_in_load_order_is_the_one_the_engine_uses():
     from glitchygames.sprites import animated
 
     assert animated.frame_tables_in_load_order is sprite_toml.frame_tables_in_load_order
+
+
+# --- Format versioning: the [glitchygames] header, no header being version 0 ---------------
+
+HEADER_TEXT = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+VERSION_ZERO_TEXT = '[sprite]\nname = "old"\npixels = """\n#\n"""\n\n[colors."#"]\nred = 1\n'
+
+
+def test_the_format_constants_are_named_as_audios_are():
+    """Version 1 is current and version 0 (no header) is the legacy one."""
+    assert sprite_toml.CURRENT_SPRITE_FORMAT_VERSION == 1
+    assert sprite_toml.LEGACY_SPRITE_FORMAT_VERSION == 0
+
+
+def test_a_file_with_no_header_loads_as_it_always_did_with_only_the_header_added():
+    """Version 0: every table and value as written; the parsed document gains the header, first."""
+    document = parse_sprite_toml(text=VERSION_ZERO_TEXT, source_name='old.toml')
+    assert list(document) == ['glitchygames', 'sprite', 'colors']
+    assert document['glitchygames'] == CURRENT_HEADER
+    assert document['sprite'] == {'name': 'old', 'pixels': '#\n'}
+    assert document['colors'] == {'#': {'red': 1}}
+
+
+def test_a_version_one_header_loads():
+    """A file that says version 1 parses to the same document as the version 0 file."""
+    versioned = parse_sprite_toml(text=HEADER_TEXT + '\n' + VERSION_ZERO_TEXT, source_name='new')
+    assert versioned == parse_sprite_toml(text=VERSION_ZERO_TEXT, source_name='old')
+
+
+@pytest.mark.parametrize(
+    ('header', 'message'),
+    [
+        (
+            'kind = "sprite"\nversion = 2',
+            r'version 2 is newer than this engine reads \(version 1\); update glitchygames',
+        ),
+        ('kind = "sounds"\nversion = 1', r"kind must be 'sprite', got 'sounds'"),
+        ('kind = "sprite"\nversion = "1"', r'version must be an integer'),
+        ('kind = "sprite"\nversion = true', r'version must be an integer'),
+        ('kind = "sprite"\nversion = 0', r'version 0 is not valid in a header'),
+        ('kind = "sprite"', r'version must be an integer'),
+    ],
+)
+def test_a_header_the_engine_cannot_read_is_refused_naming_the_file(header, message):
+    """Each refusal raises a ValueError naming the file, so a loader never half-reads it."""
+    text = f'[glitchygames]\n{header}\n\n{VERSION_ZERO_TEXT}'
+    with pytest.raises(ValueError, match=f'hero.toml: .*{message}'):
+        parse_sprite_toml(text=text, source_name='hero.toml')
+
+
+def test_the_writer_emits_the_header_first_whatever_the_document():
+    """Writers always write the current version, first, for a header-less document too."""
+    written = write_sprite_toml(data={'sprite': {'name': 'x'}, 'colors': {}})
+    assert written.startswith(HEADER_TEXT)
+    assert written.index('[glitchygames]') < written.index('[sprite]')
+
+
+def test_the_writer_puts_the_header_before_every_table_but_after_root_values():
+    """A game's root value must stay above the first table header, so the header follows it."""
+    written = write_sprite_toml(data={'sprite': {'name': 'x'}, 'game_setting': 3})
+    assert written.startswith('game_setting = 3\n' + HEADER_TEXT)
+
+
+def test_the_writer_refuses_a_header_that_is_not_a_sprite_header_or_is_newer():
+    """The writer reads the document's header as the loaders do."""
+    with pytest.raises(ValueError, match="kind must be 'sprite'"):
+        write_sprite_toml(data={'glitchygames': {'kind': 'sounds', 'version': 1}})
+    with pytest.raises(ValueError, match='newer than this engine reads'):
+        write_sprite_toml(data={'glitchygames': {'kind': 'sprite', 'version': 9}})
+
+
+def test_load_save_load_gives_the_same_document():
+    """A round trip is identical, from a version 0 file and from a version 1 file."""
+    for text in (VERSION_ZERO_TEXT, HEADER_TEXT + '\n' + VERSION_ZERO_TEXT, STATIC_SPRITE_TEXT):
+        loaded = parse_sprite_toml(text=text, source_name='first')
+        saved = write_sprite_toml(data=loaded)
+        assert parse_sprite_toml(text=saved, source_name='second') == loaded
+        assert write_sprite_toml(data=loaded) == saved
+
+
+def test_the_header_text_matches_what_the_writer_writes():
+    """sprite_header_text is the one spelling every handwritten emitter uses."""
+    assert sprite_header_text() == HEADER_TEXT + '\n'
+
+
+def test_the_migration_chain_applies_each_step_in_order_up_to_the_current_version(mocker):
+    """With the current version 3, a version 0 document goes 0 to 1, 1 to 2, 2 to 3."""
+    applied = []
+
+    def one_to_two(document):
+        applied.append(1)
+        return {**document, 'steps': [*document.get('steps', []), 'one_to_two']}
+
+    def two_to_three(document):
+        applied.append(2)
+        return {**document, 'steps': [*document['steps'], 'two_to_three']}
+
+    mocker.patch.object(sprite_toml, 'CURRENT_SPRITE_FORMAT_VERSION', 3)
+    mocker.patch.object(
+        sprite_toml,
+        'SPRITE_FORMAT_MIGRATIONS',
+        MappingProxyType({**SPRITE_FORMAT_MIGRATIONS, 1: one_to_two, 2: two_to_three}),
+    )
+    upgraded = upgrade_sprite_document(document={'sprite': {'name': 'x'}}, source_name='test')
+    assert applied == [1, 2]
+    assert upgraded['steps'] == ['one_to_two', 'two_to_three']
+    assert upgraded['glitchygames'] == {'kind': 'sprite', 'version': 3}
+    assert next(iter(upgraded)) == 'glitchygames'
+    # A version 2 file runs only the last step
+    applied.clear()
+    upgrade_sprite_document(
+        document={'glitchygames': {'kind': 'sprite', 'version': 2}, 'steps': []}, source_name='t'
+    )
+    assert applied == [2]
+
+
+def test_a_converter_never_changes_the_document_it_is_given():
+    """The chain is pure: the caller's document is the same after an upgrade."""
+    document = {'sprite': {'name': 'x'}}
+    upgrade_sprite_document(document=document, source_name='test')
+    assert document == {'sprite': {'name': 'x'}}
+
+
+def test_a_missing_converter_is_an_error_naming_the_version(mocker):
+    """A registry gap is refused, never skipped silently."""
+    mocker.patch.object(sprite_toml, 'CURRENT_SPRITE_FORMAT_VERSION', 2)
+    # Only the version 0 converter is registered, so a version 1 file has no way up
+    mocker.patch.object(
+        sprite_toml,
+        'SPRITE_FORMAT_MIGRATIONS',
+        MappingProxyType({sprite_toml.LEGACY_SPRITE_FORMAT_VERSION: dict}),
+    )
+    with pytest.raises(ValueError, match='test: no converter from sprite format version 1'):
+        upgrade_sprite_document(document={}, source_name='test')
+
+
+def test_a_split_frame_carries_the_header():
+    """The single-image texts split_sprite_text writes are sprite files too."""
+    (only,) = split_sprite_text(text=VERSION_ZERO_TEXT)
+    assert only.startswith(HEADER_TEXT)

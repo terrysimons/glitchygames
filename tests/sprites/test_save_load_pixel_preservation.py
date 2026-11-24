@@ -6,6 +6,7 @@ import tomllib
 from pathlib import Path
 
 from glitchygames.sprites.animated import AnimatedSprite, toml_pixel_block
+from glitchygames.sprites.sprite_toml import sprite_header_text
 
 
 def _strip_hitbox_sections(content: str) -> str:
@@ -706,7 +707,8 @@ class TestSaveLoadPixelPreservation:
             # (the save pipeline now auto-computes hitboxes for sprites
             # that don't have them, so the saved output includes
             # [sprite.hitbox] and [animation.frame.hitbox] sections)
-            original_normalized = _strip_hitbox_sections(original_content)
+            # (and the save writes the format version 1 header, which the version 0 original lacks)
+            original_normalized = sprite_header_text() + _strip_hitbox_sections(original_content)
             saved_normalized = _strip_hitbox_sections(saved_content)
             assert original_normalized == saved_normalized, (
                 'Saved file should match original file (ignoring hitbox sections).\n'

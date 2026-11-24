@@ -12,6 +12,7 @@ from typing import Any, cast
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
 from glitchygames.sprites.animated import toml_basic_string, toml_pixel_block, toml_tags_line
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows, palette_key_problems
+from glitchygames.sprites.sprite_toml import sprite_header_text, upgrade_sprite_document
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 # Starts the error validate_ai_response gives when a pixel block needs repair. Bitmappy's retry
@@ -34,6 +35,10 @@ You generate sprites in TOML format. \
 Return ONLY raw TOML, no markdown, no code blocks, no explanations.
 
 STATIC SPRITE (single frame):
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "SpriteName"
 tags = ["item", "weapon", "sword"]
@@ -54,6 +59,10 @@ green = 255
 blue = 0
 
 ANIMATED SPRITE (multiple frames):
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "AnimatedSprite"
 
@@ -111,6 +120,8 @@ CRITICAL RULES:
 7. Character set: Use ASCII printable chars
 8. Add per-frame timing when frames should hold different durations
 9. tags: a few lowercase words saying what kind of thing the sprite is, most general first
+10. Start every sprite with the [glitchygames] header exactly as in the examples (kind = "sprite", \
+version = 1)
 
 PER-PIXEL ALPHA (optional):
 [colors."A"]
@@ -241,7 +252,7 @@ def _reconstruct_static_sprite(example: dict[str, Any]) -> str:
         str: The resulting string.
 
     """
-    lines = ['[sprite]']
+    lines = [*sprite_header_text().splitlines(), '[sprite]']
     lines.append(f'name = {toml_basic_string(example.get("name", "unknown"))}')
     lines.extend(_tags_lines(example))
 
@@ -274,7 +285,7 @@ def _reconstruct_animated_sprite(example: dict[str, Any]) -> str:
         str: The resulting string.
 
     """
-    lines = ['[sprite]']
+    lines = [*sprite_header_text().splitlines(), '[sprite]']
     lines.append(f'name = {toml_basic_string(example.get("name", "unknown"))}')
     lines.extend((*_tags_lines(example), ''))
 
@@ -455,6 +466,26 @@ def _check_mixed_format(content: str) -> tuple[bool, str]:
     return True, ''
 
 
+def _header_or_pixel_row_problems(content: str) -> str:
+    """Check a response's ``[glitchygames]`` header, then its pixel rows.
+
+    Returns:
+        '' when the content is not TOML (the checks before this one and the loader handle it as
+        they always have) or all is well; otherwise the header's error (a kind that is not
+        ``sprite``, a version newer than this engine reads, ...) or the pixel rows' error.
+
+    """
+    try:
+        document = tomllib.loads(content)
+    except tomllib.TOMLDecodeError:
+        return ''
+    try:
+        document = upgrade_sprite_document(document=document, source_name='the response')
+    except ValueError as error:
+        return str(error)
+    return pixel_row_problems(document)
+
+
 def pixel_row_problems(data: dict[str, Any]) -> str:
     """Describe every pixel block in parsed sprite TOML that the loader would have to repair.
 
@@ -538,11 +569,7 @@ def validate_ai_response(content: str, *, check_pixel_rows: bool = True) -> tupl
     if not error and re.search(r'(red|green|blue)\s*=\s*\d+\s*,', content):
         error = 'Color values contain commas (should be separate fields)'
     if not error and check_pixel_rows:
-        try:
-            error = pixel_row_problems(tomllib.loads(content))
-        except tomllib.TOMLDecodeError:
-            # Not TOML: the checks above and the loader handle it as they always have
-            error = ''
+        error = _header_or_pixel_row_problems(content)
 
     if error:
         return False, error

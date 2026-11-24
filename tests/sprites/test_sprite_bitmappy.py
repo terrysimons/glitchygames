@@ -501,3 +501,49 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
         large = self._logged_characters(caplog, tmp_path, size=64)
 
         assert large - small < 64
+
+
+# --- Format versioning: the [glitchygames] header --------------------------------------------
+
+
+def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
+    """The static writer (tomli_w) starts the file with the version 1 header."""
+    sprite = BitmappySprite(width=2, height=1, name='pair')
+    sprite.pixels = [(255, 0, 0), (0, 0, 255)]
+    saved_path = tmp_path / 'test.toml'
+
+    sprite._save_static_only(str(saved_path))
+
+    assert saved_path.read_text(encoding='utf-8').startswith(
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+    )
+    assert BitmappySprite().inflate_from_file(str(saved_path))['name'] == 'pair'
+
+
+def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_path):
+    """No header is version 0 and loads; a newer version is refused naming the file."""
+    body = (
+        '[sprite]\nname = "tiny"\npixels = """\nA\n"""\n\n'
+        '[colors."A"]\nred = 255\ngreen = 0\nblue = 0\n'
+    )
+    old_path = tmp_path / 'old.toml'
+    old_path.write_text(body, encoding='utf-8')
+    future_path = tmp_path / 'future.toml'
+    future_path.write_text(
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body, encoding='utf-8'
+    )
+
+    assert BitmappySprite().inflate_from_file(str(old_path))['name'] == 'tiny'
+    with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+        BitmappySprite().inflate_from_file(str(future_path))
+    with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+        BitmappySprite()._load_static_toml(str(future_path))
+
+
+def test_the_ascii_view_of_a_file_refuses_a_header_it_cannot_read(tmp_path):
+    """Rendering a file as text goes through the same header check."""
+    path = tmp_path / 'sound.toml'
+    path.write_text('[glitchygames]\nkind = "sounds"\nversion = 1\n', encoding='utf-8')
+
+    with pytest.raises(ValueError, match="kind must be 'sprite'"):
+        BitmappySprite()._render_file_str(str(path))
