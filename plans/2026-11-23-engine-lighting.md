@@ -224,6 +224,68 @@ lighting is a pure function of recorded state (sprite frames and light positions
   - **Labels on screen** naming the active mode and every setting's value, in the engine's bundled
     font, so it is always clear what is being seen.
 
+### 5.9 Stages, parameters and steering them later (AI-ready, not AI yet)
+
+**(owner)** "Do a basic implementation with the forward thinking of eventually wanting to wire it up
+to the AI engine to have it tweak things in the pre-shader layer to give better results. Don't
+define the feature yet, but think about how that would layer and architect towards it." "All of
+these inputs and outputs and images of them etc should be able to be presented to our AI layer
+with eventual new APIs that give us an ability to steer its behavior." "Generally I like supporting
+multiple options for things that have reasonable use cases."
+
+So the basic implementation is built as **explicit stages driven by parameters**, so a later AI
+layer (Lucid Circuit) can read every stage and steer it by changing parameters, never by changing
+code. **(proposal)** for each point:
+
+1. **Typed stages, each a pure function** of frozen pydantic inputs to a frozen output, cached by
+   its inputs' fingerprint:
+
+   | Stage | In | Out |
+   |---|---|---|
+   | Albedo | the stored, unshaded frame | color and alpha arrays |
+   | Regions | albedo | a region per pixel, and each region's color, area and bounds |
+   | Shape | albedo, regions, `ShapeParameters` | a height field |
+   | Normals | height field, `NormalParameters` | a normal map |
+   | Materials | regions, `MaterialParameters` | per pixel: specular strength, shininess, glow |
+   | Lighting | normals, materials, albedo, the `LightSet` in sprite space, `LightingParameters` | each light's contribution, and their sum |
+   | Output | the sum, `OutputParameters` (mode) | the lit frame (free, or held to the profile with its palette) |
+
+   The "pre-shader layer" the owner names is everything before Lighting: regions, shape, normals
+   and materials, the stages an AI would tune for better results.
+2. **Steering is parameters, in layers.** Each stage's behavior is a parameter model, set per
+   sprite file and, where it makes sense, per region. Values are resolved from layers in order:
+   engine defaults, then the game's code, then (later) AI suggestions. Every resolved value records
+   which layer set it, so a person (or the AI) can see why a sprite looks as it does, and an AI
+   change can be shown, kept or reverted on its own.
+3. **Several strategies per stage, chosen by name** (the owner likes options with real use cases):
+   - Shape: `distance-bevel` (the default, the Zombies-style bevel), `dome`, `cylinder` (for posts,
+     swords held upright), `flat` (signs, bricks, paper), `region-steps` (each color region its own
+     raised plate).
+   - Normals: central differences (default) or a Sobel filter (smoother).
+   - Lighting: Lambert (default, real light), half-Lambert (softer falloff into shadow), toon steps
+     (banded, retro).
+   - Output: free gradients, held to the profile, the scene's choice (the three the owner chose).
+   A strategy is a registered, named function with its own parameter model, so a game picks one by
+   name, and an AI can too.
+4. **Everything is inspectable as data and as images.** Each stage's output can render as a picture
+   (`as_surface()`): albedo, regions in false color, height in grays, normals as RGB, each light's
+   contribution, the sum, the final frame. The debug overlay gets a Lighting panel showing them for
+   the sprite under the cursor. For the AI, the parameters are plain JSON (pydantic models, with a
+   JSON schema), and the images are read only when asked, following the AI introspection rules
+   (`ai_introspection.py`: artwork pixels are never read by default; pictures render on request).
+5. **The steering API is not defined now.** What is built now so it can be later: parameters are
+   serializable, validated and versioned, so a future tool can propose a change as JSON, the model
+   validates it, and the layer records it.
+6. **Which sprites are lit is a policy, also chosen by name** (the owner: different games want
+   different hooks; "I'll take your recommendations"). Built now: `all-animated` (the owner's
+   default: every animated sprite in a lit scene, with a code-side exclude) and `opt-in` (only
+   sprites a game includes), because both are cheap and real games need each. Later, when a game
+   or the AI layer needs it: by sprite group, and the per-sprite key in the file (held for the next
+   format change). The AI layer can use the same policy interface when it is defined.
+
+The order stays the owner's: get the basic stages working fully first, with this shape, and define
+the AI layer afterwards; nothing here waits for it.
+
 ## 6. Sub-plans, in order
 
 1. **Lighting core:** `glitchygames/lighting/` (shape from art, lights, the light model, the cache),
