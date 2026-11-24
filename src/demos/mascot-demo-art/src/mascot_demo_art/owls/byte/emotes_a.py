@@ -20,7 +20,7 @@ def frames(poses: list[Pose]) -> list[list[str]]:
         poses: One pose per frame.
 
     Returns:
-        The frames, each 32 rows of 32 glyphs.
+        The frames, each the owl's FRAME's rows of glyphs.
 
     """
     return [owl_rows(direction='s', pose=pose) for pose in poses]

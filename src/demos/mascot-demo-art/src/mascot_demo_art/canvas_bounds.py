@@ -3,24 +3,28 @@
 Every owl keeps its frame's glyphs in a ``GlyphGrid``, and every read or write of a pixel goes
 through it: ``get(x=..., y=...)`` gives the fill (the transparency key) outside the canvas, and
 ``set(x=..., y=..., glyph=...)`` throws a paint outside away, recording it while a measurement
-runs. ``cells()`` walks the canvas row by row and ``rows()`` gives it as strings. Normally the
-canvas is the frame, 0 to 32 on both axes, and nothing is recorded, so a build is exactly what it
-was before the hook.
+runs. ``cells()`` walks the canvas row by row and ``rows()`` gives it as strings. Coordinates are
+the drawing code's own, its figure in the square from 0 to 31 (``owl_sprite.FIGURE_SIZE``).
+Normally the canvas is the owl's frame (``owl_sprite.OwlFrame``, which holds that square at its
+center: Wyrd's 50x48 frame runs from -9 to 40 across and -8 to 39 down), and nothing is recorded.
 
 The triage tool (``python -m mascot_demo_art.triage clip``) turns the recorder on for
 one build with ``measure_canvas()``: each dropped paint is kept with the drawing module and
-function that drew it. ``measure_canvas(margin=N)`` also raises the canvas by N pixels on every
-side (the frame keeps its coordinates, from -N to 32 + N), so the paints the frame would drop are
-drawn instead and the union of everything a generator draws can be measured: the first step to
-growing an owl's frame to fit it. That holds for a paint the drawing code makes; a fill or scan
-must also loop over the grid's bounds (``cells()``, ``low`` and ``high``), not the frame's size,
-or it stops at the frame and its overflow stays unseen. Every owl's fills and scans do (but two
-regions drawn to the frame by design: Kelvin's breath fog, which fades out at the frame's edge,
-and Tempest's clear outer ring), and a test keeps a fill past the edge drawn into the margin
-(``tests/test_mascot_demo_art_sheet_and_triage.py``). A coordinate the drawing code clamps before
-painting is beyond any check here: eight owls clamp some coordinates to the grid's bounds (Ohm,
-Qubit, Kelvin, Cinder, Puca, Strix, Farad and Wyrd), so with a margin those shapes move out with
-the bounds rather than overflowing, and what the frame would drop of them is not measured.
+function that drew it. ``measure_canvas(margin=N)`` also grows the canvas by N pixels past the
+frame on every side (coordinates stay as they are), so the paints the frame would drop are drawn
+instead and the union of everything a generator draws can be measured: how big the frame must be.
+That holds for a paint the drawing code makes; a fill or scan must also loop over the grid's
+bounds (``cells()``, ``low_x``, ``high_x``, ``low_y`` and ``high_y``), not the frame's size, or
+it stops at the frame and its overflow stays unseen. Every owl's fills and scans do (but two
+regions drawn to the figure's square by design: Kelvin's breath fog, which fades out at its
+edge, and Tempest's clear outer ring), and a test keeps a fill past the edge drawn into the
+margin (``tests/test_mascot_demo_art_sheet_and_triage.py``).
+
+A coordinate the drawing code clamps before painting would be beyond any check here. Eight owls
+(Ohm, Qubit, Kelvin, Cinder, Puca, Strix, Farad and Wyrd) clamped some to the canvas's bounds, so
+a bigger canvas changed their art; the owner chose the grown look (2026-11-24), and each clamp
+now reads the fixed bounds ``GROWN_LOOK_LOW`` and ``GROWN_LOOK_HIGH`` instead of the canvas's, so
+neither a bigger frame nor a measurement's margin changes what they draw.
 
 The recorder counts the grids made while it runs, so the tool can tell an owl whose canvas
 bypasses this module (unmeasured) from a clean one.
@@ -35,7 +39,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.owl_sprite import FRAME_SIZE
+from mascot_demo_art.owl_sprite import FIGURE_SIZE, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -47,15 +51,24 @@ OWLS_PACKAGE: Final = 'mascot_demo_art.owls'
 # What a paint is attributed to when no drawing module is on the stack
 UNATTRIBUTED: Final = '(no drawing module)'
 
+# The bounds the eight clamping owls' clamps read, on both axes (the owner, 2026-11-24): the canvas
+# the triage tool grows at margin 16 around the figure, on which their grown look was approved.
+# Fixed, never the canvas's bounds, so a bigger frame or a measurement only adds room
+GROWN_LOOK_MARGIN: Final = 16
+GROWN_LOOK_LOW: Final = -GROWN_LOOK_MARGIN
+GROWN_LOOK_HIGH: Final = FIGURE_SIZE + GROWN_LOOK_MARGIN
+
 type Cell = tuple[int, int]
+# (first column, past-the-last column, first row, past-the-last row)
+type Bounds = tuple[int, int, int, int]
 
 
 class DroppedPaint(BaseModel):
     """One paint a canvas threw away, and who drew it.
 
     Attributes:
-        x: Its column, in frame coordinates (negative: left of the frame).
-        y: Its row, in frame coordinates (negative: above the frame).
+        x: Its column, in the drawing code's coordinates (the figure is 0..31).
+        y: Its row, in the drawing code's coordinates.
         drawn_by: ``<module>:<function>``: the drawing module's function on the stack (the one
             ``DrawingModule.animations`` names, or a helper it called in that module).
         painter: ``<module>:<function>``: the innermost owl function that painted it (the shape
@@ -86,9 +99,10 @@ class CanvasMeasurement:
         self.margin = margin
         self.drawing_modules = drawing_modules
         self.canvases_made = 0
-        # The frame coordinate of each canvas's first pixel column and row (``-margin``, or for
-        # a grid of larger cells the first whole cell's pixel: ``-2`` for Byte at margin 3)
-        self.canvas_origins: set[int] = set()
+        # The coordinates of each canvas's first pixel column and row (the frame's less the
+        # margin, or for a grid of larger cells the first whole cell's pixel: ``-2`` for Byte's
+        # 32x32 frame at margin 3)
+        self.canvas_origins: set[Cell] = set()
         self.dropped: list[DroppedPaint] = []
 
     def record(self, *, x: int, y: int, caller: FrameType | None) -> None:
@@ -143,28 +157,34 @@ _ACTIVE_MEASUREMENT: ContextVar[CanvasMeasurement | None] = ContextVar(
 )
 
 
-def canvas_extent() -> tuple[int, int]:
-    """Return the canvas's first and past-the-last coordinate, the same on both axes.
+def canvas_extent(*, frame: OwlFrame) -> Bounds:
+    """Return a canvas's bounds: the owl's frame, grown by a running measurement's margin.
 
-    A canvas calls this once, when it is made: ``(0, 32)`` normally, ``(-N, 32 + N)`` while
-    ``measure_canvas(margin=N)`` runs.
+    A canvas calls this once, when it is made: ``frame.bounds()`` normally, each side N pixels
+    further out while ``measure_canvas(margin=N)`` runs.
+
+    Args:
+        frame: The owl's frame.
 
     Returns:
-        (low, high): a pixel is on the canvas when ``low <= x < high`` and ``low <= y < high``.
+        (first column, past-the-last column, first row, past-the-last row), in the drawing
+        code's coordinates.
 
     """
+    low_x, high_x, low_y, high_y = frame.bounds()
     measurement = _ACTIVE_MEASUREMENT.get()
     if measurement is None:
-        return (0, FRAME_SIZE)
+        return (low_x, high_x, low_y, high_y)
     measurement.canvases_made += 1
-    return (-measurement.margin, FRAME_SIZE + measurement.margin)
+    margin = measurement.margin
+    return (low_x - margin, high_x + margin, low_y - margin, high_y + margin)
 
 
-def record_canvas_origin(*, origin: int) -> None:
+def record_canvas_origin(*, origin: Cell) -> None:
     """Note where a canvas made while measuring starts (nothing happens unless one runs).
 
     Args:
-        origin: The frame coordinate of the canvas's first pixel, on both axes.
+        origin: The coordinates of the canvas's first pixel column and row.
 
     """
     measurement = _ACTIVE_MEASUREMENT.get()
@@ -176,8 +196,8 @@ def record_dropped_paint(*, x: int, y: int) -> None:
     """Note a paint a canvas threw away (nothing happens unless a measurement runs).
 
     Args:
-        x: Its column, in frame coordinates.
-        y: Its row, in frame coordinates.
+        x: Its column, in the drawing code's coordinates.
+        y: Its row, in the drawing code's coordinates.
 
     """
     measurement = _ACTIVE_MEASUREMENT.get()
@@ -211,33 +231,69 @@ def measure_canvas(
 class GlyphGrid[Glyph: str | None = str]:
     """An owl canvas's glyphs, over the bounds ``canvas_extent()`` gives when it is made.
 
-    Coordinates are the frame's (the frame is 0..31 on both axes, whatever the bounds); a pixel
-    is on the canvas when ``low <= x < high`` and ``low <= y < high``. A glyph is a palette
-    character, or None for an owl whose layers mark empty pixels so (Grimwire's).
+    Coordinates are the drawing code's (its figure is 0..31 on both axes, whatever the bounds); a
+    pixel is on the canvas when ``low_x <= x < high_x`` and ``low_y <= y < high_y``. A glyph is a
+    palette character, or None for an owl whose layers mark empty pixels so (Grimwire's).
 
     An owl drawn in cells larger than a pixel (Byte's 2x2) gives ``cell_pixels``: coordinates
     are then cells, the bounds the cells the canvas holds whole (a measurement's odd margin loses
     its outer pixel), and a dropped paint is recorded at its cell's top-left pixel.
     """
 
-    __slots__ = ('_glyphs', 'cell_pixels', 'fill', 'high', 'low')
+    __slots__ = ('_glyphs', 'cell_pixels', 'fill', 'high_x', 'high_y', 'low_x', 'low_y')
 
-    def __init__(self, *, fill: Glyph, cell_pixels: int = 1) -> None:
+    def __init__(self, *, fill: Glyph, frame: OwlFrame, cell_pixels: int = 1) -> None:
         """Start with every pixel ``fill`` (the owl's transparency key, or None).
 
         Args:
             fill: What every pixel starts as.
+            frame: The owl's frame (its ``FRAME``), which the canvas covers.
             cell_pixels: How many pixels wide and tall each of the grid's cells is.
 
+        Raises:
+            ValueError: If the frame does not split into whole cells.
+
         """
-        frame_low, frame_high = canvas_extent()
-        self.low = -(-frame_low // cell_pixels)
-        self.high = frame_high // cell_pixels
+        low_x, high_x, low_y, high_y = canvas_extent(frame=frame)
+        if any(bound % cell_pixels for bound in frame.bounds()):
+            message = f'a {frame.width}x{frame.height} frame is not whole {cell_pixels}-pixel cells'
+            raise ValueError(message)
+        self.low_x = -(-low_x // cell_pixels)
+        self.high_x = high_x // cell_pixels
+        self.low_y = -(-low_y // cell_pixels)
+        self.high_y = high_y // cell_pixels
         self.cell_pixels = cell_pixels
-        record_canvas_origin(origin=self.low * cell_pixels)
+        record_canvas_origin(origin=(self.low_x * cell_pixels, self.low_y * cell_pixels))
         self.fill: Glyph = fill
-        span = self.high - self.low
-        self._glyphs: list[list[Glyph]] = [[fill] * span for _ in range(span)]
+        width = self.high_x - self.low_x
+        self._glyphs: list[list[Glyph]] = [[fill] * width for _ in range(self.high_y - self.low_y)]
+
+    def bounds(self) -> Bounds:
+        """Return the canvas's bounds.
+
+        Returns:
+            (first column, past-the-last column, first row, past-the-last row).
+
+        """
+        return (self.low_x, self.high_x, self.low_y, self.high_y)
+
+    def columns(self) -> range:
+        """Return the canvas's columns, left to right.
+
+        Returns:
+            The columns.
+
+        """
+        return range(self.low_x, self.high_x)
+
+    def row_numbers(self) -> range:
+        """Return the canvas's rows, top to bottom.
+
+        Returns:
+            The rows.
+
+        """
+        return range(self.low_y, self.high_y)
 
     def contains(self, *, x: int, y: int) -> bool:
         """Return whether a pixel is on the canvas.
@@ -246,7 +302,7 @@ class GlyphGrid[Glyph: str | None = str]:
             True for a pixel on the canvas.
 
         """
-        return self.low <= x < self.high and self.low <= y < self.high
+        return self.low_x <= x < self.high_x and self.low_y <= y < self.high_y
 
     def cells(self) -> Iterator[Cell]:
         """Yield every pixel of the canvas, row by row, top to bottom and left to right.
@@ -255,8 +311,8 @@ class GlyphGrid[Glyph: str | None = str]:
             Each (x, y).
 
         """
-        for y in range(self.low, self.high):
-            for x in range(self.low, self.high):
+        for y in range(self.low_y, self.high_y):
+            for x in range(self.low_x, self.high_x):
                 yield (x, y)
 
     def get(self, *, x: int, y: int) -> Glyph:
@@ -266,14 +322,14 @@ class GlyphGrid[Glyph: str | None = str]:
             The glyph.
 
         """
-        if self.low <= x < self.high and self.low <= y < self.high:
-            return self._glyphs[y - self.low][x - self.low]
+        if self.low_x <= x < self.high_x and self.low_y <= y < self.high_y:
+            return self._glyphs[y - self.low_y][x - self.low_x]
         return self.fill
 
     def set(self, *, x: int, y: int, glyph: Glyph) -> None:
         """Paint a pixel; one outside the canvas is thrown away (recorded while measured)."""
-        if self.low <= x < self.high and self.low <= y < self.high:
-            self._glyphs[y - self.low][x - self.low] = glyph
+        if self.low_x <= x < self.high_x and self.low_y <= y < self.high_y:
+            self._glyphs[y - self.low_y][x - self.low_x] = glyph
         else:
             record_dropped_paint(x=x * self.cell_pixels, y=y * self.cell_pixels)
 
@@ -284,14 +340,14 @@ class GlyphGrid[Glyph: str | None = str]:
             ValueError: If the two grids have different bounds.
 
         """
-        if (other.low, other.high) != (self.low, self.high):
-            message = f'bounds differ: {(other.low, other.high)} and {(self.low, self.high)}'
+        if other.bounds() != self.bounds():
+            message = f'bounds differ: {other.bounds()} and {self.bounds()}'
             raise ValueError(message)
         for x, y in self.cells():
             self.set(x=x, y=y, glyph=other.get(x=x, y=y))
 
     def rows(self, *, empty: str = '') -> list[str]:
-        """Return the canvas as strings of glyphs, top to bottom (32 of 32 unless measured).
+        """Return the canvas as strings of glyphs, top to bottom (the frame, unless measured).
 
         Args:
             empty: What a None pixel is written as (only a grid of ``str | None`` holds one).

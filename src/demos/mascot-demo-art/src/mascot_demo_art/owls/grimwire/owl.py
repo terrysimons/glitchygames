@@ -1,4 +1,4 @@
-"""Grimwire: the scholarly owl.  Palette and reusable drawing functions (32x32 glyph grids).
+"""Grimwire: the scholarly owl.  Palette and reusable drawing functions (glyph grids).
 
 Everything is drawn in a canonical "facing east" frame.  West-facing directions set
 ``Canvas.mirror``: ``Canvas.put`` flips x on write and the shading light is flipped with it, so
@@ -6,7 +6,7 @@ the light stays at the upper left of the screen and nothing reads backwards.
 
 Layers (bottom to top): shadow, body (outlined from its silhouette), effects (never outlined).
 Call ``finish(canvas, halo=...)`` last: it composes the layers, adds the outline and the halo and
-returns 32 strings of 32 glyphs.  See MODEL.md for the API and the glyph reservations.
+returns the frame as strings of glyphs.  See MODEL.md for the API and the glyph reservations.
 """
 
 from __future__ import annotations
@@ -19,15 +19,17 @@ from typing import TYPE_CHECKING, Final, Literal
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, FIGURE_SIZE, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
 
 __all__ = ['DIRECTIONS']
 
-SIZE: Final = FRAME_SIZE
+SIZE: Final = FIGURE_SIZE
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=38, height=40)
 OUTLINE: Final = 'o'
 
 type Cell = tuple[int, int]
@@ -326,7 +328,7 @@ class Panel(BaseModel):
 
 
 class Canvas:
-    """Three 32x32 layers plus the mirror flag; ``put`` takes canonical coordinates."""
+    """Three layers over the frame plus the mirror flag; ``put`` takes canonical coordinates."""
 
     def __init__(self, *, mirror: bool = False) -> None:
         """Make an empty canvas.
@@ -339,7 +341,8 @@ class Canvas:
         self.light_x = 1 if mirror else -1  # canonical x direction of the light
         # Each layer is a canvas_bounds.GlyphGrid, None where empty: it makes every bounds check
         self.layers: dict[str, GlyphGrid[str | None]] = {
-            name: GlyphGrid[str | None](fill=None) for name in ('shadow', 'body', 'effects')
+            name: GlyphGrid[str | None](fill=None, frame=FRAME)
+            for name in ('shadow', 'body', 'effects')
         }
 
     def screen_column(self, column: int) -> int:
@@ -370,8 +373,7 @@ class Canvas:
             The columns.
 
         """
-        grid = self.layers['body']
-        return range(grid.low, grid.high)
+        return self.layers['body'].columns()
 
     def put(self, *, x: float, y: float, glyph: str, layer: str = 'body') -> None:
         """Write a glyph at canonical coordinates (truncated to cells; off canvas is dropped)."""
@@ -1276,13 +1278,13 @@ def _add_halo(grid: GlyphGrid[str | None], *, outline: set[Cell], halo: int) -> 
 
 
 def finish(canvas: Canvas, *, halo: int = 1) -> list[str]:
-    """Compose layers, add the outline and halo, and return 32 strings of 32 glyphs.
+    """Compose layers, add the outline and halo, and return the frame as strings of glyphs.
 
     Returns:
-        The 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
-    grid = GlyphGrid[str | None](fill=None)
+    grid = GlyphGrid[str | None](fill=None, frame=FRAME)
     grid.copy_from(other=canvas.layers['shadow'])
     outline = _add_outline(grid, body=canvas.layers['body'])
     if halo:
@@ -1306,7 +1308,7 @@ def draw_owl(
     """Draw the whole owl for one pose, in the standard layer order.
 
     Returns:
-        The 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     canvas = new_canvas(pose.direction)

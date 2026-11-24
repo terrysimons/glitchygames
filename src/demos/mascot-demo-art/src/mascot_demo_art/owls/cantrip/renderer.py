@@ -5,8 +5,8 @@ from collections.abc import Iterable, Sequence
 from typing import Final
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owl_sprite import FRAME_SIZE
-from mascot_demo_art.owls.cantrip.canvas import KEY, Canvas, blit, put
+from mascot_demo_art.owl_sprite import FIGURE_SIZE
+from mascot_demo_art.owls.cantrip.canvas import FRAME, KEY, Canvas, blit, put
 from mascot_demo_art.owls.cantrip.eyes import (
     draw_blush,
     draw_eye,
@@ -39,8 +39,8 @@ STAR_STEADY: Final = 1
 STAR_FLASH: Final = 2
 BIG_STAR_FLASH: Final = ('.Y.', 'YyY', '.Y.')
 BIG_STAR_STEADY: Final = ('.y.', 'yYy', '.y.')
-# Pixels the frame's center column sits at
-CENTER_COLUMN: Final = FRAME_SIZE // 2
+# The column the figure's center sits at
+CENTER_COLUMN: Final = FIGURE_SIZE // 2
 
 type Overlay = tuple[Sequence[str], int, int]
 
@@ -92,7 +92,7 @@ def outline(canvas: Canvas) -> Canvas:
         A new canvas: every key pixel beside an owl pixel becomes the outline glyph.
 
     """
-    result = GlyphGrid(fill=KEY)
+    result = GlyphGrid(fill=KEY, frame=FRAME)
     result.copy_from(other=canvas)
     for column, row in canvas.cells():
         if canvas.get(x=column, y=row) != KEY:
@@ -110,15 +110,15 @@ def render(pose: Pose) -> Canvas:
     """Render one frame of the owl in a pose.
 
     Returns:
-        The 32 by 32 canvas, outlined, before any overlay.
+        The canvas (Cantrip's frame), outlined, before any overlay.
 
     """
     parts, stars, head_center = build_parts(pose)
     renderer = Renderer(pose)
-    canvas = GlyphGrid(fill=KEY)
+    canvas = GlyphGrid(fill=KEY, frame=FRAME)
     glyphs, identity = renderer.cast(parts, canvas=canvas)
     for column, row in canvas.cells():
-        canvas.set(x=column, y=row, glyph=str(glyphs[row - canvas.low][column - canvas.low]))
+        canvas.set(x=column, y=row, glyph=str(glyphs[row - canvas.low_y][column - canvas.low_x]))
     keys = [part.key for part in parts]
     face_parts = {index for index, key in enumerate(keys) if key in FACE_KEYS}
     hat_parts = {index for index, key in enumerate(keys) if key == HAT_KEY}
@@ -156,7 +156,7 @@ def make_frame(
     ``behind`` art goes first (only where nothing is), then ``overlays``.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     canvas = render(pose)

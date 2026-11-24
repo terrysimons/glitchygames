@@ -1,4 +1,4 @@
-"""Watt: palette and drawing API for the 32x32 glyph-grid owl.
+"""Watt: palette and drawing API for the glyph-grid owl.
 
 Design: a little owl (the small, round, flat-headed species): stocky, warm cream and butter yellow,
 a broad flat-topped head with no ear tufts, big round yellow eyes under white brow stripes, and a
@@ -11,7 +11,8 @@ left, and every part (bulb, eyes, beak, nape spots, wings) is placed on the shap
 eight directions come from one code path and cannot drift apart. The pipeline shape (Pose, Canvas,
 yaw model, wing code) follows the earlier owls (Nixie, Hertz); the drawing is Watt's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -50,7 +51,7 @@ from mascot_demo_art.drawing.wings import (
     side_wing_samples,
     side_wing_shape,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, check_eye_name
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame, check_eye_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -123,8 +124,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=36, height=38)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 WING: Final = 'kKnN'
 # Feather ramps: the cream face and chest, the butter sides, the amber back and crown
@@ -1200,7 +1203,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

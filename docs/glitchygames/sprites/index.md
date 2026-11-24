@@ -213,7 +213,8 @@ glyph means. `SPRITE_GLYPHS` (`glitchygames.sprites`) is the ordered list writer
 ## The Mascot demo
 
 `uv run mascot-demo` (`src/demos/mascot-demo/`) shows animated sprites in play: the 33 candidate
-mascots of Lucid Circuit, owls from Nixie and Grimwire to Púca and Ogham, each a TOML sprite of 32 by 32 pixel frames
+mascots of Lucid Circuit, owls from Nixie and Grimwire to Púca and Ogham, each a TOML sprite whose
+frames hold its whole drawing (one size per owl, the figure centered, from 32x32 to 50x48 pixels)
 with 34 animations (`idle_`, `walk_` and `fly_` in each of the eight directions `s`, `se`, `e`,
 `ne`, `n`, `nw`, `w`, `sw`, and ten emotes). The sprite files are package data, loaded with
 `SpriteFactory.load_sprite` and drawn at a whole `scale`; the scene picks the animation by name

@@ -5,6 +5,7 @@ from mascot_demo_art.owls.qubit import emotes_a, emotes_b, idle, locomotion, par
 
 CHARACTER = OwlCharacter(
     stem='qubit',
+    frame=parts.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

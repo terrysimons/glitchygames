@@ -1,4 +1,4 @@
-"""Farad: palette and drawing API for the 32x32 glyph-grid owl.
+"""Farad: palette and drawing API for the glyph-grid owl.
 
 Farad is the capacitance owl: a barrel-shaped owl that is a capacitor can. A dark blue printed
 sleeve, a brushed-aluminum top with a scored cross vent (the crest, with four little vent tabs
@@ -12,7 +12,8 @@ can and its height, so the eight directions come from one code path and cannot d
 structure (Pose model, canvas, wing code, module API) follows Hertz's owl.py; the drawing is
 Farad's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_LOW
 from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
 from mascot_demo_art.drawing.geometry import (
     CAMERA_PITCH,
@@ -46,7 +48,7 @@ from mascot_demo_art.drawing.wings import (
     side_wing_level,
     side_wing_samples,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -148,8 +150,10 @@ type Vector = tuple[float, float, float]
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('zx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=32, height=42)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 # --------------------------------------------------------------------------------------
 # Geometry helpers
@@ -295,8 +299,8 @@ def draw_shadow(canvas: Canvas, *, center_x: float, scale: float = 1.0) -> None:
     """Soft two-ring ground shadow in the last rows. Paints empty pixels only."""
     if scale <= SHADOW_THRESHOLD:
         return
-    for y in range(SHADOW_FIRST_ROW, canvas.grid.high):
-        for x in range(canvas.grid.low, canvas.grid.high):
+    for y in range(SHADOW_FIRST_ROW, canvas.grid.high_y):
+        for x in canvas.grid.columns():
             across = (x + 0.5 - center_x) / (8.6 * scale)
             upward = (y + 0.5 - SHADOW_CENTER_Y) / (1.9 * scale)
             squared = across * across + upward * upward
@@ -692,6 +696,9 @@ def top_glyph(*, across: float, upward: float) -> str:
 # Vent tabs: arms of the cross; resting tabs this tall; a side tab gets a second column
 VENT_ARMS: Final = 4
 VENT_TAB_HEIGHT: Final = 2.0
+# A vent tab reaches no higher than this row, -16 (the owner's grown look, 2026-11-24: fixed,
+# never the canvas's bounds)
+VENT_TAB_TOP_ROW: Final = GROWN_LOOK_LOW
 VENT_SIDE_TAB: Final = 0.5
 
 
@@ -716,8 +723,8 @@ def draw_vent(canvas: Canvas, *, yaw: float, pose: Pose, center: Point, radius: 
             continue  # resting near tabs lie flat on the top face
         count = max(1, round(lift + 0.4))
         count = max(
-            1, min(count, round(base_y - 0.5) - canvas.grid.low)
-        )  # never clipped by the top edge
+            1, min(count, round(base_y - 0.5) - VENT_TAB_TOP_ROW)
+        )  # never above VENT_TAB_TOP_ROW
         cell_x, cell_y = to_cell(x=base_x, y=base_y)
         outward = 1 if unit_x > 0 else -1
         for step in range(count):
@@ -1068,7 +1075,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

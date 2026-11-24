@@ -1,4 +1,4 @@
-"""Wyrd: palette and drawing API for the 32x32 glyph-grid owl.
+"""Wyrd: palette and drawing API for the glyph-grid owl.
 
 Design: a great gray owl, named for fate. A huge round head that is almost all facial disc, with
 concentric rings of ash gray and silver around two small yellow eyes (no ear tufts), a pale
@@ -12,7 +12,8 @@ upper left, and every part (eyes, rings, bow-tie, beak, wings) is placed on the 
 so the eight directions come from one code path and cannot drift apart. The pose model and
 sheet pipeline follow Hertz's and Nixie's owl.py; the drawing is Wyrd's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 import math
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, GROWN_LOOK_LOW
 from mascot_demo_art.drawing import canvas as shared_canvas
 from mascot_demo_art.drawing.geometry import (
     AMBIENT,
@@ -36,6 +38,7 @@ from mascot_demo_art.drawing.geometry import (
 from mascot_demo_art.owl_sprite import (
     DIRECTIONS,
     TRANSPARENCY_KEY,
+    OwlFrame,
     check_eye_name,
     reserved_module_glyphs,
 )
@@ -99,8 +102,12 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=50, height=48)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(
+    frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS
+)
 
 FEATHER: Final = '12345'
 RING_DARK: Final = '678'
@@ -871,6 +878,12 @@ FOLDED_THREAD_ELEVATION: Final = -44.0
 BEAD_WHITE_HOT: Final = 0.06
 BEAD_HOT: Final = 0.14
 THREAD_GOLD_END: Final = 0.7
+# A thread is drawn only in these columns and rows, both included (the owner's grown look,
+# 2026-11-24: fixed, never the canvas's bounds): x from -15 to 46, y from -16 to 45
+THREAD_LEFT: Final = GROWN_LOOK_LOW + 1
+THREAD_RIGHT: Final = GROWN_LOOK_HIGH - 2
+THREAD_TOP: Final = GROWN_LOOK_LOW
+THREAD_BOTTOM: Final = GROWN_LOOK_HIGH - 3
 
 
 def folded_wing_threads(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) -> None:
@@ -917,7 +930,6 @@ def draw_threads(canvas: Canvas, pose: Pose) -> None:
     """
     if pose.thread <= FAINT:
         return
-    grid = canvas.grid
     for index, (start_x, start_y, direction_x, direction_y) in enumerate(canvas.threads):
         length = (6.0 + 2.0 * abs(direction_x)) * pose.thread
         magnitude = math.hypot(direction_x, direction_y) or 1.0
@@ -938,8 +950,8 @@ def draw_threads(canvas: Canvas, pose: Pose) -> None:
             if (x, y) == previous:
                 continue
             previous = (x, y)
-            # Threads stay clear of the canvas's sides and bottom rows (its bounds, not the frame's)
-            if not (grid.low + 1 <= x <= grid.high - 2 and grid.low <= y <= grid.high - 3):
+            # Threads stay inside THREAD_AREA (the grown look's: fixed, not the canvas's bounds)
+            if not (THREAD_LEFT <= x <= THREAD_RIGHT and THREAD_TOP <= y <= THREAD_BOTTOM):
                 continue
             if canvas.get(x=x, y=y) == KEY or canvas.get(x=x, y=y) in SOFT_GLYPHS:
                 canvas.paint(x=x, y=y, glyph=_thread_glyph(distance=abs(along - bead), along=along))
@@ -1178,7 +1190,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

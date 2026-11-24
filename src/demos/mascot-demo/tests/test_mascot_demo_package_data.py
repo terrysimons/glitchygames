@@ -16,6 +16,7 @@ import pytest
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from glitchygames.testing import sprite_files
 from mascot_demo import game
 
@@ -77,7 +78,8 @@ EXPECTED_ANIMATION_NAMES = {
     *EMOTES,
 }
 ANIMATION_COUNT = 34
-FRAME_SIZE = 32
+# Every owl's figure is drawn in a square this many pixels a side, at the center of its frame
+FIGURE_SIZE = game.FIGURE_SIZE
 
 
 @pytest.fixture
@@ -144,16 +146,25 @@ def test_no_two_owls_share_a_name_or_a_file():
 
 @pytest.mark.usefixtures('real_display')
 @pytest.mark.parametrize('sprite_file', SPRITE_FILES, ids=lambda path: path.name)
-def test_each_owl_has_every_animation_and_32_pixel_frames(sprite_file):
-    """Each owl has exactly the 34 animations, every frame 32 by 32 pixels."""
+def test_each_owl_has_every_animation_and_one_frame_size_around_its_figure(sprite_file):
+    """Each owl has exactly the 34 animations, all its frames one size the demo can center.
+
+    Owls' frames differ in size (each holds everything its owl draws), but one owl's never do,
+    and each is at least the figure's square and even both ways, so the figure the demo centers
+    sits on whole pixels.
+    """
     sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
 
     assert len(sprite.animation_names) == ANIMATION_COUNT
     assert set(sprite.animation_names) == EXPECTED_ANIMATION_NAMES
+    sizes = set()
     for name, frames in sprite.animations.items():
         assert frames, f'{name} has no frames'
-        for frame in frames:
-            assert frame.image.get_size() == (FRAME_SIZE, FRAME_SIZE), name
+        sizes.update(frame.image.get_size() for frame in frames)
+    ((width, height),) = sizes
+    assert width >= FIGURE_SIZE
+    assert height >= FIGURE_SIZE
+    assert width % 2 == height % 2 == 0
 
 
 @pytest.mark.parametrize('sprite_file', SPRITE_FILES, ids=lambda path: path.name)
@@ -197,3 +208,84 @@ def test_sprite_survives_a_save_round_trip(sprite_file, tmp_path):
     sprite_files.check_transitions_survive_a_save_round_trip(
         sprite_file=sprite_file, directory=tmp_path
     )
+
+
+@pytest.mark.parametrize('sprite_file', SPRITE_FILES, ids=lambda path: path.name)
+def test_the_start_of_each_owl_file_gives_its_name_and_frame_size(sprite_file):
+    """``owl_summary`` reads only the file's start: it agrees with the engine's whole parse."""
+    document = parse_sprite_toml(
+        text=sprite_file.read_text(encoding='utf-8'), source_name=sprite_file.name
+    )
+    rows = document['animation'][0]['frame'][0]['pixels'].split()
+
+    summary = game.owl_summary(path=sprite_file)
+
+    assert (summary.name, summary.width, summary.height) == (
+        document['sprite']['name'],
+        len(rows[0]),
+        len(rows),
+    )
+
+
+def test_a_crlf_copy_of_an_owl_file_gives_the_same_summary(tmp_path):
+    """Windows line ends (written with ``newline`` as CR LF) read as the shipped file does."""
+    shipped = SPRITES_DIRECTORY / 'wyrd.toml'
+    copy = tmp_path / 'wyrd.toml'
+    copy.write_text(shipped.read_text(encoding='utf-8'), encoding='utf-8', newline='\r\n')
+    assert b'\r\n' in copy.read_bytes()
+
+    assert game.owl_summary(path=copy) == game.owl_summary(path=shipped)
+
+
+def without_table(*, text: str, header: str) -> str:
+    """Return a sprite file's text without one table: its header line up to the next table.
+
+    Returns:
+        The text.
+
+    """
+    start = text.index(header)
+    end = text.index('\n[', start + len(header)) + 1
+    return text[:start] + text[end:]
+
+
+@pytest.mark.parametrize(
+    ('change', 'refusal'),
+    [
+        (
+            lambda text: without_table(text=text, header='[sprite]\n'),
+            r'cut\.toml: no \[sprite\] name',
+        ),
+        (
+            lambda text: text[: text.index('[[animation]]')],
+            r'cut\.toml: no \[\[animation\]\]',
+        ),
+        (
+            lambda text: text[: text.index('[[animation.frame]]')],
+            r'cut\.toml: its first animation has no \[\[animation\.frame\]\]',
+        ),
+        (
+            lambda text: text.replace('pixels = """', 'colour = """', 1),
+            r'cut\.toml: its first frame has no pixels',
+        ),
+    ],
+    ids=['no sprite table', 'no animation', 'no frame', 'no pixels'],
+)
+def test_a_sprite_file_missing_what_the_demo_reads_is_refused_by_name(tmp_path, change, refusal):
+    """No ``[sprite]``, no ``[[animation]]``, no frame or no pixels: refused naming the file."""
+    text = (SPRITES_DIRECTORY / 'byte.toml').read_text(encoding='utf-8')
+    cut = tmp_path / 'cut.toml'
+    cut.write_text(change(text), encoding='utf-8')
+
+    with pytest.raises(game.SpriteFileStartError, match=refusal):
+        game.owl_summary(path=cut)
+
+
+def test_a_sprite_file_cut_inside_its_first_frame_is_refused_by_the_engines_reader(tmp_path):
+    """Cut inside the pixels, no closing marker is found: the whole text is not valid TOML."""
+    text = (SPRITES_DIRECTORY / 'byte.toml').read_text(encoding='utf-8')
+    cut = tmp_path / 'cut.toml'
+    cut.write_text(text[: text.index('pixels = """') + 100], encoding='utf-8')
+
+    with pytest.raises(ValueError, match=r'cut\.toml is not valid TOML'):
+        game.owl_summary(path=cut)

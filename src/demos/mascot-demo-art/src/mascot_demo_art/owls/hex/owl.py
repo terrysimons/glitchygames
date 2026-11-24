@@ -1,4 +1,4 @@
-"""Hex: palette and drawing API for the 32x32 glyph-grid owl.
+"""Hex: palette and drawing API for the glyph-grid owl.
 
 Design: an angular witch owl. Near-black feathers tiled with a honeycomb of faint teal hexagon
 edges (a few cells lit toxic green), deep-teal wings with sawtooth tips, one tall crest tuft
@@ -11,7 +11,8 @@ model; the pipeline was copied and the drawing is Hex's own): shaded ellipsoids 
 upper left, every part placed on the sphere by angle, so the eight directions share one code
 path and west views are rendered, not mirrored.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -48,6 +49,7 @@ from mascot_demo_art.drawing.wings import (
 from mascot_demo_art.owl_sprite import (
     DIRECTIONS,
     TRANSPARENCY_KEY,
+    OwlFrame,
     check_eye_name,
     reserved_module_glyphs,
 )
@@ -115,8 +117,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=36, height=42)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 EYE_HALF_WIDTH: Final = 22.0  # degrees of azimuth
 EYE_HALF_HEIGHT: Final = 27.0  # degrees of elevation
@@ -973,7 +977,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

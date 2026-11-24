@@ -1,11 +1,12 @@
 """The owls' shared canvas: a frame of glyphs to paint, outline and give a halo.
 
-An owl makes one ``Canvas`` per frame from its ``CanvasSettings``: the glyphs that are its own
-(its transparency key, its outline, its soft glyphs, its halo's two rings) come from the
-settings, never from a module of the canvas's, so each owl's canvas paints in its own glyphs. The
-canvas's glyphs are a ``canvas_bounds.GlyphGrid``, which makes every bounds check: the frame,
-unless the triage tool's measurement grows the canvas past it on every side (frame coordinates
-stay as they are), so every fill and scan here loops over the grid's cells, not the frame's size.
+An owl makes one ``Canvas`` per frame from its ``CanvasSettings``: its frame and the glyphs that
+are its own (its transparency key, its outline, its soft glyphs, its halo's two rings) come from
+the settings, never from a module of the canvas's, so each owl's canvas is its own size and paints
+in its own glyphs. The canvas's glyphs are a ``canvas_bounds.GlyphGrid``, which makes every bounds
+check: the owl's frame, unless the triage tool's measurement grows the canvas past it on every
+side (coordinates stay as they are), so every fill and scan here loops over the grid's cells, not
+a size of its own.
 
 This was a near-identical class in 25 owls (each with its own key and soft glyphs in module
 constants). Six subclass it for what they add: Strix (a torn scanline), Henry (its coils' tips),
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.owl_sprite import OwlFrame  # ruff: ignore[typing-only-first-party-import] - pydantic reads it at runtime
 
 if TYPE_CHECKING:
     from mascot_demo_art.drawing.geometry import Cell
@@ -34,9 +36,10 @@ HALO_NEAR_RING: Final = 0.5
 
 
 class CanvasSettings(BaseModel):
-    """The glyphs an owl's canvas paints with: one per owl, passed to each ``Canvas`` it makes.
+    """An owl's canvas: its frame and the glyphs it paints with, passed to each ``Canvas`` it makes.
 
     Attributes:
+        frame: The owl's frame (its ``FRAME``, which its ``OwlCharacter`` gives the build too).
         transparency_key: What every pixel starts as, and what counts as empty.
         soft_glyphs: Glyphs that are not part of the silhouette (halos, glows, shadows): the
             outline is drawn around solid pixels only.
@@ -49,6 +52,7 @@ class CanvasSettings(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
+    frame: OwlFrame
     transparency_key: str
     soft_glyphs: frozenset[str] = frozenset()
     outline_glyph: str = 'o'
@@ -60,8 +64,8 @@ class CanvasSettings(BaseModel):
 class Canvas:
     """A frame's grid of glyphs. Out-of-range writes are dropped (and recorded while measured).
 
-    Its bounds are its ``GlyphGrid``'s: the frame (``owl_sprite.FRAME_SIZE`` square), or more
-    while the triage tool's measurement grows it.
+    Its bounds are its ``GlyphGrid``'s: the owl's frame (``CanvasSettings.frame``), or more while
+    the triage tool's measurement grows it.
     """
 
     def __init__(self, *, settings: CanvasSettings) -> None:
@@ -72,7 +76,7 @@ class Canvas:
 
         """
         self.settings = settings
-        self.grid = GlyphGrid(fill=settings.transparency_key)
+        self.grid = GlyphGrid(fill=settings.transparency_key, frame=settings.frame)
 
     def get(self, *, x: int, y: int) -> str:
         """Return the glyph at a pixel (the key outside the canvas).
@@ -101,7 +105,7 @@ class Canvas:
             self.grid.set(x=x, y=y, glyph=glyph)
 
     def rows(self) -> list[str]:
-        """Return the canvas as strings of glyphs, top to bottom (the frame's size, or more).
+        """Return the canvas as strings of glyphs, top to bottom (the owl's frame, or more).
 
         Returns:
             The rows.

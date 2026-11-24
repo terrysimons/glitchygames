@@ -1,4 +1,4 @@
-"""Puca: palette and drawing API for the 32x32 glyph-grid owl.
+"""Puca: palette and drawing API for the glyph-grid owl.
 
 Design: a sleek, upright, ink-black owl, the folklore trickster. Black feathers with an indigo
 sheen and a staggered scale texture, a faintly lighter face mask, two glowing gold eyes with
@@ -13,7 +13,8 @@ so the eight directions come from one code path and cannot drift apart. The stru
 the earlier owls' owl.py (same sheet format and pose model, adapted from Hertz); the drawing is
 Puca's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_LOW
 from mascot_demo_art.drawing.canvas import HALO_THRESHOLD, Canvas, CanvasSettings
 from mascot_demo_art.drawing.geometry import (
     LIGHT,
@@ -47,7 +49,12 @@ from mascot_demo_art.drawing.wings import (
     side_wing_shape,
     spread_wing_samples,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, reserved_module_glyphs
+from mascot_demo_art.owl_sprite import (
+    DIRECTIONS,
+    TRANSPARENCY_KEY,
+    OwlFrame,
+    reserved_module_glyphs,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -113,8 +120,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=38, height=46)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 EYE_HALF_WIDTH: Final = 21.0  # degrees of azimuth
 EYE_HALF_HEIGHT: Final = 36.0  # degrees of elevation
@@ -619,6 +628,10 @@ def draw_wings(canvas: Canvas, *, yaw: float, pose: Pose, center: Point, in_fron
             _wing(canvas, yaw=yaw, pose=pose, side=side, center=center)
 
 
+# The ears' tips, the horns and the mane's strands stay at this row or below, one row under the
+# grown-look bounds' top so an outline fits (the owner's grown look, 2026-11-24: fixed, never the
+# canvas's bounds): row -15
+TOP_ROW: Final = GROWN_LOOK_LOW + 1
 HORN_PATH: Final = ((0, 0), (1, -1), (2, -1), (2, -2), (2, -3), (1, -4))
 # The first horn pixels are dark bone; the last is pale; a horn needs this many pixels to show
 HORN_DARK_PIXELS: Final = 2
@@ -673,8 +686,7 @@ def _ear_width(*, fraction: float, pose: Pose) -> tuple[int, str]:
 def _ears(canvas: Canvas, *, head: Head, pose: Pose) -> None:
     """Two ear tufts; with pose.hare they grow into long, bending hare ears."""
     height = max(1, round(3.0 + pose.tuft_lift + 4.0 * pose.hare))
-    # The ear stays one row below the canvas's top edge, so its outline fits
-    top_row = canvas.grid.low + 1
+    top_row = TOP_ROW
     for side in (-1, 1):
         base_x, base_y, _ = _project_on_head(
             head=head,
@@ -719,8 +731,7 @@ def _horns(canvas: Canvas, *, head: Head, pose: Pose) -> None:
     count = round(pose.goat * len(HORN_PATH))
     if count < HORN_MINIMUM_PIXELS:
         return
-    # A horn stays one row below the canvas's top edge, so its outline fits
-    top_row = canvas.grid.low + 1
+    top_row = TOP_ROW
     for side in (-1, 1):
         base_x, base_y, _ = _project_on_head(
             head=head,
@@ -742,8 +753,7 @@ def _mane_strands(canvas: Canvas, *, head: Head, pose: Pose) -> None:
     facing_x = math.sin(math.radians(head.yaw))
     front_amount = abs(math.cos(math.radians(head.yaw)))
     ripple = math.sin(2.0 * math.pi * pose.tail_phase)
-    # A strand's tip stays one row below the canvas's top edge, so its outline fits
-    top_row = canvas.grid.low + 1
+    top_row = TOP_ROW
     for index, position in enumerate(MANE_POSITIONS):
         azimuth = head.yaw if position >= 0.0 else head.yaw + 180.0
         base_x, base_y, _ = _project_on_head(
@@ -1172,7 +1182,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

@@ -15,6 +15,7 @@ from glitchygames.exit_codes import ExitCode
 from mascot_demo_art import triage
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.owls.cantrip import character, eyes, parts, raycast
+from mascot_demo_art.owls.cantrip.canvas import FRAME
 
 
 def frame(direction: str = 's', **fields: object) -> list[str]:
@@ -79,11 +80,12 @@ def test_no_shadow_draws_no_ground_shadow():
 
 def test_a_pixel_off_the_canvas_belongs_to_no_part():
     """A cast's part lookup off the canvas is no part, not the pixel a negative index wraps to."""
-    canvas = GlyphGrid(fill=parts.KEY)
-    identity = np.zeros((canvas.high - canvas.low, canvas.high - canvas.low), dtype=np.int64)
+    canvas = GlyphGrid(fill=parts.KEY, frame=FRAME)
+    low_x, high_x, low_y, high_y = canvas.bounds()
+    identity = np.zeros((high_y - low_y, high_x - low_x), dtype=np.int64)
 
-    assert raycast.part_index_at(identity, canvas, column=-1, row=0) == raycast.NO_PART
-    assert raycast.part_index_at(identity, canvas, column=0, row=0) == 0
+    assert raycast.part_index_at(identity, canvas, column=low_x - 1, row=low_y) == raycast.NO_PART
+    assert raycast.part_index_at(identity, canvas, column=low_x, row=low_y) == 0
 
 
 def test_triage_pose_draws_cross_eyes_and_refuses_an_unknown_style(tmp_path, run_art_tool):
@@ -125,10 +127,10 @@ def test_a_cheek_turned_away_gets_no_blush_even_beside_a_visible_eye():
     """
     pose = parts.Pose(direction='n', blush=1)
     _parts, _stars, head_center = parts.build_parts(pose)
-    canvas = GlyphGrid(fill=parts.KEY)
+    canvas = GlyphGrid(fill=parts.KEY, frame=FRAME)
 
     eyes.draw_blush(
         canvas, side=1, pose=pose, renderer=raycast.Renderer(pose), head_center=head_center
     )
 
-    assert canvas.rows() == GlyphGrid(fill=parts.KEY).rows()
+    assert canvas.rows() == GlyphGrid(fill=parts.KEY, frame=FRAME).rows()

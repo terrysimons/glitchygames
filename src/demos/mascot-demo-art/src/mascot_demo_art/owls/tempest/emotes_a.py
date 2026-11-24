@@ -64,7 +64,7 @@ def happy_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     hop = abs(math.sin(math.pi * index / 4))  # two hops per loop
@@ -114,7 +114,7 @@ def laugh_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     shake = (1.0, -1.0)[index % 2]
@@ -162,7 +162,7 @@ def love_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     sway = wave(index)
@@ -209,7 +209,7 @@ def surprised_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     # frame 0 calm, 1 the jolt (big zap, flash), 2-3 rebound, then wide-eyed freeze
@@ -253,7 +253,7 @@ def confused_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     tilt = wave(index)

@@ -10,7 +10,7 @@ import pydantic
 import pytest
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owls.ohm.parts import KEY, EyePlacement, Pose, draw_eye, draw_ohm
+from mascot_demo_art.owls.ohm.parts import FRAME, KEY, EyePlacement, Pose, draw_eye, draw_ohm
 
 
 def test_no_shadow_draws_none_and_only_the_shadow_rows_change():
@@ -56,7 +56,7 @@ def eye_rows(*, side: int) -> list[str]:
         The canvas's rows.
 
     """
-    canvas = GlyphGrid(fill=KEY)
+    canvas = GlyphGrid(fill=KEY, frame=FRAME)
     draw_eye(
         canvas,
         pose=Pose(slant=1.0),
@@ -71,10 +71,12 @@ def test_an_eye_at_the_faces_center_takes_its_inner_corner_from_its_side():
     left = eye_rows(side=-1)
     right = eye_rows(side=1)
 
-    assert left != GlyphGrid(fill=KEY).rows()
+    assert left != GlyphGrid(fill=KEY, frame=FRAME).rows()
     assert left != right
     # The lid's slant mirrors (the eye's outline and lid glyphs), the glint stays upper left
     lid = 'oTr'
-    left_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[13:19]) for row in left]
-    right_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[13:19]) for row in right]
+    # Columns 13 to 18 of the figure, in rows that start at the frame's first column
+    eye = slice(13 + FRAME.figure_left, 19 + FRAME.figure_left)
+    left_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[eye]) for row in left]
+    right_lid = [''.join(glyph if glyph in lid else KEY for glyph in row[eye]) for row in right]
     assert left_lid == [row[::-1] for row in right_lid]

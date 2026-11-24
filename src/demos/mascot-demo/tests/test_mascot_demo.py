@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
+import tomllib
 from typing import TYPE_CHECKING
 
 import pygame
@@ -262,10 +263,15 @@ def test_only_nixie_is_loaded_and_shown_at_the_start(scene: mascot_demo.Game) ->
 
 
 def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_demo.Game) -> None:
-    """On the default window the owl is drawn 6 times as big (192 pixels), whole on screen."""
+    """On the default window the owl is drawn 6 times as big (a 192-pixel figure), whole on screen.
+
+    Nixie's frame is 40 by 46 pixels (its figure's 32-pixel square at the center, and room for
+    everything it draws around it), so 240 by 276 on screen.
+    """
     assert scene.active_owl.scale == scene.owl_scale == 6
+    assert scene.figure_size == 192
     owl_rect = scene.active_owl.rect
-    assert owl_rect.size == (192, 192)
+    assert owl_rect.size == (240, 276)
     assert pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE).contains(owl_rect)
 
 
@@ -641,6 +647,121 @@ def test_tab_cycles_through_every_owl_and_back_to_the_first(scene: mascot_demo.G
         assert scene.name_line.text == OWL_NAMES[expected_index]
 
 
+def test_every_owl_figure_lands_in_the_same_place(scene: mascot_demo.Game) -> None:
+    """Owls' frames differ in size, but each figure is at its frame's center: nothing jumps.
+
+    Every owl's frame is centered on the same point, at a whole pixel (its sides are even), so
+    each figure's 32-pixel square, and its feet in it, land where every other owl's does; the
+    name stays on the same line below the figure.
+    """
+    center = scene.active_owl.rect.center
+    name_top = scene.name_line.rect.top
+    sizes = set()
+    for _ in OWL_NAMES:
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+        owl_rect = scene.active_owl.rect
+        sizes.add(owl_rect.size)
+
+        assert owl_rect.center == center
+        step = 2 * scene.owl_scale
+        assert owl_rect.width % step == owl_rect.height % step == 0
+        figure = pygame.Rect(0, 0, scene.figure_size, scene.figure_size)
+        figure.center = center
+        assert owl_rect.contains(figure)
+        assert scene.name_line.rect.top == name_top
+    # The test means something only if the owls' frames do differ
+    assert len(sizes) > 1
+
+
+# The four corners, as the keys that drive the owl into each
+CORNERS = {
+    'top-left': (pygame.KSCAN_LEFT, pygame.KSCAN_UP),
+    'top-right': (pygame.KSCAN_RIGHT, pygame.KSCAN_UP),
+    'bottom-left': (pygame.KSCAN_LEFT, pygame.KSCAN_DOWN),
+    'bottom-right': (pygame.KSCAN_RIGHT, pygame.KSCAN_DOWN),
+}
+
+
+@pytest.mark.parametrize('corner', sorted(CORNERS))
+def test_tab_in_a_corner_keeps_every_owl_on_screen_and_in_place(
+    scene: mascot_demo.Game, corner: str
+) -> None:
+    """Pressed into a corner, Tab through all 33 owls: none off screen, none ever moves.
+
+    The limits are every owl's, not the active one's (the largest frame and the tallest name),
+    so after Tab the next owl is whole on screen where the last one was, and a step further into
+    the corner moves nothing (it would jump if the limits changed with the owl).
+    """
+    window = pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE)
+    hold(*CORNERS[corner], fly=True)
+    for _ in range(60):
+        frame(scene)
+    position = (scene.position_x, scene.position_y)
+    for _ in OWL_NAMES:
+        hold()
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+
+        assert (scene.position_x, scene.position_y) == position, scene.active_owl.name
+        assert window.contains(scene.active_owl.rect), scene.active_owl.name
+        assert window.contains(scene.name_line.rect), scene.active_owl.name
+        hold(*CORNERS[corner])
+        frame(scene)
+        assert (scene.position_x, scene.position_y) == position, scene.active_owl.name
+
+
+def test_the_limits_are_the_largest_frame_and_the_tallest_name(scene: mascot_demo.Game) -> None:
+    """The edge limits come from every owl's sprite file: the widest and tallest frames.
+
+    Read here with the full TOML parser, independently of how the demo reads them.
+    """
+    widths, heights, name_heights = [], [], []
+    for file_name in mascot_demo.game.OWL_FILES:
+        text = (mascot_demo.game.SPRITE_DIRECTORY / file_name).read_text(encoding='utf-8')
+        document = tomllib.loads(text)
+        rows = document['animation'][0]['frame'][0]['pixels'].split()
+        widths.append(len(rows[0]))
+        heights.append(len(rows))
+        name_heights.append(scene.font.size(document['sprite']['name'])[1])
+
+    assert scene.largest_frame == (max(widths), max(heights)) == (50, 48)
+    assert scene.tallest_name_height == max(name_heights)
+    assert scene.name_room() == mascot_demo.game.NAME_GAP + max(name_heights)
+
+
+@pytest.mark.parametrize('owl_name', ['Wyrd', 'Ferro', 'Byte'])
+def test_every_owl_size_stops_at_the_edges_of_the_window(
+    scene: mascot_demo.Game, owl_name: str
+) -> None:
+    """The widest (Wyrd), tallest (Ferro) and smallest (Byte) frames stay whole on screen.
+
+    Each stops where the largest frame (Wyrd's 50x48) would touch the edge, centered on the same
+    point, so a smaller owl stops short of the edge by half the difference.
+    """
+    while scene.active_owl.name != owl_name:
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+    window = pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE)
+    owl_rect = scene.active_owl.rect
+    gap_x = (50 * scene.owl_scale - owl_rect.width) // 2
+    gap_y = (48 * scene.owl_scale - owl_rect.height) // 2
+    for keys in (
+        (pygame.KSCAN_LEFT, pygame.KSCAN_UP),
+        (pygame.KSCAN_RIGHT, pygame.KSCAN_DOWN),
+    ):
+        hold(*keys, fly=True)
+        for _ in range(60):
+            frame(scene)
+        owl_rect = scene.active_owl.rect
+        assert window.contains(owl_rect)
+        assert window.contains(scene.name_line.rect)
+        if keys[0] == pygame.KSCAN_LEFT:
+            assert (owl_rect.left, owl_rect.top) == (gap_x, gap_y)
+        else:
+            assert (window.right - owl_rect.right, window.bottom - owl_rect.bottom) == (
+                gap_x,
+                gap_y,
+            )
+
+
 def test_shift_tab_goes_back_through_the_owls(scene: mascot_demo.Game) -> None:
     """Shift+Tab shows the previous owl: from Nixie, the last one, then back down."""
     for expected_index in [len(OWL_NAMES) - 1, len(OWL_NAMES) - 2]:
@@ -782,9 +903,10 @@ def test_the_other_owl_is_drawn_after_tab(scene: mascot_demo.Game) -> None:
 
 
 def test_the_owl_is_smaller_in_a_smaller_window(small_scene: mascot_demo.Game) -> None:
-    """The scale follows the window height: 240 high gives 3 times."""
+    """The scale follows the window height: 240 high gives 3 times (Nixie's 40x46 frame)."""
     assert small_scene.owl_scale == 3
-    assert small_scene.active_owl.rect.size == (96, 96)
+    assert small_scene.figure_size == 96
+    assert small_scene.active_owl.rect.size == (120, 138)
 
 
 def test_args_adds_the_version_flag() -> None:

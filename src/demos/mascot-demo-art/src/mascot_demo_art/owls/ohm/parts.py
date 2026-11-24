@@ -6,7 +6,8 @@ directions consistent (and the west directions lit from the upper left rather th
 hand-drawing eight bodies.  The Omega halo is a billboard: it is the same in every direction, so it
 never mirrors.
 
-Conventions: x grows right, y grows down, a canvas is 32 rows of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a canvas
+is the owl's FRAME (the figure at its center).
 """
 
 from __future__ import annotations
@@ -17,9 +18,9 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, GROWN_LOOK_LOW, GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -32,6 +33,8 @@ type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=42, height=34)
 # Azimuth of the facing direction: 0 faces the viewer, 90 faces screen-right, 180 faces away.
 THETA: Final = {'s': 0, 'se': 45, 'e': 90, 'ne': 135, 'n': 180, 'nw': -135, 'w': -90, 'sw': -45}
 
@@ -210,8 +213,17 @@ WING_FEATHER_SPACING: Final = 0.8
 WING_TIP_SPACING: Final = 1.7
 WING_EDGE_OFFSET: Final = 0.9
 WING_WEB_FRACTION: Final = 0.6
-# Spread wings keep this distance to the canvas edge: (left, right, top, bottom)
+# Spread wings' feather tips keep this distance inside the grown-look bounds: (left, right, top,
+# bottom)
 WING_MARGIN: Final = (3.4, 3.4, 2.5, 2.0)
+# The area the wing tips stay in (the owner's grown look, 2026-11-24: fixed, never the canvas's
+# bounds): lowest and highest x, lowest and highest y, so -12.6 to 44.6 and -13.5 to 46.0
+WING_AREA: Final = (
+    GROWN_LOOK_LOW + WING_MARGIN[0],
+    GROWN_LOOK_HIGH - WING_MARGIN[1],
+    GROWN_LOOK_LOW + WING_MARGIN[2],
+    GROWN_LOOK_HIGH - WING_MARGIN[3],
+)
 
 # Small bitmaps for the emotes ('.' is transparent).
 HEART: Final = ['.f.8.', '88888', '.888.', '..9..']
@@ -332,10 +344,10 @@ def new_canvas() -> Canvas:
     """Return a canvas of transparency key.
 
     Returns:
-        32 rows of 32 key glyphs.
+        A ``GlyphGrid`` of key glyphs over Ohm's frame (or more while the triage tool measures).
 
     """
-    return GlyphGrid(fill=KEY)
+    return GlyphGrid(fill=KEY, frame=FRAME)
 
 
 def put(canvas: Canvas, *, x: float, y: float, glyph: str) -> None:
@@ -391,8 +403,9 @@ def fill_polygon(canvas: Canvas, *, points: list[Point], glyph: str) -> None:
     """Fill a convex-ish polygon with one glyph."""
     columns = [point[0] for point in points]
     rows = [point[1] for point in points]
-    for y in range(max(canvas.low, int(min(rows))), min(canvas.high, int(max(rows)) + 1)):
-        for x in range(max(canvas.low, int(min(columns))), min(canvas.high, int(max(columns)) + 1)):
+    low_x, high_x, low_y, high_y = canvas.bounds()
+    for y in range(max(low_y, int(min(rows))), min(high_y, int(max(rows)) + 1)):
+        for x in range(max(low_x, int(min(columns))), min(high_x, int(max(columns)) + 1)):
             if point_in_polygon(x=x + 0.5, y=y + 0.5, points=points):
                 canvas.set(x=x, y=y, glyph=glyph)
 
@@ -583,7 +596,7 @@ def draw_tail(canvas: Canvas, *, frame: BodyFrame) -> None:
     top = frame.center_y + frame.radius_y - 3 + (1 if math.cos(frame.theta) < 0 else -1)
     for row in range(TAIL_ROWS):
         half = 2.8 + row * 0.5
-        for x in range(canvas.low, canvas.high):
+        for x in canvas.columns():
             if abs(x + 0.5 - center_x) <= half:
                 glyph = 'T' if row < TAIL_SOLID_ROWS else 't'
                 if abs(x + 0.5 - center_x) < TAIL_SPINE_WIDTH and row > 0:
@@ -1043,23 +1056,7 @@ def _wing_fan(pose: Pose, frame: BodyFrame, *, side_x: float, side_z: float) -> 
     )
 
 
-def _wing_area(canvas: Canvas) -> tuple[float, float, float, float]:
-    """Return the area the wing tips stay in: the canvas less ``WING_MARGIN``.
-
-    Returns:
-        (lowest x, highest x, lowest y, highest y).
-
-    """
-    margin_left, margin_right, margin_top, margin_bottom = WING_MARGIN
-    return (
-        canvas.low + margin_left,
-        canvas.high - margin_right,
-        canvas.low + margin_top,
-        canvas.high - margin_bottom,
-    )
-
-
-def _wing_feathers(canvas: Canvas, fan: WingFan) -> list[tuple[Point, Point]]:
+def _wing_feathers(fan: WingFan) -> list[tuple[Point, Point]]:
     """Return each feather's root and tip.
 
     Returns:
@@ -1069,7 +1066,7 @@ def _wing_feathers(canvas: Canvas, fan: WingFan) -> list[tuple[Point, Point]]:
     direction_x, direction_y = fan.direction
     normal_x, normal_y = fan.normal
     shoulder_x, shoulder_y = fan.shoulder
-    low_x, high_x, low_y, high_y = _wing_area(canvas)
+    low_x, high_x, low_y, high_y = WING_AREA
     feathers: list[tuple[Point, Point]] = []
     for feather in range(WING_FEATHERS):
         offset = feather - 2
@@ -1094,7 +1091,7 @@ def _paint_wing_layer(layer: Canvas, *, fan: WingFan) -> None:
     shades = ('h', 'Q', 'Q', 'q', 'q') if fan.underside else ('R', 'r', 'r', 'T', 'T')
     if fan.far:
         shades = tuple(WING_FAR_DIM.get(shade, shade) for shade in shades)
-    feathers = _wing_feathers(layer, fan)
+    feathers = _wing_feathers(fan)
     web = [feathers[0][0], _blend(*feathers[0]), _blend(*feathers[-1]), feathers[-1][0]]
     fill_polygon(layer, points=web, glyph=shades[2])
     normal_x, normal_y = fan.normal
@@ -1155,7 +1152,7 @@ def draw_ohm(pose: Pose, extras: Extras | None = None) -> list[str]:
         extras: Draws props over the finished owl (emote hearts, sparkles), before the outline.
 
     Returns:
-        The frame's 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     canvas = new_canvas()
@@ -1219,7 +1216,7 @@ def finish(canvas: Canvas, *, pose: Pose, halo: HaloShape) -> list[str]:
     """Outline the owl and add the halo's soft glow.
 
     Returns:
-        The frame's 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     result = _outlined(canvas)

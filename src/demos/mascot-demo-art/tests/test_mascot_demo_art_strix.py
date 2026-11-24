@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import pytest
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, measure_canvas
 from mascot_demo_art.owl_sprite import OwlSpriteError
 from mascot_demo_art.owls.strix import emotes_b, owl
 from mascot_demo_art.owls.strix.owl import Pose, owl_rows
@@ -41,23 +42,29 @@ def test_a_glitch_over_one_empty_row_tears_only_the_other():
 
     canvas.glitch(first_row=10, shift=2)
 
-    rows = canvas.rows()
-    assert rows[10][12] == '4'
-    assert rows[10][13] == 'c'
-    assert rows[11] == owl.KEY * len(rows[11])
+    assert canvas.get(x=12, y=10) == '4'
+    assert canvas.get(x=13, y=10) == 'c'
+    assert {canvas.get(x=x, y=11) for x in canvas.grid.columns()} == {owl.KEY}
 
 
 def test_a_glitch_drops_a_pixel_it_would_push_into_the_margin():
-    """A pixel shifted within GLITCH_MARGIN of the canvas's side is dropped, not wrapped."""
-    canvas = blank_canvas()
-    canvas.paint(x=27, y=10, glyph='4')
+    """A pixel shifted within GLITCH_MARGIN of the grown look's side is dropped, not wrapped.
+
+    The side is fixed (``GROWN_LOOK_HIGH``, 48: the owner's grown look), not the canvas's: on a
+    canvas grown past it, a pixel pushed to 46 is still dropped and one pushed to 45 kept.
+    """
+    with measure_canvas(drawing_modules=frozenset(), margin=20):
+        canvas = blank_canvas()
+    assert canvas.grid.high_x > GROWN_LOOK_HIGH
+    canvas.paint(x=42, y=10, glyph='4')
     canvas.paint(x=10, y=10, glyph='4')
+    canvas.paint(x=41, y=11, glyph='4')
 
     canvas.glitch(first_row=10, shift=4)
 
-    rows = canvas.rows()
-    assert rows[10][14] == '4'
-    assert '4' not in rows[10][15:]
+    assert canvas.get(x=14, y=10) == '4'
+    assert canvas.get(x=45, y=11) == '4'
+    assert '4' not in {canvas.get(x=x, y=10) for x in range(15, canvas.grid.high_x)}
 
 
 def test_no_shadow_draws_no_ground_shadow():

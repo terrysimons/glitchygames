@@ -5,6 +5,7 @@ from mascot_demo_art.owls.relay import emotes_a, emotes_b, idle, locomotion, par
 
 CHARACTER = OwlCharacter(
     stem='relay',
+    frame=parts.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

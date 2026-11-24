@@ -7,6 +7,7 @@ from mascot_demo_art.owl_sprite import (
     PosePreview,
 )
 from mascot_demo_art.owls.cantrip import (
+    canvas,
     emotes_a,
     emotes_b,
     idle,
@@ -20,7 +21,7 @@ def preview_rows(direction: str, pose: parts.Pose) -> list[str]:
     """Return a pose's frame facing a direction (the pose's own direction is replaced).
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     return renderer.rows_of(renderer.render(pose.model_copy(update={'direction': direction})))
@@ -28,6 +29,7 @@ def preview_rows(direction: str, pose: parts.Pose) -> list[str]:
 
 CHARACTER = OwlCharacter(
     stem='cantrip',
+    frame=canvas.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

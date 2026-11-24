@@ -5,6 +5,7 @@ from mascot_demo_art.owls.ohm import emotes_a, emotes_b, idle, locomotion, parts
 
 CHARACTER = OwlCharacter(
     stem='ohm',
+    frame=parts.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

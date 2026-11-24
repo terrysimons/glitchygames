@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.owls.grimwire.owl import (
+    FRAME,
     LENS_SOCKET_HALF_HEIGHT,
     RUNE_CORE_RADIUS,
     Canvas,
@@ -212,7 +213,7 @@ def render(scene: Scene, *, extras: Sequence[Effect] = ()) -> list[str]:
     """Draw one south-facing frame.
 
     Returns:
-        The 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     pose = Pose(
@@ -238,14 +239,14 @@ def render(scene: Scene, *, extras: Sequence[Effect] = ()) -> list[str]:
         draw_wings_spread(canvas, pose, flap=scene.flap)
     draw_head(canvas, pose)
     draw_eyes_custom(canvas, pose, scene.eyes or ({}, {}))
-    before_brows = GlyphGrid[str | None](fill=None)
+    before_brows = GlyphGrid[str | None](fill=None, frame=FRAME)
     before_brows.copy_from(other=canvas.layers['body'])
     draw_brows(
         canvas, pose, left_raise=scene.brows[0], right_raise=scene.brows[1], slant=scene.slant
     )
     if scene.brow_gap:
         body = canvas.layers['body']
-        for y in range(body.low, body.high):
+        for y in body.row_numbers():
             for x in BROW_GAP_COLUMNS:
                 body.set(x=x, y=y, glyph=before_brows.get(x=x, y=y))
     if scene.blush:

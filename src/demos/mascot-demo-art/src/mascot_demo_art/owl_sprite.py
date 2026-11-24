@@ -1,7 +1,8 @@
 """Assemble an owl's sprite file from its drawing modules: the one build every owl shares.
 
 An owl's drawing modules each give ``animations()``, a list of ``(namespace, frame interval,
-frames)`` where a frame is 32 rows of 32 palette characters, and may add colors of their own.
+frames)`` where a frame is its ``OwlFrame``'s rows of palette characters (``height`` rows of
+``width``), and may add colors of their own.
 ``sprite_text`` puts the animations in the demo's order (idle, walk and fly in each direction,
 then the ten emotes), checks every frame and color, and writes the file with the engine's writer
 (``write_sprite_toml``) in the form the engine saves: the version header, every frame naming its
@@ -10,7 +11,7 @@ needed, so the build runs anywhere.
 """
 
 from collections.abc import Callable, Collection, Mapping  # ruff: ignore[typing-only-standard-library-import] - pydantic reads them at runtime
-from typing import Any, Final
+from typing import Annotated, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -19,8 +20,9 @@ from glitchygames.sprites.sprite_file_schema import validate_sprite_file
 from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
 from mascot_demo_art.roster import display_name
 
-# Every owl frame is this many pixels square
-FRAME_SIZE: Final = 32
+# The square every owl's drawing code draws its figure in, in its own coordinates (0 to 31 on both
+# axes): the owls' frame until 2026-11-24. Each owl's frame (``OwlFrame``) holds it at its center
+FIGURE_SIZE: Final = 32
 # 8-bit+ (the NES's 64-color master palette) allows 64 colors per sprite, the key among them
 MAXIMUM_COLORS: Final = 64
 PROFILE: Final = '8-bit+'
@@ -65,6 +67,56 @@ type Color = tuple[int, int, int, int]
 
 class OwlSpriteError(ValueError):
     """An owl's drawing modules give something its sprite file cannot hold."""
+
+
+class OwlFrame(BaseModel):
+    """An owl's frame: the size of every frame in its sprite file, its figure at the center.
+
+    One per owl, its one source: the owl's canvases (``CanvasSettings.frame``, or a whole canvas
+    of its own) and its ``OwlCharacter`` read the same ``FRAME`` constant, and the build refuses a
+    frame of another size. The drawing code keeps drawing in its own coordinates, its figure in
+    the ``FIGURE_SIZE`` square from 0 to 31, and the frame pads that square by the same number of
+    pixels on opposite sides (the owner asked, 2026-11-23, for each owl's frame to hold everything
+    it draws in every frame of every animation). So the figure's anchor is the frame's center:
+    the demo places an owl by its frame's center, its figure lands where every other owl's does
+    (the feet on one ground line, nothing jumping when Tab switches owls), and a mirrored view
+    (Grimwire's) maps the frame onto itself. Both sides are even, so the center is a whole pixel.
+
+    Attributes:
+        width: The frame's width in pixels: even, and at least ``FIGURE_SIZE``.
+        height: Its height in pixels: even, and at least ``FIGURE_SIZE``.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    width: Annotated[int, Field(ge=FIGURE_SIZE, multiple_of=2)]
+    height: Annotated[int, Field(ge=FIGURE_SIZE, multiple_of=2)]
+
+    @property
+    def figure_left(self) -> int:
+        """The frame column the figure's column 0 is drawn in (the padding on each side)."""
+        return (self.width - FIGURE_SIZE) // 2
+
+    @property
+    def figure_top(self) -> int:
+        """The frame row the figure's row 0 is drawn in (the padding above and below)."""
+        return (self.height - FIGURE_SIZE) // 2
+
+    def bounds(self) -> tuple[int, int, int, int]:
+        """Return the frame in the drawing code's coordinates, where the figure is 0 to 31.
+
+        Returns:
+            (first column, past-the-last column, first row, past-the-last row): a pixel is in
+            the frame when ``first <= x < past_the_last`` on each axis.
+
+        """
+        return (
+            -self.figure_left,
+            self.width - self.figure_left,
+            -self.figure_top,
+            self.height - self.figure_top,
+        )
 
 
 class DrawingModule(BaseModel):
@@ -125,7 +177,7 @@ class PosePreview(BaseModel):
 
     Attributes:
         pose_class: The owl's pose model; ``pose`` builds one from the fields it is given.
-        draw: (direction, pose) -> the frame's 32 rows.
+        draw: (direction, pose) -> the frame's rows.
 
     """
 
@@ -136,11 +188,13 @@ class PosePreview(BaseModel):
 
 
 class OwlCharacter(BaseModel):
-    """An owl: its file stem, base palette, transparency key and drawing modules."""
+    """An owl: its file stem, frame, base palette, transparency key and drawing modules."""
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     stem: str
+    # The size of every frame (the owl's ``FRAME``, which its canvases read too)
+    frame: OwlFrame
     palette: Mapping[str, Color]
     transparency_key: str
     modules: tuple[DrawingModule, ...]
@@ -244,19 +298,22 @@ def _with_alpha(*, color: tuple[int, ...]) -> Color:
             raise OwlSpriteError(message)
 
 
-def used_characters(*, animations: list[Animation], palette: Mapping[str, Color]) -> set[str]:
+def used_characters(
+    *, animations: list[Animation], palette: Mapping[str, Color], frame: OwlFrame
+) -> set[str]:
     """Check every frame's shape and return the palette characters the frames use.
 
     Args:
         animations: The animations.
         palette: The palette.
+        frame: The owl's frame, the size every frame must be.
 
     Returns:
         The characters used.
 
     Raises:
-        OwlSpriteError: If an animation has no frames, a frame is not 32 by 32, or a frame uses
-            a character the palette lacks.
+        OwlSpriteError: If an animation has no frames, a frame is not the owl's frame's size, or
+            a frame uses a character the palette lacks.
 
     """
     used: set[str] = set()
@@ -265,8 +322,8 @@ def used_characters(*, animations: list[Animation], palette: Mapping[str, Color]
             message = f'{namespace}: no frames'
             raise OwlSpriteError(message)
         for frame_index, rows in enumerate(frames):
-            if len(rows) != FRAME_SIZE or any(len(row) != FRAME_SIZE for row in rows):
-                message = f'{namespace} frame {frame_index}: not {FRAME_SIZE}x{FRAME_SIZE}'
+            if len(rows) != frame.height or any(len(row) != frame.width for row in rows):
+                message = f'{namespace} frame {frame_index}: not {frame.width}x{frame.height}'
                 raise OwlSpriteError(message)
             for row in rows:
                 used.update(row)
@@ -327,7 +384,7 @@ def sprite_document(*, character: OwlCharacter, only: str | None = None) -> dict
 
     """
     animations, palette = collect_animations(character=character, only=only)
-    used = used_characters(animations=animations, palette=palette)
+    used = used_characters(animations=animations, palette=palette, frame=character.frame)
     check_character_rules(character=character, animations=animations, used=used)
     key = character.transparency_key
     characters = (

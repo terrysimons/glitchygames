@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ast
 import difflib
+import importlib
 import shutil
 from pathlib import Path
 
@@ -22,11 +23,13 @@ from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from mascot_demo_art import add_owls_to_demo, build, demo_files, roster, sheet
 from mascot_demo_art.owl_sprite import (
     BRIEF_CHARACTERS,
+    FIGURE_SIZE,
     MAXIMUM_COLORS,
     RESERVABLE_CHARACTERS,
     TRANSPARENCY_KEY,
     DrawingModule,
     OwlCharacter,
+    OwlFrame,
     OwlSpriteError,
     animation_order,
     collect_animations,
@@ -242,10 +245,11 @@ MISSING_DEPENDENCY_CHARACTER = 'import no_such_dependency\n'
 NO_CHARACTER = 'NAME = "nameless"\n'
 # An owl whose only frame is 31 pixels wide, so its sprite file cannot hold it
 NARROW_FRAME_CHARACTER = """
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, DrawingModule, OwlCharacter
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, DrawingModule, OwlCharacter, OwlFrame
 
 CHARACTER = OwlCharacter(
     stem='narrow',
+    frame=OwlFrame(width=32, height=32),
     palette={TRANSPARENCY_KEY: (255, 0, 255, 255)},
     transparency_key=TRANSPARENCY_KEY,
     modules=(
@@ -555,6 +559,8 @@ OPTION_CASE_PALETTE = {
     '#': (250, 250, 250, 255),
 }
 FRAME_PIXELS = 32
+# The frame of the made-up owls here: the figure's square, padded by nothing
+SQUARE_FRAME = OwlFrame(width=FRAME_PIXELS, height=FRAME_PIXELS)
 # A pixel on each side of a frame, and one well inside it
 EDGE_PIXELS = {
     'top': (5, 0),
@@ -599,6 +605,7 @@ def build_option_case(
     """
     character = OwlCharacter(
         stem='diode',
+        frame=SQUARE_FRAME,
         palette=OPTION_CASE_PALETTE,
         transparency_key=TRANSPARENCY_KEY,
         modules=(DrawingModule(name='idle', animations=lambda: animations),),
@@ -724,8 +731,9 @@ def one_module_owl(
     animations: list[tuple[str, float, list[list[str]]]] | None = None,
     extension: dict[str, tuple[int, ...]] | None = None,
     reserved: str | None = None,
+    frame: OwlFrame = SQUARE_FRAME,
 ) -> OwlCharacter:
-    """Return an owl of one module: by default one idle frame of the key, nothing added.
+    """Return an owl of one module: by default one 32x32 idle frame of the key, nothing added.
 
     Returns:
         The owl.
@@ -734,6 +742,7 @@ def one_module_owl(
     frames = animations or [('idle_s', 0.5, [option_frame(pixels={})])]
     return OwlCharacter(
         stem='diode',
+        frame=frame,
         palette=palette or {TRANSPARENCY_KEY: (255, 0, 255, 255)},
         transparency_key=TRANSPARENCY_KEY,
         modules=(
@@ -797,6 +806,137 @@ def test_frames_the_sprite_file_cannot_hold_are_refused(animations, refusal):
         sprite_document(character=one_module_owl(animations=animations))
 
     assert str(refused.value) == refusal
+
+
+def test_a_frame_of_another_size_than_the_owls_frame_is_refused():
+    """The owl's ``frame`` is the one size: a 32x32 frame from an owl of 34x36 is refused."""
+    owl = one_module_owl(frame=OwlFrame(width=34, height=36))
+
+    with pytest.raises(OwlSpriteError) as refused:
+        sprite_document(character=owl)
+
+    assert str(refused.value) == 'idle_s frame 0: not 34x36'
+
+
+def test_an_owls_frame_holds_its_figure_at_its_center():
+    """A 50x48 frame pads the figure's 32-pixel square by 9 across and 8 down, on both sides."""
+    frame = OwlFrame(width=50, height=48)
+
+    assert (frame.figure_left, frame.figure_top) == (9, 8)
+    # In the drawing code's coordinates (the figure 0..31), as a canvas covers it
+    assert frame.bounds() == (-9, 41, -8, 40)
+    low_x, high_x, low_y, high_y = frame.bounds()
+    assert (high_x - low_x, high_y - low_y) == (50, 48)
+    # The figure's square is at the center: as much frame on each side of it
+    assert -low_x == high_x - FIGURE_SIZE
+    assert -low_y == high_y - FIGURE_SIZE
+
+
+@pytest.mark.parametrize(('width', 'height'), [(31, 32), (32, 30), (33, 32), (32, 35)], ids=str)
+def test_a_frame_smaller_than_the_figure_or_of_an_odd_side_is_refused(width, height):
+    """An odd side has no whole-pixel center for the figure; a side under 32 cannot hold it."""
+    with pytest.raises(ValueError, match='OwlFrame'):
+        OwlFrame(width=width, height=height)
+
+
+# Every owl's frame, (width, height): each holds everything its owl draws in every frame of
+# every animation, measured with triage clip --margin and padded evenly around the figure so
+# nothing touches the frame's edge (the owner, 2026-11-23 and 2026-11-24)
+OWL_FRAMES = {
+    'argent': (40, 42),
+    'athanor': (40, 42),
+    'augur': (34, 32),
+    'bramble': (36, 40),
+    'byte': (32, 32),
+    'cantrip': (32, 40),
+    'cinder': (40, 46),
+    'diode': (34, 38),
+    'farad': (32, 42),
+    'ferro': (36, 48),
+    'fuse': (36, 36),
+    'glamour': (38, 42),
+    'grimwire': (38, 40),
+    'henry': (32, 38),
+    'hertz': (40, 40),
+    'hex': (36, 42),
+    'joule': (32, 36),
+    'kelvin': (36, 36),
+    'lich': (36, 40),
+    'nixie': (40, 46),
+    'nyx': (36, 42),
+    'ogham': (40, 44),
+    'ohm': (42, 34),
+    'patch': (36, 36),
+    'puca': (38, 46),
+    'qubit': (38, 32),
+    'relay': (40, 42),
+    'retort': (32, 34),
+    'strix': (40, 44),
+    'tempest': (42, 36),
+    'triode': (40, 44),
+    'watt': (36, 38),
+    'wyrd': (50, 48),
+}
+
+
+def test_the_demo_draws_the_figure_the_art_draws():
+    """The demo's ``FIGURE_SIZE`` (its own copy: the demo never imports the art) is the art's.
+
+    The demo centers every owl's frame and scales and places the name by the figure, so the two
+    must agree; read from the demo's source, as the art never imports the demo either.
+    """
+    source = (DEMO_DIRECTORY / 'src' / 'mascot_demo' / 'game.py').read_text(encoding='utf-8')
+    (value,) = [
+        node.value
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and node.target.id == 'FIGURE_SIZE'
+        and node.value is not None
+    ]
+
+    assert ast.literal_eval(value) == FIGURE_SIZE
+
+
+def test_the_frame_table_names_every_owl():
+    """OWL_FRAMES covers the owls, so the test below checks each one's frame."""
+    assert sorted(OWL_FRAMES) == sorted(OWLS)
+
+
+@pytest.mark.parametrize('owl', OWLS)
+def test_each_owls_frame_comes_from_one_place(owl):
+    """The owl's ``FRAME``: its character, its canvas settings (if any) and its sprite file agree.
+
+    The build refuses a frame of another size, so a canvas made over another frame fails the
+    rebuild; here the declared size is pinned, and the shipped file's frames are that size.
+    """
+    character = build.load_character(stem=owl)
+    width, height = OWL_FRAMES[owl]
+
+    assert (character.frame.width, character.frame.height) == (width, height)
+    # Every FRAME and CANVAS_SETTINGS in the owl's modules is the character's own frame
+    frames_found = []
+    for path in sorted((OWLS_DIRECTORY / owl).glob('*.py')):
+        owl_module = importlib.import_module(f'mascot_demo_art.owls.{owl}.{path.stem}')
+        settings = getattr(owl_module, 'CANVAS_SETTINGS', None)
+        frames_found += [
+            getattr(owl_module, 'FRAME', None),
+            None if settings is None else settings.frame,
+        ]
+    declared = [frame for frame in frames_found if frame is not None]
+    assert declared
+    assert all(frame is character.frame for frame in declared)
+    document = parse_sprite_toml(
+        text=(SPRITES_DIRECTORY / f'{owl}.toml').read_text(encoding='utf-8'),
+        source_name=f'{owl}.toml',
+    )
+    sizes = {
+        (len(rows[0]), len(rows))
+        for animation in document['animation']
+        for frame in animation['frame']
+        for rows in [frame['pixels'].split()]
+    }
+    assert sizes == {(width, height)}
 
 
 def test_more_colors_than_the_profile_allows_are_refused():

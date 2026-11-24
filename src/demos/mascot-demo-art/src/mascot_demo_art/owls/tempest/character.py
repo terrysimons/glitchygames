@@ -5,6 +5,7 @@ from mascot_demo_art.owls.tempest import emotes_a, emotes_b, idle, locomotion, p
 
 CHARACTER = OwlCharacter(
     stem='tempest',
+    frame=parts.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

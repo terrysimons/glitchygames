@@ -10,6 +10,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
+from mascot_demo_art.canvas_bounds import measure_canvas
 from mascot_demo_art.owl_sprite import OwlSpriteError
 from mascot_demo_art.owls.wyrd import emotes_b, owl
 from mascot_demo_art.owls.wyrd.owl import Pose, owl_rows
@@ -84,3 +85,26 @@ def test_an_eye_name_the_owl_cannot_draw_is_refused_not_drawn_dark():
     """
     with pytest.raises(OwlSpriteError, match="eye 'nosuch'"):
         owl.owl_rows('n', owl.Pose(eye_left='nosuch'))
+
+
+def test_a_thread_stops_at_the_grown_look_whatever_the_canvas():
+    """A thread long enough to leave any frame is cut at THREAD_RIGHT, not at the canvas's side.
+
+    The limits are fixed (the owner's grown look, 2026-11-24: x -15 to 46, y -16 to 45), so on a
+    canvas grown far past them a long thread still stops at x 46.
+    """
+    assert (owl.THREAD_LEFT, owl.THREAD_RIGHT, owl.THREAD_TOP, owl.THREAD_BOTTOM) == (
+        -15,
+        46,
+        -16,
+        45,
+    )
+    with measure_canvas(drawing_modules=frozenset(), margin=40):
+        canvas = owl.Canvas(settings=owl.CANVAS_SETTINGS)
+    canvas.threads.append((20.0, 16.0, 1.0, 0.0))
+
+    owl.draw_threads(canvas, Pose(thread=8.0))
+
+    drawn = [(x, y) for x, y in canvas.grid.cells() if canvas.get(x=x, y=y) != owl.KEY]
+    assert max(x for x, _ in drawn) == owl.THREAD_RIGHT
+    assert canvas.grid.high_x > owl.THREAD_RIGHT + 1

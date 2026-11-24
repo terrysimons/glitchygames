@@ -10,7 +10,8 @@ screen left (w). A point on the owl at owl-frame angle alpha around the vertical
 screen x = radius * sin(yaw + alpha) with depth cos(yaw + alpha), so west views are real rotations,
 never mirrors, and light always comes from the upper left.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -31,6 +32,8 @@ if TYPE_CHECKING:
     from mascot_demo_art.owl_sprite import Frame
 
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=34, height=32)
 # Yaw in degrees per direction
 DIRECTION_ANGLES: Final[Mapping[str, int]] = MappingProxyType(
     dict(zip(DIRECTIONS, (0, 45, 90, 135, 180, 225, 270, 315), strict=True))
@@ -186,7 +189,7 @@ class Pose(BaseModel):
 
 
 class Canvas:
-    """A 32x32 grid of glyphs (a ``canvas_bounds.GlyphGrid``). Out-of-range writes are dropped.
+    """A grid of glyphs over the owl's frame (a ``canvas_bounds.GlyphGrid``); off-grid writes drop.
 
     Shapes that scan the canvas (ellipses, polygons, the shadow) visit only its pixels; ``put``
     is the one paint that can fall outside it.
@@ -194,7 +197,7 @@ class Canvas:
 
     def __init__(self) -> None:
         """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
+        self.grid = GlyphGrid(fill=KEY, frame=FRAME)
 
     def put(self, *, x: float, y: float, glyph: str) -> None:
         """Write a glyph at the pixel nearest (x, y)."""
@@ -213,9 +216,11 @@ class Canvas:
         """Fill the pixels whose corners lie inside a polygon."""
         columns = [point[0] for point in points]
         rows = [point[1] for point in points]
-        low, high = self.grid.low, self.grid.high
-        for row in range(max(low, int(min(rows)) - 1), min(high, int(max(rows)) + 2)):
-            for column in range(max(low, int(min(columns)) - 1), min(high, int(max(columns)) + 2)):
+        low_x, high_x, low_y, high_y = self.grid.bounds()
+        for row in range(max(low_y, int(min(rows)) - 1), min(high_y, int(max(rows)) + 2)):
+            for column in range(
+                max(low_x, int(min(columns)) - 1), min(high_x, int(max(columns)) + 2)
+            ):
                 if inside_polygon(x=column, y=row, points=points):
                     self.grid.set(x=column, y=row, glyph=glyph)
 
@@ -233,7 +238,7 @@ class Canvas:
             self.grid.set(x=column, y=row, glyph=glyph)
 
     def lines(self) -> Frame:
-        """Return the canvas as 32 strings.
+        """Return the canvas as strings of glyphs.
 
         Returns:
             The frame.
@@ -494,7 +499,7 @@ def draw_shadow(canvas: Canvas, pose: Pose) -> None:
     """Draw the ground shadow (none when its width is 0)."""
     if not pose.shadow_width:
         return
-    for column in range(canvas.grid.low, canvas.grid.high):
+    for column in canvas.grid.columns():
         for row in (29, 30):
             normalized_x = (column - 16) / pose.shadow_width
             normalized_y = (row - 29.5) / 1.4

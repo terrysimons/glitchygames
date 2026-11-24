@@ -5,6 +5,7 @@ from mascot_demo_art.owls.athanor import emotes_a, emotes_b, idle, locomotion, o
 
 CHARACTER = OwlCharacter(
     stem='athanor',
+    frame=owl.FRAME,
     palette=owl.PALETTE,
     transparency_key=owl.KEY,
     modules=(

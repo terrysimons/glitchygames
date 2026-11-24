@@ -20,7 +20,16 @@ Controls:
 * Esc (or Q) quits, as in every demo: the engine's own quit, not this scene's.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
-``sprites/`` and drawn at an integer scale) and the lines of text. Movement is in ``dt_tick``
+``sprites/`` and drawn at an integer scale) and the lines of text.
+
+The owls' frames differ in size: each holds everything its owl draws in every frame (Byte's is
+32x32, Wyrd's 50x48), with the owl's figure, its ``FIGURE_SIZE`` square, at the frame's center
+(``mascot_demo_art.owl_sprite.OwlFrame``). So the demo places an owl by its frame's center: every
+figure lands in the same place, its feet on the same ground line, and Tab never makes it jump.
+The scale and the name's place follow the figure, the same for every owl. The edge limits follow
+every owl at once, the largest frame of all and the tallest name (``OwlSummary``, read from the
+start of each sprite file), so they never change with the owl: whichever owl Tab brings is whole
+on screen, and nothing moves on Tab or on the next step. Movement is in ``dt_tick``
 (by the frame's ``dt``), and the keys held are read from the frame's input snapshot
 (``current_input()``), never from pygame.
 """
@@ -30,9 +39,10 @@ from __future__ import annotations
 import enum
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Self, cast, override
+from typing import TYPE_CHECKING, Any, Final, Self, cast, override
 
 import pygame
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames.color import WHITE, YELLOW
 from glitchygames.engine import GameEngine
@@ -40,6 +50,7 @@ from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from glitchygames.ui import TextLine
 from mascot_demo.controls import (
     DEFAULT_FACING,
@@ -100,10 +111,12 @@ OWL_FILES: Final[tuple[str, ...]] = (
 # enough that dark-bodied owls do not vanish into it
 BACKGROUND_COLOR: Final = (38, 54, 80)
 
-# Every frame of every sprite file is this many pixels a side
-FRAME_SIZE: Final = 32
-# The owl is drawn at the largest whole scale that keeps it under about two fifths of the window's
-# height: one scale step per this many pixels of window height (480 high: 6x, 192 pixels)
+# Every owl's figure is drawn in a square this many pixels a side, at the center of its frame (an
+# even number of pixels each way, at least this, so the center is a whole pixel at any scale)
+FIGURE_SIZE: Final = 32
+# The owl is drawn at the largest whole scale that keeps its figure under about two fifths of the
+# window's height: one scale step per this many pixels of window height (480 high: 6x, a figure of
+# 192 pixels)
 WINDOW_HEIGHT_PER_SCALE_STEP: Final = 80
 
 # Pixels per second
@@ -122,6 +135,99 @@ LEGEND_LINES: Final[tuple[str, ...]] = (
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
 )
+
+
+class OwlSummary(BaseModel):
+    """What the demo's edge limits need of one owl: its name and its frame's size.
+
+    Attributes:
+        name: The name the file gives its owl (its ``[sprite]`` ``name``).
+        width: Its frames' width in pixels (every frame of an owl is one size).
+        height: Its frames' height in pixels.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    name: str
+    width: int
+    height: int
+
+
+# The line that opens a frame's pixels in a sprite file, and the one that closes them, as the
+# engine's writer puts them
+PIXELS_OPENING: Final = 'pixels = """'
+PIXELS_CLOSING: Final = '"""'
+
+
+class SpriteFileStartError(ValueError):
+    """A sprite file's start lacks what the demo reads: ``[sprite]``'s name or a first frame."""
+
+
+def _first_frame_rows(*, document: dict[str, Any], source_name: str) -> list[str]:
+    """Return the first frame's pixel rows of a parsed sprite document.
+
+    Returns:
+        The rows.
+
+    Raises:
+        SpriteFileStartError: If the document has no animation, no frame or no pixels.
+
+    """
+    animations: list[dict[str, Any]] = document.get('animation') or []
+    if not animations:
+        message = f'{source_name}: no [[animation]]'
+        raise SpriteFileStartError(message)
+    frames: list[dict[str, Any]] = animations[0].get('frame') or []
+    if not frames:
+        message = f'{source_name}: its first animation has no [[animation.frame]]'
+        raise SpriteFileStartError(message)
+    rows = str(frames[0].get('pixels') or '').split()
+    if not rows:
+        message = f'{source_name}: its first frame has no pixels'
+        raise SpriteFileStartError(message)
+    return rows
+
+
+def owl_summary(*, path: Path) -> OwlSummary:
+    """Read an owl's name and frame size from the start of its sprite file.
+
+    Only the lines up to the end of the first frame are read, and parsed by the engine's own
+    reader (``parse_sprite_toml``: the TOML parser, then the format header's version check and
+    upgrade) as a document of its own: the header, ``[sprite]`` and the first animation with one
+    frame. The 33 files are 25 MB; parsing them whole took about half a second (measured
+    2026-11-24), this 7 to 30 milliseconds for all 33.
+
+    Args:
+        path: The sprite file.
+
+    Returns:
+        The owl's name and frame size.
+
+    Raises:
+        SpriteFileStartError: If the file has no ``[sprite]`` name or no first frame with pixels
+            (the engine's reader raises ``ValueError`` for text that is not a sprite file).
+
+    """
+    lines: list[str] = []
+    in_pixels = False
+    # The markers are the engine writer's (write_sprite_toml): a frame's pixels open on the line
+    # 'pixels = """' and close on a line of '"""' alone. A file laid out otherwise only costs
+    # speed: no marker matches, every line is read, and the whole file is parsed
+    with path.open(encoding='utf-8') as sprite_file:
+        for line in sprite_file:
+            lines.append(line)
+            if in_pixels and line.rstrip('\n') == PIXELS_CLOSING:
+                break
+            in_pixels = in_pixels or line.startswith(PIXELS_OPENING)
+    document = parse_sprite_toml(text=''.join(lines), source_name=path.name)
+    sprite: dict[str, Any] = document.get('sprite') or {}
+    name: object = sprite.get('name')
+    if not isinstance(name, str):
+        message = f'{path.name}: no [sprite] name'
+        raise SpriteFileStartError(message)
+    rows = _first_frame_rows(document=document, source_name=path.name)
+    return OwlSummary(name=name, width=len(rows[0]), height=len(rows))
 
 
 class Pose(enum.Enum):
@@ -167,9 +273,8 @@ class Game(Scene):
         self.facing = DEFAULT_FACING
         self.pose = Pose.IDLE
         self.emote_name: str | None = None
-        self.owl_size = FRAME_SIZE * self.owl_scale
-        self.position_x = self.screen_width / 2
-        self.position_y = (self.screen_height - self.name_room()) / 2
+        # The figure's size on screen, the same for every owl (its frame may be bigger)
+        self.figure_size = FIGURE_SIZE * self.owl_scale
         self.name_line = TextLine(
             font=self.font,
             text=self.active_owl.name,
@@ -177,6 +282,18 @@ class Game(Scene):
             name='Owl name',
             groups=self.all_sprites,
         )
+        # The edge limits are every owl's, so they never change with the owl on screen: the
+        # largest frame of all (unscaled) and the tallest and widest names
+        summaries = [owl_summary(path=SPRITE_DIRECTORY / file_name) for file_name in OWL_FILES]
+        self.largest_frame = (
+            max(summary.width for summary in summaries),
+            max(summary.height for summary in summaries),
+        )
+        name_sizes = [self.font.size(summary.name) for summary in summaries]
+        self.widest_name = max(width for width, _ in name_sizes)
+        self.tallest_name_height = max(height for _, height in name_sizes)
+        self.position_x = self.screen_width / 2
+        self.position_y = (self.screen_height - self.name_room()) / 2
         self.legend_lines = [
             TextLine(
                 font=self.font,
@@ -230,13 +347,17 @@ class Game(Scene):
         return owl
 
     def name_room(self: Self) -> int:
-        """Return the height below the owl kept free for its name.
+        """Return the height below the owl's figure kept free for any owl's name.
+
+        The tallest name's own height, not the font's line: a name with a descender can be taller
+        ("Byte" is 15 pixels in the 14-pixel line of the demo's font, and before 2026-11-24 its
+        last row went off the bottom of the window). Every owl's, so it never changes on Tab.
 
         Returns:
-            Pixels: the name's gap and its line.
+            Pixels: the name's gap and the tallest name's height.
 
         """
-        return NAME_GAP + self.font.get_linesize()
+        return NAME_GAP + self.tallest_name_height
 
     @property
     def animation_name(self: Self) -> str:
@@ -265,13 +386,18 @@ class Game(Scene):
         self.place_active_owl()
 
     def place_active_owl(self: Self) -> None:
-        """Put the owl's center at the demo's position, and its name below it."""
+        """Put the owl's center at the demo's position, and its name below its figure.
+
+        The figure is at the center of the owl's frame, so every owl's figure lands in the same
+        place; the name sits below the figure, not the frame, so it stays put when Tab switches
+        to an owl of another size.
+        """
         owl = self.active_owl
         owl.rect.center = (round(self.position_x), round(self.position_y))
         self.name_line.place(
             topleft=(
                 round(self.position_x - self.name_line.rect.width / 2),
-                round(self.position_y) + self.owl_size // 2 + NAME_GAP,
+                round(self.position_y) + self.figure_size // 2 + NAME_GAP,
             )
         )
 
@@ -308,9 +434,12 @@ class Game(Scene):
         self.show_active_owl(restart=False)
 
     def move(self: Self, *, horizontal: int, vertical: int, speed: float, dt: float) -> None:
-        """Move the owl toward a direction, keeping all of it on the screen.
+        """Move the owl toward a direction, keeping any owl's frame and name on the screen.
 
-        A diagonal is as fast as a straight line (the direction is normalized).
+        A diagonal is as fast as a straight line (the direction is normalized). The limits are
+        every owl's (the largest frame and the widest and tallest names), not the active one's:
+        were they the active owl's, Tab at an edge would leave a bigger owl partly off screen
+        and its next step would jump back (2026-11-24).
 
         Args:
             horizontal: -1, 0 or 1 (right is positive).
@@ -320,13 +449,18 @@ class Game(Scene):
 
         """
         length = math.hypot(horizontal, vertical)
-        half = self.owl_size / 2
+        largest_width, largest_height = self.largest_frame
+        half_width = max(largest_width * self.owl_scale, self.widest_name) / 2
+        half_height = largest_height * self.owl_scale / 2
+        # Below the center: the largest frame's lower half, or the figure's and a name under it
+        below = max(half_height, self.figure_size / 2 + self.name_room())
         self.position_x = min(
-            max(self.position_x + horizontal / length * speed * dt, half), self.screen_width - half
+            max(self.position_x + horizontal / length * speed * dt, half_width),
+            self.screen_width - half_width,
         )
         self.position_y = min(
-            max(self.position_y + vertical / length * speed * dt, half),
-            self.screen_height - half - self.name_room(),
+            max(self.position_y + vertical / length * speed * dt, half_height),
+            self.screen_height - below,
         )
 
     @override

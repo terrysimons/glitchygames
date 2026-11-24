@@ -65,7 +65,7 @@ def sparkle_frame(direction: str, frame_index: int) -> list[str]:
     """Return one idle frame: the posed owl with glints twinkling around it.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     pose = idle_pose(frame_index, direction)

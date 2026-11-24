@@ -1,4 +1,4 @@
-"""Strix: palette and drawing API for the 32x32 glyph-grid owl.
+"""Strix: palette and drawing API for the glyph-grid owl.
 
 Design: a small scops owl of dusky umber feathers with vertical, broken streaks, two short
 tattered ear tufts, drooping cheek feathers, a long wave-shaped tail, and hollow eye sockets
@@ -10,7 +10,8 @@ upper left, and every part (sockets, belly, wings, beak, tufts) is placed on the
 so the eight directions come from one code path and cannot drift apart. The structure follows
 Nixie's owl.py (same sheet format and pose model); the drawing is Strix's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, GROWN_LOOK_LOW
 from mascot_demo_art.drawing import canvas as shared_canvas
 from mascot_demo_art.drawing.canvas import HALO_THRESHOLD
 from mascot_demo_art.drawing.geometry import (
@@ -51,6 +53,7 @@ from mascot_demo_art.drawing.wings import (
 from mascot_demo_art.owl_sprite import (
     DIRECTIONS,
     TRANSPARENCY_KEY,
+    OwlFrame,
     check_eye_name,
     reserved_module_glyphs,
 )
@@ -118,8 +121,12 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=40, height=44)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(
+    frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS
+)
 
 EYE_HALF_WIDTH: Final = 27.0  # degrees of azimuth
 EYE_HALF_HEIGHT: Final = 32.0  # degrees of elevation
@@ -135,7 +142,9 @@ type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
 
-# A torn scanline keeps a pixel only this far inside the frame's left and right edges
+# A torn scanline keeps a pixel only this far inside the grown-look bounds' left and right edges,
+# and tears no row at or above their top (the owner's grown look, 2026-11-24: fixed, never the
+# canvas's bounds): a moved pixel stays in the columns from -14 to 45
 GLITCH_MARGIN: Final = 2
 
 
@@ -147,10 +156,10 @@ class Canvas(shared_canvas.Canvas):
 
     def glitch(self, *, first_row: int, shift: int) -> None:
         """Slide two rows sideways (a torn scanline) and leave a stray cyan pixel at the tear."""
-        if first_row <= self.grid.low or shift == 0:
+        if first_row <= GROWN_LOOK_LOW or shift == 0:
             return
         key = self.settings.transparency_key
-        columns = range(self.grid.low, self.grid.high)
+        columns = self.grid.columns()
         for y in (first_row, first_row + 1):
             row = {x: self.grid.get(x=x, y=y) for x in columns}
             filled = [x for x in columns if row[x] != key]
@@ -158,7 +167,7 @@ class Canvas(shared_canvas.Canvas):
                 continue
             moved = dict.fromkeys(columns, key)
             for x in filled:
-                if self.grid.low + GLITCH_MARGIN <= x + shift < self.grid.high - GLITCH_MARGIN:
+                if GROWN_LOOK_LOW + GLITCH_MARGIN <= x + shift < GROWN_LOOK_HIGH - GLITCH_MARGIN:
                     moved[x + shift] = row[x]
             for x, glyph in moved.items():
                 self.grid.set(x=x, y=y, glyph=glyph)
@@ -753,6 +762,9 @@ def _project_on_head(*, head: Head, direction: Vector) -> Vector:
 TUFT_AZIMUTH: Final = 62.0
 TUFT_ELEVATION: Final = 64.0
 TUFT_HEIGHT: Final = 4.0
+# A tuft's tip stays at this row or below, -15 (the owner's grown look, 2026-11-24: fixed, never
+# the canvas's bounds)
+TUFT_TOP_ROW: Final = GROWN_LOOK_LOW + 1
 # A head turned this nearly sideways (|cos yaw| below it) points a tuft by its side of the screen
 TUFT_SIDE_VIEW: Final = 0.25
 # The cheek feathers: their azimuth either side of the face and elevation
@@ -773,7 +785,7 @@ def _draw_tuft(canvas: Canvas, *, head: Head, pose: Pose, side: int, behind: boo
     if abs(head_cosine) < TUFT_SIDE_VIEW:
         outward = 1 if base_x >= head.center[0] else -1
     start = (round(base_x - 0.5), round(base_y - 0.5) + 1)
-    top_row = canvas.grid.low + 1  # the tuft stays one row below the canvas's top edge
+    top_row = TUFT_TOP_ROW
     end = (start[0] + outward, max(top_row, start[1] - round(TUFT_HEIGHT + pose.tuft_lift)))
     canvas.line(start=start, end=end, glyph='4')
     canvas.line(start=(start[0] - outward, start[1]), end=(end[0] - outward, end[1] + 1), glyph='3')
@@ -1139,7 +1151,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

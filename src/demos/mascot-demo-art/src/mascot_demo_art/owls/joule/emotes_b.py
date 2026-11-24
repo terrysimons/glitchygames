@@ -23,10 +23,10 @@ if TYPE_CHECKING:
     from mascot_demo_art.owls.joule.owl import Overlay
 
 FRAME_COUNT: Final = 8
-# A prop stamped this low is off the frame
-OFF_FRAME_ROW: Final = 40
 
-# Sad: the tear falls for this many frames; the head dips deeper on these frames
+# Sad: the tear falls for this many frames, then is gone (not drawn: until 2026-11-24 it was
+# parked on row 40, off the 32x32 frame, which a frame grown to hold the art would show); the
+# head dips deeper on these frames
 TEAR_FALL_FRAMES: Final = 5
 DEEP_DIP_FRAMES: Final = frozenset({3, 4})
 
@@ -43,12 +43,10 @@ def sad_frames() -> list[Frame]:
     frames: list[Frame] = []
     for index in range(FRAME_COUNT):
         tears: list[Overlay] = []
-        if index >= 1:
-            fall = index - 1
+        fall = index - 1
+        if 0 <= fall < TEAR_FALL_FRAMES:
             tear = TEAR if fall % 2 == 0 else TEAR_SMALL
-            tears.append(
-                stamp(tear, x=20, y=11 + fall * 2 if fall < TEAR_FALL_FRAMES else OFF_FRAME_ROW)
-            )
+            tears.append(stamp(tear, x=20, y=11 + fall * 2))
         pose = Pose(
             body_offset_y=1,
             head_offset_y=1 + (1 if index in DEEP_DIP_FRAMES else 0),

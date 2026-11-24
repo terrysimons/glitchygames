@@ -1,4 +1,4 @@
-"""Joule: palette and drawing API for the 32x32 glyph-grid barn owl.
+"""Joule: palette and drawing API for the glyph-grid barn owl.
 
 Design: a slim, long-legged barn owl, elegant and a little vain. The heart-shaped facial disc is
 a faceted emerald crystal in a gold setting, the back is gold-flecked tawny, the front is white,
@@ -14,7 +14,8 @@ rendered from the same model, and the only markings are left-right symmetric.
 The pipeline shape (owl / idle / locomotion / emotes_a / emotes_b / build, a Pose model, a
 Canvas with outline) follows the earlier owls in this folder's parent; the drawing is Joule's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -36,7 +37,7 @@ from mascot_demo_art.drawing.geometry import (
     view_to_world,
     world_to_view,
 )
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -102,8 +103,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 })
 
 SOFT_GLYPHS: Final = frozenset('zZ')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=32, height=36)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 EMERALD: Final = '12345'
 GOLD: Final = 'kKlLm'
 TAWNY: Final = 'tTuUv'
@@ -1395,7 +1398,7 @@ def owl_rows(
     before_outline: Overlay | None = None,
     after_outline: Overlay | None = None,
 ) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

@@ -1,4 +1,4 @@
-"""Ferro: palette and drawing API for the 32x32 glyph-grid owl.
+"""Ferro: palette and drawing API for the glyph-grid owl.
 
 Design: a great horned owl, the biggest and most solid of the family. Dark iron-gray feathers
 with an iron-filing texture (short dashes that follow field lines), two tall horn tufts tipped
@@ -12,7 +12,8 @@ by angle, so the eight directions come from one code path and cannot drift apart
 follows Hertz's parts module (same sheet format and pose model, itself from Nixie's); the
 drawing is Ferro's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from mascot_demo_art.drawing.wings import (
     WING_MIDDLE_BAND,
     WING_TRAILING_BAND,
 )
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, check_eye_name
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame, check_eye_name
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -115,8 +116,12 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=36, height=48)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(
+    frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS
+)
 
 EYE_AZIMUTH = 36.0  # degrees either side of the head's facing direction
 EYE_HALF_WIDTH = 15.0  # degrees of azimuth
@@ -1238,7 +1243,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

@@ -5,6 +5,7 @@ from mascot_demo_art.owls.cinder import emotes_a, emotes_b, idle, locomotion, ow
 
 CHARACTER = OwlCharacter(
     stem='cinder',
+    frame=owl.FRAME,
     palette=owl.PALETTE,
     transparency_key=owl.KEY,
     modules=(

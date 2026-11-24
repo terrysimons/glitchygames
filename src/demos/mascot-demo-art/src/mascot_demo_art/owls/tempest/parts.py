@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 from mascot_demo_art.drawing.geometry import CAMERA_PITCH
-from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, FIGURE_SIZE, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -29,8 +29,10 @@ type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 type Extras = Callable[[Canvas, Point], None]
 
-SIZE: Final = FRAME_SIZE
+SIZE: Final = FIGURE_SIZE
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=42, height=36)
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 
 # --- palette -------------------------------------------------------------------------------
@@ -337,16 +339,15 @@ def cast(
         shade: A global brightness shift.
 
     Returns:
-        The canvas's glyphs (the key where empty): the 32x32 frame, unless a measurement grows it.
+        The canvas's glyphs (the key where empty): Tempest's frame, unless a measurement grows it.
 
     """
-    grid = GlyphGrid(fill=KEY)
+    grid = GlyphGrid(fill=KEY, frame=FRAME)
     view = view_matrix(yaw_degrees)
-    span = grid.high - grid.low
-    columns = np.arange(grid.low, grid.high) + 0.5 - origin[0]
-    rows = origin[1] - (np.arange(grid.low, grid.high) + 0.5)
+    columns = np.arange(grid.low_x, grid.high_x) + 0.5 - origin[0]
+    rows = origin[1] - (np.arange(grid.low_y, grid.high_y) + 0.5)
     pixel_grid = np.meshgrid(columns, rows)
-    depth = np.full((span, span), -1e9)
+    depth = np.full((len(rows), len(columns)), -1e9)
     for primitive in primitives:
         hits = _primitive_hits(
             primitive=primitive,
@@ -362,8 +363,8 @@ def cast(
             depth[row, column] = hits.hit_depth[row, column]
             lambert = max(0.0, float(hits.normals_view[row, column] @ LIGHT))
             brightness = 0.14 + 0.72 * lambert + material.bias + shade
-            x = int(column) + grid.low
-            y = int(row) + grid.low
+            x = int(column) + grid.low_x
+            y = int(row) + grid.low_y
             grid.set(
                 x=x,
                 y=y,
@@ -848,7 +849,7 @@ def model(pose: Pose, yaw_degrees: float) -> list[Primitive]:
 
 # --- 2D finishing --------------------------------------------------------------------------
 class Canvas:
-    """The 32x32 glyph grid the ray-caster fills and the emotes draw on."""
+    """The glyph grid (Tempest's frame) the ray-caster fills and the emotes draw on."""
 
     def __init__(self, grid: GlyphGrid) -> None:
         """Wrap the ray-caster's glyphs (a ``canvas_bounds.GlyphGrid``, which bounds every paint).
@@ -958,9 +959,7 @@ def crackle(canvas: Canvas, *, origin: Point, pose: Pose) -> None:
         row = int(origin_y + row_offset_pair[0])
         side = -1 if (pose.bolt_phase + slot) % 2 == 0 else 1
         grid = canvas.grid
-        columns = (
-            range(grid.low, grid.high) if side == 1 else range(grid.high - 1, grid.low - 1, -1)
-        )
+        columns = grid.columns() if side == 1 else reversed(grid.columns())
         edge = None
         for column in columns:
             if canvas.get(x=column, y=row) in BODY_GLYPHS:
@@ -1024,7 +1023,7 @@ def draw(direction: str, pose: Pose | None = None, *, finish: bool = True) -> tu
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Return the owl's 32 rows facing one direction.
+    """Return the owl's frame facing one direction, as its rows.
 
     Args:
         direction: One of ``DIRECTIONS``.

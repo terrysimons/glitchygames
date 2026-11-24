@@ -1,4 +1,4 @@
-"""Glamour: palette and drawing API for the 32x32 glyph-grid owl.
+"""Glamour: palette and drawing API for the glyph-grid owl.
 
 Design: Glamour is the illusion-magic owl, a plump show-off. Opaque, pearly feathers whose hue
 sweeps through a rainbow (gold, green, teal, blue, violet and back) as a band that travels
@@ -13,7 +13,8 @@ path (west views are rendered, never mirrored, so lighting and the wink side sta
 The structure follows Hertz's owl.py (same sheet format and pose model); the drawing is
 Glamour's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from mascot_demo_art.drawing.geometry import (
     world_to_view,
 )
 from mascot_demo_art.drawing.wings import WING_FEATHERS
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -119,9 +120,15 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('MNzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=38, height=42)
 # The glyphs this owl's canvas paints with
 CANVAS_SETTINGS: Final = CanvasSettings(
-    transparency_key=KEY, soft_glyphs=SOFT_GLYPHS, halo_near_glyph='M', halo_far_glyph='N'
+    frame=FRAME,
+    transparency_key=KEY,
+    soft_glyphs=SOFT_GLYPHS,
+    halo_near_glyph='M',
+    halo_far_glyph='N',
 )
 FACE_RAMP: Final = 'ABDE'
 BELLY_RAMP: Final = 'FGHI'
@@ -1311,7 +1318,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

@@ -36,7 +36,7 @@ def test_no_shadow_draws_no_ground_shadow():
 
 def test_lightning_over_rows_with_no_body_draws_nothing():
     """The crackle starts at the silhouette's edge: on an empty canvas it finds none."""
-    canvas = parts.Canvas(GlyphGrid(fill=parts.KEY))
+    canvas = parts.Canvas(GlyphGrid(fill=parts.KEY, frame=parts.FRAME))
     empty = canvas.rows()
 
     parts.crackle(canvas, origin=(parts.ORIGIN_X, parts.ORIGIN_Y), pose=Pose())

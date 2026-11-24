@@ -60,7 +60,7 @@ def finish(canvas: Canvas, pose: Pose) -> list[str]:
     """Outline the canvas and return its rows.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
     """
     finalize_canvas(canvas, pose)
     return canvas.rows()

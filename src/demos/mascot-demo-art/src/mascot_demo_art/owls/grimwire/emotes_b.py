@@ -64,7 +64,7 @@ def compose(
     """Draw the owl with a shadow size and an effects callback (symbols over the owl).
 
     Returns:
-        The 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     canvas = new_canvas(pose.direction)

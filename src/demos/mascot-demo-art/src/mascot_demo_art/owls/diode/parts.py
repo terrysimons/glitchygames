@@ -1,4 +1,4 @@
-"""Diode: palette and renderer for the 32x32 glyph-grid owl.
+"""Diode: palette and renderer for the glyph-grid owl.
 
 Design: a tall, upright burrowing owl on long legs, small-headed, with a near-black body, ONE
 silver band around the belly (a diode's cathode stripe), an arrow-shaped silver crest pointing
@@ -11,7 +11,8 @@ placed by its longitude and latitude on that ellipsoid, so the eight directions 
 code path. West views are re-lit, never mirrored. Drawing code is Diode's own; the sheet format
 and Pose idea follow the earlier owls.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 Yaw: 0 faces the viewer, +90 faces screen right (east), 180 faces away.
 """
 
@@ -24,7 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal, Protocol, override
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.drawing import canvas as shared_canvas
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -108,8 +109,12 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     'h': (60, 120, 220, 255),  # tear dark
 })
 SOFT_GLYPHS: Final = frozenset('Hzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=34, height=38)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(
+    frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS
+)
 # The ground shadow's glyphs: with the key, the only ones a flight frame's border may hold
 SHADOW_GLYPHS: Final = frozenset('zx')
 
@@ -968,7 +973,7 @@ def render(direction: str, pose: Pose, extras: Callable[[Canvas], None] | None =
         extras: Draws on the canvas after the owl and before its outline (emote symbols).
 
     Returns:
-        The 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     yaw = YAW[direction]

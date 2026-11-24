@@ -46,7 +46,7 @@ def part_index_at(identity: IntegerArray, canvas: Canvas, *, column: int, row: i
     """
     if not canvas.contains(x=column, y=row):
         return NO_PART
-    return int(identity[row - canvas.low][column - canvas.low])
+    return int(identity[row - canvas.low_y][column - canvas.low_x])
 
 
 class PartHit(BaseModel):
@@ -142,10 +142,9 @@ class Renderer:
             Per pixel, the nearest part and the surface point there.
 
         """
-        pixel_count = (canvas.high - canvas.low) ** 2
-        columns, rows = np.meshgrid(
-            np.arange(canvas.low, canvas.high), np.arange(canvas.low, canvas.high)
-        )
+        low_x, high_x, low_y, high_y = canvas.bounds()
+        pixel_count = (high_x - low_x) * (high_y - low_y)
+        columns, rows = np.meshgrid(np.arange(low_x, high_x), np.arange(low_y, high_y))
         screen_x = (columns.ravel() + 0.5) - ORIGIN_COLUMN
         screen_y = (rows.ravel() + 0.5) - ORIGIN_ROW
         origin = np.stack([screen_x, -screen_y * math.cos(TILT), screen_y * math.sin(TILT)], axis=1)
@@ -176,7 +175,7 @@ class Renderer:
         Returns:
             The glyphs over the canvas's bounds (the transparency key where nothing is) and, per
             pixel, the index of the part that is there (-1 for none). Row ``y`` and column ``x``
-            are at ``[y - canvas.low][x - canvas.low]``; ``part_index_at`` reads them.
+            are at ``[y - canvas.low_y][x - canvas.low_x]``; ``part_index_at`` reads them.
 
         """
         traced = self._trace(parts, canvas=canvas)
@@ -194,6 +193,6 @@ class Renderer:
                         level=level[mask],
                     )
                 )
-        span = canvas.high - canvas.low
-        shape = (span, span)
+        low_x, high_x, low_y, high_y = canvas.bounds()
+        shape = (high_y - low_y, high_x - low_x)
         return glyphs.reshape(shape), traced.identity.reshape(shape)

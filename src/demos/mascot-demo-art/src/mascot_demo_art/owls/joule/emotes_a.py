@@ -108,10 +108,10 @@ def laugh_frames() -> list[Frame]:
     return frames
 
 
-# Love: the tiny heart shows after these frames (off the frame before); the head dips on this
-# frame of each four; a facet glints every third frame
+# Love: the tiny heart shows after these frames (not drawn before: until 2026-11-24 it was parked
+# on row 40, off the 32x32 frame, which a frame grown to hold the art would show); the head dips
+# on this frame of each four; a facet glints every third frame
 TINY_HEART_AFTER: Final = 2
-OFF_FRAME_ROW: Final = 40
 LOVE_DIP_PHASE: Final = 2
 LOVE_GLINT_PERIOD: Final = 3
 
@@ -128,12 +128,9 @@ def love_frames() -> list[Frame]:
     for index in range(FRAME_COUNT):
         big_y = 14 - round(index * 1.6)  # rises from beside the head to the top of the frame
         small_y = 2 + (index * 3 + 5) % 14
-        tiny_y = 16 - index * 2 if index > TINY_HEART_AFTER else OFF_FRAME_ROW
-        hearts = [
-            stamp(HEART_BIG, x=23, y=big_y),
-            stamp(HEART_SMALL, x=2, y=small_y),
-            stamp(HEART_TINY, x=27, y=tiny_y),
-        ]
+        hearts = [stamp(HEART_BIG, x=23, y=big_y), stamp(HEART_SMALL, x=2, y=small_y)]
+        if index > TINY_HEART_AFTER:
+            hearts.append(stamp(HEART_TINY, x=27, y=16 - index * 2))
         pose = Pose(
             body_offset_x=sway[index],
             head_turn=(-6.0, 0.0, 6.0, 0.0)[index % 4],

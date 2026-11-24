@@ -35,7 +35,7 @@ def build(pose: Pose, props: list[Prop]) -> Frame:
     """Draw the owl facing the viewer with props stamped on, outlined.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     canvas = draw_owl('s', pose, finalize=False)

@@ -89,7 +89,7 @@ def build_frame(direction_pose: Pose, props: list[Prop], mouth_size: int = 0) ->
     """Draw the owl facing the viewer with an open beak and props, finished with its outline.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     canvas = draw_owl('s', direction_pose, finalize=False, eye_glyphs=EYE_SHAPES)

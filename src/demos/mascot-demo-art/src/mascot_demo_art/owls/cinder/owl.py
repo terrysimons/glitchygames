@@ -1,4 +1,4 @@
-"""Cinder: palette and drawing API for the 32x32 glyph-grid owl.
+"""Cinder: palette and drawing API for the glyph-grid owl.
 
 Design: a slim, tall ember owl, a phoenix that reboots. Crimson-ember feathers tipped with
 charcoal (scalloped rows, heavier toward the hem), a glowing orange-gold belly with a small
@@ -13,7 +13,8 @@ so the eight directions come from one code path and cannot drift apart. The pipe
 (sheet format, pose model, wing code) follows Hertz's owl.py, which follows Nixie's; the drawing,
 palette, flame crest, tail, eyes and ember effects are Cinder's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_LOW
 from mascot_demo_art.drawing.canvas import HALO_THRESHOLD, Canvas, CanvasSettings
 from mascot_demo_art.drawing.geometry import (
     LIGHT,
@@ -49,8 +51,9 @@ from mascot_demo_art.drawing.wings import (
 )
 from mascot_demo_art.owl_sprite import (
     DIRECTIONS,
-    FRAME_SIZE,
+    FIGURE_SIZE,
     TRANSPARENCY_KEY,
+    OwlFrame,
     check_eye_name,
     reserved_module_glyphs,
 )
@@ -58,7 +61,7 @@ from mascot_demo_art.owl_sprite import (
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
-SIZE: Final = FRAME_SIZE
+SIZE: Final = FIGURE_SIZE
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 KEY: Final = TRANSPARENCY_KEY
@@ -120,8 +123,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=40, height=46)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = CanvasSettings(frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 EYE_HALF_WIDTH: Final = 22.0  # degrees of azimuth
 EYE_HALF_HEIGHT: Final = 27.0  # degrees of elevation
@@ -645,6 +650,9 @@ def draw_wings(canvas: Canvas, *, yaw: float, pose: Pose, center: Point, in_fron
 
 
 CREST_POSITIONS: Final = (-0.9, -0.45, 0.0, 0.45, 0.9)
+# A flame tongue's tip stays at this row or below, -15 (the owner's grown look, 2026-11-24:
+# fixed, never the canvas's bounds)
+FLAME_TOPMOST_ROW: Final = GROWN_LOOK_LOW + 1
 FLAME_HEIGHTS: Final = (3.0, 4.5, 6.0, 4.5, 3.0)
 # The middle crest tongue's index; tongues count out from it
 CREST_MIDDLE: Final = 2
@@ -670,7 +678,7 @@ def _flame_samples(
 ) -> Iterator[tuple[Cell, float, bool]]:
     """Yield each pixel of the flame crest's tongues that sit behind the head (or in front).
 
-    A tongue's tip is kept at ``topmost_row`` or below (the canvas's top row, plus one).
+    A tongue's tip is kept at ``topmost_row`` or below (``FLAME_TOPMOST_ROW``, -15).
 
     Yields:
         (pixel, progress up the tongue 0..1, whether it is the tongue's last pixel but one).
@@ -706,7 +714,7 @@ def _flame_samples(
 def _flames(canvas: Canvas, *, head: Head, pose: Pose, behind: bool) -> None:
     """The flame crest: five tongues along the head's midline, swaying with tail_phase."""
     for (column, row), progress, last_but_one in _flame_samples(
-        head=head, pose=pose, behind=behind, topmost_row=canvas.grid.low + 1
+        head=head, pose=pose, behind=behind, topmost_row=FLAME_TOPMOST_ROW
     ):
         if progress > FLAME_WHITE_HOT_FROM:
             canvas.paint(x=column, y=row, glyph='Q')
@@ -1043,7 +1051,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
 
 
 def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
-    """Convenience: the finished frame as 32 strings.
+    """Convenience: the finished frame as its rows of glyphs.
 
     Returns:
         The rows.

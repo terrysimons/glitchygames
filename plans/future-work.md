@@ -1310,9 +1310,6 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
     met by the body's columns.
   - Cantrip's sad eyelid does draw (`lid_slant=-1`, in the sad emote and in `triage pose`); only a
     steeper slant (-2 or below) lids nothing, by `eyes.py` `lidded_glyph`'s formula.
-- Mascot Demo sheets (`src/demos/mascot-demo/sheets/<owl>-sheet.png`) are older than the sheet
-  renderer: for all 33, `python -m mascot_demo_art.sheet OWL` draws a different picture from the
-  committed sheet (checked 2026-11-24). Regenerate them with `build OWL --sheet`, deliberately.
 
 ## Galimore
 

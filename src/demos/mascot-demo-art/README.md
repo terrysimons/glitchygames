@@ -12,10 +12,13 @@ other (`uv sync`, and nox's wheels) and held to the repository's 100% coverage g
 ```
 src/mascot_demo_art/
   owls/<owl>/          one package per owl: its drawing modules (owl.py or parts.py, and idle,
-                       locomotion, emotes_a, emotes_b) and character.py, which declares it
+                       locomotion, emotes_a, emotes_b) and character.py, which declares it;
+                       its FRAME (an OwlFrame) is its frame's size, read by its canvases and its
+                       character alike
   drawing/             the drawing code the owls share: the canvas (each owl passes in its own
                        glyphs as a CanvasSettings), the camera and vector helpers, the wing geometry
-  owl_sprite.py        the one build every owl shares: its animations into its sprite file
+  owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
+                       OwlFrame, each owl's frame
   build.py             the build's command line
   roster.py            the owls in the demo's Tab order, and the names it shows
   canvas_bounds.py     the bounds every owl's canvas keeps, and the recorder triage clip turns on
@@ -25,6 +28,30 @@ src/mascot_demo_art/
   add_owls_to_demo.py  the demo's four owl lists
 tests/                 its tests
 ```
+
+## Frames
+
+The drawing code draws each owl's figure in its own coordinates, in the square from 0 to 31 on
+both axes (`owl_sprite.FIGURE_SIZE`), as every owl was first drawn. Each owl's frame (its `FRAME`,
+an `owl_sprite.OwlFrame`) holds that square at its center and is big enough for everything the
+owl draws in every frame of every animation, with a clear pixel all round (the owner,
+2026-11-23): from Byte's 32x32 to Wyrd's 50x48. Both sides are even, so the figure's center is a
+whole pixel at any scale and the demo can place every owl by its frame's center. One source per
+owl: its canvases (`CanvasSettings.frame`, or `GlyphGrid(frame=FRAME)` for an owl with a canvas
+of its own) and its `OwlCharacter` read the same `FRAME`, and the build refuses a frame of another
+size. A test pins every owl's size (`test_mascot_demo_art.py`), and another checks the invariant
+over all 33: nothing dropped, no frame touching a side, and a canvas grown past the frame drawing
+the same pixels inside it (`test_mascot_demo_art_sheet_and_triage.py`).
+
+To resize an owl after changing its art: `triage clip OWL --margin 16` reports the extent its
+frames hold; set its `FRAME` to that extent padded evenly around the figure (one clear pixel past
+the farther side, on each axis), rebuild it and its sheet, and update the size in the test.
+
+Eight owls (Ohm, Qubit, Kelvin, Cinder, Puca, Strix, Farad and Wyrd) used to clamp parts of their
+art (wing tips, stamps, crests, tufts, threads) to the canvas's bounds, so a bigger canvas changed
+their art. The owner chose the grown look (2026-11-24): each clamp now reads the fixed bounds
+`canvas_bounds.GROWN_LOOK_LOW` and `GROWN_LOOK_HIGH` (-16 and 48: a canvas grown 16 pixels past
+the figure), so their art no longer depends on the canvas's size.
 
 ## Finding the demo's files
 
@@ -53,14 +80,16 @@ repository root (or anywhere inside it):
 | `uv run python -m mascot_demo_art.sheet OWL [OWL ...] --output OUT.png` | one owl's character sheet, or several stacked in one PNG, from the shipped sprite files; `--sprite FILE` adds any sprite file (a fresh `--output` build, to see an edit before it lands), `--animation NAME` keeps one animation (or, for a prefix such as `emote_`, a family) |
 | `uv run python -m mascot_demo_art.triage zoom OWL [NAME[:FRAMES] ...] --output OUT.png` | chosen frames drawn large over the demo's background (`--background light`, `gray` or `checker`, `--scale`, `--flat`), with each frame's color count |
 | `uv run python -m mascot_demo_art.triage check OWL` | solid pixels on the canvas sides (`--sides`, `--soft GLYPHS`), repeated frames, missing animations, glyphs outside the brief's 64, colors close to the magenta key, and with `--frame-count NAME=LEAST[-MOST]` (repeatable: `idle=4-6`) animations whose frame count is outside the range; exits 65 on any |
-| `uv run python -m mascot_demo_art.triage clip OWL [--margin N]` | the frames whose visible pixels touch each side, and every paint the drawing code drops off the canvas, by drawing function and how far past each side; `--margin N` grows the canvas while measuring and reports what the frames hold, the size the frame would need. Every owl keeps its frame in `canvas_bounds.GlyphGrid`, and its fills and scans loop over the grid's bounds rather than the frame's size, so with a margin a shape that overflows the frame is drawn and measured (a fill looping over the frame's size would hide it; the owls have none but two drawn to the frame by design, Kelvin's breath fog, which fades out at the frame's edge, and Tempest's clear outer ring, and a test keeps fills honest). A coordinate clamped to the grid's bounds is not measured: eight owls clamp some (Ohm, Qubit, Kelvin, Cinder, Puca, Strix, Farad and Wyrd), so with a margin those shapes move with the bounds instead of overflowing; an owl that bypassed the grid would be refused by name |
+| `uv run python -m mascot_demo_art.triage clip OWL [--margin N]` | the frames whose visible pixels touch each side, and every paint the drawing code drops off the canvas, by drawing function and how far past each side; `--margin N` grows the canvas while measuring and reports what the frames hold, the size the frame would need. Every owl keeps its frame in `canvas_bounds.GlyphGrid`, and its fills and scans loop over the grid's bounds rather than the frame's size, so with a margin a shape that overflows the frame is drawn and measured (a fill looping over the frame's size would hide it; the owls have none but two drawn to the frame by design, Kelvin's breath fog, which fades out at the figure square's edge, and Tempest's clear outer ring around the figure square, and a test keeps fills honest). Coordinates are the drawing code's (the figure 0..31), and the report names the owl's frame beside the extent. A coordinate clamped to the grid's bounds would not be measured: no owl clamps to them (the eight that did clamp to the fixed grown-look bounds since 2026-11-24, see Frames); an owl that bypassed the grid would be refused by name |
 | `uv run python -m mascot_demo_art.triage pose OWL [DIRECTION ...] --output OUT.png` | one pose drawn by the owl's own code facing each direction named (all eight when none is), in one row, as `zoom` draws; `--set FIELD=VALUE` (repeatable, the value read as JSON when it parses) changes one of the pose model's fields. Needs a `pose_preview` in the owl's `CHARACTER` (Cantrip, Farad, Retort, Tempest) |
 | `uv run python -m mascot_demo_art.add_owls_to_demo` | lists every owl the demo holds a sprite file for in the demo's four owl lists (`OWL_FILES` in `game.py` and the three tests that name them); run `ruff format` on the demo afterwards |
 
 The triage subcommands read the shipped sprite file, or with `--sprite FILE` another one. The
 per-owl helpers the owls were first drawn with (`zoom.py`, `preview.py`, `edgecheck.py`,
 `checks.py` and others) are replaced by these, and Ogham's `check_strokes.py` by a test that its
-chest and back spell its four letters in every frame; the originals are in commit 051a80f16.
+chest and back spell its four letters in every frame. The originals are in the pull request that
+brought this member in (the commit "Mascot demo: the owl generator scripts, exactly as written";
+squash merges keep a pull request's own commits under its `refs/pull/<number>/head`).
 
 ## Tests
 

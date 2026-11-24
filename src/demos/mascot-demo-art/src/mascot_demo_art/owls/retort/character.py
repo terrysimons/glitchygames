@@ -5,6 +5,7 @@ from mascot_demo_art.owls.retort import emotes_a, emotes_b, idle, locomotion, pa
 
 CHARACTER = OwlCharacter(
     stem='retort',
+    frame=parts.FRAME,
     palette=parts.PALETTE,
     transparency_key=parts.KEY,
     modules=(

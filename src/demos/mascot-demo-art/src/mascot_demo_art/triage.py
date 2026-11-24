@@ -744,7 +744,7 @@ def run_clip(*, parsed: argparse.Namespace, sprite_path: Path) -> int:
         sys.stderr.write(f'{error}\n')
         return ExitCode.UNUSABLE_INPUT
     findings = len(lines) + len(measurement.dropped)
-    lines.extend(drop_report(measurement=measurement, margin=parsed.margin))
+    lines.extend(drop_report(measurement=measurement, margin=parsed.margin, frame=character.frame))
     for line in lines:
         sys.stdout.write(f'{parsed.owl}: {line}\n')
     sys.stdout.write(f'{parsed.owl}: {len(measurement.dropped)} paints dropped off the canvas\n')

@@ -74,7 +74,7 @@ def sad_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     sob = (0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0, 0.5)[index]
@@ -123,7 +123,7 @@ def angry_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     flash = index in ANGRY_FLASH_FRAMES
@@ -181,7 +181,7 @@ def sleepy_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     breath = (math.sin(2 * math.pi * index / FRAMES) + 1) / 2
@@ -223,7 +223,7 @@ def thinking_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     drift = wave(index)
@@ -274,7 +274,7 @@ def idea_frame(index: int) -> Frame:
         index: The frame number.
 
     Returns:
-        The 32 rows.
+        The frame's rows.
 
     """
     # 0 calm, 1 bolt strikes the crest (flash), 2-3 the bulb ignites, 4-7 it glows and pulses

@@ -22,13 +22,15 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 DIRECTIONS: Final = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=32, height=32)
 RAMP: Final = '12345'  # dark brown ... cream; the tone glyphs the shading pass may shift
 ORIGIN_X: Final = 4
 ORIGIN_Y: Final = 6
@@ -260,7 +262,7 @@ class Layer:
 
     def __init__(self) -> None:
         """Start with every cell empty."""
-        self.grid = GlyphGrid(fill=KEY, cell_pixels=CELL_PIXELS)
+        self.grid = GlyphGrid(fill=KEY, frame=FRAME, cell_pixels=CELL_PIXELS)
 
     def get(self, *, x: int, y: int) -> str:
         """Return a cell's glyph (empty outside the grid).
@@ -541,7 +543,7 @@ def finish(*, layer: Layer, pose: Pose) -> list[str]:
         pose: The pose.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     layer.shade()
@@ -560,7 +562,7 @@ def owl_rows(*, direction: str, pose: Pose) -> list[str]:
         pose: The pose.
 
     Returns:
-        The frame's 32 rows of 32 glyphs.
+        The frame's rows of glyphs.
 
     """
     if direction in EAST_DIRECTIONS:

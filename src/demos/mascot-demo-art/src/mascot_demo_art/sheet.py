@@ -16,7 +16,8 @@ emote: a few rows to compare across owls).
 Every file is checked with the engine's schema and loaded with the engine's loader first. In a
 block, the animations are grouped into sections, idle, walk, fly (by name prefix) and emotes; any
 other animation goes under Other. Each row shows the first frame on a light panel (so it reads on
-light too), then every frame. Prints each sprite's color count. ``python -m
+light too), then every frame, each at its frame's own size (owls' frames differ in size: each
+holds everything its owl draws). Prints each sprite's color count. ``python -m
 mascot_demo_art.build OWL --sheet`` renders the demo's ``sheets/<owl>-sheet.png`` with
 ``render_character_sheet``.
 """
@@ -33,7 +34,6 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.exit_codes import ExitCode
 from mascot_demo_art.demo_files import DemoNotFoundError, demo_directory
-from mascot_demo_art.owl_sprite import FRAME_SIZE
 from mascot_demo_art.sheet_drawing import (
     chosen_names,
     frame_colors,
@@ -79,6 +79,8 @@ type SheetRow = tuple[str, list[SpriteFrame] | None]
 # One owl's block on a sheet: its heading line (name, color count, frame size, profile) and the
 # animations it shows, in the file's order
 type OwlBlock = tuple[str, Animations]
+# A frame's (width, height) on the sheet, in sheet pixels
+type Tile = tuple[int, int]
 
 
 class SheetSource(BaseModel):
@@ -96,14 +98,28 @@ class SheetSource(BaseModel):
     title: str
 
 
-def row_height(*, row: SheetRow, tile: int) -> int:
+def block_tile(*, block: OwlBlock, scale: int) -> Tile:
+    """Return the size a block's frames take on the sheet: its first frame's, scaled.
+
+    Every frame of an owl is the same size (its ``OwlFrame``), so the first stands for all.
+
+    Returns:
+        (width, height) in sheet pixels.
+
+    """
+    _heading, animations = block
+    width, height = animations[0][1][0].get_size()
+    return (width * scale, height * scale)
+
+
+def row_height(*, row: SheetRow, tile: Tile) -> int:
     """Return a row's height on the sheet.
 
     Returns:
         The height in pixels.
 
     """
-    return HEADER_HEIGHT if row[1] is None else tile + GAP
+    return HEADER_HEIGHT if row[1] is None else tile[1] + GAP
 
 
 def sheet_rows(*, animations: Animations) -> list[SheetRow]:
@@ -130,7 +146,7 @@ def sheet_rows(*, animations: Animations) -> list[SheetRow]:
     return rows
 
 
-def block_height(*, block: OwlBlock, tile: int) -> int:
+def block_height(*, block: OwlBlock, tile: Tile) -> int:
     """Return a block's height: its title, then every row.
 
     Returns:
@@ -147,29 +163,30 @@ def _draw_animation_row(
     *,
     row: tuple[str, list[SpriteFrame]],
     top: int,
-    tile: int,
+    tile: Tile,
     label_font: pygame.font.Font,
 ) -> None:
     """Draw one animation's row: its panel, label, frame 0 on light, then every frame."""
     name, frames = row
+    tile_width, tile_height = tile
     panel = (
         ROW_PANEL_INSET,
         top - ROW_PANEL_PADDING,
         sheet.get_width() - 2 * ROW_PANEL_INSET,
-        tile + 2 * ROW_PANEL_PADDING,
+        tile_height + 2 * ROW_PANEL_PADDING,
     )
     pygame.draw.rect(sheet, PANEL, panel, border_radius=ROW_PANEL_RADIUS)
     label = label_font.render(name, antialias=True, color=TEXT)
-    sheet.blit(label, (LABEL_INSET, top + tile // 2 - LABEL_HALF_HEIGHT))
+    sheet.blit(label, (LABEL_INSET, top + tile_height // 2 - LABEL_HALF_HEIGHT))
     light_x = MARGIN + LABEL_WIDTH
-    pygame.draw.rect(sheet, LIGHT_PANEL, (light_x, top, tile, tile))
-    sheet.blit(pygame.transform.scale(frame_surface(frames[0]), (tile, tile)), (light_x, top))
+    pygame.draw.rect(sheet, LIGHT_PANEL, (light_x, top, tile_width, tile_height))
+    sheet.blit(pygame.transform.scale(frame_surface(frames[0]), tile), (light_x, top))
     for index, frame in enumerate(frames):
-        frame_x = light_x + (index + 1) * (tile + GAP)
-        sheet.blit(pygame.transform.scale(frame_surface(frame), (tile, tile)), (frame_x, top))
+        frame_x = light_x + (index + 1) * (tile_width + GAP)
+        sheet.blit(pygame.transform.scale(frame_surface(frame), tile), (frame_x, top))
 
 
-def _draw_block(sheet: pygame.Surface, *, block: OwlBlock, top: int, tile: int) -> None:
+def _draw_block(sheet: pygame.Surface, *, block: OwlBlock, top: int, tile: Tile) -> None:
     """Draw one owl's block from ``top``: its heading, then each section's header and rows."""
     title_font = pygame.font.Font(None, TITLE_FONT_SIZE)
     header_font = pygame.font.Font(None, HEADER_FONT_SIZE)
@@ -190,24 +207,32 @@ def _draw_block(sheet: pygame.Surface, *, block: OwlBlock, top: int, tile: int) 
 
 
 def draw_sheet(*, blocks: Sequence[OwlBlock], scale: int) -> pygame.Surface:
-    """Draw a sheet: each owl's block, one above the other.
+    """Draw a sheet: each owl's block, one above the other, each at its own frame size.
 
     Args:
         blocks: The owls' blocks, top to bottom.
         scale: How many sheet pixels each sprite pixel takes.
 
     Returns:
-        The sheet.
+        The sheet: as wide as its widest block.
 
     """
-    tile = FRAME_SIZE * scale
-    most_frames = max(len(frames) for _, animations in blocks for _, frames in animations)
-    width = MARGIN + LABEL_WIDTH + (most_frames + 1) * (tile + GAP) + MARGIN
-    height = sum(block_height(block=block, tile=tile) for block in blocks) + MARGIN
+    tiles = [block_tile(block=block, scale=scale) for block in blocks]
+    width = max(
+        MARGIN
+        + LABEL_WIDTH
+        + (max(len(frames) for _, frames in animations) + 1) * (tile_width + GAP)
+        + MARGIN
+        for (_, animations), (tile_width, _tile_height) in zip(blocks, tiles, strict=True)
+    )
+    height = (
+        sum(block_height(block=block, tile=tile) for block, tile in zip(blocks, tiles, strict=True))
+        + MARGIN
+    )
     sheet = pygame.Surface((width, height))
     sheet.fill(BACKGROUND)
     top = 0
-    for block in blocks:
+    for block, tile in zip(blocks, tiles, strict=True):
         _draw_block(sheet, block=block, top=top, tile=tile)
         top += block_height(block=block, tile=tile)
     return sheet
@@ -247,7 +272,8 @@ def owl_block(*, source: SheetSource, patterns: Sequence[str]) -> OwlBlock:
         raise SheetError(message)
     for name, frames in animations:
         sys.stdout.write(f'  {name}: {len(frames)} frames\n')
-    heading = f'{source.title}  ({len(colors)} colors, {FRAME_SIZE}x{FRAME_SIZE}, {profile})'
+    width, height = animations[0][1][0].get_size()
+    heading = f'{source.title}  ({len(colors)} colors, {width}x{height}, {profile})'
     return (heading, animations)
 
 

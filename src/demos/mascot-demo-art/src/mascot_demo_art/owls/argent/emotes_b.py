@@ -79,7 +79,7 @@ def finish(canvas: Canvas, pose: Pose) -> Frame:
     """Give the canvas its outline, halo and shadow.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     finalize_canvas(canvas, pose)

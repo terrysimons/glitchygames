@@ -1,4 +1,4 @@
-"""Retort: palette and drawing API for the 32x32 glyph-grid owl.
+"""Retort: palette and drawing API for the glyph-grid owl.
 
 Design: an alchemist's round-bottomed glass flask that is also an owl. The body is a glass bulb
 half full of bubbling chartreuse liquid; the flask neck is the head, stoppered by a cork that is
@@ -11,7 +11,8 @@ Everything is a function of the facing direction (a ground-plane vector). Wings,
 eyes and the back label are placed from that vector, so the eight directions come from one code
 path. West views are drawn natively (not mirrored), so the light stays upper left.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 from __future__ import annotations
@@ -24,12 +25,14 @@ from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=32, height=34)
 OUTLINE: Final = 'o'
 CLEAR: Final = '.'
 
@@ -265,11 +268,11 @@ class Pose(BaseModel):
 
 
 class Canvas:
-    """A 32x32 grid of glyphs (a ``canvas_bounds.GlyphGrid``). Out-of-range writes are dropped."""
+    """Glyphs over Retort's frame (a ``canvas_bounds.GlyphGrid``); off-grid paints drop."""
 
     def __init__(self) -> None:
         """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
+        self.grid = GlyphGrid(fill=KEY, frame=FRAME)
 
     def put(self, *, x: int, y: int, glyph: str) -> None:
         """Write one pixel (dropped outside the canvas, and recorded while measured)."""
@@ -297,7 +300,7 @@ class Canvas:
                     self.put(x=x + column_index, y=y + row_index, glyph=glyph)
 
     def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
+        """Return the canvas as strings of glyphs (the owl's frame, or more while measured).
 
         Returns:
             The rows.
@@ -1187,7 +1190,7 @@ def render(direction: str, pose: Pose) -> list[str]:
     """Draw the flask owl facing a direction, from the back to the front.
 
     Returns:
-        The frame: 32 rows of 32 glyphs.
+        The frame: its rows of glyphs.
     """
     layout = _layout(direction=direction, pose=pose)
     canvas = Canvas()

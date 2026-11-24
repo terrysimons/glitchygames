@@ -2,7 +2,7 @@
 
 The Mascot Demo shows the 33 candidate mascots of Lucid Circuit (the engine's AI platform), owls
 listed in Tab's order in `OWL_FILES` (`src/mascot_demo/game.py`), from Nixie and Grimwire to Púca
-and Ogham, each a TOML animated sprite of 32 by 32 pixel frames (`8-bit+` profile, the
+and Ogham, each a TOML animated sprite (`8-bit+` profile, the
 NES's whole 64-color master palette, partial alpha allowed) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
 at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
@@ -29,6 +29,16 @@ than frozen on its last frame; with no key to remember, a short loop costs nothi
 or Space cancels an emote (and an emote key pressed while a direction key or Space is held does
 nothing, so a held key never flickers an emote for one frame). Tab during an emote plays that emote again, from its
 start, on the next owl.
+
+Each owl's frames are one size of its own, big enough for everything it draws in every frame
+(from Byte's 32 by 32 to Wyrd's 50 by 48 pixels), with its figure, a 32-pixel square, at the
+center; both sides are even. So the demo places an owl by its frame's center: every figure lands
+in the same place, its feet on one ground line, and nothing jumps when Tab switches owls. The
+scale and the name's place follow the figure, the same for every owl. The window's edges stop
+the owl where the largest frame of all 33 (and the tallest name) would touch them, read from the
+start of each sprite file, so the limits never change with the owl: whichever owl Tab brings is
+whole on screen, and nothing moves on Tab. The art code's `OwlFrame` (`mascot-demo-art`) sets
+each owl's size.
 
 The sprite files, `src/mascot_demo/sprites/<owl>.toml` (one per owl), are package data
 copied unchanged from the mascot art folder; they are read through the package's own path and

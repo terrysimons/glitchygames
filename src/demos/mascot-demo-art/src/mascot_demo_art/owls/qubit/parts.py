@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, GROWN_LOOK_LOW, GlyphGrid
 from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -32,6 +32,8 @@ type Vector = tuple[float, float, float]
 type Overlay = Callable[[Canvas], None]
 
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=38, height=32)
 # Azimuth of the facing direction: 0 faces the viewer, 90 faces screen-right, 180 faces away.
 THETA: Final = {'s': 0, 'se': 45, 'e': 90, 'ne': 135, 'n': 180, 'nw': -135, 'w': -90, 'sw': -45}
 
@@ -214,11 +216,17 @@ WING_SPREAD_DEGREES: Final = 30
 WING_ROOT_HALF_WIDTH: Final = 2.4
 FEATHER_COUNT: Final = 7
 FEATHER_REACH: Final = (0.82, 0.96, 0.84, 1.0, 0.86, 0.94, 0.72)
-# How far a wing's points stay from the canvas's left, right, top and bottom edges
+# How far a wing's points stay inside the grown-look bounds' left, right, top and bottom edges
 WING_MARGIN_LEFT: Final = 2.0
 WING_MARGIN_RIGHT: Final = 2.5
 WING_MARGIN_TOP: Final = 2.0
 WING_MARGIN_BOTTOM: Final = 3.0
+# The area a wing's points stay in (the owner's grown look, 2026-11-24: fixed, never the canvas's
+# bounds): x from -14.0 to 45.5, y from -14.0 to 45.0
+WING_AREA_LEFT: Final = GROWN_LOOK_LOW + WING_MARGIN_LEFT
+WING_AREA_RIGHT: Final = GROWN_LOOK_HIGH - WING_MARGIN_RIGHT
+WING_AREA_TOP: Final = GROWN_LOOK_LOW + WING_MARGIN_TOP
+WING_AREA_BOTTOM: Final = GROWN_LOOK_HIGH - WING_MARGIN_BOTTOM
 WING_FLAP_LIGHTEN: Final = 0.3
 WING_TIP_FRACTION: Final = 0.62
 WING_EDGE_FRACTION: Final = 0.9
@@ -390,7 +398,7 @@ def new_canvas() -> Canvas:
         A ``GlyphGrid`` of key glyphs (the frame, unless the triage tool measures).
 
     """
-    return GlyphGrid(fill=KEY)
+    return GlyphGrid(fill=KEY, frame=FRAME)
 
 
 def put(canvas: Canvas, *, x: float, y: float, glyph: str) -> None:
@@ -882,20 +890,20 @@ def wing_geometry(pose: Pose, body: Ellipsoid, side: int) -> WingGeometry:
     )
 
 
-def clamp_to_wing_area(canvas: Canvas, point: Point) -> Point:
-    """Return the point moved inside the area a wing may reach (the canvas less its margins).
+def clamp_to_wing_area(point: Point) -> Point:
+    """Return the point moved inside the area a wing may reach (``WING_AREA_LEFT`` and the rest).
 
     Returns:
         The clamped point.
 
     """
     return (
-        min(max(point[0], canvas.low + WING_MARGIN_LEFT), canvas.high - WING_MARGIN_RIGHT),
-        min(max(point[1], canvas.low + WING_MARGIN_TOP), canvas.high - WING_MARGIN_BOTTOM),
+        min(max(point[0], WING_AREA_LEFT), WING_AREA_RIGHT),
+        min(max(point[1], WING_AREA_TOP), WING_AREA_BOTTOM),
     )
 
 
-def wing_tips(canvas: Canvas, wing: WingGeometry, *, length: float) -> list[Point]:
+def wing_tips(wing: WingGeometry, *, length: float) -> list[Point]:
     """Return the tips of a wing's feathers, fanned around the wing's direction.
 
     Returns:
@@ -911,7 +919,6 @@ def wing_tips(canvas: Canvas, wing: WingGeometry, *, length: float) -> list[Poin
         reach = length * FEATHER_REACH[index]
         tips.append(
             clamp_to_wing_area(
-                canvas,
                 (
                     wing.root_x + math.cos(angle) * reach,
                     wing.root_y + math.sin(angle) * reach,
@@ -953,10 +960,9 @@ def draw_wing(canvas: Canvas, pose: Pose, body: Ellipsoid, side: int) -> None:
     wing = wing_geometry(pose, body, side)
     length = math.hypot(wing.reach_x, wing.reach_y) or 1.0
     across_x, across_y = -wing.reach_y / length, wing.reach_x / length
-    tips = wing_tips(canvas, wing, length=length)
+    tips = wing_tips(wing, length=length)
     outline = [
         clamp_to_wing_area(
-            canvas,
             (
                 wing.root_x - across_x * WING_ROOT_HALF_WIDTH,
                 wing.root_y - across_y * WING_ROOT_HALF_WIDTH,
@@ -964,7 +970,6 @@ def draw_wing(canvas: Canvas, pose: Pose, body: Ellipsoid, side: int) -> None:
         ),
         *tips,
         clamp_to_wing_area(
-            canvas,
             (
                 wing.root_x + across_x * WING_ROOT_HALF_WIDTH,
                 wing.root_y + across_y * WING_ROOT_HALF_WIDTH,
@@ -1233,7 +1238,7 @@ def draw_qubit(pose: Pose, overlay: Overlay | None = None) -> Frame:
     """Draw one frame of Qubit, back to front, then the emote overlay on top.
 
     Returns:
-        The frame: 32 rows of 32 palette characters.
+        The frame: its rows of palette characters.
 
     """
     canvas = new_canvas()

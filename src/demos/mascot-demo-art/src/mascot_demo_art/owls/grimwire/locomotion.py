@@ -61,7 +61,7 @@ def walk_frames(direction: Direction) -> list[list[str]]:
     """Return the walk frames of one direction.
 
     Returns:
-        The frames, each 32 rows of 32 glyphs.
+        The frames, each the owl's FRAME's rows of glyphs.
 
     """
     frames: list[list[str]] = []
@@ -84,7 +84,7 @@ def fly_frames(direction: Direction) -> list[list[str]]:
     """Return the flight frames of one direction.
 
     Returns:
-        The frames, each 32 rows of 32 glyphs.
+        The frames, each the owl's FRAME's rows of glyphs.
 
     """
     frames: list[list[str]] = []

@@ -5,6 +5,7 @@ from mascot_demo_art.owls.triode import emotes_a, emotes_b, idle, locomotion, ow
 
 CHARACTER = OwlCharacter(
     stem='triode',
+    frame=owl.FRAME,
     palette=owl.PALETTE,
     transparency_key=owl.KEY,
     modules=(

@@ -1,4 +1,4 @@
-"""Kelvin: palette and drawing API for the 32x32 glyph-grid snowy owl.
+"""Kelvin: palette and drawing API for the glyph-grid snowy owl.
 
 Design: a big, round, frost-white snowy owl with sparse ice-blue barring, three ice-crystal
 shards on the crown (Lucid-cyan tips), pale-gold eyes, feathered feet, and breath that fogs.
@@ -10,7 +10,8 @@ sphere by azimuth, so the eight directions come from one code path and west view
 renders (nothing is mirrored, nothing can read backwards). Structure follows the pose model of
 the sibling owls (Hertz, Triode); the drawing is Kelvin's own.
 
-Conventions: x grows right, y grows down, a frame is a list of 32 strings of 32 glyphs.
+Conventions: x grows right, y grows down, the figure is drawn in the square 0 to 31, and a frame
+is a list of strings of glyphs, the owl's FRAME in size (the figure at its center).
 """
 
 import math
@@ -19,8 +20,9 @@ from typing import TYPE_CHECKING, Final, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from mascot_demo_art.canvas_bounds import GROWN_LOOK_HIGH, GROWN_LOOK_LOW
 from mascot_demo_art.drawing import canvas as shared_canvas
-from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import DIRECTIONS, TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -92,8 +94,12 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 })
 FOG_GLYPHS = 'ilmnstABD'
 SOFT_GLYPHS = frozenset('zx' + FOG_GLYPHS)
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=36, height=36)
 # The glyphs this owl's canvas paints with
-CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(
+    frame=FRAME, transparency_key=KEY, soft_glyphs=SOFT_GLYPHS
+)
 FEATHER = '12345'
 BAR = 'abdef'
 
@@ -137,7 +143,8 @@ HEAD_HIGH_NORMAL_Y: Final = -0.42
 HEAD_BACK_BAR_PERCENT: Final = 38
 HEAD_TOP_BAR_PERCENT: Final = 22
 
-# Stamps stay this far inside the frame
+# Stamps stay this far inside the grown-look bounds (the owner's grown look, 2026-11-24: fixed,
+# never the canvas's bounds): a stamp's top-left is kept from -14 to 46 less its size, each axis
 STAMP_MARGIN: Final = 2
 
 # Feet: two rows of three glyphs, claws painted in the row below
@@ -269,7 +276,7 @@ class Canvas(shared_canvas.Canvas):
         """Paint a named stamp bitmap with its top-left near (x, y), kept inside the margin."""
         height = len(STAMPS[name])
         width = len(STAMPS[name][0])
-        low, high = self.grid.low, self.grid.high
+        low, high = GROWN_LOOK_LOW, GROWN_LOOK_HIGH
         left = max(low + STAMP_MARGIN, min(x, high - STAMP_MARGIN - width))
         top = max(low + STAMP_MARGIN, min(y, high - STAMP_MARGIN - height))
         for row_index, row in enumerate(STAMPS[name]):
@@ -1046,7 +1053,7 @@ def owl_rows(direction: str, pose: Pose) -> list[str]:
     """Render the owl facing a direction in a pose.
 
     Returns:
-        32 rows of 32 palette glyphs.
+        The frame's rows of palette glyphs.
 
     """
     yaw = YAW[direction]

@@ -1,4 +1,4 @@
-"""Cantrip's canvas: a 32 by 32 grid of palette characters, and the drawing steps on it.
+"""Cantrip's canvas: a grid of palette characters (its frame), and the drawing steps on it.
 
 The canvas is a ``canvas_bounds.GlyphGrid``, which makes every paint's bounds check (and records
 the paints it drops while the triage tool measures). The ray-caster's own arrays (the glyphs and
@@ -8,13 +8,15 @@ which part each pixel shows) cover the canvas's bounds, and ``raycast.part_index
 from typing import TYPE_CHECKING, Final
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 # The glyph a pixel the owl does not cover keeps (the sprite's transparency key)
 KEY: Final = TRANSPARENCY_KEY
+# This owl's frame: every frame's size, its figure (0 to 31 on both axes) at the center
+FRAME: Final = OwlFrame(width=32, height=40)
 # The glyph that marks a pixel of an overlay art as empty (the art leaves what is under it)
 EMPTY_GLYPH: Final = '.'
 

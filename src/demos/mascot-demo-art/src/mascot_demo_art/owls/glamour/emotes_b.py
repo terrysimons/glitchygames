@@ -44,7 +44,7 @@ def finish(canvas: Canvas, pose: Pose) -> Frame:
     """Outline a canvas the props are drawn on.
 
     Returns:
-        The frame's 32 rows.
+        The frame's rows.
 
     """
     finalize_canvas(canvas, pose)

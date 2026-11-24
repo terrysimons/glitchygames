@@ -22,9 +22,11 @@ import pygame
 import pytest
 
 from glitchygames.exit_codes import ExitCode
-from mascot_demo_art import demo_files, sheet, sheet_drawing, triage
+from mascot_demo_art import build, demo_files, owl_sprite, sheet, sheet_drawing, triage
 from mascot_demo_art.build import load_character
 from mascot_demo_art.canvas_bounds import (
+    GROWN_LOOK_HIGH,
+    GROWN_LOOK_LOW,
     UNATTRIBUTED,
     CanvasMeasurement,
     GlyphGrid,
@@ -38,17 +40,29 @@ from mascot_demo_art.clipping import (
     Side,
     describe_area,
     drop_report,
+    dropped_areas,
     edge_report,
     measure_owl,
 )
 from mascot_demo_art.owl_sprite import (
     DIRECTIONS,
+    FIGURE_SIZE,
     TRANSPARENCY_KEY,
     DrawingModule,
     OwlCharacter,
+    OwlFrame,
     collect_animations,
 )
+from mascot_demo_art.owls.cinder import owl as cinder_owl
+from mascot_demo_art.owls.farad import owl as farad_owl
+from mascot_demo_art.owls.grimwire.owl import FRAME as GRIMWIRE_FRAME
 from mascot_demo_art.owls.grimwire.owl import Ellipse, fill_ellipse, new_canvas
+from mascot_demo_art.owls.kelvin import owl as kelvin_owl
+from mascot_demo_art.owls.ohm import parts as ohm_parts
+from mascot_demo_art.owls.puca import owl as puca_owl
+from mascot_demo_art.owls.qubit import parts as qubit_parts
+from mascot_demo_art.owls.strix import owl as strix_owl
+from mascot_demo_art.owls.wyrd import owl as wyrd_owl
 
 if TYPE_CHECKING:
     from glitchygames.sprites.sprite_file_schema import SpriteFile
@@ -66,8 +80,24 @@ DEMO_BACKGROUND = (38, 54, 80)
 # zoom's default scale and the space around each frame (triage.DEFAULT_ZOOM_SCALE, PADDING)
 ZOOM_SCALE = 8
 ZOOM_PADDING = 4
-FRAME_SIZE = 32
-ZOOM_CELL = FRAME_SIZE * ZOOM_SCALE + 2 * ZOOM_PADDING
+# The made-up owls' frame here: the figure's square, padded by nothing
+SQUARE_FRAME = OwlFrame(width=FIGURE_SIZE, height=FIGURE_SIZE)
+# Hertz's frame, 40x40, and Farad's, 32x42 (test_mascot_demo_art.py pins every owl's)
+HERTZ_FRAME = (40, 40)
+FARAD_FRAME = (32, 42)
+
+
+def zoom_cell(*, frame: tuple[int, int], scale: int = ZOOM_SCALE) -> tuple[int, int]:
+    """Return the size of one frame's cell in a zoom: the frame at the scale, padded around.
+
+    Returns:
+        (width, height).
+
+    """
+    width, height = frame
+    return (width * scale + 2 * ZOOM_PADDING, height * scale + 2 * ZOOM_PADDING)
+
+
 # The demo's animations: idle, walk and fly in eight directions, and ten emotes
 ANIMATION_COUNT = 34
 
@@ -222,13 +252,14 @@ def test_zoom_draws_one_row_per_selection_over_the_demos_background(tmp_path, ru
     assert flat_code == ExitCode.SUCCESS, flat_printed
     assert 'idle_s: 2 frames' in printed
     assert 'fly_e: 6 frames' in printed
+    cell_width, cell_height = zoom_cell(frame=HERTZ_FRAME)
     rows_image = pygame.image.load(str(rows_path))
-    assert rows_image.get_size() == (6 * ZOOM_CELL, 2 * ZOOM_CELL)
+    assert rows_image.get_size() == (6 * cell_width, 2 * cell_height)
     # The padding around a frame, and the empty cells after idle_s's two, are the background
     assert tuple(rows_image.get_at((0, 0)))[:3] == DEMO_BACKGROUND
-    assert tuple(rows_image.get_at((3 * ZOOM_CELL, ZOOM_CELL // 2)))[:3] == DEMO_BACKGROUND
+    assert tuple(rows_image.get_at((3 * cell_width, cell_height // 2)))[:3] == DEMO_BACKGROUND
     flat_image = pygame.image.load(str(flat_path))
-    assert flat_image.get_size() == (8 * ZOOM_CELL, ZOOM_CELL)
+    assert flat_image.get_size() == (8 * cell_width, cell_height)
 
 
 def test_zoom_refuses_a_selection_naming_nothing(tmp_path, run_art_tool):
@@ -247,6 +278,32 @@ def test_zoom_refuses_a_selection_naming_nothing(tmp_path, run_art_tool):
     assert past_code == ExitCode.UNUSABLE_INPUT, past_printed
     assert "idle_s: no frame '99'" in past_printed
     assert not output.exists()
+
+
+def with_top_contact(*, text: str, namespace: str, glyph: str) -> str:
+    """Return a sprite file with ``glyph`` mid-way along the top row of one animation's frames.
+
+    The owls' frames hold all they draw with a clear pixel all round, so a test of what touches
+    the frame's sides plants the contact itself.
+
+    Returns:
+        The planted file's text.
+
+    """
+    start = text.index(f'namespace = "{namespace}"\nframe_interval')
+    end = text.find('[[animation]]', start)
+    end = len(text) if end < 0 else end
+    marker = 'pixels = """\n'
+    pieces = []
+    position = 0
+    found = text.find(marker, start)
+    while 0 <= found < end:
+        first_row = found + len(marker)
+        middle = first_row + (text.index('\n', first_row) - first_row) // 2
+        pieces.append(text[position:middle] + glyph)
+        position = middle + 1
+        found = text.find(marker, first_row)
+    return ''.join(pieces) + text[position:]
 
 
 def plant_defects(*, text: str) -> str:
@@ -300,7 +357,9 @@ def test_check_reports_a_repeated_frame_and_takes_soft_glyphs(tmp_path, run_art_
     frame_one_end = text.index('"""', frame_one)
     repeated = text[:frame_one] + text[frame_zero:frame_zero_end] + text[frame_one_end:]
     planted_path = tmp_path / 'repeated.toml'
-    planted_path.write_text(repeated, encoding='utf-8')
+    planted_path.write_text(
+        with_top_contact(text=repeated, namespace='walk_s', glyph='o'), encoding='utf-8'
+    )
     arguments = ('check', 'hertz', '--sprite', str(planted_path), '--animation', 'walk_s')
 
     repeated_code, repeated_printed = run_art_tool(triage.main, *arguments)
@@ -311,7 +370,7 @@ def test_check_reports_a_repeated_frame_and_takes_soft_glyphs(tmp_path, run_art_
 
     assert repeated_code == ExitCode.UNUSABLE_INPUT, repeated_printed
     assert 'hertz: walk_s frame 1: repeats frame 0' in repeated_printed
-    # Hertz's antenna reaches the top row in every walk frame: solid unless its glyphs are soft
+    # The planted outline pixel on the top row of every walk_s frame: solid unless ``o`` is soft
     assert 'walk_s frame 0: solid pixels on top' in top_printed, top_code
     assert 'solid pixels' not in soft_printed, soft_code
 
@@ -336,38 +395,166 @@ def test_check_reports_a_glyph_outside_the_brief_and_a_color_close_to_the_key(
     assert 'hertz: 2 problems' in printed
 
 
-def test_clip_reports_edges_and_dropped_paints_by_the_function_that_drew_them(run_art_tool):
-    """Hertz's shadow and outline spill past the frame: reported per drawing function and side."""
-    exit_code, printed = run_art_tool(triage.main, 'clip', 'hertz')
+# An owl (planted as spill) on a 32x32 frame, its wing and shadow spilling past the frame's
+# right side and bottom, a pixel on its top row: what the 33 owls did until their frames grew
+# on 2026-11-24
+SPILL_OWL = """
+from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
+
+FRAME = OwlFrame(width=32, height=32)
+SETTINGS = CanvasSettings(frame=FRAME, transparency_key=TRANSPARENCY_KEY)
+
+
+def draw_wing(canvas):
+    canvas.line(start=(20, 10), end=(34, 10), glyph='a')
+
+
+def draw_shadow(canvas):
+    canvas.line(start=(10, 33), end=(14, 33), glyph='a')
+"""
+SPILL_LOCOMOTION = """
+from mascot_demo_art.drawing.canvas import Canvas
+from mascot_demo_art.owls.spill.owl import SETTINGS, draw_shadow, draw_wing
+
+
+def animations():
+    canvas = Canvas(settings=SETTINGS)
+    draw_wing(canvas)
+    draw_shadow(canvas)
+    canvas.paint(x=5, y=0, glyph='a')
+    return [('walk_s', 0.1, [canvas.rows()])]
+"""
+SPILL_CHARACTER = """
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, DrawingModule, OwlCharacter
+from mascot_demo_art.owls.spill import locomotion, owl
+
+CHARACTER = OwlCharacter(
+    stem='spill',
+    frame=owl.FRAME,
+    palette={TRANSPARENCY_KEY: (255, 0, 255, 255), 'a': (0, 0, 0, 255)},
+    transparency_key=TRANSPARENCY_KEY,
+    modules=(DrawingModule(name='locomotion', animations=locomotion.animations),),
+)
+"""
+
+
+def plant_spill(*, planted_owls, plant, tmp_path, run_art_tool, mocker) -> Path:
+    """Plant the ``spill`` owl and build its sprite file (the roster gives it a name to show).
+
+    Returns:
+        The sprite file.
+
+    """
+    mocker.patch.object(owl_sprite, 'display_name', return_value='Spill')
+    plant(
+        folder=planted_owls,
+        name='spill',
+        modules={'owl': SPILL_OWL, 'locomotion': SPILL_LOCOMOTION, 'character': SPILL_CHARACTER},
+    )
+    sprite = tmp_path / 'spill.toml'
+    exit_code, printed = run_art_tool(build.main, 'spill', '--output', str(sprite))
+    assert exit_code == ExitCode.SUCCESS, printed
+    return sprite
+
+
+def test_clip_reports_edges_and_dropped_paints_by_the_function_that_drew_them(
+    planted_owls, plant, tmp_path, run_art_tool, mocker
+):
+    """A wing and a shadow spilling past the frame: reported per drawing function and side."""
+    sprite = plant_spill(
+        planted_owls=planted_owls,
+        plant=plant,
+        tmp_path=tmp_path,
+        run_art_tool=run_art_tool,
+        mocker=mocker,
+    )
+
+    exit_code, printed = run_art_tool(triage.main, 'clip', 'spill', '--sprite', str(sprite))
 
     assert exit_code == ExitCode.UNUSABLE_INPUT, printed
-    assert 'hertz: edge top:' in printed
-    assert 'hertz: dropped ' in printed
-    assert ' paints in locomotion:animations: past ' in printed
-    assert 'owl:draw_shadow' in printed
-    dropped_line = next(line for line in printed.splitlines() if 'paints dropped' in line)
-    assert int(dropped_line.split()[1]) > 0
+    assert 'spill: edge right: 1 frames touch it (walk_s)' in printed
+    assert 'spill: edge top: 1 frames touch it (walk_s)' in printed
+    assert (
+        'spill: dropped 8 paints in locomotion:animations: past right 3, bottom 2 '
+        '(by owl:draw_shadow, owl:draw_wing)'
+    ) in printed
+    assert 'spill: 8 paints dropped off the canvas' in printed
 
 
-def test_a_margin_draws_what_the_frame_drops_and_measures_it(run_art_tool):
+def test_a_margin_draws_what_the_frame_drops_and_measures_it(
+    planted_owls, plant, tmp_path, run_art_tool, mocker
+):
     """With a 4-pixel margin nothing is dropped, and the frames hold more than the frame."""
-    exit_code, printed = run_art_tool(triage.main, 'clip', 'hertz', '--margin', '4')
+    sprite = plant_spill(
+        planted_owls=planted_owls,
+        plant=plant,
+        tmp_path=tmp_path,
+        run_art_tool=run_art_tool,
+        mocker=mocker,
+    )
 
+    exit_code, printed = run_art_tool(
+        triage.main, 'clip', 'spill', '--sprite', str(sprite), '--margin', '4'
+    )
+
+    # The shipped file still touches its edges: a finding
     assert exit_code == ExitCode.UNUSABLE_INPUT, printed
-    assert 'hertz: 0 paints dropped off the canvas' in printed
-    extent_line = next(line for line in printed.splitlines() if 'the frames hold' in line)
-    # The line reads: with a 4-pixel margin, the frames hold x LEFT..RIGHT, y TOP..BOTTOM
-    x_range, y_range = extent_line.split('hold x ')[1].split(' (')[0].split(', y ')
-    left, right = (int(value) for value in x_range.split('..'))
-    top, bottom = (int(value) for value in y_range.split('..'))
-    assert left >= -4
-    assert right <= FRAME_SIZE + 3
-    assert top >= -4
-    assert bottom <= FRAME_SIZE + 3
-    assert left < 0 or top < 0 or right >= FRAME_SIZE or bottom >= FRAME_SIZE
+    assert 'spill: 0 paints dropped off the canvas' in printed
+    assert (
+        'spill: with a 4-pixel margin, the frames hold x 5..34, y 0..33 '
+        '(the 32x32 frame is x 0..31, y 0..31)'
+    ) in printed
 
 
-def key_owl(*, stem: str, animations, palette=None) -> OwlCharacter:
+# How far the invariant below grows each owl's canvas past its frame
+GROWN_BY = 6
+# Every owl's stem, as the demo ships it
+SHIPPED_OWLS = sorted(path.stem for path in SPRITES_DIRECTORY.glob('*.toml'))
+
+
+@pytest.mark.parametrize('owl', SHIPPED_OWLS)
+def test_every_owls_frame_holds_everything_it_draws(owl, run_art_tool):
+    """The invariant the frames were grown for: no paint dropped and no frame touching a side.
+
+    ``triage clip`` builds the owl from its drawing code with the recorder on (every paint off
+    the frame is counted) and reads the shipped file's edges: nothing in either, for every owl.
+    And with a margin the frames hold exactly what they hold without one: nothing is drawn past
+    the frame, and growing the canvas changes nothing in it (the eight clamps are fixed).
+    """
+    exit_code, printed = run_art_tool(triage.main, 'clip', owl)
+    character = load_character(stem=owl)
+    plain = measure_owl(character=character)
+    grown = measure_owl(character=character, margin=GROWN_BY)
+    built = collect_animations(character=character)[0]
+    with measure_canvas(drawing_modules=frozenset(), margin=GROWN_BY):
+        grown_animations = collect_animations(character=character)[0]
+
+    assert exit_code == ExitCode.SUCCESS, printed
+    assert printed == f'{owl}: 0 paints dropped off the canvas\n'
+    assert plain.extent == grown.extent
+    assert grown.dropped == ()
+    # Inside the frame, the grown canvas draws every pixel the frame does
+    cropped = [
+        (
+            name,
+            interval,
+            [[row[GROWN_BY:-GROWN_BY] for row in rows[GROWN_BY:-GROWN_BY]] for rows in frames],
+        )
+        for name, interval, frames in grown_animations
+    ]
+    assert cropped == built
+    extent = grown.extent
+    assert extent is not None
+    low_x, high_x, low_y, high_y = character.frame.bounds()
+    # One clear pixel all round: the frame is the drawn extent padded, never cut by it
+    assert low_x < extent.left
+    assert extent.right < high_x - 1
+    assert low_y < extent.top
+    assert extent.bottom < high_y - 1
+
+
+def key_owl(*, stem: str, animations, palette=None, frame=SQUARE_FRAME) -> OwlCharacter:
     """Return a one-module owl drawing ``animations`` (its key is the engine's key glyph).
 
     Returns:
@@ -376,6 +563,7 @@ def key_owl(*, stem: str, animations, palette=None) -> OwlCharacter:
     """
     return OwlCharacter(
         stem=stem,
+        frame=frame,
         palette=palette or {TRANSPARENCY_KEY: (255, 0, 255, 255), 'a': (0, 0, 0, 255)},
         transparency_key=TRANSPARENCY_KEY,
         modules=(DrawingModule(name='idle', animations=animations),),
@@ -396,25 +584,29 @@ def test_an_owl_whose_canvas_has_no_bounds_hook_is_refused_not_reported_clean():
     ('margin', 'expected'),
     [
         # The frame: the ellipse's right half, and its left half is simply not on the canvas
-        (0, (0, 3, 0)),
+        (0, (-3, 0, 0)),
         # A margin draws the part past the edge, so the measurement sees the fill overflow
-        (4, (-3, 3, 0)),
+        (4, (-6, 0, 0)),
     ],
 )
 def test_a_fill_past_the_frame_edge_is_drawn_into_the_margin_and_measured(margin, expected):
     """A shape filled over the canvas's own bounds overflows into the margin, where clip sees it.
 
-    One ellipse filled by Grimwire's own fill_ellipse, centered on the frame's left edge (x 0,
-    radius 3, so it reaches x -3). A fill looping over the frame's size (``range(SIZE)``) would
-    stop at the frame and report the overflowing shape as fitting.
+    One ellipse filled by Grimwire's own fill_ellipse, centered on its frame's left edge (x -3:
+    its 38-pixel frame pads the figure by 3; radius 3, so it reaches x -6). A fill looping over a
+    size of its own (``range(SIZE)``) would stop at the frame and report the shape as fitting.
     """
+    frame_left = -GRIMWIRE_FRAME.figure_left
 
     def animations():
         canvas = new_canvas('s')
-        fill_ellipse(canvas, Ellipse(center_x=0, center_y=16, radius_x=3, radius_y=3), 'a')
+        ellipse = Ellipse(center_x=frame_left, center_y=16, radius_x=3, radius_y=3)
+        fill_ellipse(canvas, ellipse, 'a')
         return [('idle_s', 0.1, [canvas.layers['body'].rows(empty=TRANSPARENCY_KEY)])]
 
-    measurement = measure_owl(character=key_owl(stem='fill', animations=animations), margin=margin)
+    measurement = measure_owl(
+        character=key_owl(stem='fill', animations=animations, frame=GRIMWIRE_FRAME), margin=margin
+    )
 
     extent = measurement.extent
     assert extent is not None
@@ -440,9 +632,9 @@ def test_a_cell_owls_extent_is_placed_by_its_first_whole_cell(margin, expected):
     cell_pixels = 2
 
     def animations():
-        grid = GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=cell_pixels)
-        grid.set(x=grid.low, y=grid.low, glyph='a')
-        grid.set(x=grid.high - 1, y=grid.high - 1, glyph='a')
+        grid = GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME, cell_pixels=cell_pixels)
+        grid.set(x=grid.low_x, y=grid.low_y, glyph='a')
+        grid.set(x=grid.high_x - 1, y=grid.high_y - 1, glyph='a')
         frame = [
             ''.join(glyph * cell_pixels for glyph in row)
             for row in grid.rows()
@@ -462,11 +654,11 @@ def test_grids_that_start_at_different_pixels_are_refused_not_guessed():
     """A pixel grid and a 2x2-cell grid start at -3 and -2 at margin 3: placement is ambiguous."""
 
     def animations():
-        GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=2)
-        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY).rows()])]
+        GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME, cell_pixels=2)
+        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME).rows()])]
 
     with pytest.raises(
-        ClipError, match=r'mixed: its canvases start at different pixels \[-3, -2\]'
+        ClipError, match=r'mixed: its canvases start at different pixels \[\(-3, -3\), \(-2, -2\)\]'
     ):
         measure_owl(character=key_owl(stem='mixed', animations=animations), margin=3)
 
@@ -475,12 +667,12 @@ def test_an_owl_that_draws_nothing_has_no_extent_and_no_margin_line():
     """A frame of the key alone holds no pixel: no extent, so no margin line is reported."""
 
     def animations():
-        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY).rows()])]
+        return [('idle_s', 0.1, [GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME).rows()])]
 
     measurement = measure_owl(character=key_owl(stem='empty', animations=animations), margin=2)
 
     assert measurement == ClipMeasurement(dropped=(), extent=None)
-    assert drop_report(measurement=measurement, margin=2) == []
+    assert drop_report(measurement=measurement, margin=2, frame=SQUARE_FRAME) == []
 
 
 # Every owl package in owls/
@@ -527,8 +719,8 @@ def test_each_pose_preview_draws_its_default_pose_facing_every_direction(owl):
     frames = {direction: preview.draw(direction, pose) for direction in DIRECTIONS}
 
     for direction, rows in frames.items():
-        assert len(rows) == FRAME_SIZE, direction
-        assert all(len(row) == FRAME_SIZE for row in rows), direction
+        assert len(rows) == character.frame.height, direction
+        assert all(len(row) == character.frame.width for row in rows), direction
         assert {glyph for row in rows for glyph in row} <= set(character.palette), direction
         # Something of the owl is drawn, not only the key
         assert any(glyph != character.transparency_key for row in rows for glyph in row)
@@ -611,9 +803,10 @@ def test_pose_draws_one_cell_per_direction_and_a_set_field_changes_the_pose(tmp_
     assert every_code == ExitCode.SUCCESS, every_printed
     default_size, default_pixels = read_png(default_path)
     changed_size, changed_pixels = read_png(changed_path)
-    assert default_size == changed_size == (2 * ZOOM_CELL, ZOOM_CELL)
+    cell_width, cell_height = zoom_cell(frame=FARAD_FRAME)
+    assert default_size == changed_size == (2 * cell_width, cell_height)
     assert default_pixels != changed_pixels
-    assert read_png(every_path)[0] == (8 * ZOOM_CELL, ZOOM_CELL)
+    assert read_png(every_path)[0] == (8 * cell_width, cell_height)
 
 
 def test_pose_draws_the_frame_the_owls_own_drawing_gives(tmp_path, run_art_tool):
@@ -622,15 +815,17 @@ def test_pose_draws_the_frame_the_owls_own_drawing_gives(tmp_path, run_art_tool)
     exit_code, printed = run_art_tool(
         triage.main, 'pose', 'tempest', 'n', '--set', 'shadow=0', '--output', str(output)
     )
-    preview = load_character(stem='tempest').pose_preview
+    character = load_character(stem='tempest')
+    preview = character.pose_preview
     assert preview is not None
     glyphs = ''.join(preview.draw('n', preview.pose_class.model_validate({'shadow': 0})))
+    width = character.frame.width
 
     assert exit_code == ExitCode.SUCCESS, printed
     image = pygame.image.load(str(output))
     # Each sprite pixel is a ZOOM_SCALE square inside the padding; the key is the background
     for index, glyph in enumerate(glyphs):
-        x, y = index % FRAME_SIZE, index // FRAME_SIZE
+        x, y = index % width, index // width
         center = (ZOOM_PADDING + x * ZOOM_SCALE + 1, ZOOM_PADDING + y * ZOOM_SCALE + 1)
         is_background = tuple(image.get_at(center))[:3] == DEMO_BACKGROUND
         assert is_background == (glyph == TRANSPARENCY_KEY), (x, y, glyph)
@@ -723,9 +918,9 @@ def test_clip_and_pose_report_an_owl_package_without_a_character(
 # as every owl's canvas is; its idle module draws the frame)
 EASEL_OWL = """
 from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
-SETTINGS = CanvasSettings(transparency_key=TRANSPARENCY_KEY)
+SETTINGS = CanvasSettings(frame=OwlFrame(width=32, height=32), transparency_key=TRANSPARENCY_KEY)
 
 
 class Easel(Canvas):
@@ -750,9 +945,9 @@ def animations():
 # drawing module, and the owl's function that called it, in that module too, painted
 PALETTE_IDLE = """
 from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
-from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY
+from mascot_demo_art.owl_sprite import TRANSPARENCY_KEY, OwlFrame
 
-SETTINGS = CanvasSettings(transparency_key=TRANSPARENCY_KEY)
+SETTINGS = CanvasSettings(frame=OwlFrame(width=32, height=32), transparency_key=TRANSPARENCY_KEY)
 
 
 class Palette(Canvas):
@@ -821,7 +1016,7 @@ def test_a_paint_with_no_owl_or_drawing_module_on_the_stack_is_unattributed():
 
     measurement.record(x=-1, y=0, caller=None)
     with measure_canvas(drawing_modules=frozenset({'no.such.module'})) as measured:
-        GlyphGrid(fill=TRANSPARENCY_KEY).set(x=40, y=0, glyph='a')
+        GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME).set(x=40, y=0, glyph='a')
 
     (unattributed,) = measurement.dropped
     assert (unattributed.drawn_by, unattributed.painter) == (UNATTRIBUTED, UNATTRIBUTED)
@@ -850,50 +1045,98 @@ def test_dropped_paints_are_grouped_by_drawing_function_and_name_three_painters(
         'dropped 5 paints in idle:animations: past left 2, bottom 1 '
         '(by owl:draw_wing, owl:draw_tail, owl:draw_shadow and 1 more)'
     )
-    assert drop_report(measurement=measurement, margin=0) == []
-    assert drop_report(measurement=measurement, margin=2) == [
-        'with a 2-pixel margin, the frames hold x -2..31, y 0..32 (the frame is 0..31)'
+    assert drop_report(measurement=measurement, margin=0, frame=SQUARE_FRAME) == []
+    assert drop_report(measurement=measurement, margin=2, frame=OwlFrame(width=36, height=34)) == [
+        (
+            'with a 2-pixel margin, the frames hold x -2..31, y 0..32 '
+            '(the 36x34 frame is x -2..33, y -1..32)'
+        )
     ]
+
+
+def test_dropped_paints_are_measured_from_the_owls_frame_not_the_figure():
+    """A 36x34 frame runs from -2 to 33 across and -1 to 32 down: distances count from there."""
+    frame = OwlFrame(width=36, height=34)
+    with measure_canvas(drawing_modules=frozenset()) as measurement:
+        grid = GlyphGrid(fill=TRANSPARENCY_KEY, frame=frame)
+        for x, y in ((-5, 0), (35, 0), (0, -2), (0, 36), (33, 32)):
+            grid.set(x=x, y=y, glyph='a')
+
+    (area,) = dropped_areas(dropped=measurement.dropped, frame=frame)
+
+    assert grid.get(x=33, y=32) == 'a'
+    assert (area.past_left, area.past_right, area.past_top, area.past_bottom) == (3, 2, 1, 4)
+    assert area.count == 4
+
+
+def test_the_eight_clamps_are_fixed_at_the_grown_look():
+    """Each clamp is a constant from the grown-look bounds, -16 to 48, never the canvas's bounds.
+
+    The owner chose the look these eight owls have on a canvas grown 16 pixels past the figure
+    (2026-11-24); the clamps keep it on any frame. The values, in the drawing code's coordinates
+    (the figure 0 to 31), are pinned here; that the owls draw the same on a bigger canvas is
+    test_every_owls_frame_holds_everything_it_draws.
+    """
+    assert (GROWN_LOOK_LOW, GROWN_LOOK_HIGH) == (-16, 48)
+    assert pytest.approx((-12.6, 44.6, -13.5, 46.0)) == ohm_parts.WING_AREA
+    assert (
+        qubit_parts.WING_AREA_LEFT,
+        qubit_parts.WING_AREA_RIGHT,
+        qubit_parts.WING_AREA_TOP,
+        qubit_parts.WING_AREA_BOTTOM,
+    ) == (-14.0, 45.5, -14.0, 45.0)
+    assert qubit_parts.clamp_to_wing_area((-99.0, 99.0)) == (-14.0, 45.0)
+    assert (kelvin_owl.STAMP_MARGIN, cinder_owl.FLAME_TOPMOST_ROW) == (2, -15)
+    assert (puca_owl.TOP_ROW, strix_owl.TUFT_TOP_ROW, strix_owl.GLITCH_MARGIN) == (-15, -15, 2)
+    assert farad_owl.VENT_TAB_TOP_ROW == -16
+    assert (wyrd_owl.THREAD_LEFT, wyrd_owl.THREAD_RIGHT) == (-15, 46)
+    assert (wyrd_owl.THREAD_TOP, wyrd_owl.THREAD_BOTTOM) == (-16, 45)
+
+
+def test_a_cell_grid_refuses_a_frame_that_is_not_whole_cells():
+    """Byte's 2x2 cells need a frame of whole cells: a 34x34 frame (figure at 1, 1) is refused."""
+    with pytest.raises(ValueError, match='a 34x34 frame is not whole 2-pixel cells'):
+        GlyphGrid(fill=TRANSPARENCY_KEY, frame=OwlFrame(width=34, height=34), cell_pixels=2)
 
 
 def test_a_glyph_grid_bounds_every_paint_and_records_only_while_measured():
     """The frame normally, grown by the margin while measured; drops recorded only then."""
-    plain = GlyphGrid(fill=TRANSPARENCY_KEY)
+    plain = GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME)
     plain.set(x=0, y=0, glyph='a')
     plain.set(x=31, y=31, glyph='b')
     plain.set(x=-1, y=5, glyph='c')
     plain.set(x=5, y=32, glyph='c')
     with measure_canvas(drawing_modules=frozenset(), margin=2) as measurement:
-        grown = GlyphGrid(fill=TRANSPARENCY_KEY)
+        grown = GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME)
         grown.set(x=-2, y=-2, glyph='a')
         grown.set(x=-3, y=0, glyph='c')
-        layers = GlyphGrid[str | None](fill=None)
+        layers = GlyphGrid[str | None](fill=None, frame=SQUARE_FRAME)
         layers.set(x=0, y=0, glyph='z')
     with measure_canvas(drawing_modules=frozenset(), margin=3) as odd_measurement:
-        cells = GlyphGrid(fill=TRANSPARENCY_KEY, cell_pixels=2)
+        cells = GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME, cell_pixels=2)
         cells.set(x=17, y=0, glyph='c')
-    copied = GlyphGrid(fill=TRANSPARENCY_KEY)
+    copied = GlyphGrid(fill=TRANSPARENCY_KEY, frame=SQUARE_FRAME)
     copied.copy_from(other=plain)
 
-    assert (plain.low, plain.high) == (0, FRAME_SIZE)
-    assert plain.rows()[0] == 'a' + TRANSPARENCY_KEY * (FRAME_SIZE - 1)
-    assert plain.rows()[-1] == TRANSPARENCY_KEY * (FRAME_SIZE - 1) + 'b'
+    assert plain.bounds() == (0, FIGURE_SIZE, 0, FIGURE_SIZE)
+    assert plain.rows()[0] == 'a' + TRANSPARENCY_KEY * (FIGURE_SIZE - 1)
+    assert plain.rows()[-1] == TRANSPARENCY_KEY * (FIGURE_SIZE - 1) + 'b'
     # The paints off the frame wrapped nowhere: every other row is still the key
-    assert plain.rows()[1:-1] == [TRANSPARENCY_KEY * FRAME_SIZE] * (FRAME_SIZE - 2)
+    assert plain.rows()[1:-1] == [TRANSPARENCY_KEY * FIGURE_SIZE] * (FIGURE_SIZE - 2)
     assert plain.get(x=-1, y=5) == TRANSPARENCY_KEY
     assert plain.contains(x=31, y=0)
     assert not plain.contains(x=32, y=0)
     assert list(plain.cells())[:3] == [(0, 0), (1, 0), (2, 0)]
-    assert (grown.low, grown.high) == (-2, FRAME_SIZE + 2)
+    assert grown.bounds() == (-2, FIGURE_SIZE + 2, -2, FIGURE_SIZE + 2)
     assert grown.get(x=-2, y=-2) == 'a'
     # Two-pixel cells hold the cells a 3-pixel margin's canvas (-3 to 35) holds whole: -1 to 17
-    assert (cells.low, cells.high) == (-1, 17)
+    assert cells.bounds() == (-1, 17, -1, 17)
     # Off the grown canvas: (-3, 0); nothing before measuring was kept
     assert [(paint.x, paint.y) for paint in measurement.dropped] == [(-3, 0)]
     assert measurement.canvases_made == 2
     # Cell 17 is past the cells' canvas, recorded at its top-left pixel
     assert [(paint.x, paint.y) for paint in odd_measurement.dropped] == [(34, 0)]
-    assert layers.rows(empty=TRANSPARENCY_KEY)[-2] == TRANSPARENCY_KEY * (FRAME_SIZE + 4)
+    assert layers.rows(empty=TRANSPARENCY_KEY)[-2] == TRANSPARENCY_KEY * (FIGURE_SIZE + 4)
     assert copied.rows() == plain.rows()
     with pytest.raises(ValueError, match='bounds differ'):
         plain.copy_from(other=grown)
@@ -979,10 +1222,7 @@ def test_zoom_on_another_background_draws_it_behind_the_frames(background, tmp_p
 
     assert exit_code == ExitCode.SUCCESS, printed
     image = pygame.image.load(str(output))
-    assert image.get_size() == (
-        FRAME_SIZE * 2 + 2 * ZOOM_PADDING,
-        FRAME_SIZE * 2 + 2 * ZOOM_PADDING,
-    )
+    assert image.get_size() == zoom_cell(frame=HERTZ_FRAME, scale=2)
     # The frame's top-left pixel is transparent in every Hertz frame: the background shows
     corner = tuple(image.get_at((ZOOM_PADDING, ZOOM_PADDING)))[:3]
     neighbor = tuple(image.get_at((ZOOM_PADDING + 2, ZOOM_PADDING)))[:3]
@@ -1005,16 +1245,22 @@ def test_zoom_refuses_a_frame_index_that_is_not_a_number(tmp_path, run_art_tool)
 def test_a_frame_with_no_pixels_is_skipped_by_check_and_the_edge_report(tmp_path):
     """A frame whose pixels are empty touches no side and repeats nothing.
 
-    Hertz's antenna reaches the top in every walk frame, so emptying walk_s's frame 0 takes one
-    frame off the top edge's count and leaves check nothing to say about that frame.
+    With an outline pixel planted on the top row of every walk_s frame, emptying walk_s's frame 0
+    takes one frame off the top edge's count and leaves check nothing to say about that frame.
     """
-    text = (SPRITES_DIRECTORY / 'hertz.toml').read_text(encoding='utf-8')
+    text = with_top_contact(
+        text=(SPRITES_DIRECTORY / 'hertz.toml').read_text(encoding='utf-8'),
+        namespace='walk_s',
+        glyph='o',
+    )
+    touching = tmp_path / 'touching.toml'
+    touching.write_text(text, encoding='utf-8')
     start = text.index('namespace = "walk_s"\nframe_interval')
     pixels = text.index('pixels = """\n', start) + len('pixels = """\n')
     pixels_end = text.index('"""', pixels)
     emptied = tmp_path / 'emptied.toml'
     emptied.write_text(text[:pixels] + text[pixels_end:], encoding='utf-8')
-    shipped_file = sheet_drawing.checked_sprite_file(sprite_path=SPRITES_DIRECTORY / 'hertz.toml')
+    shipped_file = sheet_drawing.checked_sprite_file(sprite_path=touching)
     emptied_file = sheet_drawing.checked_sprite_file(sprite_path=emptied)
 
     problems = triage.frame_problems(

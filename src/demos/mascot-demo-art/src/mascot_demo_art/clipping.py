@@ -14,7 +14,9 @@ reports two kinds of clipping:
 
 With a margin (``clip OWL --margin N``) the canvas grows by N pixels on every side while it is
 measured, so what the frame would drop is drawn instead, and the report gives the union of
-everything the generator draws, in frame coordinates: how big the frame would have to be.
+everything the generator draws: how big the frame would have to be. Coordinates are the drawing
+code's own, the figure from 0 to 31 (``owl_sprite.FIGURE_SIZE``) and the owl's frame around it
+(``OwlFrame.bounds()``): the report names the frame's bounds beside the extent.
 
 Measuring needs the owl's canvas to keep its glyphs in ``canvas_bounds.GlyphGrid`` (every owl's
 does), which takes its bounds when it is made and records each dropped paint; an owl whose canvas
@@ -33,7 +35,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import DroppedPaint, measure_canvas
-from mascot_demo_art.owl_sprite import FRAME_SIZE, OwlCharacter, collect_animations
+from mascot_demo_art.owl_sprite import OwlCharacter, OwlFrame, collect_animations
 from mascot_demo_art.sheet_drawing import MAGENTA
 
 if TYPE_CHECKING:
@@ -151,13 +153,18 @@ class DroppedArea(BaseModel):
     painters: tuple[str, ...]
 
 
-def dropped_areas(*, dropped: Sequence[DroppedPaint]) -> list[DroppedArea]:
+def dropped_areas(*, dropped: Sequence[DroppedPaint], frame: OwlFrame) -> list[DroppedArea]:
     """Group dropped paints by the function that drew them, most paints first.
+
+    Args:
+        dropped: The paints.
+        frame: The owl's frame, whose sides the distances are measured from.
 
     Returns:
         One area per drawing function.
 
     """
+    low_x, high_x, low_y, high_y = frame.bounds()
     groups: defaultdict[str, list[DroppedPaint]] = defaultdict(list)
     for paint in dropped:
         groups[paint.drawn_by].append(paint)
@@ -165,10 +172,10 @@ def dropped_areas(*, dropped: Sequence[DroppedPaint]) -> list[DroppedArea]:
         DroppedArea(
             drawn_by=drawn_by,
             count=len(paints),
-            past_left=max(0, -min(paint.x for paint in paints)),
-            past_right=max(0, max(paint.x for paint in paints) - (FRAME_SIZE - 1)),
-            past_top=max(0, -min(paint.y for paint in paints)),
-            past_bottom=max(0, max(paint.y for paint in paints) - (FRAME_SIZE - 1)),
+            past_left=max(0, low_x - min(paint.x for paint in paints)),
+            past_right=max(0, max(paint.x for paint in paints) - (high_x - 1)),
+            past_top=max(0, low_y - min(paint.y for paint in paints)),
+            past_bottom=max(0, max(paint.y for paint in paints) - (high_y - 1)),
             painters=tuple(
                 painter for painter, _ in Counter(paint.painter for paint in paints).most_common()
             ),
@@ -205,7 +212,7 @@ def describe_area(*, area: DroppedArea) -> str:
 
 
 class DrawnExtent(BaseModel):
-    """The union of everything an owl's frames hold, in frame coordinates (the frame: 0..31).
+    """The union of everything an owl's frames hold, in the drawing code's coordinates.
 
     Attributes:
         left: The leftmost column drawn.
@@ -264,17 +271,18 @@ def measure_owl(*, character: OwlCharacter, margin: int = 0) -> ClipMeasurement:
             'so its clipping cannot be measured'
         )
         raise ClipError(message)
-    # A frame's first row and column are its canvas's first pixel: -margin, or for an owl drawn
-    # in larger cells the first whole cell's pixel (Byte's 2x2 cells at margin 3 start at -2)
+    # A frame's first row and column are its canvas's first pixel: the frame's less the margin,
+    # or for an owl drawn in larger cells the first whole cell's pixel (Byte's 2x2 cells at
+    # margin 3 start at -2)
     if len(measurement.canvas_origins) != 1:
         message = (
             f'{character.stem}: its canvases start at different pixels '
             f'{sorted(measurement.canvas_origins)}, so its frames cannot be placed'
         )
         raise ClipError(message)
-    (origin,) = measurement.canvas_origins
+    ((origin_x, origin_y),) = measurement.canvas_origins
     drawn = [
-        (column + origin, row_index + origin)
+        (column + origin_x, row_index + origin_y)
         for _name, _interval, frames in animations
         for rows in frames
         for row_index, row in enumerate(rows)
@@ -294,18 +302,27 @@ def measure_owl(*, character: OwlCharacter, margin: int = 0) -> ClipMeasurement:
     return ClipMeasurement(dropped=tuple(measurement.dropped), extent=extent)
 
 
-def drop_report(*, measurement: ClipMeasurement, margin: int) -> list[str]:
+def drop_report(*, measurement: ClipMeasurement, margin: int, frame: OwlFrame) -> list[str]:
     """Return the dropped-paint lines, and with a margin the extent the frames hold.
+
+    Args:
+        measurement: The measured build.
+        margin: The margin it was measured with.
+        frame: The owl's frame.
 
     Returns:
         The lines (none: nothing dropped, and no margin asked).
 
     """
-    lines = [describe_area(area=area) for area in dropped_areas(dropped=measurement.dropped)]
+    lines = [
+        describe_area(area=area) for area in dropped_areas(dropped=measurement.dropped, frame=frame)
+    ]
     if margin and measurement.extent is not None:
         extent = measurement.extent
+        low_x, high_x, low_y, high_y = frame.bounds()
         lines.append(
             f'with a {margin}-pixel margin, the frames hold x {extent.left}..{extent.right}, '
-            f'y {extent.top}..{extent.bottom} (the frame is 0..{FRAME_SIZE - 1})'
+            f'y {extent.top}..{extent.bottom} (the {frame.width}x{frame.height} frame is '
+            f'x {low_x}..{high_x - 1}, y {low_y}..{high_y - 1})'
         )
     return lines
