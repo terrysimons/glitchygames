@@ -1415,6 +1415,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
     'tests/test_build_sdl_x11.py': ('scripts/build_sdl_x11.py',),
     'tests/test_check_licenses.py': ('scripts/check_licenses.py', 'scripts/workspace_packages.py'),
+    'tests/test_check_rebaselined_recordings.py': ('scripts/check_rebaselined_recordings.py',),
     'tests/test_mark_drawing_tests.py': ('scripts/mark_drawing_tests.py',),
     'tests/test_compare_driver_frames.py': ('scripts/compare_driver_frames.py',),
     'tests/test_create.py': ('scripts/create.py',),
@@ -1466,6 +1467,9 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_reproduce_orphaned_test_processes.py': (
         'scripts/reproduce_orphaned_test_processes.py',
     ),
+    'tests/test_reproduce_process_stop_under_load.py': (
+        'scripts/reproduce_process_stop_under_load.py',
+    ),
     'tests/test_workspace_packages.py': (
         'scripts/workspace_packages.py',
         'scripts/git_checkout.py',
@@ -1502,6 +1506,9 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/replay/test_golden_replays.py': "checks our members' goldens with our games' tables",
     'tests/replay/test_replays_log_quietly.py': (
         "replays our members' goldens and bundled demos at the tools' log level"
+    ),
+    'tests/replay/test_frames_equal_a_full_repaint.py': (
+        "replays our members' goldens and bundled demos against a full repaint, frame by frame"
     ),
     'tests/test_every_recording_replays_inside_an_inner_game.py': (
         "replays our members' goldens and bundled demos as inner games, beside each other"
