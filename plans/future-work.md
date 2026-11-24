@@ -1823,8 +1823,8 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
 
   High Color is the 15-bit flavor (32,768), not the 16-bit one (65,536, 6 bits of green): its
   description says so. It barely limits anything (more than a sprite has pixels until about
-  181x181) and outgrows the glyph generator (about 24,000), so a full High Color sprite is the PNG
-  case. True Color is no `profile` key, or `profile = "true-color"` written out; both read alike.
+  181x181). It fits the glyph list: past the single-cell glyphs the list continues into
+  double-width printable characters (the owner, 2026-11-23, below), well over 32,768 of them. True Color is no `profile` key, or `profile = "true-color"` written out; both read alike.
   Rejected: "32-bit+" (PCs read "32-bit color" as RGB with alpha; the PlayStation's and Saturn's
   sprites were 15-bit, their "32-bit" the processor), a "24-bit" profile (no console era had the
   name, and "24-bit RGB" is already the full-color color space), and a strict "32-bit" (their
@@ -1892,27 +1892,60 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
   in descriptions ("like the Genesis"), not as profile names.
 - **One format, a longer glyph list, not a second format** (the owner: "keep the current format,
   but clamp on the glyph map but make it a robust generator that returns printable characters in a
-  savory order"). Readers already take any character: `zap.toml` with three glyphs swapped for
+  savory order"; and 2026-11-23: "Rather than 2-characters we can use 2-byte unicode printable
+  characters. This would not require a format change"). Readers already take any character: `zap.toml` with three glyphs swapped for
   `#`, `é`, `Ŧ` loaded pixel for pixel identical (2026-11-16). Only the writers stop at
   `SPRITE_GLYPHS`' 64 (Bitmappy's save raises above it, `bitmappy_sprite.py:555`). Rejected: a
   hex-pair format (an extra reader and writer and conversions, rows twice as wide, still 256).
-  Past a few thousand colors (photo-like art, hand-edited by nobody) the second format is PNG,
-  which Bitmappy already imports.
+  One character is always one pixel, whatever its width, so no count of colors needs a second
+  format: past the single-cell glyphs come double-width ones (2026-11-23). A sprite can never use
+  more colors than it has pixels, which bounds True Color too. PNG stays an import, not a fallback.
 - **The generator's rules:**
   - The first 64 are `SPRITE_GLYPHS` in its order, so every writer's output today is unchanged
     and a re-save changes nothing in git. "Core glyphs" in code and docs; possibly "the Crayon Box"
     as 8-bit+'s friendly name (64, the big crayon box; not the brand name).
-  - Then a savory order: the rest of safe ASCII punctuation (not the busy marks), accented Latin
-    grouped by base letter (`à á â ä`), then Greek and Cyrillic less lookalikes of anything earlier
-    (Cyrillic `а о р с х`, Greek `Α Β Ο`), from Unicode's `confusables.txt`, credited.
-  - Every glyph is one terminal cell wide (East Asian width `Na` or `N`), left to right, not a
-    combining mark, unchanged by NFKC, and not `"`, `\`, `'` or whitespace. Counted 2026-11-16
-    (Python 3.14, Unicode 16): 91 in ASCII, 429 with Latin-1 and Latin Extended A/B (16-bit+
-    fits in characters every common font has), about 24,000 in all, so never 65,536.
-  - Frozen as a literal in the source, built once by a dev script and never at import (the comment
-    on `SPRITE_GLYPHS` asks this; another Python's Unicode data could change which characters pass,
-    so one sprite would save differently on two machines). A test proves the frozen list still
-    meets every rule.
+  - Then a savory order, every tier free of lookalikes of anything earlier (Cyrillic `а о р с х`,
+    Greek `Α Β Ο`, from Unicode's `confusables.txt`, credited), so the glyphs stay highly
+    differentiated (the owner, 2026-11-23, of what the AI may write: "Accented characters, highly
+    differentiated multi-byte characters"):
+    1. the rest of safe ASCII punctuation, all 27 marks (91 glyphs in ASCII);
+    2. accented Latin grouped by base letter (`à á â ä`), Latin-1 and Latin Extended A/B;
+    3. Greek and Cyrillic;
+    4. other single-cell printable letters and symbols that read apart;
+    5. then double-width printable characters (CJK ideographs, Hangul syllables), so a sprite
+       meets one only after every single-cell glyph is used, past about a thousand colors, where
+       nobody reads rows by eye (a row holding one misaligns in a terminal or a diff).
+  - Every glyph is a printable character, left to right, not a combining mark, unchanged by NFKC
+    (which drops the CJK compatibility ideographs), and not `"`, `\`, `'`, whitespace or a control
+    character. Width: tiers 1 to 4 are one cell in Western terminals, ambiguous width included
+    (the owner, 2026-11-23: `à é ö ü ß ø` are in, though some East Asian terminals draw them two
+    cells wide); tier 5 is wide on purpose. Counted 2026-11-16 (Python 3.14, Unicode 16): 91 in
+    ASCII, 429 with Latin-1 and Latin Extended A/B (16-bit+ fits in characters every common font
+    has), about 24,000 single-cell in all; the double-width tier adds over 30,000 more.
+  - **One list, `SPRITE_GLYPHS`** (the owner, 2026-11-23): it becomes the long list, its first 64
+    unchanged; every caller that treats its length as 64 changes to say which limit it means (the
+    core 64, a profile's budget, or the list).
+  - **How a writer assigns glyphs** (the designer's call, 2026-11-23, open to the owner): a color
+    that already has a glyph keeps it through a re-save or a conversion (merges keep the
+    survivor's, as the converter plan says); a new color takes the first unused glyph in list
+    order; a brand-new sprite gives its most-used colors the earliest glyphs. Diffs stay small and
+    the busiest parts of the art use the most readable characters.
+  - **Built in chunks by several generators, stitched together** (the owner, 2026-11-23: "make a
+    couple of glyph generators for the various included ranges that generates the glyph list in
+    chunks and stitches the final list together. The original static list stays static"). The
+    core 64 stay a static literal; each later tier is a generator over its own explicit, frozen
+    code-point ranges and exclusion lists, and `SPRITE_GLYPHS` is the core followed by each
+    chunk in tier order. The designer's conditions, so the old import-time helper's faults do not
+    return:
+    - The generators are pure arithmetic over the frozen ranges: they never ask Python's Unicode
+      database at run time, since another Python's data (the browser's 3.14, a future 3.16) could
+      change which characters pass, and one sprite would then save differently on two machines.
+      The ranges and exclusions are derived once by a dev script that does use the Unicode data,
+      and a test proves every generated glyph still meets every rule.
+    - Nothing is built at import: the list is built on first use and cached (the old helper walked
+      every code point at import, about 90 ms).
+    - Appending is the only change ever allowed (a new chunk, or a range extended at its end), so
+      no existing file's glyphs change.
   - Clamped by profile: more colors than the profile or the list allows raises, naming both.
 - **A bug it fixes: Bitmappy's terminal preview gives two colors one glyph above 64.**
   `_build_color_to_glyph_map` (`src/apps/bitmappy/src/bitmappy/pixel_ops.py:264`) picks
