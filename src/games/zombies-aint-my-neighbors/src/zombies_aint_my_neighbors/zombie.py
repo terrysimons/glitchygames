@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any, Final, Self, override
 from glitchygames.collision.detection import get_collision_rect_with_margin
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
-from zombies_aint_my_neighbors.hit_effects import faded, show_frame, white_silhouette
+from zombies_aint_my_neighbors.hit_effects import WHITE_FLASH, fade_alpha, show_frame
 from zombies_aint_my_neighbors.kid import SPRITES_DIRECTORY, TIME_TOLERANCE, KidState
 
 if TYPE_CHECKING:
@@ -60,7 +60,6 @@ LURE_DISTANCE: Final = 240
 FLASH_SECONDS: Final = 0.05
 CRUMBLE_SECONDS: Final = 0.5
 FADE_SECONDS: Final = 0.5
-OPAQUE: Final = 255
 
 
 class ZombieFacing(StrEnum):
@@ -332,15 +331,12 @@ class Zombie(AnimatedSprite):
             self.play('crumble')
             self._started_animation = 'crumble'
         AnimatedSprite.update(self, dt)
-        show_frame(sprite=self, mirrored=False)
-        frame = self.drawn_frame_with_look()
-        if self.flash_seconds > TIME_TOLERANCE:
-            self.image = white_silhouette(frame)
-            self.dirty = 1
-        elif self.dying_seconds > CRUMBLE_SECONDS + TIME_TOLERANCE:
-            left = 1.0 - (self.dying_seconds - CRUMBLE_SECONDS) / FADE_SECONDS
-            self.image = faded(frame, alpha=round(OPAQUE * left))
-            self.dirty = 1
+        # The flash, then the fade: the engine's look, applied after lighting
+        tint = WHITE_FLASH if self.flash_seconds > TIME_TOLERANCE else None
+        alpha = None
+        if tint is None and self.dying_seconds > CRUMBLE_SECONDS + TIME_TOLERANCE:
+            alpha = fade_alpha(left=1.0 - (self.dying_seconds - CRUMBLE_SECONDS) / FADE_SECONDS)
+        show_frame(sprite=self, mirrored=False, tint=tint, alpha=alpha)
 
     @override
     def update(self: Self, dt: float = 0.016) -> None:

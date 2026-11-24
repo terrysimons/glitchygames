@@ -74,7 +74,7 @@ flowchart TD
     sup["_run_supervisor_slot:<br/>control_events_for_frame() door"]
     services["_update_frame_services<br/>(shake, rumble)"]
     aim["aim the camera,<br/>position world sprites"]
-    render["update_screen, then _render_scene:<br/>Scene.update(), Scene.render(screen)"]
+    render["update_screen, then _render_scene:<br/>Scene.update(), Scene.light_sprites(),<br/>Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:<br/>presents_frames door"]
     switch["start a pending transition,<br/>or the requested scene switch"]
@@ -98,6 +98,13 @@ Points that matter for replay:
   advanced; its world sprites are still positioned for the render.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.
+- Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,
+  before `Scene.render`; the owner's decision, 2026-11-24): each lit sprite is lit at most once
+  per frame, after all logic and movement, from where it is drawn. Until then, during `dt_tick`,
+  handlers and `update()`, a sprite's `image` is its unlit frame with its look; lighting changes
+  colors only, never alpha, so hitboxes and collision never need it. The step marks what it
+  relights dirty for the repaint below. The transition captures run the same three steps.
+  Contract: `src/glitchygames/lighting/scene.py`'s docstring.
 
 ### What is drawn again: dirty sprites
 

@@ -40,7 +40,7 @@ def load_animation_frames(*, sprite_name: str) -> dict[str, tuple[pygame.Surface
         for frame_index in range(len(animation_frames)):
             sprite.set_animation(animation_name)
             sprite.set_frame(frame_index)
-            surfaces.append(sprite.drawn_frame_surface().copy())
+            surfaces.append(sprite.unlit_frame_surface().copy())
         frames[animation_name] = tuple(surfaces)
     return frames
 

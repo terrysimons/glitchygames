@@ -842,7 +842,7 @@ class TestSceneAnimatesByTime:
 
 
 class TestSceneLighting:
-    """Every scene has lighting, empty at first, refreshed before its sprites update."""
+    """Every scene has lighting, empty at first, lit by the engine's step after update()."""
 
     def test_a_new_scene_has_lighting_without_lights(self):
         """Scene.lighting exists from the start and lights nothing."""
@@ -851,30 +851,29 @@ class TestSceneLighting:
         assert isinstance(scene.lighting, SceneLighting)
         assert scene.lighting.lights is None
 
-    def test_update_refreshes_the_lighting_before_the_sprites_update(self, mocker):
-        """The refresh sees the scene's sprites first, so their update draws them lit."""
+    def test_update_leaves_the_lighting_to_the_lighting_step(self, mocker):
+        """update() runs the frame's sprite updates only: lighting is a later step of its own."""
         scene = Scene()
-        sprite = TestSceneAnimatesByTime._two_frame_sprite(scene)
-        calls = []
-        mocker.patch.object(
-            scene.lighting, 'refresh', side_effect=lambda **_: calls.append('refresh')
-        )
-        mocker.patch.object(sprite, 'update', side_effect=lambda *_: calls.append('update'))
+        TestSceneAnimatesByTime._two_frame_sprite(scene)
+        scene.lighting.lights = DEFAULT_LIGHT_SET
+        light_sprites = mocker.spy(scene.lighting, 'light_sprites')
 
         scene.update()
 
-        assert calls == ['refresh', 'update']
-        scene.lighting.refresh.assert_called_once_with(sprites=scene.all_sprites)
+        light_sprites.assert_not_called()
 
-    def test_a_scene_with_lights_draws_its_sprites_lit(self):
-        """Lights given, an update binds the scene's animated sprites."""
+    def test_the_lighting_step_lights_the_scenes_sprites(self, mocker):
+        """light_sprites() hands the scene's sprites to its lighting, which binds them."""
         scene = Scene()
         sprite = TestSceneAnimatesByTime._two_frame_sprite(scene)
         scene.lighting.lights = DEFAULT_LIGHT_SET
+        light_sprites = mocker.spy(scene.lighting, 'light_sprites')
 
-        scene.update()
+        scene.light_sprites()
 
+        light_sprites.assert_called_once_with(sprites=scene.all_sprites)
         assert sprite.lighting is not None
+        assert sprite.image is sprite.lit_frame_with_look()
 
 
 class TestSceneCleanup:

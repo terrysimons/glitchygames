@@ -15,7 +15,7 @@ from collections import Counter
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Any, Self, cast, override
+from typing import IO, TYPE_CHECKING, Any, NamedTuple, NoReturn, Self, cast, override
 
 import pygame
 
@@ -57,6 +57,7 @@ from .root_sprite import RootSprite
 from .sprite_file_schema import validate_sprite_file
 from .sprite_toml import write_sprite_toml
 from .tags import TAGS_KEY, normalize_sprite_tags
+from .tint import Tint, tinted
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -220,9 +221,32 @@ _HITBOX_FLIP_X_RENAMED = (
     'itself (the image, the hitbox and the lighting follow it), so set mirrored instead of '
     'flipping image'
 )
+# What reading the old surface names says: their meaning changed (lit when bound) when lighting
+# became one step before the repaint, so a caller must choose the unlit or the lit one
+_DRAWN_FRAME_SURFACE_RENAMED = (
+    'AnimatedSprite.drawn_frame_surface is now unlit_frame_surface (always unlit); the lit frame '
+    'is lit_frame_surface'
+)
+_DRAWN_FRAME_WITH_LOOK_RENAMED = (
+    'AnimatedSprite.drawn_frame_with_look is now unlit_frame_with_look (always unlit); the lit '
+    'frame with the look is lit_frame_with_look'
+)
 
 # The fewest bytes per pixel a frame needs to be lit (lighting.pipeline lights 24- and 32-bit)
 _LIT_FRAME_MINIMUM_BYTES_PER_PIXEL = 3
+
+
+class _LitImageInputs(NamedTuple):
+    """What a lit image was built from (AnimatedSprite.apply_lighting), to tell if it is current.
+
+    ``frame_and_look`` is the animation, frame index, mirror, tint and alpha; ``change_key`` the
+    binding's lighting change key for that frame (``SpriteLighting.change_key``).
+    """
+
+    lighting: SpriteLighting
+    frame_and_look: tuple[object, ...]
+    change_key: tuple[object, ...]
+
 
 # How a transparent pixel is stored in a per-pixel alpha sprite image: the magenta key at alpha 0
 TRANSPARENT_MAGENTA = (*MAGENTA_TRANSPARENCY_KEY, 0)
@@ -617,14 +641,26 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # the index alone would keep the old animation's frame 0 image
         self._last_drawn_frame: tuple[str, int] | None = None
         self._surface_cache: dict[str, pygame.Surface] = {}
-        # The scene's lighting for this sprite, set by the scene's refresh (set_lighting); None
-        # draws the unlit frames, exactly as before lighting existed
+        # The scene's lighting for this sprite, set by the scene's lighting step (set_lighting);
+        # None draws the unlit frames, exactly as before lighting existed
         self._lighting: SpriteLighting | None = None
-        # The lighting change key image was last drawn with (SpriteLighting.change_key); None
-        # when drawn unlit
-        self._last_drawn_lighting_key: tuple[object, ...] | None = None
-        # Lit frames as drawn (at scale), by (animation, frame index, SpriteLighting.draw_key)
+        # The image the lighting step last set (apply_lighting) and what it was built from: the
+        # binding, the frame, the look and the lighting change key. None while image is unlit
+        self._lit_image: pygame.Surface | None = None
+        self._lit_image_inputs: _LitImageInputs | None = None
+        # Lit frames as drawn (at scale), by (animation, frame index, SpriteLighting.draw_key),
+        # for one lighting change key only (the key they were lit for, emptied on a new one)
         self._lit_surface_cache: dict[tuple[object, ...], pygame.Surface] = {}
+        self._lit_surface_cache_key: tuple[object, ...] | None = None
+        # The image a frame or look change built without its tint while the sprite was lit
+        # (_frame_logic_image), else None
+        self._untinted_logic_image: pygame.Surface | None = None
+        # Tinted frames for one tint (the last one drawn), by (animation, frame index, mirrored,
+        # lit), each with the surface it was tinted from (reused only while that is the same one)
+        self._tinted_surface_cache: dict[
+            tuple[object, ...], tuple[pygame.Surface, pygame.Surface]
+        ] = {}
+        self._tinted_surface_cache_tint: Tint | None = None
 
         # Initialize with default surface
         self._gg_image = pygame.Surface((32, 32))
@@ -636,10 +672,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Integer multiplier from native TOML pixels to drawn pixels (see the scale property):
         # frame surfaces, rect, hitboxes and draw_offset all follow it
         self._scale: int = 1
-        # The look the engine gives image after lighting (see mirrored and alpha): mirrored
-        # left to right (the hitbox, draw_offset and the lighting follow it), and a whole-sprite
-        # fade, None drawing the frame as it is
+        # The look the engine gives image after lighting (see mirrored, tint and alpha):
+        # mirrored left to right (the hitbox, draw_offset and the lighting follow it), a tint
+        # toward one color (a hit flash), and a whole-sprite fade; None draws the frame as it is
         self._mirrored: bool = False
+        self._tint: Tint | None = None
         self._alpha: int | None = None
         # How frames of different shapes line up when drawn (see draw_offset); NONE draws
         # each frame as authored. When set, rect must include draw_offset: the engine adds it
@@ -732,45 +769,128 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._surface_cache[cache_key] = surface
         return surface
 
-    def drawn_frame_surface(self: Self) -> pygame.Surface:
-        """Return the current frame's surface as drawn (at scale), before its look.
+    def unlit_frame_surface(self: Self) -> pygame.Surface:
+        """Return the current frame's surface as drawn (at scale), unlit, before its look.
 
-        The surface is the sprite's cached one: never change it in place. image is
-        ``drawn_frame_with_look()``: this with the sprite's look applied (``mirrored``,
-        ``alpha``), rebuilt by the engine whenever the frame, the light or the look changes, so a
-        game sets the look rather than flipping or fading image itself. A game composing its own
-        image (a silhouette, a fade of its own) composes from ``drawn_frame_with_look()``, so the
-        engine's mirror stays, making a new surface from it or copying it first.
+        The surface is the sprite's cached one: never change it in place. What image holds
+        depends on when it is read (the frame order: docs/architecture/playback/how-a-frame-
+        runs.md):
 
-        A sprite its scene lights (``lighting``, glitchygames/lighting/scene.py) gets its lit
-        frame: lit at native size, then scaled as the unlit frame is. A ``mirrored`` sprite's
-        frame is lit with its lights mirrored about the frame's center line (exactly its normals
-        flipped), so once the look mirrors it, light falls on the side the light is on. A sprite
-        without lighting gets exactly the unlit frame.
+        - During frame logic (``dt_tick``, event handlers, ``update()``), image is
+          ``unlit_frame_with_look()``: this frame with the sprite's look (``mirrored``, ``tint``,
+          ``alpha``), unlit, rebuilt by the engine whenever the frame or the look changes (a lit
+          sprite's leaves out the tint, which never changes alpha; the step adds it). Hitboxes
+          and collision never need the lit image: lighting changes only a pixel's color, never its
+          alpha.
+        - After the scene's lighting step (``Scene.light_sprites()``, run by the engine after
+          ``Scene.update()`` and before the repaint), a sprite its scene lights shows
+          ``lit_frame_with_look()``: the lit frame with the same look.
+
+        So a game sets the look rather than flipping, tinting or fading image itself; colors a
+        game reads from image or from this surface during frame logic are unlit.
 
         Returns:
             pygame.Surface: The cached surface for the current frame.
 
         """
-        return self._frame_surface(mirrored=False)
+        return self._get_current_surface()
 
-    def drawn_frame_with_look(self: Self) -> pygame.Surface:
-        """Return the current frame as image shows it: drawn (and lit), mirrored, then faded.
+    def unlit_frame_with_look(self: Self) -> pygame.Surface:
+        """Return the current frame unlit with its look: mirrored, tinted, then faded.
 
-        With no look this is ``drawn_frame_surface()`` itself. A mirrored frame is a cached
-        surface: shared by every sprite of the compile at scale 1 while unlit, the sprite's own
-        otherwise (a lit one kept with its lit frame, for the current light only). A faded frame
-        is a fresh copy on each call. Never change the result in place.
+        What image is during frame logic (see ``unlit_frame_surface``). With no look this is
+        ``unlit_frame_surface()`` itself. A mirrored frame is a cached surface, shared by every
+        sprite of the compile at scale 1. A tinted or faded frame is a fresh surface on each
+        call. Never change the result in place.
 
         Returns:
-            pygame.Surface: The surface image shows.
+            pygame.Surface: The surface image shows during frame logic.
 
         """
-        surface = self._frame_surface(mirrored=self._mirrored)
+        return self._with_tint_and_alpha(
+            self._get_current_surface(mirrored=self._mirrored), lit=False
+        )
+
+    def lit_frame_surface(self: Self) -> pygame.Surface:
+        """Return the current frame lit (at scale) before its look; unlit when not lit.
+
+        A sprite its scene lights (``lighting``, glitchygames/lighting/scene.py) gets its lit
+        frame: lit at native size, then scaled as the unlit frame is. A ``mirrored`` sprite's
+        frame is lit with its lights mirrored about the frame's center line (exactly its normals
+        flipped), so once the look mirrors it, light falls on the side the light is on. A sprite
+        without lighting gets exactly ``unlit_frame_surface()``. Lit frames are cached for the
+        current light; never change the result in place.
+
+        Returns:
+            pygame.Surface: The lit (or unlit) frame.
+
+        """
+        return self._frame_surface(mirrored=False)
+
+    def lit_frame_with_look(self: Self) -> pygame.Surface:
+        """Return the current frame lit, then mirrored, tinted and faded: image after lighting.
+
+        What the lighting step (``apply_lighting``) shows for a lit sprite; for a sprite with no
+        lighting, ``unlit_frame_with_look()``. The look applies after lighting, so a tint (a hit
+        flash) composes on the lit colors. Never change the result in place.
+
+        Returns:
+            pygame.Surface: The surface image shows after the lighting step.
+
+        """
+        return self._with_tint_and_alpha(
+            self._frame_surface(mirrored=self._mirrored), lit=self._lighting is not None
+        )
+
+    def _with_tint_and_alpha(
+        self: Self, surface: pygame.Surface, *, lit: bool, apply_tint: bool = True
+    ) -> pygame.Surface:
+        """Return a (mirrored) frame with the rest of the look: the tint, then the fade.
+
+        A tinted frame is cached per (animation, frame, mirror, lit or not) with the surface it
+        was tinted from, and reused while that surface is the same object (a new light or a
+        cleared cache gives a new one); the cache holds the last tint drawn only.
+
+        Args:
+            surface: The (lit or unlit, mirrored when the look says so) frame.
+            lit: Whether surface is the lit frame.
+            apply_tint: False to leave out the tint (see _frame_logic_image).
+
+        Returns:
+            pygame.Surface: The surface itself with neither, else a tinted or faded surface.
+
+        """
+        if self._tint is not None and apply_tint:
+            surface = self._tinted(surface=surface, tint=self._tint, lit=lit)
         if self._alpha is not None:
             surface = surface.copy()
             surface.set_alpha(self._alpha)
         return surface
+
+    def _tinted(self: Self, *, surface: pygame.Surface, tint: Tint, lit: bool) -> pygame.Surface:
+        """Return surface tinted, from the tinted cache when it was tinted from this surface.
+
+        Returns:
+            pygame.Surface: The cached tinted surface: never change it in place.
+
+        """
+        key = (
+            self.frame_manager.current_animation,
+            self.frame_manager.current_frame,
+            self._mirrored,
+            lit,
+        )
+        if tint != self._tinted_surface_cache_tint:
+            # Kept for the last tint only, so a tweened tint never piles up; a flash switched off
+            # and on again (tint None between) finds its frames still there
+            self._tinted_surface_cache.clear()
+            self._tinted_surface_cache_tint = tint
+        cached = self._tinted_surface_cache.get(key)
+        if cached is not None and cached[0] is surface:
+            return cached[1]
+        tinted_surface = tinted(surface=surface, tint=tint)
+        self._tinted_surface_cache[key] = (surface, tinted_surface)
+        return tinted_surface
 
     def _frame_surface(self: Self, *, mirrored: bool) -> pygame.Surface:
         """Return the current frame, lit when bound, mirrored when asked.
@@ -786,10 +906,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _lit_frame_surface(
         self: Self, *, lighting: SpriteLighting, mirrored: bool
     ) -> pygame.Surface:
-        """Return the current frame lit (see drawn_frame_surface), cached per frame and light.
+        """Return the current frame lit (see lit_frame_surface), cached per frame and light.
 
         The lit frame, and its mirror when asked for, are kept in the lit cache, which holds the
-        current light key's frames only (``set_lighting`` empties it on a new key or an unbind).
+        current light key's frames only (``apply_lighting`` empties it on a new key or an
+        unbind).
         A frame with no current frame, or one under 24 bits per pixel (the pipeline lights only
         24- and 32-bit frames; every loaded frame is 32-bit), draws unlit.
 
@@ -805,7 +926,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if not frame:
             return self._get_current_surface()
         native_size = frame.read_only_image.get_size()
-        # A mirrored sprite is lit with its lights mirrored (drawn_frame_surface's docstring)
+        # A mirrored sprite is lit with its lights mirrored (lit_frame_surface's docstring)
         flipped = self._mirrored
         cache_key = (
             self.frame_manager.current_animation,
@@ -851,25 +972,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Part of the sprite's look, applied to image after lighting; the hitbox, draw_offset and
         the lighting's normals follow it, so a game sets this one value instead of flipping
-        image. Setting a new value rebuilds image once and marks the sprite dirty; rect is never
-        changed by it.
+        image. Setting a new value rebuilds image once (unlit; the lighting step relights a lit
+        sprite) and marks the sprite dirty; rect is never changed by it.
         """
         return self._mirrored
 
     @mirrored.setter
     def mirrored(self: Self, value: bool) -> None:
-        """Set the mirror, rebuilding image once when it changes.
-
-        Raises:
-            TypeError: If value is not a bool.
-
-        """
-        if type(value) is not bool:
-            message = f'AnimatedSprite.mirrored must be a bool, not {value!r}'
-            raise TypeError(message)
-        if value != self._mirrored:
-            self._mirrored = value
-            self._apply_look()
+        """Set the mirror, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=value, tint=self._tint, alpha=self._alpha)
 
     @property
     def hitbox_flip_x(self: Self) -> bool:
@@ -893,77 +1004,229 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         raise AttributeError(message)
 
     @property
+    def drawn_frame_surface(self: Self) -> NoReturn:
+        """Renamed ``unlit_frame_surface``: the frame is always unlit (lighting is a later step).
+
+        Raises:
+            AttributeError: Always, naming ``unlit_frame_surface`` and ``lit_frame_surface``.
+
+        """
+        raise AttributeError(_DRAWN_FRAME_SURFACE_RENAMED)
+
+    @property
+    def drawn_frame_with_look(self: Self) -> NoReturn:
+        """Renamed ``unlit_frame_with_look``: image during frame logic, always unlit.
+
+        Raises:
+            AttributeError: Always, naming ``unlit_frame_with_look`` and ``lit_frame_with_look``.
+
+        """
+        raise AttributeError(_DRAWN_FRAME_WITH_LOOK_RENAMED)
+
+    @property
     def alpha(self: Self) -> int | None:
         """The whole sprite's opacity, 0 (invisible) to 255, or None: drawn as the frame is.
 
-        Part of the sprite's look, applied to image after lighting and the mirror (a copy of
-        the frame with that surface alpha, as ``Surface.set_alpha`` draws it). Setting a new
-        value rebuilds image once and marks the sprite dirty; it never changes rect or visible.
+        Part of the sprite's look, applied to image after lighting, the mirror and the tint (a
+        copy of the frame with that surface alpha, as ``Surface.set_alpha`` draws it). Setting a
+        new value rebuilds image once and marks the sprite dirty; it never changes rect or
+        visible.
         """
         return self._alpha
 
     @alpha.setter
     def alpha(self: Self, value: int | None) -> None:
-        """Set the fade, rebuilding image once when it changes.
+        """Set the fade, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=self._mirrored, tint=self._tint, alpha=value)
+
+    @property
+    def tint(self: Self) -> Tint | None:
+        """A color every visible pixel moves toward (``Tint``: a hit flash, a glow), or None.
+
+        Part of the sprite's look, applied to image after lighting and the mirror, before the
+        fade (glitchygames/sprites/tint.py): a lit sprite is tinted from its lit colors. It
+        changes only colors, never alpha, so the hitbox stays the frame's. Setting a new value
+        rebuilds image once and marks the sprite dirty; it never changes rect or visible.
+        """
+        return self._tint
+
+    @tint.setter
+    def tint(self: Self, value: Tint | None) -> None:
+        """Set the tint, rebuilding image once when it changes (checked by set_look)."""
+        self.set_look(mirrored=self._mirrored, tint=value, alpha=self._alpha)
+
+    def set_look(self: Self, *, mirrored: bool, tint: Tint | None, alpha: int | None) -> None:
+        """Set the whole look at once, rebuilding image once when any part changes.
+
+        What ``mirrored``, ``tint`` and ``alpha`` set one at a time (each setter calls this), so a
+        game changing several in one frame (a flash ending as a fade starts) rebuilds once.
+        Every value is checked before any is set.
+
+        Args:
+            mirrored: Draw the frame mirrored left to right.
+            tint: The tint (a hit flash), or None.
+            alpha: The fade, 0 to 255, or None.
 
         Raises:
-            ValueError: If value is not None or an int from 0 to 255.
+            TypeError: If mirrored is not a bool, or tint is not None or a Tint.
+            ValueError: If alpha is not None or an int from 0 to 255.
 
         """
-        if value is not None and (
-            type(value) is not int or not 0 <= value <= MAX_COLOR_CHANNEL_VALUE
+        if type(mirrored) is not bool:
+            message = f'AnimatedSprite.mirrored must be a bool, not {mirrored!r}'
+            raise TypeError(message)
+        # Checked at run time: a game may pass a bare color tuple, which must not draw untinted
+        if tint is not None and not isinstance(cast('object', tint), Tint):
+            message = f'AnimatedSprite.tint must be None or a Tint, not {tint!r}'
+            raise TypeError(message)
+        if alpha is not None and (
+            type(alpha) is not int or not 0 <= alpha <= MAX_COLOR_CHANNEL_VALUE
         ):
-            message = f'AnimatedSprite.alpha must be None or an int from 0 to 255, not {value!r}'
+            message = f'AnimatedSprite.alpha must be None or an int from 0 to 255, not {alpha!r}'
             raise ValueError(message)
-        if value != self._alpha:
-            self._alpha = value
-            self._apply_look()
+        if (mirrored, tint, alpha) == (self._mirrored, self._tint, self._alpha):
+            return
+        self._mirrored = mirrored
+        self._tint = tint
+        self._alpha = alpha
+        self._apply_look()
 
     def _apply_look(self: Self) -> None:
-        """Rebuild image from the current frame with the new look and mark it dirty.
+        """Rebuild image unlit from the current frame with the new look and mark it dirty.
 
+        The scene's lighting step relights a lit sprite before the repaint (``apply_lighting``).
         A sprite with no current frame keeps its image. rect is left alone: a look never changes
         the frame's size.
         """
         if self.get_current_frame() is None:
             return
-        self.image = self.drawn_frame_with_look()
+        self.image = self._frame_logic_image()
         self.dirty = 1
+
+    def _frame_logic_image(self: Self) -> pygame.Surface:
+        """Return the image a frame or look change shows during frame logic.
+
+        ``unlit_frame_with_look()``, except that a sprite its scene lights skips the tint: the
+        lighting step replaces this image with the lit, tinted one before the repaint, and a tint
+        changes only colors, so the visible pixels (alpha, hence hitboxes and masks) are the same
+        with or without it.
+
+        Returns:
+            pygame.Surface: The image.
+
+        """
+        surface = self._get_current_surface(mirrored=self._mirrored)
+        skip_tint = self._lighting is not None and self._tint is not None
+        image = self._with_tint_and_alpha(surface, lit=False, apply_tint=not skip_tint)
+        # Remembered, so a sprite unbound before the step gets its tint back (_show_unlit_image)
+        self._untinted_logic_image = image if skip_tint else None
+        return image
 
     @property
     def lighting(self: Self) -> SpriteLighting | None:
-        """The scene's lighting for this sprite (set by the scene's refresh), or None: unlit."""
+        """The scene's lighting for this sprite (set by the lighting step), or None: unlit."""
         return self._lighting
 
     def set_lighting(self: Self, *, lighting: SpriteLighting | None) -> None:
-        """Take the scene's lighting for this sprite (None: unlit), redrawing image on a change.
+        """Take the scene's lighting for this sprite (None: unlit); image is left alone.
 
-        image is redrawn only when the current frame's lighting change key differs from the one
-        it was drawn with (``SpriteLighting.change_key``: the quantized light key and settings),
-        so a light moving within its bands redraws nothing.
+        ``apply_lighting``, the next part of the scene's lighting step, shows it.
 
         Args:
             lighting: The binding, or None to draw unlit.
 
         """
         self._lighting = lighting
-        if self._current_lighting_key() != self._last_drawn_lighting_key:
-            self._lit_surface_cache.clear()
-            self._update_surface_and_mark_dirty()
 
-    def _current_lighting_key(self: Self) -> tuple[object, ...] | None:
-        """Return the current frame's lighting change key, None when unlit or frameless.
+    def apply_lighting(self: Self) -> bool:
+        """Show the sprite's lighting in image, once per change: the scene's lighting step.
+
+        Called by ``SceneLighting.light_sprites`` after all of the frame's logic and movement,
+        just before the repaint. A bound sprite whose binding, frame, look and image are those
+        it was last lit with does no work at all. Otherwise its lighting change key (the
+        quantized light key and settings, ``SpriteLighting.change_key``) decides: unchanged, with
+        image still the lit one, only the new binding is noted (a light moving within its
+        bands); else image becomes ``lit_frame_with_look()``, computed once, and the sprite is
+        marked dirty (a sprite at dirty 2 stays at 2). A sprite whose lighting was taken away
+        while image was lit gets its unlit image back. rect and visible are never written.
 
         Returns:
-            tuple[object, ...] | None: The key.
+            bool: True when image was rebuilt.
 
         """
-        if self._lighting is None:
-            return None
         frame = self.get_current_frame()
-        if not frame:
-            return None
-        return self._lighting.change_key(sprite_size=frame.read_only_image.get_size())
+        lighting = self._lighting
+        if lighting is None or frame is None:
+            return self._show_unlit_image()
+        frame_and_look = (
+            self.frame_manager.current_animation,
+            self.frame_manager.current_frame,
+            self._mirrored,
+            self._tint,
+            self._alpha,
+        )
+        last = self._lit_image_inputs
+        unchanged_lit_image = (
+            last is not None
+            and self._lit_image is not None
+            and self.image is self._lit_image
+            and last.frame_and_look == frame_and_look
+        )
+        if unchanged_lit_image and last is not None and last.lighting is lighting:
+            return False
+        change_key = lighting.change_key(sprite_size=frame.read_only_image.get_size())
+        inputs = _LitImageInputs(
+            lighting=lighting, frame_and_look=frame_and_look, change_key=change_key
+        )
+        if unchanged_lit_image and last is not None and last.change_key == change_key:
+            # A new binding lit alike (a light moving within its bands): image stays
+            self._lit_image_inputs = inputs
+            return False
+        if change_key != self._lit_surface_cache_key:
+            self._lit_surface_cache.clear()
+            self._lit_surface_cache_key = change_key
+        image = self.lit_frame_with_look()
+        self.image = image
+        self._lit_image = image
+        self._lit_image_inputs = inputs
+        self._mark_dirty_for_redraw()
+        return True
+
+    def _show_unlit_image(self: Self) -> bool:
+        """Put the unlit image back when image is the lit one, or one built without its tint.
+
+        Forgets the lit frames.
+
+        Returns:
+            bool: True when image was rebuilt.
+
+        """
+        untinted = (
+            self._untinted_logic_image is not None and self.image is self._untinted_logic_image
+        )
+        self._untinted_logic_image = None
+        if self._lit_image is None and not untinted:
+            return False
+        rebuilt = (
+            untinted or self.image is self._lit_image
+        ) and self.get_current_frame() is not None
+        if rebuilt:
+            self.image = self.unlit_frame_with_look()
+            self._mark_dirty_for_redraw()
+        self._lit_image = None
+        self._lit_image_inputs = None
+        self._lit_surface_cache.clear()
+        self._lit_surface_cache_key = None
+        return rebuilt
+
+    def _mark_dirty_for_redraw(self: Self) -> None:
+        """Mark a shown sprite for the group to redraw, keeping one pinned at dirty 2 there.
+
+        A hidden sprite is left unmarked: the group never clears a hidden sprite's mark, so it
+        would repaint its area every frame; showing it again (pygame's visible setter) marks it.
+        """
+        if self.visible and not self.dirty:
+            self.dirty = 1
 
     @staticmethod
     def _create_optimized_surface(frame: SpriteFrame) -> pygame.Surface:
@@ -3190,31 +3453,26 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.frame_manager.current_frame >= len(frames):
             return
 
-        # Check if the animation or frame, or the lighting it is drawn with, actually changed
+        # Check if the animation or frame actually changed
         current_frame_key = (
             self.frame_manager.current_animation,
             self.frame_manager.current_frame,
         )
-        lighting_key = self._current_lighting_key()
-        frame_changed = self._last_drawn_frame != current_frame_key
-        if not frame_changed and self._last_drawn_lighting_key == lighting_key:
+        if self._last_drawn_frame == current_frame_key:
             return  # No change needed
 
-        # Update the sprite's image: lit when the scene lights it, then mirrored and faded as
-        # the sprite's look says
-        new_surface = self.drawn_frame_with_look()
+        # Update the sprite's image: the unlit frame with the sprite's look (mirrored, tinted,
+        # faded). A lit sprite is relit once, by the scene's lighting step before the repaint
+        new_surface = self._frame_logic_image()
         self.image = new_surface
 
-        # A new frame may differ in size: preserve the current position when updating rect.
-        # A light change alone keeps the size, and lighting never writes rect
-        if frame_changed:
-            old_center = self.rect.center
-            self.rect = new_surface.get_rect()
-            self.rect.center = old_center
+        # A new frame may differ in size: preserve the current position when updating rect
+        old_center = self.rect.center
+        self.rect = new_surface.get_rect()
+        self.rect.center = old_center
 
         # Update frame tracking
         self._last_drawn_frame = current_frame_key
-        self._last_drawn_lighting_key = lighting_key
 
         # Mark as dirty for pygame's dirty sprite system
         self.dirty = 1
@@ -3282,9 +3540,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # AnimatedSprite doesn't have nested sprites, so this is a no-op
 
     def clear_surface_cache(self: Self) -> None:
-        """Clear the surface cache (unlit and lit frames, and their mirrors) to free memory."""
+        """Clear the surface cache (unlit, lit and tinted frames, and mirrors) to free memory."""
         self._surface_cache.clear()
         self._lit_surface_cache.clear()
+        self._tinted_surface_cache.clear()
         self.log.debug('Surface cache cleared')
 
     def _get_animation_data(self: Self) -> dict[str, dict[str, object]]:

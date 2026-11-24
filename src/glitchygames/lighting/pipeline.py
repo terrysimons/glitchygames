@@ -24,7 +24,7 @@ an entry; the caller's `frame_fingerprint` need only stand for the pixel bytes.
 
 Cached values are read-only. Every stage map is frozen (its arrays non-writeable), and a
 `LitFrame.surface` is shared by every caller that lights the same frame under the same key: never
-draw on it or change it in place, as with `drawn_frame_surface()`; blit it, or copy it first. The
+draw on it or change it in place, as with `unlit_frame_surface()`; blit it, or copy it first. The
 test harness fails a test that leaves a cached surface changed (`changed_entries`), with one
 blind spot: a surface changed and then evicted before the test ends is no longer in the cache to
 check, so it escapes. Shape entries hold only frozen maps, so their check never fires; they rely
@@ -222,7 +222,7 @@ class LitFrame(pydantic.BaseModel):
     """A lit frame: what drawing needs, and all `LIT_FRAME_CACHE` keeps.
 
     `surface` is read-only by convention: it is shared through `LIT_FRAME_CACHE`, so never draw on
-    it or change it in place (blit it, or copy it first), as with `drawn_frame_surface()`.
+    it or change it in place (blit it, or copy it first), as with `unlit_frame_surface()`.
     """
 
     model_config = pydantic.ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)

@@ -71,36 +71,69 @@ included, changes only that sprite. Engine code reads frames through `read_only_
 `read_only_pixels`, which never copy: a sprite that is only played keeps sharing. Assigning a
 frame's `image`, `rect`, `hitbox` or `pixels` changes that sprite's frame only.
 
-!!! warning "Never change `drawn_frame_surface()` in place"
+!!! warning "Never change `unlit_frame_surface()` in place"
 
     At scale 1 the surface a sprite draws is the compile's, shared by every sprite of that file.
     A game that composes its own image from it changes a copy (`fill`), never the surface; to
-    mirror or fade a sprite, set its look instead (below).
+    mirror, tint or fade a sprite, set its look instead (below).
 
-## The look: `mirrored` and `alpha`
+## The look: `mirrored`, `tint` and `alpha`
 
 An `AnimatedSprite`'s look is applied by the engine every time it builds `image`: after the frame
-is drawn (and lit, when its scene has lights), so a frame change or a moving light keeps it.
+is drawn, and after lighting when its scene has lights, so a frame change or a moving light keeps
+it.
 
 - `mirrored` (a bool, default False) draws the sprite mirrored left to right, facing left, say.
   The hitbox, `draw_offset` and the lighting follow it: a mirrored sprite is lit with its normals
   mirrored, so light falls on the side of the drawn image it comes from. It replaces
   `hitbox_flip_x`, from when games flipped `image` themselves; that name now raises an
   `AttributeError` naming `mirrored`.
+- `tint` (None, the default, or a `glitchygames.sprites.tint.Tint`) moves every visible pixel
+  toward one color: `Tint(color=(255, 255, 255))` is a hit flash (the sprite's shape in solid
+  white), `Tint(color=(255, 0, 0), strength=0.3)` a damage blush. It changes colors only, never
+  alpha, so the hitbox stays the frame's. Applied after the mirror, before the fade.
 - `alpha` (None, the default, or an int from 0 to 255) fades the whole sprite: image is a copy of
   the frame with that surface alpha, the shared frame never changed. It is an int, checked when
   set: a subclass that kept its own float `self.alpha` (a tweened fade, say) now raises a
   `ValueError` and must rename it (Brave Adventurer's became `fade_alpha`, handed to `alpha`).
 - A mirrored frame is made once: unlit at scale 1, every sprite drawing the frame shares the
   compile's mirror (four kids facing right flip each frame once between them); a lit or scaled
-  frame's mirror is the sprite's own.
+  frame's mirror is the sprite's own. A tinted frame is made once per frame and mirror and
+  kept for the last tint drawn (a flash switched off and on reuses it); a faded frame is a new
+  copy each time it is built.
 
-Setting either to a new value rebuilds `image` once and marks the sprite dirty. Neither changes
+Setting any of them to a new value rebuilds `image` once and marks the sprite dirty;
+`set_look(mirrored=..., tint=..., alpha=...)` sets all three with one rebuild. None changes
 `rect` or `visible`, so recordings (sprite ids, rects and visibility) are unchanged. With no look,
-`image` is `drawn_frame_surface()` itself. A game sets these instead of flipping or fading
-`image`; one that composes its own image (a white flash) composes it from
-`drawn_frame_with_look()`, so the mirror stays, and that image is replaced whenever the engine
-rebuilds `image`.
+`image` is `unlit_frame_surface()` itself. A game sets these instead of flipping, tinting or
+fading `image` (Zombies Ain't My Neighbors' white hit flash is a `tint`, its fades `alpha`).
+
+## Lit and unlit: which surface, when
+
+A scene with lights lights its sprites in one step of each frame, after all logic and movement
+and just before the repaint (`Scene.light_sprites()`, run by the engine;
+`glitchygames.lighting.scene`). So:
+
+| Method | Lit? | What it is |
+|---|---|---|
+| `unlit_frame_surface()` | never | the current frame as drawn (at scale), before its look |
+| `unlit_frame_with_look()` | never | that frame with the look: `image` during frame logic (a lit sprite's leaves out the tint, alpha the same) |
+| `lit_frame_surface()` | when lit | the lit frame before its look (unlit when not lit) |
+| `lit_frame_with_look()` | when lit | the lit frame with the look: `image` after the lighting step |
+
+During frame logic (`dt_tick`, event handlers, `update()`) a sprite's `image` is unlit; after the
+step a lit sprite's `image` is lit. Lighting changes colors, never alpha, so hitboxes, collision
+and the pose rule never need the lit image. Colors a game reads during frame logic are unlit: an
+effect built from a sprite's colors belongs in its look (a `tint`), which the step applies to the
+lit colors. A lit sprite's `image` is the engine's: one a game composes itself is replaced at the
+next step, so such a sprite is excluded from lighting (`scene.lighting.exclude(sprite=...)`). A
+sprite in a scene without lights draws exactly as before lighting existed. Never change any of
+these surfaces in place.
+
+::: glitchygames.sprites.tint
+    options:
+      heading_level: 2
+      show_submodules: false
 
 ::: glitchygames.sprites.compiled_sprites
     options:

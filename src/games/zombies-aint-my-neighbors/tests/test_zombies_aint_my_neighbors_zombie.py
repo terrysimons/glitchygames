@@ -13,6 +13,8 @@ import weakref
 import pygame
 import pytest
 
+from glitchygames.lighting.lights import LightSet, PointLight
+from glitchygames.scenes import Scene, SceneManager
 from zombies_aint_my_neighbors.kid import Kid
 from zombies_aint_my_neighbors.laser import LaserDot
 from zombies_aint_my_neighbors.neighbor import Neighbor
@@ -130,7 +132,7 @@ def test_a_zombie_facing_right_shows_its_left_frame_mirrored():
 
     shamble(zombie, [kid_at(400.0, 100.0)], seconds=0.1)
 
-    mirrored = pygame.transform.flip(zombie.drawn_frame_surface(), flip_x=True, flip_y=False)
+    mirrored = pygame.transform.flip(zombie.unlit_frame_surface(), flip_x=True, flip_y=False)
     width, height = mirrored.get_size()
     assert all(
         zombie.image.get_at((x, y)) == mirrored.get_at((x, y))
@@ -258,13 +260,13 @@ def test_a_zapped_zombie_flashes_white_for_its_flash_time():
     zombie = zombie_at(100.0, 100.0)
     zombie.zap()
     zombie.dt_tick(SIXTIETH)
-    drawn, clear = visible_and_clear_pixels(zombie.drawn_frame_surface())
+    drawn, clear = visible_and_clear_pixels(zombie.unlit_frame_surface())
 
     assert tuple(zombie.image.get_at(drawn))[:3] == (255, 255, 255)
     assert pygame.mask.from_surface(zombie.image).get_at(clear) == 0
     for _ in range(2):
         zombie.dt_tick(SIXTIETH)
-    assert zombie.image is zombie.drawn_frame_surface()
+    assert zombie.image is zombie.unlit_frame_surface()
 
 
 def test_the_crumble_lasts_its_five_frames_then_the_slippers_fade():
@@ -322,7 +324,7 @@ def test_a_faded_zombie_comes_back_fresh():
     assert not zombie.is_gone
     assert zombie.facing is ZombieFacing.DOWN
     assert zombie.current_animation == 'walk_down'
-    assert zombie.image is zombie.drawn_frame_surface()
+    assert zombie.image is zombie.unlit_frame_surface()
 
 
 def test_a_zombie_chases_the_nearest_of_kids_and_standing_neighbors():
@@ -553,3 +555,108 @@ def test_a_zombie_keeps_no_target_alive_after_it_leaves_the_yard(state):
 
     assert watcher() is None
     assert zombie.target is None
+
+
+# In a lit scene (the engine's lighting step, owner 2026-11-24): the flash and the fade are the
+# engine's look, applied after lighting, so they compose on the lit frame every frame, a moving
+# light included. Frames run through SceneManager._render_scene, as every frame's render does
+
+
+@pytest.fixture
+def lit_yard():
+    """Return a scene manager rendering a lit scene that holds a zombie, the scene, the zombie.
+
+    Yields:
+        The scene manager, the scene and the zombie.
+
+    """
+    SceneManager._reset()
+    manager = SceneManager()
+    manager.screen = pygame.display.get_surface()
+    scene = Scene()
+    scene.lighting.lights = point_light_at(world_x=0.0)
+    zombie = Zombie(world_x=100.0, world_y=100.0, groups=scene.all_sprites)
+    zombie.dt_tick(0.0)
+    manager.active_scene = scene
+    manager._render_scene()
+    yield manager, scene, zombie
+    SceneManager._reset()
+
+
+def point_light_at(*, world_x: float) -> LightSet:
+    """Return one point light at a place left or right of the zombie.
+
+    Returns:
+        The light set.
+
+    """
+    return LightSet(points=(PointLight(world_x=world_x, world_y=120.0),))
+
+
+def assert_shows_its_lit_frame_with_its_look(zombie: Zombie) -> None:
+    """The lighting step's invariant: image is the lit frame with the look (flash, fade)."""
+    assert zombie.image.get_alpha() == zombie.lit_frame_with_look().get_alpha()
+    assert pygame.image.tobytes(zombie.image, 'RGBA') == pygame.image.tobytes(
+        zombie.lit_frame_with_look(), 'RGBA'
+    )
+
+
+def visible_rgba(surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
+    """Return every pixel's color in reading order, each clear pixel as (0, 0, 0, 0).
+
+    Returns:
+        The colors of the visible pixels, and (0, 0, 0, 0) for each clear one.
+
+    """
+    mask = pygame.mask.from_surface(surface, threshold=0)
+    return [
+        tuple(surface.get_at((x, y))) if mask.get_at((x, y)) else (0, 0, 0, 0)
+        for y in range(surface.get_height())
+        for x in range(surface.get_width())
+    ]
+
+
+@pytest.mark.draws_frames
+def test_a_lit_zombies_flash_is_white_over_its_lit_shape_while_the_light_moves(lit_yard):
+    """Zapped in a lit yard, with the light moving that frame: its lit shape, all white."""
+    manager, scene, zombie = lit_yard
+    zombie.zap()
+    zombie.dt_tick(SIXTIETH)
+    scene.lighting.lights = point_light_at(world_x=300.0)
+
+    manager._render_scene()
+
+    assert zombie.lighting is not None
+    assert_shows_its_lit_frame_with_its_look(zombie)
+    lit = zombie.lit_frame_surface()
+    lit_mask = pygame.mask.from_surface(lit, threshold=0)
+    flashed_mask = pygame.mask.from_surface(zombie.image, threshold=0)
+    assert flashed_mask.count() == lit_mask.count() > 0
+    assert flashed_mask.overlap_area(lit_mask, (0, 0)) == lit_mask.count()
+    assert {pixel[:3] for pixel in visible_rgba(zombie.image) if pixel[3]} == {(255, 255, 255)}
+
+
+@pytest.mark.draws_frames
+def test_a_lit_zombies_fade_is_its_lit_frame_fading_while_the_light_moves(lit_yard):
+    """Each fading frame is the lit frame, relit as the light moves, at a falling alpha."""
+    manager, scene, zombie = lit_yard
+    zombie.zap()
+    for _ in range(round(CRUMBLE_SECONDS / SIXTIETH) + 1):
+        zombie.dt_tick(SIXTIETH)
+        manager._render_scene()
+    alphas = []
+    lit_frames = set()
+    for step in range(round(FADE_SECONDS / SIXTIETH) - 2):
+        zombie.dt_tick(SIXTIETH)
+        scene.lighting.lights = point_light_at(world_x=-200.0 + 40.0 * step)
+        manager._render_scene()
+        assert_shows_its_lit_frame_with_its_look(zombie)
+
+        assert zombie.image.get_alpha() is not None
+        assert visible_rgba(zombie.image) == visible_rgba(zombie.lit_frame_surface())
+        alphas.append(zombie.image.get_alpha())
+        lit_frames.add(pygame.image.tobytes(zombie.lit_frame_surface(), 'RGBA'))
+
+    assert all(later < earlier for earlier, later in itertools.pairwise(alphas))
+    # The light really relit the fading frame
+    assert len(lit_frames) > 1

@@ -1004,6 +1004,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             outgoing_scene = required(self.active_scene, what=ACTIVE_SCENE)
             screen = required(self.screen, what=MANAGER_SCREEN)
             outgoing_scene.update()
+            outgoing_scene.light_sprites()
             if old_player is not None:
                 # Not updated (dirty 0 above, so Scene.update skips its pose), but marked now:
                 # the group erases where the hidden player was drawn
@@ -1097,6 +1098,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     player.visible = False
                 player.dirty = 0
             self.active_scene.update()
+            self.active_scene.light_sprites()
             if player is not None:
                 # Not updated (dirty 0 above), but marked now: the group erases where the
                 # hidden player was drawn
@@ -2607,8 +2609,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # the frame's final logic state; before the aim and positioning, so what they change is
         # drawn this frame), frame services (shake and rumble, so positioning uses this
         # frame's WORLD shake offset), the camera aim and positioning, so sprites spawned in
-        # dt_tick are placed before their first render. Scene.update() runs inside
-        # _render_scene, after positioning.
+        # dt_tick are placed before their first render. Scene.update() and then the lighting
+        # step (Scene.light_sprites) run inside _render_scene, after positioning.
         # A scene frame runs the active scene's logic (_update_scene): there is always one
         logic_scene = required(self.active_scene, what=ACTIVE_SCENE)
         logic_scene.camera.begin_frame()
@@ -2928,6 +2930,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Update screen reference if needed
         self.update_screen()
         active_scene.update()
+        # After all of the frame's logic and movement, just before the repaint: each lit sprite
+        # is lit at most once per frame (Scene.light_sprites)
+        active_scene.light_sprites()
         if self.screen is not None:
             active_scene.render(self.screen)
 
@@ -3285,7 +3290,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.all_sprites = groups
 
         # No lights: nothing is lit until the game gives the scene a light set
-        # (glitchygames/lighting/scene.py); update() refreshes which sprites are lit
+        # (glitchygames/lighting/scene.py); light_sprites(), the engine's lighting step after
+        # update(), lights them
         self.lighting: SceneLighting = SceneLighting()
 
         # Initial screen state.
@@ -3607,10 +3613,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     @override
     def update(self: Self) -> None:
         """Update the active scene."""
-        # Bind or unbind each sprite's lighting, redrawing a lit sprite whose light key changed,
-        # before the sprites update (a scene without lights returns at once)
-        self.lighting.refresh(sprites=self.all_sprites)
-
         # Tweak to enable compound sprites to manage their own subsprites dirty states
         #
         # Ideally we'd just make dirty a property with a setter and getter on each
@@ -3638,6 +3640,16 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             for sprite in self.all_sprites:
                 sprite.dirty = 1 if not sprite.dirty else sprite.dirty
             self.dirty = 0
+
+    def light_sprites(self: Self) -> None:
+        """The frame's lighting step: light the scene's sprites once, just before the repaint.
+
+        Engine-owned: SceneManager runs it after ``update()`` and before ``render()``, so a
+        sprite is lit at most once per frame, after all logic and movement, from where it is
+        this frame (glitchygames/lighting/scene.py). A scene without lights returns at once.
+        Games never call it.
+        """
+        self.lighting.light_sprites(sprites=self.all_sprites)
 
     @property
     def all_sprites(self: Self) -> pygame.sprite.LayeredDirty[Any]:

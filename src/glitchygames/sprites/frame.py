@@ -283,7 +283,7 @@ class SpriteFrame:
         """The compile's drawn surface at scale 1 while the pixels are still shared, else None.
 
         Shared by every sprite drawing this frame: never change it in place (as for
-        AnimatedSprite.drawn_frame_surface).
+        AnimatedSprite.unlit_frame_surface).
         """
         return self._shared_drawn_surface if self._pixels_are_shared else None
 

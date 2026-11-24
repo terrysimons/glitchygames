@@ -105,13 +105,15 @@ its edge:
 - `light_sprite(*, sprite, lights, mode) -> LitFrame` (names to settle in the sub-plan): the current
   frame of an `AnimatedSprite` (its stored, unshaded pixels) and a `LightSet` in, the lit surface
   out, from the cache when the inputs repeat.
-- **Where it hooks in (proposal, from the builder check):** inside `AnimatedSprite`. Games and
-  sprites read a frame through `drawn_frame_surface()` (`sprites/animated.py`) and assign it to
-  `image`, then fade, copy or tint it (Zombies, Brave, Clockwork Keep), so there is no central draw
-  point to intercept. Instead, a lit sprite's `drawn_frame_surface()` returns its lit frame (and
-  `_update_surface_and_mark_dirty` uses it), so every game's post-processing works on the lit
-  frame unchanged, `image`, `rect`, dirty tracking and hitbox stay one surface, and a sprite that is
-  not lit returns exactly today's surface (byte-identical).
+- **Where it hooks in:** inside `AnimatedSprite`, in one lighting step per frame (the owner's
+  decision, 2026-11-24, replacing the first proposal that lit `drawn_frame_surface()` wherever
+  image was rebuilt). During frame logic a sprite's `image` is its unlit frame with its look
+  (`unlit_frame_with_look()`); the engine's step (`Scene.light_sprites()`, after `Scene.update()`,
+  before the repaint) sets a lit sprite's `image` to `lit_frame_with_look()`, once per change.
+  Effects built from a sprite's colors (a hit flash, a fade) are part of the look (`tint`,
+  `alpha`), applied after lighting. `image`, `rect`, dirty tracking and the hitbox stay one
+  surface (lighting changes colors, never alpha), and a sprite that is not lit draws exactly as
+  before (byte-identical). Detail: sub-plan 1, Task 8.
 - **Which sprites are lit: (owner)** every `AnimatedSprite` in a scene that declares lights is lit,
   and a sprite can opt out (UI, HUD, backgrounds); the opt-out is code-side (`lighting.exclude`,
   name to settle). **(owner)** A per-sprite opt-in stored in the sprite file waits for the next

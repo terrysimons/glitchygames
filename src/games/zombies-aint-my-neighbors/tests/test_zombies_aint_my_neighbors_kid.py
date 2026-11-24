@@ -118,9 +118,9 @@ def test_facing_right_shows_the_left_frame_mirrored(kid):
 
     kid.dt_tick(0.0)
 
-    mirrored = pygame.transform.flip(kid.drawn_frame_surface(), flip_x=True, flip_y=False)
+    mirrored = pygame.transform.flip(kid.unlit_frame_surface(), flip_x=True, flip_y=False)
     assert same_pixels(kid.image, mirrored)
-    assert not same_pixels(kid.image, kid.drawn_frame_surface())
+    assert not same_pixels(kid.image, kid.unlit_frame_surface())
 
 
 def test_facing_left_shows_the_frame_as_drawn(kid):
@@ -129,7 +129,7 @@ def test_facing_left_shows_the_frame_as_drawn(kid):
 
     kid.dt_tick(0.0)
 
-    assert kid.image is kid.drawn_frame_surface()
+    assert kid.image is kid.unlit_frame_surface()
 
 
 def test_the_hitbox_mirrors_only_when_facing_right(kid):
@@ -228,7 +228,7 @@ def test_every_right_hand_facing_shows_its_left_frame_mirrored(kid, direction, a
     kid.dt_tick(0.0)
 
     assert kid.current_animation == animation
-    mirrored = pygame.transform.flip(kid.drawn_frame_surface(), flip_x=True, flip_y=False)
+    mirrored = pygame.transform.flip(kid.unlit_frame_surface(), flip_x=True, flip_y=False)
     assert same_pixels(kid.image, mirrored)
     assert kid.mirrored
 
@@ -240,7 +240,7 @@ def test_left_hand_diagonals_show_their_frames_as_drawn(kid, direction):
 
     kid.dt_tick(0.0)
 
-    assert kid.image is kid.drawn_frame_surface()
+    assert kid.image is kid.unlit_frame_surface()
     assert not kid.mirrored
 
 
@@ -345,7 +345,7 @@ def test_knocked_out_frames_are_never_mirrored(kid):
     kid.knock_out()
     kid.dt_tick(0.0)
 
-    assert kid.image is kid.drawn_frame_surface()
+    assert kid.image is kid.unlit_frame_surface()
     assert not kid.mirrored
 
 

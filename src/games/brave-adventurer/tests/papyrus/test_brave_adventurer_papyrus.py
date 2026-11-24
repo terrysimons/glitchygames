@@ -466,7 +466,7 @@ class TestPapyrusSpriteUtilities:
 
         prepare_papyrus_sprite(sprite, scale_factor=1)
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
         assert sprite.image.get_size() == sprite.get_current_frame().image.get_size()
         assert sprite.scale == 1
 
@@ -492,7 +492,7 @@ class TestPapyrusSpriteUtilities:
 
         sprite.dt_tick(1 / 60)
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
 
     def test_the_players_fade_never_reaches_the_cached_frame(self):
         """The fade is the engine's alpha: it draws a faded copy, never the cached frame."""
@@ -503,16 +503,16 @@ class TestPapyrusSpriteUtilities:
 
         player.dt_tick(1 / 60)
 
-        assert player.image is not player.drawn_frame_surface()
+        assert player.image is not player.unlit_frame_surface()
         assert player.image.get_alpha() == 100
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
         player.fade_alpha = 255.0
         player.dt_tick(1 / 60)
 
         # Faded in again: the frame itself, never faded
-        assert player.image is player.drawn_frame_surface()
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert player.image is player.unlit_frame_surface()
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
     def test_a_flipped_player_fades_its_flipped_image(self):
         """Facing left and fading, the image is the mirrored frame faded; the frame is untouched."""
@@ -524,14 +524,14 @@ class TestPapyrusSpriteUtilities:
         player.dt_tick(1 / 60)
 
         mirrored_frame = pygame.transform.flip(
-            player.drawn_frame_surface(), flip_x=True, flip_y=False
+            player.unlit_frame_surface(), flip_x=True, flip_y=False
         )
         assert player.mirrored is True
         assert player.alpha == 100
-        assert player.image is not player.drawn_frame_surface()
+        assert player.image is not player.unlit_frame_surface()
         assert player.image.get_alpha() == 100
         assert _surface_bytes(player.image) == _surface_bytes(mirrored_frame)
-        assert player.drawn_frame_surface().get_alpha() in {None, 255}
+        assert player.unlit_frame_surface().get_alpha() in {None, 255}
 
     def test_a_flip_each_tick_does_not_stack(self):
         """A scorpion facing left draws the same mirrored image every tick."""
@@ -546,9 +546,9 @@ class TestPapyrusSpriteUtilities:
             flipped_images.append(_surface_bytes(scorpion.image))
 
         assert flipped_images[0] == flipped_images[1]
-        assert _surface_bytes(scorpion.drawn_frame_surface()) != flipped_images[0]
+        assert _surface_bytes(scorpion.unlit_frame_surface()) != flipped_images[0]
         assert flipped_images[0] == _surface_bytes(
-            pygame.transform.flip(scorpion.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(scorpion.unlit_frame_surface(), flip_x=True, flip_y=False)
         )
 
     @pytest.mark.parametrize(

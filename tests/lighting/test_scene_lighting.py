@@ -8,6 +8,7 @@ import numpy as np
 import pygame
 import pytest
 
+from glitchygames.collision.bounds import opaque_bounds
 from glitchygames.lighting import scene as scene_lighting_module
 from glitchygames.lighting.color import linear_to_srgb
 from glitchygames.lighting.lights import (
@@ -35,8 +36,11 @@ from glitchygames.lighting.scene import (
     sprite_world_top_left,
 )
 from glitchygames.lighting.shape import DistanceBevelParameters
-from glitchygames.scenes import Scene
+from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.tint import Tint, tinted
+from glitchygames.testing.full_repaint import compare_each_frame_with_a_full_repaint
 from glitchygames.world import CoordinateSpace, position_world_sprites
 
 SHIPPED_SPRITES_ROOT = Path(__file__).parents[2] / 'src'
@@ -113,7 +117,18 @@ def unlit_bytes() -> bytes:
         bytes: The bytes.
 
     """
-    return surface_bytes(lamp().drawn_frame_surface())
+    return surface_bytes(lamp().unlit_frame_surface())
+
+
+def update_and_light(*, scene: Scene) -> None:
+    """Run a frame's render phase up to the repaint, as SceneManager does: update, then light.
+
+    Args:
+        scene: The scene.
+
+    """
+    scene.update()
+    scene.light_sprites()
 
 
 def lit_scene(*, lights: LightSet = FROM_THE_LEFT) -> Scene:
@@ -166,7 +181,7 @@ def test_a_scene_without_lights_draws_every_sprite_as_today(sprite_file):
     text = sprite_file.read_text(encoding='utf-8')
     alone = AnimatedSprite()
     alone.load_text(text=text, source_name=str(sprite_file))
-    expected = surface_bytes(alone.drawn_frame_surface())
+    expected = surface_bytes(alone.unlit_frame_surface())
 
     dark_scene = Scene()
     in_dark = AnimatedSprite()
@@ -183,13 +198,13 @@ def test_a_scene_without_lights_draws_every_sprite_as_today(sprite_file):
     not_included.load_text(text=text, source_name=str(sprite_file))
     opt_in.all_sprites.add(not_included)
     for scene in (dark_scene, lit, opt_in):
-        scene.update()
-        scene.update()
+        update_and_light(scene=scene)
+        update_and_light(scene=scene)
 
     for sprite in (in_dark, excluded, not_included):
         assert sprite.lighting is None
-        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
-        assert surface_bytes(sprite.drawn_frame_surface()) == expected
+        assert sprite.unlit_frame_surface() is sprite._get_current_surface()
+        assert surface_bytes(sprite.unlit_frame_surface()) == expected
         assert surface_bytes(sprite.image) == expected
 
 
@@ -203,7 +218,7 @@ def test_a_sprite_that_is_not_animated_is_never_lit():
     image = plain.image
     scene.all_sprites.add(plain)
 
-    scene.update()
+    update_and_light(scene=scene)
 
     assert not scene.lighting.is_lit(sprite=plain)
     assert plain.image is image
@@ -215,12 +230,12 @@ def test_all_animated_lights_every_animated_sprite():
     scene = lit_scene()
     sprites = [lamp(scene=scene, position=(10, 10)), lamp(scene=scene, position=(60, 10))]
 
-    scene.update()
+    update_and_light(scene=scene)
 
     for sprite in sprites:
         assert scene.lighting.is_lit(sprite=sprite)
         assert sprite.lighting is not None
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.lit_frame_surface()
         assert surface_bytes(sprite.image) != unlit_bytes()
 
 
@@ -228,11 +243,11 @@ def test_an_excluded_sprite_is_not_lit():
     """Excluding a lit sprite unbinds it and puts its unlit frame back."""
     scene = lit_scene()
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     assert surface_bytes(sprite.image) != unlit_bytes()
 
     scene.lighting.exclude(sprite=sprite)
-    scene.update()
+    update_and_light(scene=scene)
 
     assert not scene.lighting.is_lit(sprite=sprite)
     assert sprite.lighting is None
@@ -248,7 +263,7 @@ def test_opt_in_lights_only_included_sprites():
     scene.lighting.exclude(sprite=included)
     scene.lighting.include(sprite=included)
 
-    scene.update()
+    update_and_light(scene=scene)
 
     assert included.lighting is not None
     assert surface_bytes(included.image) != unlit_bytes()
@@ -260,10 +275,10 @@ def test_removing_the_lights_unbinds_every_sprite():
     """A scene whose lights are taken away draws every sprite unlit again."""
     scene = lit_scene()
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
 
     scene.lighting.lights = None
-    scene.update()
+    update_and_light(scene=scene)
 
     assert sprite.lighting is None
     assert surface_bytes(sprite.image) == unlit_bytes()
@@ -273,10 +288,10 @@ def test_a_sprite_that_leaves_the_scene_is_unbound():
     """A sprite taken out of the scene's group draws unlit after the next refresh."""
     scene = lit_scene()
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
 
     scene.all_sprites.remove(sprite)
-    scene.update()
+    update_and_light(scene=scene)
 
     assert sprite.lighting is None
 
@@ -285,14 +300,14 @@ def test_another_scenes_binding_is_left_alone():
     """A scene unbinds only what it bound: a sprite another scene lit since keeps that lighting."""
     first = lit_scene()
     sprite = lamp(scene=first)
-    first.update()
+    update_and_light(scene=first)
     second = lit_scene(lights=FROM_THE_RIGHT)
     second.all_sprites.add(sprite)
-    second.update()
+    update_and_light(scene=second)
     binding = sprite.lighting
 
     first.all_sprites.remove(sprite)
-    first.update()
+    update_and_light(scene=first)
 
     assert sprite.lighting is binding
 
@@ -303,7 +318,7 @@ def test_a_sprite_without_a_frame_is_not_bound():
     empty = AnimatedSprite()
     scene.all_sprites.add(empty)
 
-    scene.update()
+    update_and_light(scene=scene)
 
     assert empty.lighting is None
 
@@ -312,15 +327,15 @@ def test_a_moving_light_changes_the_sprites_image():
     """A light moved to the other side relights the sprite; its rect and visibility stay."""
     scene = lit_scene(lights=LightSet(points=(PointLight(world_x=0.0, world_y=44.0),)))
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     lit_from_the_left = surface_bytes(sprite.image)
     rect, visible = sprite.rect.copy(), sprite.visible
 
     scene.lighting.lights = LightSet(points=(PointLight(world_x=100.0, world_y=44.0),))
-    scene.update()
+    update_and_light(scene=scene)
 
     assert surface_bytes(sprite.image) != lit_from_the_left
-    assert sprite.image is sprite.drawn_frame_surface()
+    assert sprite.image is sprite.lit_frame_surface()
     assert sprite.rect == rect
     assert sprite.visible == visible
     assert sprite.dirty
@@ -330,12 +345,12 @@ def test_a_light_moving_within_its_band_does_not_redraw(mocker):
     """A new binding with the same quantized key leaves image alone."""
     scene = lit_scene(lights=LightSet(points=(PointLight(world_x=0.0, world_y=44.0),)))
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     image = sprite.image
     redraws = mocker.spy(sprite, '_update_surface_and_mark_dirty')
 
     scene.lighting.lights = LightSet(points=(PointLight(world_x=0.001, world_y=44.0),))
-    scene.update()
+    update_and_light(scene=scene)
 
     redraws.assert_not_called()
     assert sprite.image is image
@@ -345,15 +360,15 @@ def test_a_still_light_and_sprite_do_not_relight(mocker):
     """The second frame of a still scene does no lighting work at all."""
     scene = lit_scene(lights=LightSet(points=(PointLight(world_x=0.0, world_y=44.0),)))
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     light_frames = mocker.spy(scene_lighting_module, 'light_frame')
     placed_lights = mocker.spy(scene_lighting_module, 'lights_for_sprite')
     materials = mocker.spy(scene_lighting_module, 'material_parameters_for')
     redraws = mocker.spy(sprite, '_update_surface_and_mark_dirty')
     bindings = mocker.spy(sprite, 'set_lighting')
 
-    scene.update()
-    sprite.drawn_frame_surface()
+    update_and_light(scene=scene)
+    sprite.lit_frame_surface()
 
     light_frames.assert_not_called()
     placed_lights.assert_not_called()
@@ -366,12 +381,12 @@ def test_a_moved_sprite_is_rebound_without_new_settings(mocker):
     """A sprite that moves gets a new binding but keeps its worked-out settings."""
     scene = lit_scene(lights=LightSet(points=(PointLight(world_x=0.0, world_y=44.0),)))
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     first = sprite.lighting
     materials = mocker.spy(scene_lighting_module, 'material_parameters_for')
 
     sprite.rect.topleft = (70, 40)
-    scene.update()
+    update_and_light(scene=scene)
 
     assert sprite.lighting is not first
     assert sprite.lighting is not None
@@ -415,13 +430,13 @@ def test_a_flipped_scaled_sprite_is_lit_like_its_mirror(lights):
     flipped = lamp(scene=flipped_scene, position=(0, 0))
     flipped.scale = 2
     flipped.mirrored = True
-    flipped_scene.update()
+    update_and_light(scene=flipped_scene)
     drawn_width = LAMP_SIZE[0] * 2
     # Scaling keeps the rect's center, so the sprite's center line is its rect's
     unflipped_scene = lit_scene(lights=mirrored_about(lights=lights, center_x=flipped.rect.centerx))
     unflipped = lamp(scene=unflipped_scene, position=(0, 0))
     unflipped.scale = 2
-    unflipped_scene.update()
+    update_and_light(scene=unflipped_scene)
     assert unflipped.rect == flipped.rect
 
     mirror_of_unflipped = pygame.transform.flip(unflipped.image, flip_x=True, flip_y=False)
@@ -475,7 +490,7 @@ def test_a_mirrored_sprite_lit_from_the_left_is_lit_on_its_left(mirrored):
     square.mirrored = mirrored
     scene.all_sprites.add(square)
 
-    scene.update()
+    update_and_light(scene=scene)
 
     left, right = edge_brightness(square.image)
     assert square.lighting is not None
@@ -491,10 +506,11 @@ def test_a_mirrored_faded_sprite_keeps_its_look_under_a_moving_light():
     images = set()
     for light_x in (0.0, 30.0, 60.0, 90.0, 120.0):
         scene.lighting.lights = LightSet(points=(PointLight(world_x=light_x, world_y=44.0),))
-        scene.update()
+        update_and_light(scene=scene)
+        assert_lit_images_are_current(scene=scene)
 
         mirrored_frame = pygame.transform.flip(
-            sprite.drawn_frame_surface(), flip_x=True, flip_y=False
+            sprite.lit_frame_surface(), flip_x=True, flip_y=False
         )
         assert sprite.image.get_alpha() == 100
         assert pygame.image.tobytes(sprite.image, 'RGBA') == (
@@ -510,16 +526,16 @@ def test_a_scaled_sprite_is_lit_at_native_size_then_scaled():
     """At 2x under a sun, the drawn frame is the 1x lit frame scaled, pixel for pixel."""
     native_scene = lit_scene()
     native = lamp(scene=native_scene)
-    native_scene.update()
+    update_and_light(scene=native_scene)
     scaled_scene = lit_scene()
     scaled = lamp(scene=scaled_scene)
     scaled.scale = 2
-    scaled_scene.update()
+    update_and_light(scene=scaled_scene)
 
-    expected = pygame.transform.scale(native.drawn_frame_surface(), (20, 16))
+    expected = pygame.transform.scale(native.lit_frame_surface(), (20, 16))
 
-    assert surface_bytes(scaled.drawn_frame_surface()) == surface_bytes(expected)
-    assert scaled.image is scaled.drawn_frame_surface()
+    assert surface_bytes(scaled.lit_frame_surface()) == surface_bytes(expected)
+    assert scaled.image is scaled.lit_frame_surface()
 
 
 def test_a_world_sprite_is_lit_where_it_is_in_the_world():
@@ -530,25 +546,25 @@ def test_a_world_sprite_is_lit_where_it_is_in_the_world():
     scene.all_sprites.add(sprite)
     screen_size = (scene.screen_width, scene.screen_height)
     position_world_sprites(sprites=scene.all_sprites, camera=scene.camera, screen_size=screen_size)
-    scene.update()
+    update_and_light(scene=scene)
     before = surface_bytes(sprite.image)
     binding = sprite.lighting
     # The same lamp in screen space at the same place (the camera at the origin) is lit alike
     screen_scene = lit_scene(lights=lights)
     on_screen = lamp(scene=screen_scene, position=(40, 40))
-    screen_scene.update()
+    update_and_light(scene=screen_scene)
     assert surface_bytes(on_screen.image) == before
 
     scene.camera.snap_to(30, 0)
     position_world_sprites(sprites=scene.all_sprites, camera=scene.camera, screen_size=screen_size)
-    scene.update()
+    update_and_light(scene=scene)
 
     assert sprite.rect.topleft != (40, 40)
     assert sprite.lighting is binding
     assert surface_bytes(sprite.image) == before
     # Where its rect now is on screen, a screen sprite would be lit differently
     moved_on_screen = lamp(scene=screen_scene, position=sprite.rect.topleft)
-    screen_scene.update()
+    update_and_light(scene=screen_scene)
     assert surface_bytes(moved_on_screen.image) != before
 
 
@@ -575,7 +591,7 @@ def test_glow_reaches_the_sprites_settings_on_the_scenes_materials():
     glowing = GlowingLamp()
     glowing.load_text(text=LAMP_TEXT, source_name='lamp.toml')
     scene.all_sprites.add(glowing)
-    scene.update()
+    update_and_light(scene=scene)
 
     assert glowing.lighting is not None
     assert plain.lighting is not None
@@ -591,7 +607,7 @@ def test_a_sprite_without_glow_shares_the_scenes_settings():
     scene = lit_scene()
     sprite = lamp(scene=scene)
 
-    scene.update()
+    update_and_light(scene=scene)
 
     assert sprite.lighting is not None
     assert sprite.lighting.settings is scene.lighting.settings
@@ -601,13 +617,13 @@ def test_new_scene_settings_relight_the_sprites():
     """Changing the scene's settings (here its light model) relights its sprites."""
     scene = lit_scene()
     sprite = lamp(scene=scene)
-    scene.update()
+    update_and_light(scene=scene)
     before = surface_bytes(sprite.image)
 
     scene.lighting.settings = scene.lighting.settings.model_copy(
         update={'light_model': 'half-lambert'}
     )
-    scene.update()
+    update_and_light(scene=scene)
 
     assert surface_bytes(sprite.image) != before
 
@@ -692,7 +708,7 @@ def test_lit_frames_come_from_the_shared_cache():
     lamp(scene=scene, position=(0, 0))
     lamp(scene=scene, position=(60, 0))
 
-    scene.update()
+    update_and_light(scene=scene)
 
     assert len(LIT_FRAME_CACHE) == 1
 
@@ -705,13 +721,13 @@ def test_a_moving_light_keeps_at_most_a_frame_count_of_mirrors():
     frame_count = sum(len(frames) for frames in sprite.animation_data.values())
     for light_x in range(-200, 200, 7):
         scene.lighting.lights = LightSet(points=(PointLight(world_x=float(light_x), world_y=44.0),))
-        scene.update()
+        update_and_light(scene=scene)
 
     mirrors = [key for key in sprite._lit_surface_cache if key[-1] == 'mirrored']
     assert 1 <= len(mirrors) <= frame_count
 
     scene.lighting.lights = None
-    scene.update()
+    update_and_light(scene=scene)
 
     assert not sprite._lit_surface_cache
 
@@ -730,7 +746,7 @@ def _encoded(*, total: np.ndarray) -> np.ndarray:
 def test_mirrored_lights_light_as_the_mirrored_frame_with_flipped_normals(lights):
     """Lighting with mirrored lights, then mirroring, is lighting the mirror with normals.flipped.
 
-    The equivalence the docstrings claim (lighting/scene.py, AnimatedSprite.drawn_frame_surface):
+    The equivalence the docstrings claim (lighting/scene.py, AnimatedSprite.lit_frame_surface):
     the frame lit with its lights mirrored about its center line, mirrored, is byte for byte the
     mirrored frame (albedo and materials mirrored) lit with flipped normals and the lights as
     they are.
@@ -741,7 +757,7 @@ def test_mirrored_lights_light_as_the_mirrored_frame_with_flipped_normals(lights
         light_set=lights, sprite_world_x=40.0, sprite_world_y=40.0, scale=1, sprite_size=LAMP_SIZE
     )
     stages = light_frame_with_stages(
-        frame_surface=sprite.drawn_frame_surface(),
+        frame_surface=sprite.unlit_frame_surface(),
         frame_fingerprint='lamp',
         lights=world_lights,
         settings=settings,
@@ -785,3 +801,391 @@ def test_mirrored_lights_light_as_the_mirrored_frame_with_flipped_normals(lights
     assert not np.array_equal(
         _encoded(total=with_mirrored_lights.total), _encoded(total=stages.contributions.total)
     )
+
+
+# The lighting step (owner, 2026-11-24): one step after Scene.update() and before the repaint, so
+# a lit sprite is lit at most once per frame, after all of the frame's logic and movement. These
+# drive frames through SceneManager._render_scene, the render phase every frame runs
+
+
+@pytest.fixture
+def manager():
+    """Return a fresh scene manager drawing on the real display.
+
+    Yields:
+        SceneManager: The scene manager.
+
+    """
+    SceneManager._reset()
+    scene_manager = SceneManager()
+    scene_manager.screen = pygame.display.get_surface()
+    yield scene_manager
+    SceneManager._reset()
+
+
+def show(*, manager: SceneManager, scene: Scene) -> None:
+    """Make a scene active and render its first frame, then clear its scene-wide redraw.
+
+    Args:
+        manager: The scene manager.
+        scene: The scene.
+
+    """
+    manager.active_scene = scene
+    manager.frame_number = 0
+    manager._render_scene()
+    scene.dirty = 0
+
+
+def render_next(*, manager: SceneManager) -> None:
+    """Render the next frame's render phase (Scene.update, the lighting step, the repaint).
+
+    Args:
+        manager: The scene manager.
+
+    """
+    manager.frame_number += 1
+    manager._render_scene()
+
+
+def two_frame_lamp(*, scene: Scene, position: tuple[int, int] = (40, 40)) -> AnimatedSprite:
+    """Return a lamp with two different frames (the lamp, then its mirror), in a scene.
+
+    Returns:
+        AnimatedSprite: The sprite, on its first frame and not playing.
+
+    """
+    surface = lamp().unlit_frame_surface()
+    mirror = pygame.transform.flip(surface, flip_x=True, flip_y=False)
+    sprite = AnimatedSprite()
+    sprite.add_animation('glow', [SpriteFrame(surface.copy()), SpriteFrame(mirror)])
+    sprite.set_animation('glow')
+    sprite.stop()
+    sprite.rect.topleft = position
+    scene.all_sprites.add(sprite)
+    return sprite
+
+
+LEFT_POINT = LightSet(points=(PointLight(world_x=0.0, world_y=44.0),))
+RIGHT_POINT = LightSet(points=(PointLight(world_x=120.0, world_y=44.0),))
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('change', ['frame', 'look'])
+def test_a_light_change_and_a_frame_or_look_change_light_the_sprite_once(manager, mocker, change):
+    """One frame changing both the light and the sprite's frame (or look) lights it once.
+
+    The game changes the sprite in its logic (here, before the render phase) and the light moves
+    in the same frame: the lighting step lights the sprite once, from the new light, at the end.
+    """
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = two_frame_lamp(scene=scene)
+    show(manager=manager, scene=scene)
+    light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+
+    if change == 'frame':
+        sprite.set_frame(1)
+    else:
+        sprite.mirrored = True
+    scene.lighting.lights = RIGHT_POINT
+    render_next(manager=manager)
+
+    assert light_frames.call_count == 1
+    assert sprite.lighting is not None
+    assert sprite.lighting.light_set is RIGHT_POINT
+    assert_lit_images_are_current(scene=scene)
+
+
+class LampMovedInUpdate(AnimatedSprite):
+    """A screen-space lamp that moves its rect in update(), after the frame's logic."""
+
+    def __init__(self, *, step: int) -> None:
+        """Load the lamp, moving step pixels right each update."""
+        super().__init__()
+        self.load_text(text=LAMP_TEXT, source_name='lamp.toml')
+        self.step = step
+
+    def update(self, dt: float = 0.016) -> None:
+        """Move right by step pixels."""
+        super().update(dt)
+        self.rect.x += self.step
+
+
+@pytest.mark.draws_frames
+def test_a_screen_sprite_moved_in_update_is_lit_from_its_new_position(manager):
+    """A sprite moved in update() is lit where it is drawn this frame, not one frame late."""
+    scene = lit_scene(lights=LEFT_POINT)
+    moving = LampMovedInUpdate(step=0)
+    moving.rect.topleft = (0, 40)
+    scene.all_sprites.add(moving)
+    show(manager=manager, scene=scene)
+
+    moving.step = 80
+    render_next(manager=manager)
+
+    assert moving.rect.topleft == (80, 40)
+    assert_lit_images_are_current(scene=scene)
+    reference_scene = lit_scene(lights=LEFT_POINT)
+    lamp(scene=reference_scene, position=(0, 40))
+    at_the_new_place = lamp(scene=reference_scene, position=(80, 40))
+    update_and_light(scene=reference_scene)
+    assert surface_bytes(moving.image) == surface_bytes(at_the_new_place.image)
+
+
+@pytest.mark.draws_frames
+def test_a_still_scene_does_no_lighting_work(manager, mocker):
+    """Once lit, frames of a still scene neither bind, relight, nor work out a light key."""
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = lamp(scene=scene)
+    show(manager=manager, scene=scene)
+    image = sprite.image
+    light_frames = mocker.spy(scene_lighting_module, 'light_frame')
+    placed_lights = mocker.spy(scene_lighting_module, 'lights_for_sprite')
+    bindings = mocker.spy(sprite, 'set_lighting')
+    change_keys = mocker.spy(SpriteLighting, 'change_key')
+
+    for _ in range(3):
+        render_next(manager=manager)
+
+    light_frames.assert_not_called()
+    placed_lights.assert_not_called()
+    bindings.assert_not_called()
+    change_keys.assert_not_called()
+    assert sprite.image is image
+
+
+@pytest.mark.draws_frames
+def test_hitboxes_and_visible_pixels_are_the_same_lit_and_unlit(manager):
+    """Lighting changes colors only: the hitbox, the visible bounds and the mask are the frame's."""
+    lit = lit_scene(lights=LEFT_POINT)
+    lit_sprite = lamp(scene=lit)
+    lit_sprite.mirrored = True
+    show(manager=manager, scene=lit)
+    unlit_sprite = lamp()
+    unlit_sprite.mirrored = True
+
+    assert surface_bytes(lit_sprite.image) != surface_bytes(unlit_sprite.image)
+    assert lit_sprite.hitbox == unlit_sprite.hitbox
+    assert opaque_bounds(lit_sprite.image) == opaque_bounds(unlit_sprite.image)
+    lit_mask = pygame.mask.from_surface(lit_sprite.image)
+    unlit_mask = pygame.mask.from_surface(unlit_sprite.image)
+    assert lit_mask.overlap_area(unlit_mask, (0, 0)) == lit_mask.count() == unlit_mask.count()
+
+
+HALF_RED = Tint(color=(255, 0, 0), strength=0.5)
+WHITE_FLASH = Tint(color=(255, 255, 255))
+
+
+def play_a_lit_frame(*, frame: int, scene: Scene, sprites: dict[str, AnimatedSprite]) -> None:
+    """Change what a game changes in one frame's logic: frames, places, the look, visibility.
+
+    Args:
+        frame: The frame number.
+        scene: The lit scene (its light moves every third frame).
+        sprites: The sprites by role: animating, moving, tinted, mirroring, blinking.
+
+    """
+    sprites['animating'].set_frame(frame % 2)
+    # A game marks a sprite it moves (how-a-frame-runs.md, dirty sprites)
+    sprites['moving'].rect.x += 7
+    sprites['moving'].dirty = 1
+    sprites['tinted'].set_look(
+        mirrored=frame % 4 >= 2,
+        # Its own cadence (four frames each), so a tint holds across light moves and a stale
+        # tinted lit frame would show
+        tint=WHITE_FLASH if (frame // 4) % 2 == 0 else HALF_RED,
+        alpha=None if frame % 5 == 0 else 150 + frame,
+    )
+    sprites['mirroring'].mirrored = frame % 2 == 1
+    sprites['blinking'].visible = frame % 3 != 1
+    # The light moves on every third frame, so most look and frame changes meet a still light
+    if frame % 3 == 0:
+        scene.lighting.lights = LightSet(
+            points=(PointLight(world_x=float(frame * 23 % 200), world_y=44.0),)
+        )
+
+
+def lit_frame_roles(*, scene: Scene) -> dict[str, AnimatedSprite]:
+    """Return a lit scene's sprites by role (play_a_lit_frame), each in the scene.
+
+    Returns:
+        dict[str, AnimatedSprite]: The sprites.
+
+    """
+    return {
+        'animating': two_frame_lamp(scene=scene, position=(10, 40)),
+        'moving': lamp(scene=scene, position=(0, 90)),
+        'tinted': two_frame_lamp(scene=scene, position=(60, 40)),
+        'mirroring': lamp(scene=scene, position=(110, 40)),
+        'blinking': lamp(scene=scene, position=(160, 40)),
+    }
+
+
+def expected_lit_image(*, sprite: AnimatedSprite) -> pygame.Surface:
+    """Build a lit sprite's image afresh: its lit frame, mirrored, tinted, then faded.
+
+    Independent of the sprite's mirror and tint caches, so a stale cached look cannot hide on
+    both sides of the comparison (only the lit frame itself comes from the sprite).
+
+    Returns:
+        pygame.Surface: The image the lighting step should show.
+
+    """
+    surface = sprite.lit_frame_surface()
+    if sprite.mirrored:
+        surface = pygame.transform.flip(surface, flip_x=True, flip_y=False)
+    if sprite.tint is not None:
+        surface = tinted(surface=surface, tint=sprite.tint)
+    if sprite.alpha is not None:
+        surface = surface.copy()
+        surface.set_alpha(sprite.alpha)
+    return surface
+
+
+def assert_lit_images_are_current(*, scene: Scene) -> None:
+    """The invariant after the lighting step: every bound sprite shows its lit frame with its look.
+
+    Args:
+        scene: The scene, just past its lighting step.
+
+    """
+    for sprite in scene.all_sprites:
+        if (
+            isinstance(sprite, AnimatedSprite)
+            and sprite.lighting is not None
+            and sprite.get_current_frame() is not None
+        ):
+            assert surface_bytes(sprite.image) == surface_bytes(
+                expected_lit_image(sprite=sprite)
+            ), f'{sprite!r} shows a stale image after the lighting step'
+
+
+@pytest.mark.draws_frames
+def test_frames_with_lights_and_a_moving_light_equal_a_full_repaint(manager):
+    """Lit sprites that animate, move, mirror, flash, fade and blink are repainted right.
+
+    #269's check on every frame, with the lighting invariant: after each lighting step every
+    bound sprite's image is its lit frame with its look.
+    """
+    scene = lit_scene(lights=LEFT_POINT)
+    scene.background_color = (10, 20, 30)
+    sprites = lit_frame_roles(scene=scene)
+    frame_count = 24
+    with compare_each_frame_with_a_full_repaint() as comparison:
+        show(manager=manager, scene=scene)
+        assert_lit_images_are_current(scene=scene)
+        images = {role: sprite.image for role, sprite in sprites.items()}
+        for frame in range(1, frame_count + 1):
+            play_a_lit_frame(frame=frame, scene=scene, sprites=sprites)
+            render_next(manager=manager)
+            assert_lit_images_are_current(scene=scene)
+
+    assert comparison.compared == frame_count + 1
+    assert comparison.mismatch_count == 0
+    assert all(sprite.lighting is not None for sprite in sprites.values())
+    # The light and the looks really relit them on later frames, not only on the first
+    assert all(sprite.image is not images[role] for role, sprite in sprites.items())
+
+
+@pytest.mark.draws_frames
+def test_unlit_sprites_draw_exactly_as_before_through_the_render_phase(manager):
+    """No lights: image after the render phase is the unlit (mirrored) frame itself."""
+    scene = Scene()
+    sprite = lamp(scene=scene)
+    sprite.mirrored = True
+    expected = pygame.image.tobytes(
+        pygame.transform.flip(lamp().unlit_frame_surface(), flip_x=True, flip_y=False), 'RGBA'
+    )
+    show(manager=manager, scene=scene)
+    render_next(manager=manager)
+
+    assert sprite.lighting is None
+    assert sprite.image is sprite._get_current_surface(mirrored=True)
+    assert pygame.image.tobytes(sprite.image, 'RGBA') == expected
+
+
+def test_during_frame_logic_image_is_the_unlit_frame_with_its_look():
+    """A frame or look change rebuilds image unlit; the lighting step lights it."""
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = two_frame_lamp(scene=scene)
+    update_and_light(scene=scene)
+    assert sprite.image is sprite.lit_frame_with_look()
+
+    sprite.set_frame(1)
+
+    assert sprite.image is sprite.unlit_frame_with_look()
+    assert surface_bytes(sprite.image) != surface_bytes(sprite.lit_frame_with_look())
+
+    scene.light_sprites()
+
+    assert surface_bytes(sprite.image) == surface_bytes(sprite.lit_frame_with_look())
+
+
+def test_a_tinted_lit_sprite_is_tinted_from_its_lit_colors():
+    """The tint applies after lighting: half white over the lit frame, not over the unlit one."""
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = lamp(scene=scene)
+    half_white = Tint(color=(255, 255, 255), strength=0.5)
+    sprite.tint = half_white
+    update_and_light(scene=scene)
+
+    assert surface_bytes(sprite.image) == surface_bytes(
+        tinted(surface=sprite.lit_frame_surface(), tint=half_white)
+    )
+    assert surface_bytes(sprite.image) != surface_bytes(
+        tinted(surface=sprite.unlit_frame_surface(), tint=half_white)
+    )
+
+
+def test_a_lit_sprite_pinned_at_dirty_2_stays_pinned():
+    """Relighting marks a clean sprite dirty 1 but never turns a pinned dirty 2 into a 1."""
+    scene = lit_scene(lights=LEFT_POINT)
+    pinned = lamp(scene=scene, position=(10, 40))
+    pinned.dirty = 2
+    clean = lamp(scene=scene, position=(60, 40))
+    clean.dirty = 0
+
+    scene.light_sprites()
+
+    assert (pinned.dirty, clean.dirty) == (2, 1)
+
+
+def test_a_hidden_lit_sprite_is_relit_but_not_marked():
+    """A hidden sprite's mark is never cleared by the group: relit, it stays unmarked."""
+    scene = lit_scene(lights=LEFT_POINT)
+    hidden = lamp(scene=scene)
+    hidden.visible = False
+    hidden.dirty = 0
+
+    scene.light_sprites()
+
+    assert hidden.dirty == 0
+    assert hidden.image is hidden.lit_frame_with_look()
+
+
+def test_a_game_set_image_on_a_lit_sprite_is_replaced_by_the_lit_one():
+    """A lit sprite's image is the engine's: one a game set itself is relit at the step."""
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = lamp(scene=scene)
+    update_and_light(scene=scene)
+    lit_image = sprite.image
+
+    sprite.image = sprite.unlit_frame_surface().copy()
+    scene.light_sprites()
+
+    assert surface_bytes(sprite.image) == surface_bytes(lit_image)
+
+
+def test_an_unbound_sprite_whose_image_was_rebuilt_keeps_it():
+    """Unbound after a frame change already rebuilt image unlit: nothing more is drawn."""
+    scene = lit_scene(lights=LEFT_POINT)
+    sprite = two_frame_lamp(scene=scene)
+    update_and_light(scene=scene)
+    sprite.set_frame(1)
+    unlit = sprite.image
+
+    scene.lighting.exclude(sprite=sprite)
+    scene.light_sprites()
+
+    assert sprite.image is unlit
+    assert sprite.apply_lighting() is False

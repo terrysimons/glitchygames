@@ -399,7 +399,7 @@ flowchart TD
         SERVICES["4. _update_frame_services()\nshake and rumble"] --> AIM
         AIM["5. _aim_active_camera()\ncamera_target() / follow target\n(skipped when the scene was switched mid-frame)"] --> POSITION
         POSITION["6. _position_active_world_sprites()\nworld sprites' rect from the camera, culling\n(screen-space sprites untouched)"] --> RENDER
-        RENDER["7. _render_scene()\nScene.update() (visual only), LayeredDirty.draw"] --> CHECK{"sprite.dirty?"}
+        RENDER["7. _render_scene()\nScene.update() (visual only), Scene.light_sprites()\n(the lighting step), LayeredDirty.draw"] --> CHECK{"sprite.dirty?"}
         CHECK -->|"dirty=0"| SKIP["Skip - no redraw"]
         CHECK -->|"dirty=1 or 2"| REDRAW["Blit sprite.image at sprite.rect\ncollect changed rects"]
         SKIP --> STILL

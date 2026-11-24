@@ -48,7 +48,7 @@ class SpriteFileLook:
             sprite.set_frame(frame_index)
             # Per-pixel alpha, so a frame whose transparency is a colorkey (the sprite format's
             # magenta) stays transparent when tinted: a tinted key color would no longer match
-            surface = sprite.drawn_frame_surface().convert_alpha()
+            surface = sprite.unlit_frame_surface().convert_alpha()
             if surface.get_size() != size:
                 surface = pygame.transform.scale(surface, size)
             self._frame_surfaces.append(surface)

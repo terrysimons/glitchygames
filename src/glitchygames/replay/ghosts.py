@@ -240,8 +240,9 @@ def images_from_animated_sprite(source: AnimatedSprite) -> Callable[[GhostSample
     """Return an ``image_for`` that draws a sample with an animated sprite's frames.
 
     The image is the frame the sample names (``default_appearance``'s ``animation`` and
-    ``frame``), flipped horizontally when its ``flip_x`` is true. It is the frame as authored:
-    a game that draws its sprite scaled or recoloured passes its own ``image_for``.
+    ``frame``), flipped horizontally when its ``flip_x`` is true. It is the frame as authored
+    (unlit, without the sprite's ``tint`` or ``alpha``: a ghost is appearance, translucent
+    already): a game that draws its sprite scaled or recolored passes its own ``image_for``.
 
     Args:
         source: A sprite with the recorded sprite's animations (the same TOML, say).

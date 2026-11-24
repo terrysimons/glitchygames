@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any, Final, Self, override
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
 from zombies_aint_my_neighbors.art.tv_rig import STAGES
-from zombies_aint_my_neighbors.hit_effects import white_silhouette
+from zombies_aint_my_neighbors.hit_effects import WHITE_FLASH
 from zombies_aint_my_neighbors.kid import SPRITES_DIRECTORY, TIME_TOLERANCE
 
 if TYPE_CHECKING:
@@ -251,11 +251,8 @@ class Tv(AnimatedSprite):
             self._started_animation = name
         AnimatedSprite.update(self, dt)
         self.flash_seconds = max(0.0, self.flash_seconds - dt)
-        frame = self.drawn_frame_with_look()
-        image = white_silhouette(frame) if self.flash_seconds > TIME_TOLERANCE else frame
-        if self.image is not image:
-            self.image = image
-            self.dirty = 1
+        # Struck, it flashes white: the engine's tint, applied after lighting
+        self.tint = WHITE_FLASH if self.flash_seconds > TIME_TOLERANCE else None
 
     def animation_name(self) -> str:
         """Return the animation for the TV's stage: its static or spawn, or ``destroyed``.

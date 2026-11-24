@@ -15,35 +15,46 @@ Which sprites are lit is a policy chosen by name (`LitPolicy`, lighting plan 5.6
 
 A sprite that is not an `AnimatedSprite` is never lit.
 
-The binding. `Scene.update()` calls `refresh` before its sprites update. For each lit sprite it
-hands the sprite a `SpriteLighting` (`AnimatedSprite.set_lighting`): the scene's lights, where
-the sprite is in the world, its scale and its settings (the scene's, with the sprite's own glow
-from `material_parameters_for` in the materials layer). The sprite's `drawn_frame_surface()` then
-returns its lit frame. A sprite no longer lit (excluded, the lights removed, gone from the scene)
-is handed None and draws its unlit frame again. A binding is per-sprite state the refresh sets;
-nothing here is module state.
+The lighting step (the owner's decision, 2026-11-24). Lighting runs once per frame, in one
+step after all of the frame's logic and movement and just before the repaint: SceneManager's
+render phase runs `Scene.update()`, then `Scene.light_sprites()` (which calls `light_sprites`
+here), then the scene's `render` (`LayeredDirty.draw`). The frame order is in
+docs/architecture/playback/how-a-frame-runs.md. So a sprite is lit at most once per frame, from
+where it is when it is drawn, whatever its logic, its `update()` or the game changed.
+
+During frame logic (`dt_tick`, event handlers, `update()`), a sprite's `image` is its UNLIT frame
+with its look (`AnimatedSprite.unlit_frame_with_look()`), rebuilt as before whenever the frame or
+the look changes (a lit sprite's rebuild leaves out the tint, which keeps alpha, and the step
+adds it). Lighting changes only a pixel's red, green and blue, never its alpha, and
+hitboxes come from visible pixels, so collision and the pose rule (CLAUDE.md, World Space) never
+need the lit image. Colors a game reads during frame logic are therefore unlit.
+
+The step, for each lit sprite: it hands the sprite a `SpriteLighting`
+(`AnimatedSprite.set_lighting`): the scene's lights, where the sprite is in the world, its scale
+and its settings (the scene's, with the sprite's own glow from `material_parameters_for` in the
+materials layer). Then the sprite shows it (`AnimatedSprite.apply_lighting`): when its frame,
+its look or its quantized light key changed since it was last lit (or image is no longer the
+lit one: the game or a rebuild replaced it), its `image` becomes `lit_frame_with_look()`,
+computed once, and it is marked dirty for the repaint (a sprite at dirty 2 stays at 2; a hidden
+one is left unmarked, as the group never clears a hidden sprite's mark, and showing it marks
+it). A sprite no longer lit (excluded, the lights removed, gone from the scene) is handed None
+and gets its unlit image back. A binding is per-sprite state the step sets; nothing here is
+module state. A Scene subclass whose `update()` skips `super().update()` is still lit: the step
+is the engine's, not `update()`'s.
 
 Where a sprite is, for lighting: a world sprite's `world_x`/`world_y` plus its `draw_offset`
 (the drawn top-left in the world, as `world.screen_position_for` places it, so the camera never
 changes the light), otherwise its `rect.topleft` (a screen-space sprite: the screen is its
-world, the camera at the origin).
+world, the camera at the origin), read at the step, so a sprite moved in `update()` is lit where
+it is drawn that frame.
 
-Per-frame cost. The refresh keeps each sprite's binding and builds a new one only when what it
-is made of changed: the light set or settings object, the glow declarations, the sprite's
-position or scale. A still scene therefore does no lighting work at all on later frames. A new
-binding reaches the sprite, which redraws its `image` (`_update_surface_and_mark_dirty`) only
-when its quantized light key changed (`SpriteLighting.change_key`), so a sprite moving within
-its light's bands keeps its lit frame. Lighting never writes `rect` or `visible`: it draws pixels,
-not state, so recordings (which compare sprite ids, rects and visibility) are unchanged.
-
-Two known costs, kept for simplicity and safety. A frame where a sprite's light key changes and
-its frame or look changes too lights it twice: once where each change happens (the refresh, and
-the animation's update after it or the game's `dt_tick` before it), the first of them for an
-image the second replaces. Deferring a bound sprite's rebuild to the refresh is not safe, since
-frames also change after the refresh (`Scene.update()` updates sprites after it) and games read
-`image` in `dt_tick` right after setting the look; the extra lighting usually hits
-`LIT_FRAME_CACHE`. And a screen-space sprite is lit where its `rect` was at the refresh: one that
-moves its `rect` in `update()` (after the refresh) rather than in `dt_tick` is lit one frame late.
+Per-frame cost. The step keeps each sprite's binding and builds a new one only when what it is
+made of changed: the light set or settings object, the glow declarations, the sprite's position
+or scale. A sprite whose binding, frame, look and image are those it was last lit with does no
+work at all, so a still scene does no lighting work on later frames. A new binding relights only
+when its quantized light key changed (`SpriteLighting.change_key`), so a sprite moving within its
+light's bands keeps its lit frame. Lighting never writes `rect` or `visible`: it draws pixels, not
+state, so recordings (which compare sprite ids, rects and visibility) are unchanged.
 
 A `mirrored` sprite (the engine draws it mirrored, `AnimatedSprite.mirrored`) is lit with its
 lights mirrored about the frame's vertical center line, which is exactly lighting the mirrored
@@ -53,10 +64,13 @@ so light falls on the drawn image's side the light is on: a mirrored sprite lit 
 the mirror of the unmirrored sprite lit from the right. The frames share one shape-cache entry,
 mirrored or not.
 
-The look (`mirrored`, `alpha`) is applied after lighting whenever the engine builds `image`, so
-a changed light keeps it. An image a game composes itself from `drawn_frame_surface()` in
-`dt_tick` (a silhouette, its own copy of a mirror) is replaced by the engine's on a frame where
-the sprite's light key changes, until the game composes it again; games set the look instead.
+The look (`mirrored`, `tint`, `alpha`) is applied after lighting, in the step too, so a changed
+light keeps it and an effect built from the sprite's colors (a hit flash: a white `tint`)
+composes on the lit colors. A lit sprite's `image` is the engine's: one a game composes itself
+(a silhouette, its own copy of a mirror) is replaced by the lit image at the next step; games set
+the look instead, or exclude the sprite from lighting (`exclude`). A game that must compose from
+colors in its own logic reads unlit colors (`unlit_frame_with_look()`); `lit_frame_with_look()`
+gives the lit ones, as the step will show them.
 """
 
 from __future__ import annotations
@@ -164,7 +178,7 @@ def mirrored_lights(*, lights: SpriteSpaceLights) -> SpriteSpaceLights:
 
 
 class SpriteLighting(RevalidatingModel):
-    """One sprite's lighting for now: what the scene's refresh hands it (`set_lighting`).
+    """One sprite's lighting for now: what the scene's lighting step hands it (`set_lighting`).
 
     Holds the scene's lights in the world, the world top-left and scale of the sprite, and its
     settings (glow included). The lights relative to a frame are worked out on first use per
@@ -301,9 +315,9 @@ def sprite_world_top_left(*, sprite: AnimatedSprite) -> tuple[float, float]:
 class SceneLighting:
     """A scene's lights, which sprites they light, and the settings they are lit with.
 
-    `Scene.update()` runs `refresh`: a Scene subclass whose `update()` does not call
-    `super().update()` gets no lighting. A screen-space sprite that moves its `rect` in its own
-    `update()` rather than in `dt_tick` is lit one frame late (lit where the refresh saw it).
+    `light_sprites` is the frame's lighting step, run by the engine (`Scene.light_sprites()`)
+    after `Scene.update()` and before the repaint, so each lit sprite is lit at most once per
+    frame, after all logic and movement (see the module docstring).
     """
 
     def __init__(
@@ -331,7 +345,7 @@ class SceneLighting:
         # the game drops is not kept for the scene's life
         self._excluded: weakref.WeakSet[AnimatedSprite] = weakref.WeakSet()
         self._included: weakref.WeakSet[AnimatedSprite] = weakref.WeakSet()
-        # Each sprite this scene lit at its last refresh, with what its binding came from
+        # Each sprite this scene lit at its last lighting step, with what its binding came from
         self._bindings: dict[AnimatedSprite, _Binding] = {}
 
     @property
@@ -398,11 +412,14 @@ class SceneLighting:
             return sprite in self._included
         return sprite not in self._excluded
 
-    def refresh(self, *, sprites: Iterable[object]) -> None:
-        """Bind every lit sprite and unbind every sprite this scene lit that no longer is.
+    def light_sprites(self, *, sprites: Iterable[object]) -> None:
+        """The lighting step: bind, unbind and relight the scene's sprites, once per frame.
 
-        Called by `Scene.update()` before its sprites update. A sprite's binding is rebuilt only
-        when what it is made from changed (see the module docstring).
+        Run by the engine (``Scene.light_sprites``) after all of the frame's logic and movement
+        and just before the repaint. Every lit sprite gets its binding (rebuilt only when what it
+        is made from changed) and then shows it (``AnimatedSprite.apply_lighting``: relit only
+        when its frame, look or quantized light key changed); every sprite this scene lit that no
+        longer is gets its unlit image back. See the module docstring.
 
         Args:
             sprites (Iterable[object]): The scene's sprites (`all_sprites`).
@@ -427,10 +444,12 @@ class SceneLighting:
                 bindings[sprite] = binding
                 if sprite.lighting is not binding.lighting:
                     sprite.set_lighting(lighting=binding.lighting)
+                sprite.apply_lighting()
         for sprite, binding in self._bindings.items():
             # Only a binding this scene gave is taken back: another scene may have bound it since
             if sprite not in bindings and sprite.lighting is binding.lighting:
                 sprite.set_lighting(lighting=None)
+                sprite.apply_lighting()
         self._bindings = bindings
 
     def _binding_for(

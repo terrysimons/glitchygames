@@ -44,7 +44,7 @@ from glitchygames.sprites import AnimatedSprite
 from glitchygames.world import CoordinateSpace
 from zombies_aint_my_neighbors.art.hand_points import KID_HAND_POINTS
 from zombies_aint_my_neighbors.channel_changer import ChannelChanger, LaserPointer
-from zombies_aint_my_neighbors.hit_effects import faded, show_frame
+from zombies_aint_my_neighbors.hit_effects import fade_alpha, show_frame
 from zombies_aint_my_neighbors.laser import (
     DOT_DISTANCE,
     WARM_UP_SECONDS,
@@ -69,7 +69,6 @@ UNTOUCHABLE_SECONDS: Final = 2.0
 BLINK_SECONDS: Final = 0.1
 # Feature plan 7: a kid out of lives fades out over this long, lying on its last knockout frame
 OUT_FADE_SECONDS: Final = 1.0
-OPAQUE: Final = 255
 # Shooting (feature plan 6): seconds between held shots (4 a second), and how long a standing
 # shot's pose lasts (shoot_<f>: two frames of 0.08 s)
 FIRE_SECONDS: Final = 0.25
@@ -465,11 +464,13 @@ class Kid(AnimatedSprite):
             else self.facing
         )
         facing_right = self.state is KidState.ACTIVE and posed_facing in _MIRRORED_FROM
-        show_frame(sprite=self, mirrored=facing_right)
-        if self.state is KidState.FADING:
-            left = 1.0 - self._state_seconds / OUT_FADE_SECONDS
-            self.image = faded(self.drawn_frame_with_look(), alpha=round(OPAQUE * left))
-            self.dirty = 1
+        # Out of lives, it fades: the engine's alpha, applied after lighting like the mirror
+        alpha = (
+            fade_alpha(left=1.0 - self._state_seconds / OUT_FADE_SECONDS)
+            if self.state is KidState.FADING
+            else None
+        )
+        show_frame(sprite=self, mirrored=facing_right, alpha=alpha)
         self._blink()
         self._place_remote(mirrored=facing_right)
         self._place_dot(dt)

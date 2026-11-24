@@ -112,11 +112,11 @@ through a recorded spawn event (`events/sprite_spawn.py`).
 `--log-level warning` by default; every start logs the options block at CRITICAL (secrets
 redacted). Argument rules: docs/architecture/argument_system.md.
 
-**SceneManager** (`src/glitchygames/scenes/__init__.py`): runs the frame loop. Each frame:
-begin (camera flags), logic (`Scene.dt_tick(dt)`), events, frame services (shake, rumble), camera
-aim (`Scene.camera_target()`), world-sprite positioning and culling, render (`Scene.update()`,
-then `LayeredDirty.draw()`), still-camera shake advance, present, `_finish_frame` (pacing). The
-active scene is always a `Scene` or None. Docs: docs/architecture/playback/how-a-frame-runs.md.
+**SceneManager** (`src/glitchygames/scenes/__init__.py`): runs the frame loop. Each frame: begin
+(camera flags), logic (`Scene.dt_tick(dt)`), events, frame services (shake, rumble), camera aim
+(`Scene.camera_target()`), world-sprite positioning and culling, render (`Scene.update()`,
+`light_sprites()`, `LayeredDirty.draw()`), still-camera shake advance, present, `_finish_frame`
+(pacing). The active scene is a `Scene` or None (docs/architecture/playback/how-a-frame-runs.md).
 
 **Game Host** (`src/glitchygames/host.py`): a transparent outer game on every live run;
 `HostSources` sits between the live doors and the recorder, so what the host adds or hides is
@@ -271,7 +271,7 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   (`sprites/compiled_sprites.py`, `ENGINE_SPRITE_CACHE`, emptied by the harness around each test).
   A frame's `image` and `pixels` copy on first read; engine code reads `read_only_image`/
   `read_only_pixels`, never the public ones, or every sprite silently stops sharing. Never change
-  `drawn_frame_surface()` in place.
+  `unlit_frame_surface()` in place.
 - Sprite files are TOML only (character-to-colour map, optional per-colour alpha, magenta
   255,0,255 as the transparency key, `[[animation]]` sections, optional `[glitchygames]` version
   header, none = v0: `sprites/sprite_toml.py`); see ANIMATION_README.md. Every value is checked at

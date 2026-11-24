@@ -56,6 +56,7 @@ from glitchygames.sprites.pixel_utils import (
     normalize_pixel_for_color_map,
 )
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.tint import Tint, tinted
 
 # The engine's own sprite test data (Bitmappy keeps its sprite library)
 SPRITE_FIXTURES_DIRECTORY = Path(__file__).resolve().parents[1] / 'fixtures' / 'sprites'
@@ -2728,7 +2729,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
         sprite.set_frame(1)
 
         assert sprite.image.get_size() == sprite.rect.size == (32, 48)
-        assert sprite.drawn_frame_surface().get_size() == (32, 48)
+        assert sprite.unlit_frame_surface().get_size() == (32, 48)
         assert second.image.get_size() == (16, 24)  # the frame itself stays native
 
     @pytest.mark.parametrize('bad_scale', [0, -1, 1.5, True])
@@ -5162,7 +5163,7 @@ class TestSharedDrawnSurfaces:
         first = self._load(tmp_path)
         second = self._load(tmp_path)
 
-        assert first.drawn_frame_surface() is second.drawn_frame_surface()
+        assert first.unlit_frame_surface() is second.unlit_frame_surface()
 
     def test_a_scaled_sprite_draws_its_own_size_beside_a_native_one(self, tmp_path):
         """The scaled surface is the sprite's own; the native one stays shared (Review Focus 3)."""
@@ -5172,22 +5173,22 @@ class TestSharedDrawnSurfaces:
 
         scaled.scale = 3
 
-        assert scaled.drawn_frame_surface().get_size() == (6, 6)
-        assert native.drawn_frame_surface().get_size() == (2, 2)
-        assert native.drawn_frame_surface() is also_native.drawn_frame_surface()
+        assert scaled.unlit_frame_surface().get_size() == (6, 6)
+        assert native.unlit_frame_surface().get_size() == (2, 2)
+        assert native.unlit_frame_surface() is also_native.unlit_frame_surface()
 
     def test_a_sprite_whose_pixels_were_edited_draws_its_own(self, tmp_path):
         """An edit through pixels draws only that sprite differently."""
         edited = self._load(tmp_path)
         other = self._load(tmp_path)
-        other_before = pygame.image.tobytes(other.drawn_frame_surface(), 'RGBA')
+        other_before = pygame.image.tobytes(other.unlit_frame_surface(), 'RGBA')
 
         edited.animation_data['walk'][0].pixels[0] = (1, 2, 3)
         edited.clear_surface_cache()
 
-        assert edited.drawn_frame_surface() is not other.drawn_frame_surface()
-        assert edited.drawn_frame_surface().get_at((0, 0))[:3] == (1, 2, 3)
-        assert pygame.image.tobytes(other.drawn_frame_surface(), 'RGBA') == other_before
+        assert edited.unlit_frame_surface() is not other.unlit_frame_surface()
+        assert edited.unlit_frame_surface().get_at((0, 0))[:3] == (1, 2, 3)
+        assert pygame.image.tobytes(other.unlit_frame_surface(), 'RGBA') == other_before
 
     def test_new_text_at_the_same_path_loads_the_new_pixels(self, tmp_path):
         """A file saved again is new text, so a new compile (Review Focus 5)."""
@@ -5195,8 +5196,8 @@ class TestSharedDrawnSurfaces:
 
         after = self._load(tmp_path, TWO_ANIMATIONS_TOML.replace('red = 200', 'red = 99'))
 
-        assert before.drawn_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
-        assert after.drawn_frame_surface().get_at((0, 0))[:3] == (99, 10, 10)
+        assert before.unlit_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
+        assert after.unlit_frame_surface().get_at((0, 0))[:3] == (99, 10, 10)
 
 
 class DarkLoadingSprite(AnimatedSprite):
@@ -5238,8 +5239,8 @@ class TestSharedFramesHonorTheLoadingClass:
             plain = AnimatedSprite(path)
             dark = DarkLoadingSprite(path)
 
-        assert dark.drawn_frame_surface().get_at((0, 0))[:3] == (100, 5, 5)
-        assert plain.drawn_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
+        assert dark.unlit_frame_surface().get_at((0, 0))[:3] == (100, 5, 5)
+        assert plain.unlit_frame_surface().get_at((0, 0))[:3] == (200, 10, 10)
 
     def test_sprites_of_one_subclass_share_their_frames(self, tmp_path):
         """Sharing holds within a class."""
@@ -5434,32 +5435,37 @@ class TestSharedFrameFingerprints:
 
 
 class TestLitDrawing:
-    """drawn_frame_surface() with and without the scene's lighting."""
+    """lit_frame_surface() and apply_lighting(), with and without the scene's lighting."""
 
     def test_a_sprite_without_lighting_draws_its_cached_unlit_frame(self):
-        """No binding: drawn_frame_surface() is the unlit cache's surface itself."""
+        """No binding: unlit_frame_surface() is the unlit cache's surface itself."""
         sprite = AnimatedSprite(groups=None)
         sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
 
         assert sprite.lighting is None
-        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+        assert sprite.unlit_frame_surface() is sprite._get_current_surface()
+        assert sprite.lit_frame_surface() is sprite.unlit_frame_surface()
+        assert sprite.lit_frame_with_look() is sprite.unlit_frame_with_look()
 
     def test_a_bound_sprite_draws_its_lit_frame_and_unbinding_restores_it(self):
-        """Binding relights image; unbinding puts the unlit frame back, the rect never moved."""
+        """Binding then applying relights image; unbinding puts the unlit frame back."""
         sprite = AnimatedSprite(groups=None)
         sprite.add_animation('still', [SpriteFrame(_bumpy_surface())])
         sprite.set_animation('still')
-        unlit = _rgba_bytes(sprite.drawn_frame_surface())
+        unlit = _rgba_bytes(sprite.unlit_frame_surface())
         rect = sprite.rect.copy()
 
         sprite.set_lighting(lighting=_sprite_lighting())
 
+        assert sprite.image is sprite.unlit_frame_surface()
+        assert sprite.apply_lighting() is True
         assert sprite.lighting is not None
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.lit_frame_surface()
         assert _rgba_bytes(sprite.image) != unlit
         assert sprite.rect == rect
 
         sprite.set_lighting(lighting=None)
+        assert sprite.apply_lighting() is True
 
         assert _rgba_bytes(sprite.image) == unlit
         assert sprite.image is sprite._get_current_surface()
@@ -5474,7 +5480,8 @@ class TestLitDrawing:
         expected = hashlib.sha256(_rgba_bytes(sprite._get_current_surface())).hexdigest()
 
         sprite.set_lighting(lighting=_sprite_lighting())
-        sprite.drawn_frame_surface()
+        sprite.apply_lighting()
+        sprite.lit_frame_surface()
 
         assert light_frames.call_count == 1
         assert light_frames.call_args.kwargs['frame_fingerprint'] == expected
@@ -5486,6 +5493,7 @@ class TestLitDrawing:
         sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
 
         sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
 
         assert light_frames.call_args.kwargs['frame_fingerprint'] == (
             sprite.get_current_frame().shared_surfaces.fingerprint
@@ -5496,11 +5504,12 @@ class TestLitDrawing:
         sprite = AnimatedSprite(groups=None)
         sprite.add_animation('still', [SpriteFrame(_bumpy_surface(depth=8))])
         sprite.set_animation('still')
-        unlit = _rgba_bytes(sprite.drawn_frame_surface())
+        unlit = _rgba_bytes(sprite.unlit_frame_surface())
 
         sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
 
-        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+        assert sprite.lit_frame_surface() is sprite._get_current_surface()
         assert _rgba_bytes(sprite.image) == unlit
 
     def test_a_bound_sprite_without_frames_draws_its_default_surface(self):
@@ -5509,7 +5518,8 @@ class TestLitDrawing:
 
         sprite.set_lighting(lighting=_sprite_lighting())
 
-        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+        assert sprite.apply_lighting() is False
+        assert sprite.lit_frame_surface() is sprite._get_current_surface()
 
     def test_lit_frames_are_cached_until_the_surface_cache_is_cleared(self, mocker):
         """One relight per frame and light; clearing or renaming drops the lit frames too."""
@@ -5519,29 +5529,32 @@ class TestLitDrawing:
         sprite.set_lighting(lighting=_sprite_lighting())
         light_frames = mocker.spy(scene_lighting_module, 'light_frame')
 
-        first = sprite.drawn_frame_surface()
-        assert sprite.drawn_frame_surface() is first
-        light_frames.assert_not_called()
+        first = sprite.lit_frame_surface()
+        assert sprite.lit_frame_surface() is first
+        assert light_frames.call_count == 1
 
         sprite.clear_surface_cache()
         # At scale 1 the lit frame is the shared cache's own surface: asked for again, not new
-        assert sprite.drawn_frame_surface() is first
-        assert light_frames.call_count == 1
-        sprite.rename_animation(old_name='walk', new_name='stride')
-        sprite.drawn_frame_surface()
-
+        assert sprite.lit_frame_surface() is first
         assert light_frames.call_count == 2
+        sprite.rename_animation(old_name='walk', new_name='stride')
+        sprite.lit_frame_surface()
 
-    def test_a_new_frame_is_drawn_lit(self):
-        """A frame change while bound draws the new frame lit."""
+        assert light_frames.call_count == 3
+
+    def test_a_new_frame_is_drawn_unlit_then_lit_by_the_lighting_step(self):
+        """A frame change while bound draws the new frame unlit; applying lights it."""
         sprite = AnimatedSprite(groups=None)
         sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
         sprite.set_animation('walk')
         sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
 
         sprite.set_frame(1)
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
+        assert sprite.apply_lighting() is True
+        assert sprite.image is sprite.lit_frame_surface()
         assert sprite.lighting is not None
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
             sprite.lighting.lit_surface(
@@ -5563,11 +5576,11 @@ class TestLook:
         return sprite
 
     def test_no_look_draws_the_frame_itself(self):
-        """Unmirrored and unfaded, image is drawn_frame_surface() itself."""
+        """Unmirrored and unfaded, image is unlit_frame_surface() itself."""
         sprite = self._walker()
 
-        assert (sprite.mirrored, sprite.alpha) == (False, None)
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (False, None, None)
+        assert sprite.image is sprite.unlit_frame_surface()
 
     def test_mirroring_rebuilds_image_once_and_keeps_the_rect(self, mocker):
         """A new mirror redraws image mirrored and marks it dirty; the same value does nothing."""
@@ -5583,13 +5596,13 @@ class TestLook:
         assert sprite.dirty == 1
         assert sprite.rect == rect
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
-            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
         )
-        assert sprite.drawn_frame_surface() is sprite._get_current_surface()
+        assert sprite.unlit_frame_surface() is sprite._get_current_surface()
 
         sprite.mirrored = False
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
 
     def test_sprites_of_one_compile_share_one_mirror_per_frame(self, mocker):
         """Two sprites mirroring one frame flip it once between them, and keep it."""
@@ -5621,7 +5634,7 @@ class TestLook:
 
         assert first.image is not second.image
         assert _rgba_bytes(first.image) == _rgba_bytes(
-            pygame.transform.flip(first.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(first.unlit_frame_surface(), flip_x=True, flip_y=False)
         )
 
     def test_a_frame_of_its_own_is_mirrored_by_the_sprite(self):
@@ -5634,7 +5647,7 @@ class TestLook:
 
         assert sprite.image is sprite._get_current_surface(mirrored=True)
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
-            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
         )
 
     def test_fading_draws_a_faded_copy_and_never_the_cached_frame(self):
@@ -5645,13 +5658,13 @@ class TestLook:
         sprite.alpha = 100
 
         assert sprite.dirty == 1
-        assert sprite.image is not sprite.drawn_frame_surface()
+        assert sprite.image is not sprite.unlit_frame_surface()
         assert sprite.image.get_alpha() == 100
-        assert sprite.drawn_frame_surface().get_alpha() in {None, 255}
+        assert sprite.unlit_frame_surface().get_alpha() in {None, 255}
 
         sprite.alpha = None
 
-        assert sprite.image is sprite.drawn_frame_surface()
+        assert sprite.image is sprite.unlit_frame_surface()
 
     def test_a_new_frame_keeps_the_look(self):
         """A frame change draws the new frame mirrored and faded."""
@@ -5663,7 +5676,7 @@ class TestLook:
 
         assert sprite.image.get_alpha() == 50
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
-            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(sprite.unlit_frame_surface(), flip_x=True, flip_y=False)
         )
 
     @pytest.mark.parametrize('value', [-1, 256, 1.5, True, '100'])
@@ -5702,13 +5715,14 @@ class TestLook:
         sprite = self._walker()
         sprite.mirrored = True
         sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
 
-        first = sprite.drawn_frame_with_look()
+        first = sprite.lit_frame_with_look()
 
-        assert sprite.drawn_frame_with_look() is first
+        assert sprite.lit_frame_with_look() is first
         assert sprite.image is first
         assert _rgba_bytes(first) == _rgba_bytes(
-            pygame.transform.flip(sprite.drawn_frame_surface(), flip_x=True, flip_y=False)
+            pygame.transform.flip(sprite.lit_frame_surface(), flip_x=True, flip_y=False)
         )
 
     def test_a_shared_frame_without_a_drawn_surface_has_no_mirror(self):
@@ -5717,6 +5731,78 @@ class TestLook:
             SharedFrameSurfaces(drawn_surface=None, fingerprint=None).mirrored_drawn_surface()
             is None
         )
+
+    def test_tinting_draws_a_tinted_copy_then_fades_it(self):
+        """A tint is applied after the mirror and before the fade; None draws the frame again."""
+        sprite = self._walker()
+        sprite.mirrored = True
+        sprite.dirty = 0
+        white = Tint(color=(255, 255, 255))
+
+        sprite.tint = white
+        sprite.alpha = 80
+
+        assert sprite.dirty == 1
+        expected = tinted(surface=sprite._get_current_surface(mirrored=True), tint=white)
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(expected)
+        assert sprite.image.get_alpha() == 80
+        assert sprite.unlit_frame_surface().get_alpha() in {None, 255}
+
+        sprite.tint = None
+        sprite.alpha = None
+
+        assert sprite.image is sprite._get_current_surface(mirrored=True)
+
+    def test_a_new_frame_keeps_the_tint(self):
+        """A frame change draws the new frame tinted."""
+        sprite = self._walker()
+        red = Tint(color=(255, 0, 0), strength=0.25)
+        sprite.tint = red
+
+        sprite.set_frame(1)
+
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            tinted(surface=sprite.unlit_frame_surface(), tint=red)
+        )
+
+    def test_setting_the_same_tint_rebuilds_nothing(self, mocker):
+        """An equal tint leaves image alone."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(1, 2, 3))
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.tint = Tint(color=(1, 2, 3))
+
+        looks.assert_not_called()
+
+    @pytest.mark.parametrize('value', [(255, 255, 255), 'white', 1])
+    def test_tint_refuses_anything_but_a_tint(self, value):
+        """The tint is None or a Tint."""
+        with pytest.raises(TypeError, match='tint must be None or a Tint'):
+            AnimatedSprite(groups=None).tint = value
+
+    def test_a_light_moving_within_its_bands_keeps_the_lit_image(self):
+        """A new binding lit alike is noted without relighting; a new key relights."""
+        sprite = self._walker()
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        image = sprite.image
+        alike = _sprite_lighting()
+
+        sprite.set_lighting(lighting=alike)
+
+        assert sprite.apply_lighting() is False
+        assert sprite.image is image
+        assert sprite.apply_lighting() is False
+
+        sprite.set_lighting(
+            lighting=_sprite_lighting(
+                light_set=LightSet(directionals=(DirectionalLight(direction=(-1.0, 0.0, -1.0)),))
+            )
+        )
+
+        assert sprite.apply_lighting() is True
+        assert sprite.image is not image
 
     def test_setting_the_same_fade_rebuilds_nothing(self, mocker):
         """An unchanged alpha leaves image alone."""
@@ -5727,3 +5813,136 @@ class TestLook:
         sprite.alpha = 100
 
         looks.assert_not_called()
+
+
+class TestLookAtOnceAndTintedFrames:
+    """The old surface names, set_look, and the tinted-frame cache."""
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        return TestLook._walker()
+
+    @pytest.mark.parametrize(
+        ('old_name', 'new_name'),
+        [
+            ('drawn_frame_surface', 'unlit_frame_surface'),
+            ('drawn_frame_with_look', 'unlit_frame_with_look'),
+        ],
+    )
+    def test_the_old_surface_names_fail_loudly_naming_the_new_ones(self, old_name, new_name):
+        """The renamed surfaces changed meaning (always unlit): the old names name both kinds."""
+        with pytest.raises(AttributeError, match=rf'now {new_name} \(always unlit\)'):
+            getattr(self._walker(), old_name)
+
+    def test_set_look_changes_several_parts_with_one_rebuild(self, mocker):
+        """A flash ending as a fade starts, in one call: image is rebuilt once."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        looks = mocker.spy(sprite, '_apply_look')
+
+        sprite.set_look(mirrored=True, tint=None, alpha=90)
+
+        assert looks.call_count == 1
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (True, None, 90)
+        assert sprite.image.get_alpha() == 90
+        sprite.set_look(mirrored=True, tint=None, alpha=90)
+        assert looks.call_count == 1
+
+    def test_set_look_checks_every_part_before_setting_any(self):
+        """A bad alpha leaves the mirror and tint as they were."""
+        sprite = self._walker()
+
+        with pytest.raises(ValueError, match='alpha must be None'):
+            sprite.set_look(mirrored=True, tint=Tint(color=(1, 2, 3)), alpha=300)
+
+        assert (sprite.mirrored, sprite.tint, sprite.alpha) == (False, None, None)
+
+    def test_a_tinted_frame_is_tinted_once_and_kept_across_a_flash(self, mocker):
+        """Tinted frames are cached: a flash switched off and on again tints nothing new."""
+        sprite = self._walker()
+        tints = mocker.spy(animated_module, 'tinted')
+        flash = Tint(color=(255, 255, 255))
+
+        sprite.tint = flash
+        first = sprite.image
+        sprite.tint = None
+        sprite.tint = flash
+
+        assert tints.call_count == 1
+        assert sprite.image is first
+
+        sprite.set_frame(1)
+        sprite.set_frame(0)
+        assert tints.call_count == 2
+        assert sprite.image is first
+
+    def test_a_new_tint_empties_the_tinted_frames(self, mocker):
+        """The cache holds one tint: another one tints afresh and the old frames are dropped."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        sprite.tint = Tint(color=(255, 0, 0))
+        tints = mocker.spy(animated_module, 'tinted')
+
+        sprite.tint = Tint(color=(255, 255, 255))
+
+        assert tints.call_count == 1
+        assert len(sprite._tinted_surface_cache) == 1
+
+    def test_a_tinted_lit_frame_is_tinted_again_only_for_a_new_light(self, mocker):
+        """The tinted lit frame is reused while the lit frame is the same; a new light retints."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(0, 0, 255), strength=0.5)
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        tints = mocker.spy(animated_module, 'tinted')
+
+        assert sprite.lit_frame_with_look() is sprite.image
+        tints.assert_not_called()
+
+        sprite.set_lighting(
+            lighting=_sprite_lighting(
+                light_set=LightSet(directionals=(DirectionalLight(direction=(-1.0, 0.0, -1.0)),))
+            )
+        )
+        sprite.apply_lighting()
+
+        assert tints.call_count == 1
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(
+            tinted(surface=sprite.lit_frame_surface(), tint=sprite.tint)
+        )
+
+    def test_a_lit_sprite_skips_its_tint_during_frame_logic_keeping_its_visible_pixels(
+        self, mocker
+    ):
+        """Bound, a frame change builds no tinted unlit image; its alpha (hitbox, mask) is equal."""
+        sprite = self._walker()
+        sprite.tint = Tint(color=(255, 255, 255))
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.apply_lighting()
+        tints = mocker.spy(animated_module, 'tinted')
+        hitbox = sprite.hitbox
+
+        sprite.set_frame(1)
+
+        tints.assert_not_called()
+        assert sprite.image is sprite._get_current_surface()
+        tinted_unlit = sprite.unlit_frame_with_look()
+        assert pygame.mask.from_surface(sprite.image, threshold=0).count() == (
+            pygame.mask.from_surface(tinted_unlit, threshold=0).count()
+        )
+        assert sprite.image.get_bounding_rect() == tinted_unlit.get_bounding_rect()
+        assert sprite.hitbox.size == hitbox.size
+
+    def test_a_sprite_unbound_before_the_lighting_step_gets_its_tint_back(self):
+        """Its frame changed while lit (image built without the tint), then unbound: tinted."""
+        sprite = self._walker()
+        flash = Tint(color=(255, 255, 255))
+        sprite.tint = flash
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.set_frame(1)
+
+        sprite.set_lighting(lighting=None)
+
+        assert sprite.apply_lighting() is True
+        assert _rgba_bytes(sprite.image) == _rgba_bytes(sprite.unlit_frame_with_look())
+        assert sprite.apply_lighting() is False

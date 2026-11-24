@@ -12,8 +12,9 @@ layer can inspect and steer.
 normals, materials, light model) sit between two pygame edges (reading a frame's pixels, writing
 the lit surface). Each stage is a named strategy with a frozen pydantic parameter model; values
 resolve through layers (engine, game, later AI) that record their source. A scene's
-`SceneLighting` holds its lights, policy and mode; a lit sprite's `drawn_frame_surface()` returns
-its lit frame from a process cache, so every game's own image handling keeps working.
+`SceneLighting` holds its lights, policy and mode; once per frame, just before the repaint, its
+lighting step sets each lit sprite's image to its lit frame (from a process cache) with its look
+(Task 8).
 
 **Tech stack:** Python 3.15 (parsing and type-checking as 3.14), numpy, pygame-ce surfaces at the
 edges, pydantic v2, pytest with pytest-mock.
@@ -49,8 +50,8 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 4. **A sprite drawn scaled and flipped** (Papyrus at scale, `mirrored`): lighting runs on the
    native frame, normals flip with the sprite, and the lit frame is then scaled as the unlit one is.
    Test in Task 8. **(Changed in Task 8, owner 2026-11-24:** the engine owns flip and fade:
-   `AnimatedSprite.mirrored` (formerly `hitbox_flip_x`) and `alpha` apply when the engine builds
-   the image, after lighting, so games no longer flip or fade `image` themselves.)
+   `AnimatedSprite.mirrored` (formerly `hitbox_flip_x`), `tint` and `alpha` apply when the engine
+   builds the image, after lighting, so games no longer flip, flash or fade `image` themselves.)
 5. **A 1x1 sprite and a sprite one pixel wide**: shape and normals are defined (flat), no index
    errors. Test in Task 3.
 
@@ -74,8 +75,9 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 | `src/glitchygames/lighting/model.py` | Light model strategies: `lambert`, `half-lambert`, `toon`; Blinn-Phong specular; sRGB conversion |
 | `src/glitchygames/lighting/pipeline.py` | `light_frame`: the stages in order, the normal-map and lit-frame caches |
 | `src/glitchygames/lighting/scene.py` | `SceneLighting`, policies (`all-animated`, `opt-in`), `exclude` / `include` |
-| `src/glitchygames/sprites/animated.py` (modify) | `drawn_frame_surface()` returns the lit frame for a lit sprite |
-| `src/glitchygames/scenes/scene.py` (modify) | `Scene.lighting: SceneLighting`; refresh lit sprites each frame |
+| `src/glitchygames/sprites/animated.py` (modify) | `lit_frame_surface()` / `lit_frame_with_look()` (lit), `unlit_frame_surface()` / `unlit_frame_with_look()` (unlit), `apply_lighting()` |
+| `src/glitchygames/scenes/scene.py` (modify) | `Scene.lighting: SceneLighting`; `Scene.light_sprites()`, the lighting step SceneManager runs after `update()`, before the repaint |
+| `src/glitchygames/sprites/tint.py` (new, Task 8) | `Tint`, the look's color tint (a hit flash), applied after lighting |
 | `src/glitchygames/debug/overlay.py`, `debug/panels.py` (modify) | `DebugPanel.LIGHTING` and its panel |
 | `tests/lighting/` (new) | One test file per module, plus `test_lighting_golden.py` and `golden/` |
 | `docs/glitchygames/lighting/index.md` (new), `zensical.yml` (modify) | The engine docs page |
@@ -297,7 +299,7 @@ pattern).
   shape, normals and model, plus `output: OutputMode` — everything besides the frame and the lights
   that changes a lit frame.
 - `class LitFrame(BaseModel)`: `surface: pygame.Surface` (read-only by convention, as
-  `drawn_frame_surface`), and the stage maps that made it (`albedo`, `regions`, `height`, `normals`,
+  `unlit_frame_surface()`), and the stage maps that made it (`albedo`, `regions`, `height`, `normals`,
   `materials`, `contributions`) for the debug panel and the AI layer.
 - `light_frame(*, frame_surface: pygame.Surface, frame_fingerprint: str, lights:
   SpriteSpaceLights, settings: LightingSettings, shape: LayeredParameters, normal_parameters:
@@ -323,10 +325,26 @@ pattern).
 
 ### Task 8: Scenes, policies and the sprite hook
 
-**Files:** create `lighting/scene.py`; modify `sprites/animated.py` (`drawn_frame_surface`,
-`_update_surface_and_mark_dirty`), `scenes/scene.py` (`Scene.lighting`, the per-frame refresh);
-tests `tests/lighting/test_scene_lighting.py`, additions in `tests/sprites/test_animated_sprite.py`
-and `tests/scenes/test_scene.py`.
+**Files:** create `lighting/scene.py`, `sprites/tint.py`; modify `sprites/animated.py` (the
+lit and unlit surfaces, the look, `apply_lighting`), `scenes/scene.py` (`Scene.lighting`,
+`Scene.light_sprites`, SceneManager's render phase); Zombies' `hit_effects.py`, `kid.py`,
+`zombie.py`, `tv.py` (their flash and fade become the look); tests
+`tests/lighting/test_scene_lighting.py`, `tests/sprites/test_tint.py`, additions in
+`tests/sprites/test_animated_sprite.py`, `tests/scenes/test_scene.py`,
+`tests/scenes/test_scene_manager.py` and Zombies' zombie tests.
+
+**The owner's decision (2026-11-24): one lighting step, just before the repaint.** The first
+version refreshed lighting at the start of `Scene.update()` and also lit a sprite wherever its
+image was rebuilt (`dt_tick`'s frame and look changes), so a frame changing both the light and
+the sprite lit it twice, and a screen sprite moved in `update()` was lit one frame late. Lighting
+changes only a pixel's color, never its alpha, and hitboxes come from visible pixels, so
+collision and the pose rule never need the lit image: lighting moved to one step after
+`Scene.update()` and before `LayeredDirty.draw`, lighting each sprite at most once per frame.
+Effects games built from a sprite's colors (Zombies' white flash and fades) became part of the
+look, applied after lighting. Review fix round 1 (owner): `drawn_frame_surface()` and
+`drawn_frame_with_look()` were renamed `unlit_frame_surface()` and `unlit_frame_with_look()`,
+since they are always unlit now (the old names raise an `AttributeError` naming the new ones);
+tinted frames are cached and the look is set in one call (`set_look`).
 
 **Interfaces — consumes:** `light_frame`, `LightSet`, `lights_for_sprite`, the strategy registries.
 **Produces:**
@@ -336,25 +354,52 @@ and `tests/scenes/test_scene.py`.
   normals and model; `exclude(*, sprite)`, `include(*, sprite)`; `is_lit(*, sprite) -> bool`
   (an `AnimatedSprite`, the scene has lights, and the policy says so).
 - `Scene.lighting: SceneLighting`, created empty in `Scene.__init__`.
-- `AnimatedSprite.drawn_frame_surface()`: unchanged when the sprite has no lighting binding; when
-  bound (set by the scene's refresh), returns `light_frame(...).surface` for the current frame,
-  lit at native size (with mirrored lights when `mirrored`, equivalent to flipped normals; Review
-  focus 4), then scaled as the unlit frame is; `mirrored` and `alpha` apply after lighting.
-- The sprite's world position for lighting: `world_x`/`world_y` when `is_world_positioned(sprite)`,
-  otherwise its `rect.topleft` (screen space, camera at the origin).
-- `Scene.update()`: before sprites update, for each sprite in `all_sprites`, binds or unbinds it per
-  `lighting.is_lit`, and when its quantized light key changed since last frame calls
-  `_update_surface_and_mark_dirty()` so `image` follows the light.
+- The surfaces, lit and unlit (documented on the sprites docs page):
+  `AnimatedSprite.unlit_frame_surface()` is always the unlit frame (at scale);
+  `unlit_frame_with_look()` is it with the look, which is `image` during frame logic;
+  `lit_frame_surface()` returns `light_frame(...).surface` for the current frame when bound, lit
+  at native size (with mirrored lights when `mirrored`, equivalent to flipped normals; Review
+  focus 4), then scaled as the unlit frame is, and the unlit frame when not bound;
+  `lit_frame_with_look()` is it with the look, which is `image` after the lighting step.
+- The look, applied after lighting in that order: `mirrored`, `tint` (`Tint(color, strength)`,
+  a frozen model in `sprites/tint.py`: every visible pixel moved toward one color, alpha kept; a
+  hit flash is a full-strength white tint) and `alpha`. A look or frame change rebuilds `image`
+  unlit at once (collision reads it in the same `dt_tick`); a bound sprite's rebuild leaves out
+  the tint, which keeps alpha, so its visible pixels are the same and the step adds it.
+  `set_look(*, mirrored, tint, alpha)` sets all three with one rebuild (the setters call it;
+  Zombies' `show_frame` uses it). Tinted frames are cached per (animation, frame, mirrored, lit)
+  with the surface they were tinted from, for the last tint drawn only.
+- The sprite's world position for lighting: `world_x`/`world_y` (plus `draw_offset`) when
+  `is_world_positioned(sprite)`, otherwise its `rect.topleft` (screen space, camera at the
+  origin), read at the lighting step.
+- `Scene.light_sprites()`: the lighting step, engine-owned. `SceneManager._render_scene` runs
+  `Scene.update()`, then it, then `Scene.render`; the transition captures run the same three.
+  It calls `SceneLighting.light_sprites(*, sprites)`, which binds or unbinds each sprite per
+  `lighting.is_lit` (`set_lighting` only stores the binding) and calls
+  `AnimatedSprite.apply_lighting() -> bool`: when the sprite's binding, frame, look and image are
+  those it was last lit with, nothing; when only the binding is new but its quantized light key
+  is the same, it notes the binding; otherwise `image = lit_frame_with_look()`, computed once, and
+  a shown sprite at dirty 0 is marked dirty 1 (dirty 2 stays; a hidden one stays unmarked). An
+  unbound sprite whose image is still the lit one gets `unlit_frame_with_look()` back. A lit
+  sprite's `image` is the engine's: one a game set itself is replaced at the next step.
 
 - [ ] **Step 1: tests.** `test_a_scene_without_lights_draws_every_sprite_as_today` (byte-identical
-  `drawn_frame_surface()` for several shipped sprites); `test_all_animated_lights_every_animated_sprite`;
+  `unlit_frame_surface()` for several shipped sprites); `test_all_animated_lights_every_animated_sprite`;
   `test_an_excluded_sprite_is_not_lit`; `test_opt_in_lights_only_included_sprites`;
   `test_a_moving_light_changes_the_sprites_image`; `test_a_still_light_and_sprite_do_not_relight`
   (spy: no `light_frame` computation on the second frame); `test_a_flipped_scaled_sprite_is_lit_like_its_mirror`
   (Review focus 4); `test_a_world_sprite_is_lit_where_it_is_in_the_world` (camera moved, same light
-  result).
+  result). The lighting step (frames through `SceneManager._render_scene`): a light change with a
+  frame or look change in one frame calls `light_frame` once; a screen sprite moved in `update()`
+  is lit from its new position that frame; a still scene does no lighting work (no binding, no
+  change key, no `light_frame`); hitboxes, visible bounds and masks are the same lit and unlit;
+  frames with lights and a moving light equal a full repaint (#269's check); unlit sprites draw
+  byte for byte as before; image is unlit during frame logic and lit after the step; a tint
+  composes on the lit colors; dirty 2 stays pinned and a hidden sprite unmarked. Zombies: a lit
+  zombie's flash is white over its lit shape, and its fade is its lit frame at a falling alpha,
+  while the light moves.
 - [ ] **Step 2: they fail.** **Step 3: implement.**
-- [ ] **Step 4: they pass**, and the existing suites that read `drawn_frame_surface` still pass
+- [ ] **Step 4: they pass**, and the existing suites that read `unlit_frame_surface` still pass
   (`tests/sprites`, `tests/scenes`, every game's tests: no game declares lights, so nothing changes).
 - [ ] **Step 5: commit** ("Lighting: scenes light their sprites, chosen by a named policy").
 

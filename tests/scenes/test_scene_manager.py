@@ -380,7 +380,7 @@ class TestSceneManagerInternals:
             scene_manager._process_events()
 
     def test_scene_manager_render_scene(self, mocker):
-        """_render_scene updates the active scene, then renders it onto the real display."""
+        """_render_scene updates the active scene, lights it, then renders it onto the display."""
         scene_manager = self.scene_manager
 
         # _render_scene asserts active_scene is not None, so provide a mock scene
@@ -389,7 +389,12 @@ class TestSceneManagerInternals:
         scene_manager.active_scene = mock_scene
 
         scene_manager._render_scene()
-        mock_scene.update.assert_called_once()
+        # The lighting step runs after all of the frame's logic and movement, before the repaint
+        assert [name for name, _, _ in mock_scene.mock_calls] == [
+            'update',
+            'light_sprites',
+            'render',
+        ]
         mock_scene.render.assert_called_once_with(pygame.display.get_surface())
 
     @pytest.mark.draws_frames
