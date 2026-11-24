@@ -381,7 +381,7 @@ class TestFontManagerCoverage:
         assert pygame.freetype.get_default_resolution() == 72
         assert FontManager.OPTIONS['font_name'] == 'arial'
         assert FontManager.OPTIONS['font_size'] == expected_font_size
-        assert FontManager.OPTIONS['use_freetype'] is True
+        assert FontManager.OPTIONS['font_system'] == 'freetype'
 
     def test_font_proxy_initialization(self):
         """Test FontProxy initialization."""

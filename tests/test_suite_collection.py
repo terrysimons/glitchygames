@@ -935,7 +935,7 @@ def test_the_view_write_pattern_finds_writes_and_leaves_reads_alone():
         'engine.options = the options',
         'GameEngine.game_class = MyScene',
         'manager.engine_options = OPTIONS',
-        "mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})",
+        "mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})",
     ]
 
     assert [line for line in writes if not VIEW_WRITE_PATTERN.search(line)] == []

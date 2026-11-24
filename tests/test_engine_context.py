@@ -1109,8 +1109,8 @@ def check_font_options(*, first: EngineContext, second: EngineContext) -> None:
         first_system = FontManager.get_font_system()
 
     assert first_system == 'freetype'
-    assert first.value(slot=FONT_OPTIONS_SLOT) == {'use_freetype': True}
-    assert second.value(slot=FONT_OPTIONS_SLOT) == {'use_freetype': False}
+    assert first.value(slot=FONT_OPTIONS_SLOT) == {'font_system': 'freetype'}
+    assert second.value(slot=FONT_OPTIONS_SLOT) == {'font_system': 'pygame'}
     assert default_context().value(slot=FONT_OPTIONS_SLOT) == default_options
 
 

@@ -897,7 +897,7 @@ class TestMultiLineTextBoxWithThePygameFontSystem:
     """The same cursor rules with FontManager's pygame.font font (it has get_linesize/size)."""
 
     def test_wrapping_and_clicks_use_the_pygame_font_metrics(self, mocker):
-        mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})
+        mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
         textbox = MultiLineTextBox(
             x=TEST_TEXTBOX_X,
             y=TEST_TEXTBOX_Y,

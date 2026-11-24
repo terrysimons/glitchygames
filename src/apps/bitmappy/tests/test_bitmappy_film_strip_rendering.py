@@ -129,7 +129,7 @@ def surface_contains_color(*, surface: pygame.Surface, color: tuple[int, int, in
 @pytest.fixture
 def pygame_font_system(mocker):
     """Make FontManager hand out pygame.font fonts, as `--font-system pygame` does."""
-    mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})
+    mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
 
 
 class TestLabelsWithThePygameFontSystem:

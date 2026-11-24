@@ -755,7 +755,6 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         # Set font system based on command line argument
         font_system: str = self.game.engine_options.get('font_system', FONT_SYSTEM_AUTO)
         font_options['font_system'] = font_system
-        font_options['use_freetype'] = font_system != FONT_SYSTEM_PYGAME
         log.info('Font system initialized: %s', font_system)
 
         # pygame's one default resolution per process, not this context's: the last
@@ -1094,10 +1093,10 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         if font_system is None:
-            # Default to freetype
-            use_freetype: bool = bool(_font_options().get('use_freetype', True))
+            # The widgets' fonts are freetype under auto and freetype, pygame.font under pygame
+            use_freetype: bool = cls.get_font_system() != FONT_SYSTEM_PYGAME
         else:
-            use_freetype = font_system == 'freetype'
+            use_freetype = font_system != FONT_SYSTEM_PYGAME
 
         # Try freetype first, fall back to pygame if it fails
         if use_freetype:
@@ -1119,7 +1118,6 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         _font_options()['font_system'] = font_system
-        _font_options()['use_freetype'] = font_system != FONT_SYSTEM_PYGAME
         log.info('Font system set to: %s', font_system)
 
     @classmethod
@@ -1127,13 +1125,11 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """Get the current font system preference.
 
         Returns:
-            str: "auto", "freetype" or "pygame" as set (before any is set, "freetype" or "pygame"
-                by whether fonts are freetype).
+            str: "auto", "freetype" or "pygame" as set; "auto" (the default) before any is set.
+                It is the one record of the font system, so it cannot contradict itself.
 
         """
-        if 'font_system' in _font_options():
-            return str(_font_options()['font_system'])
-        return 'freetype' if _font_options().get('use_freetype', False) else 'pygame'
+        return str(_font_options().get('font_system', FONT_SYSTEM_AUTO))
 
     @classmethod
     def compare_font_systems(

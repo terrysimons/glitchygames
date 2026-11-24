@@ -338,7 +338,7 @@ class TestFontManagerGetFont:
         assert isinstance(loaded_font, pygame.font.Font)
 
     def test_get_font_default_uses_options(self):
-        FontManager.OPTIONS['use_freetype'] = False
+        FontManager.OPTIONS['font_system'] = 'pygame'
 
         loaded_font = FontManager.get_font(font_system=None, font_config={'font_size': 22})
 
@@ -349,7 +349,7 @@ class TestFontManagerGetFont:
         """When freetype cannot load the font, get_font falls back to pygame.font."""
         mocker.patch.object(pygame.freetype, 'Font', side_effect=OSError('unreadable font'))
 
-        FontManager.OPTIONS['use_freetype'] = True
+        FontManager.OPTIONS['font_system'] = 'freetype'
         loaded_font = FontManager.get_font(font_system=None, font_config={'font_size': 17})
 
         assert isinstance(loaded_font, pygame.font.Font)
@@ -362,26 +362,38 @@ class TestFontManagerSetGetFontSystem:
     def test_set_font_system_freetype(self):
         """Test set_font_system with 'freetype'."""
         FontManager.set_font_system('freetype')
-        assert FontManager.OPTIONS['use_freetype'] is True
+        assert FontManager.OPTIONS['font_system'] == 'freetype'
 
     def test_set_font_system_pygame(self):
         """Test set_font_system with 'pygame'."""
         FontManager.set_font_system('pygame')
-        assert FontManager.OPTIONS['use_freetype'] is False
+        assert FontManager.OPTIONS['font_system'] == 'pygame'
 
     def test_get_font_system_freetype(self):
-        """Test get_font_system returns 'freetype' when use_freetype is True."""
-        FontManager.OPTIONS['use_freetype'] = True
+        """Test get_font_system returns 'freetype' when the option says so."""
+        FontManager.OPTIONS['font_system'] = 'freetype'
         assert FontManager.get_font_system() == 'freetype'
 
     def test_get_font_system_pygame(self):
-        """Test get_font_system returns 'pygame' when use_freetype is False."""
-        FontManager.OPTIONS['use_freetype'] = False
+        """Test get_font_system returns 'pygame' when the option says so."""
+        FontManager.OPTIONS['font_system'] = 'pygame'
         assert FontManager.get_font_system() == 'pygame'
 
     def test_get_font_system_default(self):
-        """Test get_font_system returns 'pygame' when OPTIONS is empty."""
-        assert FontManager.get_font_system() == 'pygame'
+        """Test get_font_system returns 'auto', the default, when OPTIONS is empty."""
+        assert FontManager.get_font_system() == 'auto'
+
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_the_font_system_is_recorded_in_one_key_only(self, font_system):
+        """Gap: set_font_system also wrote a use_freetype bool, which could contradict it.
+
+        A bool cannot say `auto`, and the engine-context isolation check read the pair. The
+        context's options hold exactly one key that names the font system.
+        """
+        FontManager.set_font_system(font_system=font_system)
+
+        assert dict(FontManager.OPTIONS) == {'font_system': font_system}
+        assert FontManager.get_font_system() == font_system
 
     def test_each_context_has_its_own_font_system(self):
         """One context's font system never changes another's (audit C13)."""
@@ -395,7 +407,7 @@ class TestFontManagerSetGetFontSystem:
             first_system = FontManager.get_font_system()
 
         assert first_system == 'freetype'
-        assert second_system == 'pygame'
+        assert second_system == 'auto'
 
 
 class TestFontManagerCompareFontSystems:
@@ -449,10 +461,8 @@ class TestFontProxy:
 class TestFontManagerInit:
     """FontManager copies the engine's font options."""
 
-    @pytest.mark.parametrize(
-        ('font_system', 'use_freetype'), [('freetype', True), ('pygame', False)]
-    )
-    def test_options_are_copied_from_the_game(self, font_system, use_freetype):
+    @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
+    def test_options_are_copied_from_the_game(self, font_system):
         parser = FontManager.args(argparse.ArgumentParser())
         engine_options = vars(
             parser.parse_args(['--font-name', 'courier', '--font-system', font_system])
@@ -462,7 +472,7 @@ class TestFontManagerInit:
 
         assert FontManager.OPTIONS['font_name'] == 'courier'
         assert FontManager.OPTIONS['font_size'] == 14
-        assert FontManager.OPTIONS['use_freetype'] is use_freetype
+        assert FontManager.OPTIONS['font_system'] == font_system
         assert pygame.freetype in manager.proxies
 
 

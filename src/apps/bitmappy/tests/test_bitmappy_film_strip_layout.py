@@ -35,7 +35,7 @@ def make_film_strip(*, animation_names: tuple[str, ...] = ('idle',)) -> FilmStri
 @pytest.fixture
 def pygame_font_system(mocker):
     """Make FontManager hand out pygame.font fonts, as `--font-system pygame` does."""
-    mocker.patch.dict(FontManager.OPTIONS, {'use_freetype': False})
+    mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
 
 
 class TestCalculateAnimationLayouts:
