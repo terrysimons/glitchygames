@@ -61,7 +61,7 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 | `src/glitchygames/lighting/__init__.py` | The public names: models, `SceneLighting`, `light_frame`, `set_emissive`, `exclude`, `include` |
 | `src/glitchygames/lighting/parameters.py` | `ParameterLayer`, `ResolvedValue`, `LayeredParameters`: layered values with their source |
 | `src/glitchygames/lighting/strategies.py` | `StrategyRegistry`: named strategies, each with its parameter model |
-| `src/glitchygames/lighting/maps.py` | The frozen stage outputs (`AlbedoMap`, `RegionMap`, `HeightField`, `NormalMap`, `MaterialMaps`, `LightContributions`), each with a fingerprint and `as_surface()` |
+| `src/glitchygames/lighting/maps.py` | The frozen stage-map base (`StageMap`: read-only arrays, validated dtypes and shapes, a fingerprint, `as_surface()`, a revalidating `model_copy`) and `AlbedoMap`; each later map lives beside the stage that produces it (`RegionMap` in regions.py, `HeightField` in shape.py, and so on) |
 | `src/glitchygames/lighting/regions.py` | Albedo from a frame surface; region labeling |
 | `src/glitchygames/lighting/distance.py` | The exact Euclidean distance transform, numpy only |
 | `src/glitchygames/lighting/shape.py` | Shape strategies: `distance-bevel`, `dome`, `cylinder`, `flat`, `region-steps` |
@@ -92,10 +92,15 @@ tests `tests/lighting/test_parameters.py`, `tests/lighting/test_strategies.py`.
   (returns a new object; values validated against the model, unknown keys refused);
   `resolve() -> ModelT`; `sources() -> dict[str, ParameterLayer]` (which layer set each field);
   `fingerprint() -> str` (stable over the resolved values, for cache keys).
-- `class StrategyRegistry[FunctionT]`: `register(*, name: str, parameters: type[BaseModel],
-  function: FunctionT) -> None` (a repeated name raises); `get(*, name: str) ->
-  RegisteredStrategy[FunctionT]` (unknown name raises `KeyError` listing the known names);
-  `names() -> tuple[str, ...]` in registration order.
+- `class StrategyRegistry[FunctionT](BaseModel)` (frozen, so the process-state guard treats it as
+  immutable: built whole in one call, never registered into): `strategies: tuple[RegisteredStrategy,
+  ...]` (a repeated name raises); `with_strategy(*, name, parameters, function) -> StrategyRegistry` returns a new
+  registry (a game wanting its own strategies holds its own registry in its own state);
+  `get(*, name: str) -> RegisteredStrategy[FunctionT]` (unknown name raises `KeyError` listing the
+  known names); `names() -> tuple[str, ...]` in declaration order. Each stage's registry
+  (`SHAPE_STRATEGIES`, `NORMAL_STRATEGIES`, `LIGHT_MODELS`) is one
+  `StrategyRegistry(strategies=(RegisteredStrategy(...), ...))` call. **(Changed in Task 3:** the
+  first version's mutable `register()` failed the process-state guard.)
 - `class RegisteredStrategy[FunctionT](BaseModel)`: `name`, `parameters: type[BaseModel]`,
   `function`; `parameters.model_json_schema()` is how a later AI layer reads what it may set.
 

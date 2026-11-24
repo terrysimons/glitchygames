@@ -1950,6 +1950,35 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     survivor's, as the converter plan says); a new color takes the first unused glyph in list
     order; a brand-new sprite gives its most-used colors the earliest glyphs. Diffs stay small and
     the busiest parts of the art use the most readable characters.
+  - **The key glyph is `█`** (the owner, 2026-11-23: "I think it's the square block not the
+    period"): the transparency key, magenta (255, 0, 255), is `█` (U+2588), the engine's
+    `TRANSPARENCY_KEY_GLYPH` (`sprites/animated.py`), which ANIMATION_README.md calls reserved and
+    preferred; a save already assigns it when a palette has no magenta glyph. Shipped sprites
+    disagree today (counted 2026-11-23: 67 use `.`, 17 `█`, 11 `0`, 5 `@`, about a dozen other
+    letters and digits, 18 have no magenta); the Mascot demo's 33 owls move to `█` on
+    feature/mascot-demo. To do (the owner, 2026-11-23: "for our internal sprites I do want to clean
+    those files up"): the rest of the shipped sprites' files are rewritten to `█` (a glyph rename,
+    pixels unchanged), a repository check
+    refuses any other glyph for magenta, and ANIMATION_README.md stops offering `.` as an
+    alternative ("mapped to `█` or `.`").
+  - **Normalize the key glyph on load, never in the file** (the owner, 2026-11-23: "remap that
+    character for any sprite read (leave the original file alone) but (255, 0, 255) is special.
+    Maybe swap the character(s) in memory on load and that way there's a normalized representation
+    that the engine uses, but we don't mess with the sprite files"). This is for files the engine
+    reads but does not own (a player's or another project's sprites, anything dragged into
+    Bitmappy); our own shipped sprites are cleaned in the files themselves (the item above). When
+    any sprite is read
+    (`parse_sprite_toml`, and every path that builds frames from a file: compile, Bitmappy's load,
+    the QuickLook preview's Swift parser too), whatever glyph the file maps to (255, 0, 255) becomes
+    `█` in memory, rows and color table together. If the file uses `█` for some other color, the
+    two glyphs swap, so no color is lost. The engine then only ever sees `█` as the key. The file
+    on disk is never rewritten by reading it. Open questions for the owner when this is built:
+    what a save writes (the normalized `█`, which changes a legacy file the first time it is
+    saved, or the file's original glyph, which needs the load to remember the swap); how
+    `tests/test_workspace_sprite_files.py`'s save-keeps-the-parsed-document check reads it; and
+    whether alpha-0 colors other than magenta count as the key (today only magenta is special).
+    Tests: a file keying magenta with `.`, `0` or `@`, and one using `█` for another color, all load
+    to the same normalized frames with pixels unchanged, and the files stay byte-identical.
   - **Built in chunks by several generators, stitched together** (the owner, 2026-11-23: "make a
     couple of glyph generators for the various included ranges that generates the glyph list in
     chunks and stitches the final list together. The original static list stays static"). The

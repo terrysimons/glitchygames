@@ -293,10 +293,16 @@ the AI layer afterwards; nothing here waits for it.
 2. **Profile-held mode:** after (or with) the converter's color math and merge; the per-scene
    choice.
 3. **Owl demo:** re-export the 33 owls unshaded, back up the baked originals, glow settings, the
-   demo's lights and controls.
+   demo's lights and controls. **(owner)** The generator scripts may live in the game's folder:
+   each owl's generator moves from `~/Documents/lucid-circuit-mascots/characters/` into
+   `src/demos/mascot-demo/art_tools/<owl>/` (outside the package, so the wheel does not ship it),
+   cleaned to the repository's lint and type checks, with a test that each regenerates its committed
+   sprite file exactly (as Zombies' rig test does).
 4. **Tuning:** shape settings for flat and sharp sprites, judged in the demo.
 5. **Later (owner: after the demo proves it):** move this round's reworked sprites to unshaded
-   storage (Zombies first: its rig already has the flat art); the QuickLook lit view.
+   storage (Zombies first: its rig already has the flat art), bringing each game's generator scripts
+   from `~/Documents/sprite-rework/<game>/` into its folder the same way (`<member>/art_tools/`,
+   cleaned, with a regeneration test); the QuickLook lit view.
 
 ## 7. Tests (behaviors)
 
