@@ -299,8 +299,11 @@ def test_the_soldier_sprite_has_a_livery():
     assert set(parts) == {'helmet', 'uniform'}
     assert parts['helmet'].role == 'primary'
     assert parts['uniform'].role == 'secondary'
-    assert len(parts['helmet'].colors) == 2
+    # 2026-11-23 rework to 8-bit+: each part is a ramp of at least two colors, base first
+    assert len(parts['helmet'].colors) >= 2
     assert len(parts['uniform'].colors) >= 2
+    assert parts['helmet'].colors[0] == (242, 194, 48)
+    assert parts['uniform'].colors[0] == (214, 168, 40)
 
 
 def test_load_frames_gives_each_animations_surfaces():
