@@ -201,6 +201,8 @@ class SharedSpriteCache:
         self._compiled: OrderedDict[SpriteKey, CompiledSprite] = OrderedDict()
         # Each kept compile's fingerprint when kept (changed_entries)
         self._fingerprints: dict[SpriteKey, str] = {}
+        # The running sum of every kept compile's byte count (no sum per keep)
+        self._held = 0
         self._lock = threading.Lock()
         self.limit_bytes: int = DEFAULT_SPRITE_CACHE_LIMIT_BYTES
 
@@ -217,7 +219,7 @@ class SharedSpriteCache:
     def bytes_held(self) -> int:
         """The bytes every kept compile counts against the limit."""
         with self._lock:
-            return sum(compiled.byte_count for compiled in self._compiled.values())
+            return self._held
 
     def compiled(self, *, key: SpriteKey) -> CompiledSprite | None:
         """Return the compile kept under key, if any (it becomes the most recently used).
@@ -253,6 +255,7 @@ class SharedSpriteCache:
                 return kept
             self._compiled[key] = compiled
             self._fingerprints[key] = compiled_sprite_fingerprint(compiled=compiled)
+            self._held += compiled.byte_count
             self._evict_past_the_limit(keep=key)
             return compiled
 
@@ -278,16 +281,16 @@ class SharedSpriteCache:
         with self._lock:
             self._compiled.clear()
             self._fingerprints.clear()
+            self._held = 0
 
     def _evict_past_the_limit(self, *, keep: SpriteKey) -> None:
         """Drop the least recently used compiles, never keep, until the rest fit the limit."""
-        held = sum(compiled.byte_count for compiled in self._compiled.values())
         for key in list(self._compiled):
-            if held <= self.limit_bytes:
+            if self._held <= self.limit_bytes:
                 return
             if key == keep:
                 continue
-            held -= self._compiled.pop(key).byte_count
+            self._held -= self._compiled.pop(key).byte_count
             del self._fingerprints[key]
 
 

@@ -22,6 +22,10 @@ Quantization (spec 5.6). `SpriteSpaceLights.key()` is the lit-frame cache key, a
 model always lights from `quantized()`, so lights with one key light byte for byte alike: a cache
 hit returns exactly what a fresh computation would, whatever the history (determinism and replay).
 A light moving within its bands changes nothing; crossing a band edge steps the lighting.
+Each light set quantizes once: its key and representative set are cached on it, and the
+representative set comes back keyed and marked as its own representative, so the light model
+lighting from it quantizes nothing again (a copy is revalidated by `RevalidatingModel`, so it
+never inherits the cache).
 
 Bands are centered on their representative values, so zero, full values, straight lines and
 powers of two stay exact. Each band index is `floor(value / step + 0.5)` (a floor of bins shifted
@@ -50,6 +54,7 @@ a moving light changes key more often; coarser steps reuse more lit frames but s
 
 from __future__ import annotations
 
+import functools
 import math
 from typing import Annotated
 
@@ -58,6 +63,7 @@ import pydantic
 from glitchygames.lighting.materials import (
     SrgbColor,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves the light colors at runtime
 )
+from glitchygames.lighting.revalidating_model import RevalidatingModel
 
 WHITE: SrgbColor = (255, 255, 255)
 # Quarter-pixel bands under 7/8 of a pixel, keyed -4 to -1; logarithmic bands from there.
@@ -360,7 +366,7 @@ def _quantized_point(
     return key, representative
 
 
-class SpriteSpaceLights(pydantic.BaseModel):
+class SpriteSpaceLights(RevalidatingModel):
     """A light set relative to one sprite's top-left, in its native pixels, with its native size."""
 
     model_config = pydantic.ConfigDict(frozen=True, extra='forbid')
@@ -372,8 +378,22 @@ class SpriteSpaceLights(pydantic.BaseModel):
     sprite_height: Annotated[int, pydantic.Field(ge=0)]
     steps: LightSteps = LightSteps()
 
+    @functools.cached_property
+    def _quantization(self) -> tuple[tuple[object, ...], SpriteSpaceLights | None]:
+        """The key and the representative lights, worked out once per light set.
+
+        Returns:
+            tuple: The key, and the quantized lights (None when this set is its own
+                representative: a set made by `quantized()`).
+
+        """
+        return self._quantize()
+
     def _quantize(self) -> tuple[tuple[object, ...], SpriteSpaceLights]:
         """Quantize every light once: the key and the representative lights, from one path.
+
+        The representative set is marked as its own representative with this key (quantizing is
+        idempotent: `test_quantizing_is_idempotent`), so lighting from it quantizes nothing again.
 
         Returns:
             tuple: The key and the quantized lights.
@@ -408,6 +428,9 @@ class SpriteSpaceLights(pydantic.BaseModel):
                 'points': tuple(light for _, light in points),
             }
         )
+        # Seed the representative set's cached quantization: it keys as this set does and is
+        # its own representative (functools.cached_property reads the instance's vars()).
+        vars(quantized)['_quantization'] = (key, None)
         return key, quantized
 
     def key(self) -> tuple[object, ...]:
@@ -417,7 +440,7 @@ class SpriteSpaceLights(pydantic.BaseModel):
             tuple[object, ...]: Hashable; equal for lights in the same bands, sprite size and steps.
 
         """
-        return self._quantize()[0]
+        return self._quantization[0]
 
     def quantized(self) -> SpriteSpaceLights:
         """Return these lights rebuilt at their bands' representatives; the light model's input.
@@ -426,7 +449,8 @@ class SpriteSpaceLights(pydantic.BaseModel):
             SpriteSpaceLights: Lights with the same key, equal for every set sharing that key.
 
         """
-        return self._quantize()[1]
+        representative = self._quantization[1]
+        return self if representative is None else representative
 
 
 def lights_for_sprite(

@@ -312,11 +312,46 @@ QUANTIZED_CASES = {
 
 @pytest.mark.parametrize('lights', QUANTIZED_CASES.values(), ids=QUANTIZED_CASES.keys())
 def test_quantizing_is_idempotent(lights: SpriteSpaceLights) -> None:
-    """The quantized lights key as the originals do, and quantize to themselves."""
+    """The quantized lights key as the originals do, and quantize to themselves.
+
+    Checked on a fresh copy of the quantized set, which recomputes rather than reading the key
+    and representative the quantized set was handed when made.
+    """
     quantized = lights.quantized()
+    fresh = SpriteSpaceLights.model_validate(quantized.model_dump())
 
     assert quantized.key() == lights.key()
-    assert quantized.quantized() == quantized
+    assert quantized.quantized() is quantized
+    assert fresh.key() == lights.key()
+    assert fresh.quantized() == quantized
+
+
+def test_a_light_set_quantizes_once(mocker) -> None:
+    """The key and the representatives come from one quantization, cached on the light set."""
+    lights = sprite_lights(x=BASE_X, y=BASE_Y)
+    spy = mocker.spy(SpriteSpaceLights, '_quantize')
+
+    key = lights.key()
+    quantized = lights.quantized()
+
+    assert lights.key() == key
+    assert lights.quantized() is quantized
+    assert quantized.key() == key
+    assert quantized.quantized() is quantized
+    assert spy.call_count == 1
+
+
+@pytest.mark.parametrize('copy_depth', ['shallow', 'deep'])
+def test_a_copy_never_inherits_the_cached_key(copy_depth: str) -> None:
+    """A copy with a moved light keys afresh, though the original's key was already cached."""
+    deep = copy_depth == 'deep'
+    lights = sprite_lights(x=BASE_X, y=BASE_Y)
+    original_key = lights.key()
+    moved = lights.model_copy(update={'sprite_width': 64}, deep=deep)
+
+    assert moved.key() != original_key
+    assert moved.key() == SpriteSpaceLights.model_validate(moved.model_dump()).key()
+    assert lights.model_copy(deep=deep) == lights
 
 
 def test_lights_with_one_key_quantize_to_the_same_lights() -> None:

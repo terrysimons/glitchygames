@@ -55,6 +55,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
 from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
+from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT
 from glitchygames.recording import reset_internal_post_tracking
 from glitchygames.scenes import Scene, SceneManager
@@ -605,6 +606,31 @@ def empty_engine_sprite_cache():
 
 
 @pytest.fixture(autouse=True)
+def empty_lighting_caches():
+    """Start and end each test with empty process caches of lighting stages.
+
+    A frame's shape-side maps and its lit frames are kept once per process
+    (glitchygames.lighting.pipeline ``SHAPE_CACHE`` and ``LIT_FRAME_CACHE``): without this,
+    whether a test's light computes would depend on which test ran before it on the worker. A
+    test that leaves a cached value changed fails: a lit surface is shared by every caller that
+    lights the same frame under the same key, so a change is a caller drawing on it. The check
+    sees only what is still cached at teardown: a surface changed and then evicted (past
+    ``limit_bytes``) during the test escapes it.
+    """
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+    yield
+    changed = [*SHAPE_CACHE.changed_entries(), *LIT_FRAME_CACHE.changed_entries()]
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+    if changed:
+        pytest.fail(
+            'A cached lighting stage was written into (a LitFrame.surface is shared through '
+            f'LIT_FRAME_CACHE; blit it or copy it first): {changed}'
+        )
+
+
+@pytest.fixture(autouse=True)
 def restore_game_engine_class_state(mocker):
     """Restore the GameEngine class attributes that engine code writes, after each test.
 
@@ -989,7 +1015,10 @@ def per_context_state_resets(
 
 @pytest.fixture
 def engine_cache_resets(
-    empty_engine_sound_cache, empty_engine_sprite_cache, empty_instrument_catalog_builds
+    empty_engine_sound_cache,
+    empty_engine_sprite_cache,
+    empty_instrument_catalog_builds,
+    empty_lighting_caches,
 ):
     """Group the emptying of the engine's process caches, for the leak check.
 
@@ -1000,6 +1029,7 @@ def engine_cache_resets(
         empty_engine_sound_cache: Requested only to be torn down after the leak check.
         empty_engine_sprite_cache: Requested only to be torn down after the leak check.
         empty_instrument_catalog_builds: Requested only to be torn down after the leak check.
+        empty_lighting_caches: Requested only to be torn down after the leak check.
 
     """
 

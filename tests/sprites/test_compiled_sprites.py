@@ -147,6 +147,32 @@ def test_bytes_held_is_the_sum_of_its_entries():
     assert cache.bytes_held == 12
 
 
+def test_bytes_held_follows_every_keep_eviction_and_clear():
+    """The running total is always the sum of the compiles still kept."""
+    cache = SharedSpriteCache()
+    cache.limit_bytes = 25
+    keys = [
+        sprite_key(text=f'[sprite] {index}', source_name='a.toml', sprite_class=AnimatedSprite)
+        for index in range(5)
+    ]
+
+    cache.keep(key=keys[0], compiled=_compiled(byte_count=10))
+    cache.keep(key=keys[1], compiled=_compiled(byte_count=10))
+    assert cache.bytes_held == 20
+    cache.keep(key=keys[2], compiled=_compiled(byte_count=10))  # the oldest goes
+    assert cache.bytes_held == 20
+    assert cache.compiled(key=keys[0]) is None
+    cache.keep(key=keys[2], compiled=_compiled(byte_count=99))  # already kept: nothing added
+    assert cache.bytes_held == 20
+    cache.keep(key=keys[3], compiled=_compiled(byte_count=30))  # alone past the limit
+    assert cache.bytes_held == 30
+    assert len(cache) == 1
+    cache.clear()
+    assert cache.bytes_held == 0
+    cache.keep(key=keys[4], compiled=_compiled(byte_count=7))
+    assert cache.bytes_held == 7
+
+
 def test_clear_empties_it():
     """The test harness's reset: the next load compiles."""
     cache = SharedSpriteCache()

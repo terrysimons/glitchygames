@@ -1157,6 +1157,20 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'design (the owner, 2026-11-18, "like we did with sounds"; CLAUDE.md).'
         ),
     },
+    'lighting/pipeline.py': {
+        'SHAPE_CACHE': (
+            "R17: a frame's read-only maps before lighting (frozen pydantic maps whose arrays are "
+            'non-writeable, which is what keeps an entry from changing: its changed_entries check '
+            'reads stored fingerprints), by frame fingerprint, size and format and the shape and '
+            'normal strategies, one cache per process like ENGINE_SPRITE_CACHE (lighting plan '
+            '5.6; sub-plan 1 Task 7).'
+        ),
+        'LIT_FRAME_CACHE': (
+            'R17: read-only lit frames (frozen maps and a surface no caller changes, checked by '
+            'the harness) by frame fingerprint, quantized lights and settings, one cache per '
+            'process like ENGINE_SPRITE_CACHE (lighting plan 5.6; sub-plan 1 Task 7).'
+        ),
+    },
     'audio/pitch.py': {
         '_warned_hertz_values': (
             'S20: not yet per context: the out-of-range frequencies already warned about, so a '

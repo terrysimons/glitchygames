@@ -61,7 +61,8 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 | `src/glitchygames/lighting/__init__.py` | The public names: models, `SceneLighting`, `light_frame`, `set_emissive`, `exclude`, `include` |
 | `src/glitchygames/lighting/parameters.py` | `ParameterLayer`, `ResolvedValue`, `LayeredParameters`: layered values with their source |
 | `src/glitchygames/lighting/strategies.py` | `StrategyRegistry`: named strategies, each with its parameter model |
-| `src/glitchygames/lighting/maps.py` | The frozen stage-map base (`StageMap`: read-only arrays, validated dtypes and shapes, a fingerprint, `as_surface()`, a revalidating `model_copy`) and `AlbedoMap`; each later map lives beside the stage that produces it (`RegionMap` in regions.py, `HeightField` in shape.py, and so on) |
+| `src/glitchygames/lighting/maps.py` | The frozen stage-map base (`StageMap`: read-only arrays, validated dtypes and shapes, a fingerprint, `as_surface()`) and `AlbedoMap`; each later map lives beside the stage that produces it (`RegionMap` in regions.py, `HeightField` in shape.py, and so on) |
+| `src/glitchygames/lighting/revalidating_model.py` | `RevalidatingModel`: the shared frozen base whose `model_copy` rebuilds through validation, so no cached value (a fingerprint, a key) survives a copy; used by `StageMap`, `SpriteSpaceLights` and `LightingSettings` (added in Task 7 after the same defect appeared three times) |
 | `src/glitchygames/lighting/regions.py` | Albedo from a frame surface; region labeling |
 | `src/glitchygames/lighting/distance.py` | The exact Euclidean distance transform, numpy only |
 | `src/glitchygames/lighting/shape.py` | Shape strategies: `distance-bevel`, `dome`, `cylinder`, `flat`, `region-steps` |

@@ -7,10 +7,9 @@ contents) for cache keys and renders as a picture with `as_surface()`.
 
 from __future__ import annotations
 
-import copy
 import functools
 import hashlib
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import Any, Self
 
 import numpy as np
 import numpy.typing as npt
@@ -18,9 +17,7 @@ import pydantic
 import pygame
 
 from glitchygames.lighting.color import linear_to_srgb, srgb_to_linear
-
-if TYPE_CHECKING:
-    from collections.abc import Mapping
+from glitchygames.lighting.revalidating_model import RevalidatingModel
 
 type NumpyArray = npt.NDArray[Any]
 
@@ -72,22 +69,10 @@ def frozen_copy(
     return copied
 
 
-class StageMap(pydantic.BaseModel):
+class StageMap(RevalidatingModel):
     """Base of the frozen stage maps: copies are always revalidated, so arrays stay frozen."""
 
     model_config = pydantic.ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
-
-    @override
-    def model_copy(self, *, update: Mapping[str, Any] | None = None, deep: bool = False) -> Self:
-        """Copy through validation, so changed arrays are checked, frozen and re-fingerprinted.
-
-        Returns:
-            Self: A new map built from this map's fields plus the update.
-
-        """
-        values = {name: getattr(self, name) for name in type(self).model_fields}
-        values.update(update or {})
-        return type(self).model_validate(copy.deepcopy(values) if deep else values)
 
 
 class AlbedoMap(StageMap):
