@@ -74,7 +74,11 @@ from tests.display_canvas import (
     show_canvas_on_new_display,
 )
 from tests.engine_source import ENGINE_DIRECTORY
-from tests.garbage_collection import process_memory_release, release_test_instance
+from tests.garbage_collection import (
+    process_memory_release,
+    release_raised_parameters,
+    release_test_instance,
+)
 from tests.git_environment import clear_git_repository_variables
 from tests.hidden_test_windows import hide_test_windows
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
@@ -156,6 +160,9 @@ _load_lazy_pygame_modules()
 # The test display rule (tests/display_canvas.py): every test starts on the canvas pattern, and
 # a test whose last frame is entirely black fails as a rendering bug
 BLACK_FRAME_EXPECTED_MARKER = 'black_frame_expected'
+# A test that times real work against a tolerance: the test session runs these alone, in one
+# process, after the parallel run (noxfile.WALL_CLOCK_MARKER; the owner, 2026-11-23)
+WALL_CLOCK_MARKER = 'wall_clock'
 
 
 @pytest.fixture(scope='session')
@@ -285,9 +292,10 @@ def pytest_runtest_protocol(item, nextitem):
 
     Once the test's reports are made and logged, pytest has dropped its fixture values, and
     ``release_test_instance`` empties the test class's instance, which pytest itself keeps for
-    the rest of the run; so its scene and sprites are garbage, which the collector frees when
-    memory climbs. On glibc Linux the free heap then goes back to the system (``malloc_trim``):
-    tests/garbage_collection.py.
+    the rest of the run, and ``release_raised_parameters`` cuts the traceback of each exception
+    parameter it raised, which pytest keeps too; so its scene, sprites and mocks are garbage,
+    which the collector frees when memory climbs. On glibc Linux the free heap then goes back to
+    the system (``malloc_trim``): tests/garbage_collection.py.
 
     Returns:
         object: The wrapped hook's result.
@@ -297,6 +305,7 @@ def pytest_runtest_protocol(item, nextitem):
         return (yield)
     finally:
         release_test_instance(item=item)
+        release_raised_parameters(item=item)
         _MEMORY_RELEASE.after_test()
 
 
@@ -315,6 +324,13 @@ def pytest_configure(config):
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
         'definition (e.g. a fade to black), so the black-frame guard skips it',
+    )
+    config.addinivalue_line(
+        'markers',
+        f'{WALL_CLOCK_MARKER}(reason): the test times real work against a tolerance, which CPU '
+        'contention breaks in a parallel run (#287: 4 workers on 4 CPUs left a timer test no '
+        'spare core), so nox -s test and test-random run these alone, in one process, after '
+        'the rest',
     )
     if CANVAS_PATTERN is not DEFAULT_BACKGROUND_PATTERN:
         config.option.frame_markers_report_only = True
@@ -793,6 +809,27 @@ def _start_pygame_and_the_test_display() -> None:
     if pygame.display.get_surface() is None:
         with contextlib.suppress(pygame.error):
             pygame.display.set_mode(TEST_DISPLAY_SIZE)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    """Start an item that is not a test function on the canvas, as every test function starts.
+
+    The canvas comes from ``ensure_pygame_graceful_quit``, an autouse fixture, and autouse
+    fixtures reach only test functions: an item a collector makes (the golden replays'
+    ``ReplayItem``, glitchygames/testing/replays.py) started on whatever the previous test
+    left. A golden replay draws nothing on the display, so on a shuffled Windows CI worker it
+    ended on the previous test's picture and the draws_frames check failed it as drawing
+    unmarked (#283, job 5039; tests/test_harness_every_item_starts_on_the_canvas.py).
+
+    Args:
+        item: The test about to be set up.
+
+    """
+    if isinstance(item, pytest.Function):
+        return
+    _start_pygame_and_the_test_display()
+    show_canvas()
 
 
 @pytest.hookimpl(tryfirst=True)
