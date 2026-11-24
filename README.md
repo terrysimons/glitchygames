@@ -188,7 +188,7 @@ Every example game is its own package, with its own code, tests and golden repla
 | Drawing Fire | `uv run drawing-fire` | `src/games/drawing-fire/` |
 | Zombies Ain't My Neighbors | `uv run zombies-aint-my-neighbors` | `src/games/zombies-aint-my-neighbors/` |
 
-Brave Adventurer is one project holding both games: the shared primitives (`brave_adventurer_core`), each game (`brave_adventurer`, the Classic edition, and `brave_adventurer_papyrus`, the Egyptian one) and a launcher (`brave_adventurer_modes`) that is its one console script. Its title screen offers Classic and Papyrus; `--game classic` or `--game papyrus` starts one at once. The demos (`dt_demo`, `joystick_demo`, `mascot_demo`, `text_input_demo`) are members of the demos layer (`src/demos/dt-demo/`, console scripts `dt-demo`, `joystick-demo`, `mascot-demo` and `text-input-demo`, each also `python -m <package>`), and Bitmappy is its own package, `src/apps/bitmappy/`.
+Brave Adventurer is one project holding both games: the shared primitives (`brave_adventurer_core`), each game (`brave_adventurer`, the Classic edition, and `brave_adventurer_papyrus`, the Egyptian one) and a launcher (`brave_adventurer_modes`) that is its one console script. Its title screen offers Classic and Papyrus; `--game classic` or `--game papyrus` starts one at once. The demos (`dt_demo`, `joystick_demo`, `mascot_demo`, `sound_board_demo`, `text_input_demo`) are members of the demos layer (each under `src/demos/`, for example `src/demos/dt-demo/`; console scripts `dt-demo`, `joystick-demo`, `mascot-demo`, `sound-board-demo` and `text-input-demo`, each also `python -m <package>`), and Bitmappy is its own package, `src/apps/bitmappy/`.
 
 ## Engine Options
 

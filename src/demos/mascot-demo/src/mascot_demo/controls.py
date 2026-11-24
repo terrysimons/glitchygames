@@ -35,11 +35,47 @@ FACING_OF_DIRECTION: Final[dict[tuple[int, int], str]] = {
     (-1, 1): 'sw',
 }
 
-# The physical keys that push the owl each way (arrows and WASD)
-LEFT_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_LEFT, pygame.KSCAN_A)
-RIGHT_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_RIGHT, pygame.KSCAN_D)
-UP_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_UP, pygame.KSCAN_W)
-DOWN_SCANCODES: Final[tuple[int, ...]] = (pygame.KSCAN_DOWN, pygame.KSCAN_S)
+# The numeric keypad's eight direction keys, laid out as a compass: 7 8 9 above 4 6 above 1 2 3.
+# A diagonal key (7, 9, 1, 3) pushes both of its axes, so one key moves the owl diagonally just as
+# two keys held together do. Scancodes, so Num Lock does not change them
+KEYPAD_NORTH_WEST: Final = pygame.KSCAN_KP_7
+KEYPAD_NORTH: Final = pygame.KSCAN_KP_8
+KEYPAD_NORTH_EAST: Final = pygame.KSCAN_KP_9
+KEYPAD_WEST: Final = pygame.KSCAN_KP_4
+KEYPAD_EAST: Final = pygame.KSCAN_KP_6
+KEYPAD_SOUTH_WEST: Final = pygame.KSCAN_KP_1
+KEYPAD_SOUTH: Final = pygame.KSCAN_KP_2
+KEYPAD_SOUTH_EAST: Final = pygame.KSCAN_KP_3
+
+# The physical keys that push the owl each way (arrows, WASD and the keypad)
+LEFT_SCANCODES: Final[tuple[int, ...]] = (
+    pygame.KSCAN_LEFT,
+    pygame.KSCAN_A,
+    KEYPAD_WEST,
+    KEYPAD_NORTH_WEST,
+    KEYPAD_SOUTH_WEST,
+)
+RIGHT_SCANCODES: Final[tuple[int, ...]] = (
+    pygame.KSCAN_RIGHT,
+    pygame.KSCAN_D,
+    KEYPAD_EAST,
+    KEYPAD_NORTH_EAST,
+    KEYPAD_SOUTH_EAST,
+)
+UP_SCANCODES: Final[tuple[int, ...]] = (
+    pygame.KSCAN_UP,
+    pygame.KSCAN_W,
+    KEYPAD_NORTH,
+    KEYPAD_NORTH_WEST,
+    KEYPAD_NORTH_EAST,
+)
+DOWN_SCANCODES: Final[tuple[int, ...]] = (
+    pygame.KSCAN_DOWN,
+    pygame.KSCAN_S,
+    KEYPAD_SOUTH,
+    KEYPAD_SOUTH_WEST,
+    KEYPAD_SOUTH_EAST,
+)
 
 # The ten emotes, in the order of the keys 1 to 9 and then 0
 EMOTE_NAMES: Final[tuple[str, ...]] = (

@@ -4,7 +4,8 @@ Run it with the ``mascot-demo`` console script or ``python -m mascot_demo``.
 
 Controls:
 
-* Arrow keys or WASD move the owl in eight directions (two keys at once make a diagonal). It
+* Arrow keys, WASD or the numeric keypad move the owl in eight directions (two keys at once
+  make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key each). It
   plays ``walk_<direction>`` while it moves and ``idle_<direction>`` facing where it last went
   when it stops. Holding Shift while moving plays ``fly_<direction>`` instead, and faster.
 * 1 to 9 and 0 play the ten emotes (happy, laugh, love, surprised, confused, sad, angry, sleepy,
@@ -26,7 +27,7 @@ from __future__ import annotations
 import enum
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Self, cast, override
+from typing import TYPE_CHECKING, Final, Self, cast, override
 
 import pygame
 
@@ -37,7 +38,7 @@ from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
-from glitchygames.ui import TextSprite
+from glitchygames.ui import TextLine
 from mascot_demo.controls import (
     DEFAULT_FACING,
     EMOTE_OF_SCANCODE,
@@ -78,7 +79,7 @@ LINE_SPACING: Final = 4
 # Pixels between the owl's feet and its name
 NAME_GAP: Final = 6
 LEGEND_LINES: Final[tuple[str, ...]] = (
-    'Arrows / WASD: move     Shift: fly     Tab: switch owl     Esc: quit',
+    'Arrows / WASD / keypad: move     Shift: fly     Tab: switch owl     Esc: quit',
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
 )
@@ -91,68 +92,6 @@ class Pose(enum.Enum):
     WALK = 'walk'
     FLY = 'fly'
     EMOTE = 'emote'
-
-
-class TextLine(TextSprite):
-    """One line of the demo's text: a TextSprite in the demo's font, exactly as big as its text.
-
-    TextSprite draws the engine's default font centered in a box of fixed size; the demo's lines
-    are the size of their text, drawn from their top-left corner.
-    """
-
-    def __init__(
-        self: Self,
-        *,
-        font: pygame.font.Font,
-        text: str,
-        color: tuple[int, ...],
-        name: str,
-        groups: pygame.sprite.LayeredDirty[Any],
-    ) -> None:
-        """Show a line of text (placed with ``place``).
-
-        Args:
-            font: The font to draw the text in.
-            text: The text (never empty: a sprite is made at least a pixel wide).
-            color: The text's color.
-            name: The sprite's name.
-            groups: The sprite group to add it to.
-
-        """
-        # Set before TextSprite's __init__, which draws the text (update_text)
-        self.line_font = font
-        width, height = font.size(text)
-        super().__init__(
-            x=0,
-            y=0,
-            width=width,
-            height=height,
-            name=name,
-            text_color=color,
-            text=text,
-            groups=groups,
-        )
-
-    @override
-    def update_text(self: Self, text: str) -> None:
-        """Draw the text in the line's font; the sprite takes the text's size.
-
-        Args:
-            text: The text.
-
-        """
-        self.image = self.line_font.render(text, FontManager.antialias(), self.text_color)
-        self.rect.size = self.image.get_size()
-
-    def place(self: Self, *, topleft: tuple[int, int]) -> None:
-        """Move the line's top-left corner to ``topleft`` (redrawn only when it moves).
-
-        Args:
-            topleft: Where the text starts on the screen.
-
-        """
-        if (self.x, self.y) != topleft:
-            self.x, self.y = topleft
 
 
 class Game(Scene):
@@ -250,7 +189,7 @@ class Game(Scene):
         owl.name = name
         owl.scale = self.owl_scale
         owl.visible = False
-        # Always redrawn, so the scene's update hands it the frame's dt to animate by
+        # Always redrawn: the owl moves by setting its rect, which marks nothing dirty itself
         owl.dirty = 2
         self.all_sprites.add(owl)
         return owl
@@ -290,10 +229,8 @@ class Game(Scene):
             owl.visible = index == self.active_index
         owl = self.active_owl
         if restart or owl.current_animation != self.animation_name or not owl.is_playing:
+            # play(name) starts from the first frame, even on the animation already showing
             owl.play(self.animation_name)
-            if restart:
-                # play() of the animation already on keeps its frame: a restart rewinds it
-                owl.set_frame(0)
             # An emote plays once; everything else loops until the pose changes
             owl.is_looping = self.pose is not Pose.EMOTE
         self.name_line.text = owl.name

@@ -12,6 +12,7 @@ build.
 | Key | Does |
 | --- | --- |
 | Arrow keys or WASD | move in eight directions (two keys at once make a diagonal); plays `walk_<direction>`, and `idle_<direction>` facing the last direction when you stop |
+| Numeric keypad | the same eight directions, one key each, laid out as a compass: 7 `nw`, 8 `n`, 9 `ne`, 4 `w`, 6 `e`, 1 `sw`, 2 `s`, 3 `se` (scancodes, so Num Lock does not matter) |
 | Shift, while moving | plays `fly_<direction>` instead, and moves faster |
 | `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
 | Tab | switch between Nixie and Grimwire, keeping position, facing and state |

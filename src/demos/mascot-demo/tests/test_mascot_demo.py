@@ -1,8 +1,9 @@
 """Test the Mascot demo (the mascot_demo package): real pygame, the real display, real sprites.
 
 One of the two Lucid Circuit owls, Nixie or Grimwire, is on screen. Arrow keys or WASD move it in
-eight directions (it walks, or flies with Shift, and idles facing where it last went), the keys 1
-to 9 and 0 play the ten emotes, and Tab switches owls. The expectations here are written from that
+eight directions, as does the numeric keypad with one key per direction (it walks, or flies with
+Shift, and idles facing where it last went), the keys 1 to 9 and 0 play the ten emotes, and Tab
+switches owls. The expectations here are written from that
 spec: the compass table and the emote order are spelled out, never read from the demo.
 """
 
@@ -57,6 +58,17 @@ KEY_FAMILIES = {
         'down': pygame.KSCAN_S,
     },
 }
+# The numeric keypad, one key per direction, laid out as a compass (7 8 9 / 4 6 / 1 2 3)
+KEYPAD_COMPASS = (
+    (pygame.KSCAN_KP_7, 'nw'),
+    (pygame.KSCAN_KP_8, 'n'),
+    (pygame.KSCAN_KP_9, 'ne'),
+    (pygame.KSCAN_KP_4, 'w'),
+    (pygame.KSCAN_KP_6, 'e'),
+    (pygame.KSCAN_KP_1, 'sw'),
+    (pygame.KSCAN_KP_2, 's'),
+    (pygame.KSCAN_KP_3, 'se'),
+)
 # The keys 1 to 9 and then 0, with the emote each plays
 EMOTE_KEYS = (
     (pygame.KSCAN_1, 'emote_happy'),
@@ -249,6 +261,55 @@ def test_arrows_and_wasd_can_be_mixed(scene: mascot_demo.Game) -> None:
     frame(scene)
 
     assert scene.active_owl.current_animation == 'walk_ne'
+
+
+@pytest.mark.parametrize(('scancode', 'suffix'), KEYPAD_COMPASS, ids=[s for _, s in KEYPAD_COMPASS])
+def test_each_keypad_key_alone_walks_its_compass_direction(
+    scene: mascot_demo.Game, scancode: int, suffix: str
+) -> None:
+    """One keypad key walks its way: 7 9 1 3 are the diagonals nw ne sw se, 8 4 6 2 are n w e s."""
+    hold(scancode)
+
+    frame(scene)
+
+    assert scene.active_owl.current_animation == f'walk_{suffix}'
+
+
+@pytest.mark.parametrize(('scancode', 'suffix'), KEYPAD_COMPASS, ids=[s for _, s in KEYPAD_COMPASS])
+def test_each_keypad_key_with_shift_flies_its_compass_direction(
+    scene: mascot_demo.Game, scancode: int, suffix: str
+) -> None:
+    """Shift with one keypad key flies that way, diagonals included."""
+    hold(scancode, shift=True)
+
+    frame(scene)
+
+    assert scene.active_owl.current_animation == f'fly_{suffix}'
+
+
+def test_a_keypad_diagonal_moves_the_owl_both_ways_at_once(scene: mascot_demo.Game) -> None:
+    """Keypad 9 (north-east) moves the owl right and up, as Up and Right held together do."""
+    start = scene.active_owl.rect.center
+
+    hold(pygame.KSCAN_KP_9)
+    frame(scene)
+
+    moved_x, moved_y = scene.active_owl.rect.center
+    assert moved_x > start[0]
+    assert moved_y < start[1]
+
+
+@pytest.mark.parametrize('owl_index', [0, 1], ids=OWL_NAMES)
+def test_every_owl_has_idle_walk_and_fly_in_all_eight_directions(
+    scene: mascot_demo.Game, owl_index: int
+) -> None:
+    """Each owl has idle_, walk_ and fly_ for s se e ne n nw w sw: 24 looping animations."""
+    owl = scene.owls[owl_index]
+    for pose in ('idle', 'walk', 'fly'):
+        for suffix in COMPASS.values():
+            owl.play(f'{pose}_{suffix}')
+            assert owl.current_animation == f'{pose}_{suffix}'
+            assert owl.frame_count >= 2
 
 
 @pytest.mark.parametrize(('direction', 'suffix'), [(vector, COMPASS[vector]) for vector in COMPASS])

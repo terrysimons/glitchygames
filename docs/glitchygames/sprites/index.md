@@ -145,7 +145,7 @@ with `AnimatedSprite.play`.
 
 | Key | Does |
 | --- | --- |
-| Arrow keys or WASD | move in eight directions (two keys make a diagonal); walks, and stops facing its last direction |
+| Arrow keys, WASD or the numeric keypad | move in eight directions (two keys make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key); walks, and stops facing its last direction |
 | Shift, while moving | fly instead of walk (faster) |
 | `1`-`9`, `0` | play an emote once, facing the viewer: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
 | Tab | switch between Nixie and Grimwire, keeping position, facing and state |
