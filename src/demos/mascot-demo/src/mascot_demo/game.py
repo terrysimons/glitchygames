@@ -87,6 +87,7 @@ OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
     ('Wyrd', 'wyrd.toml'),
     ('Cinder', 'cinder.toml'),
     ('Bramble', 'bramble.toml'),
+    ('Tempest', 'tempest.toml'),
     ('Lich', 'lich.toml'),
     ('Strix', 'strix.toml'),
     ('Glamour', 'glamour.toml'),

@@ -113,6 +113,7 @@ OWL_NAMES = (
     'Wyrd',
     'Cinder',
     'Bramble',
+    'Tempest',
     'Lich',
     'Strix',
     'Glamour',

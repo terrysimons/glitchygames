@@ -42,6 +42,7 @@ SPRITE_WHEEL_PATHS = tuple(
         'wyrd',
         'cinder',
         'bramble',
+        'tempest',
         'lich',
         'strix',
         'glamour',

@@ -47,6 +47,7 @@ OWL_SPRITE_FILE_NAMES = [
     'wyrd.toml',
     'cinder.toml',
     'bramble.toml',
+    'tempest.toml',
     'lich.toml',
     'strix.toml',
     'glamour.toml',
