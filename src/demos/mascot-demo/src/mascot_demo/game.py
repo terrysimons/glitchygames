@@ -1,4 +1,4 @@
-"""The Mascot demo's scene: one of the five Lucid Circuit owls to play with, one at a time.
+"""The Mascot demo's scene: the Lucid Circuit owls to play with, one at a time.
 
 Run it with the ``mascot-demo`` console script or ``python -m mascot_demo``.
 
@@ -7,11 +7,13 @@ Controls:
 * Arrow keys, WASD or the numeric keypad move the owl in eight directions (two keys at once
   make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key each). It
   plays ``walk_<direction>`` while it moves and ``idle_<direction>`` facing where it last went
-  when it stops. Holding Shift while moving plays ``fly_<direction>`` instead, and faster.
+  when it stops. Holding Space while moving plays ``fly_<direction>`` instead, and faster;
+  holding Space alone hovers in place, playing ``fly_<direction>`` facing where it last went.
 * 1 to 9 and 0 play the ten emotes (happy, laugh, love, surprised, confused, sad, angry, sleepy,
   thinking, idea), facing the viewer. An emote plays through once, then the owl returns to
-  ``idle_<direction>``. Moving cancels an emote, and an emote key pressed while a direction key
-  is held does nothing, so a held key never flickers an emote for one frame.
+  ``idle_<direction>``. Moving or Space cancels an emote, and an emote key pressed while a
+  direction key or Space is held does nothing, so a held key never flickers an emote for one
+  frame.
 * Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
   the previous one. The new owl takes over the position, facing and state (walking, flying,
   standing or the emote, which restarts).
@@ -46,8 +48,8 @@ from mascot_demo.controls import (
     FACING_OF_DIRECTION,
     SHIFT_MODIFIERS,
     SWITCH_SCANCODE,
+    fly_is_held,
     held_direction,
-    shift_is_held,
 )
 
 if TYPE_CHECKING:
@@ -116,7 +118,7 @@ LINE_SPACING: Final = 4
 # Pixels between the owl's feet and its name
 NAME_GAP: Final = 6
 LEGEND_LINES: Final[tuple[str, ...]] = (
-    'Arrows / WASD / keypad: move     Shift: fly     Esc: quit',
+    'Arrows / WASD / keypad: move     Space: fly (alone: hover)     Esc: quit',
     'Tab: next owl     Shift+Tab: previous owl',
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
@@ -289,9 +291,9 @@ class Game(Scene):
         super().dt_tick(dt)
         snapshot = current_input()
         horizontal, vertical = held_direction(snapshot=snapshot)
+        flying = fly_is_held(snapshot=snapshot)
         if horizontal or vertical:
             self.facing = FACING_OF_DIRECTION[horizontal, vertical]
-            flying = shift_is_held(snapshot=snapshot)
             self.pose = Pose.FLY if flying else Pose.WALK
             self.emote_name = None
             self.move(
@@ -300,6 +302,10 @@ class Game(Scene):
                 speed=FLY_SPEED if flying else WALK_SPEED,
                 dt=dt,
             )
+        elif flying:
+            # Space alone: hover in place, wings beating, facing where the owl last went
+            self.pose = Pose.FLY
+            self.emote_name = None
         elif self.pose is not Pose.EMOTE or not self.active_owl.is_playing:
             # Standing still: idle, unless an emote is still playing through
             self.pose = Pose.IDLE
@@ -344,13 +350,14 @@ class Game(Scene):
             super().on_key_down_event(event)
 
     def play_emote(self: Self, *, name: str) -> None:
-        """Play an emote through once, facing the viewer, unless a direction key is held.
+        """Play an emote through once, facing the viewer, unless a direction or Space is held.
 
         Args:
             name: The emote's animation name (``emote_happy``).
 
         """
-        if any(held_direction(snapshot=current_input())):
+        snapshot = current_input()
+        if any(held_direction(snapshot=snapshot)) or fly_is_held(snapshot=snapshot):
             return
         self.pose = Pose.EMOTE
         self.emote_name = name

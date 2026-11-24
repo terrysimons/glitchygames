@@ -1,7 +1,7 @@
 [project]
 name = "mascot-demo"
 version = "1.0.0"
-description = "Mascot Demo: the five Lucid Circuit owls (Nixie, Grimwire, Triode, Ohm, Hertz) walking, flying and emoting, built on GlitchyGames"
+description = "Mascot Demo: 33 candidate Lucid Circuit owl mascots walking, flying and emoting, built on GlitchyGames"
 requires-python = ">=3.14,<4.0"
 # What the demo imports: the engine and pygame-ce (decision 10: a member declares its imports)
 dependencies = ["glitchygames>=1.0.0", "pygame-ce"]

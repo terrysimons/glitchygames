@@ -95,7 +95,7 @@ def test_the_sprite_directory_is_inside_the_package():
 
 
 def test_every_owl_sprite_file_is_in_the_package():
-    """The demo's five owls are the five files in the package's sprites folder, and only those."""
+    """The demo's owls are exactly the files in the package's sprites folder, in Tab's order."""
     assert sorted(path.name for path in SPRITES_DIRECTORY.glob('*.toml')) == sorted(
         OWL_SPRITE_FILE_NAMES
     )

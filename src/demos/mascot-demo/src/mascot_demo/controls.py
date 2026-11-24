@@ -105,7 +105,9 @@ EMOTE_SCANCODES: Final[tuple[int, ...]] = (
 EMOTE_OF_SCANCODE: Final[dict[int, str]] = dict(zip(EMOTE_SCANCODES, EMOTE_NAMES, strict=True))
 SWITCH_SCANCODE: Final = pygame.KSCAN_TAB
 
-# Either Shift key held, in a snapshot's modifier bits
+# The fly key: held with a direction the owl flies that way, held alone it hovers in place
+FLY_SCANCODE: Final = pygame.KSCAN_SPACE
+# Either Shift key held, in an event's modifier bits (Shift+Tab: the previous owl)
 SHIFT_MODIFIERS: Final = pygame.KMOD_SHIFT
 
 
@@ -145,14 +147,14 @@ def held_direction(*, snapshot: InputSnapshot) -> tuple[int, int]:
     )
 
 
-def shift_is_held(*, snapshot: InputSnapshot) -> bool:
-    """Return whether either Shift key is held (the owl then flies instead of walking).
+def fly_is_held(*, snapshot: InputSnapshot) -> bool:
+    """Return whether the fly key (Space) is held: the owl flies, or hovers when not moving.
 
     Args:
         snapshot: The frame's polled input.
 
     Returns:
-        True when a Shift modifier bit is set.
+        True when Space is held.
 
     """
-    return bool(snapshot.modifiers & SHIFT_MODIFIERS)
+    return snapshot.scancode_pressed(scancode=FLY_SCANCODE)

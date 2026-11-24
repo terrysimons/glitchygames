@@ -1,7 +1,8 @@
 # Mascot Demo
 
-The Mascot Demo shows the five candidate mascots of Lucid Circuit (the engine's AI platform): the
-owls Nixie, Grimwire, Triode, Ohm and Hertz, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
+The Mascot Demo shows the 33 candidate mascots of Lucid Circuit (the engine's AI platform), owls
+listed in Tab's order in `OWL_FILES` (`src/mascot_demo/game.py`), from Nixie and Grimwire to Púca
+and Ogham, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
 up to 64 colors with partial alpha) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
 at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
@@ -14,7 +15,8 @@ build.
 | --- | --- |
 | Arrow keys or WASD | move in eight directions (two keys at once make a diagonal); plays `walk_<direction>`, and `idle_<direction>` facing the last direction when you stop |
 | Numeric keypad | the same eight directions, one key each, laid out as a compass: 7 `nw`, 8 `n`, 9 `ne`, 4 `w`, 6 `e`, 1 `sw`, 2 `s`, 3 `se` (scancodes, so Num Lock does not matter) |
-| Shift, while moving | plays `fly_<direction>` instead, and moves faster |
+| Space, while moving | plays `fly_<direction>` instead, and moves faster |
+| Space, alone | hovers in place, playing `fly_<direction>` facing the last direction |
 | `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
 | Tab | switch to the next owl (in `OWL_FILES` order; after the last, the first again), keeping position, facing and state |
 | Shift+Tab | switch to the previous owl |
@@ -24,8 +26,8 @@ An emote plays facing the viewer and **plays through once**, then the owl return
 `idle_<direction>` facing where it was. Why once and not until the next key: an emote is a
 reaction, so it ends by itself and leaves the owl in a pose that reads as "standing there" rather
 than frozen on its last frame; with no key to remember, a short loop costs nothing. Moving
-cancels an emote (and an emote key pressed while a direction key is held does nothing, so a held
-key never flickers an emote for one frame). Tab during an emote plays that emote again, from its
+or Space cancels an emote (and an emote key pressed while a direction key or Space is held does
+nothing, so a held key never flickers an emote for one frame). Tab during an emote plays that emote again, from its
 start, on the next owl.
 
 The sprite files, `src/mascot_demo/sprites/<owl>.toml` (one per owl), are package data

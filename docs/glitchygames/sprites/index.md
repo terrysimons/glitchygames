@@ -136,8 +136,8 @@ text `AnimatedSprite.save` writes to its file.
 
 ## The Mascot demo
 
-`uv run mascot-demo` (`src/demos/mascot-demo/`) shows animated sprites in play: the five candidate
-mascots of Lucid Circuit, the owls Nixie, Grimwire, Triode, Ohm and Hertz, each a TOML sprite of 32 by 32 pixel frames
+`uv run mascot-demo` (`src/demos/mascot-demo/`) shows animated sprites in play: the 33 candidate
+mascots of Lucid Circuit, owls from Nixie and Grimwire to Púca and Ogham, each a TOML sprite of 32 by 32 pixel frames
 with 34 animations (`idle_`, `walk_` and `fly_` in each of the eight directions `s`, `se`, `e`,
 `ne`, `n`, `nw`, `w`, `sw`, and ten emotes). The sprite files are package data, loaded with
 `SpriteFactory.load_sprite` and drawn at a whole `scale`; the scene picks the animation by name
@@ -146,14 +146,14 @@ with `AnimatedSprite.play`.
 | Key | Does |
 | --- | --- |
 | Arrow keys, WASD or the numeric keypad | move in eight directions (two keys make a diagonal; keypad 7, 9, 1 and 3 are the diagonals on one key); walks, and stops facing its last direction |
-| Shift, while moving | fly instead of walk (faster) |
+| Space | fly instead of walk (faster); held alone, hover in place |
 | `1`-`9`, `0` | play an emote once, facing the viewer: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
 | Tab, Shift+Tab | switch to the next or previous owl, keeping position, facing and state |
 | Esc | quit (the engine's own key) |
 
 An emote plays through once and then the owl returns to `idle_<direction>`: an emote is a
 reaction, so it should end by itself rather than hold the owl on its last frame, and any
-movement key cancels it. Movement runs in `dt_tick` by the frame's `dt`, and the held keys come
+movement key or Space cancels it. Movement runs in `dt_tick` by the frame's `dt`, and the held keys come
 from `current_input()`, so a replay of a run moves the owl the same way. Its package
 (`mascot_demo`) is a member of the demos layer: see [Games as their own
 packages](../../architecture/game_packages.md).

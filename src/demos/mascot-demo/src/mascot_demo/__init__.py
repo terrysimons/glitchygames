@@ -1,4 +1,4 @@
-"""Mascot Demo: Lucid Circuit's five candidate owls, Nixie, Grimwire, Triode, Ohm and Hertz.
+"""Mascot Demo: Lucid Circuit's candidate owl mascots, from Nixie and Grimwire to Púca and Ogham.
 
 Run it with the ``mascot-demo`` console script or ``python -m mascot_demo``. See ``game.py`` for
 the controls.
