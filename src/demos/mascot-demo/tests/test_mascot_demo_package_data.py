@@ -6,6 +6,8 @@ check that one fails is reported, not worked around.
 
 from __future__ import annotations
 
+import tomllib
+import unicodedata
 from pathlib import Path
 
 import pygame
@@ -99,7 +101,45 @@ def test_every_owl_sprite_file_is_in_the_package():
     assert sorted(path.name for path in SPRITES_DIRECTORY.glob('*.toml')) == sorted(
         OWL_SPRITE_FILE_NAMES
     )
-    assert [file_name for _name, file_name in game.OWL_FILES] == OWL_SPRITE_FILE_NAMES
+    assert list(game.OWL_FILES) == OWL_SPRITE_FILE_NAMES
+
+
+def sprite_name(path: Path) -> str:
+    """Return the name a sprite file gives itself, in its [sprite] table.
+
+    Returns:
+        The name.
+
+    """
+    return tomllib.loads(path.read_bytes().decode('utf-8'))['sprite']['name']
+
+
+def folded(name: str) -> str:
+    """Return a name as a reader tells it apart: no case and no accents (Púca and PUCA match).
+
+    Returns:
+        The folded name.
+
+    """
+    decomposed = unicodedata.normalize('NFKD', name.casefold())
+    return ''.join(character for character in decomposed if not unicodedata.combining(character))
+
+
+def test_each_owl_file_names_its_owl_for_display():
+    """Each file's [sprite] name is the owl's display name, capitalized: never the file's stem."""
+    for path in SPRITE_FILES:
+        name = sprite_name(path)
+        assert name.strip() == name
+        assert name[0].isupper(), path.name
+        assert name != path.stem
+
+
+def test_no_two_owls_share_a_name_or_a_file():
+    """Names are unique ignoring case and accents, and so are the file stems."""
+    names = [folded(sprite_name(path)) for path in SPRITE_FILES]
+    assert len(set(names)) == len(names)
+    stems = [path.stem.casefold() for path in SPRITE_FILES]
+    assert len(set(stems)) == len(stems)
 
 
 @pytest.mark.usefixtures('real_display')

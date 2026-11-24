@@ -241,9 +241,15 @@ def held_keys(family: str, *, left: bool, right: bool, up: bool, down: bool) -> 
     return tuple(keys[direction] for direction, asked in wanted.items() if asked)
 
 
-def test_the_demo_offers_every_owl_in_order(scene: mascot_demo.Game) -> None:
-    """Tab's order is OWL_NAMES: Nixie and Grimwire first, Púca and Ogham last."""
-    assert [name for name, _file_name in mascot_demo.game.OWL_FILES] == list(OWL_NAMES)
+def test_the_demo_offers_every_owl_in_order_by_the_name_in_its_file(
+    scene: mascot_demo.Game,
+) -> None:
+    """Tab's order is OWL_NAMES, and each name shown is the one its sprite file gives itself."""
+    shown = []
+    for _ in OWL_NAMES:
+        shown.append((scene.active_owl.name, scene.name_line.text))
+        scene.switch_owl(step=1)
+    assert shown == [(name, name) for name in OWL_NAMES]
 
 
 def test_only_nixie_is_loaded_and_shown_at_the_start(scene: mascot_demo.Game) -> None:

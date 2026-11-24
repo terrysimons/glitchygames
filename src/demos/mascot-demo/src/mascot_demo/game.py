@@ -60,41 +60,41 @@ if TYPE_CHECKING:
 
 # The sprite files, package data read through the package's own path (never the repository's)
 SPRITE_DIRECTORY: Final = Path(__file__).parent / 'sprites'
-# The owls, in Tab's order: (name shown, sprite file)
-OWL_FILES: Final[tuple[tuple[str, str], ...]] = (
-    ('Nixie', 'nixie.toml'),
-    ('Grimwire', 'grimwire.toml'),
-    ('Triode', 'triode.toml'),
-    ('Ohm', 'ohm.toml'),
-    ('Hertz', 'hertz.toml'),
-    ('Kelvin', 'kelvin.toml'),
-    ('Henry', 'henry.toml'),
-    ('Watt', 'watt.toml'),
-    ('Farad', 'farad.toml'),
-    ('Joule', 'joule.toml'),
-    ('Diode', 'diode.toml'),
-    ('Relay', 'relay.toml'),
-    ('Fuse', 'fuse.toml'),
-    ('Patch', 'patch.toml'),
-    ('Hex', 'hex.toml'),
-    ('Qubit', 'qubit.toml'),
-    ('Ferro', 'ferro.toml'),
-    ('Byte', 'byte.toml'),
-    ('Retort', 'retort.toml'),
-    ('Argent', 'argent.toml'),
-    ('Athanor', 'athanor.toml'),
-    ('Augur', 'augur.toml'),
-    ('Nyx', 'nyx.toml'),
-    ('Cantrip', 'cantrip.toml'),
-    ('Wyrd', 'wyrd.toml'),
-    ('Cinder', 'cinder.toml'),
-    ('Bramble', 'bramble.toml'),
-    ('Tempest', 'tempest.toml'),
-    ('Lich', 'lich.toml'),
-    ('Strix', 'strix.toml'),
-    ('Glamour', 'glamour.toml'),
-    ('Púca', 'puca.toml'),
-    ('Ogham', 'ogham.toml'),
+# The owls' sprite files, in Tab's order; each file names its own owl ([sprite] name)
+OWL_FILES: Final[tuple[str, ...]] = (
+    'nixie.toml',
+    'grimwire.toml',
+    'triode.toml',
+    'ohm.toml',
+    'hertz.toml',
+    'kelvin.toml',
+    'henry.toml',
+    'watt.toml',
+    'farad.toml',
+    'joule.toml',
+    'diode.toml',
+    'relay.toml',
+    'fuse.toml',
+    'patch.toml',
+    'hex.toml',
+    'qubit.toml',
+    'ferro.toml',
+    'byte.toml',
+    'retort.toml',
+    'argent.toml',
+    'athanor.toml',
+    'augur.toml',
+    'nyx.toml',
+    'cantrip.toml',
+    'wyrd.toml',
+    'cinder.toml',
+    'bramble.toml',
+    'tempest.toml',
+    'lich.toml',
+    'strix.toml',
+    'glamour.toml',
+    'puca.toml',
+    'ogham.toml',
 )
 
 # The screen behind the owl: a gunmetal blue, dark enough for the owls' glow to read and light
@@ -218,6 +218,9 @@ class Game(Scene):
     def _load_owl(self: Self, *, index: int) -> AnimatedSprite:
         """Load one owl from its sprite file and add it to the scene at the demo's scale.
 
+        The name shown is the one the file gives itself (its ``[sprite]`` ``name``), never one
+        kept in this module.
+
         Args:
             index: Its place in ``OWL_FILES``.
 
@@ -225,9 +228,7 @@ class Game(Scene):
             The owl.
 
         """
-        name, file_name = OWL_FILES[index]
-        owl = SpriteFactory.load_sprite(filename=str(SPRITE_DIRECTORY / file_name))
-        owl.name = name
+        owl = SpriteFactory.load_sprite(filename=str(SPRITE_DIRECTORY / OWL_FILES[index]))
         owl.scale = self.owl_scale
         # Always redrawn: the owl moves by setting its rect, which marks nothing dirty itself
         owl.dirty = 2
