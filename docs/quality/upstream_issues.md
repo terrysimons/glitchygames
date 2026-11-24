@@ -10,6 +10,78 @@ workaround and move the entry to the Fixed section.
 
 ## Open
 
+### pygame-ce's mixer frees a queued Sound while it is still referenced (re-entrant `endsound_callback`)
+
+Found 2026-11-24. The golden-traces test (`tests/world/test_golden_traces.py`, Mr. Muncher)
+segfaulted in about half the group runs once main's #269 changed the timing between its two
+games: heap corruption, detected later in `pymalloc` (the next `pygame.Rect` allocation; a Sound
+and a Rect share a size class).
+
+**Versions**: pygame-ce 2.5.8, SDL 2.32.10, SDL_mixer 2.8.2, CPython 3.15.1, macOS arm64;
+`SDL_AUDIODRIVER=dummy` is enough.
+
+**Cause**: `Channel.play(C)` on a channel still playing Sound A, with Sound B queued, when
+pygame's channel table holds the only reference to A. `Mix_PlayChannelTimed` ends A and calls
+`endsound_callback`, which runs `Py_XSETREF(channeldata[channel].sound,
+channeldata[channel].queue)` and only then clears `queue`. Releasing A runs `sound_dealloc` →
+`Mix_FreeChunk(A)`, and SDL_mixer halts every channel still playing A, calling
+`endsound_callback` again, nested, for the same channel. The nested call finds `sound == queue ==
+B` with one reference between them and releases B; the outer call and `chan_play` then release it
+again. All on the main thread (a C stack at the second free shows the nesting): re-entrancy, not
+a data race.
+
+**Measurements**: the code before #269, 0 of 15 single-test runs crashed; at #269, 11 of 20; the
+lighting branch's timing hid it (0 of 10). A probe caught the bad free in exactly the runs that
+crashed.
+
+**Reproduction** (deterministic, 5 of 5 runs; no glitchygames code):
+
+```python
+import weakref
+
+import numpy as np
+import pygame
+
+pygame.mixer.init(frequency=44100, size=-16, channels=2, buffer=512)
+
+
+def one_second_sound():
+    return pygame.sndarray.make_sound(np.full((44100, 2), 500, dtype=np.int16))
+
+
+channel = pygame.mixer.Channel(0)
+channel.play(one_second_sound())  # A: referenced only by pygame's channel table
+sound_b = one_second_sound()  # B: this script keeps a reference for the whole run
+channel.queue(sound_b)
+freed = []
+watch = weakref.ref(sound_b, lambda _reference: freed.append(True))
+channel.play(one_second_sound())  # C, while A still plays
+print('BUG: Sound B was freed while still referenced' if freed else 'ok: Sound B is alive')
+```
+
+**Workaround here**: the engine's live voices keep their own reference to every Sound they play or
+queue until the channel has moved past it, so pygame's table never holds the last reference and
+`endsound_callback` never deallocates inside itself; a regression test built from the
+reproduction holds it.
+
+**Fix to propose upstream**: update both slots, then release the old Sound:
+
+```c
+PyObject *old_sound = channeldata[channel].sound;
+channeldata[channel].sound = channeldata[channel].queue;
+channeldata[channel].queue = NULL;
+Py_XDECREF(old_sound);
+```
+
+Two related defects in the same file, not triggered here: `chan_play` indexes
+`channeldata[channelnum]` without checking for `-1` (`Mix_PlayChannelTimed`'s failure value), and
+`chan_queue`'s first branch assigns `channeldata[n].sound` without releasing the previous value (a
+leaked reference).
+
+**Drafted issue text**: the title "`Channel.play()` over a playing Sound with a Sound queued frees
+the queued Sound while it is still referenced (re-entrant `endsound_callback`)", then the
+versions, the reproduction, the cause and the suggested fix above, and the two related defects.
+
 ### `mkdocs serve` keeps every rebuild alive (griffe and mkdocstrings-python)
 
 Found 2026-10-24, BUGS.md #213. A local `mkdocs serve` (`nox -s docs-serve`) was at 14.5 GB.

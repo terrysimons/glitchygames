@@ -1753,6 +1753,15 @@ drafted issue text. Not posted yet:
 - griffe's `_dataclass_parameters` and mkdocstrings-python's `_test_existing_template` caches
   keep every `mkdocs serve` rebuild alive (BUGS.md #213; worked around in
   `scripts/mkdocs_hooks.py`'s `on_post_build`).
+- pygame-ce's mixer frees a queued Sound while it is still referenced (re-entrant
+  `endsound_callback`; worked around in the engine's live voices). The owner, 2026-11-24: fix it
+  upstream too, with a test that proves it: a pull request to pygame-ce that reorders
+  `endsound_callback` (both slots updated before the old Sound is released) and adds the
+  reproduction as a regression test in pygame-ce's own mixer tests, failing before the fix and
+  passing after; the same PR, or a second, can fix `chan_play`'s unchecked `-1` and
+  `chan_queue`'s leaked reference, each with its own test. Evidence, reproduction and the drafted
+  issue text are in `docs/quality/upstream_issues.md`. Posting anything upstream waits for the
+  owner's yes.
 
 ## Documentation scrub (user request, 2026-11-02)
 
@@ -2125,6 +2134,32 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
      waterfalls, fire, lava, signs). For Zombies, the TV's glow or the laser's shimmer.
   3. Palette fades and flashes: a fade steps each color down its color space's levels (the NES's
      way); a hit flash swaps to an all-white map for a frame.
+
+## Engine lighting follow-ups (plans/2026-11-23-engine-lighting.md)
+
+- **A water puddle that mirrors whatever walks over it** (the owner, 2026-11-24: "With our physics
+  and work there build a puddle of water that can show a mirror of whatever is walking over top of
+  it"). A puddle is a game object (a sprite, per the every-object-is-a-sprite rule) whose surface
+  shows the sprites standing on or above it, upside down. What it would build on, and what it needs:
+  - **The reflection:** each sprite over the puddle drawn flipped top to bottom, its feet at the
+    puddle's surface line, clipped to the puddle's shape, and dimmed and tinted toward the water's
+    color. The engine owns horizontal mirroring (`AnimatedSprite.mirrored`, applied when the image
+    is built); a vertical flip is a new look option of the same kind, or the puddle draws it.
+  - **Lit like everything else:** the reflected sprite is the lit frame (the pre-repaint lighting
+    step, so it matches what is drawn above it), and the water's own surface can take the lighting
+    stages: a flat-plate height with a ripple height field gives normals, so a torch makes a
+    highlight on the water and the reflection follows it.
+  - **Ripples from the physics:** a sprite stepping into or moving over the puddle disturbs it (its
+    speed from the physics body); the ripples distort the reflection (rows shifted sideways by the
+    ripple's slope) and fade. Ripple state is gameplay-visible art, so it advances from served time
+    (`dt`) and named random streams, never the wall clock, so replays draw it the same.
+  - **Order and cost:** the reflection is drawn after the sprites move and before the repaint (the
+    lighting step's place in the frame), only for sprites whose rect overlaps the puddle, and cached
+    while nothing over it changes, like the lit-frame cache.
+  - **Replays:** the reflection is drawn, not state: recordings compare rects and visibility, so it
+    changes no golden; a test checks the drawn pixels instead.
+  - **First home:** the Mascot demo's lit scene (sub-plan 3 of the lighting plan): an owl walking
+    and flying over a puddle under a moving light.
 
 ## Refresh-aware rendering and fixed simulation (the owner, 2026-11-17)
 
