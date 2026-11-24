@@ -15,6 +15,7 @@ from clockwork_keep import sounds as clockwork_sounds
 from clockwork_keep.constants import (
     CLOCK_START_SECONDS,
     COG_SILVER_POINTS,
+    COG_SIZE,
     ELEVATOR_ASCENT_RUMBLE_LOW,
     GRAVITY,
     GROUND_SNAP_TOLERANCE,
@@ -28,7 +29,14 @@ from clockwork_keep.constants import (
     PLAYFIELD_LEFT,
     PLAYFIELD_RIGHT,
 )
-from clockwork_keep.drawing import clock_hand_angles
+from clockwork_keep.drawing import (
+    COG_TOOTH_STEP,
+    PLATFORM_THEMES,
+    TINKER_RUNNING_POSES,
+    clock_hand_angles,
+    draw_cog_collectible,
+    draw_tinker,
+)
 from clockwork_keep.game import (
     ELEVATOR_STOP_BOUNCE,
     ELEVATOR_STOP_RATTLE,
@@ -43,6 +51,7 @@ from clockwork_keep.levels import (
     FLOOR_GEAR_WORKS,
 )
 from clockwork_keep.player import Tinker
+from clockwork_keep.sprite_art import fitted_surface, load_static_surface
 from clockwork_keep.terrain import Elevator, MovingGear, Platform
 from glitchygames.audio.exceptions import AudioUnavailableError
 from glitchygames.audio.live import LiveAudio, LiveStream
@@ -843,14 +852,14 @@ class TestMovingGear:
         gear = MovingGear(world_x=100.0, world_y=200.0, groups=pygame.sprite.LayeredDirty())
 
         assert gear.image.get_size() == (40, 10)
-        tooth_color = (120, 110, 90, 255)
-        body_color = (140, 130, 110, 255)
-        # A tooth every 8 px (4 px wide, 2 px tall), body color between and below them
-        assert tuple(gear.image.get_at((0, 0))) == tooth_color
-        assert tuple(gear.image.get_at((3, 1))) == tooth_color
-        assert tuple(gear.image.get_at((32, 0))) == tooth_color
-        assert tuple(gear.image.get_at((5, 0))) == body_color
-        assert tuple(gear.image.get_at((0, 2))) == body_color
+        tile = load_static_surface(sprite_name='moving_gear')
+        # A tooth every 8 px (4 px wide, 2 px tall) as the sprite file draws them, the tile
+        # repeating across the width; teeth and the gaps between them are different pixels
+        for gear_x, gear_y in [(0, 0), (3, 1), (32, 0), (5, 0), (0, 2), (39, 9)]:
+            assert tuple(gear.image.get_at((gear_x, gear_y))) == tuple(
+                tile.get_at((gear_x % 8, gear_y if gear_y < 3 else gear_y + 6))
+            )
+        assert tuple(gear.image.get_at((0, 0))) != tuple(gear.image.get_at((5, 0)))
         assert (gear.world_x, gear.world_y) == (100.0, 200.0)
 
     def test_gear_moves_on_a_sine_path_about_its_centre(self):
@@ -1105,18 +1114,20 @@ class TestClockFaceMovingGear:
         )
         assert gear.visible
         assert gear.rect.topleft == (gear_left, gear_top)
-        body_color = (140, 130, 110)
-        tooth_color = (120, 110, 90)
+        tile = load_static_surface(sprite_name='moving_gear')
+        tooth_color = tuple(tile.get_at((0, 0)))[:3]
+        gap_color = tuple(tile.get_at((5, 0)))[:3]
         gear_width, gear_height = gear.image.get_size()
-        # Teeth on its top edge, the body below them and between them, nothing just outside it
+        # Teeth on its top edge, the gap between them, the sprite's own bottom-right pixel,
+        # and nothing just outside it
         assert tuple(screen.get_at((gear_left, gear_top)))[:3] == tooth_color
-        assert tuple(screen.get_at((gear_left + 5, gear_top)))[:3] == body_color
+        assert tuple(screen.get_at((gear_left + 5, gear_top)))[:3] == gap_color
         assert (
             tuple(screen.get_at((gear_left + gear_width - 1, gear_top + gear_height - 1)))[:3]
-            == body_color
+            == tuple(tile.get_at((7, 15)))[:3]
         )
-        assert tuple(screen.get_at((gear_left - 1, gear_top + 5)))[:3] != body_color
-        assert tuple(screen.get_at((gear_left, gear_top + gear_height)))[:3] != body_color
+        assert tuple(screen.get_at((gear_left - 1, gear_top + 5)))[:3] != tooth_color
+        assert tuple(screen.get_at((gear_left, gear_top + gear_height)))[:3] != tooth_color
 
 
 class TestTinkerControls:
@@ -1651,3 +1662,160 @@ def test_a_refused_high_score_table_still_shows_this_climb_and_saves_nothing(cap
     assert shown == [{'score': 70, 'floor': 4}]
     assert [call[0] for call in saves.calls] == ['load', 'load']
     assert len([record for record in caplog.records if record.levelno == logging.ERROR]) == 1
+
+
+# Every object's visible footprint is what the primitive drawing it replaced had, so the
+# hitbox (the image's visible pixels) and every collision are unchanged. These are the old
+# drawing's measured bounding rects: running (x, width) by (leg, arm) offset, facing right;
+# every pose is 3 down from the top and 39 tall.
+OLD_RUNNING_TINKER_FOOTPRINT = {
+    (-3, 2): (2, 26),
+    (-2, 2): (2, 26),
+    (-2, 1): (3, 25),
+    (-1, 1): (3, 25),
+    (-1, 0): (4, 24),
+    (0, 0): (4, 24),
+    (1, 0): (4, 24),
+    (1, -1): (5, 23),
+    (2, -1): (5, 23),
+    (2, -2): (6, 22),
+    (3, -2): (5, 23),
+}
+OLD_STANDING_TINKER_FOOTPRINT = (4, 24)
+# The sprite loader leaves the key color in a frame's pixels and skips it when blitting
+TRANSPARENCY_KEY = (255, 0, 255)
+
+
+class TestSpriteFootprints:
+    """The sprites' visible pixels cover exactly the rects the drawn objects had."""
+
+    @pytest.fixture(autouse=True)
+    def _display(self):
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=SCREEN_SIZE)
+
+    @staticmethod
+    def _tinker_bounds(*, state, facing_right, animation_timer):
+        image = pygame.Surface((28, 44), pygame.SRCALPHA)
+        draw_tinker(image, state, facing_right=facing_right, animation_timer=animation_timer)
+        return tuple(image.get_bounding_rect())
+
+    @staticmethod
+    def _expected_tinker_bounds(*, footprint, facing_right):
+        left, width = footprint
+        return (left if facing_right else 28 - left - width, 3, width, 39)
+
+    @pytest.mark.parametrize('facing_right', [True, False])
+    @pytest.mark.parametrize('state', ['idle', 'jumping', 'falling'])
+    def test_a_standing_or_airborne_tinker_covers_the_old_rect(self, state, facing_right):
+        assert self._tinker_bounds(
+            state=state, facing_right=facing_right, animation_timer=1.3
+        ) == self._expected_tinker_bounds(
+            footprint=OLD_STANDING_TINKER_FOOTPRINT, facing_right=facing_right
+        )
+
+    @pytest.mark.parametrize('facing_right', [True, False])
+    def test_a_running_tinker_covers_the_old_rect_at_every_instant_of_the_swing(self, facing_right):
+        reached = set()
+        for step in range(2000):
+            timer = step * 0.0007
+            swing = math.sin(timer * 8.0)
+            pose = (round(swing * 3), round(-swing * 2))
+            reached.add(pose)
+            assert self._tinker_bounds(
+                state='running', facing_right=facing_right, animation_timer=timer
+            ) == self._expected_tinker_bounds(
+                footprint=OLD_RUNNING_TINKER_FOOTPRINT[pose], facing_right=facing_right
+            )
+        # The running frames are exactly the poses a swing makes, in the sprite file's order
+        assert reached == set(OLD_RUNNING_TINKER_FOOTPRINT)
+        assert set(TINKER_RUNNING_POSES) == reached
+        assert len(set(TINKER_RUNNING_POSES)) == len(TINKER_RUNNING_POSES)
+
+    @pytest.mark.parametrize('cog_type', ['bronze', 'silver', 'gold'])
+    def test_a_cog_fills_its_whole_square_at_every_angle(self, cog_type):
+        for step in range(64):
+            image = pygame.Surface((COG_SIZE, COG_SIZE), pygame.SRCALPHA)
+            draw_cog_collectible(image, cog_type, rotation=step * COG_TOOTH_STEP / 16)
+            assert tuple(image.get_bounding_rect()) == (0, 0, COG_SIZE, COG_SIZE)
+            # The axle hole stays open: a cog is not a solid disc
+            assert image.get_at((COG_SIZE // 2, COG_SIZE // 2)).a == 0
+
+    def test_a_cog_turns_through_its_frames_and_back_to_the_first(self):
+        def drawn(rotation):
+            image = pygame.Surface((COG_SIZE, COG_SIZE), pygame.SRCALPHA)
+            draw_cog_collectible(image, 'gold', rotation=rotation)
+            return pygame.image.tobytes(image, 'RGBA')
+
+        views = {drawn(step * COG_TOOTH_STEP / 8) for step in range(8)}
+        assert len(views) == 8
+        assert drawn(COG_TOOTH_STEP) == drawn(0.0)
+
+    @pytest.mark.parametrize('theme', PLATFORM_THEMES)
+    @pytest.mark.parametrize('width', [20, 37, 100, 600])
+    def test_a_platform_is_a_solid_rect_of_its_width(self, theme, width):
+        platform = Platform(
+            world_x=0.0, world_y=0.0, width=width, theme=theme, groups=pygame.sprite.LayeredDirty()
+        )
+
+        assert platform.image.get_size() == (width, 12)
+        assert tuple(platform.image.get_bounding_rect()) == (0, 0, width, 12)
+        assert all(platform.image.get_at((x, y)).a == 255 for x in range(width) for y in range(12))
+
+    def test_the_elevator_car_is_a_solid_rect(self):
+        car = Elevator(world_x=0.0, world_y=0.0, groups=pygame.sprite.LayeredDirty())
+
+        assert car.image.get_size() == (60, 8)
+        assert all(car.image.get_at((x, y)).a == 255 for x in range(60) for y in range(8))
+
+    @pytest.mark.parametrize('size', [24, 40, 64])
+    def test_a_moving_gear_is_a_solid_rect_of_its_size(self, size):
+        gear = MovingGear(world_x=0.0, world_y=0.0, groups=pygame.sprite.LayeredDirty(), size=size)
+
+        assert gear.image.get_size() == (size, size // 4)
+        assert all(
+            gear.image.get_at((x, y)).a == 255 for x in range(size) for y in range(size // 4)
+        )
+
+    def test_a_fitted_surface_repeats_the_tile_and_keeps_its_edge_rows(self):
+        tile = pygame.Surface((2, 5), pygame.SRCALPHA)
+        for row in range(5):
+            for column in range(2):
+                tile.set_at((column, row), (row * 10, column, 0, 255))
+
+        fitted = fitted_surface(tile=tile, size=(5, 8), top_rows=1, bottom_rows=1)
+
+        # Wide: the tile repeats and its last copy is cropped at the right edge
+        assert [fitted.get_at((x, 0)).g for x in range(5)] == [0, 1, 0, 1, 0]
+        # Tall: the top row and the bottom row stay, the rows between repeat
+        assert [fitted.get_at((0, y)).r for y in range(8)] == [0, 10, 20, 30, 10, 20, 30, 40]
+
+    def test_the_background_gears_and_the_dial_are_blits_of_their_sprite_files(self):
+        gear_surface = pygame.Surface((800, 480), pygame.SRCALPHA)
+        clockwork_game.draw_gear_background(gear_surface, 0.0, 0.0)
+        gear = load_static_surface(sprite_name='background_gear')
+        # The gear centered at (250, 200), wholly on the surface: each visible pixel is the
+        # sprite's own
+        left, top = 250 - gear.get_width() // 2, 200 - gear.get_height() // 2
+        visible = [
+            (x, y)
+            for x in range(gear.get_width())
+            for y in range(gear.get_height())
+            if tuple(gear.get_at((x, y)))[:3] != TRANSPARENCY_KEY
+        ]
+        assert visible
+        assert all(
+            tuple(gear_surface.get_at((left + x, top + y))) == tuple(gear.get_at((x, y)))
+            for x, y in visible
+        )
+
+        clock_surface = pygame.Surface((800, 480), pygame.SRCALPHA)
+        clockwork_game.draw_clock_background(clock_surface, 0.0, 0.0)
+        dial = load_static_surface(sprite_name='clock_face')
+        center_x, center_y = 400, 240
+        assert dial.get_size() == (241, 241)
+        # The dial's ring (radius 120, 3 wide) is where the sprite puts it
+        ring_pixel = clock_surface.get_at((center_x, center_y - 120))
+        assert tuple(ring_pixel) == tuple(dial.get_at((120, 0)))

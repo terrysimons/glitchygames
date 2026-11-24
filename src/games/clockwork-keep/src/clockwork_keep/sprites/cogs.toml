@@ -1,0 +1,694 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "cogs"
+description = """The three cogs: bronze, silver and gold, a gear spinning through eight frames (one tooth step)"""
+tags = ["pickup", "cog"]
+profile = "8-bit+"
+
+[[animation]]
+namespace = "bronze"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 0
+pixels = """
+.....ab..ca.....
+...ccdb..ccef...
+....acggcdgf....
+.c..cceeeebf..g.
+.caceegbbgeeggb.
+adccebaaaagecgbh
+bbgegaa..eeaeehh
+..geba....eceh..
+..ceba....ecef..
+ccdegae..eeaegee
+acgbegeeeecebbfh
+.effeeaccaeehhh.
+.f..gceeeebh..h.
+....ggehfgbh....
+...gbbh..efhh...
+.....hh..eh.....
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 1
+pixels = """
+.....cab..c.....
+....cicb..cge...
+.....cgggcdbf...
+.ca.cdeeeegh....
+.cdaeegbbgeeb.g.
+ggccebaaaagecgae
+..gegaa..eeaegbh
+..ceba....eceehh
+ccdeba....eceh..
+acgegae..eeaef..
+bgfbegeeeecebbff
+.f.beeaccaeeheh.
+....ageeeeeh.hh.
+...acehfggh.....
+...beh..bbfh....
+.....h..efh.....
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 2
+pixels = """
+.....cab........
+.....cdb..cab...
+..a..caggaicbf..
+.ciacdeeeeabh...
+.adceegbbgeef...
+.gaaebaaaagegggb
+..gegaa..eeaeabh
+..ceba....eceehh
+ccdeba....eceh..
+acgegae..eeaef..
+beegegeeeecegbf.
+...geeaccaeebeh.
+...acgeeeeehhfh.
+..acbfhfggh..h..
+...ehh..beh.....
+........ehh.....
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 3
+pixels = """
+.....ccab.......
+......ccb..ag...
+..ca.cdgggadgf..
+.cidadeeeecgeh..
+.acceegbbgeeh...
+..gcebaaaagebb.b
+..cegaa..eeaecbe
+ccdeba....ecegeh
+adgeba....eceehh
+bebegae..eeaeh..
+e.bcegeeeecebf..
+...aeeaccaeebbf.
+..adgbeeeeehefh.
+..ggfhfggeh.hh..
+...fh..bbh......
+.......efhh.....
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 4
+pixels = """
+......ccgb......
+...a..cdab..a...
+..cdacdagggacb..
+.addcceeeeccgbf.
+..aceegbbgeebh..
+..ccebaaaagebf..
+ccdegaa..eeaegbe
+cdaeba....eceagf
+gageba....ecegfh
+bbgegae..eeaeehh
+..gcegeeeecebh..
+..aceeaccaeebh..
+.acgbbeeeebbeeh.
+..bbhfgagehheh..
+...f..bgfh..h...
+......efhh......
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 5
+pixels = """
+.......cabe.....
+...ca..cde......
+..cicgcdgbb.ag..
+..adcceeeecadgf.
+...aeegbbgeegfh.
+c.cdebaaaagebh..
+ccdegaa..eeaef..
+acgeba....ecegbe
+bbgeba....ecegbf
+..gegae..eeaeehh
+..acegeeeeceeh.h
+.adgeeaccaeeh...
+.ggehbeeeebbeh..
+..fh.bcgehfbfh..
+......beh..fh...
+.....behh.......
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 6
+pixels = """
+........cab.....
+...cag..cce.....
+..aidagcdge..a..
+...acaeeeeggace.
+...ceegbbgeecbh.
+cccdebaaaagegfh.
+adaegaa..eeaeh..
+bbgeba....ecef..
+..geba....ecegbe
+..aegae..eeaegeh
+.ciaegeeeeceehhh
+.acbeeaccaeeh...
+.bbhfgeeeegbh...
+..f..gaehfbefh..
+.....gbh..fhh...
+.....bhh........
+"""
+
+[[animation.frame]]
+namespace = "bronze"
+frame_index = 7
+pixels = """
+.....g..cab.....
+...ccg..ccgf....
+...adcgcdgf.....
+....aceeeebb.ab.
+.c.ceegbbgeeace.
+cicdebaaaagegehh
+acgegaa..eeaeh..
+bbgeba....ecef..
+..geba....ecegbe
+..cegae..eeaegbf
+ccdgegeeeeceehfh
+.gbheeaccaeeh.h.
+.ef.bceeeebh....
+.....ggehfbeh...
+....gabh..fhh...
+.....ehh..f.....
+"""
+
+[[animation]]
+namespace = "silver"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 0
+pixels = """
+.....jk..lj.....
+...llmk..llno...
+....jlpplmpo....
+.l..llnnnnko..p.
+.ljlnnpkkpnnppk.
+jmllnkjjjjpnlpkq
+kkpnpjj..nnjnnqq
+..pnkj....nlnq..
+..lnkj....nlno..
+llmnpjn..nnjnpnn
+jlpknpnnnnlnkkoq
+.noonnjlljnnqqq.
+.o..plnnnnkq..q.
+....ppnqopkq....
+...pkkq..noqq...
+.....qq..nq.....
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 1
+pixels = """
+.....ljk..l.....
+....lrlk..lpn...
+.....lppplmko...
+.lj.lmnnnnpq....
+.lmjnnpkkpnnk.p.
+ppllnkjjjjpnlpjn
+..pnpjj..nnjnpkq
+..lnkj....nlnnqq
+llmnkj....nlnq..
+jlpnpjn..nnjno..
+kpoknpnnnnlnkkoo
+.o.knnjlljnnqnq.
+....jpnnnnnq.qq.
+...jlnqoppq.....
+...knq..kkoq....
+.....q..noq.....
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 2
+pixels = """
+.....ljk........
+.....lmk..ljk...
+..j..ljppjrlko..
+.lrjlmnnnnjkq...
+.jmlnnpkkpnno...
+.pjjnkjjjjpnpppk
+..pnpjj..nnjnjkq
+..lnkj....nlnnqq
+llmnkj....nlnq..
+jlpnpjn..nnjno..
+knnpnpnnnnlnpko.
+...pnnjlljnnknq.
+...jlpnnnnnqqoq.
+..jlkoqoppq..q..
+...nqq..knq.....
+........nqq.....
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 3
+pixels = """
+.....lljk.......
+......llk..jp...
+..lj.lmpppjmpo..
+.lrmjmnnnnlpnq..
+.jllnnpkkpnnq...
+..plnkjjjjpnkk.k
+..lnpjj..nnjnlkn
+llmnkj....nlnpnq
+jmpnkj....nlnnqq
+knknpjn..nnjnq..
+n.klnpnnnnlnko..
+...jnnjlljnnkko.
+..jmpknnnnnqnoq.
+..ppoqoppnq.qq..
+...oq..kkq......
+.......noqq.....
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 4
+pixels = """
+......llpk......
+...j..lmjk..j...
+..lmjlmjpppjlk..
+.jmmllnnnnllpko.
+..jlnnpkkpnnkq..
+..llnkjjjjpnko..
+llmnpjj..nnjnpkn
+lmjnkj....nlnjpo
+pjpnkj....nlnpoq
+kkpnpjn..nnjnnqq
+..plnpnnnnlnkq..
+..jlnnjlljnnkq..
+.jlpkknnnnkknnq.
+..kkqopjpnqqnq..
+...o..kpoq..q...
+......noqq......
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 5
+pixels = """
+.......ljkn.....
+...lj..lmn......
+..lrlplmpkk.jp..
+..jmllnnnnljmpo.
+...jnnpkkpnnpoq.
+l.lmnkjjjjpnkq..
+llmnpjj..nnjno..
+jlpnkj....nlnpkn
+kkpnkj....nlnpko
+..pnpjn..nnjnnqq
+..jlnpnnnnlnnq.q
+.jmpnnjlljnnq...
+.ppnqknnnnkknq..
+..oq.klpnqokoq..
+......knq..oq...
+.....knqq.......
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 6
+pixels = """
+........ljk.....
+...ljp..lln.....
+..jrmjplmpn..j..
+...jljnnnnppjln.
+...lnnpkkpnnlkq.
+lllmnkjjjjpnpoq.
+jmjnpjj..nnjnq..
+kkpnkj....nlno..
+..pnkj....nlnpkn
+..jnpjn..nnjnpnq
+.lrjnpnnnnlnnqqq
+.jlknnjlljnnq...
+.kkqopnnnnpkq...
+..o..pjnqoknoq..
+.....pkq..oqq...
+.....kqq........
+"""
+
+[[animation.frame]]
+namespace = "silver"
+frame_index = 7
+pixels = """
+.....p..ljk.....
+...llp..llpo....
+...jmlplmpo.....
+....jlnnnnkk.jk.
+.l.lnnpkkpnnjln.
+lrlmnkjjjjpnpnqq
+jlpnpjj..nnjnq..
+kkpnkj....nlno..
+..pnkj....nlnpkn
+..lnpjn..nnjnpko
+llmpnpnnnnlnnqoq
+.pkqnnjlljnnq.q.
+.no.klnnnnkq....
+.....ppnqoknq...
+....pjkq..oqq...
+.....nqq..o.....
+"""
+
+[[animation]]
+namespace = "gold"
+frame_interval = 0.2
+loop = true
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 0
+pixels = """
+.....st..us.....
+...uuvt..uuwx...
+....suyyuvyx....
+.u..uuwwwwtx..y.
+.usuwwyttywwyyt.
+svuuwtssssywuytz
+ttywyss..wwswwzz
+..ywts....wuwz..
+..uwts....wuwx..
+uuvwysw..wwswyww
+suytwywwwwuwttxz
+.wxxwwsuuswwzzz.
+.x..yuwwwwtz..z.
+....yywzxytz....
+...yttz..wxzz...
+.....zz..wz.....
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 1
+pixels = """
+.....ust..u.....
+....uAut..uyw...
+.....uyyyuvtx...
+.us.uvwwwwyz....
+.uvswwyttywwt.y.
+yyuuwtssssywuysw
+..ywyss..wwswytz
+..uwts....wuwwzz
+uuvwts....wuwz..
+suywysw..wwswx..
+tyxtwywwwwuwttxx
+.x.twwsuuswwzwz.
+....sywwwwwz.zz.
+...suwzxyyz.....
+...twz..ttxz....
+.....z..wxz.....
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 2
+pixels = """
+.....ust........
+.....uvt..ust...
+..s..usyysAutx..
+.uAsuvwwwwstz...
+.svuwwyttywwx...
+.ysswtssssywyyyt
+..ywyss..wwswstz
+..uwts....wuwwzz
+uuvwts....wuwz..
+suywysw..wwswx..
+twwywywwwwuwytx.
+...ywwsuuswwtwz.
+...suywwwwwzzxz.
+..sutxzxyyz..z..
+...wzz..twz.....
+........wzz.....
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 3
+pixels = """
+.....uust.......
+......uut..sy...
+..us.uvyyysvyx..
+.uAvsvwwwwuywz..
+.suuwwyttywwz...
+..yuwtssssywtt.t
+..uwyss..wwswutw
+uuvwts....wuwywz
+svywts....wuwwzz
+twtwysw..wwswz..
+w.tuwywwwwuwtx..
+...swwsuuswwttx.
+..svytwwwwwzwxz.
+..yyxzxyywz.zz..
+...xz..ttz......
+.......wxzz.....
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 4
+pixels = """
+......uuyt......
+...s..uvst..s...
+..uvsuvsyyysut..
+.svvuuwwwwuuytx.
+..suwwyttywwtz..
+..uuwtssssywtx..
+uuvwyss..wwswytw
+uvswts....wuwsyx
+ysywts....wuwyxz
+ttywysw..wwswwzz
+..yuwywwwwuwtz..
+..suwwsuuswwtz..
+.suyttwwwwttwwz.
+..ttzxysywzzwz..
+...x..tyxz..z...
+......wxzz......
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 5
+pixels = """
+.......ustw.....
+...us..uvw......
+..uAuyuvytt.sy..
+..svuuwwwwusvyx.
+...swwyttywwyxz.
+u.uvwtssssywtz..
+uuvwyss..wwswx..
+suywts....wuwytw
+ttywts....wuwytx
+..ywysw..wwswwzz
+..suwywwwwuwwz.z
+.svywwsuuswwz...
+.yywztwwwwttwz..
+..xz.tuywzxtxz..
+......twz..xz...
+.....twzz.......
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 6
+pixels = """
+........ust.....
+...usy..uuw.....
+..sAvsyuvyw..s..
+...suswwwwyysuw.
+...uwwyttywwutz.
+uuuvwtssssywyxz.
+svswyss..wwswz..
+ttywts....wuwx..
+..ywts....wuwytw
+..swysw..wwswywz
+.uAswywwwwuwwzzz
+.sutwwsuuswwz...
+.ttzxywwwwytz...
+..x..yswzxtwxz..
+.....ytz..xzz...
+.....tzz........
+"""
+
+[[animation.frame]]
+namespace = "gold"
+frame_index = 7
+pixels = """
+.....y..ust.....
+...uuy..uuyx....
+...svuyuvyx.....
+....suwwwwtt.st.
+.u.uwwyttywwsuw.
+uAuvwtssssywywzz
+suywyss..wwswz..
+ttywts....wuwx..
+..ywts....wuwytw
+..uwysw..wwswytx
+uuvywywwwwuwwzxz
+.ytzwwsuuswwz.z.
+.wx.tuwwwwtz....
+.....yywzxtwz...
+....ystz..xzz...
+.....wzz..x.....
+"""
+
+[colors]
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 208
+green = 153
+blue = 76
+
+[colors."b"]
+red = 146
+green = 88
+blue = 35
+
+[colors."c"]
+red = 232
+green = 184
+blue = 104
+
+[colors."d"]
+red = 248
+green = 212
+blue = 137
+
+[colors."e"]
+red = 112
+green = 62
+blue = 25
+
+[colors."f"]
+red = 79
+green = 40
+blue = 18
+
+[colors."g"]
+red = 180
+green = 120
+blue = 50
+
+[colors."h"]
+red = 46
+green = 22
+blue = 10
+
+[colors."i"]
+red = 255
+green = 236
+blue = 176
+
+[colors."j"]
+red = 206
+green = 207
+blue = 217
+
+[colors."k"]
+red = 135
+green = 138
+blue = 156
+
+[colors."l"]
+red = 227
+green = 229
+blue = 238
+
+[colors."m"]
+red = 244
+green = 245
+blue = 251
+
+[colors."n"]
+red = 97
+green = 101
+blue = 121
+
+[colors."o"]
+red = 64
+green = 68
+blue = 87
+
+[colors."p"]
+red = 180
+green = 180
+blue = 190
+
+[colors."q"]
+red = 36
+green = 38
+blue = 54
+
+[colors."r"]
+red = 255
+green = 255
+blue = 255
+
+[colors."s"]
+red = 240
+green = 216
+blue = 86
+
+[colors."t"]
+red = 184
+green = 142
+blue = 30
+
+[colors."u"]
+red = 250
+green = 233
+blue = 125
+
+[colors."v"]
+red = 255
+green = 245
+blue = 168
+
+[colors."w"]
+red = 148
+green = 104
+blue = 18
+
+[colors."x"]
+red = 110
+green = 72
+blue = 10
+
+[colors."y"]
+red = 220
+green = 190
+blue = 50
+
+[colors."z"]
+red = 70
+green = 42
+blue = 6
+
+[colors."A"]
+red = 255
+green = 253
+blue = 214
+

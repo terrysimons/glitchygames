@@ -1,0 +1,99 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "moving_gear"
+description = """The moving gear bar: an 8 px tile of a toothed brass-and-steel bar, tiled to its width"""
+tags = ["terrain", "platform"]
+profile = "8-bit+"
+pixels = """
+abbbcccc
+bbbdcccc
+cccccccc
+efffffgh
+gffffffi
+gffffhfi
+ghfhfhfi
+fhhbdhhi
+fhijkhhi
+hhihihii
+hhihihic
+hiiiiicc
+hicicicl
+cccccccc
+llllllll
+mmmmmmmm
+"""
+
+[colors]
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 220
+green = 190
+blue = 100
+
+[colors."b"]
+red = 190
+green = 156
+blue = 70
+
+[colors."c"]
+red = 81
+green = 74
+blue = 61
+
+[colors."d"]
+red = 157
+green = 124
+blue = 49
+
+[colors."e"]
+red = 217
+green = 206
+blue = 180
+
+[colors."f"]
+red = 167
+green = 156
+blue = 132
+
+[colors."g"]
+red = 193
+green = 181
+blue = 156
+
+[colors."h"]
+red = 140
+green = 130
+blue = 110
+
+[colors."i"]
+red = 110
+green = 102
+blue = 84
+
+[colors."j"]
+red = 123
+green = 94
+blue = 35
+
+[colors."k"]
+red = 90
+green = 67
+blue = 26
+
+[colors."l"]
+red = 54
+green = 48
+blue = 40
+
+[colors."m"]
+red = 30
+green = 26
+blue = 22
+

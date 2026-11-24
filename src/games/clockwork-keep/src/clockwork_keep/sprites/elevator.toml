@@ -1,0 +1,121 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "elevator"
+description = """The elevator car: a hazard-striped steel platform with an up arrow"""
+tags = ["terrain", "elevator"]
+profile = "8-bit+"
+pixels = """
+aaaaaaabccdcddddaabababbcddddeeeabaaaaabcdcdcdddaaabababcddd
+abbbbbbfgcccccccabbbbbbfgcccceheabbbbbbfgcccccccabbbbbbfgccc
+bfijfffklgggggggbffffffklgggeeheeffffffklgggggggbffffffkijgg
+bfjmfffklgggggggbffffffklggeehhneefffffklgggggggbffffffkjmgg
+bffffffkggggggggfffffffklggehhhonefffffflgggggggbffffffklggg
+bffffffklgggggggbffffffklgeehhooneeffffklgggggggbffffffklggg
+kpkpkpkpelllelelkkpkkkkqeeehhonnnneepkppellllelefpkpkkkprlel
+ppppqpqqrereeeerkqpqpqpqreonnssssssepqpqrrereeeeppqpqpqqreer
+"""
+
+[colors]
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 244
+green = 220
+blue = 106
+
+[colors."b"]
+red = 222
+green = 193
+blue = 71
+
+[colors."c"]
+red = 126
+green = 105
+blue = 53
+
+[colors."d"]
+red = 150
+green = 126
+blue = 64
+
+[colors."e"]
+red = 49
+green = 38
+blue = 16
+
+[colors."f"]
+red = 194
+green = 164
+blue = 49
+
+[colors."g"]
+red = 103
+green = 86
+blue = 40
+
+[colors."h"]
+red = 255
+green = 255
+blue = 236
+
+[colors."i"]
+red = 246
+green = 222
+blue = 124
+
+[colors."j"]
+red = 216
+green = 178
+blue = 66
+
+[colors."k"]
+red = 162
+green = 132
+blue = 30
+
+[colors."l"]
+red = 78
+green = 63
+blue = 28
+
+[colors."m"]
+red = 140
+green = 100
+blue = 30
+
+[colors."n"]
+red = 196
+green = 178
+blue = 100
+
+[colors."o"]
+red = 255
+green = 255
+blue = 200
+
+[colors."p"]
+red = 126
+green = 96
+blue = 13
+
+[colors."q"]
+red = 84
+green = 62
+blue = 8
+
+[colors."r"]
+red = 22
+green = 16
+blue = 8
+
+[colors."s"]
+red = 130
+green = 110
+blue = 56
+

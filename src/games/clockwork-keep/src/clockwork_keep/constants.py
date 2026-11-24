@@ -107,7 +107,6 @@ GEAR_WALL = (55, 55, 60)
 GEAR_WALL_ACCENT = (75, 70, 65)
 GEAR_WINDOW_SKY = (80, 120, 160)
 GEAR_LED = (180, 120, 60)
-GEAR_COPPER = (180, 120, 60)
 
 # Floor 2: Clock Face — midnight blue, brass gold
 CLOCK_BG = (12, 12, 30)
@@ -123,12 +122,6 @@ CLOCK_SECOND_HAND = (190, 70, 50)  # Brass-red sweep hand
 # ---------------------------------------------------------------------------
 # Player colors
 # ---------------------------------------------------------------------------
-PLAYER_SKIN = (220, 180, 140)
-PLAYER_VEST = (100, 60, 30)
-PLAYER_GOGGLE_FRAME = (80, 80, 80)
-PLAYER_GOGGLE_LENS = (120, 200, 220)
-PLAYER_BOOTS = (60, 40, 20)
-PLAYER_WRENCH = (160, 160, 170)
 
 # ---------------------------------------------------------------------------
 # HUD colors

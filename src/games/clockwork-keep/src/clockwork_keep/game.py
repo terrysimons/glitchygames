@@ -46,6 +46,7 @@ from clockwork_keep.constants import (
     PIT_DEATH_THRESHOLD,
 )
 from clockwork_keep.drawing import (
+    PLATFORM_THEMES,
     draw_boiler_background,
     draw_clock_background,
     draw_cog_collectible,
@@ -125,11 +126,11 @@ ELEVATOR_STOP_RATTLE = Shake(
     rumble=RumbleSettings(low_frequency=0.4, high_frequency=0.8, scale_with_strength=False),
 )
 
-# Cog colors and points
-_COG_TYPES: dict[str, tuple[tuple[int, int, int], int]] = {
-    'bronze': ((180, 120, 50), COG_BRONZE_POINTS),
-    'silver': ((180, 180, 190), COG_SILVER_POINTS),
-    'gold': ((220, 190, 50), COG_GOLD_POINTS),
+# Cog points (each type is also its animation in sprites/cogs.toml)
+_COG_TYPES: dict[str, int] = {
+    'bronze': COG_BRONZE_POINTS,
+    'silver': COG_SILVER_POINTS,
+    'gold': COG_GOLD_POINTS,
 }
 
 
@@ -168,7 +169,9 @@ class CogCollectible(Sprite):
         self._base_world_y = world_y
         self.world_y = world_y
         self.cog_type = cog_type
-        self.color, self.points = _COG_TYPES.get(cog_type, _COG_TYPES['bronze'])
+        # An unknown type is a bronze cog
+        self.art_type = cog_type if cog_type in _COG_TYPES else 'bronze'
+        self.points = _COG_TYPES[self.art_type]
         self.image = pygame.Surface((COG_SIZE, COG_SIZE), pygame.SRCALPHA)
         self._timer: float = 0.0
         self.dirty = 2
@@ -187,7 +190,7 @@ class CogCollectible(Sprite):
         self.world_y = self._base_world_y + bob_offset
         # Redraw with spinning teeth
         self.image.fill((0, 0, 0, 0))
-        draw_cog_collectible(self.image, self.color, rotation=self._timer * 0.5)
+        draw_cog_collectible(self.image, self.art_type, rotation=self._timer * 0.5)
 
 
 class ClockworkHighScore(HighScoreEntry):
@@ -244,8 +247,8 @@ class ClockworkKeepScene(Scene):
         # Game time on this floor (capped dt, frozen after game over); drives the floor-3 clock
         self.floor_elapsed_time: float = 0.0
 
-        # Theme colors
-        platform_color, top_color, self.led_color = _FLOOR_THEMES[self.floor_index]
+        # Theme: the platform sprites are its art; its colors are the elevator shaft's and the LED's
+        self.led_color = _FLOOR_THEMES[self.floor_index][2]
 
         # Background
         bg_color = [
@@ -289,7 +292,7 @@ class ClockworkKeepScene(Scene):
 
         # Build terrain (in this order: sprites of one layer draw in the order they are added)
         self.platform_sprites: list[Platform] = self._build_platforms(
-            platform_color=platform_color, top_color=top_color
+            theme=PLATFORM_THEMES[self.floor_index]
         )
         self.elevator_sprites: list[Elevator] = self._build_elevators()
         self.moving_gear_sprites: list[MovingGear] = self._build_moving_gears()
@@ -344,14 +347,11 @@ class ClockworkKeepScene(Scene):
         # HUD
         self.hud_font: pygame.font.Font | None = None
 
-    def _build_platforms(
-        self: Self, *, platform_color: tuple[int, int, int], top_color: tuple[int, int, int]
-    ) -> list[Platform]:
+    def _build_platforms(self: Self, *, theme: str) -> list[Platform]:
         """Build the floor's platforms from its level data.
 
         Args:
-            platform_color: The floor theme's platform body color.
-            top_color: The floor theme's platform top edge color.
+            theme: The floor theme's platform sprite (one of drawing.PLATFORM_THEMES).
 
         Returns:
             The platforms, in level-data order.
@@ -362,8 +362,7 @@ class ClockworkKeepScene(Scene):
                 world_x=float(platform_x),
                 world_y=float(platform_y),
                 width=platform_width,
-                platform_color=platform_color,
-                top_color=top_color,
+                theme=theme,
                 groups=self.all_sprites,
             )
             for platform_x, platform_y, platform_width in self.floor_data.platforms

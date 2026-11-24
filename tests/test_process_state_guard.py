@@ -1137,6 +1137,13 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'never written.'
         ),
     },
+    'src/games/clockwork-keep/src/clockwork_keep/sprite_art.py': {
+        'load_animation_frames': (
+            "R14: the game's sprite frames, loaded once per sprite file from package data and "
+            'only ever blitted, never drawn on (2026-11-23: its game objects became 8-bit+ '
+            'sprite files).'
+        ),
+    },
     'src/games/clockwork-keep/src/clockwork_keep/levels.py': {
         'FLOOR_BOILER_ROOM': "R14: the game's floor table (a FloorData), never written.",
         'FLOOR_GEAR_WORKS': "R14: the game's floor table (a FloorData), never written.",
