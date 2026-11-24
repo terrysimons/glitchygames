@@ -35,6 +35,10 @@ def idle_pose(frame_index: int) -> Pose:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     return [
-        (f'idle_{direction}', FRAME_INTERVAL, [owl_rows(direction, idle_pose(index)) for index in range(FRAME_COUNT)])
+        (
+            f'idle_{direction}',
+            FRAME_INTERVAL,
+            [owl_rows(direction, idle_pose(index)) for index in range(FRAME_COUNT)],
+        )
         for direction in DIRECTIONS
     ]

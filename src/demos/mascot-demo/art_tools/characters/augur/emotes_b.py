@@ -26,7 +26,11 @@ def sad(index: int) -> owl.Pose:
 def angry(index: int) -> owl.Pose:
     shake = (-1, 1, -1, 1, 0, 0, -1, 1)[index]
     pulse = index % 2
-    veins = ((props.ANGER_VEIN, 24, 3 + pulse), (props.STEAM, 5, 3 - pulse)) if pulse else ((props.ANGER_VEIN, 24, 4),)
+    veins = (
+        ((props.ANGER_VEIN, 24, 3 + pulse), (props.STEAM, 5, 3 - pulse))
+        if pulse
+        else ((props.ANGER_VEIN, 24, 4),)
+    )
     return pose(
         body_dx=shake, brow='angry', symbol_left='cross', symbol_right='cross', symbol_color='u',
         wing_left=-52 - pulse * 8, wing_right=-52 - pulse * 8, wing_cards=3, crest_length=6.0, crest_spread=42.0,
@@ -75,7 +79,12 @@ def idea(index: int) -> owl.Pose:
     if index >= 1:
         bulb = ((props.BULB, 22, 2 + (1 if index == 1 else 0)),)
     if index in (3, 4, 5):
-        rays = ((props.RAY_SHORT, 21, 1), (props.RAY_SHORT, 29, 2), (props.RAY_SHORT, 20, 5), (props.RAY_SHORT, 29, 7))
+        rays = (
+            (props.RAY_SHORT, 21, 1),
+            (props.RAY_SHORT, 29, 2),
+            (props.RAY_SHORT, 20, 5),
+            (props.RAY_SHORT, 29, 7),
+        )
     return pose(
         lift=hop, symbol_left='bang' if index < 3 else 'star', symbol_right='bang' if index < 3 else 'star',
         wing_left=(-80, -80, -30, -5, -30, -60, -80, -80)[index], wing_right=(-80, -80, -30, -5, -30, -60, -80, -80)[index],

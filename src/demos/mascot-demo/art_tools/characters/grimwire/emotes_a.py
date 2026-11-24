@@ -10,7 +10,6 @@ New colors (reserved glyphs for emotes_a): pink for love.
 import math
 
 from owl import (
-    CENTER_X,
     Pose,
     draw_beak,
     draw_body,
@@ -67,13 +66,19 @@ DROPLET = ['Cc', 'cc']
 
 def stamp(canvas, left, top, rows, outline=True):
     """Draw a small symbol on the effects layer (screen coordinates in the south view)."""
-    cells = {(left + column, top + row): glyph
-             for row, text in enumerate(rows) for column, glyph in enumerate(text) if glyph != '.'}
+    cells = {
+        (left + column, top + row): glyph
+        for row, text in enumerate(rows)
+        for column, glyph in enumerate(text)
+        if glyph != '.'
+    }
     if outline:
         for x, y in cells:
             for dx in (-1, 0, 1):
                 for dy in (-1, 0, 1):
-                    if (x + dx, y + dy) not in cells and canvas.get(x + dx, y + dy, 'effects') is None:
+                    if (x + dx, y + dy) not in cells and canvas.get(
+                        x + dx, y + dy, 'effects'
+                    ) is None:
                         canvas.put(x + dx, y + dy, 'o', 'effects')
     for (x, y), glyph in cells.items():
         canvas.put(x, y, glyph, 'effects')
@@ -82,15 +87,16 @@ def stamp(canvas, left, top, rows, outline=True):
 def rune_glow(pose, glyph_ring, glyph_core):
     """Recolor the rune ring and core (pink for love)."""
     center_x, center_y, _ = rune_projection(pose)
-    cells = {position: glyph_ring for position in rune_ring_positions(pose)}
+    cells = dict.fromkeys(rune_ring_positions(pose), glyph_ring)
     for y in range(32):
         for x in range(32):
             if math.hypot(x - center_x, y - center_y) <= 1.1:
-                cells[(x, y)] = glyph_core
+                cells[x, y] = glyph_core
     return cells
 
 
 # ---------------------------------------------------------------- frame renderer
+
 
 def draw_lens_pattern(canvas, center_x, center_y, pattern, *, half_width=3.5):
     """Replace a lens interior with a 5x5 pattern.  Cells outside the socket are left alone."""
@@ -119,18 +125,47 @@ def draw_eyes_custom(canvas, pose, specs):
             draw_lens_pattern(canvas, lens_x, lens_y, spec, half_width=half_width)
 
 
-def render(*, body_dy=0, head_dx=0, head_dy=0, wiggle=0, eyes=None, rune=2, glow_cells=None, brows=(0, 0),
-           slant=1, beak_open=0, wings='folded', flap=0.0, shadow_radius=10.0, extras=(), halo=1, blush=False,
-           brow_gap=True):
+def render(
+    *,
+    body_dy=0,
+    head_dx=0,
+    head_dy=0,
+    wiggle=0,
+    eyes=None,
+    rune=2,
+    glow_cells=None,
+    brows=(0, 0),
+    slant=1,
+    beak_open=0,
+    wings='folded',
+    flap=0.0,
+    shadow_radius=10.0,
+    extras=(),
+    halo=1,
+    blush=False,
+    brow_gap=True,
+):
     """One south-facing frame.  eyes: pair of lens specs (default: normal open eyes)."""
-    pose = Pose(direction='s', body_dy=body_dy, head_dx=head_dx, head_dy=head_dy, tuft_wiggle=wiggle,
-                left_foot_lift=max(0, -body_dy), right_foot_lift=max(0, -body_dy))
+    pose = Pose(
+        direction='s',
+        body_dy=body_dy,
+        head_dx=head_dx,
+        head_dy=head_dy,
+        tuft_wiggle=wiggle,
+        left_foot_lift=max(0, -body_dy),
+        right_foot_lift=max(0, -body_dy),
+    )
     canvas = new_canvas('s')
     draw_shadow(canvas, radius_x=shadow_radius)
     draw_tail(canvas, pose)
     draw_body(canvas, pose)
     draw_chest(canvas, pose)
-    draw_rune(canvas, pose, intensity=rune, glow_cells=glow_cells(pose) if callable(glow_cells) else glow_cells)
+    draw_rune(
+        canvas,
+        pose,
+        intensity=rune,
+        glow_cells=glow_cells(pose) if callable(glow_cells) else glow_cells,
+    )
     draw_feet(canvas, pose)
     if wings == 'folded':
         draw_wings_folded(canvas, pose)
@@ -162,6 +197,7 @@ def at(function, *arguments):
 
 # ---------------------------------------------------------------- the five emotes
 
+
 def emote_happy():
     """A delighted hop: crouch, spring up with a chirp and sparkles, land, settle.  6 frames."""
     body = [1, -1, -2, -1, 0, 0]
@@ -175,12 +211,23 @@ def emote_happy():
     ]
     frames = []
     for index in range(6):
-        frames.append(render(
-            body_dy=body[index], head_dy=0, wiggle=index % 2, eyes=(ARC_HAPPY, ARC_HAPPY),
-            wings='spread' if index == 2 else 'folded', flap=0.6,
-            rune=3 if index in (2, 3) else 2, brows=(1, 1) if index else (0, 0), slant=0,
-            beak_open=1 if index in (1, 2, 3) else 0, shadow_radius=10.0 + 0.7 * min(body[index], 0),
-            extras=sparkles[index], blush=index in (2, 3, 4)))
+        frames.append(
+            render(
+                body_dy=body[index],
+                head_dy=0,
+                wiggle=index % 2,
+                eyes=(ARC_HAPPY, ARC_HAPPY),
+                wings='spread' if index == 2 else 'folded',
+                flap=0.6,
+                rune=3 if index in (2, 3) else 2,
+                brows=(1, 1) if index else (0, 0),
+                slant=0,
+                beak_open=1 if index in (1, 2, 3) else 0,
+                shadow_radius=10.0 + 0.7 * min(body[index], 0),
+                extras=sparkles[index],
+                blush=index in (2, 3, 4),
+            )
+        )
     return ('emote_happy', 0.15, frames)
 
 
@@ -201,11 +248,22 @@ def emote_laugh():
             extras.append(at(stamp, *right_path[right_step], DROPLET, False))
         side = 2 if index % 2 else 29  # shake marks beside the body
         extras.append(at(stamp, side, 17, ['k', 'k', 'k'], False))
-        frames.append(render(
-            body_dy=bounce[index], head_dx=shake[index], head_dy=-1 if index % 2 else 0, wiggle=index % 2,
-            eyes=(LAUGH_LEFT, LAUGH_RIGHT), rune=3 if index % 2 else 2, brows=(2, 2), slant=0,
-            beak_open=3 if index % 2 == 0 else 2, shadow_radius=10.0 + 0.7 * bounce[index], extras=extras,
-            blush=True))
+        frames.append(
+            render(
+                body_dy=bounce[index],
+                head_dx=shake[index],
+                head_dy=-1 if index % 2 else 0,
+                wiggle=index % 2,
+                eyes=(LAUGH_LEFT, LAUGH_RIGHT),
+                rune=3 if index % 2 else 2,
+                brows=(2, 2),
+                slant=0,
+                beak_open=3 if index % 2 == 0 else 2,
+                shadow_radius=10.0 + 0.7 * bounce[index],
+                extras=extras,
+                blush=True,
+            )
+        )
     return ('emote_laugh', 0.1, frames)
 
 
@@ -219,11 +277,24 @@ def emote_love():
         left_y = 14 - 2 * ((index + 4) % 8)
         extras = [at(stamp, 27, right_y, HEART_BIG), at(stamp, 2, left_y, HEART_SMALL)]
         pulse = HEART_EYE if beat else [row.replace('f', '8') for row in HEART_EYE]
-        frames.append(render(
-            body_dy=-1 if beat else 0, head_dx=sway[index], head_dy=0, wiggle=index % 2,
-            eyes=(pulse, pulse), rune=3 if beat else 2,
-            glow_cells=lambda pose, beat=beat: rune_glow(pose, '8' if not beat else 'f', 'f' if beat else '8'),
-            brows=(1, 1), slant=-1, shadow_radius=10.0 - 0.7 * beat, extras=extras, blush=True))
+        frames.append(
+            render(
+                body_dy=-1 if beat else 0,
+                head_dx=sway[index],
+                head_dy=0,
+                wiggle=index % 2,
+                eyes=(pulse, pulse),
+                rune=3 if beat else 2,
+                glow_cells=lambda pose, beat=beat: rune_glow(
+                    pose, '8' if not beat else 'f', 'f' if beat else '8'
+                ),
+                brows=(1, 1),
+                slant=-1,
+                shadow_radius=10.0 - 0.7 * beat,
+                extras=extras,
+                blush=True,
+            )
+        )
     return ('emote_love', 0.18, frames)
 
 
@@ -239,11 +310,20 @@ def emote_surprised():
             extras.append(at(stamp, 27, 3 - (1 if index == 1 else 0), EXCLAMATION))
             if index in (1, 2):
                 extras += [at(stamp, 1, 5, ['k.k', '.k.', 'k.k'], False)]
-        frames.append(render(
-            body_dy=body[index], head_dy=-1 if index in (1, 2) else 0, wiggle=1 if index in (1, 2) else 0,
-            eyes=(WIDE_EYE, WIDE_EYE) if wide else ({'brightness': 3}, {'brightness': 3}),
-            rune=3 if wide else 2, brows=(3, 3) if wide else (1, 1), slant=0 if wide else 1,
-            beak_open=3 if wide else 0, shadow_radius=10.0 + 0.7 * min(body[index], 0), extras=extras))
+        frames.append(
+            render(
+                body_dy=body[index],
+                head_dy=-1 if index in (1, 2) else 0,
+                wiggle=1 if index in (1, 2) else 0,
+                eyes=(WIDE_EYE, WIDE_EYE) if wide else ({'brightness': 3}, {'brightness': 3}),
+                rune=3 if wide else 2,
+                brows=(3, 3) if wide else (1, 1),
+                slant=0 if wide else 1,
+                beak_open=3 if wide else 0,
+                shadow_radius=10.0 + 0.7 * min(body[index], 0),
+                extras=extras,
+            )
+        )
     return ('emote_surprised', 0.14, frames)
 
 
@@ -251,18 +331,43 @@ def emote_confused():
     """Puzzled: head tilts, eyes wander, one brow cocked, then dizzy spirals; a '?' bobs.  8 frames."""
     tilt = [0, -1, -1, 0, 1, 1, 0, 0]
     glance = [0, -1, -1, 0, 1, 1, 0, 0]
-    spiral = [None, None, None, SPIRAL, rotate(SPIRAL), rotate(rotate(SPIRAL)), rotate(rotate(rotate(SPIRAL))), None]
+    spiral = [
+        None,
+        None,
+        None,
+        SPIRAL,
+        rotate(SPIRAL),
+        rotate(rotate(SPIRAL)),
+        rotate(rotate(rotate(SPIRAL))),
+        None,
+    ]
     frames = []
     for index in range(8):
         pattern = spiral[index]
-        eyes = ((pattern, pattern) if pattern else
-                ({'openness': 4, 'brightness': 2, 'glance': glance[index]},
-                 {'openness': 4 if index % 4 != 2 else 3, 'brightness': 2, 'glance': glance[index]}))
+        eyes = (
+            (pattern, pattern)
+            if pattern
+            else (
+                {'openness': 4, 'brightness': 2, 'glance': glance[index]},
+                {'openness': 4 if index % 4 != 2 else 3, 'brightness': 2, 'glance': glance[index]},
+            )
+        )
         extras = [at(stamp, 27, 2 + (index % 2), QUESTION)]
-        frames.append(render(
-            body_dy=0, head_dx=tilt[index], head_dy=0, wiggle=index % 2, eyes=eyes,
-            rune=2 if index % 2 else 1, brows=(3, 0), slant=1 if pattern is None else 0, brow_gap=False,
-            beak_open=1 if index in (3, 6) else 0, extras=extras))
+        frames.append(
+            render(
+                body_dy=0,
+                head_dx=tilt[index],
+                head_dy=0,
+                wiggle=index % 2,
+                eyes=eyes,
+                rune=2 if index % 2 else 1,
+                brows=(3, 0),
+                slant=1 if pattern is None else 0,
+                brow_gap=False,
+                beak_open=1 if index in (3, 6) else 0,
+                extras=extras,
+            )
+        )
     return ('emote_confused', 0.2, frames)
 
 

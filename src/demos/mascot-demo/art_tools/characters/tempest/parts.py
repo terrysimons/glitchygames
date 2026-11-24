@@ -124,7 +124,9 @@ def segment(start: tuple, end: tuple, thickness: float, material: str) -> Primit
     start_vector, end_vector = np.array(start, float), np.array(end, float)
     axis = end_vector - start_vector
     length = float(np.linalg.norm(axis))
-    frame = frame_from_axes(axis, np.array([0.0, 0.0, 1.0]) if abs(axis[2]) < 0.9 * length else np.array([1.0, 0, 0]))
+    frame = frame_from_axes(
+        axis, np.array([0.0, 0.0, 1.0]) if abs(axis[2]) < 0.9 * length else np.array([1.0, 0, 0])
+    )
     center = (start_vector + end_vector) / 2
     return Primitive(
         center=tuple(center), radii=(length / 2 + thickness * 0.6, thickness, thickness * 0.8),
@@ -136,14 +138,20 @@ def view_matrix(yaw_degrees: float) -> np.ndarray:
     yaw = math.radians(yaw_degrees)
     cosine, sine = math.cos(yaw), math.sin(yaw)
     yaw_matrix = np.array([[cosine, 0.0, sine], [0.0, 1.0, 0.0], [-sine, 0.0, cosine]])
-    pitch_matrix = np.array(
-        [[1.0, 0.0, 0.0], [0.0, math.cos(PITCH), -math.sin(PITCH)], [0.0, math.sin(PITCH), math.cos(PITCH)]]
-    )
+    pitch_matrix = np.array([
+        [1.0, 0.0, 0.0],
+        [0.0, math.cos(PITCH), -math.sin(PITCH)],
+        [0.0, math.sin(PITCH), math.cos(PITCH)],
+    ])
     return pitch_matrix @ yaw_matrix
 
 
 def cast(
-    primitives: list[Primitive], yaw_degrees: float, origin_x: float, origin_y: float, scale: float = MODEL_SCALE,
+    primitives: list[Primitive],
+    yaw_degrees: float,
+    origin_x: float,
+    origin_y: float,
+    scale: float = MODEL_SCALE,
     shade: float = 0.0,
 ) -> list[list[str]]:
     """Ray-cast ellipsoids orthographically; returns a 32x32 glyph grid ('@' where empty)."""
@@ -160,7 +168,9 @@ def cast(
         radii = np.array(primitive.radii) * scale
         to_local = local_to_view.T
         offset_x, offset_y = pixel_x - center_view[0], pixel_y - center_view[1]
-        a_vectors = np.stack([offset_x, offset_y, np.zeros_like(offset_x)], axis=-1) @ to_local.T / radii
+        a_vectors = (
+            np.stack([offset_x, offset_y, np.zeros_like(offset_x)], axis=-1) @ to_local.T / radii
+        )
         b_vector = to_local @ np.array([0.0, 0.0, 1.0]) / radii
         b_squared = float(b_vector @ b_vector)
         dot_ab = a_vectors @ b_vector
@@ -235,7 +245,9 @@ class Pose(BaseModel):
     chest_glow: bool = True
 
 
-def lump(x: float, y: float, z: float, radius: float, material: str = 'cloud', squash: float = 1.0) -> Primitive:
+def lump(
+    x: float, y: float, z: float, radius: float, material: str = 'cloud', squash: float = 1.0
+) -> Primitive:
     return Primitive(center=(x, y, z), radii=(radius, radius * squash, radius), material=material)
 
 
@@ -250,7 +262,10 @@ def body_primitives(pose: Pose) -> list[Primitive]:
     puff = pose.puff
     scale = pose.body_scale
     primitives = [
-        Primitive(center=(0, 0, 0), radii=(8.4 * scale + 0.4 * puff, 7.4 * scale + 0.3 * puff, 7.0 * scale + 0.3 * puff)),
+        Primitive(
+            center=(0, 0, 0),
+            radii=(8.4 * scale + 0.4 * puff, 7.4 * scale + 0.3 * puff, 7.0 * scale + 0.3 * puff),
+        ),
         lump(-6.4 * scale, -3.2, 1.0, 4.4 + 0.3 * puff),
         lump(6.4 * scale, -3.2, 1.0, 4.4 + 0.3 * puff),
         lump(-4.0, -5.0, -2.0, 3.4),
@@ -276,15 +291,26 @@ def head_primitives(pose: Pose) -> list[Primitive]:
     ]
     eye_height = 2.9 * pose.eye_scale
     eye_width = 2.7 * pose.eye_scale
-    for side, lid, brow in ((-1, pose.lid_left, pose.brow_left), (1, pose.lid_right, pose.brow_right)):
+    for side, lid, brow in (
+        (-1, pose.lid_left, pose.brow_left),
+        (1, pose.lid_right, pose.brow_right),
+    ):
         # the screen-left eye sits at -x; brow tilt is mirrored so a scowl points down at the beak
         center_x = side * 3.5
         open_height = max(0.35, eye_height * (1.0 - 0.9 * lid))
         eye_y = -0.3 - (eye_height - open_height) * 0.2
         if lid > 0.85:
-            parts.append(Primitive(center=(center_x, -0.9, 5.4), radii=(2.6, 0.55, 2.0), material='lid'))
+            parts.append(
+                Primitive(center=(center_x, -0.9, 5.4), radii=(2.6, 0.55, 2.0), material='lid')
+            )
         else:
-            parts.append(Primitive(center=(center_x, eye_y, 5.2), radii=(eye_width, open_height, 2.0), material='eye'))
+            parts.append(
+                Primitive(
+                    center=(center_x, eye_y, 5.2),
+                    radii=(eye_width, open_height, 2.0),
+                    material='eye',
+                )
+            )
             pupil_x = center_x + pose.look_x * 0.9
             pupil_y = eye_y + pose.look_y * 0.9
             parts.append(
@@ -306,14 +332,20 @@ def head_primitives(pose: Pose) -> list[Primitive]:
         )
     parts.append(Primitive(center=(0, -2.5, 7.3), radii=(1.25, 1.4, 1.5), material='beak'))
     if pose.beak_open > 0:
-        parts.append(Primitive(center=(0, -3.4 - pose.beak_open, 7.0), radii=(1.0, 0.8, 1.2), material='beak'))
+        parts.append(
+            Primitive(
+                center=(0, -3.4 - pose.beak_open, 7.0), radii=(1.0, 0.8, 1.2), material='beak'
+            )
+        )
     return parts
 
 
 def wing_primitives(pose: Pose, yaw_degrees: float) -> list[Primitive]:
     result: list[Primitive] = []
     sine_yaw = abs(math.sin(math.radians(yaw_degrees)))
-    sweep_degrees = (18.0 + 62.0 * sine_yaw + pose.wing_sweep) if pose.wing_mode == 'spread' else 8.0
+    sweep_degrees = (
+        (18.0 + 62.0 * sine_yaw + pose.wing_sweep) if pose.wing_mode == 'spread' else 8.0
+    )
     for side, angle in ((-1, pose.wing_angle_left), (1, pose.wing_angle_right)):
         angle_radians, sweep = math.radians(angle), math.radians(sweep_degrees)
         direction = np.array(
@@ -333,11 +365,22 @@ def wing_primitives(pose: Pose, yaw_degrees: float) -> list[Primitive]:
             frame = frame_from_axes(direction, np.array([0.0, 0.0, 1.0]))
         center = shoulder + direction * (length / 2)
         result.append(
-            Primitive(center=tuple(center), radii=(length / 2 + 0.6, 1.7, pose.wing_chord), material='wing', rotation=frame)
+            Primitive(
+                center=tuple(center),
+                radii=(length / 2 + 0.6, 1.7, pose.wing_chord),
+                material='wing',
+                rotation=frame,
+            )
         )
         if pose.wing_mode == 'spread':
-            chord_up = frame[:, 2] * (1.0 if (view_matrix(yaw_degrees) @ frame[:, 2])[1] >= 0 else -1.0)
-            for chord_offset, streak_material, streak_length in ((0.62, 'wingedge', 0.5), (-0.1, 'dark', 0.4), (-0.55, 'dark', 0.34)):
+            chord_up = frame[:, 2] * (
+                1.0 if (view_matrix(yaw_degrees) @ frame[:, 2])[1] >= 0 else -1.0
+            )
+            for chord_offset, streak_material, streak_length in (
+                (0.62, 'wingedge', 0.5),
+                (-0.1, 'dark', 0.4),
+                (-0.55, 'dark', 0.34),
+            ):
                 result.append(
                     Primitive(
                         center=tuple(shoulder + direction * length * (0.5 + 0.08 * (1 - streak_length)) + chord_up * chord_offset * pose.wing_chord + frame[:, 1] * 1.2),
@@ -353,7 +396,9 @@ def wing_primitives(pose: Pose, yaw_degrees: float) -> list[Primitive]:
         )  # fmt: skip
         chord_axis = frame[:, 2]
         for offset in (-1.0, 0.0, 1.0):
-            tip = shoulder + direction * (length - 0.4) + chord_axis * offset * pose.wing_chord * 0.55
+            tip = (
+                shoulder + direction * (length - 0.4) + chord_axis * offset * pose.wing_chord * 0.55
+            )
             result.append(
                 Primitive(
                     center=tuple(tip + direction * 0.4),
@@ -367,9 +412,14 @@ def foot_primitives(pose: Pose) -> list[Primitive]:
     if not pose.feet:
         return []
     result = []
-    for side, step, lift in ((-1, pose.foot_left, pose.foot_lift_left), (1, pose.foot_right, pose.foot_lift_right)):
+    for side, step, lift in (
+        (-1, pose.foot_left, pose.foot_lift_left),
+        (1, pose.foot_right, pose.foot_lift_right),
+    ):
         result.append(
-            Primitive(center=(side * 3.2, -8.1 + lift, 3.2 + step), radii=(1.9, 0.9, 2.6), material='foot')
+            Primitive(
+                center=(side * 3.2, -8.1 + lift, 3.2 + step), radii=(1.9, 0.9, 2.6), material='foot'
+            )
         )
     return result
 
@@ -397,7 +447,12 @@ def decal_primitives() -> list[Primitive]:
     for index in range(len(chest) - 1):
         (x0, y0), (x1, y1) = chest[index], chest[index + 1]
         result.append(
-            segment((x0, y0, surface_z(x0, y0, front=True) + 0.5), (x1, y1, surface_z(x1, y1, front=True) + 0.5), 0.7, 'bolt_cyan')
+            segment(
+                (x0, y0, surface_z(x0, y0, front=True) + 0.5),
+                (x1, y1, surface_z(x1, y1, front=True) + 0.5),
+                0.7,
+                'bolt_cyan',
+            )
         )
     back = [(0.8, 3.6), (-2.2, 0.8), (1.8, -0.4), (-1.6, -3.4), (1.2, -5.2)]
     for index in range(len(back) - 1):
@@ -418,7 +473,11 @@ def transform_head(parts: list[Primitive], pose: Pose) -> list[Primitive]:
         local = np.array(part.center)
         center = head_origin + pivot + roll @ (local - pivot)
         rotation = roll if part.rotation is None else roll @ part.rotation
-        out.append(Primitive(center=tuple(center), radii=part.radii, material=part.material, rotation=rotation))
+        out.append(
+            Primitive(
+                center=tuple(center), radii=part.radii, material=part.material, rotation=rotation
+            )
+        )
     return out
 
 
@@ -454,7 +513,8 @@ class Canvas:
         for y in range(SIZE):
             for x in range(SIZE):
                 if self.grid[y][x] == KEY and any(
-                    self.get(x + dx, y + dy) not in (KEY, 'o', 'z') for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                    self.get(x + dx, y + dy) not in (KEY, 'o', 'z')
+                    for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
                 ):
                     marked.append((x, y))
         for x, y in marked:
@@ -504,7 +564,10 @@ def crackle(canvas: Canvas, origin_x: float, origin_y: float, pose: Pose) -> Non
     for slot in range(1):
         spark_x = int(origin_x + (-5, 3, 6, -3, 1, -6)[(pose.bolt_phase * 5 + slot) % 6])
         spark_y = int(origin_y + (-6, -9, -2, 2, -4, 4)[(pose.bolt_phase * 3 + slot) % 6])
-        if canvas.get(spark_x, spark_y) in BODY_GLYPHS and canvas.get(spark_x + 1, spark_y + 1) in BODY_GLYPHS:
+        if (
+            canvas.get(spark_x, spark_y) in BODY_GLYPHS
+            and canvas.get(spark_x + 1, spark_y + 1) in BODY_GLYPHS
+        ):
             canvas.put(spark_x, spark_y, '7')
             canvas.put(spark_x + 1, spark_y + 1, 'C')
 
@@ -513,7 +576,9 @@ ORIGIN_X = 16.0
 ORIGIN_Y = 19.0
 
 
-def draw(direction: str, pose: Pose | None = None, *, finish: bool = True) -> tuple[Canvas, float, float]:
+def draw(
+    direction: str, pose: Pose | None = None, *, finish: bool = True
+) -> tuple[Canvas, float, float]:
     pose = pose or Pose()
     yaw = YAW[direction]
     origin_x = ORIGIN_X + pose.body_dx
@@ -535,7 +600,12 @@ def owl_rows(direction: str, pose: Pose | None = None) -> list[str]:
 # --- props and helpers for the emotes -------------------------------------------------------
 def stamp(canvas: Canvas, left: int, top: int, bitmap: list[str], *, outline: bool = True) -> None:
     """Draw a small bitmap ('.' is clear) with a dark outline behind it."""
-    cells = {(left + column, top + row): glyph for row, line in enumerate(bitmap) for column, glyph in enumerate(line) if glyph != '.'}
+    cells = {
+        (left + column, top + row): glyph
+        for row, line in enumerate(bitmap)
+        for column, glyph in enumerate(line)
+        if glyph != '.'
+    }
     if outline:
         for x, y in list(cells):
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -552,7 +622,9 @@ def eye_screen(pose: Pose, side: int) -> tuple[int, int]:
     origin = np.array([pose.head_dx, 6.6 + pose.head_dy + 0.4 * pose.puff, 1.2])
     body_point = origin + pivot + rotation_z(pose.head_roll) @ (local - pivot)
     view_point = view_matrix(0.0) @ (body_point * pose.model_scale)
-    return int(math.floor(ORIGIN_X + pose.body_dx + view_point[0])), int(math.floor(ORIGIN_Y + pose.body_dy - view_point[1]))
+    return int(math.floor(ORIGIN_X + pose.body_dx + view_point[0])), int(
+        math.floor(ORIGIN_Y + pose.body_dy - view_point[1])
+    )
 
 
 def head_top_screen(pose: Pose) -> tuple[int, int]:
@@ -562,7 +634,9 @@ def head_top_screen(pose: Pose) -> tuple[int, int]:
     origin = np.array([pose.head_dx, 6.6 + pose.head_dy + 0.4 * pose.puff, 1.2])
     body_point = origin + pivot + rotation_z(pose.head_roll) @ (local - pivot)
     view_point = view_matrix(0.0) @ (body_point * pose.model_scale)
-    return int(math.floor(ORIGIN_X + pose.body_dx + view_point[0])), int(math.floor(ORIGIN_Y + pose.body_dy - view_point[1]))
+    return int(math.floor(ORIGIN_X + pose.body_dx + view_point[0])), int(
+        math.floor(ORIGIN_Y + pose.body_dy - view_point[1])
+    )
 
 
 def emote_rows(pose: Pose, extras=None) -> list[str]:
@@ -572,7 +646,9 @@ def emote_rows(pose: Pose, extras=None) -> list[str]:
     return canvas.rows()
 
 
-def line(canvas: Canvas, start: tuple[int, int], end: tuple[int, int], glyph: str, *, margin: int = 1) -> None:
+def line(
+    canvas: Canvas, start: tuple[int, int], end: tuple[int, int], glyph: str, *, margin: int = 1
+) -> None:
     steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]), 1)
     for step in range(steps + 1):
         x = round(start[0] + (end[0] - start[0]) * step / steps)

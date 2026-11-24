@@ -49,16 +49,32 @@ PALETTE = {
 DIRECTIONS = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
 # direction -> (view drawn in the canonical frame, mirrored?)
 DIRECTION_VIEWS = {
-    's': ('s', False), 'se': ('se', False), 'e': ('e', False), 'ne': ('ne', False),
-    'n': ('n', False), 'nw': ('ne', True), 'w': ('e', True), 'sw': ('se', True),
+    's': ('s', False),
+    'se': ('se', False),
+    'e': ('e', False),
+    'ne': ('ne', False),
+    'n': ('n', False),
+    'nw': ('ne', True),
+    'w': ('e', True),
+    'sw': ('se', True),
 }
 # Per view: head and body shift, head and body half widths, face disc shift and half width.
 VIEW_GEOMETRY = {
-    's': dict(head_shift=0.0, head_rx=10.0, body_shift=0.0, body_rx=10.5, face_shift=0.0, face_rx=8.6),
-    'se': dict(head_shift=1.0, head_rx=9.6, body_shift=0.6, body_rx=10.2, face_shift=3.6, face_rx=7.2),
-    'e': dict(head_shift=1.5, head_rx=9.2, body_shift=1.0, body_rx=9.4, face_shift=7.5, face_rx=5.0),
-    'ne': dict(head_shift=1.0, head_rx=9.6, body_shift=0.6, body_rx=10.2, face_shift=0.0, face_rx=0.0),
-    'n': dict(head_shift=0.0, head_rx=10.0, body_shift=0.0, body_rx=10.5, face_shift=0.0, face_rx=0.0),
+    's': dict(
+        head_shift=0.0, head_rx=10.0, body_shift=0.0, body_rx=10.5, face_shift=0.0, face_rx=8.6
+    ),
+    'se': dict(
+        head_shift=1.0, head_rx=9.6, body_shift=0.6, body_rx=10.2, face_shift=3.6, face_rx=7.2
+    ),
+    'e': dict(
+        head_shift=1.5, head_rx=9.2, body_shift=1.0, body_rx=9.4, face_shift=7.5, face_rx=5.0
+    ),
+    'ne': dict(
+        head_shift=1.0, head_rx=9.6, body_shift=0.6, body_rx=10.2, face_shift=0.0, face_rx=0.0
+    ),
+    'n': dict(
+        head_shift=0.0, head_rx=10.0, body_shift=0.0, body_rx=10.5, face_shift=0.0, face_rx=0.0
+    ),
 }
 CENTER_X = 15.5
 
@@ -91,7 +107,9 @@ class Canvas:
     def __init__(self, *, mirror=False):
         self.mirror = mirror
         self.light_x = 1 if mirror else -1  # canonical x direction of the light
-        self.layers = {name: [[None] * SIZE for _ in range(SIZE)] for name in ('shadow', 'body', 'effects')}
+        self.layers = {
+            name: [[None] * SIZE for _ in range(SIZE)] for name in ('shadow', 'body', 'effects')
+        }
 
     def put(self, x, y, glyph, layer='body'):
         x, y = int(x), int(y)
@@ -111,6 +129,7 @@ def new_canvas(direction):
 
 # ---------------------------------------------------------------- primitives
 
+
 def inside_ellipse(x, y, center_x, center_y, radius_x, radius_y):
     return ((x - center_x) / radius_x) ** 2 + ((y - center_y) / radius_y) ** 2 <= 1.0
 
@@ -126,7 +145,9 @@ def shade_index(canvas, x, y, center_x, center_y, radius_x, radius_y):
 def fill_ellipse(canvas, center_x, center_y, radius_x, radius_y, glyph, layer='body', clip=None):
     for y in range(SIZE):
         for x in range(SIZE):
-            if inside_ellipse(x, y, center_x, center_y, radius_x, radius_y) and (clip is None or clip(x, y)):
+            if inside_ellipse(x, y, center_x, center_y, radius_x, radius_y) and (
+                clip is None or clip(x, y)
+            ):
                 canvas.put(x, y, glyph(x, y) if callable(glyph) else glyph, layer)
 
 
@@ -145,11 +166,16 @@ def fill_polygon(canvas, points, glyph, layer='body'):
 def draw_line(canvas, start, end, glyph, layer='body'):
     steps = max(abs(end[0] - start[0]), abs(end[1] - start[1]), 1)
     for step in range(steps + 1):
-        canvas.put(round(start[0] + (end[0] - start[0]) * step / steps),
-                   round(start[1] + (end[1] - start[1]) * step / steps), glyph, layer)
+        canvas.put(
+            round(start[0] + (end[0] - start[0]) * step / steps),
+            round(start[1] + (end[1] - start[1]) * step / steps),
+            glyph,
+            layer,
+        )
 
 
 # ---------------------------------------------------------------- geometry
+
 
 def geometry(pose):
     base = VIEW_GEOMETRY[pose.view]
@@ -165,6 +191,7 @@ def geometry(pose):
 
 
 # ---------------------------------------------------------------- parts
+
 
 def draw_shadow(canvas, *, center_x=CENTER_X, center_y=30.4, radius_x=10.0, radius_y=1.7):
     """Ground shadow (translucent).  Flyers pass a smaller radius_x and a lower center_y."""
@@ -200,7 +227,9 @@ def draw_body(canvas, pose):
     geo = geometry(pose)
 
     def feather(x, y):
-        index = shade_index(canvas, x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry'])
+        index = shade_index(
+            canvas, x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry']
+        )
         if index in (1, 2) and (x + 2 * (y // 2)) % 4 == 0 and y % 2 == 1:
             index -= 1
         return 'vVuU'[index]
@@ -222,8 +251,17 @@ def draw_chest(canvas, pose):
         index = shade_index(canvas, x, y, center_x, center_y, radius_x + 1, 7.5)
         return 'pPhH'[index]
 
-    fill_ellipse(canvas, center_x, center_y, radius_x, 6.8, parchment,
-                 clip=lambda x, y: inside_ellipse(x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'] - 0.8, geo['body_ry'] - 0.8))
+    fill_ellipse(
+        canvas,
+        center_x,
+        center_y,
+        radius_x,
+        6.8,
+        parchment,
+        clip=lambda x, y: inside_ellipse(
+            x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'] - 0.8, geo['body_ry'] - 0.8
+        ),
+    )
 
 
 def rune_projection(pose):
@@ -296,11 +334,20 @@ def spine_position(pose):
 
 def draw_cover_panel(canvas, left, top, right, bottom, *, caps=(), etch=True):
     """A book cover seen flat: copper binding border, violet leather, brass corner caps."""
+
     def paint(x, y):
         edge = x in (left, right) or y in (top, bottom)
         if edge:
             return 'q' if (x + y) % 4 else 'Q'
-        index = shade_index(canvas, x, y, (left + right) / 2, (top + bottom) / 2, (right - left) / 2, (bottom - top) / 2)
+        index = shade_index(
+            canvas,
+            x,
+            y,
+            (left + right) / 2,
+            (top + bottom) / 2,
+            (right - left) / 2,
+            (bottom - top) / 2,
+        )
         return 'vVuU'[index]
 
     for y in range(top, bottom + 1):
@@ -331,9 +378,13 @@ def draw_wings_folded(canvas, pose):
             inner_x = 9 if side < 0 else 22
             for y in range(top + 1, bottom):
                 for x in range(min(outer_x, inner_x), max(outer_x, inner_x) + 1):
-                    if not inside_ellipse(x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry']):
+                    if not inside_ellipse(
+                        x, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry']
+                    ):
                         continue
-                    outermost = not inside_ellipse(x + side, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry'])
+                    outermost = not inside_ellipse(
+                        x + side, y, geo['body_cx'], geo['body_cy'], geo['body_rx'], geo['body_ry']
+                    )
                     if x == inner_x:
                         glyph = 'h' if top + 2 <= y <= bottom - 2 else 'V'
                     elif outermost:
@@ -346,7 +397,9 @@ def draw_wings_folded(canvas, pose):
             canvas.put(cap_x + side * -1, bottom - 1, 'y')
     elif view == 'se':
         draw_cover_panel(canvas, 4, top + 1, 11, bottom, caps=((4, bottom),))
-        for y in range(top + 2, bottom - 1):  # the far wing: a sliver of cover and page edge at the right
+        for y in range(
+            top + 2, bottom - 1
+        ):  # the far wing: a sliver of cover and page edge at the right
             canvas.put(25, y, 'h')
             canvas.put(26, y, 'q')
     elif view == 'e':
@@ -390,7 +443,9 @@ def draw_wings_spread(canvas, pose, *, flap=0.0):
             x = root_x + direction * step
             t = step / max(span, 1)
             top = round((shoulder_y - 2) * (1 - t) + tip_y * t)
-            bottom = round((shoulder_y + 7) * (1 - t) + (tip_y + 6) * t) + (1 if step % 3 == 0 else 0)
+            bottom = round((shoulder_y + 7) * (1 - t) + (tip_y + 6) * t) + (
+                1 if step % 3 == 0 else 0
+            )
             for y in range(top, bottom + 1):
                 depth = y - top
                 if depth == 0:
@@ -430,8 +485,12 @@ def draw_feet(canvas, pose):
     if pose.view == 'n':
         return
     base_y = 29
-    spec = {'s': ((9, 'left'), (19, 'right')), 'se': ((9, 'left'), (18, 'right')),
-            'e': ((11, 'left'), (17, 'right')), 'ne': ((10, 'left'), (17, 'right'))}[pose.view]
+    spec = {
+        's': ((9, 'left'), (19, 'right')),
+        'se': ((9, 'left'), (18, 'right')),
+        'e': ((11, 'left'), (17, 'right')),
+        'ne': ((10, 'left'), (17, 'right')),
+    }[pose.view]
     for x, side in spec:
         lift = pose.left_foot_lift if side == 'left' else pose.right_foot_lift
         y = base_y - lift
@@ -450,9 +509,14 @@ def draw_head(canvas, pose, *, face=True):
     cx, cy, rx, ry = geo['head_cx'], geo['head_cy'], geo['head_rx'], geo['head_ry']
     for y in range(SIZE):  # contact shadow where the head overhangs the body
         for x in range(SIZE):
-            if (not inside_ellipse(x, y, cx, cy, rx, ry) and inside_ellipse(x, y, cx, cy + 0.6, rx + 0.6, ry + 1.4)
-                    and y > cy and canvas.get(x, y) is not None):
+            if (
+                not inside_ellipse(x, y, cx, cy, rx, ry)
+                and inside_ellipse(x, y, cx, cy + 0.6, rx + 0.6, ry + 1.4)
+                and y > cy
+                and canvas.get(x, y) is not None
+            ):
                 canvas.put(x, y, 'v')
+
     def head_feather(x, y):
         index = shade_index(canvas, x, y, cx, cy, rx, ry)
         if not geo['face_rx'] and index in (1, 2) and (x + 2 * (y // 2)) % 4 == 2 and y % 2 == 0:
@@ -463,9 +527,17 @@ def draw_head(canvas, pose, *, face=True):
     if face and geo['face_rx'] > 0:
         face_cx = CENTER_X + geo['face_shift'] + pose.head_dx
         face_cy = cy + 1.6
-        fill_ellipse(canvas, face_cx, face_cy, geo['face_rx'], 5.6,
-                     lambda x, y: 'pPhh'[min(3, shade_index(canvas, x, y, face_cx, face_cy, geo['face_rx'], 5.6) + 1)],
-                     clip=lambda x, y: inside_ellipse(x, y, cx, cy, rx - 1.1, ry - 0.9))
+        fill_ellipse(
+            canvas,
+            face_cx,
+            face_cy,
+            geo['face_rx'],
+            5.6,
+            lambda x, y: 'pPhh'[
+                min(3, shade_index(canvas, x, y, face_cx, face_cy, geo['face_rx'], 5.6) + 1)
+            ],
+            clip=lambda x, y: inside_ellipse(x, y, cx, cy, rx - 1.1, ry - 0.9),
+        )
 
 
 def draw_ear_tufts(canvas, pose):
@@ -515,7 +587,11 @@ def draw_lens(canvas, center_x, center_y, half_width, *, openness=4, brightness=
     inner_half_width = max(half_width - 1.0, 0.6)
 
     def ring(x, y):
-        return 'Y' if shade_index(canvas, x, y, center_x, center_y, half_width, half_height) >= 2 else 'y'
+        return (
+            'Y'
+            if shade_index(canvas, x, y, center_x, center_y, half_width, half_height) >= 2
+            else 'y'
+        )
 
     fill_ellipse(canvas, center_x, center_y, half_width, half_height, ring)
     fill_ellipse(canvas, center_x, center_y, inner_half_width, 2.5, 'D')
@@ -524,7 +600,12 @@ def draw_lens(canvas, center_x, center_y, half_width, *, openness=4, brightness=
         for x in range(SIZE):
             if inside_ellipse(x, y, center_x, center_y, inner_half_width, 2.5):
                 distance = math.hypot((x - iris_x) * (2.5 / inner_half_width), y - center_y)
-                thresholds = {3: (1.0, 2.0, 2.4), 2: (0.5, 1.5, 2.0), 1: (-1, 0.5, 1.6), 0: (-1, -1, 0.6)}[brightness]
+                thresholds = {
+                    3: (1.0, 2.0, 2.4),
+                    2: (0.5, 1.5, 2.0),
+                    1: (-1, 0.5, 1.6),
+                    0: (-1, -1, 0.6),
+                }[brightness]
                 if distance <= thresholds[0]:
                     glyph = 'C'
                 elif distance <= thresholds[1]:
@@ -533,7 +614,12 @@ def draw_lens(canvas, center_x, center_y, half_width, *, openness=4, brightness=
                     glyph = 'e'
                 else:
                     glyph = 'd' if brightness else 'D'
-                if x == int(iris_x) - 1 and y == int(center_y) - 1 and brightness >= 2 and half_width >= 3:
+                if (
+                    x == int(iris_x) - 1
+                    and y == int(center_y) - 1
+                    and brightness >= 2
+                    and half_width >= 3
+                ):
                     glyph = 'C'  # specular glint
                 canvas.put(x, y, glyph)
     closed_rows = {4: 0, 3: 1, 2: 2, 1: 4, 0: 6}[openness]
@@ -563,10 +649,20 @@ def draw_eyes(canvas, pose, *, openness=4, brightness=2, glance=0):
             canvas.put(x, int(cy) - 1, 'Y')
     if pose.view in ('e', 'ne'):  # temple arm running back toward the ear tuft
         lens_x, _, lens_half = layout[0]
-        for x in range(int(lens_x - lens_half) - (5 if pose.view == 'e' else 6), int(lens_x - lens_half) + 1):
+        for x in range(
+            int(lens_x - lens_half) - (5 if pose.view == 'e' else 6), int(lens_x - lens_half) + 1
+        ):
             canvas.put(x, int(cy) - 2, 'y')
     for index, (lens_x, lens_y, half_width) in enumerate(layout):
-        draw_lens(canvas, lens_x, lens_y, half_width, openness=openness, brightness=brightness, glance=glance)
+        draw_lens(
+            canvas,
+            lens_x,
+            lens_y,
+            half_width,
+            openness=openness,
+            brightness=brightness,
+            glance=glance,
+        )
 
 
 def draw_brows(canvas, pose, *, left_raise=0, right_raise=0, slant=1):
@@ -584,7 +680,9 @@ def draw_brows(canvas, pose, *, left_raise=0, right_raise=0, slant=1):
         in_x = lens_x - outer * (half_width - 1)
         out_y = int(lens_y) - 5 - raise_by
         draw_line(canvas, (round(out_x), out_y), (round(in_x), out_y + slant), 'r')
-        draw_line(canvas, (round(out_x) - outer * -0, out_y + 1), (round(in_x), out_y + 1 + slant), 'R')
+        draw_line(
+            canvas, (round(out_x) - outer * -0, out_y + 1), (round(in_x), out_y + 1 + slant), 'R'
+        )
         canvas.put(round(out_x), out_y - 1, 'R')  # the bushy outer tuft of the brow
 
 
@@ -597,7 +695,14 @@ def draw_beak(canvas, pose, *, open_pixels=0):
         return
     if view == 's':
         x = 15 + pose.head_dx
-        cells = [(x, cy + 1), (x + 1, cy + 1), (x, cy + 2), (x + 1, cy + 2), (x, cy + 3), (x + 1, cy + 3)]
+        cells = [
+            (x, cy + 1),
+            (x + 1, cy + 1),
+            (x, cy + 2),
+            (x + 1, cy + 2),
+            (x, cy + 3),
+            (x + 1, cy + 3),
+        ]
         tip_y = cy + 4
         tip = [(x, tip_y), (x + 1, tip_y)]
     elif view == 'se':
@@ -625,6 +730,7 @@ def draw_glow(canvas, strength=1):
 
 # ---------------------------------------------------------------- composition
 
+
 def finish(canvas, *, halo=1):
     """Compose layers, add the outline and halo, and return 32 strings of 32 glyphs."""
     body = canvas.layers['body']
@@ -632,16 +738,21 @@ def finish(canvas, *, halo=1):
     solid = [[body[y][x] is not None for x in range(SIZE)] for y in range(SIZE)]
 
     def near(x, y, distance):
-        return any(0 <= x + dx < SIZE and 0 <= y + dy < SIZE and solid[y + dy][x + dx]
-                   for dx in range(-distance, distance + 1) for dy in range(-distance, distance + 1)
-                   if abs(dx) + abs(dy) <= distance)
+        return any(
+            0 <= x + dx < SIZE and 0 <= y + dy < SIZE and solid[y + dy][x + dx]
+            for dx in range(-distance, distance + 1)
+            for dy in range(-distance, distance + 1)
+            if abs(dx) + abs(dy) <= distance
+        )
 
     for y in range(SIZE):
         for x in range(SIZE):
             if solid[y][x]:
                 grid[y][x] = body[y][x]
-            elif near(x, y, 1) and any(0 <= x + dx < SIZE and 0 <= y + dy < SIZE and solid[y + dy][x + dx]
-                                       for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+            elif near(x, y, 1) and any(
+                0 <= x + dx < SIZE and 0 <= y + dy < SIZE and solid[y + dy][x + dx]
+                for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+            ):
                 grid[y][x] = 'o'
     outline = [[grid[y][x] == 'o' for x in range(SIZE)] for y in range(SIZE)]
     if halo:
@@ -651,9 +762,13 @@ def finish(canvas, *, halo=1):
                     for distance, glyph in ((1, 'a' if halo >= 2 else 'A'), (2, 'A')):
                         if distance == 2 and halo < 2:
                             continue
-                        if any(0 <= x + dx < SIZE and 0 <= y + dy < SIZE and outline[y + dy][x + dx]
-                               for dx in range(-distance, distance + 1) for dy in range(-distance, distance + 1)
-                               if max(abs(dx), abs(dy)) <= distance and (abs(dx) + abs(dy)) <= distance + 0):
+                        if any(
+                            0 <= x + dx < SIZE and 0 <= y + dy < SIZE and outline[y + dy][x + dx]
+                            for dx in range(-distance, distance + 1)
+                            for dy in range(-distance, distance + 1)
+                            if max(abs(dx), abs(dy)) <= distance
+                            and (abs(dx) + abs(dy)) <= distance + 0
+                        ):
                             grid[y][x] = glyph
                             break
     for y in range(SIZE):
@@ -663,8 +778,21 @@ def finish(canvas, *, halo=1):
     return [''.join(KEY if cell is None else cell for cell in row) for row in grid]
 
 
-def draw_owl(pose, *, openness=4, brightness=2, rune_intensity=2, halo=1, wings='folded', flap=0.0,
-             shadow=True, glow_cells=None, glance=0, beak_open=0, brows=(0, 0)):
+def draw_owl(
+    pose,
+    *,
+    openness=4,
+    brightness=2,
+    rune_intensity=2,
+    halo=1,
+    wings='folded',
+    flap=0.0,
+    shadow=True,
+    glow_cells=None,
+    glance=0,
+    beak_open=0,
+    brows=(0, 0),
+):
     """The whole owl for one pose, in the standard layer order.  Returns 32 glyph rows."""
     canvas = new_canvas(pose.direction)
     if shadow:

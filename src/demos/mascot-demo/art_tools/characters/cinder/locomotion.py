@@ -9,7 +9,14 @@ FLY_INTERVAL = 0.09
 LEFT_FOOT_STEP = (2.5, 1.0, -1.0, -2.5, -1.0, 1.0)
 LEFT_FOOT_LIFT = (0, 0, 0, 0, 2, 2)
 RIGHT_FOOT_LIFT = (0, 2, 2, 0, 0, 0)
-WALK_BODY_DY = (0, -2, 0, 0, -2, 0)  # a clear hop on each step, so walk never reads as idle from behind
+WALK_BODY_DY = (
+    0,
+    -2,
+    0,
+    0,
+    -2,
+    0,
+)  # a clear hop on each step, so walk never reads as idle from behind
 WALK_BODY_DX = (0, -1, -1, 0, 1, 1)
 WALK_HEAD_DX = (0, 1, 1, 0, -1, -1)
 WALK_BREATH = (0.2, 0.0, 0.2, 0.2, 0.0, 0.2)
@@ -71,11 +78,19 @@ def fly_pose(frame_index: int) -> Pose:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     result = [
-        (f'walk_{direction}', WALK_INTERVAL, [owl_rows(direction, walk_pose(index)) for index in range(6)])
+        (
+            f'walk_{direction}',
+            WALK_INTERVAL,
+            [owl_rows(direction, walk_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     result += [
-        (f'fly_{direction}', FLY_INTERVAL, [owl_rows(direction, fly_pose(index)) for index in range(6)])
+        (
+            f'fly_{direction}',
+            FLY_INTERVAL,
+            [owl_rows(direction, fly_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     return result

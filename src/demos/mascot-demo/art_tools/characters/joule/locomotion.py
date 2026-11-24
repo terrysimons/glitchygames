@@ -6,7 +6,7 @@ Fly: a wing angle from high up through level to a deep downstroke; the underside
 the upstroke and the tawny back on the downstroke, so the beat reads in every direction.
 """
 
-from owl import DIRECTIONS, YAW, Pose, owl_rows
+from owl import DIRECTIONS, Pose, owl_rows
 
 WALK_INTERVAL = 0.11
 FLY_INTERVAL = 0.1
@@ -74,11 +74,19 @@ def fly_pose(frame_index: int, direction: str) -> Pose:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     result = [
-        (f'walk_{direction}', WALK_INTERVAL, [owl_rows(direction, walk_pose(index)) for index in range(6)])
+        (
+            f'walk_{direction}',
+            WALK_INTERVAL,
+            [owl_rows(direction, walk_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     result += [
-        (f'fly_{direction}', FLY_INTERVAL, [owl_rows(direction, fly_pose(index, direction)) for index in range(6)])
+        (
+            f'fly_{direction}',
+            FLY_INTERVAL,
+            [owl_rows(direction, fly_pose(index, direction)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     return result

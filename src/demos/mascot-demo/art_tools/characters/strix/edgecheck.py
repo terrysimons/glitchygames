@@ -1,6 +1,8 @@
 """Border scan: list animations whose frames put non-key, non-shadow pixels on the left/right edge."""
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build
 

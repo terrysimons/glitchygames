@@ -5,8 +5,24 @@ sparks live on rows 0-1) and lifts the body, tucks the feet and shrinks the grou
 """
 
 from owl import (
-    DIRECTIONS, Pose, draw_back_gem, draw_beak, draw_body, draw_brows, draw_chest, draw_ear_tufts, draw_eyes,
-    draw_feet, draw_head, draw_owl, draw_rune, draw_shadow, draw_tail, draw_wings_spread, finish, new_canvas,
+    DIRECTIONS,
+    Pose,
+    draw_back_gem,
+    draw_beak,
+    draw_body,
+    draw_brows,
+    draw_chest,
+    draw_ear_tufts,
+    draw_eyes,
+    draw_feet,
+    draw_head,
+    draw_owl,
+    draw_rune,
+    draw_shadow,
+    draw_tail,
+    draw_wings_spread,
+    finish,
+    new_canvas,
 )
 
 WALK_INTERVAL = 0.12
@@ -29,10 +45,18 @@ FLY_WIGGLE = [0, 1, 1, 0, 1, 1]
 def walk_frames(direction):
     frames = []
     for index in range(6):
-        pose = Pose(direction=direction, body_dy=WALK_BODY_DY[index], head_dy=0, head_dx=WALK_HEAD_DX[index],
-                    tuft_wiggle=WALK_WIGGLE[index], left_foot_lift=WALK_LEFT_LIFT[index],
-                    right_foot_lift=WALK_RIGHT_LIFT[index])
-        frames.append(draw_owl(pose, openness=4, brightness=2, rune_intensity=2, halo=1, wings='folded'))
+        pose = Pose(
+            direction=direction,
+            body_dy=WALK_BODY_DY[index],
+            head_dy=0,
+            head_dx=WALK_HEAD_DX[index],
+            tuft_wiggle=WALK_WIGGLE[index],
+            left_foot_lift=WALK_LEFT_LIFT[index],
+            right_foot_lift=WALK_RIGHT_LIFT[index],
+        )
+        frames.append(
+            draw_owl(pose, openness=4, brightness=2, rune_intensity=2, halo=1, wings='folded')
+        )
     return frames
 
 
@@ -41,8 +65,14 @@ def fly_frames(direction):
     for index in range(6):
         body_dy = FLY_BODY_DY[index]
         # the head holds its rest height (net -1) so the tuft sparks keep rows 0-1; the body bobs under it
-        pose = Pose(direction=direction, body_dy=body_dy, head_dy=-1 - body_dy,
-                    tuft_wiggle=FLY_WIGGLE[index], left_foot_lift=3, right_foot_lift=3)
+        pose = Pose(
+            direction=direction,
+            body_dy=body_dy,
+            head_dy=-1 - body_dy,
+            tuft_wiggle=FLY_WIGGLE[index],
+            left_foot_lift=3,
+            right_foot_lift=3,
+        )
         canvas = new_canvas(direction)
         draw_shadow(canvas, center_y=30.6, radius_x=FLY_SHADOW_RADIUS[index], radius_y=1.3)
         draw_tail(canvas, pose)
@@ -62,6 +92,10 @@ def fly_frames(direction):
 
 
 def animations():
-    result = [(f'walk_{direction}', WALK_INTERVAL, walk_frames(direction)) for direction in DIRECTIONS]
-    result += [(f'fly_{direction}', FLY_INTERVAL, fly_frames(direction)) for direction in DIRECTIONS]
+    result = [
+        (f'walk_{direction}', WALK_INTERVAL, walk_frames(direction)) for direction in DIRECTIONS
+    ]
+    result += [
+        (f'fly_{direction}', FLY_INTERVAL, fly_frames(direction)) for direction in DIRECTIONS
+    ]
     return result

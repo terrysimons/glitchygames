@@ -14,7 +14,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import parts  # noqa: E402
+import parts  # ruff: ignore[module-import-not-at-top-of-file]
 
 MAX_COLORS = 64
 MODULES = ('idle', 'locomotion', 'emotes_a', 'emotes_b')
@@ -61,9 +61,22 @@ def validate(animations: list) -> set[str]:
 def to_toml(animations: list, used: set[str], name: str) -> str:
     lines = ['[sprite]', f'name = "{name}"', 'profile = "16-bit+"', '']
     for animation_name, interval, frames in animations:
-        lines += ['[[animation]]', f'namespace = "{animation_name}"', f'frame_interval = {interval}', 'loop = true', '']
+        lines += [
+            '[[animation]]',
+            f'namespace = "{animation_name}"',
+            f'frame_interval = {interval}',
+            'loop = true',
+            '',
+        ]
         for index, rows in enumerate(frames):
-            lines += ['[[animation.frame]]', f'frame_index = {index}', 'pixels = """', *rows, '"""', '']
+            lines += [
+                '[[animation.frame]]',
+                f'frame_index = {index}',
+                'pixels = """',
+                *rows,
+                '"""',
+                '',
+            ]
     lines.append('[colors]')
     for glyph in sorted(used | {parts.KEY}):
         red, green, blue, alpha = parts.PALETTE[glyph]

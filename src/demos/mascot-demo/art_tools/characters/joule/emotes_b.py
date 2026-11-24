@@ -9,8 +9,8 @@ from owl import (
     TEAR_SMALL,
     ZEE_BIG,
     ZEE_SMALL,
-    Pose,
     Canvas,
+    Pose,
     combine,
     owl_rows,
     stamp,
@@ -24,7 +24,9 @@ def sad_frames() -> list[list[str]]:
         tears = []
         if index >= 1:
             fall = index - 1
-            tears.append(stamp(TEAR if fall % 2 == 0 else TEAR_SMALL, 20, 11 + fall * 2 if fall < 5 else 40))
+            tears.append(
+                stamp(TEAR if fall % 2 == 0 else TEAR_SMALL, 20, 11 + fall * 2 if fall < 5 else 40)
+            )
         pose = Pose(
             body_dy=1,
             head_dy=1 + (index in (3, 4)),
@@ -48,7 +50,13 @@ def angry_frames() -> list[list[str]]:
     shake = (0, 1, -1, 1, 0, -1, 1, -1)
     frames = []
     for index in range(8):
-        marks = [stamp(ANGER if index % 2 == 0 else ANGER_SMALL, 25 if index % 2 == 0 else 26, 2 if index % 2 == 0 else 3)]
+        marks = [
+            stamp(
+                ANGER if index % 2 == 0 else ANGER_SMALL,
+                25 if index % 2 == 0 else 26,
+                2 if index % 2 == 0 else 3,
+            )
+        ]
         pose = Pose(
             body_dx=shake[index],
             breath=1.0 if index % 2 == 0 else 0.4,

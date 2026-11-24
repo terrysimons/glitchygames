@@ -46,6 +46,9 @@ for row_index, frames in enumerate(rows):
                 if (red, green, blue) == (255, 0, 255):
                     continue
                 background = surface.get_at((left + x * scale, top + y * scale))[:3]
-                color = tuple(round((c * alpha + b * (255 - alpha)) / 255) for c, b in zip((red, green, blue), background))
+                color = tuple(
+                    round((c * alpha + b * (255 - alpha)) / 255)
+                    for c, b in zip((red, green, blue), background)
+                )
                 surface.fill(color, (left + x * scale, top + y * scale, scale, scale))
 pygame.image.save(surface, output)

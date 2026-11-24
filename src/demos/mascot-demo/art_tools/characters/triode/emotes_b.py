@@ -50,7 +50,7 @@ def emote_sad() -> list[list[str]]:
             breath=(0.0, 0.2, 0.5, 0.2, 0.0, 0.2, 0.5, 0.2)[index],
             head_dy=1 + sob[index] * 0,
             body_dy=sob[index] * 0,
-                        eye_left='sad' if index not in (3, 7) else 'sad_small',
+            eye_left='sad' if index not in (3, 7) else 'sad_small',
             eye_right='sad' if index not in (3, 7) else 'sad_small',
             eye_lid=0.25 if index not in (3, 7) else 0.45,
             tuft_lift=-2.0,
@@ -96,7 +96,7 @@ def emote_angry() -> list[list[str]]:
             body_dx=shake[index],
             breath=(0.9, 0.3, 0.9, 0.3, 0.9, 0.3, 0.9, 0.3)[index],
             head_dy=0,
-                        eye_left='glare_hot_left' if hot else 'glare_left',
+            eye_left='glare_hot_left' if hot else 'glare_left',
             eye_right='glare_hot_right' if hot else 'glare_right',
             eye_lid=0.0,
             beak_open=1 if index in (2, 3, 6, 7) else 0,
@@ -105,7 +105,14 @@ def emote_angry() -> list[list[str]]:
             gem=0.9 if hot else 0.6,
         )
         canvas = draw_owl('s', pose, finalize=False)
-        sound_rings(canvas, (index % 4) / 4.0, center_y=11.0 + pose.body_dy, near='u', far='U', half_angle=30.0)
+        sound_rings(
+            canvas,
+            (index % 4) / 4.0,
+            center_y=11.0 + pose.body_dy,
+            near='u',
+            far='U',
+            half_angle=30.0,
+        )
         anger_vein(canvas, 25, 0, veins[index])
         frames.append(finish(canvas, pose))
     return frames
@@ -127,7 +134,7 @@ def emote_sleepy() -> list[list[str]]:
         pose = Pose(
             breath=(0.0, 0.3, 0.7, 1.0, 1.0, 0.7, 0.3, 0.0)[index],
             head_dy=nods[index],
-                        eye_left='line' if closed else '0',
+            eye_left='line' if closed else '0',
             eye_right='line' if closed else '0',
             eye_lid=0.0 if closed else lids[index],
             tuft_lift=-1.0 - (nods[index] > 1),
@@ -210,7 +217,7 @@ def emote_idea() -> list[list[str]]:
             body_dy=-1 if index == 3 else 0,
             breath=(0.0, 0.2, 0.4, 0.2, 0.6, 0.6, 0.3, 0.1)[index],
             head_dy=-1 if index in (3, 4, 5) else 0,
-                        eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
+            eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
             eye_left=eyes[index],
             eye_right=eyes[index],
             tuft_lift=2.0 if index in (3, 4, 5) else 0.0,

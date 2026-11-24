@@ -138,7 +138,16 @@ def emote_sleepy() -> list[list[str]]:
 # Thinking (the AI loading animation): the eyes glance up and around, the filament pulses and
 # a comet of Lucid-cyan sparks orbits the bulb, loading dots count up beside the head.
 # ----------------------------------------------------------------------------------------
-GLANCES = ('look_up', 'look_up', 'look_right', 'look_right', 'look_up', 'look_left', 'look_left', 'look_up')
+GLANCES = (
+    'look_up',
+    'look_up',
+    'look_right',
+    'look_right',
+    'look_up',
+    'look_left',
+    'look_left',
+    'look_up',
+)
 ORBIT_CENTER = (16.0, 19.2)
 ORBIT_RADIUS = (6.2, 5.2)
 
@@ -205,7 +214,16 @@ def emote_idea() -> list[list[str]]:
             for ray_x, ray_y in ((3, 16), (28, 16), (4, 24), (27, 24), (16, 27)):
                 canvas.set(ray_x, ray_y, 'v')
         if rays[index] == 2:
-            for ray_x, ray_y in ((2, 18), (29, 18), (3, 21), (28, 21), (6, 28), (25, 28), (11, 29), (21, 29)):
+            for ray_x, ray_y in (
+                (2, 18),
+                (29, 18),
+                (3, 21),
+                (28, 21),
+                (6, 28),
+                (25, 28),
+                (11, 29),
+                (21, 29),
+            ):
                 canvas.set(ray_x, ray_y, 'V')
             for sparkle_x, sparkle_y in ((26, 2), (5, 3)):
                 stamp(canvas, ['.v.', 'vWv', '.v.'], sparkle_x, sparkle_y)

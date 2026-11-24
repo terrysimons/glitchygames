@@ -17,9 +17,12 @@ The ogham strokes are drawn in screen space with one fixed handedness and are ne
 """
 
 import math
-from collections.abc import Iterator
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 SIZE = 32
 DIRECTIONS = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
@@ -132,7 +135,9 @@ class Canvas:
                 round(x0 + (x1 - x0) * step / steps), round(y0 + (y1 - y0) * step / steps), glyph
             )
 
-    def bitmap(self, rows: list[str], x: int, y: int, *, clip: set[tuple[int, int]] | None = None) -> None:
+    def bitmap(
+        self, rows: list[str], x: int, y: int, *, clip: set[tuple[int, int]] | None = None
+    ) -> None:
         """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
         for row_index, row in enumerate(rows):
             for column, glyph in enumerate(row):
@@ -199,7 +204,11 @@ def world_to_view(x: float, y: float, z: float) -> Vector:
 
 
 def view_to_world(x: float, y: float, z: float) -> Vector:
-    return (x, y * math.cos(PITCH) + z * math.sin(PITCH), -y * math.sin(PITCH) + z * math.cos(PITCH))
+    return (
+        x,
+        y * math.cos(PITCH) + z * math.sin(PITCH),
+        -y * math.sin(PITCH) + z * math.cos(PITCH),
+    )
 
 
 def dot(first: Vector, second: Vector) -> float:
@@ -421,7 +430,12 @@ def draw_tail(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
             along = step / steps
             fan = strand * (0.7 + 0.5 * front_view) * along * 1.4
             x = base_x + travel[0] * length * along + spread_axis[0] * fan
-            y = base_y + travel[1] * length * along + spread_axis[1] * fan * 0.8 - pose.tail_lift * along
+            y = (
+                base_y
+                + travel[1] * length * along
+                + spread_axis[1] * fan * 0.8
+                - pose.tail_lift * along
+            )
             cell = (round(x - 0.5), round(y - 0.5))
             if cell == previous:
                 continue
@@ -457,14 +471,18 @@ def stem_column(azimuth: float, row: int, *, center_x: float, center_y: float) -
     best = (999.0, 0, 0.0)
     for elevation_tenths in range(-850, 851, 5):
         direction = direction_vector(azimuth, elevation_tenths / 10.0)
-        screen_x, screen_y, depth = project(direction, center_x, center_y, BODY_RADII[0], BODY_RADII[1])
+        screen_x, screen_y, depth = project(
+            direction, center_x, center_y, BODY_RADII[0], BODY_RADII[1]
+        )
         distance = abs(screen_y - (row + 0.5))
         if distance < best[0]:
             best = (distance, round(screen_x - 0.5), depth)
     return best[1], best[2]
 
 
-def draw_ogham_stem(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float) -> None:
+def draw_ogham_stem(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float
+) -> None:
     """The stem line with the strokes of OGAM, on the chest and, identically, on the back.
 
     Strokes are placed in screen space and always have the same handedness: the stroke shapes
@@ -479,7 +497,9 @@ def draw_ogham_stem(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, 
     bright = 'c' if pose.gem >= 0.3 else 'd'
     hot = 'C' if pose.gem >= 0.75 else bright
     for azimuth in (yaw, yaw + 180.0):
-        facing = math.cos(math.radians(azimuth))  # 1 square to the viewer, 0 edge-on, negative hidden
+        facing = math.cos(
+            math.radians(azimuth)
+        )  # 1 square to the viewer, 0 edge-on, negative hidden
         if facing < OGHAM_MIN_DEPTH:
             continue
         # the chest is a flat face, so the stem is a straight vertical line at the meridian's column
@@ -522,7 +542,11 @@ def draw_body(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
         elevation = math.degrees(math.asin(max(-1.0, min(1.0, world[1]))))
         for wing_center in wing_centers:
             taper = (elevation + 64.0) / 118.0
-            if taper > 0.0 and abs(angle_difference(azimuth, wing_center)) <= 44.0 * math.sqrt(taper) and elevation < 52.0:
+            if (
+                taper > 0.0
+                and abs(angle_difference(azimuth, wing_center)) <= 44.0 * math.sqrt(taper)
+                and elevation < 52.0
+            ):
                 feather_line = int((elevation + 64.0) / 10.0) % 2 == 0 and elevation < 20.0
                 glyph = shade(WING, normal, shift=-1 if feather_line else 0)
                 if elevation < -34.0 and (x + y) % 2 == 0:
@@ -531,7 +555,9 @@ def draw_body(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
     draw_ogham_stem(canvas, yaw, pose, center_x=center_x, center_y=center_y)
 
 
-def _spread_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float) -> None:
+def _spread_wing(
+    canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float
+) -> None:
     radians = math.radians(yaw)
     facing = (math.sin(radians), 0.0, math.cos(radians))
     lateral = (math.cos(radians) * side, 0.0, -math.sin(radians) * side)
@@ -540,7 +566,9 @@ def _spread_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x:
     span, chord = pose.wing_span, pose.wing_chord
     shoulder = tuple(lateral[i] * 4.4 + up[i] * 3.4 for i in range(3))
     tip_direction = tuple(lateral[i] * math.cos(angle) + up[i] * math.sin(angle) for i in range(3))
-    tip = tuple(shoulder[i] + tip_direction[i] * span + facing[i] * pose.wing_sweep for i in range(3))
+    tip = tuple(
+        shoulder[i] + tip_direction[i] * span + facing[i] * pose.wing_sweep for i in range(3)
+    )
 
     def point(base: Vector, along: float) -> Vector:
         return tuple(base[i] + facing[i] * along for i in range(3))
@@ -559,10 +587,14 @@ def _spread_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x:
             if v > edge:
                 continue
             lead = tuple(leading_root[i] + (leading_tip[i] - leading_root[i]) * u for i in range(3))
-            trail = tuple(trailing_root[i] + (trailing_tip[i] - trailing_root[i]) * u for i in range(3))
+            trail = tuple(
+                trailing_root[i] + (trailing_tip[i] - trailing_root[i]) * u for i in range(3)
+            )
             world = tuple(lead[i] + (trail[i] - lead[i]) * v for i in range(3))
             view_x, view_y, _ = world_to_view(*world)
-            view_y -= v * chord * 0.62  # feathers hang in screen space so an edge-on wing keeps a width
+            view_y -= (
+                v * chord * 0.62
+            )  # feathers hang in screen space so an edge-on wing keeps a width
             pixel_x, pixel_y = round(center_x + view_x - 0.5), round(center_y - view_y - 0.5)
             if v < 0.12:
                 glyph = 'N'
@@ -577,7 +609,9 @@ def _spread_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x:
             canvas.set(pixel_x, pixel_y, glyph)
 
 
-def _side_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float) -> None:
+def _side_wing(
+    canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float
+) -> None:
     """A wing seen from the side: it pivots at the shoulder in the screen plane, like a lever.
 
     Used for the east-ish and west-ish views, where a true 3D wing would collapse into a thin
@@ -596,7 +630,10 @@ def _side_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: f
     perpendicular = (axis[1], -axis[0])
     if perpendicular[0] * back + perpendicular[1] * 0.3 < 0.0:
         perpendicular = (-perpendicular[0], -perpendicular[1])
-    root = (center_x + back * 1.5 + (0.0 if near else back * 0.5), center_y - 3.4 - (0.0 if near else 1.5))
+    root = (
+        center_x + back * 1.5 + (0.0 if near else back * 0.5),
+        center_y - 3.4 - (0.0 if near else 1.5),
+    )
     steps_along = max(12, int(span * 4))
     steps_across = max(8, int(chord * 4))
     feathers = 4
@@ -626,14 +663,18 @@ def _side_wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: f
             canvas.set(round(x - 0.5), round(y - 0.5), glyph)
 
 
-def _wing(canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float) -> None:
+def _wing(
+    canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float
+) -> None:
     if abs(math.sin(math.radians(yaw))) > 0.5:
         _side_wing(canvas, yaw, pose, side, center_x=center_x, center_y=center_y)
     else:
         _spread_wing(canvas, yaw, pose, side, center_x=center_x, center_y=center_y)
 
 
-def draw_wings_behind(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float) -> None:
+def draw_wings_behind(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float
+) -> None:
     """Spread wings that sit behind the body (draw before draw_body)."""
     if pose.wings != 'spread':
         return
@@ -644,7 +685,9 @@ def draw_wings_behind(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float
             _wing(canvas, yaw, pose, side, center_x=center_x, center_y=center_y)
 
 
-def draw_wings_front(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float) -> None:
+def draw_wings_front(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float
+) -> None:
     """Spread wings that sit in front of the body (draw after draw_body)."""
     if pose.wings != 'spread':
         return
@@ -655,7 +698,9 @@ def draw_wings_front(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float,
             _wing(canvas, yaw, pose, side, center_x=center_x, center_y=center_y)
 
 
-def _tufts(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float, behind: bool) -> None:
+def _tufts(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float, behind: bool
+) -> None:
     """Two twig ear tufts, each ending in a moss leaf. They sit on the head's shoulders."""
     radius_x, radius_y = HEAD_RADII
     height = 3.0 + pose.tuft_lift
@@ -683,7 +728,9 @@ def _false_eyes(canvas: Canvas, head_yaw: float, *, center_x: float, center_y: f
         azimuth = math.degrees(math.atan2(world[0], world[2]))
         elevation = math.degrees(math.asin(max(-1.0, min(1.0, world[1]))))
         for side in (-1, 1):
-            offset = angle_difference(azimuth, head_yaw + 180.0 + side * 30.0) * math.cos(math.radians(elevation))
+            offset = angle_difference(azimuth, head_yaw + 180.0 + side * 30.0) * math.cos(
+                math.radians(elevation)
+            )
             distance = (offset / 16.0) ** 2 + ((elevation - 6.0) / 22.0) ** 2
             if distance <= 0.22:
                 canvas.set(x, y, '1')
@@ -700,7 +747,10 @@ def draw_head(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
     eye_azimuth = 34.0
     eye_elevation = 3.0 + pose.head_nod
     eye_directions = [
-        direction_vector(head_yaw + side * eye_azimuth + pose.eye_look_azimuth, eye_elevation + pose.eye_look_elevation)
+        direction_vector(
+            head_yaw + side * eye_azimuth + pose.eye_look_azimuth,
+            eye_elevation + pose.eye_look_elevation,
+        )
         for side in (-1, 1)
     ]
     sockets: list[set[tuple[int, int]]] = [set(), set()]
@@ -710,15 +760,24 @@ def draw_head(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
         glyph = shade(FEATHER, normal, shift=weather(x, y))
         azimuth = math.degrees(math.atan2(world[0], world[2]))
         for index, side in enumerate((-1, 1)):
-            offset_azimuth = angle_difference(azimuth, head_yaw + side * eye_azimuth) * math.cos(math.radians(elevation))
+            offset_azimuth = angle_difference(azimuth, head_yaw + side * eye_azimuth) * math.cos(
+                math.radians(elevation)
+            )
             offset_elevation = elevation - eye_elevation
             # a superellipse: a rounded hollow with a stone brow ridge around it
-            distance = abs(offset_azimuth / EYE_HALF_WIDTH) ** 3 + abs(offset_elevation / EYE_HALF_HEIGHT) ** 3
+            distance = (
+                abs(offset_azimuth / EYE_HALF_WIDTH) ** 3
+                + abs(offset_elevation / EYE_HALF_HEIGHT) ** 3
+            )
             if distance <= 1.0:
                 glyph = '6'
                 sockets[index].add((x, y))
             elif distance <= 1.55:
-                glyph = '9' if dot(normal, LIGHT) > 0.35 else ('8' if dot(normal, LIGHT) > -0.1 else '7')
+                glyph = (
+                    '9'
+                    if dot(normal, LIGHT) > 0.35
+                    else ('8' if dot(normal, LIGHT) > -0.1 else '7')
+                )
         rim = normal[2] < 0.42
         if glyph in FEATHER and rim and dot(normal, LIGHT) > 0.62 and normal[1] > 0.15:
             glyph = 'g'

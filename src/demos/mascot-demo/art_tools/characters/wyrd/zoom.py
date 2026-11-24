@@ -1,6 +1,6 @@
 """Zoomed contact sheet of chosen animations over the demo's dark blue.
 
-    uv run python zoom.py FILE.toml OUT.png SCALE NAME[:FRAMES] ...   e.g. idle_s:0,2 fly_e
+uv run python zoom.py FILE.toml OUT.png SCALE NAME[:FRAMES] ...   e.g. idle_s:0,2 fly_e
 """
 
 import sys
@@ -15,7 +15,10 @@ BACKGROUND = (38, 54, 80)
 def main() -> None:
     toml_path, out_path, scale = Path(sys.argv[1]), Path(sys.argv[2]), int(sys.argv[3])
     data = tomllib.loads(toml_path.read_text())
-    colors = {glyph: (v['red'], v['green'], v['blue'], v.get('alpha', 255)) for glyph, v in data['colors'].items()}
+    colors = {
+        glyph: (v['red'], v['green'], v['blue'], v.get('alpha', 255))
+        for glyph, v in data['colors'].items()
+    }
     animations = {a['namespace']: a for a in data['animation']}
     rows = []
     for spec in sys.argv[4:]:
@@ -33,10 +36,19 @@ def main() -> None:
                         continue
                     r, g, b, a = colors[glyph]
                     br, bg, bb = BACKGROUND
-                    color = tuple(round((c * a + back * (255 - a)) / 255) for c, back in zip((r, g, b), (br, bg, bb)))
+                    color = tuple(
+                        round((c * a + back * (255 - a)) / 255)
+                        for c, back in zip((r, g, b), (br, bg, bb))
+                    )
                     for dy in range(scale):
                         for dx in range(scale):
-                            sheet.putpixel(((column * 34 + 1 + x) * scale + dx, (row_index * 34 + 1 + y) * scale + dy), color)
+                            sheet.putpixel(
+                                (
+                                    (column * 34 + 1 + x) * scale + dx,
+                                    (row_index * 34 + 1 + y) * scale + dy,
+                                ),
+                                color,
+                            )
     sheet.save(out_path)
 
 

@@ -118,7 +118,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 22 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                22 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 23, 2))
@@ -182,7 +186,11 @@ def emote_confused() -> list[list[str]]:
         )
         props = []
         question_y = (2, 2, 3, 2, 3, 2, 3, 3)[index]
-        props.append((QUESTION_SMALL if index % 2 else QUESTION, 24 if index % 2 == 0 else 25, question_y))
+        props.append((
+            QUESTION_SMALL if index % 2 else QUESTION,
+            24 if index % 2 == 0 else 25,
+            question_y,
+        ))
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))
         if index in (3, 4):

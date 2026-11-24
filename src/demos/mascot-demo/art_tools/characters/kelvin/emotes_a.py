@@ -27,10 +27,17 @@ def emote_happy() -> list[list[str]]:
     )
     return render([
         Pose(
-            body_dy=dy[i], squash=squash[i], eye_left='happy', eye_right='happy',
-            feet=dy[i] > -2, left_foot_lift=-dy[i] // 2, right_foot_lift=-dy[i] // 2,
-            wing_raise=(0.0, 1.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0)[i], crystal=1.0 if dy[i] < -1 else 0.0,
-            shadow=1.0 + dy[i] * 0.12, stamps=blooms[i],
+            body_dy=dy[i],
+            squash=squash[i],
+            eye_left='happy',
+            eye_right='happy',
+            feet=dy[i] > -2,
+            left_foot_lift=-dy[i] // 2,
+            right_foot_lift=-dy[i] // 2,
+            wing_raise=(0.0, 1.0, 2.0, 2.0, 2.0, 1.0, 0.0, 0.0)[i],
+            crystal=1.0 if dy[i] < -1 else 0.0,
+            shadow=1.0 + dy[i] * 0.12,
+            stamps=blooms[i],
         )
         for i in range(8)
     ])
@@ -52,9 +59,17 @@ def emote_laugh() -> list[list[str]]:
     )
     return render([
         Pose(
-            body_dx=shake[i], body_dy=bob[i], head_dy=-1 if i % 2 else 0,
-            eye_left='happy', eye_right='happy', beak_open=1 + (i % 2), fog_age=i % 4, fog_scale=0.7,
-            wing_raise=1.5 if i % 2 else 0.0, squash=0.3 * (i % 2), crystal=float(i % 2),
+            body_dx=shake[i],
+            body_dy=bob[i],
+            head_dy=-1 if i % 2 else 0,
+            eye_left='happy',
+            eye_right='happy',
+            beak_open=1 + (i % 2),
+            fog_age=i % 4,
+            fog_scale=0.7,
+            wing_raise=1.5 if i % 2 else 0.0,
+            squash=0.3 * (i % 2),
+            crystal=float(i % 2),
             stamps=tears[i] + ((('spark1', 4, 5),) if i % 3 == 0 else ()),
         )
         for i in range(8)
@@ -76,14 +91,26 @@ def emote_love() -> list[list[str]]:
         (('heart_small', 24, 2), ('heart_small', 4, 8)),
     )
     drips = (
-        (('drop', 16, 3),), (('drop', 16, 5),), (('drop', 16, 8),), (),
-        (('drop', 16, 4),), (('drop', 16, 7),), (('drop', 16, 10),), (),
+        (('drop', 16, 3),),
+        (('drop', 16, 5),),
+        (('drop', 16, 8),),
+        (),
+        (('drop', 16, 4),),
+        (('drop', 16, 7),),
+        (('drop', 16, 10),),
+        (),
     )
     puddle = ('puddle', 14, 30)
     return render([
         Pose(
-            body_dx=sway[i], head_dx=sway[i] * 0.5, head_dy=1 if i % 4 < 2 else 0, eye_left='love', eye_right='love',
-            breath=(0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0, 0.5)[i], wing_raise=1.0, crystal=-1.0 if i % 4 >= 2 else 0.0,
+            body_dx=sway[i],
+            head_dx=sway[i] * 0.5,
+            head_dy=1 if i % 4 < 2 else 0,
+            eye_left='love',
+            eye_right='love',
+            breath=(0.0, 0.5, 1.0, 0.5, 0.0, 0.5, 1.0, 0.5)[i],
+            wing_raise=1.0,
+            crystal=-1.0 if i % 4 >= 2 else 0.0,
             stamps=hearts[i] + drips[i] + ((puddle,) if i in (3, 4, 5, 6, 7) else ()),
         )
         for i in range(8)
@@ -95,10 +122,18 @@ def emote_surprised() -> list[list[str]]:
     dy = (0, -1, -1, -1, -1, 0, 0, 0)
     return render([
         Pose(
-            body_dy=dy[i], head_dy=0, eye_left='wide' if i else 'open', eye_right='wide' if i else 'open',
-            beak_open=1 if 1 <= i <= 5 else 0, feet=dy[i] > -2, left_foot_lift=-dy[i] // 2, right_foot_lift=-dy[i] // 2,
-            wing_raise=(0.0, 2.0, 3.0, 3.0, 2.0, 1.0, 0.0, 0.0)[i], crystal=(0.0, 1.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0)[i],
-            bristle=(0.0, 1.0, 2.0, 2.0, 1.5, 1.0, 0.0, 0.0)[i], squash=-0.4 if 1 <= i <= 4 else 0.0,
+            body_dy=dy[i],
+            head_dy=0,
+            eye_left='wide' if i else 'open',
+            eye_right='wide' if i else 'open',
+            beak_open=1 if 1 <= i <= 5 else 0,
+            feet=dy[i] > -2,
+            left_foot_lift=-dy[i] // 2,
+            right_foot_lift=-dy[i] // 2,
+            wing_raise=(0.0, 2.0, 3.0, 3.0, 2.0, 1.0, 0.0, 0.0)[i],
+            crystal=(0.0, 1.0, 2.0, 2.0, 1.0, 1.0, 0.0, 0.0)[i],
+            bristle=(0.0, 1.0, 2.0, 2.0, 1.5, 1.0, 0.0, 0.0)[i],
+            squash=-0.4 if 1 <= i <= 4 else 0.0,
             shadow=1.0 + dy[i] * 0.12,
             stamps=(('exclaim', 24, 1 + (i % 2)),) if 1 <= i <= 6 else (),
         )
@@ -112,10 +147,20 @@ def emote_confused() -> list[list[str]]:
     looks = (-1, -1, 0, 1, 1, 1, 0, -1)
     return render([
         Pose(
-            head_dx=tilt[i], body_dx=0, head_dy=0, eye_left='open', eye_right='half' if i % 4 in (2, 3) else 'wide' if i % 4 == 0 else 'open',
-            eye_look_x=looks[i], brow='raised', beak_open=0, breath=(0.0, 0.3, 0.6, 0.9, 0.6, 0.3, 0.1, 0.0)[i], bristle=tilt[i] * 1.5, crystal=0.0,
+            head_dx=tilt[i],
+            body_dx=0,
+            head_dy=0,
+            eye_left='open',
+            eye_right='half' if i % 4 in (2, 3) else 'wide' if i % 4 == 0 else 'open',
+            eye_look_x=looks[i],
+            brow='raised',
+            beak_open=0,
+            breath=(0.0, 0.3, 0.6, 0.9, 0.6, 0.3, 0.1, 0.0)[i],
+            bristle=tilt[i] * 1.5,
+            crystal=0.0,
             wing_raise=0.0 if i % 2 else 1.0,
-            stamps=(('question', 23 + (i % 2), 1 + (1 if i in (2, 3, 6, 7) else 0)),) + ((('spark1', 4, 6),) if i % 3 == 0 else ()),
+            stamps=(('question', 23 + (i % 2), 1 + (1 if i in (2, 3, 6, 7) else 0)),)
+            + ((('spark1', 4, 6),) if i % 3 == 0 else ()),
         )
         for i in range(8)
     ])

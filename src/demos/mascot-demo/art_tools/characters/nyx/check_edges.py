@@ -1,6 +1,10 @@
 """Border scan: report frames whose non-key pixels touch the left or right canvas edge."""
-import sys, tomllib
-data = tomllib.loads(open(sys.argv[1]).read())
+
+import pathlib
+import sys
+import tomllib
+
+data = tomllib.loads(pathlib.Path(sys.argv[1]).open().read())
 bad = 0
 for anim in data['animation']:
     for index, frame in enumerate(anim['frame']):

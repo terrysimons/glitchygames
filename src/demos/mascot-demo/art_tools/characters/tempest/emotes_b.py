@@ -9,11 +9,11 @@ while the eyes look up. Idea: a bolt strikes the crest and lights a bulb.
 import math
 
 from parts import (
+    BULB,
     ORIGIN_X,
-    Pose,
     Z_BIG,
     Z_SMALL,
-    BULB,
+    Pose,
     emote_rows,
     eye_screen,
     line,
@@ -104,7 +104,12 @@ def angry_frame(index: int) -> list[str]:
         x, y = 22, 4
         for dx, dy in ((0, 0), (1, 1), (0, 2), (3, 0), (2, 1), (3, 2)):
             pass
-        stamp(canvas, x, y, ['n.n', '.n.', 'n.n'] if not size else ['nn.nn', 'nN.Nn', '..n..', 'nN.Nn', 'nn.nn'])
+        stamp(
+            canvas,
+            x,
+            y,
+            ['n.n', '.n.', 'n.n'] if not size else ['nn.nn', 'nN.Nn', '..n..', 'nN.Nn', 'nn.nn'],
+        )
         # a big bolt from the crest on the flash frames
         if flash:
             top = (int(origin_x - 1), 1)

@@ -9,7 +9,14 @@ HOP_SQUASH = (0.92, 1.06, 1.0, 0.92, 1.06, 1.0)
 HOP_ROLL = (-7, -3, 4, 7, 3, -4)  # the hat leans with the waddle
 HOP_TAIL = (-16, -6, 10, 16, 6, -10)
 HOP_WING = (-82, -52, -64, -82, -52, -64)
-FLAP_ANGLE = (58, 30, -6, -42, -12, 30)  # wing angle above horizontal: up-stroke high, down-stroke low
+FLAP_ANGLE = (
+    58,
+    30,
+    -6,
+    -42,
+    -12,
+    30,
+)  # wing angle above horizontal: up-stroke high, down-stroke low
 FLAP_BODY = (-0.6, -0.1, 0.8, 0.5, -0.2, -0.5)
 FLY_TIP = (1.5, 0.5, -1.5, -2.5, -0.5, 1.0)
 
@@ -65,7 +72,15 @@ def fly_pose(direction, index):
 def animations():
     result = []
     for direction in DIRECTIONS:
-        result.append((f'walk_{direction}', 0.12, [rows_of(render(walk_pose(direction, i))) for i in range(6)]))
+        result.append((
+            f'walk_{direction}',
+            0.12,
+            [rows_of(render(walk_pose(direction, i))) for i in range(6)],
+        ))
     for direction in DIRECTIONS:
-        result.append((f'fly_{direction}', 0.1, [rows_of(render(fly_pose(direction, i))) for i in range(6)]))
+        result.append((
+            f'fly_{direction}',
+            0.1,
+            [rows_of(render(fly_pose(direction, i))) for i in range(6)],
+        ))
     return result

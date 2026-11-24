@@ -40,8 +40,21 @@ def stamp(canvas, left, top, rows, *, solid_only=False):
                 canvas.put(left + dx, top + dy, glyph, layer='effects')
 
 
-def compose(pose, *, openness=4, brightness=2, rune_intensity=2, halo=1, slant=1, brows=(0, 0),
-            beak_open=0, glow_cells=None, glance=0, shadow_radius=10.0, effects=None):
+def compose(
+    pose,
+    *,
+    openness=4,
+    brightness=2,
+    rune_intensity=2,
+    halo=1,
+    slant=1,
+    brows=(0, 0),
+    beak_open=0,
+    glow_cells=None,
+    glance=0,
+    shadow_radius=10.0,
+    effects=None,
+):
     """draw_owl with a brow slant, a shadow size and an effects callback (symbols over the owl)."""
     canvas = new_canvas(pose.direction)
     draw_shadow(canvas, radius_x=shadow_radius)
@@ -64,10 +77,8 @@ def compose(pose, *, openness=4, brightness=2, rune_intensity=2, halo=1, slant=1
 
 # ---------------------------------------------------------------- sad
 
-TEAR_DROP = ['cC',
-             'cc']
-SPLASH = ['c..c',
-          '.cc.']
+TEAR_DROP = ['cC', 'cc']
+SPLASH = ['c..c', '.cc.']
 
 
 def sad_animation():
@@ -77,38 +88,41 @@ def sad_animation():
     left_cheek_x, right_cheek_x = 7, 23
     frames = []
     for index in range(8):
+
         def effects(canvas, index=index):
             for cheek_x, phase in ((left_cheek_x, index), (right_cheek_x, (index + 4) % 8)):
                 drop_y = 17 + phase * 1.3
                 drop_y = int(round(drop_y))
                 for trail_y in range(17, drop_y):  # the wet trail left behind
-                    canvas.put(cheek_x, trail_y, 'e' if trail_y == drop_y - 1 else 'd', layer='effects')
+                    canvas.put(
+                        cheek_x, trail_y, 'e' if trail_y == drop_y - 1 else 'd', layer='effects'
+                    )
                 stamp(canvas, cheek_x, drop_y, TEAR_DROP)
                 if phase == 7:
                     stamp(canvas, cheek_x - 1, 28, SPLASH)
+
         pose = Pose(direction='s', head_dy=head_dy[index], tuft_wiggle=0)
-        frames.append(compose(pose, openness=openness[index], brightness=1, rune_intensity=0 if index % 4 < 2 else 1,
-                              halo=0, slant=-2, brows=(0, 0), effects=effects))
+        frames.append(
+            compose(
+                pose,
+                openness=openness[index],
+                brightness=1,
+                rune_intensity=0 if index % 4 < 2 else 1,
+                halo=0,
+                slant=-2,
+                brows=(0, 0),
+                effects=effects,
+            )
+        )
     return ('emote_sad', 0.25, frames)
 
 
 # ---------------------------------------------------------------- angry
 
-STEAM_PUFF_LARGE = ['.hHh.',
-                    'hHHHh',
-                    'hHHhP',
-                    '.PPP.']
-STEAM_PUFF_SMALL = ['.hh.',
-                    'hHhP',
-                    '.PP.']
-VEIN_BIG = ['jj.jj',
-            'jJ.Jj',
-            '.....',
-            'jJ.Jj',
-            'jj.jj']
-VEIN_SMALL = ['j.j',
-              '.J.',
-              'j.j']
+STEAM_PUFF_LARGE = ['.hHh.', 'hHHHh', 'hHHhP', '.PPP.']
+STEAM_PUFF_SMALL = ['.hh.', 'hHhP', '.PP.']
+VEIN_BIG = ['jj.jj', 'jJ.Jj', '.....', 'jJ.Jj', 'jj.jj']
+VEIN_SMALL = ['j.j', '.J.', 'j.j']
 
 
 def angry_animation():
@@ -119,6 +133,7 @@ def angry_animation():
     brow_drop = [-1, -1, -1, -1, -1, -1, -1, -1]
     frames = []
     for index in range(8):
+
         def effects(canvas, index=index):
             rise = index % 4  # two puff cycles per loop, each puff rises as it fades
             left_x, right_x = 0, 27
@@ -132,27 +147,29 @@ def angry_animation():
                 stamp(canvas, 14, 3, VEIN_BIG)
             else:
                 stamp(canvas, 15, 4, VEIN_SMALL)
+
         pose = Pose(direction='s', head_dx=head_dx[index], head_dy=0, tuft_wiggle=wiggle[index])
-        frames.append(compose(pose, openness=3, brightness=3, rune_intensity=3, halo=2, slant=2,
-                              brows=(brow_drop[index], brow_drop[index]), beak_open=beak_open[index],
-                              effects=effects))
+        frames.append(
+            compose(
+                pose,
+                openness=3,
+                brightness=3,
+                rune_intensity=3,
+                halo=2,
+                slant=2,
+                brows=(brow_drop[index], brow_drop[index]),
+                beak_open=beak_open[index],
+                effects=effects,
+            )
+        )
     return ('emote_angry', 0.15, frames)
 
 
 # ---------------------------------------------------------------- sleepy
 
-Z_SMALL = ['eee',
-           '.e.',
-           'eee']
-Z_MEDIUM = ['cccc',
-            '..c.',
-            '.c..',
-            'cccc']
-Z_LARGE = ['ccccc',
-           '...c.',
-           '..c..',
-           '.c...',
-           'ccccc']
+Z_SMALL = ['eee', '.e.', 'eee']
+Z_MEDIUM = ['cccc', '..c.', '.c..', 'cccc']
+Z_LARGE = ['ccccc', '...c.', '..c..', '.c...', 'ccccc']
 
 
 def sleepy_animation():
@@ -162,6 +179,7 @@ def sleepy_animation():
     rune = [1, 1, 1, 0, 0, 0, 1, 1]
     frames = []
     for index in range(8):
+
         def effects(canvas, index=index):
             for offset in (0, 4):  # two Zs, half a loop apart
                 life = ((index + offset) % 8) / 8.0
@@ -172,9 +190,19 @@ def sleepy_animation():
                     stamp(canvas, 27, rise_y, Z_MEDIUM)
                 else:
                     stamp(canvas, 27, max(rise_y, 1), Z_LARGE)
+
         pose = Pose(direction='s', head_dy=head_dy[index], tuft_wiggle=0)
-        frames.append(compose(pose, openness=openness[index], brightness=1 if openness[index] else 0,
-                              rune_intensity=rune[index], halo=1 if rune[index] else 0, slant=0, effects=effects))
+        frames.append(
+            compose(
+                pose,
+                openness=openness[index],
+                brightness=1 if openness[index] else 0,
+                rune_intensity=rune[index],
+                halo=1 if rune[index] else 0,
+                slant=0,
+                effects=effects,
+            )
+        )
     return ('emote_sleepy', 0.3, frames)
 
 
@@ -193,7 +221,7 @@ def thinking_animation():
     frames = []
     for index in range(8):
         head_position = (index * ring_length) // 4  # two laps per loop
-        glow_cells = {cell: 'D' for cell in ring}
+        glow_cells = dict.fromkeys(ring, 'D')
         for offset, glyph in enumerate(trail):
             glow_cells[ring[(head_position - offset) % ring_length]] = glyph
 
@@ -205,36 +233,35 @@ def thinking_animation():
                 stamp(canvas, 28, 8, ['cc', 'cc'] if newest == 1 else ['cC', 'cc'])
             if newest >= 2:
                 stamp(canvas, 28, 3, ['.cc.', 'cCCc', 'cCCc', '.cc.'])
-        pose = Pose(direction='s', head_dx=head_dx[index], head_dy=0, tuft_wiggle=1 if index % 4 in (1, 2) else 0)
-        frames.append(compose(pose, openness=4 if index % 4 != 3 else 3, brightness=3, rune_intensity=2, halo=1,
-                              slant=0, brows=(0, 2), glow_cells=glow_cells, glance=glance[index],
-                              effects=effects))
+
+        pose = Pose(
+            direction='s',
+            head_dx=head_dx[index],
+            head_dy=0,
+            tuft_wiggle=1 if index % 4 in (1, 2) else 0,
+        )
+        frames.append(
+            compose(
+                pose,
+                openness=4 if index % 4 != 3 else 3,
+                brightness=3,
+                rune_intensity=2,
+                halo=1,
+                slant=0,
+                brows=(0, 2),
+                glow_cells=glow_cells,
+                glance=glance[index],
+                effects=effects,
+            )
+        )
     return ('emote_thinking', 0.2, frames)
 
 
 # ---------------------------------------------------------------- idea
 
-BULB_OFF = ['.PPP.',
-            'PpppP',
-            'PpppP',
-            'PpppP',
-            '.PpP.',
-            '.yYy.',
-            '..y..']
-BULB_DIM = ['.lll.',
-            'lYYYl',
-            'lY.Yl',
-            'lYYYl',
-            '.lll.',
-            '.yYy.',
-            '..y..']
-BULB_ON = ['.lll.',
-           'lLLLl',
-           'lLLLl',
-           'lLLLl',
-           '.lLl.',
-           '.yYy.',
-           '..y..']
+BULB_OFF = ['.PPP.', 'PpppP', 'PpppP', 'PpppP', '.PpP.', '.yYy.', '..y..']
+BULB_DIM = ['.lll.', 'lYYYl', 'lY.Yl', 'lYYYl', '.lll.', '.yYy.', '..y..']
+BULB_ON = ['.lll.', 'lLLLl', 'lLLLl', 'lLLLl', '.lLl.', '.yYy.', '..y..']
 RAYS_SMALL = [(29, 1), (27, 2), (31, 2)]
 RAYS_LARGE = [(29, 0), (29, 1), (27, 2), (26, 1), (31, 2), (31, 1), (31, 5), (31, 7)]
 
@@ -249,20 +276,39 @@ def idea_animation():
     glance = [0, 0, 0, 0, 0, 0, 0, 0]
     frames = []
     for index in range(8):
+
         def effects(canvas, index=index):
             if bulb[index]:
                 stamp(canvas, 27, 3, bulb[index])
             for ray_x, ray_y in rays[index]:
                 canvas.put(ray_x, ray_y, 'l', layer='effects')
-        pose = Pose(direction='s', body_dy=body_dy[index], head_dy=0, tuft_wiggle=1 if index >= 4 else 0)
-        frames.append(compose(pose, openness=4, brightness=3 if index >= 1 else 2,
-                              rune_intensity=3 if index >= 4 else 2, halo=2 if index >= 4 else 1,
-                              slant=-1 if 1 <= index < 4 else 0 if index < 8 else 1,
-                              brows=(raise_by[index], raise_by[index]), beak_open=beak_open[index],
-                              glance=glance[index], shadow_radius=10.0 - 2.0 * (body_dy[index] < 0),
-                              effects=effects))
+
+        pose = Pose(
+            direction='s', body_dy=body_dy[index], head_dy=0, tuft_wiggle=1 if index >= 4 else 0
+        )
+        frames.append(
+            compose(
+                pose,
+                openness=4,
+                brightness=3 if index >= 1 else 2,
+                rune_intensity=3 if index >= 4 else 2,
+                halo=2 if index >= 4 else 1,
+                slant=-1 if 1 <= index < 4 else 0 if index < 8 else 1,
+                brows=(raise_by[index], raise_by[index]),
+                beak_open=beak_open[index],
+                glance=glance[index],
+                shadow_radius=10.0 - 2.0 * (body_dy[index] < 0),
+                effects=effects,
+            )
+        )
     return ('emote_idea', 0.18, frames)
 
 
 def animations():
-    return [sad_animation(), angry_animation(), sleepy_animation(), thinking_animation(), idea_animation()]
+    return [
+        sad_animation(),
+        angry_animation(),
+        sleepy_animation(),
+        thinking_animation(),
+        idea_animation(),
+    ]

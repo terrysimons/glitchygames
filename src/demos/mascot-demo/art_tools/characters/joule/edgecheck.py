@@ -1,13 +1,13 @@
 """Border scan: report frames whose non-transparent, non-shadow pixels touch the canvas edge.
 
-    uv run python edgecheck.py
+uv run python edgecheck.py
 """
 
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build  # noqa: E402
+import build
 
 animations, _ = build.collect(None)
 problems = 0

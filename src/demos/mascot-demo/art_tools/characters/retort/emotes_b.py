@@ -75,7 +75,7 @@ def sleepy(index: int) -> Pose:
     stamps = []
     if index < 7:
         stamps.append(('zed_small', 23, 11 - index))
-    if 3 <= index or index == 0:
+    if index >= 3 or index == 0:
         stamps.append(('zed_big', 26, 5 - (index % 3) if index else 3))
     if 2 <= index <= 5:
         size = ('bubble_big',)

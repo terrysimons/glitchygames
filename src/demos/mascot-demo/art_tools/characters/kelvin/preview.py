@@ -3,13 +3,18 @@
     uv run python preview.py OUT.png ZOOM name[:first-last] ...   e.g. idle_e idle_n:0-7
 Needs Pillow (run from the glitchygames worktree).
 """
-import sys, tomllib
+
+import sys
+import tomllib
 from pathlib import Path
+
 from PIL import Image
 
 BACKGROUND = (38, 54, 80)
 data = tomllib.loads((Path(__file__).parent / 'kelvin.toml').read_text())
-colors = {g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()}
+colors = {
+    g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()
+}
 out, zoom, names = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 rows = []
 for name in names:
@@ -23,7 +28,12 @@ for name in names:
                 if glyph == '@':
                     continue
                 base = image.getpixel((x, y))
-                image.putpixel((x, y), tuple(round(c * a / 255 + bc * (1 - a / 255)) for c, bc in zip((r, g, b), base)))
+                image.putpixel(
+                    (x, y),
+                    tuple(
+                        round(c * a / 255 + bc * (1 - a / 255)) for c, bc in zip((r, g, b), base)
+                    ),
+                )
         images.append(image.resize((32 * zoom, 32 * zoom), Image.NEAREST))
     rows.append(images)
 width = max(len(r) for r in rows) * 32 * zoom

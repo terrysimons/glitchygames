@@ -2,7 +2,7 @@
 
 import math
 
-from emotes_a import TEAR, build
+from emotes_a import build
 from owl import TUFT_LENGTH, Pose, draw_owl, finalize_canvas
 
 Z_BIG = ['gggg', '..g.', '.g..', 'gggg']

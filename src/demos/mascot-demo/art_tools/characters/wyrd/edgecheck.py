@@ -1,6 +1,6 @@
 """Report frames whose body, wing or prop pixels touch the left or right canvas edge (columns 0 and 31).
 
-    uv run python edgecheck.py wyrd.toml
+uv run python edgecheck.py wyrd.toml
 """
 
 import sys
@@ -19,7 +19,9 @@ def main() -> None:
             for y, row in enumerate(rows):
                 for x in (0, 31):
                     if row[x] != '@' and row[x] not in soft:
-                        print(f"{animation['namespace']} frame {frame['frame_index']}: pixel ({x},{y}) is {row[x]}")
+                        print(
+                            f'{animation["namespace"]} frame {frame["frame_index"]}: pixel ({x},{y}) is {row[x]}'
+                        )
                         bad += 1
     print(f'{bad} edge-touching pixels')
 

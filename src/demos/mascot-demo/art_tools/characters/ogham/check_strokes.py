@@ -28,7 +28,12 @@ def decode(rows: list[str]) -> list[tuple[str, int]]:
             if glyph == 'd':
                 columns[x] = columns.get(x, 0) + 1
     stem = max(columns, key=lambda x: columns[x])
-    cyan = {(x, y) for y, row in enumerate(rows) for x, glyph in enumerate(row) if glyph in STROKE_GLYPHS}
+    cyan = {
+        (x, y)
+        for y, row in enumerate(rows)
+        for x, glyph in enumerate(row)
+        if glyph in STROKE_GLYPHS
+    }
     strokes = []
     for y in range(len(rows) - 1, -1, -1):
         if all((stem + dx, y) in cyan for dx in range(-2, 3)):
@@ -57,7 +62,9 @@ def main() -> int:
             if letters != EXPECTED:
                 failed = True
                 print(f'{name} frame {frame["frame_index"]}: {letters}')
-    print('FAIL' if failed else 'ok: every idle/walk frame of s and n decodes to onn gort ailm muin')
+    print(
+        'FAIL' if failed else 'ok: every idle/walk frame of s and n decodes to onn gort ailm muin'
+    )
     return 1 if failed else 0
 
 

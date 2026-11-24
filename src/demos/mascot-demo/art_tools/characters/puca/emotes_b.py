@@ -20,6 +20,7 @@ PALETTE_EXTENSION = {
     'W': (255, 251, 214),  # bulb white-hot
 }
 
+
 def stamp(canvas: Canvas, pattern: list[str], x: int, y: int) -> None:
     canvas.bitmap(pattern, x, y)
 

@@ -6,7 +6,7 @@ occupies x 7..25, y 1..19) and are drawn before finalize_canvas so they get the 
 
 import math
 
-from owl import EYE_GLYPHS, Canvas, Pose, draw_owl, finalize_canvas
+from owl import Canvas, Pose, draw_owl, finalize_canvas
 
 FRAME_INTERVAL = 0.16
 FRAME_COUNT = 8
@@ -44,7 +44,7 @@ def emote_sad() -> list[list[str]]:
             breath=(0.0, 0.2, 0.5, 0.2, 0.0, 0.2, 0.5, 0.2)[index],
             head_dy=1 + sob[index] * 0,
             body_dy=sob[index] * 0,
-                        eye_left='sad' if index not in (3, 7) else 'closed',
+            eye_left='sad' if index not in (3, 7) else 'closed',
             eye_right='sad' if index not in (3, 7) else 'closed',
             eye_lid=0.0 if index not in (3, 7) else 0.5,
             tuft_lift=-2.0,
@@ -90,7 +90,7 @@ def emote_angry() -> list[list[str]]:
             body_dx=shake[index],
             breath=(0.9, 0.3, 0.9, 0.3, 0.9, 0.3, 0.9, 0.3)[index],
             head_dy=0,
-                        eye_left='angry' if hot else 'angry',
+            eye_left='angry' if hot else 'angry',
             eye_right='angry' if hot else 'angry',
             eye_lid=0.0,
             beak_open=1 if index in (2, 3, 6, 7) else 0,
@@ -127,7 +127,7 @@ def emote_sleepy() -> list[list[str]]:
             tail_phase=index / 8.0,
             breath=(0.0, 0.3, 0.7, 1.0, 1.0, 0.7, 0.3, 0.0)[index],
             head_dy=nods[index],
-                        eye_left='closed' if closed else 'open',
+            eye_left='closed' if closed else 'open',
             eye_right='closed' if closed else 'open',
             eye_lid=0.0 if closed else lids[index],
             tuft_lift=-1.0 - (nods[index] > 1),
@@ -196,7 +196,14 @@ def emote_thinking() -> list[list[str]]:
 # ----------------------------------------------------------------------------------------
 BULB_OFF = ['..n..', '.nNn.', '..K..', '.nK..', '..K..', '..K..']  # a closed green bud on a stem
 BULB_FLICKER = ['..v..', '.vVv.', '..K..', '.nK..', '..K..', '..K..']
-BULB_ON = ['.vWv.', 'vWWWv', '.vVv.', '.nK..', '..Kn.', '..K..']  # the bud opens into a glowing bloom
+BULB_ON = [
+    '.vWv.',
+    'vWWWv',
+    '.vVv.',
+    '.nK..',
+    '..Kn.',
+    '..K..',
+]  # the bud opens into a glowing bloom
 BULB_BRIGHT = ['vWvWv', 'WWWWW', 'vWvWv', '.nKn.', '..K..', '..K..']
 
 
@@ -211,7 +218,7 @@ def emote_idea() -> list[list[str]]:
             body_dy=-1 if index == 3 else 0,
             breath=(0.0, 0.2, 0.4, 0.2, 0.6, 0.6, 0.3, 0.1)[index],
             head_dy=-1 if index in (3, 4, 5) else 0,
-                        eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
+            eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
             eye_left=eyes[index],
             eye_right=eyes[index],
             tuft_lift=2.0 if index in (3, 4, 5) else 0.0,

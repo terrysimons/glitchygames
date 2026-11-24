@@ -51,7 +51,7 @@ def emote_sad() -> list[list[str]]:
             breath=(0.0, 0.2, 0.5, 0.2, 0.0, 0.2, 0.5, 0.2)[index],
             head_dy=1 + sob[index] * 0,
             body_dy=sob[index] * 0,
-                        eye_left='sine_low' if index not in (3, 7) else 'flat',
+            eye_left='sine_low' if index not in (3, 7) else 'flat',
             eye_right='sine_low' if index not in (3, 7) else 'flat',
             eye_lid=0.25 if index not in (3, 7) else 0.45,
             tuft_lift=-2.0,
@@ -99,7 +99,7 @@ def emote_angry() -> list[list[str]]:
             body_dx=shake[index],
             breath=(0.9, 0.3, 0.9, 0.3, 0.9, 0.3, 0.9, 0.3)[index],
             head_dy=0,
-                        eye_left='glare_hot_left' if hot else 'glare_left',
+            eye_left='glare_hot_left' if hot else 'glare_left',
             eye_right='glare_hot_right' if hot else 'glare_right',
             eye_lid=0.0,
             beak_open=1 if index in (2, 3, 6, 7) else 0,
@@ -140,7 +140,7 @@ def emote_sleepy() -> list[list[str]]:
             tail_phase=index / 8.0,
             breath=(0.0, 0.3, 0.7, 1.0, 1.0, 0.7, 0.3, 0.0)[index],
             head_dy=nods[index],
-                        eye_left='flat' if closed else 'sine_slow',
+            eye_left='flat' if closed else 'sine_slow',
             eye_right='flat' if closed else 'sine_slow',
             eye_lid=0.0 if closed else lids[index],
             tuft_lift=-1.0 - (nods[index] > 1),
@@ -193,7 +193,9 @@ def emote_thinking() -> list[list[str]]:
         for phase, column_shift in ((0, 0), (4, 4)):
             step = (index + phase) % 8
             if step < 6:
-                spark_x = SPARK_COLUMNS[(index + column_shift) % 8] + (0 if step < 3 else (1 if column_shift else -1))
+                spark_x = SPARK_COLUMNS[(index + column_shift) % 8] + (
+                    0 if step < 3 else (1 if column_shift else -1)
+                )
                 spark_y = 21 - step * 2
                 if 0 <= spark_y < 32 and canvas.get(spark_x, spark_y) == '@':
                     canvas.set(spark_x, spark_y, ('P', 'P', 'O', 'O', 'R', 'S')[step])
@@ -218,7 +220,16 @@ def emote_idea() -> list[list[str]]:
     # A glance up, a flicker, then a flame roars up beside the head, the belly blazes, the eyes
     # flare to stars and sparks fly.
     frames = []
-    flames = (None, FLAME_SPARK, FLAME_SMALL, FLAME_BIG, FLAME_BRIGHT, FLAME_BRIGHT, FLAME_BIG, FLAME_SMALL)
+    flames = (
+        None,
+        FLAME_SPARK,
+        FLAME_SMALL,
+        FLAME_BIG,
+        FLAME_BRIGHT,
+        FLAME_BRIGHT,
+        FLAME_BIG,
+        FLAME_SMALL,
+    )
     eyes = ('open', 'open', 'dot', 'bang', 'star', 'star', 'star', 'wide')
     rays = (0, 0, 0, 1, 2, 2, 1, 0)
     for index in range(FRAME_COUNT):

@@ -14,13 +14,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import parts  # noqa: E402
-from idle import idle_animations  # noqa: E402
+import string
+
+import parts
+from idle import idle_animations
 
 MAX_COLORS = 64
 MODULE_ORDER = ('locomotion', 'emotes_a', 'emotes_b')
 RESERVED_GLYPHS = {  # the base palette already carries these; modules may only add glyphs from their own set
-    'locomotion': '01234567',
+    'locomotion': string.octdigits,
     'emotes_a': '89fFgGiI',
     'emotes_b': 'jJlLmMnN',
 }
@@ -44,7 +46,9 @@ def collect(only=None):
             continue
         for glyph, color in getattr(module, 'PALETTE_EXTENSION', {}).items():
             if glyph not in RESERVED_GLYPHS[name]:
-                raise ValueError(f'{name} used glyph {glyph!r}, outside its reserved {RESERVED_GLYPHS[name]!r}')
+                raise ValueError(
+                    f'{name} used glyph {glyph!r}, outside its reserved {RESERVED_GLYPHS[name]!r}'
+                )
             palette[glyph] = tuple(color) + (255,) * (4 - len(color))
         animations += getattr(module, ENTRY_POINT[name])()
     return palette, animations
@@ -59,7 +63,9 @@ def validate(animations):
 
 def write_toml(path, palette, animations):
     validate(animations)
-    used = {glyph for _, _, frames in animations for rows in frames for row in rows for glyph in row}
+    used = {
+        glyph for _, _, frames in animations for rows in frames for row in rows for glyph in row
+    }
     unknown = used - set(palette)
     if unknown:
         raise ValueError(f'glyphs without a palette entry: {sorted(unknown)}')
@@ -68,9 +74,22 @@ def write_toml(path, palette, animations):
         raise ValueError(f'{len(used)} colors, limit {MAX_COLORS}')
     lines = ['[sprite]', 'name = "ohm"', 'profile = "16-bit+"', '']
     for name, interval, frames in animations:
-        lines += ['[[animation]]', f'namespace = "{name}"', f'frame_interval = {interval}', 'loop = true', '']
+        lines += [
+            '[[animation]]',
+            f'namespace = "{name}"',
+            f'frame_interval = {interval}',
+            'loop = true',
+            '',
+        ]
         for index, rows in enumerate(frames):
-            lines += ['[[animation.frame]]', f'frame_index = {index}', 'pixels = """', *rows, '"""', '']
+            lines += [
+                '[[animation.frame]]',
+                f'frame_index = {index}',
+                'pixels = """',
+                *rows,
+                '"""',
+                '',
+            ]
     lines += ['[colors]']
     for glyph in [parts.KEY] + sorted(used - {parts.KEY}):
         red, green, blue, alpha = palette[glyph]

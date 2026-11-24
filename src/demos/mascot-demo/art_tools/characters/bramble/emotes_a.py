@@ -2,7 +2,7 @@
 
 import math
 
-from owl import EYE_GLYPHS, Pose, draw_owl, finalize_canvas
+from owl import Pose, draw_owl, finalize_canvas
 
 # Reserved glyphs for this module: L m M p q r s T
 PALETTE_EXTENSION = {
@@ -41,7 +41,9 @@ def mouth(canvas, pose: Pose, size: int) -> None:
         canvas.bitmap(['BB', 'mm', 'tt'], left, top)
 
 
-def build(direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0) -> list[str]:
+def build(
+    direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0
+) -> list[str]:
     canvas = draw_owl('s', direction_pose, finalize=False)
     if mouth_size:
         mouth(canvas, direction_pose, mouth_size)
@@ -117,7 +119,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 23 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                23 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 24, 1))
@@ -175,7 +181,11 @@ def emote_confused() -> list[list[str]]:
         )
         props = []
         question_y = (2, 1, 2, 1, 2, 1, 2, 3)[index]
-        props.append((QUESTION_SMALL if index % 2 else QUESTION, 25 if index % 2 == 0 else 26, question_y))
+        props.append((
+            QUESTION_SMALL if index % 2 else QUESTION,
+            25 if index % 2 == 0 else 26,
+            question_y,
+        ))
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))
         if index in (3, 4):

@@ -1,6 +1,6 @@
 """Checks on the built ferro.toml: edge contact, frame sizes, glyph set, animation order.
 
-    uv run python check.py
+uv run python check.py
 """
 
 import tomllib
@@ -13,8 +13,21 @@ SOFT = {glyph for glyph, entry in document['colors'].items() if entry.get('alpha
 problems = 0
 names = [animation['namespace'] for animation in document['animation']]
 directions = ('s', 'se', 'e', 'ne', 'n', 'nw', 'w', 'sw')
-emotes = ('happy', 'laugh', 'love', 'surprised', 'confused', 'sad', 'angry', 'sleepy', 'thinking', 'idea')
-expected = [f'{kind}_{d}' for kind in ('idle', 'walk', 'fly') for d in directions] + [f'emote_{e}' for e in emotes]
+emotes = (
+    'happy',
+    'laugh',
+    'love',
+    'surprised',
+    'confused',
+    'sad',
+    'angry',
+    'sleepy',
+    'thinking',
+    'idea',
+)
+expected = [f'{kind}_{d}' for kind in ('idle', 'walk', 'fly') for d in directions] + [
+    f'emote_{e}' for e in emotes
+]
 print('order ok' if names == expected else 'ORDER MISMATCH', len(names), 'animations')
 for animation in document['animation']:
     name = animation['namespace']
@@ -31,7 +44,12 @@ for animation in document['animation']:
         edge = [row[0] for row in rows] + [row[31] for row in rows]
         touching = [glyph for glyph in edge if glyph != '@' and glyph not in SOFT]
         if touching and name.split('_')[0] != 'emote':
-            print(name, frame['frame_index'], 'touches the left/right edge with solid pixels:', ''.join(touching))
+            print(
+                name,
+                frame['frame_index'],
+                'touches the left/right edge with solid pixels:',
+                ''.join(touching),
+            )
             problems += 1
         elif touching:
             print('(emote)', name, frame['frame_index'], 'edge pixels:', ''.join(touching))

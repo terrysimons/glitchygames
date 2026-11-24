@@ -43,7 +43,11 @@ def happy(index: int) -> Pose:
 
 def laugh(index: int) -> Pose:
     shake = 1 if index % 2 else -1
-    tears = (('tear', 7, 22 + index % 3), ('tear', 24, 22 + (index + 1) % 3)) if index % 2 == 0 else (('tear', 6, 21), ('tear', 25, 21))
+    tears = (
+        (('tear', 7, 22 + index % 3), ('tear', 24, 22 + (index + 1) % 3))
+        if index % 2 == 0
+        else (('tear', 6, 21), ('tear', 25, 21))
+    )
     return Pose(
         body_dx=shake if index % 4 < 2 else 0,
         body_dy=-1 if index % 2 else 0,

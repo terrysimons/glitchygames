@@ -225,7 +225,9 @@ def world_axes(nx: float, nz: float, yaw: float) -> tuple[float, float]:
     return forward, lateral
 
 
-def project(cx: float, cy: float, rx: float, ry: float, yaw: float, azimuth: float, elevation: float):
+def project(
+    cx: float, cy: float, rx: float, ry: float, yaw: float, azimuth: float, elevation: float
+):
     """Screen position and depth (toward the viewer) of a point on an ellipsoid surface."""
     radians = math.radians(yaw)
     az = math.radians(azimuth)
@@ -237,7 +239,9 @@ def project(cx: float, cy: float, rx: float, ry: float, yaw: float, azimuth: flo
     return cx + rx * world_x, cy + ry * math.sin(el), depth
 
 
-def paint_ellipsoid(canvas: Canvas, cx: float, cy: float, rx: float, ry: float, yaw: float, pick) -> None:
+def paint_ellipsoid(
+    canvas: Canvas, cx: float, cy: float, rx: float, ry: float, yaw: float, pick
+) -> None:
     for y in range(math.floor(cy - ry) - 1, math.ceil(cy + ry) + 2):
         for x in range(math.floor(cx - rx) - 1, math.ceil(cx + rx) + 2):
             nx = (x + 0.5 - cx) / rx
@@ -303,7 +307,10 @@ def draw_shadow(canvas: Canvas, pose: Pose, yaw: float) -> None:
 
 def draw_feet(canvas: Canvas, pose: Pose, yaw: float) -> None:
     radians = math.radians(yaw)
-    for side, step, lift in ((1, pose.left_foot_step, pose.left_foot_lift), (-1, pose.right_foot_step, pose.right_foot_lift)):
+    for side, step, lift in (
+        (1, pose.left_foot_step, pose.left_foot_lift),
+        (-1, pose.right_foot_step, pose.right_foot_lift),
+    ):
         x = 16.0 + pose.body_dx + side * 3.7 * math.cos(radians) + step * math.sin(radians)
         y = 28.0 + TILT * (-side * 3.7 * math.sin(radians)) + TILT * step * math.cos(radians) - lift
         left = round(x - 1.5)
@@ -364,7 +371,9 @@ def draw_body(canvas: Canvas, pose: Pose, yaw: float) -> None:
                 canvas.set(x + dx, y + dy, 'C')
 
 
-def draw_folded_wing(canvas: Canvas, pose: Pose, yaw: float, side: int, *, near_only: bool | None = None) -> None:
+def draw_folded_wing(
+    canvas: Canvas, pose: Pose, yaw: float, side: int, *, near_only: bool | None = None
+) -> None:
     radians = math.radians(yaw)
     depth = -side * math.sin(radians)  # toward the viewer
     back_factor = max(0.0, -math.cos(radians))
@@ -409,7 +418,11 @@ def wing_visible_behind(side: int, yaw: float) -> bool:
 
 def draw_spread_wing(canvas: Canvas, pose: Pose, yaw: float, side: int) -> None:
     radians = math.radians(yaw)
-    raised = pose.wing_angle * (1.0 - 0.45 * abs(math.sin(radians))) if pose.wing_angle > 0 else pose.wing_angle
+    raised = (
+        pose.wing_angle * (1.0 - 0.45 * abs(math.sin(radians)))
+        if pose.wing_angle > 0
+        else pose.wing_angle
+    )
     angle = math.radians(raised)
     span = pose.wing_span * (1.0 + 0.2 * abs(math.sin(radians)))
     chord = pose.wing_chord * (1.0 + 0.1 * abs(math.sin(radians)))
@@ -424,20 +437,39 @@ def draw_spread_wing(canvas: Canvas, pose: Pose, yaw: float, side: int) -> None:
         v = 0.0
         while v <= chord_here:
             lateral = side * (5.2 + u * math.cos(angle) + v * math.sin(angle) * 0.35)
-            up = by - u * math.sin(angle) + v * (0.95 * math.cos(angle) * math.cos(radians) ** 2 + 0.3 * abs(math.cos(angle)) * abs(math.cos(radians)) - 0.6 * math.sin(radians) ** 2)
-            forward = 1.6 - (0.3 + 0.8 * abs(math.sin(radians))) * v - (pose.wing_sweep + 0.8 * abs(math.sin(radians))) * fraction
+            up = (
+                by
+                - u * math.sin(angle)
+                + v
+                * (
+                    0.95 * math.cos(angle) * math.cos(radians) ** 2
+                    + 0.3 * abs(math.cos(angle)) * abs(math.cos(radians))
+                    - 0.6 * math.sin(radians) ** 2
+                )
+            )
+            forward = (
+                1.6
+                - (0.3 + 0.8 * abs(math.sin(radians))) * v
+                - (pose.wing_sweep + 0.8 * abs(math.sin(radians))) * fraction
+            )
             world_x = forward * math.sin(radians) + lateral * math.cos(radians)
             depth = forward * math.cos(radians) - lateral * math.sin(radians)
             x = round(base_x + world_x - 0.5)
             y = round(up - WING_TILT * lateral * math.sin(radians) - 0.5)
-            cells[(x, y)] = (fraction, v / chord_here)
+            cells[x, y] = (fraction, v / chord_here)
             v += 0.3
         u += 0.3
     for (x, y), (fraction, across) in cells.items():
         edge = any((x + dx, y + dy) not in cells for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
         band = int(fraction * span / 1.2) % 2
         if edge:
-            glyph = 'C' if (across > 0.8 and int(fraction * 10) % 3 == 0) else 'b' if across > 0.5 else 'a'
+            glyph = (
+                'C'
+                if (across > 0.8 and int(fraction * 10) % 3 == 0)
+                else 'b'
+                if across > 0.5
+                else 'a'
+            )
         elif across < 0.28:
             glyph = '4' if band else '3'
         else:
@@ -466,7 +498,11 @@ def draw_head(canvas: Canvas, pose: Pose, yaw: float) -> None:
     if depth > -0.05:
         sign = 1 if math.sin(math.radians(yaw)) > 0 else -1
         width = 2 + round(1.5 * (1.0 - max(depth, 0.0)))
-        left = round(bx - width / 2.0) if depth > 0.5 else round(bx - 0.5) + (0 if sign > 0 else -(width - 1))
+        left = (
+            round(bx - width / 2.0)
+            if depth > 0.5
+            else round(bx - 0.5) + (0 if sign > 0 else -(width - 1))
+        )
         top = round(by - 0.5)
         for dx in range(width):
             canvas.set(left + dx, top, 'K' if dx == 0 else 'k')
@@ -487,7 +523,11 @@ def draw_head(canvas: Canvas, pose: Pose, yaw: float) -> None:
             for dx, glyph in enumerate(row):
                 if glyph == '.':
                     continue
-                canvas.set(round(ex + (dx - (width - 1) / 2.0) * scale - 0.5), round(ey - 0.5) + dy - 2, glyph)
+                canvas.set(
+                    round(ex + (dx - (width - 1) / 2.0) * scale - 0.5),
+                    round(ey - 0.5) + dy - 2,
+                    glyph,
+                )
         if pose.brow and depth > 0.3:
             for index in range(3):
                 inner = side * -1  # direction toward the face centre on screen
@@ -538,7 +578,9 @@ def draw_fog(canvas: Canvas, pose: Pose, yaw: float) -> None:
         origin_x, origin_y = cx + side * 5.6, cy - 5.0
         along_x, up_gain, scale = side * 0.7, 1.3, 0.8
     else:
-        side_bias = 1.4 if abs(facing) < 0.3 else 0.0  # facing the viewer: drift outward to the right
+        side_bias = (
+            1.4 if abs(facing) < 0.3 else 0.0
+        )  # facing the viewer: drift outward to the right
         origin_x, origin_y = bx + (1.2 * facing), by + 0.4
         along_x, up_gain, scale = (facing if abs(facing) >= 0.3 else side_bias / 1.4), 1.0, 1.0
     scale *= pose.fog_scale
@@ -549,7 +591,12 @@ def draw_fog(canvas: Canvas, pose: Pose, yaw: float) -> None:
     toward_viewer = 0.5 * max(0.0, math.cos(radians)) * travel
     puffs = ((1.0, 0.4, 1.0), (0.5, 1.2, 0.85), (1.4, 0.0, 0.75), (0.8, 0.7, 0.7))
     centers = [
-        (origin_x + along_x * travel * a, origin_y - rise * u + toward_viewer * a, amplitude * w, sigma * (0.75 + 0.25 * a))
+        (
+            origin_x + along_x * travel * a,
+            origin_y - rise * u + toward_viewer * a,
+            amplitude * w,
+            sigma * (0.75 + 0.25 * a),
+        )
         for a, u, w in puffs
     ]
     for y in range(2, 30):
@@ -559,7 +606,9 @@ def draw_fog(canvas: Canvas, pose: Pose, yaw: float) -> None:
                 distance_squared = (x + 0.5 - px) ** 2 + (y + 0.5 - py) ** 2
                 density += weight * 1.15 * math.exp(-distance_squared / (2.0 * spread * spread))
             density += 0.16 * fog_noise(x, y, age) * min(1.0, density * 2.0)
-            density *= max(0.0, min(1.0, (x - 1.5) / 1.6, (30.5 - x) / 1.6, (y - 1.5) / 1.6, (30.5 - y) / 1.6))
+            density *= max(
+                0.0, min(1.0, (x - 1.5) / 1.6, (30.5 - x) / 1.6, (y - 1.5) / 1.6, (30.5 - y) / 1.6)
+            )
             if density < 0.12:
                 continue
             existing = canvas.get(x, y)

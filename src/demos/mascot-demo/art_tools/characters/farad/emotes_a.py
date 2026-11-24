@@ -2,8 +2,18 @@
 
 from owl import Pose
 from props import (
-    DROP, EXCLAIM, HEART_BIG, HEART_SMALL, HEART_TINY, QUESTION, QUESTION_SMALL, SPARKLE,
-    SPARKLE_DOT, TEAR, build, wave,
+    DROP,
+    EXCLAIM,
+    HEART_BIG,
+    HEART_SMALL,
+    HEART_TINY,
+    QUESTION,
+    QUESTION_SMALL,
+    SPARKLE,
+    SPARKLE_DOT,
+    TEAR,
+    build,
+    wave,
 )  # fmt: skip
 
 INTERVALS = {'happy': 0.12, 'laugh': 0.09, 'love': 0.16, 'surprised': 0.12, 'confused': 0.18}

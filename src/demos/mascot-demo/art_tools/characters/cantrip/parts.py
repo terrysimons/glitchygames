@@ -22,22 +22,39 @@ THETA = {'s': 0, 'se': 45, 'e': 90, 'ne': 135, 'n': 180, 'nw': -135, 'w': -90, '
 PALETTE = {
     KEY: (255, 0, 255, 255),
     'o': (0x2A, 0x0E, 0x1C, 255),  # outline
-    'r': (0x6B, 0x10, 0x26, 255), 'R': (0xA0, 0x1C, 0x37, 255),  # crimson hat ramp, dark to light
-    'x': (0xD0, 0x30, 0x48, 255), 'X': (0xF0, 0x60, 0x6A, 255),
-    'g': (0x8F, 0x5F, 0x10, 255), 'G': (0xD4, 0x9A, 0x20, 255),  # gold ramp (stars, hat band)
-    'y': (0xFF, 0xD8, 0x4A, 255), 'Y': (0xFF, 0xF4, 0xB0, 255),
-    'b': (0x5A, 0x3A, 0x2C, 255), 'B': (0x7E, 0x54, 0x38, 255),  # feather brown ramp
-    'u': (0xA6, 0x7B, 0x53, 255), 'U': (0xC9, 0xA2, 0x76, 255),
-    'm': (0xAA, 0x8E, 0x70, 255), 'M': (0xD7, 0xC0, 0x9A, 255),  # cream ramp (belly, face)
-    'n': (0xEF, 0xDF, 0xBC, 255), 'N': (0xFF, 0xF4, 0xDA, 255),
-    'e': (0xB4, 0x60, 0x1C, 255), 'E': (0xF0, 0x99, 0x2E, 255), 'F': (0xFF, 0xC4, 0x5C, 255),  # beak and feet
-    'c': (0x4F, 0xE3, 0xFF, 255), 'C': (0xD6, 0xFC, 0xFF, 255),  # Lucid cyan, hot core
-    'd': (0x1E, 0x8F, 0xB0, 255), 'D': (0x0F, 0x4F, 0x6E, 255),  # mid and deep cyan
-    'k': (0x1B, 0x10, 0x20, 255), 'w': (0xF8, 0xF4, 0xFF, 255),  # eye dark, eye white
+    'r': (0x6B, 0x10, 0x26, 255),
+    'R': (0xA0, 0x1C, 0x37, 255),  # crimson hat ramp, dark to light
+    'x': (0xD0, 0x30, 0x48, 255),
+    'X': (0xF0, 0x60, 0x6A, 255),
+    'g': (0x8F, 0x5F, 0x10, 255),
+    'G': (0xD4, 0x9A, 0x20, 255),  # gold ramp (stars, hat band)
+    'y': (0xFF, 0xD8, 0x4A, 255),
+    'Y': (0xFF, 0xF4, 0xB0, 255),
+    'b': (0x5A, 0x3A, 0x2C, 255),
+    'B': (0x7E, 0x54, 0x38, 255),  # feather brown ramp
+    'u': (0xA6, 0x7B, 0x53, 255),
+    'U': (0xC9, 0xA2, 0x76, 255),
+    'm': (0xAA, 0x8E, 0x70, 255),
+    'M': (0xD7, 0xC0, 0x9A, 255),  # cream ramp (belly, face)
+    'n': (0xEF, 0xDF, 0xBC, 255),
+    'N': (0xFF, 0xF4, 0xDA, 255),
+    'e': (0xB4, 0x60, 0x1C, 255),
+    'E': (0xF0, 0x99, 0x2E, 255),
+    'F': (0xFF, 0xC4, 0x5C, 255),  # beak and feet
+    'c': (0x4F, 0xE3, 0xFF, 255),
+    'C': (0xD6, 0xFC, 0xFF, 255),  # Lucid cyan, hot core
+    'd': (0x1E, 0x8F, 0xB0, 255),
+    'D': (0x0F, 0x4F, 0x6E, 255),  # mid and deep cyan
+    'k': (0x1B, 0x10, 0x20, 255),
+    'w': (0xF8, 0xF4, 0xFF, 255),  # eye dark, eye white
     's': (0x2A, 0x1A, 0x22, 110),  # ground shadow
-    'z': (0x7A, 0x74, 0x80, 255), 'Z': (0xB5, 0xAF, 0xBA, 255),  # smoke
-    'p': (0xFF, 0x6F, 0xA8, 255), 'P': (0xFF, 0xC2, 0xDA, 255), 'q': (0xB8, 0x2E, 0x68, 255),  # hearts, blush
-    't': (0x7F, 0xD0, 0xFF, 255), 'T': (0x3A, 0x8F, 0xD0, 255),  # tears
+    'z': (0x7A, 0x74, 0x80, 255),
+    'Z': (0xB5, 0xAF, 0xBA, 255),  # smoke
+    'p': (0xFF, 0x6F, 0xA8, 255),
+    'P': (0xFF, 0xC2, 0xDA, 255),
+    'q': (0xB8, 0x2E, 0x68, 255),  # hearts, blush
+    't': (0x7F, 0xD0, 0xFF, 255),
+    'T': (0x3A, 0x8F, 0xD0, 255),  # tears
 }
 SOFT = set('s')
 
@@ -162,6 +179,7 @@ def material_wing(side):
         bar = (np.floor((unit[:, 2] + 1.0) * 2.6) % 2) == 0
         base = ramp('bbbB', level)
         return np.where(tip, np.where(bar, ramp('BuUU', level), ramp('uUMM', level)), base)
+
     return material
 
 
@@ -204,15 +222,24 @@ def build_parts(pose):
     parts = []
     parts.append(Part('body', (0, sy(-2.6), 0), (6.6, 5.2 * squash, 5.9), material_body))
     head_center = (0, sy(HEAD_CENTER[1] + pose.head_dy), HEAD_CENTER[2])
-    parts.append(Part('head', head_center, (HEAD_RADII[0], HEAD_RADII[1] * squash, HEAD_RADII[2]), material_head))
+    parts.append(
+        Part(
+            'head',
+            head_center,
+            (HEAD_RADII[0], HEAD_RADII[1] * squash, HEAD_RADII[2]),
+            material_head,
+        )
+    )
     # tail
     tail_rotation = rot_y(rad(pose.tail_yaw)) @ rot_x(rad(pose.tail_lift))
     tail_center = np.array([0, sy(-4.0), -6.2]) + np.array([pose.tail_yaw * 0.12, 0, 0])
     parts.append(Part('tail', tail_center, (3.3, 1.0, 4.8), material_tail, tail_rotation))
     # feet
     foot_y = -6.9
-    for side, lift, forward in ((-1, pose.left_foot_lift, pose.left_foot_forward),
-                                (1, pose.right_foot_lift, pose.right_foot_forward)):
+    for side, lift, forward in (
+        (-1, pose.left_foot_lift, pose.left_foot_forward),
+        (1, pose.right_foot_lift, pose.right_foot_forward),
+    ):
         if pose.feet == 'stand':
             center = (side * 2.7, sy(foot_y) + lift, 2.4 + forward)
             radii = (1.7, 1.0, 2.1)
@@ -226,20 +253,39 @@ def build_parts(pose):
     # wings
     shoulder_y = sy(0.7)
     for side in (-1, 1):
-        angle = pose.wing_angle if (side == 1 or pose.wing_left_angle is None) else pose.wing_left_angle
-        wing_rotation = rot_y(side * rad(pose.wing_sweep)) @ rot_z(side * rad(angle)) @ rot_x(rad(pose.wing_roll))
+        angle = (
+            pose.wing_angle if (side == 1 or pose.wing_left_angle is None) else pose.wing_left_angle
+        )
+        wing_rotation = (
+            rot_y(side * rad(pose.wing_sweep))
+            @ rot_z(side * rad(angle))
+            @ rot_x(rad(pose.wing_roll))
+        )
         direction = wing_rotation @ np.array([side, 0.0, 0.0])
         length = pose.wing_length
         shoulder = np.array([side * 5.7, shoulder_y, -1.2])
         center = shoulder + direction * length * 0.92
-        parts.append(Part('wing_right' if side == 1 else 'wing_left', center,
-                          (length, pose.wing_thickness, pose.wing_chord), material_wing(side), wing_rotation))
+        parts.append(
+            Part(
+                'wing_right' if side == 1 else 'wing_left',
+                center,
+                (length, pose.wing_thickness, pose.wing_chord),
+                material_wing(side),
+                wing_rotation,
+            )
+        )
     # beak
     beak_center = np.array([0, sy(HEAD_CENTER[1] + pose.head_dy - 1.5), HEAD_CENTER[2] + 5.9])
     if pose.beak_open:
-        parts.append(Part('mouth', beak_center + np.array([0, -1.0, -0.2]), (0.9, 0.9, 1.0), material_mouth))
-        parts.append(Part('beak', beak_center + np.array([0, 0.5, 0.1]), (1.1, 0.7, 1.2), material_beak))
-        parts.append(Part('beak', beak_center + np.array([0, -1.7, 0.0]), (0.9, 0.6, 1.0), material_beak))
+        parts.append(
+            Part('mouth', beak_center + np.array([0, -1.0, -0.2]), (0.9, 0.9, 1.0), material_mouth)
+        )
+        parts.append(
+            Part('beak', beak_center + np.array([0, 0.5, 0.1]), (1.1, 0.7, 1.2), material_beak)
+        )
+        parts.append(
+            Part('beak', beak_center + np.array([0, -1.7, 0.0]), (0.9, 0.6, 1.0), material_beak)
+        )
     else:
         parts.append(Part('beak', beak_center, (1.1, 1.2, 1.3), material_beak))
     # hat
@@ -249,27 +295,53 @@ def build_parts(pose):
     def hat_point(local):
         return hat_base + hat_group @ np.array(local)
 
-    parts.append(Part('brim', hat_point((0, 0, 0)), (9.6, 1.3 * (0.5 + squash / 2), 9.2), material_brim,
-                      hat_group @ rot_x(rad(7))))
-    parts.append(Part('band', hat_point((0, 1.9, 0)), (7.5, 0.9, 7.2), material_gold, hat_group @ rot_x(rad(6))))
+    parts.append(
+        Part(
+            'brim',
+            hat_point((0, 0, 0)),
+            (9.6, 1.3 * (0.5 + squash / 2), 9.2),
+            material_brim,
+            hat_group @ rot_x(rad(7)),
+        )
+    )
+    parts.append(
+        Part(
+            'band',
+            hat_point((0, 1.9, 0)),
+            (7.5, 0.9, 7.2),
+            material_gold,
+            hat_group @ rot_x(rad(6)),
+        )
+    )
     count = 14
     height = pose.hat_height
     hat_balls = []
     for index in range(count):
         t = index / (count - 1)
-        lateral = (6.2 + pose.tip_swing) * t ** 2.2
-        back = -pose.tip_back * t ** 2.2
-        up = 1.0 + height * t - pose.tip_droop * height * 0.55 * t ** 2
+        lateral = (6.2 + pose.tip_swing) * t**2.2
+        back = -pose.tip_back * t**2.2
+        up = 1.0 + height * t - pose.tip_droop * height * 0.55 * t**2
         radius = max(1.0, 6.6 * (1 - t) ** 1.1 + 0.5)
         local = (lateral, up, back)
         hat_balls.append((local, radius))
         parts.append(Part('hat', hat_point(local), (radius, radius, radius), material_hat))
     tip_local, _ = hat_balls[-1]
-    parts.append(Part('pompon', hat_point((tip_local[0], tip_local[1] + 0.3, tip_local[2])),
-                      (1.5, 1.5, 1.5), material_gold))
+    parts.append(
+        Part(
+            'pompon',
+            hat_point((tip_local[0], tip_local[1] + 0.3, tip_local[2])),
+            (1.5, 1.5, 1.5),
+            material_gold,
+        )
+    )
     stars = []
-    for index, direction in ((3, (0.0, 0.15, 1.0)), (5, (-0.9, 0.1, 0.45)), (4, (0.9, 0.1, -0.5)),
-                             (2, (0.0, 0.2, -1.0)), (6, (0.4, 0.15, 1.0))):
+    for index, direction in (
+        (3, (0.0, 0.15, 1.0)),
+        (5, (-0.9, 0.1, 0.45)),
+        (4, (0.9, 0.1, -0.5)),
+        (2, (0.0, 0.2, -1.0)),
+        (6, (0.4, 0.15, 1.0)),
+    ):
         local, radius = hat_balls[index]
         unit = np.array(direction) / np.linalg.norm(direction)
         position = hat_base + hat_group @ (np.array(local) + unit * radius)
@@ -334,7 +406,9 @@ class Renderer:
         for index, part in enumerate(parts):
             mask = ident == index
             if mask.any():
-                glyphs[mask] = part.material(local_point[mask], local_normal[mask], unit_coords[mask], level[mask])
+                glyphs[mask] = part.material(
+                    local_point[mask], local_normal[mask], unit_coords[mask], level[mask]
+                )
         return glyphs.reshape(32, 32), ident.reshape(32, 32), level.reshape(32, 32)
 
 
@@ -373,7 +447,7 @@ def draw_eye(canvas, ident, parts, center, half_width, half_height, side, pose, 
                 if style == 'cross':
                     glyph = 'k' if abs(abs(dx) - abs(dy)) < 0.8 else None
                 elif style == 'dizzy':
-                    glyph = 'k' if (distance > 0.5 or abs(dx) < 0.6 and abs(dy) < 0.6) else 'C'
+                    glyph = 'k' if (distance > 0.5 or (abs(dx) < 0.6 and abs(dy) < 0.6)) else 'C'
                 else:
                     pupil_x, pupil_y = dx - pose.look_dx, dy - pose.look_dy
                     if abs(pupil_x) < 0.6 and abs(pupil_y) < 0.6 and distance <= 0.75:
@@ -396,12 +470,21 @@ def draw_eye(canvas, ident, parts, center, half_width, half_height, side, pose, 
             if glyph is None:
                 continue
             if style in ('normal', 'wide', 'sparkle'):
-                if pose.openness < 1.0 and dy < (1.0 - pose.openness) * 2 * half_height - half_height:
+                if (
+                    pose.openness < 1.0
+                    and dy < (1.0 - pose.openness) * 2 * half_height - half_height
+                ):
                     glyph = 'B' if glyph != 'k' or distance < 0.9 else 'k'
                 t = dx * inner
-                if pose.lid_slant > 0 and dy < -half_height * 0.4 + pose.lid_slant * (t + half_width) * 0.5:
+                if (
+                    pose.lid_slant > 0
+                    and dy < -half_height * 0.4 + pose.lid_slant * (t + half_width) * 0.5
+                ):
                     glyph = 'B' if (glyph != 'k' or distance < 0.9) else 'k'
-                if pose.lid_slant < 0 and dy < -half_height * 0.4 - pose.lid_slant * (t - half_width) * 0.5:
+                if (
+                    pose.lid_slant < 0
+                    and dy < -half_height * 0.4 - pose.lid_slant * (t - half_width) * 0.5
+                ):
                     glyph = 'B' if (glyph != 'k' or distance < 0.9) else 'k'
             canvas[y][x] = glyph
 
@@ -421,7 +504,12 @@ def render(pose):
         radius_y = 1.6 * pose.shadow
         for y in range(32):
             for x in range(32):
-                if canvas[y][x] == KEY and ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2 + ((y + 0.5 - base_row) / radius_y) ** 2 <= 1.0:
+                if (
+                    canvas[y][x] == KEY
+                    and ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2
+                    + ((y + 0.5 - base_row) / radius_y) ** 2
+                    <= 1.0
+                ):
                     canvas[y][x] = 's'
     # hat stars
     for position, normal, size in stars:
@@ -443,7 +531,11 @@ def render(pose):
     for side in (-1, 1):
         azimuth = side * rad(32)
         elevation = rad(eye_row_offset * 10)
-        unit = np.array([math.sin(azimuth) * math.cos(elevation), math.sin(elevation), math.cos(azimuth) * math.cos(elevation)])
+        unit = np.array([
+            math.sin(azimuth) * math.cos(elevation),
+            math.sin(elevation),
+            math.cos(azimuth) * math.cos(elevation),
+        ])
         point = np.array(head_center) + unit * np.array(HEAD_RADII) * np.array([1, pose.squash, 1])
         normal = unit / np.array(HEAD_RADII)
         normal /= np.linalg.norm(normal)
@@ -451,24 +543,44 @@ def render(pose):
         if facing < 0.24:
             continue
         column, row = renderer.project(point)
-        half_width = 2.6 * max(0.5, facing ** 0.6)
+        half_width = 2.6 * max(0.5, facing**0.6)
         half_height = 2.6 * (0.6 + 0.4 * pose.squash) if pose.eyes != 'wide' else 3.0
         if pose.eyes == 'wide':
-            half_width = 3.0 * max(0.5, facing ** 0.6)
+            half_width = 3.0 * max(0.5, facing**0.6)
         style = pose.eyes
         if pose.openness <= 0.08 and style in ('normal', 'wide', 'sparkle'):
             style = 'closed'
         screen_side = 1 if column > 16 + pose.body_dx else -1
-        draw_eye(canvas, ident, parts, (column, row), half_width, half_height, screen_side, pose, style, face_ids)
+        draw_eye(
+            canvas,
+            ident,
+            parts,
+            (column, row),
+            half_width,
+            half_height,
+            screen_side,
+            pose,
+            style,
+            face_ids,
+        )
         if pose.blush:
-            blush_unit = np.array([math.sin(side * rad(56)) * 0.93, -0.38, math.cos(side * rad(56)) * 0.93])
+            blush_unit = np.array([
+                math.sin(side * rad(56)) * 0.93,
+                -0.38,
+                math.cos(side * rad(56)) * 0.93,
+            ])
             blush_point = np.array(head_center) + blush_unit * np.array(HEAD_RADII)
             blush_normal = blush_unit / np.array(HEAD_RADII)
             blush_normal /= np.linalg.norm(blush_normal)
             if renderer.facing(blush_normal) > 0.3:
                 bc, br = renderer.project(blush_point)
                 for dx in (0, 1):
-                    put(canvas, int(math.floor(bc)) + dx - 1, int(math.floor(br)), 'p' if pose.blush > 1 else 'X')
+                    put(
+                        canvas,
+                        int(math.floor(bc)) + dx - 1,
+                        int(math.floor(br)),
+                        'p' if pose.blush > 1 else 'X',
+                    )
     # outline
     result = [row[:] for row in canvas]
     for y in range(32):

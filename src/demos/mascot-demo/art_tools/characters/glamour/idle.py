@@ -47,6 +47,10 @@ def sparkle_frame(direction: str, frame_index: int) -> list[str]:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     return [
-        (f'idle_{direction}', FRAME_INTERVAL, [sparkle_frame(direction, index) for index in range(6)])
+        (
+            f'idle_{direction}',
+            FRAME_INTERVAL,
+            [sparkle_frame(direction, index) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]

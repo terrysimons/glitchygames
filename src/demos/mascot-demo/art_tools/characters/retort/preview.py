@@ -1,7 +1,9 @@
 """Quick preview: render poses for all eight directions into a PNG (default scale 6)."""
+
 import sys
-from PIL import Image
+
 import parts
+from PIL import Image
 
 BACKGROUND = (200, 200, 208)
 
@@ -17,10 +19,19 @@ def sheet(rows, path, scale=6):
                     if glyph == '@':
                         continue
                     red, green, blue, alpha = parts.PALETTE[glyph]
-                    color = tuple(int(c * alpha / 255 + BACKGROUND[i] * (1 - alpha / 255)) for i, c in enumerate((red, green, blue)))
+                    color = tuple(
+                        int(c * alpha / 255 + BACKGROUND[i] * (1 - alpha / 255))
+                        for i, c in enumerate((red, green, blue))
+                    )
                     for dy in range(scale):
                         for dx in range(scale):
-                            image.putpixel(((column_index * 32 + x) * scale + dx, (row_index * 32 + y) * scale + dy), color)
+                            image.putpixel(
+                                (
+                                    (column_index * 32 + x) * scale + dx,
+                                    (row_index * 32 + y) * scale + dy,
+                                ),
+                                color,
+                            )
     image.save(path)
 
 

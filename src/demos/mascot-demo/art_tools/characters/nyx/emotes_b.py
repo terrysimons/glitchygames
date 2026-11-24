@@ -109,10 +109,18 @@ def sleepy_frames() -> list[list[str]]:
             gem=0.3,
         )
         props = []
-        for bitmap, x, start, rise in ((Z_TINY, 22, 0, 1.4), (Z_SMALL, 23, 3, 1.3), (Z_BIG, 25, 6, 1.1)):
+        for bitmap, x, start, rise in (
+            (Z_TINY, 22, 0, 1.4),
+            (Z_SMALL, 23, 3, 1.3),
+            (Z_BIG, 25, 6, 1.1),
+        ):
             progress = (index + start) % 8
             if progress < 6:
-                props.append((bitmap, min(x + progress // 2, 28 - len(bitmap[0]) + 1), 10 - round(progress * rise)))
+                props.append((
+                    bitmap,
+                    min(x + progress // 2, 28 - len(bitmap[0]) + 1),
+                    10 - round(progress * rise),
+                ))
         frames.append(build(pose, [p for p in props if p[2] >= 1]))
     return frames
 
@@ -142,7 +150,11 @@ def thinking_frames() -> list[list[str]]:
             theta = angle + orbit * 2.0 * math.pi / 3.0
             x = round(15.5 + 12.5 * math.cos(theta))
             y = max(3, round(11.0 + 9.0 * math.sin(theta)))
-            canvas.bitmap(STAR_MED if orbit == 0 else SPARKLE_DOT, x - (1 if orbit == 0 else 0), y - (1 if orbit == 0 else 0))
+            canvas.bitmap(
+                STAR_MED if orbit == 0 else SPARKLE_DOT,
+                x - (1 if orbit == 0 else 0),
+                y - (1 if orbit == 0 else 0),
+            )
             if orbit == 0:
                 for trail in range(1, 3):  # a little comet tail behind the lead star
                     tx = round(15.5 + 12.5 * math.cos(theta - trail * 0.35))
@@ -192,7 +204,11 @@ def idea_frames() -> list[list[str]]:
                 canvas.set(cx + dx, cy + dy, 'y' if index % 2 == 0 else 'Y')
             for dx, dy in ((3, 0), (-3, 0), (0, 3), (0, -3)):
                 canvas.set(cx + dx, cy + dy, 'R')
-        for bitmap, x, y in ((SPARKLE_DOT, 4, 4), (SPARKLE if index % 2 else SPARKLE_DOT, 3, 14), (SPARKLE_DOT, 28, 16)):
+        for bitmap, x, y in (
+            (SPARKLE_DOT, 4, 4),
+            (SPARKLE if index % 2 else SPARKLE_DOT, 3, 14),
+            (SPARKLE_DOT, 28, 16),
+        ):
             canvas.bitmap(bitmap, x, y)
         if index in (3, 4):
             mouth_left, mouth_top = beak_cell(canvas)

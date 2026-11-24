@@ -1,10 +1,16 @@
 """Zoomed preview of chosen frames: uv run python preview.py OUT.png scale name:frame ..."""
-import sys, tomllib
+
+import sys
+import tomllib
 from pathlib import Path
+
 import pygame
+
 HERE = Path(__file__).resolve().parent
 data = tomllib.loads((HERE / 'byte.toml').read_text())
-colors = {g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()}
+colors = {
+    g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()
+}
 out, scale, picks = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 animations = {a['namespace']: a['frame'] for a in data['animation']}
 tiles = []
@@ -21,5 +27,7 @@ for index, rows in enumerate(tiles):
             r, g, b, a = colors[glyph]
             back = surface.get_at((index * 33 * scale + x * scale, y * scale))
             mix = tuple(int((c * a + bc * (255 - a)) / 255) for c, bc in zip((r, g, b), back[:3]))
-            pygame.draw.rect(surface, mix, (index * 33 * scale + x * scale, y * scale, scale, scale))
+            pygame.draw.rect(
+                surface, mix, (index * 33 * scale + x * scale, y * scale, scale, scale)
+            )
 pygame.image.save(surface, out)

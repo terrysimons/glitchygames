@@ -18,25 +18,42 @@ THETA = {'s': 0, 'se': 45, 'e': 90, 'ne': 135, 'n': 180, 'nw': -135, 'w': -90, '
 PALETTE = {
     KEY: (255, 0, 255, 255),
     'o': (0x3B, 0x20, 0x15, 255),  # outline
-    'q': (0xA3, 0x77, 0x4A, 255), 'Q': (0xC9, 0x9B, 0x65, 255),  # sand ramp, dark to light
-    'h': (0xE6, 0xC5, 0x8C, 255), 'H': (0xF7, 0xE3, 0xB4, 255),
-    't': (0x5C, 0x2A, 0x1A, 255), 'T': (0x8E, 0x44, 0x29, 255),  # terracotta ramp
-    'r': (0xB8, 0x61, 0x3E, 255), 'R': (0xDB, 0x84, 0x60, 255),
-    'g': (0x8F, 0x64, 0x14, 255), 'G': (0xC9, 0x95, 0x24, 255),  # gold ramp (halo)
-    'y': (0xF5, 0xC8, 0x4A, 255), 'Y': (0xFF, 0xEF, 0xA8, 255),
-    'n': (0x6B, 0x3F, 0x22, 255), 'k': (0x1E, 0x16, 0x12, 255),  # resistor bands: brown, black
+    'q': (0xA3, 0x77, 0x4A, 255),
+    'Q': (0xC9, 0x9B, 0x65, 255),  # sand ramp, dark to light
+    'h': (0xE6, 0xC5, 0x8C, 255),
+    'H': (0xF7, 0xE3, 0xB4, 255),
+    't': (0x5C, 0x2A, 0x1A, 255),
+    'T': (0x8E, 0x44, 0x29, 255),  # terracotta ramp
+    'r': (0xB8, 0x61, 0x3E, 255),
+    'R': (0xDB, 0x84, 0x60, 255),
+    'g': (0x8F, 0x64, 0x14, 255),
+    'G': (0xC9, 0x95, 0x24, 255),  # gold ramp (halo)
+    'y': (0xF5, 0xC8, 0x4A, 255),
+    'Y': (0xFF, 0xEF, 0xA8, 255),
+    'n': (0x6B, 0x3F, 0x22, 255),
+    'k': (0x1E, 0x16, 0x12, 255),  # resistor bands: brown, black
     'x': (0xC0, 0x3A, 0x2B, 255),  # resistor band: red
-    'w': (0x8A, 0x90, 0x99, 255), 'W': (0xD3, 0xD8, 0xDC, 255),  # wire leads
-    'c': (0x4F, 0xE3, 0xFF, 255), 'C': (0xD6, 0xFC, 0xFF, 255),  # Lucid cyan, hot core
-    'd': (0x18, 0x6E, 0x8C, 255), 'e': (0x2F, 0xA9, 0xCC, 255),  # dim and mid cyan
-    'b': (0xF0, 0xA0, 0x30, 255), 'B': (0xB0, 0x66, 0x1C, 255),  # beak
+    'w': (0x8A, 0x90, 0x99, 255),
+    'W': (0xD3, 0xD8, 0xDC, 255),  # wire leads
+    'c': (0x4F, 0xE3, 0xFF, 255),
+    'C': (0xD6, 0xFC, 0xFF, 255),  # Lucid cyan, hot core
+    'd': (0x18, 0x6E, 0x8C, 255),
+    'e': (0x2F, 0xA9, 0xCC, 255),  # dim and mid cyan
+    'b': (0xF0, 0xA0, 0x30, 255),
+    'B': (0xB0, 0x66, 0x1C, 255),  # beak
     's': (0x2A, 0x1A, 0x12, 110),  # ground shadow
-    'a': (0xF5, 0xC8, 0x4A, 85), 'A': (0xFF, 0xE0, 0x80, 150),  # halo glow (soft)
+    'a': (0xF5, 0xC8, 0x4A, 85),
+    'A': (0xFF, 0xE0, 0x80, 150),  # halo glow (soft)
     # extensions used by the emote modules
-    '8': (0xFF, 0x6F, 0xA8, 255), '9': (0xB8, 0x2E, 0x68, 255), 'f': (0xFF, 0xC2, 0xDA, 255),
-    'j': (0xE0, 0x4A, 0x2A, 255), 'J': (0x8C, 0x1E, 0x14, 255),
-    'l': (0xFF, 0xD8, 0x5C, 255), 'L': (0xFF, 0xFB, 0xD0, 255),
-    'm': (0x7F, 0xD0, 0xFF, 255), 'M': (0x3A, 0x8F, 0xD0, 255),
+    '8': (0xFF, 0x6F, 0xA8, 255),
+    '9': (0xB8, 0x2E, 0x68, 255),
+    'f': (0xFF, 0xC2, 0xDA, 255),
+    'j': (0xE0, 0x4A, 0x2A, 255),
+    'J': (0x8C, 0x1E, 0x14, 255),
+    'l': (0xFF, 0xD8, 0x5C, 255),
+    'L': (0xFF, 0xFB, 0xD0, 255),
+    'm': (0x7F, 0xD0, 0xFF, 255),
+    'M': (0x3A, 0x8F, 0xD0, 255),
 }
 SOFT = set('saA')
 
@@ -50,7 +67,11 @@ LIGHT = tuple(component / LIGHT_LENGTH for component in LIGHT)
 
 SAND = 'qQhH'
 TERRACOTTA = 'tTrR'
-BANDS = [(0.4, 2.0, 'n'), (3.2, 4.5, 'k'), (5.6, 7.0, 'x')]  # brown, black, red (gold is the headband)
+BANDS = [
+    (0.4, 2.0, 'n'),
+    (3.2, 4.5, 'k'),
+    (5.6, 7.0, 'x'),
+]  # brown, black, red (gold is the headband)
 
 
 class Pose(BaseModel):
@@ -79,7 +100,9 @@ class Pose(BaseModel):
     beak_open: int = 0
     blush: int = 0
     band_lit: int = -1  # index of the one resistor band that glows (loading chase), -1 none
-    halo_comet: float | None = None  # degrees along the halo arc (-128 left foot .. +128 right foot)
+    halo_comet: float | None = (
+        None  # degrees along the halo arc (-128 left foot .. +128 right foot)
+    )
     gem_tint: str = 'cyan'  # cyan or red
 
 
@@ -163,8 +186,13 @@ def frame_for(pose):
     squash = pose.squash
     radius_y = BODY_RADIUS_Y * squash
     base = BODY_CENTER_Y + BODY_RADIUS_Y + pose.body_dy
-    return Frame(center_x=BODY_CENTER_X + pose.body_dx, center_y=base - radius_y, radius_x=BODY_RADIUS_X,
-                 radius_y=radius_y, theta=math.radians(visual_theta(THETA[pose.direction])))
+    return Frame(
+        center_x=BODY_CENTER_X + pose.body_dx,
+        center_y=base - radius_y,
+        radius_x=BODY_RADIUS_X,
+        radius_y=radius_y,
+        theta=math.radians(visual_theta(THETA[pose.direction])),
+    )
 
 
 def sphere_point(frame, azimuth, elevation):
@@ -172,7 +200,11 @@ def sphere_point(frame, azimuth, elevation):
     normal_x = math.cos(elevation) * math.sin(azimuth)
     normal_y = -math.sin(elevation)
     normal_z = math.cos(elevation) * math.cos(azimuth)
-    return (frame.center_x + normal_x * frame.radius_x, frame.center_y + normal_y * frame.radius_y, normal_z)
+    return (
+        frame.center_x + normal_x * frame.radius_x,
+        frame.center_y + normal_y * frame.radius_y,
+        normal_z,
+    )
 
 
 def draw_shadow(canvas, pose, frame):
@@ -182,7 +214,9 @@ def draw_shadow(canvas, pose, frame):
     radius_y = 1.5 * pose.shadow
     for y in range(32):
         for x in range(32):
-            if ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2 + ((y + 0.5 - 29.6) / radius_y) ** 2 <= 1:
+            if ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2 + (
+                (y + 0.5 - 29.6) / radius_y
+            ) ** 2 <= 1:
                 canvas[y][x] = 's'
 
 
@@ -221,15 +255,23 @@ def draw_halo(canvas, pose):
             x = center_x + side * (end_x + step - 0.4)
             canvas[int(end_y)][int(x)] = 'y' if step < 3 else 'G'
             canvas[int(end_y) + 1][int(x)] = 'G' if step < 3 else 'g'
-    gem_glyphs = {0: 'd', 1: 'e', 2: 'c', 3: 'C'} if pose.gem_tint == 'cyan' else {0: 'J', 1: 'J', 2: 'j', 3: 'L'}
+    gem_glyphs = (
+        {0: 'd', 1: 'e', 2: 'c', 3: 'C'}
+        if pose.gem_tint == 'cyan'
+        else {0: 'J', 1: 'J', 2: 'j', 3: 'L'}
+    )
     apex_x = int(center_x)
     apex_y = int(center_y - radius_y + 0.2)
     for offset in (-1, 0):
         canvas[apex_y][apex_x + offset] = gem_glyphs[pose.gem]
         canvas[apex_y + 1][apex_x + offset] = gem_glyphs[max(pose.gem - 1, 0)]
-    interior = {(x, y) for y in range(32) for x in range(32)
-                if math.hypot((x + 0.5 - center_x) / radius_x, (y + 0.5 - center_y) / radius_y) <= 0.72
-                and y + 0.5 < end_y + 1}
+    interior = {
+        (x, y)
+        for y in range(32)
+        for x in range(32)
+        if math.hypot((x + 0.5 - center_x) / radius_x, (y + 0.5 - center_y) / radius_y) <= 0.72
+        and y + 0.5 < end_y + 1
+    }
     return ring, interior
 
 
@@ -401,7 +443,9 @@ def draw_eye(canvas, pose, center_x, center_y, depth, face_center_x, side):
             distance = normal_x * normal_x + normal_y * normal_y
             if distance > 1.05:
                 continue
-            glyph = eye_pixel(pose, style, x, y, center_x, center_y, half_width, half_height, distance, inner_sign)
+            glyph = eye_pixel(
+                pose, style, x, y, center_x, center_y, half_width, half_height, distance, inner_sign
+            )
             if glyph:
                 canvas[y][x] = glyph
 
@@ -413,7 +457,11 @@ def eye_pixel(pose, style, x, y, center_x, center_y, half_width, half_height, di
         if style == 'closed':
             return 'o' if abs(relative_y - 0.8) < 0.6 else None
         arch = -abs(relative_x) * 0.9 + 0.9  # a ^ shape
-        return 'o' if abs(relative_y - arch + 0.3) < 0.55 and abs(relative_x) < half_width + 0.5 else None
+        return (
+            'o'
+            if abs(relative_y - arch + 0.3) < 0.55 and abs(relative_x) < half_width + 0.5
+            else None
+        )
     if style == 'heart':
         rows = [' 8 8 ', '88888', ' 888 ', '  8  ']
         column = int(round(relative_x + 2.0))
@@ -422,15 +470,30 @@ def eye_pixel(pose, style, x, y, center_x, center_y, half_width, half_height, di
             return '8' if (row, column) != (0, 1) else 'f'
         return None
     if style == 'cross':
-        return 'o' if abs(abs(relative_x) - abs(relative_y) * 0.8) < 0.7 and abs(relative_y) < 2 else None
+        return (
+            'o'
+            if abs(abs(relative_x) - abs(relative_y) * 0.8) < 0.7 and abs(relative_y) < 2
+            else None
+        )
     if style == 'spiral':
         angle = math.atan2(relative_y, relative_x)
         radius = math.hypot(relative_x, relative_y * 1.1)
-        return 'c' if abs(((radius * 1.6 - angle / math.pi) % 2) - 1) < 0.5 else 'o' if distance > 0.78 else 'D' and 'd'
+        return (
+            'c'
+            if abs(((radius * 1.6 - angle / math.pi) % 2) - 1) < 0.5
+            else 'o'
+            if distance > 0.78
+            else 'D' and 'd'
+        )
     if distance > 0.72:
         return 'o'
     # lid: covers the eye above a line set by openness and slant
-    lid_line = center_y - half_height + 2 * half_height * (1 - pose.openness) + pose.slant * relative_x * inner_sign
+    lid_line = (
+        center_y
+        - half_height
+        + 2 * half_height * (1 - pose.openness)
+        + pose.slant * relative_x * inner_sign
+    )
     if y + 0.5 < lid_line:
         return 'T' if y + 0.5 > lid_line - 1.2 else 'r'
     if y + 0.5 < lid_line + 0.9:
@@ -452,7 +515,11 @@ def draw_beak(canvas, pose, frame):
         return
     side = math.sin(theta)
     if abs(side) < 0.55:
-        rows = {0: ['bbb', 'bBb', ' B '], 1: ['bbb', 'ooo', 'oBo'], 2: ['bbb', 'ooo', 'ooo', 'oBo']}[pose.beak_open]
+        rows = {
+            0: ['bbb', 'bBb', ' B '],
+            1: ['bbb', 'ooo', 'oBo'],
+            2: ['bbb', 'ooo', 'ooo', 'oBo'],
+        }[pose.beak_open]
         for row_index, row in enumerate(rows):
             for column_index, character in enumerate(row):
                 if character != ' ':
@@ -466,8 +533,15 @@ def draw_beak(canvas, pose, frame):
     _ = rows
     for row_index, (length, glyph) in enumerate(shapes):
         for step in range(length):
-            put(canvas, x + direction * (step - 1 + (1.0 if direction > 0 else 0.0) * 0) + direction * 0.5 + (0.5 if direction > 0 else -0.5) * 0,
-                y - 1.0 + row_index, glyph)
+            put(
+                canvas,
+                x
+                + direction * (step - 1 + (1.0 if direction > 0 else 0.0) * 0)
+                + direction * 0.5
+                + (0.5 if direction > 0 else -0.5) * 0,
+                y - 1.0 + row_index,
+                glyph,
+            )
 
 
 def draw_wings_spread(canvas, pose, frame, near_pass):
@@ -496,35 +570,66 @@ def draw_wings_spread(canvas, pose, frame, near_pass):
         if normal_y < 0:
             normal_x, normal_y = -normal_x, -normal_y  # the fan always opens downwards/backwards
         span = 5.4 + 3.1 * profile_weight
-        shoulder_x = (frame.center_x + side_x * (frame.radius_x - 1.5) + math.sin(theta) * (-side_z) * 1.8
-                      - facing_sign * 3.0 * profile_weight)
+        shoulder_x = (
+            frame.center_x
+            + side_x * (frame.radius_x - 1.5)
+            + math.sin(theta) * (-side_z) * 1.8
+            - facing_sign * 3.0 * profile_weight
+        )
         shoulder_y = frame.center_y - 2.5 + 1.8 * side_z
         underside = pose.flap > 0.5
         shades = ('h', 'Q', 'Q', 'q', 'q') if underside else ('R', 'r', 'r', 'T', 'T')
-        far_dim = {'R': 'r', 'r': 'T', 'T': 't', 'h': 'Q', 'Q': 'q', 'q': 'q'} if side_z < -0.2 else {}
+        far_dim = (
+            {'R': 'r', 'r': 'T', 'T': 't', 'h': 'Q', 'Q': 'q', 'q': 'q'} if side_z < -0.2 else {}
+        )
         corners = []
         target = canvas
         canvas = new_canvas()  # the wing is drawn on its own layer, then composited with an outline
         for feather in range(5):
             offset = feather - 2
             root = (shoulder_x + normal_x * offset * 0.8, shoulder_y + normal_y * offset * 0.8)
-            tip_span = span * (1.0 - 0.1 * abs(offset)) + (0.0 if offset % 2 else 1.2)  # staggered feather tips
-            tip = (shoulder_x + direction_x * tip_span + normal_x * offset * 1.7,
-                   shoulder_y + direction_y * tip_span + normal_y * offset * 1.7)
-            tip = (min(28.6, max(3.4, tip[0])), min(30.0, max(2.5, tip[1])))  # keep a margin to the canvas edge
+            tip_span = span * (1.0 - 0.1 * abs(offset)) + (
+                0.0 if offset % 2 else 1.2
+            )  # staggered feather tips
+            tip = (
+                shoulder_x + direction_x * tip_span + normal_x * offset * 1.7,
+                shoulder_y + direction_y * tip_span + normal_y * offset * 1.7,
+            )
+            tip = (
+                min(28.6, max(3.4, tip[0])),
+                min(30.0, max(2.5, tip[1])),
+            )  # keep a margin to the canvas edge
             corners.append((root, tip))
+
         def blend(first, second, fraction=0.6):
-            return (first[0] + (second[0] - first[0]) * fraction, first[1] + (second[1] - first[1]) * fraction)
+            return (
+                first[0] + (second[0] - first[0]) * fraction,
+                first[1] + (second[1] - first[1]) * fraction,
+            )
 
         polygon = [corners[0][0], blend(*corners[0]), blend(*corners[4]), corners[4][0]]
         fill_polygon(canvas, polygon, lambda x, y: far_dim.get(shades[2], shades[2]))
         for feather, (root, tip) in enumerate(corners):
             glyph = far_dim.get(shades[feather], shades[feather])
             line(canvas, root[0], root[1], tip[0], tip[1], glyph)
-            line(canvas, root[0] + normal_x * 0.9, root[1] + normal_y * 0.9, tip[0] + normal_x * 0.9, tip[1] + normal_y * 0.9, glyph)
+            line(
+                canvas,
+                root[0] + normal_x * 0.9,
+                root[1] + normal_y * 0.9,
+                tip[0] + normal_x * 0.9,
+                tip[1] + normal_y * 0.9,
+                glyph,
+            )
         # leading edge in gold, like the folded wing's shoulder
         leading_root, leading_tip = corners[0]
-        line(canvas, leading_root[0], leading_root[1], leading_tip[0], leading_tip[1], 'y' if not underside else 'H')
+        line(
+            canvas,
+            leading_root[0],
+            leading_root[1],
+            leading_tip[0],
+            leading_tip[1],
+            'y' if not underside else 'H',
+        )
         layer, canvas = canvas, target
         for y in range(32):
             for x in range(32):
@@ -536,8 +641,10 @@ def draw_wings_spread(canvas, pose, frame, near_pass):
                 for x in range(32):
                     if layer[y][x] != KEY or canvas[y][x] in SOFT or canvas[y][x] == KEY:
                         continue
-                    if any(0 <= x + dx < 32 and 0 <= y + dy < 32 and layer[y + dy][x + dx] != KEY
-                           for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))):
+                    if any(
+                        0 <= x + dx < 32 and 0 <= y + dy < 32 and layer[y + dy][x + dx] != KEY
+                        for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))
+                    ):
                         canvas[y][x] = 'o'
 
 
@@ -568,7 +675,9 @@ def draw_ohm(pose, extras=None):
 
 def finish(canvas, pose, halo):
     halo_ring, halo_interior = halo
-    solid = [[canvas[y][x] not in SOFT and canvas[y][x] != KEY for x in range(32)] for y in range(32)]
+    solid = [
+        [canvas[y][x] not in SOFT and canvas[y][x] != KEY for x in range(32)] for y in range(32)
+    ]
     result = [row[:] for row in canvas]
     for y in range(32):
         for x in range(32):
@@ -586,7 +695,9 @@ def finish(canvas, pose, halo):
             for x in range(32):
                 if result[y][x] != KEY or (x, y) in halo_interior:
                     continue
-                near = min(max(abs(x - ring_x), abs(y - ring_y)) for ring_x, ring_y in ring_cells) == 2
+                near = (
+                    min(max(abs(x - ring_x), abs(y - ring_y)) for ring_x, ring_y in ring_cells) == 2
+                )
                 if near:
                     result[y][x] = glow
     return [''.join(row) for row in result]

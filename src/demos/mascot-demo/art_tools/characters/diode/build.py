@@ -13,11 +13,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import emotes_a  # noqa: E402
-import emotes_b  # noqa: E402
-import idle  # noqa: E402
-import locomotion  # noqa: E402
-import parts  # noqa: E402
+import emotes_a  # ruff: ignore[module-import-not-at-top-of-file]
+import emotes_b  # ruff: ignore[module-import-not-at-top-of-file]
+import idle  # ruff: ignore[module-import-not-at-top-of-file]
+import locomotion  # ruff: ignore[module-import-not-at-top-of-file]
+import parts  # ruff: ignore[module-import-not-at-top-of-file]
 
 MAX_COLORS = 64
 ALLOWED = set('.aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@') - {'.'}
@@ -26,7 +26,18 @@ ALLOWED = set('.aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@'
 def sort_key(name: str) -> tuple[int, int]:
     kind, _, rest = name.partition('_')
     order = {'idle': 0, 'walk': 1, 'fly': 2}
-    emotes = ('happy', 'laugh', 'love', 'surprised', 'confused', 'sad', 'angry', 'sleepy', 'thinking', 'idea')
+    emotes = (
+        'happy',
+        'laugh',
+        'love',
+        'surprised',
+        'confused',
+        'sad',
+        'angry',
+        'sleepy',
+        'thinking',
+        'idea',
+    )
     if kind in order:
         return (order[kind], parts.DIRECTIONS.index(rest))
     return (3, emotes.index(rest))
@@ -61,9 +72,22 @@ def validate(animations: list) -> set[str]:
 def to_toml(animations: list, used: set[str]) -> str:
     lines = ['[sprite]', 'name = "diode"', 'profile = "16-bit+"', '']
     for name, interval, frames in animations:
-        lines += ['[[animation]]', f'namespace = "{name}"', f'frame_interval = {interval}', 'loop = true', '']
+        lines += [
+            '[[animation]]',
+            f'namespace = "{name}"',
+            f'frame_interval = {interval}',
+            'loop = true',
+            '',
+        ]
         for index, rows in enumerate(frames):
-            lines += ['[[animation.frame]]', f'frame_index = {index}', 'pixels = """', *rows, '"""', '']
+            lines += [
+                '[[animation.frame]]',
+                f'frame_index = {index}',
+                'pixels = """',
+                *rows,
+                '"""',
+                '',
+            ]
     lines.append('[colors]')
     for glyph in sorted(used | {parts.KEY}):
         red, green, blue, alpha = parts.PALETTE[glyph]

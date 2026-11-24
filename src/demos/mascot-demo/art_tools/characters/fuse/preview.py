@@ -15,8 +15,8 @@ from PIL import Image
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import build  # noqa: E402
-import owl  # noqa: E402
+import build  # ruff: ignore[module-import-not-at-top-of-file]
+import owl  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 def main() -> int:
@@ -50,9 +50,15 @@ def main() -> int:
                         continue
                     red, green, blue, alpha = palette[glyph]
                     base = image.getpixel((x, y))
-                    mixed = tuple(round(b + (c - b) * alpha / 255) for b, c in zip(base[:3], (red, green, blue), strict=True))
+                    mixed = tuple(
+                        round(b + (c - b) * alpha / 255)
+                        for b, c in zip(base[:3], (red, green, blue), strict=True)
+                    )
                     image.putpixel((x, y), (*mixed, 255))
-            sheet.paste(image.resize((32 * scale, 32 * scale), Image.NEAREST), (column * 32 * scale, row_index * 32 * scale))
+            sheet.paste(
+                image.resize((32 * scale, 32 * scale), Image.NEAREST),
+                (column * 32 * scale, row_index * 32 * scale),
+            )
     sheet.save(arguments.out)
     return 0
 

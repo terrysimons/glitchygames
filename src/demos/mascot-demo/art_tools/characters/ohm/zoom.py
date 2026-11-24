@@ -1,4 +1,5 @@
 """Zoom on frames: uv run python zoom.py OUT.png SCALE MODULE:ANIMATION:FRAME ... (frame -1 = all frames)."""
+
 import importlib
 import os
 import sys
@@ -6,10 +7,8 @@ from pathlib import Path
 
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 sys.path.insert(0, str(Path(__file__).parent))
-import pygame
-
-import build
 import parts
+import pygame
 
 output, scale = sys.argv[1], int(sys.argv[2])
 cells = []
@@ -36,6 +35,10 @@ for index, rows in enumerate(cells):
             red, green, blue, alpha = parts.PALETTE[glyph]
             blend = alpha / 255
             background = (60, 60, 70)
-            color = tuple(int(c * blend + b * (1 - blend)) for c, b in zip((red, green, blue), background))
-            pygame.draw.rect(surface, color, (index * (32 * scale + 4) + x * scale, y * scale, scale, scale))
+            color = tuple(
+                int(c * blend + b * (1 - blend)) for c, b in zip((red, green, blue), background)
+            )
+            pygame.draw.rect(
+                surface, color, (index * (32 * scale + 4) + x * scale, y * scale, scale, scale)
+            )
 pygame.image.save(surface, output)

@@ -1,8 +1,11 @@
 """Border scan: report non-halo, non-shadow pixels touching the left or right edge, per animation."""
+
 import sys
 from pathlib import Path
+
 sys.path.insert(0, str(Path(__file__).parent))
-import build, owl
+import build
+
 animations, palette = build.collect(None)
 soft = set('HIzx@')
 bad = {}

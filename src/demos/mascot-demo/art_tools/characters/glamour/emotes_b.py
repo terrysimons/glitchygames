@@ -118,7 +118,9 @@ def emote_sleepy() -> list[list[str]]:
         for phase in (0, 4):
             step = (index + phase) % 8
             big = step >= 4
-            canvas.bitmap(BIG_Z if big else SMALL_Z, 25 + min(step, 7) // 3, 12 - step if big else 11 - step)
+            canvas.bitmap(
+                BIG_Z if big else SMALL_Z, 25 + min(step, 7) // 3, 12 - step if big else 11 - step
+            )
         frames.append(finish(canvas, pose))
     return frames
 

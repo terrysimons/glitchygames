@@ -13,7 +13,10 @@ EYE_STAMPS: dict[str, tuple[list[str], list[str]]] = {
     'joy': (['.....', '..o..', '.o.o.', 'o...o', '.....'],) * 2,
     'arc': (['.....', '.....', 'o...o', '.ooo.', '.....'],) * 2,
     'line': (['.....', '.....', 'ooooo', '.....', '.....'],) * 2,
-    'squeeze': (['o....', '.oo..', '..oo.', '.oo..', 'o....'], ['....o', '..oo.', '.oo..', '..oo.', '....o']),
+    'squeeze': (
+        ['o....', '.oo..', '..oo.', '.oo..', 'o....'],
+        ['....o', '..oo.', '.oo..', '..oo.', '....o'],
+    ),
     'heart': (['.h.h.', 'hHhHh', 'hHgHh', '.hHh.', '..h..'],) * 2,
     'heart_small': (['.....', '.h.h.', 'hHHHh', '.hHh.', '..h..'],) * 2,
     'spiral': (['.ooo.', 'o...o', 'o.o.o', 'o.oo.', '.o...'],) * 2,
@@ -36,7 +39,17 @@ ZEE_SMALL = ['qq', '.q', 'qq']
 STEAM = ['.p.', 'pPp', '.p.']
 STEAM_SMALL = ['p.', '.P']
 VEIN = ['u.u', '.u.', 'u.u']
-BULB = ['..RRR..', '.RrrrR.', 'RrWrrrR', 'RrWrrrR', 'RrrrrrR', '.RrrrR.', '..RrR..', '..YyY..', '..yYy..']
+BULB = [
+    '..RRR..',
+    '.RrrrR.',
+    'RrWrrrR',
+    'RrWrrrR',
+    'RrrrrrR',
+    '.RrrrR.',
+    '..RrR..',
+    '..YyY..',
+    '..yYy..',
+]
 RAYS = {
     0: [(-2, 1, 'r'), (-3, 4, 'r'), (7, 1, 'r'), (8, 4, 'r'), (3, -2, 'r')],
     1: [(-2, 0, 'r'), (-3, 3, 'r'), (-2, 6, 'r'), (7, 0, 'r'), (8, 3, 'r'), (7, 6, 'r')],
@@ -51,7 +64,9 @@ def stamp_eyes(canvas, pose: Pose, name: str, *, offset_y: int = 0) -> None:
         canvas.bitmap(bitmap, math.floor(x) - 2, math.floor(y) - 2 + offset_y)
 
 
-def build(pose: Pose, props: list[tuple[list[str], int, int]] | None = None, *, eyes: str | None = None) -> list[str]:
+def build(
+    pose: Pose, props: list[tuple[list[str], int, int]] | None = None, *, eyes: str | None = None
+) -> list[str]:
     """One emote frame: the owl facing the viewer, optional eye stamps, then props, then outline."""
     if eyes is not None:
         pose = pose.model_copy(update={'eye_mode': 'stamp'})

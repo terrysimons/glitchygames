@@ -14,9 +14,15 @@ def idle_animations():
     for direction in DIRECTIONS:
         frames = []
         for index in range(6):
-            pose = Pose(direction=direction, squash=SQUASH[index], openness=OPENNESS[index],
-                        halo_glow=HALO_GLOW[index], gem=GEM[index], halo_dy=HALO_DY[index],
-                        eye_style='closed' if OPENNESS[index] == 0.0 else 'normal')
+            pose = Pose(
+                direction=direction,
+                squash=SQUASH[index],
+                openness=OPENNESS[index],
+                halo_glow=HALO_GLOW[index],
+                gem=GEM[index],
+                halo_dy=HALO_DY[index],
+                eye_style='closed' if OPENNESS[index] == 0.0 else 'normal',
+            )
             frames.append(draw_ohm(pose))
         animations.append((f'idle_{direction}', 0.3, frames))
     return animations

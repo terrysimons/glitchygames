@@ -46,7 +46,10 @@ def mouth(canvas, pose: Pose, size: int) -> None:
 
 
 def build(
-    direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0, rings: float | None = None
+    direction_pose: Pose,
+    props: list[tuple[list[str], int, int]],
+    mouth_size: int = 0,
+    rings: float | None = None,
 ) -> list[str]:
     canvas = draw_owl('s', direction_pose, finalize=False)
     if rings is not None:
@@ -125,7 +128,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 24 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                24 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 24, 0))
@@ -161,7 +168,14 @@ def emote_surprised() -> list[list[str]]:
         if index in (1, 2):
             props.append((SWEAT, 5, 4))
         mouth_size = 1 if index in (1, 2, 3, 4, 5) else 0
-        frames.append(build(pose, props, mouth_size=mouth_size, rings=((index - 1) / 5.0) if index in (1, 2, 3, 4, 5) else None))
+        frames.append(
+            build(
+                pose,
+                props,
+                mouth_size=mouth_size,
+                rings=((index - 1) / 5.0) if index in (1, 2, 3, 4, 5) else None,
+            )
+        )
     return frames
 
 
@@ -183,7 +197,11 @@ def emote_confused() -> list[list[str]]:
         )
         props = []
         question_y = (2, 1, 2, 1, 2, 1, 2, 3)[index]
-        props.append((QUESTION_SMALL if index % 2 else QUESTION, 25 if index % 2 == 0 else 26, question_y))
+        props.append((
+            QUESTION_SMALL if index % 2 else QUESTION,
+            25 if index % 2 == 0 else 26,
+            question_y,
+        ))
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))
         if index in (3, 4):

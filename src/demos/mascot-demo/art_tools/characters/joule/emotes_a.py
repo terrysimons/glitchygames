@@ -38,7 +38,9 @@ def happy_frames() -> list[list[str]]:
             beak_open=1 if index % 2 == 1 else 0,
             shard_lift=1.0,
             shard_sway=(0.6, -0.6)[index % 2],
-            shard_glow=((0.8, 0.0, 0.0), (0.0, 0.8, 0.0), (0.0, 0.0, 0.8), (0.0, 0.8, 0.0))[index % 4],
+            shard_glow=((0.8, 0.0, 0.0), (0.0, 0.8, 0.0), (0.0, 0.0, 0.8), (0.0, 0.8, 0.0))[
+                index % 4
+            ],
             glint=index if index % 2 == 0 else -1,
             gem_glow=0.6,
             tail_sway=(1.0, -1.0)[index % 2],

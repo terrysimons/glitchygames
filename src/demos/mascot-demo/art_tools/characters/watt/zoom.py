@@ -1,14 +1,15 @@
 """Render chosen frames of the built animations large, for visual review.
 
-    uv run python zoom.py OUT.png ANIM[:FRAME,FRAME] [ANIM ...]
+uv run python zoom.py OUT.png ANIM[:FRAME,FRAME] [ANIM ...]
 """
+
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import build  # noqa: E402
-import pygame  # noqa: E402
+import build  # ruff: ignore[module-import-not-at-top-of-file]
+import pygame  # ruff: ignore[module-import-not-at-top-of-file]
 
 SCALE = 10
 
@@ -30,7 +31,10 @@ def main() -> None:
                 if glyph == '@':
                     continue
                 red, green, blue, alpha = palette[glyph]
-                shade = tuple(int(c * alpha / 255 + b * (1 - alpha / 255)) for c, b in zip((red, green, blue), (60, 64, 80)))
+                shade = tuple(
+                    int(c * alpha / 255 + b * (1 - alpha / 255))
+                    for c, b in zip((red, green, blue), (60, 64, 80))
+                )
                 surface.fill(shade, ((tile_index * 32 + x) * SCALE, y * SCALE, SCALE, SCALE))
     pygame.image.save(surface, out)
 

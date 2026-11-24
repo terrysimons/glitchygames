@@ -46,7 +46,9 @@ def walk_pose(frame_index: int) -> Pose:
 def fly_pose(frame_index: int) -> Pose:
     return Pose(
         body_dy=FLY_BODY_DY[frame_index],
-        head_dy=-FLY_BODY_DY[frame_index],  # the neck pulls in: the head stays level while the body lifts
+        head_dy=-FLY_BODY_DY[
+            frame_index
+        ],  # the neck pulls in: the head stays level while the body lifts
         wings='spread',
         wing_angle=WING_ANGLE[frame_index],
         wing_span=9.0,
@@ -63,11 +65,19 @@ def fly_pose(frame_index: int) -> Pose:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     result = [
-        (f'walk_{direction}', WALK_INTERVAL, [owl_rows(direction, walk_pose(index)) for index in range(6)])
+        (
+            f'walk_{direction}',
+            WALK_INTERVAL,
+            [owl_rows(direction, walk_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     result += [
-        (f'fly_{direction}', FLY_INTERVAL, [owl_rows(direction, fly_pose(index)) for index in range(6)])
+        (
+            f'fly_{direction}',
+            FLY_INTERVAL,
+            [owl_rows(direction, fly_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     return result

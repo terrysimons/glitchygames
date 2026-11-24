@@ -66,7 +66,15 @@ def fly_pose(frame_index: int) -> Pose:
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     result = []
     for direction in DIRECTIONS:
-        result.append((f'walk_{direction}', WALK_INTERVAL, [render(direction, walk_pose(index)) for index in range(FRAME_COUNT)]))
+        result.append((
+            f'walk_{direction}',
+            WALK_INTERVAL,
+            [render(direction, walk_pose(index)) for index in range(FRAME_COUNT)],
+        ))
     for direction in DIRECTIONS:
-        result.append((f'fly_{direction}', FLY_INTERVAL, [render(direction, fly_pose(index)) for index in range(FRAME_COUNT)]))
+        result.append((
+            f'fly_{direction}',
+            FLY_INTERVAL,
+            [render(direction, fly_pose(index)) for index in range(FRAME_COUNT)],
+        ))
     return result

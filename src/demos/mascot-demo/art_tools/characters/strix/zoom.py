@@ -1,13 +1,14 @@
 """Triage tool: render chosen animations large on a light and dark panel.
 
-    uv run python zoom.py OUT.png SCALE name [name ...]   (names are prefixes, e.g. fly_e)
+uv run python zoom.py OUT.png SCALE name [name ...]   (names are prefixes, e.g. fly_e)
 """
+
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build  # noqa: E402
-import pygame  # noqa: E402
+import build
+import pygame
 
 out, scale, prefixes = sys.argv[1], int(sys.argv[2]), sys.argv[3:]
 animations, palette = build.collect(None)

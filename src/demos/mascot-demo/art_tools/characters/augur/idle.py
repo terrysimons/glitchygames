@@ -11,7 +11,8 @@ BLINK_FRAME = 4
 
 def idle_pose(direction: str, index: int) -> owl.Pose:
     symbol = owl.SYMBOL_CYCLE[index % len(owl.SYMBOL_CYCLE)]
-    return owl.Pose(wing_spread=16.0,
+    return owl.Pose(
+        wing_spread=16.0,
         theta=owl.DIRECTION_ANGLES[direction],
         squash=BREATH[index],
         head_dy=0 if index in (2, 3) else 0,

@@ -151,7 +151,9 @@ class Canvas:
     def line(self, x0: int, y0: int, x1: int, y1: int, glyph: str) -> None:
         steps = max(abs(x1 - x0), abs(y1 - y0), 1)
         for step in range(steps + 1):
-            self.set(round(x0 + (x1 - x0) * step / steps), round(y0 + (y1 - y0) * step / steps), glyph)
+            self.set(
+                round(x0 + (x1 - x0) * step / steps), round(y0 + (y1 - y0) * step / steps), glyph
+            )
 
     def bitmap(self, rows: list[str], x: int, y: int) -> None:
         for row_index, row in enumerate(rows):
@@ -184,7 +186,9 @@ def _normalize_angle(angle: float) -> float:
 class Surface:
     """A shaded ellipsoid whose features are addressed by (longitude from facing, tilted latitude)."""
 
-    def __init__(self, center_x: float, center_y: float, radius_x: float, radius_y: float, yaw: float) -> None:
+    def __init__(
+        self, center_x: float, center_y: float, radius_x: float, radius_y: float, yaw: float
+    ) -> None:
         self.cx = center_x
         self.cy = center_y
         self.rx = radius_x
@@ -283,7 +287,10 @@ def leg_geometry(pose: Pose, yaw: float, body_cx: float, body_bottom: float):
     s = math.sin(math.radians(yaw))
     c = math.cos(math.radians(yaw))
     legs = []
-    for side, step, lift in ((-1, pose.foot_step, pose.left_lift), (1, -pose.foot_step, pose.right_lift)):
+    for side, step, lift in (
+        (-1, pose.foot_step, pose.left_lift),
+        (1, -pose.foot_step, pose.right_lift),
+    ):
         root_x = body_cx + side * 2.6 * max(abs(c), 0.30)
         foot_x = root_x + step * s
         foot_y = 29.0 + step * 0.55 * c - lift - pose.leg_tuck
@@ -371,7 +378,9 @@ def _body_glyph(pose: Pose, point: dict) -> str:
     return ramp_pick(WINGRAMP, shade + (0.35 if edge else 0.0), low=-0.5, high=1.1)
 
 
-def draw_body(canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float, ry: float) -> None:
+def draw_body(
+    canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float, ry: float
+) -> None:
     surface = Surface(cx, cy, rx, ry, yaw)
     for y in range(SIZE):
         for x in range(SIZE):
@@ -395,13 +404,21 @@ def _head_glyph(point: dict) -> str:
     return ramp_pick(FEATHER, shade, low=-0.45, high=0.9)
 
 
-def draw_head(canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float, ry: float) -> None:
+def draw_head(
+    canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float, ry: float
+) -> None:
     surface = Surface(cx, cy, rx, ry, yaw)
     for y in range(SIZE):  # dark seam where the head meets the body
         for x in range(SIZE):
-            if surface.sample(x, y) is None and ((x - cx) / (rx + 1.0)) ** 2 + ((y - cy) / (ry + 1.0)) ** 2 <= 1.0:
-                if canvas.get(x, y) != KEY and y > cy:
-                    canvas.set(x, y, '1')
+            if (
+                (
+                    surface.sample(x, y) is None
+                    and ((x - cx) / (rx + 1.0)) ** 2 + ((y - cy) / (ry + 1.0)) ** 2 <= 1.0
+                )
+                and canvas.get(x, y) != KEY
+                and y > cy
+            ):
+                canvas.set(x, y, '1')
     for y in range(SIZE):
         for x in range(SIZE):
             point = surface.sample(x, y)
@@ -431,7 +448,13 @@ def _draw_face(canvas: Canvas, pose: Pose, surface: Surface, yaw: float) -> None
             style = 'closed'
         bitmap = spinner_bitmap(pose.eye_phase + 4 * index) if spin else EYES[style][index]
         width = 3 if visible > 0.62 else (2 if visible > 0.38 else 1)
-        columns = [0, 1, 2] if width == 3 else ([1, 2] if x > surface.cx else [0, 1]) if width == 2 else [1]
+        columns = (
+            [0, 1, 2]
+            if width == 3
+            else ([1, 2] if x > surface.cx else [0, 1])
+            if width == 2
+            else [1]
+        )
         left = round(x) - (1 if width == 3 else 0 if width == 2 else 0)
         if width == 2 and x <= surface.cx:
             left = round(x) - 1
@@ -480,7 +503,9 @@ def draw_crest(canvas: Canvas, pose: Pose, yaw: float, head_cx: float, head_top:
     canvas.set(round(points[0][0]), round(points[0][1]), 'W')
 
 
-def draw_chest_mark(canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float) -> None:
+def draw_chest_mark(
+    canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float, rx: float
+) -> None:
     """The diode symbol, a triangle over a bar, on the chest of front-facing views."""
     s = math.sin(math.radians(yaw))
     c = math.cos(math.radians(yaw))
@@ -495,7 +520,9 @@ def draw_chest_mark(canvas: Canvas, pose: Pose, yaw: float, cx: float, cy: float
         canvas.bitmap([glyph * 3, '.' + glyph + '.', glyph * 3], x - 1, y)
 
 
-def draw_wing(canvas: Canvas, pose: Pose, yaw: float, cx: float, shoulder_y: float, side: int) -> None:
+def draw_wing(
+    canvas: Canvas, pose: Pose, yaw: float, cx: float, shoulder_y: float, side: int
+) -> None:
     s = math.sin(math.radians(yaw))
     c = math.cos(math.radians(yaw))
     angle = math.radians(pose.wing_angle)
@@ -503,7 +530,10 @@ def draw_wing(canvas: Canvas, pose: Pose, yaw: float, cx: float, shoulder_y: flo
     root_lateral = 5.0
 
     def project(lateral: float, forward: float, height: float) -> tuple[float, float]:
-        return (cx + lateral * c + forward * s, shoulder_y - height + 0.55 * (forward * c - lateral * s))
+        return (
+            cx + lateral * c + forward * s,
+            shoulder_y - height + 0.55 * (forward * c - lateral * s),
+        )
 
     outward = side * (root_lateral + span * math.cos(angle))
     lift = span * math.sin(angle)
@@ -513,23 +543,33 @@ def draw_wing(canvas: Canvas, pose: Pose, yaw: float, cx: float, shoulder_y: flo
     back_root = project(side * root_lateral, -2.6, -0.5)
     tip = project(outward, -sweep, lift)
     trailing = project(outward - side * 1.2, -sweep - chord, lift - 1.0)
-    mid_back = project(side * (root_lateral + span * 0.5 * math.cos(angle)), -chord * 0.9 - 1.0, lift * 0.5 - 0.8)
+    mid_back = project(
+        side * (root_lateral + span * 0.5 * math.cos(angle)), -chord * 0.9 - 1.0, lift * 0.5 - 0.8
+    )
     points = [front_root, tip, trailing, mid_back, back_root]
     length_squared = max((tip[0] - front_root[0]) ** 2 + (tip[1] - front_root[1]) ** 2, 1.0)
 
     def pick(x: int, y: int) -> str:
         along = _clamp(
-            ((x - front_root[0]) * (tip[0] - front_root[0]) + (y - front_root[1]) * (tip[1] - front_root[1]))
+            (
+                (x - front_root[0]) * (tip[0] - front_root[0])
+                + (y - front_root[1]) * (tip[1] - front_root[1])
+            )
             / length_squared,
             0.0,
             1.0,
         )
-        return ramp_pick(WINGRAMP, 0.15 + 0.9 * along - (0.3 if side > 0 else 0.0), low=-0.3, high=0.9)
+        return ramp_pick(
+            WINGRAMP, 0.15 + 0.9 * along - (0.3 if side > 0 else 0.0), low=-0.3, high=0.9
+        )
 
     _fill_polygon(canvas, points, pick)
     for index in range(1, 4):  # feather ribs fanning to the trailing edge
         t = index / 4.0
-        start = (front_root[0] + (tip[0] - front_root[0]) * t * 0.35, front_root[1] + (tip[1] - front_root[1]) * t * 0.35)
+        start = (
+            front_root[0] + (tip[0] - front_root[0]) * t * 0.35,
+            front_root[1] + (tip[1] - front_root[1]) * t * 0.35,
+        )
         end = (tip[0] + (trailing[0] - tip[0]) * t, tip[1] + (trailing[1] - tip[1]) * t)
         canvas.line(round(start[0]), round(start[1]), round(end[0]), round(end[1]), 'k')
     canvas.line(round(front_root[0]), round(front_root[1]), round(tip[0]), round(tip[1]), 'N')

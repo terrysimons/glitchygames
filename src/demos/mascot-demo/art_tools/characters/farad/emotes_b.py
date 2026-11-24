@@ -2,7 +2,18 @@
 
 from owl import Pose
 from props import (
-    BULB, DROP, RAYS, SPARKLE, SPARKLE_DOT, STEAM, STEAM_SMALL, TEAR, VEIN, ZEE, ZEE_SMALL, build, wave,
+    BULB,
+    DROP,
+    RAYS,
+    SPARKLE,
+    STEAM,
+    STEAM_SMALL,
+    TEAR,
+    VEIN,
+    ZEE,
+    ZEE_SMALL,
+    build,
+    wave,
 )  # fmt: skip
 
 INTERVALS = {'sad': 0.2, 'angry': 0.09, 'sleepy': 0.25, 'thinking': 0.16, 'idea': 0.14}
@@ -73,7 +84,16 @@ def emote_thinking() -> list[list[str]]:
     # The AI loading animation: the chest bar charges cell by cell, pupils sweep up and around,
     # three loading dots chase above the vent, a vent tab ticks.
     frames = []
-    looks = ((-1.2, -1.4), (0.0, -1.7), (1.2, -1.4), (1.5, -0.4), (1.2, -1.4), (0.0, -1.7), (-1.2, -1.4), (-1.5, -0.4))
+    looks = (
+        (-1.2, -1.4),
+        (0.0, -1.7),
+        (1.2, -1.4),
+        (1.5, -0.4),
+        (1.2, -1.4),
+        (0.0, -1.7),
+        (-1.2, -1.4),
+        (-1.5, -0.4),
+    )
     charges = (0.0, 0.25, 0.25, 0.5, 0.5, 0.75, 0.75, 1.0)
     for index in range(8):
         pose = Pose(
@@ -82,7 +102,8 @@ def emote_thinking() -> list[list[str]]:
             body_dy=-1 if index == 7 else 0, breath=0.4,
         )  # fmt: skip
         props = [
-            ((['CC', 'cc'] if (index + k) % 3 == 0 else ['dd', 'dd']), 11 + k * 4, 0) for k in range(3)
+            ((['CC', 'cc'] if (index + k) % 3 == 0 else ['dd', 'dd']), 11 + k * 4, 0)
+            for k in range(3)
         ]
         frames.append(build(pose, props))
     return frames

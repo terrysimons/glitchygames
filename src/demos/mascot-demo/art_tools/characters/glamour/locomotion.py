@@ -71,11 +71,19 @@ def fly_pose(frame_index: int) -> Pose:
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:
     result = [
-        (f'walk_{direction}', WALK_INTERVAL, [owl_rows(direction, walk_pose(index)) for index in range(6)])
+        (
+            f'walk_{direction}',
+            WALK_INTERVAL,
+            [owl_rows(direction, walk_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     result += [
-        (f'fly_{direction}', FLY_INTERVAL, [owl_rows(direction, fly_pose(index)) for index in range(6)])
+        (
+            f'fly_{direction}',
+            FLY_INTERVAL,
+            [owl_rows(direction, fly_pose(index)) for index in range(6)],
+        )
         for direction in DIRECTIONS
     ]
     return result

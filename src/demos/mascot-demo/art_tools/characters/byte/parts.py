@@ -46,17 +46,15 @@ PALETTE: dict[str, tuple[int, int, int, int]] = {
 SOFT_GLYPHS = frozenset('z')
 
 # Emote glyphs (kept in this one table so the color count is visible in one place).
-PALETTE.update(
-    {
-        'L': (240, 72, 104, 255),  # heart
-        'M': (255, 170, 184, 255),  # heart light
-        'R': (232, 48, 40, 255),  # anger
-        'w': (120, 190, 255, 255),  # tear and sweat
-        'Y': (255, 232, 90, 255),  # bulb glow
-        'y': (255, 252, 190, 255),  # bulb white
-        'N': (150, 156, 176, 255),  # bulb base, gray
-    }
-)
+PALETTE.update({
+    'L': (240, 72, 104, 255),  # heart
+    'M': (255, 170, 184, 255),  # heart light
+    'R': (232, 48, 40, 255),  # anger
+    'w': (120, 190, 255, 255),  # tear and sweat
+    'Y': (255, 232, 90, 255),  # bulb glow
+    'y': (255, 252, 190, 255),  # bulb white
+    'N': (150, 156, 176, 255),  # bulb base, gray
+})
 
 
 class Pose(BaseModel):
@@ -98,7 +96,9 @@ RIGHT_EYE_OVERRIDE = {
 
 OVERLAY_SHAPES: dict[str, list[str]] = {
     'heart': ['L.L', 'LML', '.L.'],
-    'heart_small': ['L', ],
+    'heart_small': [
+        'L',
+    ],
     'sparkle': ['.C.', 'CcC', '.C.'],
     'dot': ['c'],
     'question': ['.cc', '..c', '.c.', '...', '.c.'],
@@ -218,7 +218,7 @@ class Layer:
                 if glyph != '.':
                     self.set(x + column, y + row_index, glyph, only_empty=only_empty)
 
-    def mirrored(self) -> 'Layer':
+    def mirrored(self) -> Layer:
         result = Layer()
         for y in range(LOGICAL):
             for x in range(LOGICAL):
@@ -250,9 +250,12 @@ class Layer:
         solid = set(cells)
         for x, y in cells:
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-                if self.get(x + dx, y + dy) in (KEY, *SOFT_GLYPHS) and 0 <= x + dx < LOGICAL and 0 <= y + dy < LOGICAL:
-                    if (x + dx, y + dy) not in solid:
-                        self.grid[y + dy][x + dx] = 'o'
+                if (
+                    self.get(x + dx, y + dy) in (KEY, *SOFT_GLYPHS)
+                    and 0 <= x + dx < LOGICAL
+                    and 0 <= y + dy < LOGICAL
+                ) and (x + dx, y + dy) not in solid:
+                    self.grid[y + dy][x + dx] = 'o'
 
     def pixels(self) -> list[str]:
         rows = []
@@ -344,7 +347,9 @@ def _front_wings(layer: Layer, direction: str, pose: Pose, base_x: int, base_y: 
     far = max(abs(dx) for dx, _ in cells)
     for dx, dy in cells:
         glyph = '3' if abs(dx) == far or (dx, dy) == cells[-1] else '1'
-        if direction != 'se' or abs(dx) <= 2:  # the far wing of a three-quarter view is foreshortened
+        if (
+            direction != 'se' or abs(dx) <= 2
+        ):  # the far wing of a three-quarter view is foreshortened
             layer.set(base_x + dx, shoulder_y + dy, glyph)
         layer.set(base_x + 6 - dx, shoulder_y + dy, glyph)
 

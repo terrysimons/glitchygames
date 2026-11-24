@@ -29,23 +29,57 @@ FLY_STATE = [0.0, 0.0, 0.5, 1.0, 1.0, 0.5]
 
 
 def walk_frames(direction):
-    return [draw_qubit(Pose(direction=direction, body_dy=WALK_BODY_DY[index], left_lift=WALK_LEFT[index],
-                            right_lift=WALK_RIGHT[index], sway=WALK_SWAY[index], tail_swing=WALK_TAIL[index],
-                            tuft_dy=WALK_TUFT[index], shadow=WALK_SHADOW[index], squash=WALK_SQUASH[index],
-                            state=WALK_STATE[index], orbit=index * 60.0 + 50, ghost_dy=-1 - (index % 2)))
-            for index in range(6)]
+    return [
+        draw_qubit(
+            Pose(
+                direction=direction,
+                body_dy=WALK_BODY_DY[index],
+                left_lift=WALK_LEFT[index],
+                right_lift=WALK_RIGHT[index],
+                sway=WALK_SWAY[index],
+                tail_swing=WALK_TAIL[index],
+                tuft_dy=WALK_TUFT[index],
+                shadow=WALK_SHADOW[index],
+                squash=WALK_SQUASH[index],
+                state=WALK_STATE[index],
+                orbit=index * 60.0 + 50,
+                ghost_dy=-1 - (index % 2),
+            )
+        )
+        for index in range(6)
+    ]
 
 
 def fly_frames(direction):
-    return [draw_qubit(Pose(direction=direction, wings='spread', flap=FLY_FLAP[index],
-                            body_dy=FLY_BODY_DY[index], shadow=FLY_SHADOW[index], state=FLY_STATE[index],
-                            orbit=index * 60.0 + 80, orbit_radius=10.0, tail_swing=-FLY_FLAP[index] * 1.5,
-                            tuft_dy=2.0, squash=0.96, ghost_dy=-2 if index % 2 else -1,
-                            ghost_dx=None, left_lift=0, right_lift=0))
-            for index in range(6)]
+    return [
+        draw_qubit(
+            Pose(
+                direction=direction,
+                wings='spread',
+                flap=FLY_FLAP[index],
+                body_dy=FLY_BODY_DY[index],
+                shadow=FLY_SHADOW[index],
+                state=FLY_STATE[index],
+                orbit=index * 60.0 + 80,
+                orbit_radius=10.0,
+                tail_swing=-FLY_FLAP[index] * 1.5,
+                tuft_dy=2.0,
+                squash=0.96,
+                ghost_dy=-2 if index % 2 else -1,
+                ghost_dx=None,
+                left_lift=0,
+                right_lift=0,
+            )
+        )
+        for index in range(6)
+    ]
 
 
 def animations():
-    result = [(f'walk_{direction}', WALK_INTERVAL, walk_frames(direction)) for direction in DIRECTIONS]
-    result += [(f'fly_{direction}', FLY_INTERVAL, fly_frames(direction)) for direction in DIRECTIONS]
+    result = [
+        (f'walk_{direction}', WALK_INTERVAL, walk_frames(direction)) for direction in DIRECTIONS
+    ]
+    result += [
+        (f'fly_{direction}', FLY_INTERVAL, fly_frames(direction)) for direction in DIRECTIONS
+    ]
     return result

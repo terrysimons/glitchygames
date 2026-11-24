@@ -46,7 +46,9 @@ def mouth(canvas, pose: Pose, size: int) -> None:
         canvas.bitmap(['BB', 'mm', 'tt'], left, top)
 
 
-def build(direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0) -> list[str]:
+def build(
+    direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0
+) -> list[str]:
     canvas = draw_owl('s', direction_pose, finalize=False)
     if mouth_size:
         mouth(canvas, direction_pose, mouth_size)
@@ -128,7 +130,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 24 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                24 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 24, 0))
@@ -173,7 +179,16 @@ def emote_surprised() -> list[list[str]]:
 def emote_confused() -> list[list[str]]:
     # Head cocked side to side, mismatched filaments (zero and question), a puzzled swirl.
     tilt = (0, -1, -1, 0, 1, 1, 0, 0)
-    right_eye = ('question', 'question', 'square', 'spiral', 'spiral', 'question', 'square', 'sine_slow')
+    right_eye = (
+        'question',
+        'question',
+        'square',
+        'spiral',
+        'spiral',
+        'question',
+        'square',
+        'sine_slow',
+    )
     frames = []
     for index in range(8):
         pose = Pose(
@@ -190,7 +205,11 @@ def emote_confused() -> list[list[str]]:
         )
         props = []
         question_y = (2, 1, 2, 1, 2, 1, 2, 3)[index]
-        props.append((QUESTION_SMALL if index % 2 else QUESTION, 26 if index % 2 == 0 else 27, question_y))
+        props.append((
+            QUESTION_SMALL if index % 2 else QUESTION,
+            26 if index % 2 == 0 else 27,
+            question_y,
+        ))
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))
         if index in (3, 4):

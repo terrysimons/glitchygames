@@ -1,4 +1,5 @@
 """Triage viewer: view.py OUT.png SCALE name[:frames] ... renders chosen frames of argent.toml on the demo's dark blue."""
+
 import sys
 import tomllib
 from pathlib import Path
@@ -11,7 +12,9 @@ BACKGROUND = (12, 22, 52)
 
 def main() -> None:
     data = tomllib.loads((HERE / 'argent.toml').read_text())
-    colors = {g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()}
+    colors = {
+        g: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for g, c in data['colors'].items()
+    }
     animations = {a['namespace']: a for a in data['animation']}
     out, scale = sys.argv[1], int(sys.argv[2])
     rows = []
@@ -33,10 +36,15 @@ def main() -> None:
                     if glyph == '@':
                         continue
                     base = sheet.getpixel(((fx * 34 + x + 1) * scale, (ry * 34 + y + 1) * scale))
-                    mix = tuple(int(base[i] * (1 - a / 255) + (r, g, b)[i] * a / 255) for i in range(3))
+                    mix = tuple(
+                        int(base[i] * (1 - a / 255) + (r, g, b)[i] * a / 255) for i in range(3)
+                    )
                     for dy in range(scale):
                         for dx in range(scale):
-                            sheet.putpixel(((fx * 34 + x + 1) * scale + dx, (ry * 34 + y + 1) * scale + dy), mix)
+                            sheet.putpixel(
+                                ((fx * 34 + x + 1) * scale + dx, (ry * 34 + y + 1) * scale + dy),
+                                mix,
+                            )
     sheet.save(out)
 
 

@@ -16,8 +16,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import idle  # noqa: E402
-import owl  # noqa: E402
+import idle  # ruff: ignore[module-import-not-at-top-of-file]
+import owl  # ruff: ignore[module-import-not-at-top-of-file]
 
 MAX_COLORS = 64
 MODULES = ('locomotion', 'emotes_a', 'emotes_b')
@@ -56,7 +56,9 @@ def collect(only: str | None) -> tuple[list, dict[str, tuple[int, ...]]]:
             continue
         for glyph, color in getattr(module, 'PALETTE_EXTENSION', {}).items():
             if glyph not in owl.MODULE_GLYPHS[name]:
-                raise SystemExit(f'{name}: glyph {glyph!r} is not reserved for it ({owl.MODULE_GLYPHS[name]})')
+                raise SystemExit(
+                    f'{name}: glyph {glyph!r} is not reserved for it ({owl.MODULE_GLYPHS[name]})'
+                )
             palette[glyph] = tuple(color) if len(color) == 4 else (*color, 255)
         animations.extend(module.animations())
     animations.sort(key=lambda animation: sort_key(animation[0]))
@@ -82,9 +84,22 @@ def validate(animations: list, palette: dict) -> set[str]:
 def to_toml(animations: list, palette: dict, used: set[str], name: str) -> str:
     lines = ['[sprite]', f'name = "{name}"', 'profile = "16-bit+"', '']
     for animation_name, interval, frames in animations:
-        lines += ['[[animation]]', f'namespace = "{animation_name}"', f'frame_interval = {interval}', 'loop = true', '']
+        lines += [
+            '[[animation]]',
+            f'namespace = "{animation_name}"',
+            f'frame_interval = {interval}',
+            'loop = true',
+            '',
+        ]
         for index, rows in enumerate(frames):
-            lines += ['[[animation.frame]]', f'frame_index = {index}', 'pixels = """', *rows, '"""', '']
+            lines += [
+                '[[animation.frame]]',
+                f'frame_index = {index}',
+                'pixels = """',
+                *rows,
+                '"""',
+                '',
+            ]
     lines.append('[colors]')
     for glyph in sorted(used | {owl.KEY}):
         red, green, blue, alpha = palette[glyph]

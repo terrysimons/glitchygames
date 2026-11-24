@@ -6,7 +6,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-import build  # noqa: E402
+import build  # ruff: ignore[module-import-not-at-top-of-file]
 
 SOFT = set('HIzx')
 

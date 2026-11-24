@@ -9,9 +9,24 @@ def frames(poses: list[Pose]) -> list[list[str]]:
 
 def emote_happy() -> list[list[str]]:
     dys = (0, -2, 0, 0, -2, 0, 0, -1)
-    sparkles = ((), (('sparkle', 11, 3),), (('sparkle', 11, 2),), (('sparkle', 2, 3),), (('sparkle', 2, 2),), (('sparkle', 11, 4),), (), ())
+    sparkles = (
+        (),
+        (('sparkle', 11, 3),),
+        (('sparkle', 11, 2),),
+        (('sparkle', 2, 3),),
+        (('sparkle', 2, 2),),
+        (('sparkle', 11, 4),),
+        (),
+        (),
+    )
     return frames([
-        Pose(dy=dys[i], eyes='squint' if i % 3 else 'open', mouth='smile', shadow=1 if dys[i] else 2, overlays=sparkles[i])
+        Pose(
+            dy=dys[i],
+            eyes='squint' if i % 3 else 'open',
+            mouth='smile',
+            shadow=1 if dys[i] else 2,
+            overlays=sparkles[i],
+        )
         for i in range(8)
     ])
 
@@ -20,8 +35,15 @@ def emote_laugh() -> list[list[str]]:
     dys = (0, -1, 0, -1, 0, -1, 0, -1)
     dxs = (0, -1, 0, 1, 0, -1, 0, 1)
     return frames([
-        Pose(dx=dxs[i], dy=dys[i], eyes='squint', mouth='open' if i % 2 == 0 else 'smile', shadow=1 if dys[i] else 2,
-             overlays=((('tear', 3, 9),) if i in (2, 3) else ()) + ((('tear', 11, 10),) if i in (5, 6) else ()))
+        Pose(
+            dx=dxs[i],
+            dy=dys[i],
+            eyes='squint',
+            mouth='open' if i % 2 == 0 else 'smile',
+            shadow=1 if dys[i] else 2,
+            overlays=((('tear', 3, 9),) if i in (2, 3) else ())
+            + ((('tear', 11, 10),) if i in (5, 6) else ()),
+        )
         for i in range(8)
     ])
 
@@ -47,9 +69,14 @@ def emote_love() -> list[list[str]]:
 def emote_surprised() -> list[list[str]]:
     dys = (0, -3, -4, -2, 0, 0, 0, 0)
     return frames([
-        Pose(dy=dys[i], eyes='wide' if i >= 1 else 'open', mouth='open' if i >= 1 else 'closed',
-             wing_flare=2 if 1 <= i <= 4 else 0, shadow=0 if dys[i] < -2 else (1 if dys[i] else 2),
-             overlays=(('exclaim', 12, 2),) if i >= 1 else ())
+        Pose(
+            dy=dys[i],
+            eyes='wide' if i >= 1 else 'open',
+            mouth='open' if i >= 1 else 'closed',
+            wing_flare=2 if 1 <= i <= 4 else 0,
+            shadow=0 if dys[i] < -2 else (1 if dys[i] else 2),
+            overlays=(('exclaim', 12, 2),) if i >= 1 else (),
+        )
         for i in range(8)
     ])
 
@@ -57,10 +84,18 @@ def emote_surprised() -> list[list[str]]:
 def emote_confused() -> list[list[str]]:
     dxs = (0, 0, 1, 1, 0, -1, -1, 0)
     marks = (
-        (), (('question', 11, 1),), (('question', 11, 1),), (('question', 11, 2),),
-        (('question', 11, 1), ('dot', 3, 3)), (('question', 11, 1),), (('question', 11, 2),), (),
+        (),
+        (('question', 11, 1),),
+        (('question', 11, 1),),
+        (('question', 11, 2),),
+        (('question', 11, 1), ('dot', 3, 3)),
+        (('question', 11, 1),),
+        (('question', 11, 2),),
+        (),
     )
-    return frames([Pose(dx=dxs[i], eyes='confused', overlays=marks[i], tail_dx=dxs[i]) for i in range(8)])
+    return frames([
+        Pose(dx=dxs[i], eyes='confused', overlays=marks[i], tail_dx=dxs[i]) for i in range(8)
+    ])
 
 
 def animations() -> list[tuple[str, float, list[list[str]]]]:

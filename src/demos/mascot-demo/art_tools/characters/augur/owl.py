@@ -134,7 +134,9 @@ class Canvas:
             return self.rows[y][x]
         return KEY
 
-    def ellipse(self, cx, cy, rx, ry, ramp, exponent=2.0, rim=None, rim_from=0.72, mask=None) -> None:
+    def ellipse(
+        self, cx, cy, rx, ry, ramp, exponent=2.0, rim=None, rim_from=0.72, mask=None
+    ) -> None:
         for row in range(SIZE):
             for column in range(SIZE):
                 nx = (column - cx) / rx
@@ -146,7 +148,9 @@ class Canvas:
                     self.rows[row][column] = rim
                     continue
                 shade = (nx * LIGHT[0] + ny * LIGHT[1]) * 0.5 + 0.5
-                index = min(len(ramp) - 1, max(0, int((1 - shade) * len(ramp) * 0.95 + 0.25 * radius)))
+                index = min(
+                    len(ramp) - 1, max(0, int((1 - shade) * len(ramp) * 0.95 + 0.25 * radius))
+                )
                 self.rows[row][column] = ramp[index]
 
     def polygon(self, points, glyph) -> None:
@@ -212,7 +216,9 @@ def card(canvas, base_x, base_y, angle_degrees, length, width, face, trace=True)
         canvas.put(base_x + ux * length * 0.7, base_y + uy * length * 0.7, 'T')
 
 
-def card_fan(canvas, base_x, base_y, center_angle, spread, length, width, faces, trace=True) -> None:
+def card_fan(
+    canvas, base_x, base_y, center_angle, spread, length, width, faces, trace=True
+) -> None:
     count = len(faces)
     for index, face in enumerate(faces):
         offset = (index - (count - 1) / 2) * spread
@@ -254,7 +260,9 @@ def render(pose: Pose) -> list[str]:
     def draw_tail() -> None:
         base_x = center_x - 2.5 * sin_t
         base_y = body_y + body_ry - 3.6
-        direction = math.degrees(math.atan2(-sin_t * 0.9, 1.0)) * 0 + 180 + (-sin_t * 38 if True else 0)
+        direction = (
+            math.degrees(math.atan2(-sin_t * 0.9, 1.0)) * 0 + 180 + (-sin_t * 38 if True else 0)
+        )
         direction = 180 + pose.tail_swing + (-sin_t * 55)
         tail_back = max(0.0, -cos_t)
         length = pose.tail_length * (0.8 + 0.25 * tail_back + 0.0 * abs(sin_t))
@@ -352,9 +360,15 @@ def render(pose: Pose) -> list[str]:
                         mark = symbol[dy + 1][dx - 1]
                         if mark == 't':
                             glyph = pose.symbol_color
-                    elif not edge and width == 3 and dx == 1 and dy == 0 and symbol_name != 'none':
-                        glyph = pose.symbol_color
-                    elif not edge and width == 3 and dx == 1 and abs(dy) == 1 and symbol[dy + 1][1] == 't':
+                    elif (
+                        not edge and width == 3 and dx == 1 and dy == 0 and symbol_name != 'none'
+                    ) or (
+                        not edge
+                        and width == 3
+                        and dx == 1
+                        and abs(dy) == 1
+                        and symbol[dy + 1][1] == 't'
+                    ):
                         glyph = pose.symbol_color
                     canvas.put(left + dx, eye_y + dy, glyph)
             covered = round(pose.lid * 5)
@@ -363,12 +377,23 @@ def render(pose: Pose) -> list[str]:
                     for dx in range(width):
                         canvas.put(left + dx, eye_y + dy, '3')
                 for dx in range(width):
-                    canvas.put(left + dx, eye_y - 2 + covered - 1 + (1 if covered < 5 else 0) - (1 if covered < 5 else 0), 'k')
+                    canvas.put(
+                        left + dx,
+                        eye_y
+                        - 2
+                        + covered
+                        - 1
+                        + (1 if covered < 5 else 0)
+                        - (1 if covered < 5 else 0),
+                        'k',
+                    )
             if pose.brow:
                 inner = -side * math.copysign(1, sin_t if abs(sin_t) > 0.3 else 1) * 0
                 for dx in range(width):
                     # angry: inner end low; sad: inner end high. inner is toward the head center line.
-                    toward_center = (eye_x < head_x + 5 * sin_t) if side == 1 else (eye_x > head_x + 5 * sin_t)
+                    toward_center = (
+                        (eye_x < head_x + 5 * sin_t) if side == 1 else (eye_x > head_x + 5 * sin_t)
+                    )
                     fraction = dx / max(1, width - 1)
                     near_center = fraction if (left + dx) < head_x + 5 * sin_t else 1 - fraction
                     near_center = (1 - fraction) if toward_center else fraction
@@ -410,7 +435,17 @@ def render(pose: Pose) -> list[str]:
         base_x = head_x - 1.2 * sin_t
         sweep = pose.crest_angle - sin_t * 24
         faces = '626' if back_facing else '262'
-        card_fan(canvas, base_x, base_y, sweep, pose.crest_spread, pose.crest_length, 3.0, faces, trace=False)
+        card_fan(
+            canvas,
+            base_x,
+            base_y,
+            sweep,
+            pose.crest_spread,
+            pose.crest_length,
+            3.0,
+            faces,
+            trace=False,
+        )
 
     def draw_wing(side, angle) -> None:
         lateral = side * pose.wing_shoulder
@@ -422,7 +457,16 @@ def render(pose: Pose) -> list[str]:
         dy = -math.sin(math.radians(angle))
         direction = math.degrees(math.atan2(dx, -dy))
         faces = wing_faces(pose.wing_mode, 1 if depth >= 0 else -1, back_facing)
-        card_fan(canvas, shoulder_x, shoulder_y, direction, pose.wing_spread, pose.wing_length, pose.wing_width, faces[: pose.wing_cards])
+        card_fan(
+            canvas,
+            shoulder_x,
+            shoulder_y,
+            direction,
+            pose.wing_spread,
+            pose.wing_length,
+            pose.wing_width,
+            faces[: pose.wing_cards],
+        )
 
     def wing_depth(side) -> float:
         return -side * pose.wing_shoulder * sin_t

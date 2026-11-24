@@ -52,7 +52,7 @@ def emote_sad() -> list[list[str]]:
             breath=(0.0, 0.2, 0.5, 0.2, 0.0, 0.2, 0.5, 0.2)[index],
             head_dy=1 + sob[index] * 0,
             body_dy=sob[index] * 0,
-                        eye_left='sine_low' if index not in (3, 7) else 'flat',
+            eye_left='sine_low' if index not in (3, 7) else 'flat',
             eye_right='sine_low' if index not in (3, 7) else 'flat',
             eye_lid=0.25 if index not in (3, 7) else 0.45,
             tuft_lift=-2.0,
@@ -100,7 +100,7 @@ def emote_angry() -> list[list[str]]:
             body_dx=shake[index],
             breath=(0.9, 0.3, 0.9, 0.3, 0.9, 0.3, 0.9, 0.3)[index],
             head_dy=0,
-                        eye_left='glare_hot_left' if hot else 'glare_left',
+            eye_left='glare_hot_left' if hot else 'glare_left',
             eye_right='glare_hot_right' if hot else 'glare_right',
             eye_lid=0.0,
             beak_open=1 if index in (2, 3, 6, 7) else 0,
@@ -139,7 +139,7 @@ def emote_sleepy() -> list[list[str]]:
             tail_phase=index / 8.0,
             breath=(0.0, 0.3, 0.7, 1.0, 1.0, 0.7, 0.3, 0.0)[index],
             head_dy=nods[index],
-                        eye_left='flat' if closed else 'sine_slow',
+            eye_left='flat' if closed else 'sine_slow',
             eye_right='flat' if closed else 'sine_slow',
             eye_lid=0.0 if closed else lids[index],
             tuft_lift=-1.0 - (nods[index] > 1),
@@ -162,7 +162,16 @@ def emote_sleepy() -> list[list[str]]:
 # re-forms from glowing embers; the eyes cycle, the power ring pulses, a comet of cyan sparks
 # orbits it and loading dots count up.
 # ----------------------------------------------------------------------------------------
-NUMERALS = ('sine', 'square', 'spike', 'sine_fast', 'blip', 'square_fast', 'spike_fast', 'sine_slow')
+NUMERALS = (
+    'sine',
+    'square',
+    'spike',
+    'sine_fast',
+    'blip',
+    'square_fast',
+    'spike_fast',
+    'sine_slow',
+)
 ORBIT_CENTER = (16.0, 21.0)
 ORBIT_RADIUS = (5.0, 3.5)
 
@@ -190,7 +199,12 @@ def crumble(canvas: Canvas, amount: float, *, reforming: bool) -> None:
     """
     if amount <= 0.0:
         return
-    solid = [(x, y, canvas.get(x, y)) for y in range(SIZE) for x in range(SIZE) if canvas.get(x, y) != KEY]
+    solid = [
+        (x, y, canvas.get(x, y))
+        for y in range(SIZE)
+        for x in range(SIZE)
+        if canvas.get(x, y) != KEY
+    ]
     for x, y, glyph in solid:
         if glyph in 'OPQcCd':
             continue  # eyes, flames and the power ring keep burning
@@ -201,9 +215,13 @@ def crumble(canvas: Canvas, amount: float, *, reforming: bool) -> None:
         if deep:
             canvas.set(x, y, KEY)
         elif reforming:
-            canvas.set(x, y, 'P' if _hash(x, y, 2) < 0.3 else ('O' if _hash(x, y, 3) < 0.6 else 'R'))
+            canvas.set(
+                x, y, 'P' if _hash(x, y, 2) < 0.3 else ('O' if _hash(x, y, 3) < 0.6 else 'R')
+            )
         else:
-            canvas.set(x, y, 'S' if _hash(x, y, 2) < 0.4 else ('9' if _hash(x, y, 3) < 0.6 else '8'))
+            canvas.set(
+                x, y, 'S' if _hash(x, y, 2) < 0.4 else ('9' if _hash(x, y, 3) < 0.6 else '8')
+            )
         if deep and _hash(x, y, 4) < 0.45:
             flake_y = y - 2 - int(amount * 3) if reforming else y + 2 + int(amount * 5)
             flake = ('O' if _hash(x, y, 5) < 0.5 else 'P') if reforming else 'S'
@@ -264,7 +282,7 @@ def emote_idea() -> list[list[str]]:
             body_dy=-1 if index == 3 else 0,
             breath=(0.0, 0.2, 0.4, 0.2, 0.6, 0.6, 0.3, 0.1)[index],
             head_dy=-1 if index in (3, 4, 5) else 0,
-                        eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
+            eye_look_elevation=-6.0 if index in (1, 2) else 0.0,
             eye_left=eyes[index],
             eye_right=eyes[index],
             tuft_lift=2.0 if index in (3, 4, 5) else 0.0,

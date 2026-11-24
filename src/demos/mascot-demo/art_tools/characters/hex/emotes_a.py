@@ -46,7 +46,10 @@ def mouth(canvas, pose: Pose, size: int) -> None:
 
 
 def build(
-    direction_pose: Pose, props: list[tuple[list[str], int, int]], mouth_size: int = 0, digits: list[tuple[str, int, int]] | None = None
+    direction_pose: Pose,
+    props: list[tuple[list[str], int, int]],
+    mouth_size: int = 0,
+    digits: list[tuple[str, int, int]] | None = None,
 ) -> list[str]:
     canvas = draw_owl('s', direction_pose, finalize=False)
     if mouth_size:
@@ -84,7 +87,10 @@ def emote_happy() -> list[list[str]]:
             (SPARKLE if phase in (0, 2) else SPARKLE_DOT, 26, 14 - phase),
             (SPARKLE_DOT if phase in (0, 2) else SPARKLE, 3, 13 + phase),
         ]
-        digits = [('A' if index < 4 else '7', 25, 2 + phase % 2), ('F' if index % 2 else 'C', 3, 3 - phase % 2)]
+        digits = [
+            ('A' if index < 4 else '7', 25, 2 + phase % 2),
+            ('F' if index % 2 else 'C', 3, 3 - phase % 2),
+        ]
         frames.append(build(pose, props, digits=digits))
     return frames
 
@@ -133,7 +139,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 23 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                23 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 23, 0))
@@ -179,7 +189,16 @@ def emote_surprised() -> list[list[str]]:
 def emote_confused() -> list[list[str]]:
     # Head cocked side to side, mismatched filaments (zero and question), a puzzled swirl.
     tilt = (0, -1, -1, 0, 1, 1, 0, 0)
-    right_eye = ('question', 'question', 'square', 'spiral', 'spiral', 'question', 'square', 'sine_slow')
+    right_eye = (
+        'question',
+        'question',
+        'square',
+        'spiral',
+        'spiral',
+        'question',
+        'square',
+        'sine_slow',
+    )
     frames = []
     for index in range(8):
         pose = Pose(
@@ -196,7 +215,11 @@ def emote_confused() -> list[list[str]]:
         )
         props = []
         question_y = (2, 1, 2, 1, 2, 1, 2, 3)[index]
-        props.append((QUESTION_SMALL if index % 2 else QUESTION, 25 if index % 2 == 0 else 26, question_y))
+        props.append((
+            QUESTION_SMALL if index % 2 else QUESTION,
+            25 if index % 2 == 0 else 26,
+            question_y,
+        ))
         digits = [('E', 3, 1 + index % 3)] if index in (1, 2, 5, 6) else []
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))

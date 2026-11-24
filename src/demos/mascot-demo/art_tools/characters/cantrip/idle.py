@@ -29,5 +29,11 @@ def idle_pose(direction, index):
 
 
 def idle_animations():
-    return [(f'idle_{direction}', INTERVAL, [rows_of(render(idle_pose(direction, i))) for i in range(FRAME_COUNT)])
-            for direction in DIRECTIONS]
+    return [
+        (
+            f'idle_{direction}',
+            INTERVAL,
+            [rows_of(render(idle_pose(direction, i))) for i in range(FRAME_COUNT)],
+        )
+        for direction in DIRECTIONS
+    ]

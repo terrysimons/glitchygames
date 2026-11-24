@@ -20,26 +20,42 @@ PALETTE = {
     KEY: (255, 0, 255, 255),
     'o': (0x0A, 0x18, 0x3C, 235),  # outline, deep blue
     # cyan state body ramp, dark to hot (translucent)
-    'a': (0x14, 0x6A, 0xA8, 215), 'b': (0x2C, 0xA8, 0xE0, 205), 'c': (0x6C, 0xDC, 0xFF, 200),
+    'a': (0x14, 0x6A, 0xA8, 215),
+    'b': (0x2C, 0xA8, 0xE0, 205),
+    'c': (0x6C, 0xDC, 0xFF, 200),
     'd': (0xCC, 0xF6, 0xFF, 205),
     # amber state body ramp, dark to hot (translucent)
-    'e': (0xB0, 0x4A, 0x10, 215), 'f': (0xF0, 0x8C, 0x1C, 205), 'g': (0xFF, 0xBE, 0x48, 200),
+    'e': (0xB0, 0x4A, 0x10, 215),
+    'f': (0xF0, 0x8C, 0x1C, 205),
+    'g': (0xFF, 0xBE, 0x48, 200),
     'h': (0xFF, 0xEA, 0x9A, 205),
     # ghost duplicate: fill and rim, cyan and amber (mostly transparent)
-    'i': (0x50, 0xC0, 0xFF, 125), 'j': (0xFF, 0xB0, 0x30, 150),
-    'k': (0x9C, 0xE8, 0xFF, 175), 'l': (0xFF, 0xD0, 0x80, 175),
-    'n': (0x20, 0x30, 0x88, 225), 'N': (0x44, 0x58, 0xB0, 225),  # deep indigo feather bars
+    'i': (0x50, 0xC0, 0xFF, 125),
+    'j': (0xFF, 0xB0, 0x30, 150),
+    'k': (0x9C, 0xE8, 0xFF, 175),
+    'l': (0xFF, 0xD0, 0x80, 175),
+    'n': (0x20, 0x30, 0x88, 225),
+    'N': (0x44, 0x58, 0xB0, 225),  # deep indigo feather bars
     'C': (0x4F, 0xE3, 0xFF, 255),  # Lucid cyan (opaque): the equator ring
-    'w': (0xF4, 0xFC, 0xFF, 255), 'p': (0x06, 0x0E, 0x28, 255),  # eye white highlight, pupil
-    'y': (0xFF, 0xD2, 0x58, 255), 'Y': (0xC8, 0x82, 0x20, 255),  # beak and talons
-    'm': (0xFF, 0xFF, 0xFF, 255), 'M': (0x9C, 0xEE, 0xFF, 170),  # orbiting sphere core, trail
+    'w': (0xF4, 0xFC, 0xFF, 255),
+    'p': (0x06, 0x0E, 0x28, 255),  # eye white highlight, pupil
+    'y': (0xFF, 0xD2, 0x58, 255),
+    'Y': (0xC8, 0x82, 0x20, 255),  # beak and talons
+    'm': (0xFF, 0xFF, 0xFF, 255),
+    'M': (0x9C, 0xEE, 0xFF, 170),  # orbiting sphere core, trail
     's': (0x06, 0x10, 0x30, 100),  # ground shadow
     # emote extras
-    'r': (0xFF, 0x6F, 0xA8, 255), 'R': (0xB8, 0x2E, 0x68, 255), 'x': (0xFF, 0xC2, 0xDA, 255),
-    'u': (0xFF, 0x4A, 0x2A, 255), 'U': (0x9C, 0x1E, 0x14, 255),
-    'v': (0xFF, 0xD8, 0x5C, 255), 'V': (0xFF, 0xFB, 0xD0, 255),
-    't': (0x7F, 0xD0, 0xFF, 255), 'T': (0x3A, 0x8F, 0xD0, 255),
-    'q': (0xE8, 0xF0, 0xFF, 255), 'Q': (0x8A, 0x9C, 0xD0, 255),
+    'r': (0xFF, 0x6F, 0xA8, 255),
+    'R': (0xB8, 0x2E, 0x68, 255),
+    'x': (0xFF, 0xC2, 0xDA, 255),
+    'u': (0xFF, 0x4A, 0x2A, 255),
+    'U': (0x9C, 0x1E, 0x14, 255),
+    'v': (0xFF, 0xD8, 0x5C, 255),
+    'V': (0xFF, 0xFB, 0xD0, 255),
+    't': (0x7F, 0xD0, 0xFF, 255),
+    'T': (0x3A, 0x8F, 0xD0, 255),
+    'q': (0xE8, 0xF0, 0xFF, 255),
+    'Q': (0x8A, 0x9C, 0xD0, 255),
 }
 CYAN_RAMP = 'abcd'
 AMBER_RAMP = 'efgh'
@@ -167,15 +183,24 @@ def visual_theta(degrees):
 def frame_for(pose):
     radius_y = BODY_RADIUS_Y * pose.squash
     base = BODY_BASE_Y + pose.body_dy
-    return Frame(center_x=BODY_CENTER_X + pose.body_dx, center_y=base - radius_y, radius_x=BODY_RADIUS_X,
-                 radius_y=radius_y, theta=math.radians(visual_theta(THETA[pose.direction])))
+    return Frame(
+        center_x=BODY_CENTER_X + pose.body_dx,
+        center_y=base - radius_y,
+        radius_x=BODY_RADIUS_X,
+        radius_y=radius_y,
+        theta=math.radians(visual_theta(THETA[pose.direction])),
+    )
 
 
 def sphere_point(frame, azimuth, elevation):
     normal_x = math.cos(elevation) * math.sin(azimuth)
     normal_y = -math.sin(elevation)
     normal_z = math.cos(elevation) * math.cos(azimuth)
-    return (frame.center_x + normal_x * frame.radius_x, frame.center_y + normal_y * frame.radius_y, normal_z)
+    return (
+        frame.center_x + normal_x * frame.radius_x,
+        frame.center_y + normal_y * frame.radius_y,
+        normal_z,
+    )
 
 
 def body_mask_value(frame, x, y, sway=0.0):
@@ -184,7 +209,7 @@ def body_mask_value(frame, x, y, sway=0.0):
     lean = sway * max(0.0, -normal_y)
     normal_x = (x + 0.5 - frame.center_x - lean) / frame.radius_x
     narrowing = 1.0 - 0.16 * max(0.0, normal_y)
-    if abs(normal_y) >= 1.0 or (normal_x / narrowing) ** 2 + normal_y ** 2 > 1.0:
+    if abs(normal_y) >= 1.0 or (normal_x / narrowing) ** 2 + normal_y**2 > 1.0:
         return None
     return normal_x / narrowing, normal_y
 
@@ -201,7 +226,12 @@ def body_normal(frame, x, y, sway=0.0):
 
 
 def body_mask(frame, sway=0.0):
-    return {(x, y) for y in range(32) for x in range(32) if body_mask_value(frame, x, y, sway) is not None}
+    return {
+        (x, y)
+        for y in range(32)
+        for x in range(32)
+        if body_mask_value(frame, x, y, sway) is not None
+    }
 
 
 def inner_outline(canvas, mask, glyph='o'):
@@ -219,7 +249,9 @@ def draw_shadow(canvas, pose):
     radius_y = 1.5 * pose.shadow
     for y in range(32):
         for x in range(32):
-            if ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2 + ((y + 0.5 - 29.4) / radius_y) ** 2 <= 1:
+            if ((x + 0.5 - 16 - pose.body_dx) / radius_x) ** 2 + (
+                (y + 0.5 - 29.4) / radius_y
+            ) ** 2 <= 1:
                 canvas[y][x] = 's'
 
 
@@ -237,8 +269,9 @@ def draw_ghost(canvas, pose, frame):
     if not pose.ghost:
         return
     offset_x, offset_y = ghost_offset(pose, frame)
-    ghost_frame = frame.model_copy(update={'center_x': frame.center_x + offset_x,
-                                           'center_y': frame.center_y + offset_y})
+    ghost_frame = frame.model_copy(
+        update={'center_x': frame.center_x + offset_x, 'center_y': frame.center_y + offset_y}
+    )
     fill = 'i' if pose.state >= 0.5 else 'j'
     rim = 'k' if pose.state >= 0.5 else 'l'
     mask = body_mask(ghost_frame, pose.sway)
@@ -247,7 +280,9 @@ def draw_ghost(canvas, pose, frame):
     inner_outline(canvas, mask, rim)
     # ghost tufts and eyes, so it reads as a second owl rather than a smudge
     for side in (-1, 1):
-        base_x, base_y, _ = sphere_point(ghost_frame, frame.theta + side * math.radians(38), math.radians(62))
+        base_x, base_y, _ = sphere_point(
+            ghost_frame, frame.theta + side * math.radians(38), math.radians(62)
+        )
         put(canvas, base_x, base_y - 1, rim)
         put(canvas, base_x + side * 0.6, base_y - 2, rim)
     for ex, ey, depth, _ in eye_positions(ghost_frame):
@@ -265,8 +300,10 @@ def draw_orbit(canvas, pose, frame, front):
     radius = pose.orbit_radius
 
     def position(angle):
-        return (frame.center_x + radius * math.cos(angle),
-                frame.center_y + 1.5 + 3.4 * math.sin(angle) - 2.6 * math.cos(angle))
+        return (
+            frame.center_x + radius * math.cos(angle),
+            frame.center_y + 1.5 + 3.4 * math.sin(angle) - 2.6 * math.cos(angle),
+        )
 
     if pose.trail:
         for step in (1, 2, 3):
@@ -274,7 +311,12 @@ def draw_orbit(canvas, pose, frame, front):
             put(canvas, trail_x, trail_y, 'M')
     center_x, center_y = position(phase)
     for dx, dy in ((0, 0), (1, 0), (0, 1), (1, 1), (-1, 0), (0, -1)):
-        put(canvas, center_x + dx - 0.5, center_y + dy - 0.5, 'm' if (dx, dy) in ((0, 0), (-1, 0), (0, -1)) else 'C')
+        put(
+            canvas,
+            center_x + dx - 0.5,
+            center_y + dy - 0.5,
+            'm' if (dx, dy) in ((0, 0), (-1, 0), (0, -1)) else 'C',
+        )
 
 
 def draw_tail(canvas, pose, frame, after):
@@ -291,17 +333,20 @@ def draw_tail(canvas, pose, frame, after):
     perp_x, perp_y = -direction_y / length, direction_x / length
     root_half = 1.8 + 0.8 * backness
     tip_half = 2.6 + 1.8 * backness
-    points = [(base_x - perp_x * root_half, base_y - perp_y * root_half),
-              (base_x + perp_x * root_half, base_y + perp_y * root_half),
-              (tip_x + perp_x * tip_half, tip_y + perp_y * tip_half), (tip_x + direction_x / length * 1.0, tip_y + 1.6),
-              (tip_x - perp_x * tip_half, tip_y - perp_y * tip_half)]
+    points = [
+        (base_x - perp_x * root_half, base_y - perp_y * root_half),
+        (base_x + perp_x * root_half, base_y + perp_y * root_half),
+        (tip_x + perp_x * tip_half, tip_y + perp_y * tip_half),
+        (tip_x + direction_x / length * 1.0, tip_y + 1.6),
+        (tip_x - perp_x * tip_half, tip_y - perp_y * tip_half),
+    ]
     mask = polygon_mask(points)
     for x, y in mask:
         distance = math.hypot(x + 0.5 - base_x, y + 0.5 - base_y)
         ramp = state_ramp(pose.state, x, y)
         stripe = int(distance / 1.8) % 2 == 0
         canvas[y][x] = 'n' if stripe else ramp[1]
-        side = ((x + 0.5 - base_x) * perp_x + (y + 0.5 - base_y) * perp_y)
+        side = (x + 0.5 - base_x) * perp_x + (y + 0.5 - base_y) * perp_y
         if abs(side) < 0.55:
             canvas[y][x] = ramp[2]
     inner_outline(canvas, mask)
@@ -393,13 +438,20 @@ def draw_wings_folded(canvas, pose, frame):
 def wing_geometry(pose, frame, side):
     """Root, direction and depth of one spread wing, in screen space."""
     theta = frame.theta
-    flap_angle = math.radians(18 + 52 * pose.flap) if pose.flap >= 0 else math.radians(18 + 66 * pose.flap)
+    flap_angle = (
+        math.radians(18 + 52 * pose.flap) if pose.flap >= 0 else math.radians(18 + 66 * pose.flap)
+    )
     length = pose.wing_length
-    root_x = frame.center_x + side * max(abs(math.cos(theta)), 0.2) * 5.0 * (1 if math.cos(theta) * side >= 0 else 1)
+    root_x = frame.center_x + side * max(abs(math.cos(theta)), 0.2) * 5.0 * (
+        1 if math.cos(theta) * side >= 0 else 1
+    )
     root_x = frame.center_x + side * math.cos(theta) * 4.5
     root_y = frame.center_y - 1.5
     sweep = 0.78 * length
-    vx = side * math.cos(theta) * math.cos(flap_angle) * length - math.sin(theta) * math.cos(flap_angle) * sweep
+    vx = (
+        side * math.cos(theta) * math.cos(flap_angle) * length
+        - math.sin(theta) * math.cos(flap_angle) * sweep
+    )
     vy = -math.sin(flap_angle) * length
     depth = -math.sin(theta) * side
     return root_x, root_y, vx, vy, depth
@@ -418,7 +470,10 @@ def draw_wing(canvas, pose, frame, side):
         fraction = index / (feathers - 1)
         angle = base_angle + (fraction - 0.5) * 2 * spread
         reach = length * [0.82, 0.96, 0.84, 1.0, 0.86, 0.94, 0.72][index]
-        tip = (min(max(root_x + math.cos(angle) * reach, 2.0), 29.5), min(max(root_y + math.sin(angle) * reach, 2.0), 29.0))
+        tip = (
+            min(max(root_x + math.cos(angle) * reach, 2.0), 29.5),
+            min(max(root_y + math.sin(angle) * reach, 2.0), 29.0),
+        )
         tips.append(tip)
         points.append(tip)
     points.append((root_x + perp_x * 2.4, root_y + perp_y * 2.4))
@@ -428,7 +483,9 @@ def draw_wing(canvas, pose, frame, side):
         distance = math.hypot(x + 0.5 - root_x, y + 0.5 - root_y) / length
         along = ((x + 0.5 - root_x) * vx + (y + 0.5 - root_y) * vy) / (length * length)
         across = ((x + 0.5 - root_x) * (-vy) + (y + 0.5 - root_y) * vx) / (length * length)
-        ramp = state_ramp(1.0 - pose.state, x, y)  # wings show the other state, so they read against the body
+        ramp = state_ramp(
+            1.0 - pose.state, x, y
+        )  # wings show the other state, so they read against the body
         level = 2 if across * (1 if vx >= 0 else -1) < 0.0 else 1
         if pose.flap > 0.3:
             level = min(3, level + 1)
@@ -502,7 +559,10 @@ def draw_face(canvas, pose, frame):
             if normal_z < 0.02:
                 continue
             value = normal_x * face_x + normal_y * face_y + normal_z * face_z
-            near_eye = any(depth > 0.1 and math.hypot(x + 0.5 - ex, y + 0.5 - ey) < 4.6 for ex, ey, depth, _ in eyes)
+            near_eye = any(
+                depth > 0.1 and math.hypot(x + 0.5 - ex, y + 0.5 - ey) < 4.6
+                for ex, ey, depth, _ in eyes
+            )
             if value > threshold and near_eye:
                 lambert = normal_x * LIGHT[0] + normal_y * LIGHT[1] + normal_z * LIGHT[2]
                 level = shade_level(lambert)

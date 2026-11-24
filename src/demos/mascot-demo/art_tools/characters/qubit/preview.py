@@ -1,6 +1,6 @@
 """Triage tool: render chosen animations from a built TOML to an enlarged PNG on a dark blue background.
 
-    uv run python preview.py qubit.toml OUT.png idle_s fly_e ...   (scale 8, frames side by side)
+uv run python preview.py qubit.toml OUT.png idle_s fly_e ...   (scale 8, frames side by side)
 """
 
 import sys
@@ -13,7 +13,10 @@ from PIL import Image
 def main():
     source, out, *names = sys.argv[1:]
     data = tomllib.loads(Path(source).read_text())
-    colors = {glyph: (c['red'], c['green'], c['blue'], c.get('alpha', 255)) for glyph, c in data['colors'].items()}
+    colors = {
+        glyph: (c['red'], c['green'], c['blue'], c.get('alpha', 255))
+        for glyph, c in data['colors'].items()
+    }
     scale = 8
     animations = [a for a in data['animation'] if not names or a['namespace'] in names]
     width = max(len(a['frame']) for a in animations) * 33 * scale

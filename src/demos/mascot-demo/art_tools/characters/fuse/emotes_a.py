@@ -65,7 +65,11 @@ def emote_happy() -> list[list[str]]:
         phase = index % 4
         props = [
             (SPARKLE if phase in (0, 2) else SPARKLE_DOT, 25 if phase < 2 else 26, 3 + phase),
-            (SPARKLE_CYAN if phase in (1, 3) else SPARKLE_DOT, 4 if phase in (0, 2) else 3, 6 - phase),
+            (
+                SPARKLE_CYAN if phase in (1, 3) else SPARKLE_DOT,
+                4 if phase in (0, 2) else 3,
+                6 - phase,
+            ),
         ]
         frames.append(build(pose, props))
     return frames
@@ -117,7 +121,11 @@ def emote_love() -> list[list[str]]:
         )
         props = [
             (HEART_SMALL if index % 2 == 0 else HEART_TINY, 2 + index % 3, 12 - index),
-            (HEART_TINY if index % 2 == 0 else HEART_SMALL, 23 + (index + 1) % 3, 14 - ((index + 4) % 8)),
+            (
+                HEART_TINY if index % 2 == 0 else HEART_SMALL,
+                23 + (index + 1) % 3,
+                14 - ((index + 4) % 8),
+            ),
         ]
         if index in (3, 4, 5):
             props.append((HEART_BIG, 23, 2))
@@ -183,7 +191,9 @@ def emote_confused() -> list[list[str]]:
             tail_phase=index / 8.0,
         )
         question_y = (3, 2, 3, 2, 3, 2, 3, 4)[index]
-        props = [(QUESTION_SMALL if index % 2 else QUESTION, 25 if index % 2 == 0 else 26, question_y)]
+        props = [
+            (QUESTION_SMALL if index % 2 else QUESTION, 25 if index % 2 == 0 else 26, question_y)
+        ]
         if index in (2, 3, 4):
             props.append((SWIRL, 3, 4 + (index - 2)))
         if index in (3, 4):

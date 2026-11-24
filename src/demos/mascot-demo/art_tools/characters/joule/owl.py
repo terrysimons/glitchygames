@@ -118,7 +118,9 @@ class Canvas:
     def line(self, x0: int, y0: int, x1: int, y1: int, glyph: str) -> None:
         steps = max(abs(x1 - x0), abs(y1 - y0), 1)
         for step in range(steps + 1):
-            self.set(round(x0 + (x1 - x0) * step / steps), round(y0 + (y1 - y0) * step / steps), glyph)
+            self.set(
+                round(x0 + (x1 - x0) * step / steps), round(y0 + (y1 - y0) * step / steps), glyph
+            )
 
     def bitmap(self, rows: list[str], x: int, y: int) -> None:
         """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
@@ -146,7 +148,11 @@ class Canvas:
 # Geometry
 # --------------------------------------------------------------------------------------
 def view_to_world(x: float, y: float, z: float) -> Vector:
-    return (x, y * math.cos(PITCH) + z * math.sin(PITCH), -y * math.sin(PITCH) + z * math.cos(PITCH))
+    return (
+        x,
+        y * math.cos(PITCH) + z * math.sin(PITCH),
+        -y * math.sin(PITCH) + z * math.cos(PITCH),
+    )
 
 
 def world_to_view(x: float, y: float, z: float) -> Vector:
@@ -317,7 +323,9 @@ def draw_tail(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
     back = (-math.sin(yaw_radians), 0.0, -math.cos(yaw_radians))
     lateral = (math.cos(yaw_radians), 0.0, -math.sin(yaw_radians))
     droop = math.radians(46.0 - pose.tail_lift)
-    length = (7.0 if pose.wings == 'folded' else 6.0) * (0.5 + 0.5 * (1.0 - max(0.0, math.cos(yaw_radians))))
+    length = (7.0 if pose.wings == 'folded' else 6.0) * (
+        0.5 + 0.5 * (1.0 - max(0.0, math.cos(yaw_radians)))
+    )
     root = (back[0] * 2.6, -3.6, back[2] * 2.6)
     tip = (
         root[0] + back[0] * length * math.cos(droop),
@@ -333,7 +341,11 @@ def draw_tail(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
         sway = pose.tail_sway * fraction * fraction
         for across in range(steps_across + 1):
             offset = (across / steps_across - 0.5) * width
-            if fraction > 0.7 and ((across / steps_across - 0.5) * 2.0) ** 2 > 1.0 - ((fraction - 0.7) / 0.3) ** 2 * 0.9:
+            if (
+                fraction > 0.7
+                and ((across / steps_across - 0.5) * 2.0) ** 2
+                > 1.0 - ((fraction - 0.7) / 0.3) ** 2 * 0.9
+            ):
                 continue
             point = (center[0] + lateral[0] * offset, center[1], center[2] + lateral[2] * offset)
             screen_x, screen_y, _ = project_point(point, center_x + sway, center_y)
@@ -346,7 +358,12 @@ def draw_tail(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
                 glyph = 'L'
             canvas.set(round(screen_x), round(screen_y), glyph)
             if abs(math.sin(yaw_radians)) > 0.5:  # seen edge-on the tail still has some thickness
-                canvas.set(round(screen_x), round(screen_y) + 1, TAWNY[max(0, TAWNY.index(glyph) - 1)] if glyph in TAWNY else 'K', only_empty=True)
+                canvas.set(
+                    round(screen_x),
+                    round(screen_y) + 1,
+                    TAWNY[max(0, TAWNY.index(glyph) - 1)] if glyph in TAWNY else 'K',
+                    only_empty=True,
+                )
 
 
 def _surface_normal(yaw: float, pixel_normal: Vector) -> tuple[float, float, float, float]:
@@ -359,8 +376,9 @@ def _surface_normal(yaw: float, pixel_normal: Vector) -> tuple[float, float, flo
     return relative, elevation, front
 
 
-
-def tawny_feather(relative: float, elevation: float, index: int, *, rows_per_half: float = 15.0, seed: int = 0) -> str:
+def tawny_feather(
+    relative: float, elevation: float, index: int, *, rows_per_half: float = 15.0, seed: int = 0
+) -> str:
     """Scalloped tawny feathers: a darker underlap line and gold flecks, anchored to the sphere."""
     scaled = (elevation + 90.0) / rows_per_half
     row = math.floor(scaled)
@@ -380,14 +398,19 @@ def draw_body(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
         relative, elevation, front = _surface_normal(yaw, normal)
         if front > 0.32:
             glyph = WHITE[shade_index(normal, 5, shift=0)]
-            if front > 0.5 and hash_cell(round(relative / 13), round((elevation + 90) / 11), 3) % 6 == 0:
+            if (
+                front > 0.5
+                and hash_cell(round(relative / 13), round((elevation + 90) / 11), 3) % 6 == 0
+            ):
                 glyph = 'U' if glyph in 'xXy' else 'W'
         elif front > 0.22 and elevation < 38:
             glyph = 't'  # the wing seam where the folded wing meets the white front
         else:
             glyph = tawny_feather(relative, elevation, shade_index(normal, 5, shift=0), seed=9)
             deviation = abs(wrap(relative - 180.0))
-            if deviation < 62.0 and 16.0 < elevation < 36.0:  # gold wing coverts across the shoulders
+            if (
+                deviation < 62.0 and 16.0 < elevation < 36.0
+            ):  # gold wing coverts across the shoulders
                 glyph = 'L' if (round(relative / 10.0) + round(elevation / 8.0)) % 2 == 0 else 'l'
             if deviation < 4.5 and elevation < 45.0:
                 glyph = 't'  # the spine seam between the folded wings
@@ -395,8 +418,7 @@ def draw_body(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
                 glyph = 't'  # the two folded wing tips crossing toward the tail
         canvas.set(x, y, glyph)
     # the cyan brooch on the chest
-    if abs(wrap(yaw)) < 80 or abs(wrap(yaw)) > 280:
-        pass
+    abs(wrap(yaw)) < 80 or abs(wrap(yaw)) > 280
     for x, y, normal in ellipsoid_pixels(center_x, center_y, radius_x, radius_y):
         relative, elevation, front = _surface_normal(yaw, normal)
         if front <= 0.45:
@@ -445,7 +467,14 @@ def _wing_screen(yaw: float, pose: Pose, side: int, *, center_x: float, center_y
 
 
 def draw_wing(
-    canvas: Canvas, yaw: float, pose: Pose, side: int, *, center_x: float, center_y: float, far: bool
+    canvas: Canvas,
+    yaw: float,
+    pose: Pose,
+    side: int,
+    *,
+    center_x: float,
+    center_y: float,
+    far: bool,
 ) -> set[tuple[int, int]]:
     shoulder, tip, chord_vector, span = _wing_screen(
         yaw, pose, side, center_x=center_x, center_y=center_y, far=far
@@ -461,9 +490,17 @@ def draw_wing(
     for along in range(steps_along + 1):
         fraction = along / steps_along
         lead = (lerp(shoulder[0], tip[0], fraction), lerp(shoulder[1], tip[1], fraction))
-        trail = (lerp(trailing_root[0], trailing_tip[0], fraction), lerp(trailing_root[1], trailing_tip[1], fraction))
+        trail = (
+            lerp(trailing_root[0], trailing_tip[0], fraction),
+            lerp(trailing_root[1], trailing_tip[1], fraction),
+        )
         finger = int(fraction * finger_count * 2) % 2
-        reach = (0.5 + 0.5 * finger) * (1.0 - 0.25 * ((fraction - 0.8) / 0.2) ** 2 if fraction > 0.8 else 1.0) if fraction > 0.4 else 1.0
+        reach = (
+            (0.5 + 0.5 * finger)
+            * (1.0 - 0.25 * ((fraction - 0.8) / 0.2) ** 2 if fraction > 0.8 else 1.0)
+            if fraction > 0.4
+            else 1.0
+        )
         for across in range(steps_across + 1):
             depth = across / steps_across
             if depth > reach:
@@ -491,7 +528,9 @@ def draw_wing(
     return painted
 
 
-def draw_wings(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float, phase: str) -> None:
+def draw_wings(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float, phase: str
+) -> None:
     if pose.wings != 'spread':
         return
     yaw_radians = math.radians(yaw)
@@ -503,7 +542,9 @@ def draw_wings(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, cente
         wings_to_draw = [(-near_side, True, 'behind'), (near_side, False, 'front')]
     for side, far, wing_phase in wings_to_draw:
         if wing_phase == phase:
-            painted = draw_wing(canvas, yaw, pose, side, center_x=center_x, center_y=center_y, far=far)
+            painted = draw_wing(
+                canvas, yaw, pose, side, center_x=center_x, center_y=center_y, far=far
+            )
             if not far:  # a dark edge keeps a near wing apart from the back it lies on
                 for x, y in painted:
                     for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
@@ -611,25 +652,39 @@ def draw_head(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center
             heart_y = (elevation_face + HEART_CENTER_ELEVATION) / HEART_SCALE_ELEVATION
             in_disc = front > 0.0 and heart_value(heart_x, heart_y) <= 0.0
             inside_setting = heart_value(heart_x * 1.2, (heart_y - 0.15) * 1.2 + 0.15) <= 0.0
-            in_ruff = front > -0.3 and heart_value(heart_x * 0.84, (heart_y - 0.15) * 0.84 + 0.15) <= 0.0
+            in_ruff = (
+                front > -0.3 and heart_value(heart_x * 0.84, (heart_y - 0.15) * 0.84 + 0.15) <= 0.0
+            )
             if in_disc and inside_setting:
                 if abs(relative) < 5.0 and -2.0 < elevation_face < 12.0:
                     glyph = '5' if normal[0] < 0.2 else '4'
                 else:
                     glyph = facet_shade(relative, elevation_face, normal, pose)
             elif in_disc:
-                glyph = GOLD[max(1, min(3, shade_index(normal, 5, shift=0) - 1))] if front > 0.0 else 'K'
+                glyph = (
+                    GOLD[max(1, min(3, shade_index(normal, 5, shift=0) - 1))]
+                    if front > 0.0
+                    else 'K'
+                )
             elif in_ruff:
                 glyph = WHITE[max(1, shade_index(normal, 5, shift=0))]
             elif elevation < -24.0:
                 glyph = WHITE[max(2, shade_index(normal, 5, shift=1))]  # pale ruff at the nape
             else:
-                glyph = tawny_feather(relative, elevation, shade_index(normal, 5, shift=0), rows_per_half=13.0, seed=21)
+                glyph = tawny_feather(
+                    relative,
+                    elevation,
+                    shade_index(normal, 5, shift=0),
+                    rows_per_half=13.0,
+                    seed=21,
+                )
         canvas.set(x, y, glyph)
     draw_beak(canvas, head_yaw, pose, center_x=center_x, center_y=center_y)
 
 
-def draw_beak(canvas: Canvas, head_yaw: float, pose: Pose, *, center_x: float, center_y: float) -> None:
+def draw_beak(
+    canvas: Canvas, head_yaw: float, pose: Pose, *, center_x: float, center_y: float
+) -> None:
     def surface(elevation: float, scale: float) -> tuple[float, float, float]:
         direction = direction_vector(head_yaw, elevation + pose.head_pitch * 0.0)
         view_x, view_y, view_z = world_to_view(*direction)
@@ -663,13 +718,17 @@ def draw_beak(canvas: Canvas, head_yaw: float, pose: Pose, *, center_x: float, c
     _ = front
 
 
-def draw_crystals(canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float) -> None:
+def draw_crystals(
+    canvas: Canvas, yaw: float, pose: Pose, *, center_x: float, center_y: float
+) -> None:
     """Three emerald crown crystals with Lucid-cyan tips."""
     head_yaw = head_yaw_for(yaw, pose)
     shards = ((-40.0, 3.0), (0.0, 4.0), (40.0, 3.0))
     ordered = sorted(
         range(3),
-        key=lambda index: -dot(direction_vector(head_yaw + shards[index][0], 70.0), (0.0, 0.0, 1.0)),
+        key=lambda index: (
+            -dot(direction_vector(head_yaw + shards[index][0], 70.0), (0.0, 0.0, 1.0))
+        ),
     )
     for index in ordered:
         offset, base_height = shards[index]
@@ -723,7 +782,13 @@ def draw_owl(
     if pose.feet:
         draw_legs(canvas, yaw, pose, center_x=body_x, center_y=body_y)
     else:
-        draw_legs(canvas, yaw, pose.model_copy(update={'left_foot_lift': 6, 'right_foot_lift': 6}), center_x=body_x, center_y=body_y)
+        draw_legs(
+            canvas,
+            yaw,
+            pose.model_copy(update={'left_foot_lift': 6, 'right_foot_lift': 6}),
+            center_x=body_x,
+            center_y=body_y,
+        )
     back_view = cosine < -0.1
     if not back_view:
         draw_tail(canvas, yaw, pose, center_x=body_x, center_y=body_y)
@@ -765,7 +830,16 @@ ZEE_SMALL = ['ccc', '.c.', 'ccc']
 ANGER = ['aa.aa', 'a...a', '.....', 'a...a', 'aa.aa']
 ANGER_SMALL = ['a.a', '...', 'a.a']
 BULB = ['..fff..', '.fFfff.', 'fFfffff', 'fFfffff', '.fffff.', '..fff..', '..WwW..', '...w...']
-BULB_FLASH = ['..FFF..', '.FFFFF.', 'FFFFFFF', 'FFFFFFF', '.FFFFF.', '..FFF..', '..WwW..', '...w...']
+BULB_FLASH = [
+    '..FFF..',
+    '.FFFFF.',
+    'FFFFFFF',
+    'FFFFFFF',
+    '.FFFFF.',
+    '..FFF..',
+    '..WwW..',
+    '...w...',
+]
 
 
 def stamp(rows: list[str], x: int, y: int) -> Overlay:

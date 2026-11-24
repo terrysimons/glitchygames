@@ -210,7 +210,9 @@ def pick(ramp: str, brightness: float) -> str:
     return ramp[min(index, len(ramp) - 1)]
 
 
-def capsule(start: tuple[float, float], end: tuple[float, float], start_radius: float, end_radius: float) -> dict[tuple[int, int], tuple[float, float, float]]:
+def capsule(
+    start: tuple[float, float], end: tuple[float, float], start_radius: float, end_radius: float
+) -> dict[tuple[int, int], tuple[float, float, float]]:
     """Pixels of a tapered capsule: (x, y) -> (along 0..1, offset toward light, offset ratio)."""
     result: dict[tuple[int, int], tuple[float, float, float]] = {}
     sx, sy = start
@@ -227,7 +229,7 @@ def capsule(start: tuple[float, float], end: tuple[float, float], start_radius: 
             offset_x, offset_y = x + 0.5 - cx_, y + 0.5 - cy_
             if math.hypot(offset_x, offset_y) <= radius:
                 toward_light = (offset_x * LIGHT[0] + offset_y * LIGHT[1]) / (radius or 1.0)
-                result[(x, y)] = (along, toward_light, math.hypot(offset_x, offset_y) / radius)
+                result[x, y] = (along, toward_light, math.hypot(offset_x, offset_y) / radius)
     return result
 
 
@@ -252,7 +254,9 @@ def draw_wing(
         end = (base[0] + math.cos(angle) * reach, base[1] + math.sin(angle) * reach)
         start = (base[0] + math.cos(angle) * 1.2, base[1] + math.sin(angle) * 1.2)
         mid_glyph = 'd' if feather % 2 else 'C'
-        for pixel, (along, toward_light, _ratio) in capsule(start, end, width * 0.5, width * 0.28).items():
+        for pixel, (along, toward_light, _ratio) in capsule(
+            start, end, width * 0.5, width * 0.28
+        ).items():
             if toward_light > 0.3 and along < 0.75:
                 glyph = 'c'
             elif toward_light < -0.45 or along > 0.88:
@@ -263,7 +267,13 @@ def draw_wing(
     canvas.paint(with_outline(shape))
 
 
-def tail_coil(canvas: Canvas, base: tuple[float, float], vector: tuple[float, float], phase: float, draw_cyan_tip: bool = True) -> None:
+def tail_coil(
+    canvas: Canvas,
+    base: tuple[float, float],
+    vector: tuple[float, float],
+    phase: float,
+    draw_cyan_tip: bool = True,
+) -> None:
     """Copper tubing as a curly tail: a helix of 2x2 blocks along the vector, cyan drop at the tip."""
     shape: Shape = {}
     length = math.hypot(*vector) or 1.0
@@ -283,14 +293,23 @@ def tail_coil(canvas: Canvas, base: tuple[float, float], vector: tuple[float, fl
                 glyph = 'c' if (ox == 0 and oy == 0) else ('d' if (ox == 1 and oy == 1) else 'C')
                 if not highlight and glyph == 'c':
                     glyph = 'C'
-                shape[(last[0] + ox, last[1] + oy)] = glyph
+                shape[last[0] + ox, last[1] + oy] = glyph
     if draw_cyan_tip:
-        shape[(last[0] + 1, last[1] + 1)] = 'y'
-        shape[(last[0] + 1, last[1])] = 'y'
+        shape[last[0] + 1, last[1] + 1] = 'y'
+        shape[last[0] + 1, last[1]] = 'y'
     canvas.paint(with_outline(shape))
 
 
-def eye(canvas: Canvas, center_x: float, center_y: float, radius: float, side: int, pose: Pose, lid: float, mode: str) -> None:
+def eye(
+    canvas: Canvas,
+    center_x: float,
+    center_y: float,
+    radius: float,
+    side: int,
+    pose: Pose,
+    lid: float,
+    mode: str,
+) -> None:
     """Draw one eye. side is -1 for the screen-left eye, +1 for the screen-right eye."""
     ring: Shape = {}
     fill: Shape = {}
@@ -299,9 +318,13 @@ def eye(canvas: Canvas, center_x: float, center_y: float, radius: float, side: i
         for x in range(int(center_x) - reach, int(center_x) + reach + 1):
             distance = math.hypot(x + 0.5 - center_x, y + 0.5 - center_y)
             if distance <= radius:
-                fill[(x, y)] = 'W' if (x + 0.5 - center_x) * 0.6 + (y + 0.5 - center_y) * 0.8 > radius * 0.55 else 'w'
+                fill[x, y] = (
+                    'W'
+                    if (x + 0.5 - center_x) * 0.6 + (y + 0.5 - center_y) * 0.8 > radius * 0.55
+                    else 'w'
+                )
             elif distance <= radius + 1.0:
-                ring[(x, y)] = 'o'
+                ring[x, y] = 'o'
     if mode == 'open' and lid >= 0.9:
         mode = 'closed'
     if mode == 'heart':
@@ -328,7 +351,7 @@ def eye(canvas: Canvas, center_x: float, center_y: float, radius: float, side: i
     iris_radius = 1.6 if mode != 'wide' else 1.4
     iris_x = center_x + look_x * radius * 0.45
     iris_y = center_y + look_y * radius * 0.45 + 0.3
-    for (x, y) in fill:
+    for x, y in fill:
         distance = math.hypot(x + 0.5 - iris_x, y + 0.5 - iris_y)
         if distance <= iris_radius:
             canvas.put(x, y, 'p' if distance <= 0.75 and mode != 'wide' else 'y')
@@ -345,15 +368,19 @@ def eye(canvas: Canvas, center_x: float, center_y: float, radius: float, side: i
         canvas.put(glint[0], glint[1], 'w')
     # lid, with an angry or sad slant
     if lid > 0.02 or pose.lid_slant:
-        for (x, y) in fill:
+        for x, y in fill:
             relative_x, relative_y = x + 0.5 - center_x, y + 0.5 - center_y
             threshold = -radius + lid * 2 * radius + pose.lid_slant * relative_x * (-side)
             if relative_y < threshold:
                 canvas.put(x, y, 'D')
-        for (x, y) in fill:
+        for x, y in fill:
             relative_x, relative_y = x + 0.5 - center_x, y + 0.5 - center_y
             threshold = -radius + lid * 2 * radius + pose.lid_slant * relative_x * (-side)
-            if threshold - 1.0 <= relative_y < threshold and (x, y + 1) in fill and canvas.grid[y + 1][x] not in ('D', 'o'):
+            if (
+                threshold - 1.0 <= relative_y < threshold
+                and (x, y + 1) in fill
+                and canvas.grid[y + 1][x] not in ('D', 'o')
+            ):
                 canvas.put(x, y, 'e')
 
 
@@ -375,14 +402,23 @@ def render(direction: str, pose: Pose) -> list[str]:
         half = {1: 4, 2: 6, 3: 8}[pose.shadow]
         shadow: Shape = {}
         for dx in range(-half, half):
-            shadow[(16 + dx, 30)] = 's'
+            shadow[16 + dx, 30] = 's'
             if abs(dx + 0.5) < half - 2:
-                shadow[(16 + dx, 31)] = 's'
+                shadow[16 + dx, 31] = 's'
         canvas.paint(shadow)
 
     # tail coil: behind the bulb when it points away from the viewer, over it otherwise
     tail_vector = TAIL_VECTOR[direction]
-    tail_base = (center_x - 1 + (0 if direction == 'n' else (3 if tail_vector[0] < 0 else -3) * (1 if direction != 's' else -1)), rest_bottom - 5)
+    tail_base = (
+        center_x
+        - 1
+        + (
+            0
+            if direction == 'n'
+            else (3 if tail_vector[0] < 0 else -3) * (1 if direction != 's' else -1)
+        ),
+        rest_bottom - 5,
+    )
     if direction == 's':
         tail_base = (center_x + 3, rest_bottom - 4)
     tail_in_front = tail_vector[1] > 1.5
@@ -403,10 +439,17 @@ def render(direction: str, pose: Pose) -> list[str]:
             angle = pose.wing_left_angle
         spread = pose.wing_length * math.cos(angle)
         open_amount = clamp((angle + 1.35) / 0.5, 0.0, 1.0)
-        sweep = (0.35 + 0.4 * open_amount * abs(facing_x)) * pose.wing_length * abs(math.cos(angle)) + 0.1 * open_amount * pose.wing_length
+        sweep = (0.35 + 0.4 * open_amount * abs(facing_x)) * pose.wing_length * abs(
+            math.cos(angle)
+        ) + 0.1 * open_amount * pose.wing_length
         ground_x = wing_lateral[0] * spread - facing_x * sweep
         ground_y = wing_lateral[1] * spread - facing_y * sweep
-        base = (center_x - facing_x * 1.5 + wing_lateral[0] * (radius_x - 0.8 - 2.6 * clamp((angle + 1.35) / 0.5, 0.0, 1.0)), center_y - 2.5 - 1.8 * clamp((angle + 1.35) / 0.5, 0.0, 1.0) + wing_lateral[1] * 3.0)
+        base = (
+            center_x
+            - facing_x * 1.5
+            + wing_lateral[0] * (radius_x - 0.8 - 2.6 * clamp((angle + 1.35) / 0.5, 0.0, 1.0)),
+            center_y - 2.5 - 1.8 * clamp((angle + 1.35) / 0.5, 0.0, 1.0) + wing_lateral[1] * 3.0,
+        )
         tip = (base[0] + ground_x, base[1] + ground_y * 0.5 - pose.wing_length * math.sin(angle))
         tip = (tip[0], min(tip[1], 28.0 + pose.body_dy))
         near = wing_lateral[1] > 0.2
@@ -414,7 +457,14 @@ def render(direction: str, pose: Pose) -> list[str]:
         wing_specs.append((base, tip, in_front, angle))
     for base, tip, in_front, angle in wing_specs:
         if not in_front:
-            draw_wing(canvas, base, tip, 0.34 if angle > -1.0 else 0.05, 3.0 if angle > -1.0 else 2.5, False)
+            draw_wing(
+                canvas,
+                base,
+                tip,
+                0.34 if angle > -1.0 else 0.05,
+                3.0 if angle > -1.0 else 2.5,
+                False,
+            )
 
     # feet
     if not pose.tuck_feet:
@@ -429,7 +479,12 @@ def render(direction: str, pose: Pose) -> list[str]:
             canvas.paint(with_outline(shape))
     else:
         for offset in (-2, 1):
-            canvas.paint(with_outline({(int(center_x) + offset, int(rest_bottom) - 1): 'B', (int(center_x) + offset + 1, int(rest_bottom) - 1): 'B'}))
+            canvas.paint(
+                with_outline({
+                    (int(center_x) + offset, int(rest_bottom) - 1): 'B',
+                    (int(center_x) + offset + 1, int(rest_bottom) - 1): 'B',
+                })
+            )
 
     # neck and bulb: one glass body with a cone shoulder, then liquid on top
     neck_top = int(body_top) - 6
@@ -438,16 +493,24 @@ def render(direction: str, pose: Pose) -> list[str]:
     shape_rows: dict[int, float] = {}
     for y in range(neck_top, int(body_bottom) + 1):
         vertical = (y + 0.5 - center_y) / radius_y
-        ellipse_half = radius_x * math.sqrt(max(0.0, 1.0 - vertical * vertical)) if abs(vertical) <= 1.0 else 0.0
+        ellipse_half = (
+            radius_x * math.sqrt(max(0.0, 1.0 - vertical * vertical))
+            if abs(vertical) <= 1.0
+            else 0.0
+        )
         shape_rows[y] = max(ellipse_half, 3.4)
     glass: Shape = {}
     for y, half_width in shape_rows.items():
         for x in range(int(center_x - half_width - 1), int(center_x + half_width + 2)):
             if abs(x + 0.5 - center_x) <= half_width:
-                glass[(x, y)] = 'h'
-    edge = {(x, y) for (x, y) in glass if any((x + dx, y + dy) not in glass for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))}
+                glass[x, y] = 'h'
+    edge = {
+        (x, y)
+        for (x, y) in glass
+        if any((x + dx, y + dy) not in glass for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)))
+    }
     surface_level = center_y + 1.8 + pose.level
-    for (x, y) in list(glass):
+    for x, y in list(glass):
         half_width = shape_rows[y]
         u = (x + 0.5 - center_x) / (half_width or 1.0)
         z = math.sqrt(max(0.0, 1.0 - u * u))
@@ -459,21 +522,21 @@ def render(direction: str, pose: Pose) -> list[str]:
         if is_liquid and (x, y) not in edge:
             ramp_brightness = -0.6 * u - 0.3 * vertical + 0.15 * z
             index = int((1.0 - clamp(ramp_brightness, -1, 1)) / 2.0 * 5.0) - pose.glow
-            glass[(x, y)] = 'lLmMnN'[max(0, min(5, index + 1))]
+            glass[x, y] = 'lLmMnN'[max(0, min(5, index + 1))]
             if y < surface + 1.0:
-                glass[(x, y)] = 'l'
+                glass[x, y] = 'l'
         elif is_liquid:
-            glass[(x, y)] = 'i' if u > 0 else 'H'
+            glass[x, y] = 'i' if u > 0 else 'H'
         else:
             glyph = pick('gGhHiI', brightness * 0.8 - 0.05)
             if (x, y) in edge:
                 glyph = 'i' if u > 0.2 else ('H' if u < -0.2 else 'h')
-            glass[(x, y)] = glyph
+            glass[x, y] = glyph
     # glass specular streak, upper left
     streak_x = int(center_x - radius_x * 0.62)
     for y in range(int(center_y - 4), int(center_y - 0)):
         if glass.get((streak_x, y), 'x') in 'gGhH':
-            glass[(streak_x, y)] = 'g'
+            glass[streak_x, y] = 'g'
     canvas.paint(with_outline(glass))
 
     # liquid bubbles
@@ -484,20 +547,25 @@ def render(direction: str, pose: Pose) -> list[str]:
         progress = (start + pose.bubble_phase * pose.bubble_speed) % 1.0
         by = int(liquid_bottom - progress * (liquid_bottom - liquid_top))
         bx = int(center_x + offset + (1 if progress > 0.5 else 0) * (1 if offset > 0 else -1) * 0)
-        if (bx, by) in glass and glass[(bx, by)] in 'lLmMnN' and abs(offset) < radius_x - 2:
+        if (bx, by) in glass and glass[bx, by] in 'lLmMnN' and abs(offset) < radius_x - 2:
             canvas.put(bx, by, 'l')
             if big:
                 canvas.put(bx + 1, by, 'L')
                 canvas.put(bx, by + 1, 'n')
     cyan_progress = (0.2 + pose.cyan_bubble_phase) % 1.0
-    cyan_x = int(center_x + 5 + math.sin(math.tau * cyan_progress * 2) * 1.2 - (3 if facing_y < 0 else 0) * 0)
+    cyan_x = int(
+        center_x + 5 + math.sin(math.tau * cyan_progress * 2) * 1.2 - (3 if facing_y < 0 else 0) * 0
+    )
     cyan_y = int(liquid_bottom - cyan_progress * (liquid_bottom - liquid_top))
-    if (cyan_x, cyan_y) in glass and glass[(cyan_x, cyan_y)] in 'lLmMnN':
+    if (cyan_x, cyan_y) in glass and glass[cyan_x, cyan_y] in 'lLmMnN':
         canvas.put(cyan_x, cyan_y, 'y')
         canvas.put(cyan_x + 1, cyan_y, 'Y')
     # graduation ticks on the right of the liquid
     for tick_y in (int(surface_level) + 3, int(surface_level) + 5):
-        for tick_x in (int(center_x + shape_rows.get(tick_y, 0) - 4), int(center_x + shape_rows.get(tick_y, 0) - 3)):
+        for tick_x in (
+            int(center_x + shape_rows.get(tick_y, 0) - 4),
+            int(center_x + shape_rows.get(tick_y, 0) - 3),
+        ):
             if glass.get((tick_x, tick_y), 'x') in 'lLmMnN':
                 canvas.put(tick_x, tick_y, 'N')
 
@@ -517,16 +585,22 @@ def render(direction: str, pose: Pose) -> list[str]:
     for sign in (-1, 1):
         side_lateral = (lateral[0] * sign, lateral[1] * sign)
         spout_x = center_x - facing_x * 1.2 + side_lateral[0] * 3.9
-        spout_y = neck_top + 3 + pose.spout_lift - (side_lateral[1] * 0.6) + (0 if side_lateral[1] <= 0 else 1)
+        spout_y = (
+            neck_top
+            + 3
+            + pose.spout_lift
+            - (side_lateral[1] * 0.6)
+            + (0 if side_lateral[1] <= 0 else 1)
+        )
         lean = side_lateral[0] if abs(side_lateral[0]) > 0.3 else (sign * 0.6)
         spout: Shape = {}
         sx, sy = int(round(spout_x)), int(round(spout_y))
         direction_sign = 1 if lean > 0 else -1
-        spout[(sx, sy + 1)] = 'd'
-        spout[(sx, sy)] = 'C'
-        spout[(sx + direction_sign, sy - 1)] = 'c'
-        spout[(sx + direction_sign * 2, sy - 2)] = 'C'
-        spout[(sx + direction_sign * 2, sy - 3)] = 'c'
+        spout[sx, sy + 1] = 'd'
+        spout[sx, sy] = 'C'
+        spout[sx + direction_sign, sy - 1] = 'c'
+        spout[sx + direction_sign * 2, sy - 2] = 'C'
+        spout[sx + direction_sign * 2, sy - 3] = 'c'
         canvas.paint(with_outline(spout))
 
     # rim and cork (the crest)
@@ -534,7 +608,7 @@ def render(direction: str, pose: Pose) -> list[str]:
     cork_center = center_x + pose.tilt
     rim: Shape = {}
     for x in range(int(center_x - 4), int(center_x + 4)):
-        rim[(x, rim_y)] = 'g' if x < center_x else 'G'
+        rim[x, rim_y] = 'g' if x < center_x else 'G'
     canvas.paint(with_outline(rim))
     cork: Shape = {}
     cork_top = rim_y - 3 + pose.cork_dy
@@ -542,10 +616,14 @@ def render(direction: str, pose: Pose) -> list[str]:
         half = 2.5 if row == 0 else 3.3
         for x in range(int(cork_center - half - 1), int(cork_center + half + 1)):
             if abs(x + 0.5 - cork_center) <= half:
-                shade = 'k' if (x + 0.5 - cork_center) < -half * 0.4 else ('j' if (x + 0.5 - cork_center) > half * 0.5 else 'K')
+                shade = (
+                    'k'
+                    if (x + 0.5 - cork_center) < -half * 0.4
+                    else ('j' if (x + 0.5 - cork_center) > half * 0.5 else 'K')
+                )
                 if row == 2:
                     shade = 'j' if shade == 'K' else ('J' if shade == 'j' else 'K')
-                cork[(x, cork_top + row)] = shade
+                cork[x, cork_top + row] = shade
     speckle = (int(cork_center) + 1, cork_top + 1)
     if speckle in cork:
         cork[speckle] = 'J'
@@ -559,7 +637,10 @@ def render(direction: str, pose: Pose) -> list[str]:
         face_x = center_x + shift
         eye_radius = 2.5
         if profile > 0.5:
-            near_x, far_x = face_x - half_spacing * 0.4 - 0.5 * abs(facing_x), face_x + half_spacing * 1.4
+            near_x, far_x = (
+                face_x - half_spacing * 0.4 - 0.5 * abs(facing_x),
+                face_x + half_spacing * 1.4,
+            )
             eye(canvas, near_x, eye_y, eye_radius, -1, pose, pose.lid, pose.eye_mode)
             eye(canvas, far_x, eye_y + 0.5, eye_radius - 0.9, 1, pose, pose.lid, pose.eye_mode)
         else:
@@ -567,9 +648,27 @@ def render(direction: str, pose: Pose) -> list[str]:
             left_x, right_x = face_x - half_spacing, face_x + half_spacing
             if facing_x > 0:
                 eye(canvas, left_x, eye_y, eye_radius, -1, pose, pose.lid, pose.eye_mode)
-                eye(canvas, right_x, eye_y, eye_radius - far_shrink, 1, pose, pose.lid, pose.eye_mode)
+                eye(
+                    canvas,
+                    right_x,
+                    eye_y,
+                    eye_radius - far_shrink,
+                    1,
+                    pose,
+                    pose.lid,
+                    pose.eye_mode,
+                )
             else:
-                eye(canvas, left_x, eye_y, eye_radius - far_shrink, -1, pose, pose.lid, pose.eye_mode)
+                eye(
+                    canvas,
+                    left_x,
+                    eye_y,
+                    eye_radius - far_shrink,
+                    -1,
+                    pose,
+                    pose.lid,
+                    pose.eye_mode,
+                )
                 eye(canvas, right_x, eye_y, eye_radius, 1, pose, pose.lid, pose.eye_mode)
         # eyebrows: left flat, right raised and arched
         for side, raise_amount in ((-1, pose.brow_left), (1, pose.brow_right)):
@@ -598,12 +697,12 @@ def render(direction: str, pose: Pose) -> list[str]:
             beak = {(beak_x - 1, beak_y): 'b', (beak_x, beak_y): 'b', (beak_x + 1, beak_y): 'B',
                     (beak_x, beak_y + 1): 'B', (beak_x - 1, beak_y + 1): 'b', (beak_x + 1, beak_y + 1): 'B'}  # fmt: skip
         if pose.beak_open:
-            beak[(beak_x, beak_y + 1)] = 'p'
-            beak[(beak_x, beak_y + 2)] = 'B'
-            beak[(beak_x - 1, beak_y + 2)] = 'a'
-            beak[(beak_x + 1, beak_y + 2)] = 'a'
+            beak[beak_x, beak_y + 1] = 'p'
+            beak[beak_x, beak_y + 2] = 'B'
+            beak[beak_x - 1, beak_y + 2] = 'a'
+            beak[beak_x + 1, beak_y + 2] = 'a'
             if pose.beak_open > 1:
-                beak[(beak_x, beak_y + 3)] = 'a'
+                beak[beak_x, beak_y + 3] = 'a'
         canvas.paint(with_outline(beak))
     else:
         # back: a parchment label with graduation ticks and a cyan dot, plus a coiled tube spine
@@ -612,12 +711,12 @@ def render(direction: str, pose: Pose) -> list[str]:
         label: Shape = {}
         for dy in range(6):
             for dx in range(7):
-                label[(label_x + dx, label_y + dy)] = 'k' if dx < 2 else ('j' if dx > 5 else 'K')
+                label[label_x + dx, label_y + dy] = 'k' if dx < 2 else ('j' if dx > 5 else 'K')
         for dy in (1, 3):
             for dx in range(2, 5):
-                label[(label_x + dx, label_y + dy)] = 'J'
-        label[(label_x + 5, label_y + 2)] = 'y'
-        label[(label_x + 5, label_y + 3)] = 'Y'
+                label[label_x + dx, label_y + dy] = 'J'
+        label[label_x + 5, label_y + 2] = 'y'
+        label[label_x + 5, label_y + 3] = 'Y'
         canvas.paint(with_outline(label))
         spine_x = center_x + facing_x * 3.5
         for y in range(label_y + 7, int(body_bottom) - 1):
@@ -631,7 +730,14 @@ def render(direction: str, pose: Pose) -> list[str]:
     # wings in front (folded or on the near side)
     for base, tip, in_front, angle in wing_specs:
         if in_front:
-            draw_wing(canvas, base, tip, 0.34 if angle > -1.0 else 0.05, 3.0 if angle > -1.0 else 2.5, True)
+            draw_wing(
+                canvas,
+                base,
+                tip,
+                0.34 if angle > -1.0 else 0.05,
+                3.0 if angle > -1.0 else 2.5,
+                True,
+            )
 
     if tail_in_front:
         draw_tail()

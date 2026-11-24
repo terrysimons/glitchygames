@@ -160,7 +160,7 @@ def emote_surprised() -> list[list[str]]:
             tuft_curl_right=-boing,
             coil_phase=index * 0.12,
             tail_lift=2.0,
-            **{**straight_tufts(7.0 + 0.3 * jolt[index])},
+            **straight_tufts(7.0 + 0.3 * jolt[index]),
         )
         props = []
         if 0 < index < 6:
