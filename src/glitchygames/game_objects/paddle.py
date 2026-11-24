@@ -9,11 +9,14 @@ from typing import TYPE_CHECKING, Self, override
 import pygame
 from pygame import draw
 
+from glitchygames.game_objects.sprite_file_look import SpriteFileLook
 from glitchygames.movement import Horizontal, Vertical
 from glitchygames.movement.speed import Speed
 from glitchygames.sprites import Sprite
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from glitchygames.audio.library import Sound
 
 
@@ -38,6 +41,7 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
         height: int,
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
         collision_sound: Sound | None = None,
+        sprite_file: str | Path | None = None,
     ) -> None:
         """Initialize the paddle.
 
@@ -53,6 +57,10 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
             groups (pygame.sprite.LayeredDirty | None): The sprite groups to add the sprite to.
             collision_sound (Sound | None): The sound a ball plays hitting this paddle (the
                 game's, from its audio engine), or None for none.
+            sprite_file (str | Path | None): A sprite file whose first animation the paddle draws,
+                each frame scaled to the paddle's size and tinted by ``color`` (white leaves it
+                as drawn), instead of a plain rectangle. The rect, size, collision and motion
+                are the same either way. None draws the rectangle.
 
         """
         if groups is None:
@@ -65,7 +73,15 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
 
         # Sprite.__init__ created the image after the display was set, so it already has the
         # display's pixel format (convert() would return an equivalent copy)
-        draw.rect(self.image, color, (0, 0, self.width, self.height))
+        self._color = color
+        self._sprite_look: SpriteFileLook | None = None
+        if sprite_file is None:
+            draw.rect(self.image, color, (0, 0, self.width, self.height))
+        else:
+            self._sprite_look = SpriteFileLook(
+                sprite_file=sprite_file, size=(int(self.width), int(self.height))
+            )
+            self._sprite_look.draw_onto(image=self.image, tint=color)
         if collision_sound is not None:
             self.snd = collision_sound
         # Create Speed object based on axis type
@@ -79,6 +95,19 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
         self._sub_pixel_y: float = float(y)
 
         self.dirty = 1
+
+    def _advance_sprite_look(self: Self, dt: float) -> None:
+        """Play the sprite file's animation forward, redrawing the image when its frame changes.
+
+        Does nothing for a paddle drawn as a rectangle (no sprite file).
+
+        Args:
+            dt (float): The delta time.
+
+        """
+        if self._sprite_look is not None and self._sprite_look.advance(dt):
+            self._sprite_look.draw_onto(image=self.image, tint=self._color)
+            self.dirty = 1
 
     def move_horizontal(self: Self) -> None:
         """Move the paddle horizontally."""
@@ -142,6 +171,7 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
         *,
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
         collision_sound: Sound | None = None,
+        sprite_file: str | Path | None = None,
     ) -> None:
         """Initialize the horizontal paddle.
 
@@ -154,6 +184,10 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
             groups (pygame.sprite.LayeredDirty | None): The sprite groups to add the sprite to.
             collision_sound (Sound | None): The sound a ball plays hitting this paddle (the
                 game's, from its audio engine), or None for none.
+            sprite_file (str | Path | None): A sprite file whose first animation the paddle draws,
+                each frame scaled to the paddle's size and tinted by ``color`` (white leaves it
+                as drawn), instead of a plain rectangle. The rect, size, collision and motion
+                are the same either way. None draws the rectangle.
 
         """
         if groups is None:
@@ -169,6 +203,7 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
             height=size[1],
             groups=groups,
             collision_sound=collision_sound,
+            sprite_file=sprite_file,
         )
 
     def _clamp_to_screen(self: Self) -> None:
@@ -215,6 +250,7 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
         movement = self._move.get_movement_with_dt(dt)
         self._sub_pixel_x += movement
         self.rect.x = round(self._sub_pixel_x)
+        self._advance_sprite_look(dt)
         # Clamped here, in game logic, so the frame's collision sees the paddle on screen
         # (update() runs in the render phase, after collision: the pose rule, CLAUDE.md)
         self._clamp_to_screen()
@@ -234,6 +270,7 @@ class VerticalPaddle(BasePaddle[Vertical]):
         *,
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
         collision_sound: Sound | None = None,
+        sprite_file: str | Path | None = None,
     ) -> None:
         """Initialize the vertical paddle.
 
@@ -246,6 +283,10 @@ class VerticalPaddle(BasePaddle[Vertical]):
             groups (pygame.sprite.LayeredDirty | None): The sprite groups to add the sprite to.
             collision_sound (Sound | None): The sound a ball plays hitting this paddle (the
                 game's, from its audio engine), or None for none.
+            sprite_file (str | Path | None): A sprite file whose first animation the paddle draws,
+                each frame scaled to the paddle's size and tinted by ``color`` (white leaves it
+                as drawn), instead of a plain rectangle. The rect, size, collision and motion
+                are the same either way. None draws the rectangle.
 
         """
         if groups is None:
@@ -262,6 +303,7 @@ class VerticalPaddle(BasePaddle[Vertical]):
             height=size[1],
             groups=groups,
             collision_sound=collision_sound,
+            sprite_file=sprite_file,
         )
 
     def _clamp_to_screen(self: Self) -> None:
@@ -307,6 +349,7 @@ class VerticalPaddle(BasePaddle[Vertical]):
         movement = self._move.get_movement_with_dt(dt)
         self._sub_pixel_y += movement
         self.rect.y = round(self._sub_pixel_y)
+        self._advance_sprite_look(dt)
         # Clamped here, in game logic, so the frame's collision sees the paddle on screen
         # (update() runs in the render phase, after collision: the pose rule, CLAUDE.md)
         self._clamp_to_screen()

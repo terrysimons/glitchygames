@@ -286,8 +286,17 @@ in `Game.dt_tick`. `HorizontalPaddle` is not used by PaddleSlap; it is shown bec
 
 | Sprite | Space | Size and image | Who writes `rect` |
 | --- | --- | --- | --- |
-| `VerticalPaddle` ×2 | Screen (no `COORDINATE_SPACE`) | 20×100 white rectangle; left at x = 0, right at x = screen width − 20, vertically centred | The paddle itself: `dt_tick` rounds its float `_sub_pixel_y` into `rect.y`, then clamps it to the screen (stopping it at an edge) |
-| `BallSprite` | World (`CoordinateSpace.WORLD`) | 20×20 image with colour key 0 and a filled circle of radius 5 in the middle; colour set through the `color` property, which redraws the circle | The engine: each frame `position_world_sprites` writes `rect` from the snapped `world_x`/`world_y` |
+| `VerticalPaddle` ×2 | Screen (no `COORDINATE_SPACE`) | 20×100 steel bat drawn from `sprites/paddle_left.toml` / `paddle_right.toml`; left at x = 0, right at x = screen width − 20, vertically centred | The paddle itself: `dt_tick` rounds its float `_sub_pixel_y` into `rect.y`, then clamps it to the screen (stopping it at an edge) |
+| `BallSprite` | World (`CoordinateSpace.WORLD`) | 20×20 image with colour key 0 and a spinning sphere (`sprites/ball.toml`) in a radius-5 circle in the middle; colour set through the `color` property, which redraws the sprite multiplied by it | The engine: each frame `position_world_sprites` writes `rect` from the snapped `world_x`/`world_y` |
+
+The sprite files
+:   The paddles and the ball take an optional `sprite_file` (engine `SpriteFileLook`,
+    `src/glitchygames/game_objects/sprite_file_look.py`); PaddleSlap passes the three 8-bit+ files in
+    `src/games/paddleslap/src/paddleslap/sprites/` (package data, so they ship in the wheel). The
+    engine draws the file's first animation scaled to the object's own size, playing by the
+    object's `dt_tick` time and tinted by the object's `color`; rects, sizes, collision (the ball's
+    opaque pixels are the same radius-5 circle) and motion are unchanged. An object given no file
+    draws the plain rectangle or circle, as every other user of these classes does.
 
 The camera never moves
 :   `Game` sets no follow target and no `camera_target()`, so the

@@ -399,11 +399,16 @@ class TestPaddleslapExample:
         handle_spy.assert_not_called()
 
     def test_the_court_draws_both_paddles_and_the_ball(self):
-        """Drawn for real, the court shows two white paddles and the ball, and nothing else.
+        """Drawn for real, the court shows each paddle and the ball in their look, and nothing else.
 
         The engine positions the world-space ball from the camera first (as every frame does),
         then the game's LayeredDirty draws onto a black 32-bit surface (no per-pixel alpha, so
         the result does not depend on the display's pixel format).
+
+        2026-11-23 sprite rework: the paddles and the ball are drawn from 8-bit+ sprite files
+        (``sprites/``), no longer a white rectangle and a flat circle. So the check is that what
+        the court draws at each sprite's rect is that sprite's own current image (its frame,
+        tinted by its color), pixel for pixel, and differs from the background.
         """
         reset_streams(seed=PADDLESLAP_STREAM_TEST_SEED)
         game = Game(options=self.mock_options)
@@ -417,26 +422,19 @@ class TestPaddleslapExample:
         pixels = pygame.surfarray.array3d(screen)
 
         drawn_anywhere = np.zeros((800, 600), dtype=bool)
-        for paddle in (game.player1, game.player2):
-            paddle_pixels = pixels[
-                paddle.rect.left : paddle.rect.right, paddle.rect.top : paddle.rect.bottom
-            ]
-            assert np.all(paddle_pixels == (255, 255, 255)), f'{paddle.name} is not solid white'
-            drawn_anywhere[
-                paddle.rect.left : paddle.rect.right, paddle.rect.top : paddle.rect.bottom
-            ] = True
-
         # In whole pixels: the screen's pixel array takes integer indexes (the ball's rect may be
-        # typed as an FRect)
-        ball_box = pygame.Rect(ball.rect)
-        ball_pixels = pixels[ball_box.left : ball_box.right, ball_box.top : ball_box.bottom]
-        ball_box_colors = {
-            tuple(int(channel) for channel in pixel) for pixel in ball_pixels.reshape(-1, 3)
-        }
-        assert ball_box_colors == {(0, 0, 0), ball.color}
-        assert tuple(int(channel) for channel in pixels[ball_box.center]) == ball.color
-        drawn_anywhere[ball_box.left : ball_box.right, ball_box.top : ball_box.bottom] = True
+        # typed as an FRect). The ball's image is black where it is transparent (its colorkey is
+        # 0), which is the background
+        for sprite in (game.player1, game.player2, ball):
+            box = pygame.Rect(sprite.rect)
+            drawn = pixels[box.left : box.right, box.top : box.bottom]
+            own_image = pygame.surfarray.array3d(sprite.image)
+            assert drawn.shape == own_image.shape, f'{sprite.name} is not drawn at its size'
+            assert np.array_equal(drawn, own_image), f'{sprite.name} is not drawn as its image'
+            assert np.any(drawn), f'{sprite.name} is not distinct from the background'
+            drawn_anywhere[box.left : box.right, box.top : box.bottom] = True
 
+        assert tuple(int(channel) for channel in pixels[pygame.Rect(ball.rect).center]) != (0, 0, 0)
         assert not np.any(pixels[~drawn_anywhere]), 'something was drawn off the sprites'
 
     def test_paddleslap_game_setup(self):

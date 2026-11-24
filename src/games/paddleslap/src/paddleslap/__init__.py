@@ -95,6 +95,12 @@ COLOR_CHANNEL_LEVELS = 256
 PADDLESLAP_DEMO_PATH = Path(__file__).parent / 'demos' / 'rally.jsonl.gz'
 # The game's sounds (bounce and slap, recorded files) for the engine's sound library
 SOUNDS_FILE = Path(__file__).parent / 'sounds' / 'sounds.toml'
+# The game objects' 8-bit+ sprite files, package data beside the sounds: the engine's paddles and
+# ball draw them at their own size (the left and right paddles' glints face the court)
+SPRITES_DIRECTORY = Path(__file__).parent / 'sprites'
+PADDLE_LEFT_SPRITE_FILE = SPRITES_DIRECTORY / 'paddle_left.toml'
+PADDLE_RIGHT_SPRITE_FILE = SPRITES_DIRECTORY / 'paddle_right.toml'
+BALL_SPRITE_FILE = SPRITES_DIRECTORY / 'ball.toml'
 SOUND_NAMES = ('bounce', 'slap')
 GAME_OVER_IDLE_SECONDS = 10.0
 
@@ -211,6 +217,7 @@ class Game(Scene):
             WHITE,
             400,  # 400 pixels per second
             collision_sound=self.sounds['slap'],
+            sprite_file=PADDLE_LEFT_SPRITE_FILE,
         )
         self.player2 = VerticalPaddle(
             'Player 2',
@@ -219,6 +226,7 @@ class Game(Scene):
             WHITE,
             400,  # 400 pixels per second
             collision_sound=self.sounds['slap'],
+            sprite_file=PADDLE_RIGHT_SPRITE_FILE,
         )
         # Input action maps (separate per player for multi-controller)
         self.p1_actions, self.p2_actions, self.pause_actions = self._create_action_maps(
@@ -266,6 +274,7 @@ class Game(Scene):
                 bounce_left_right=False,  # Don't bounce off side walls (scoring)
                 speed_up_settings=PADDLESLAP_SPEED_UP,
                 serve_settings=PADDLESLAP_SERVE,
+                sprite_file=BALL_SPRITE_FILE,
             )
             self._connect_spawn_triggers(ball=ball)
             self.balls.append(ball)
@@ -531,6 +540,7 @@ class Game(Scene):
             bounce_top_bottom=True,  # Bounce off top and bottom walls
             bounce_left_right=False,  # Don't bounce off side walls (scoring)
             speed_up_settings=PADDLESLAP_SPEED_UP,
+            sprite_file=BALL_SPRITE_FILE,
         )
 
         # Position the ball based on spawn mode

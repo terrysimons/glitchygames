@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, NamedTuple, Self, assert_never, override
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from glitchygames.audio.library import Sound
 
@@ -20,6 +21,7 @@ from glitchygames.collision.detection import get_collision_rect, snapped_world_p
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.collision.solids import entered_from_left
 from glitchygames.color import WHITE
+from glitchygames.game_objects.sprite_file_look import SpriteFileLook
 from glitchygames.movement import Speed
 
 # PixelSnapMode and snap_to_pixel moved to glitchygames.pixel_snap (with HALF_PIXEL, which
@@ -379,6 +381,7 @@ class BallSprite(Sprite):
         speed_up_settings: SpeedUpSettings | None = None,
         serve_settings: ServeSettings | None = None,
         pixel_snap_mode: PixelSnapMode = PixelSnapMode.NEAREST_HALF_UP,
+        sprite_file: str | Path | None = None,
     ) -> None:
         """Initialize the ball sprite.
 
@@ -400,6 +403,12 @@ class BallSprite(Sprite):
                 ball; None means ServeSettings() (Pong-style diagonal serves).
             pixel_snap_mode (PixelSnapMode): How the sub-pixel world position is rounded
                 to the rect position the ball is drawn at.
+            sprite_file (str | Path | None): A sprite file whose first animation the ball draws
+                instead of its plain circle, each frame scaled to width x height and tinted by
+                ``color`` (white leaves it as drawn). The ball's visible pixels are its hitbox,
+                so the sprite's opaque pixels should be the circle's: with ``radius`` the circle
+                a plain ball draws. Size, rect, collision and motion are the same either way.
+                None draws the circle.
 
         Raises:
             ValueError: If the circle does not fit in the image (it would be clipped silently),
@@ -417,6 +426,11 @@ class BallSprite(Sprite):
         # Sprite.__init__ created the image after the display was set, so it already has the
         # display's pixel format (convert() would return an equivalent copy)
         self.image.set_colorkey(0)
+        self._sprite_look: SpriteFileLook | None = (
+            None
+            if sprite_file is None
+            else SpriteFileLook(sprite_file=sprite_file, size=(width, height))
+        )
         self.radius = radius
         self.direction = 0
         self.speed = Speed(250.0, 125.0)  # 250 pixels/second horizontal, 125 pixels/second vertical
@@ -566,6 +580,13 @@ class BallSprite(Sprite):
 
         """
         self._color = new_color
+        self._draw_image()
+
+    def _draw_image(self: Self) -> None:
+        """Draw the ball's image in its color: its sprite file's current frame, else its circle."""
+        if self._sprite_look is not None:
+            self._sprite_look.draw_onto(image=self.image, tint=self._color)
+            return
         pygame.draw.circle(
             self.image, self._color, (self.width // 2, self.height // 2), self.radius, 0
         )
@@ -745,6 +766,10 @@ class BallSprite(Sprite):
 
         # Ensure the ball is marked as dirty for redrawing
         self.dirty = 1
+
+        # A sprite file's animation plays by the ball's own time, redrawn when its frame changes
+        if self._sprite_look is not None and self._sprite_look.advance(dt):
+            self._draw_image()
 
         # Paddle hits are found by the game's CollisionManager after the balls move and
         # resolved by handle_paddle_collision() (see PaddleSlap's Game.dt_tick, which resolves
