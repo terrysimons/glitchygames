@@ -1,38 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "SHROOM1.GET"
+profile = "8-bit+"
 pixels = """
-33333333333333333333333333333333
-33333333333333333333333333333333
-33333333333333333333333333333333
-33333333333333333333333333333333
-33333333333333333333333333333333
-33333333333000033333333333333333
-33333333330222203333333333333333
-33333333302222220333333333333333
-33333333022222222033333333333333
-33333330222222222203333333333333
-33333330222222222220333333333333
-33333302222222222222033333333333
-33333302222222222222203333333333
-33333022222222222222220333333333
-33333022222222222222222033333333
-33330222255555555552222033333333
-33330255511115511115552033333333
-33330551111555555111155033333333
-33330515115222222511515033333333
-33333011111122221111110333333333
-33333300011122221110003333333333
-33333333300022220003333333333333
-33333333333022420333333333333333
-33333333330242244033333333333333
-33333333304224224203333333333333
-33333333304444444403333333333333
-33333333330444444033333333333333
-33333333333004400333333333333333
-33333333333330033333333333333333
-33333333333333333333333333333333
-33333333333333333333333333333333
-33333333333333333333333333333333
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvv0000vvvvvvvvvvvvvvvvv
+vvvvvvvvvv0tpjf0vvvvvvvvvvvvvvvv
+vvvvvvvvv0tpsrfb0vvvvvvvvvvvvvvv
+vvvvvvvv0tlsrogbb0vvvvvvvvvvvvvv
+vvvvvvv0tlpromgbf90vvvvvvvvvvvvv
+vvvvvvv0pllnmggbf9r0vvvvvvvvvvvv
+vvvvvv0ppljbggbbfbom0vvvvvvvvvvv
+vvvvvv0ppurm3b9snbggg0vvvvvvvvvv
+vvvvv0ppjrogb89nibbbb90vvvvvvvvv
+vvvvv0jf8mggbbbgg3888880vvvvvvvv
+vvvv08bbccccccccccccccc0vvvvvvvv
+vvvv00000550550005505550vvvvvvvv
+vvvv00555050555055505000vvvvvvvv
+vvvv022552525hhd66425220vvvvvvvv
+vvvvv02ee2e2ehhd4462e20vvvvvvvvv
+vvvvvv000e2e2hhd664000vvvvvvvvvv
+vvvvvvvvv0002kh6000vvvvvvvvvvvvv
+vvvvvvvvvvv0khd60vvvvvvvvvvvvvvv
+vvvvvvvvvv0qqkh6d0vvvvvvvvvvvvvv
+vvvvvvvvv0aqkkhhh70vvvvvvvvvvvvv
+vvvvvvvvv0qa1kah7d0vvvvvvvvvvvvv
+vvvvvvvvvv0q111170vvvvvvvvvvvvvv
+vvvvvvvvvvv001a00vvvvvvvvvvvvvvv
+vvvvvvvvvvvvv00vvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
 """
 
 [sprite.hitbox]
@@ -41,34 +46,164 @@ offset_y = 5
 width = 20
 height = 24
 
-
 [colors]
-[colors.0]
-red = 0
-green = 0
-blue = 0
-
-[colors.1]
-red = 170
-green = 170
-blue = 170
-
-[colors.2]
-red = 170
-green = 0
-blue = 170
-
-[colors.3]
+[colors."v"]
 red = 255
 green = 0
 blue = 255
 
-[colors.4]
-red = 113
-green = 85
+[colors."0"]
+red = 0
+green = 0
 blue = 0
 
-[colors.5]
-red = 85
-green = 85
-blue = 85
+[colors."1"]
+red = 0
+green = 64
+blue = 0
+
+[colors."2"]
+red = 60
+green = 24
+blue = 0
+
+[colors."3"]
+red = 66
+green = 19
+blue = 0
+
+[colors."4"]
+red = 69
+green = 16
+blue = 0
+
+[colors."5"]
+red = 84
+green = 4
+blue = 0
+
+[colors."6"]
+red = 75
+green = 33
+blue = 0
+
+[colors."7"]
+red = 0
+green = 50
+blue = 60
+
+[colors."8"]
+red = 88
+green = 2
+blue = 24
+
+[colors."9"]
+red = 101
+green = 12
+blue = 8
+
+[colors."a"]
+red = 8
+green = 124
+blue = 0
+
+[colors."b"]
+red = 86
+green = 0
+blue = 61
+
+[colors."c"]
+red = 68
+green = 0
+blue = 100
+
+[colors."d"]
+red = 112
+green = 56
+blue = 0
+
+[colors."e"]
+red = 120
+green = 60
+blue = 0
+
+[colors."f"]
+red = 152
+green = 34
+blue = 32
+
+[colors."g"]
+red = 84
+green = 84
+blue = 84
+
+[colors."h"]
+red = 166
+green = 98
+blue = 16
+
+[colors."i"]
+red = 118
+green = 117
+blue = 118
+
+[colors."j"]
+red = 215
+green = 88
+blue = 83
+
+[colors."k"]
+red = 214
+green = 144
+blue = 46
+
+[colors."l"]
+red = 194
+green = 183
+blue = 72
+
+[colors."m"]
+red = 152
+green = 150
+blue = 152
+
+[colors."n"]
+red = 156
+green = 156
+blue = 156
+
+[colors."o"]
+red = 160
+green = 162
+blue = 160
+
+[colors."p"]
+red = 236
+green = 143
+blue = 138
+
+[colors."q"]
+red = 224
+green = 181
+blue = 116
+
+[colors."r"]
+red = 194
+green = 179
+blue = 152
+
+[colors."s"]
+red = 228
+green = 196
+blue = 144
+
+[colors."t"]
+red = 234
+green = 184
+blue = 168
+
+[colors."u"]
+red = 232
+green = 217
+blue = 190
+

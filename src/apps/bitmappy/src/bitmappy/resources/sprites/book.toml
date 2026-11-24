@@ -1,89 +1,183 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "book.get"
+profile = "8-bit+"
 pixels = """
-22222222222222222222222222222225
-22222222222222222222222222222225
-22222222222222222222222222222225
-22222222222222222222222222222225
-22222222222222222222222222222225
-22222225555555555555555552222225
-22222225313666666666666655222225
-22222225135666667766666654522225
-22222225313666678876666654522225
-22222225133666778077666654522225
-22222225313666670076666654522225
-22222225133666667766666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225313666666666666654522225
-22222225133666666666666654522225
-22222225555555555555555554522225
-22222225444444444444444444522225
-22222222555555555555555555222225
-22222222222222222222222222222225
-22222222222222222222222222222225
-22222222222222222222222222222255
+███████████████████████████████.
+███████████████████████████████.
+███████████████████████████████.
+███████████████████████████████.
+███████████████████████████████.
+███████..................██████.
+███████..cbKlKjjGGjffggdma█████.
+███████.ABkFkFFFFFFFFFAhDa.████.
+███████..cbjBfffggbbbdAiea.████.
+███████..cblBJggBBBBBbAhDa.████.
+███████..cbjBffBLEEEEBAiea.████.
+███████..cbGBGBLIIEEEEAhDa.████.
+███████.ABkFBfBIIIEEEHAiea.████.
+███████..cbGBgBIIEEEHHA.Da.████.
+███████..cbjBfJBEEEHHAAiea.████.
+███████..cbGBggbBHHHACA.Da.████.
+███████..cbfBfJJKAAAGbAiea.████.
+███████.ABkFBJgbbCddCCA.Da.████.
+███████..cbfBbbbKdCCCcA.ea.████.
+███████..cbGBJdbbCdcCCA.Da.████.
+███████..cbfBbbdddGCccA.ea.████.
+███████..cbfBgdbCCdcChA.Da.████.
+███████.ABkFBbbddcCCccA.ea.████.
+███████..cbfBdddCCccchA.Da.████.
+███████..cbfBAAAAAAAAAM.ea.████.
+███████..cbdChcihh.i....Da.████.
+███████..................a.████.
+███████.eDeDeDeDeDeDeDeDea.████.
+████████.aaaaaaaaaaaaaaaaa█████.
+███████████████████████████████.
+███████████████████████████████.
+██████████████████████████████..
 """
 
-[sprite.hitbox]
-offset_x = 7
-offset_y = 0
-width = 25
-height = 32
-
-
 [colors]
-[colors.0]
-red = 0
-green = 135
-blue = 47
-
-[colors.1]
-red = 111
-green = 103
-blue = 135
-
-[colors.2]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
 
-[colors.3]
-red = 47
-green = 43
-blue = 47
+[colors."."]
+red = 28
+green = 4
+blue = 48
 
-[colors.4]
-red = 239
-green = 235
-blue = 239
+[colors."a"]
+red = 70
+green = 52
+blue = 64
 
-[colors.5]
-red = 0
-green = 0
-blue = 0
-
-[colors.6]
+[colors."A"]
 red = 135
-green = 11
-blue = 111
+green = 81
+blue = 17
 
-[colors.7]
-red = 63
-green = 71
-blue = 135
+[colors."b"]
+red = 117
+green = 23
+blue = 112
 
-[colors.8]
-red = 0
-green = 187
-blue = 63
+[colors."B"]
+red = 240
+green = 195
+blue = 74
+
+[colors."c"]
+red = 70
+green = 10
+blue = 80
+
+[colors."C"]
+red = 84
+green = 13
+blue = 91
+
+[colors."d"]
+red = 101
+green = 18
+blue = 101
+
+[colors."D"]
+red = 219
+green = 203
+blue = 172
+
+[colors."e"]
+red = 250
+green = 244
+blue = 220
+
+[colors."E"]
+red = 56
+green = 84
+blue = 172
+
+[colors."f"]
+red = 149
+green = 35
+blue = 133
+
+[colors."F"]
+red = 184
+green = 124
+blue = 25
+
+[colors."g"]
+red = 134
+green = 28
+blue = 123
+
+[colors."G"]
+red = 164
+green = 44
+blue = 142
+
+[colors."h"]
+red = 56
+green = 8
+blue = 69
+
+[colors."H"]
+red = 30
+green = 44
+blue = 110
+
+[colors."i"]
+red = 42
+green = 6
+blue = 59
+
+[colors."I"]
+red = 110
+green = 150
+blue = 230
+
+[colors."j"]
+red = 178
+green = 54
+blue = 152
+
+[colors."J"]
+red = 238
+green = 130
+blue = 200
+
+[colors."k"]
+red = 255
+green = 240
+blue = 150
+
+[colors."K"]
+red = 204
+green = 79
+blue = 171
+
+[colors."l"]
+red = 192
+green = 64
+blue = 162
+
+[colors."L"]
+red = 200
+green = 226
+blue = 255
+
+[colors."m"]
+red = 196
+green = 177
+blue = 151
+
+[colors."M"]
+red = 84
+green = 44
+blue = 12
+

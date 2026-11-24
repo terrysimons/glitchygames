@@ -1,38 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "BRICK.WAL"
+profile = "8-bit+"
 pixels = """
-11111111111111111111111111111111
-00000010000000100000001000000011
-00000010000000100000001000000011
-00000010000000100000001000000011
-11111111111111111111111111111111
-00100000001000000010000000100000
-00100000001000000010000000100000
-00100000001000000010000000100000
-11111111111111111111111111111111
-00000010000000100000001000000011
-00000010000000100000001000000011
-00000010000000100000001000000011
-11111111111111111111111111111111
-00100000001000000010000000100000
-00100000001000000010000000100000
-00100000001000000010000000100000
-11111111111111111111111111111111
-00000010000000100000001000000011
-00000010000000100000001000000011
-00000010000000100000001000000011
-11111111111111111111111111111111
-00100000001000000010000000100000
-00100000001000000010000000100000
-00100000001000000010000000100000
-11111111111111111111111111111111
-00000010000000100000001000000011
-00000010000000100000001000000011
-00000010000000100000001000000011
-11111111111111111111111111111111
-00100000001000000010000000100011
-00100000001000000010000000100011
-00100000001000000010000000100011
+01020234201212511121463771010427
+899abc39ddeefg2hhhaaia5afafdfj51
+hdadik3gkdkkll5ia99aajmfkjnkgo31
+engdgo7npoqorr3idceifk3splooor41
+1451201172t720121701711011317014
+idu8bia99d3ivdvedkm8fa99i958ai9a
+b95bcdfdepmcjjkkjo59idiaafmaiiaa
+ekuegjsokwmvpokwrrm9nghcfktbffee
+107171u421101437211111u17111400u
+8a8i8f08a9i88e59dveavk78iiad9nt6
+9ivvfj3bekkansmfjgkkjp59fidfvjm2
+ejlgpotvkjjgkq3soopllr5fjnggjlm1
+71u24112014027211251441170514411
+ivu8a9ih9e7b9fekck78998afe38b9id
+vkmbfs9d9n4vgwjsnq4avcdffn38gddv
+sr5ewjkgsp0jpowklrmenlgjkrudjejc
+1011005120201751166424411111713m
+adenvju89aahba58dfvdck29iibehi50
+jkjjqq39iihe9iudkjjjjp3ee9i9afu2
+sorporu9b9jeck7jpqoooruabcvevj52
+0120214171m104411100141111m14707
+iam8bheaik3aiiii8b7addevfkthibii
+af3ifffcjg3i9ah9ad0vjggoko39hbh9
+cj3fjjggsl3avehfcgusorqwwrmiedfd
+4721115000110761772412712101275m
+8bfi8c38ihb8ae5bvdfegg39dedfdf77
+bacffstdfdedijmdqnskgq7egkfngqu4
+vkojkquesjnjko5jwwrlwr0kwowpor27
+01u7407211m274127131141411u12111
+9athi99daf089e98bi3baefefj0h9i9i
+9cm9fgfecn09ebfvck3esvsngpma9baa
+vk4kssjjkp2ekkspkq3gpogolrmbd9vv
 """
 
 [sprite.hitbox]
@@ -41,14 +46,174 @@ offset_y = 0
 width = 32
 height = 32
 
-
 [colors]
-[colors.0]
-red = 0
+[colors."."]
+red = 255
 green = 0
-blue = 0
+blue = 255
 
-[colors.1]
-red = 85
-green = 85
-blue = 85
+[colors."0"]
+red = 107
+green = 106
+blue = 111
+
+[colors."1"]
+red = 160
+green = 158
+blue = 160
+
+[colors."2"]
+red = 113
+green = 112
+blue = 116
+
+[colors."3"]
+red = 58
+green = 58
+blue = 66
+
+[colors."4"]
+red = 101
+green = 100
+blue = 106
+
+[colors."5"]
+red = 63
+green = 63
+blue = 70
+
+[colors."6"]
+red = 125
+green = 123
+blue = 127
+
+[colors."7"]
+red = 119
+green = 118
+blue = 122
+
+[colors."8"]
+red = 206
+green = 128
+blue = 70
+
+[colors."9"]
+red = 178
+green = 90
+blue = 50
+
+[colors."a"]
+red = 172
+green = 84
+blue = 48
+
+[colors."b"]
+red = 189
+green = 105
+blue = 58
+
+[colors."c"]
+red = 159
+green = 72
+blue = 43
+
+[colors."d"]
+red = 152
+green = 66
+blue = 40
+
+[colors."e"]
+red = 138
+green = 55
+blue = 36
+
+[colors."f"]
+red = 146
+green = 60
+blue = 38
+
+[colors."g"]
+red = 104
+green = 36
+blue = 28
+
+[colors."h"]
+red = 165
+green = 78
+blue = 45
+
+[colors."i"]
+red = 184
+green = 98
+blue = 54
+
+[colors."j"]
+red = 96
+green = 33
+blue = 26
+
+[colors."k"]
+red = 112
+green = 41
+blue = 30
+
+[colors."l"]
+red = 48
+green = 17
+blue = 17
+
+[colors."m"]
+red = 68
+green = 68
+blue = 75
+
+[colors."n"]
+red = 87
+green = 30
+blue = 25
+
+[colors."o"]
+red = 70
+green = 25
+blue = 22
+
+[colors."p"]
+red = 62
+green = 22
+blue = 20
+
+[colors."q"]
+red = 79
+green = 28
+blue = 23
+
+[colors."r"]
+red = 26
+green = 10
+blue = 12
+
+[colors."s"]
+red = 121
+green = 46
+blue = 32
+
+[colors."t"]
+red = 53
+green = 53
+blue = 61
+
+[colors."u"]
+red = 73
+green = 73
+blue = 80
+
+[colors."v"]
+red = 129
+green = 50
+blue = 34
+
+[colors."w"]
+red = 55
+green = 20
+blue = 18
+

@@ -1,38 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "SHROOM7.GET"
+profile = "8-bit+"
 pixels = """
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555333555555555555555
-55555555555553242355555555555555
-55555555555532222235555555555555
-55555555555322222423555555555555
-55555555555322442223555555555555
-55555555553224444222355555555555
-55555555553222442224355555555555
-55555555532422222244435555555555
-55555555532222222224435555555555
-55555555553333333333355555555555
-55555555555531010135555555555555
-55555555555553010355555555555555
-55555555555553010355555555555555
-55555555555553010355555555555555
-55555555555553010355555555555555
-55555555555553333355555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
-55555555555555555555555555555555
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooo000ooooooooooooooo
+ooooooooooooo0hhf0oooooooooooooo
+oooooooooooo0lm2f80ooooooooooooo
+ooooooooooo0lc32fg40oooooooooooo
+ooooooooooo0c532fgl0oooooooooooo
+oooooooooo0h23228g730ooooooooooo
+oooooooooo0nh2f889220ooooooooooo
+ooooooooo0he8422942440oooooooooo
+ooooooooo0f42121212120oooooooooo
+oooooooooo00000000000ooooooooooo
+oooooooooooo0jkjib0ooooooooooooo
+ooooooooooooo0kjd0oooooooooooooo
+ooooooooooooo0kid0oooooooooooooo
+ooooooooooooo06ib0oooooooooooooo
+ooooooooooooo0i6a0oooooooooooooo
+ooooooooooooo00000oooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
+oooooooooooooooooooooooooooooooo
 """
 
 [sprite.hitbox]
@@ -41,34 +46,129 @@ offset_y = 11
 width = 13
 height = 16
 
-
 [colors]
-[colors.0]
-red = 65
-green = 65
-blue = 32
-
-[colors.1]
-red = 113
-green = 97
-blue = 56
-
-[colors.2]
-red = 0
-green = 65
-blue = 48
-
-[colors.3]
-red = 0
-green = 0
-blue = 0
-
-[colors.4]
-red = 113
-green = 0
-blue = 0
-
-[colors.5]
+[colors."o"]
 red = 255
 green = 0
 blue = 255
+
+[colors."0"]
+red = 0
+green = 0
+blue = 0
+
+[colors."1"]
+red = 0
+green = 64
+blue = 0
+
+[colors."2"]
+red = 6
+green = 60
+blue = 0
+
+[colors."3"]
+red = 84
+green = 4
+blue = 0
+
+[colors."4"]
+red = 8
+green = 91
+blue = 0
+
+[colors."5"]
+red = 75
+green = 33
+blue = 0
+
+[colors."6"]
+red = 8
+green = 124
+blue = 0
+
+[colors."7"]
+red = 112
+green = 56
+blue = 0
+
+[colors."8"]
+red = 25
+green = 145
+blue = 8
+
+[colors."9"]
+red = 0
+green = 82
+blue = 98
+
+[colors."a"]
+red = 60
+green = 60
+blue = 60
+
+[colors."b"]
+red = 75
+green = 75
+blue = 75
+
+[colors."c"]
+red = 166
+green = 98
+blue = 16
+
+[colors."d"]
+red = 101
+green = 100
+blue = 101
+
+[colors."e"]
+red = 106
+green = 199
+blue = 8
+
+[colors."f"]
+red = 76
+green = 208
+blue = 32
+
+[colors."g"]
+red = 49
+green = 191
+blue = 110
+
+[colors."h"]
+red = 148
+green = 209
+blue = 60
+
+[colors."i"]
+red = 144
+green = 142
+blue = 144
+
+[colors."j"]
+red = 156
+green = 156
+blue = 156
+
+[colors."k"]
+red = 161
+green = 167
+blue = 170
+
+[colors."l"]
+red = 224
+green = 181
+blue = 116
+
+[colors."m"]
+red = 186
+green = 219
+blue = 120
+
+[colors."n"]
+red = 134
+green = 206
+blue = 222
+

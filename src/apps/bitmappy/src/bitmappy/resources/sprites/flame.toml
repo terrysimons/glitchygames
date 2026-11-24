@@ -1,12 +1,16 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "Flame"
+profile = "8-bit+"
 
 [sprite.hitbox]
 offset_x = 1
 offset_y = 0
 width = 12
 height = 16
-
 
 [[animation]]
 namespace = "burn"
@@ -17,22 +21,22 @@ loop = true
 namespace = "burn"
 frame_index = 0
 pixels = """
-.....▓▓▓▓......
-....▓▓▓▓▓▓.....
-....▓▓██▓▓.....
-...▓▓████▓▓....
-...▓██████▓....
-..▓▓██████▓▓...
-..▓███▓▓███▓...
-..▓███▓▓███▓...
-.▓▓███▓▓███▓▓..
-.▓████▓▓████▓..
-.▓████▓▓████▓..
-..▓███▓▓███▓...
-..▓▓██▓▓██▓▓...
-...▓▓▓▓▓▓▓▓....
-....▓▓▓▓▓▓.....
-.....▓▓▓▓......
+.....1234......
+....567589.....
+....23ab64.....
+...67cdec6f....
+...5gchicj4....
+..klmnomnopf...
+..6qmrlprqm9...
+..6stuv3uwhx...
+.73swy8zyABp1..
+.kCDECv7CFiCx..
+.1CGFCHvCIJCK..
+..kLMwNpwLMf...
+..6zMAHNAOpP...
+...kNpQHRvK....
+....kRvSpP.....
+.....HRv2......
 """
 
 [animation.frame.hitbox]
@@ -40,28 +44,27 @@ offset_x = 1
 offset_y = 0
 width = 12
 height = 16
-
 
 [[animation.frame]]
 namespace = "burn"
 frame_index = 1
 pixels = """
-....▓▓▓▓▓▓.....
-...▓▓▓▓▓▓▓▓....
-...▓▓██▓▓▓▓....
-..▓▓████▓▓▓....
-..▓██████▓▓▓...
-..▓██████▓▓▓...
-.▓▓██▓▓███▓▓...
-.▓███▓▓███▓▓...
-.▓███▓▓████▓...
-.▓███▓▓████▓...
-.▓███▓▓███▓▓...
-..▓██▓▓███▓....
-..▓▓▓▓▓██▓▓....
-...▓▓▓▓▓▓▓.....
-....▓▓▓▓▓......
-.....▓▓▓.......
+....P8236T.....
+...k36758kU....
+...1lVa768W....
+..l6ecdeH6W....
+..2jgBhgcpkf...
+..2omnomnlpW...
+.38qmvlmrq39...
+.5ush8vhAsHx...
+.kyABp8BtsBx...
+.kCFiHviIDif...
+.1CGJzHJEG8f...
+..kLM7NMwLP....
+..6zpRHMAzK....
+...kNpQHR1.....
+....kRvSK......
+.....HR1.......
 """
 
 [animation.frame.hitbox]
@@ -70,27 +73,26 @@ offset_y = 0
 width = 11
 height = 16
 
-
 [[animation.frame]]
 namespace = "burn"
 frame_index = 2
 pixels = """
-.....▓▓▓▓▓.....
-....▓▓▓▓▓▓▓....
-....▓▓▓██▓▓....
-...▓▓▓████▓▓...
-...▓▓██████▓...
-..▓▓██████▓▓...
-..▓███▓▓███▓...
-..▓███▓▓██▓▓...
-..▓███▓▓███▓...
-.▓▓███▓▓███▓▓..
-.▓████▓▓████▓..
-..▓███▓▓███▓...
-..▓▓██▓▓██▓....
-...▓▓▓▓▓▓▓.....
-....▓▓▓▓▓......
-.....▓▓▓.......
+.....1236T.....
+....56758kU....
+....23kbV8W....
+...67ldecd7K...
+...5kcjiBjgW...
+..klmnomnopW...
+..6qmrlprqm9...
+..6stuv3usHx...
+..5swy8zysBx...
+.7NDECv7CFiHP..
+.1CGFCHvCIJCK..
+..kLMwNpwLMf...
+..6zMAHNAOK....
+...kNpQHR1.....
+....kRvSK......
+.....HR1.......
 """
 
 [animation.frame.hitbox]
@@ -99,27 +101,26 @@ offset_y = 0
 width = 12
 height = 16
 
-
 [[animation.frame]]
 namespace = "burn"
 frame_index = 3
 pixels = """
-....▓▓▓▓▓......
-...▓▓▓▓▓▓▓▓....
-...▓▓██▓▓▓▓....
-...▓████▓▓▓▓...
-..▓▓████▓▓▓▓...
-..▓██████▓▓▓...
-..▓██████▓▓▓...
-.▓▓██▓▓███▓▓...
-.▓███▓▓███▓▓...
-.▓███▓▓███▓▓...
-.▓███▓▓███▓....
-..▓██▓▓██▓▓....
-..▓▓▓▓▓▓▓▓.....
-...▓▓▓▓▓▓......
-....▓▓▓▓.......
-.....▓▓........
+....P8234......
+...k367581U....
+...1lVa768W....
+...PecdeH67K...
+..lpgBhglpkW...
+..2omLGmnlpW...
+..6qmrqmrH39...
+.3psh8vhusHx...
+.kysBp8Bts7x...
+.kCFiHviIDzf...
+.1CGJzHJCG9....
+..kLM7NMwHP....
+..6zpRHNvf.....
+...kNpQHP......
+....kRv1.......
+.....HP........
 """
 
 [animation.frame.hitbox]
@@ -128,19 +129,300 @@ offset_y = 0
 width = 11
 height = 16
 
-
+[colors]
 [colors."."]
 red = 0
 green = 0
 blue = 0
 alpha = 0
 
-[colors."▓"]
+[colors."1"]
+red = 175
+green = 24
+blue = 9
+
+[colors."2"]
+red = 183
+green = 25
+blue = 9
+
+[colors."3"]
+red = 212
+green = 46
+blue = 6
+
+[colors."4"]
+red = 112
+green = 11
+blue = 11
+
+[colors."5"]
+red = 191
+green = 27
+blue = 8
+
+[colors."6"]
+red = 198
+green = 30
+blue = 8
+
+[colors."7"]
+red = 221
+green = 57
+blue = 5
+
+[colors."8"]
+red = 217
+green = 52
+blue = 5
+
+[colors."9"]
+red = 144
+green = 18
+blue = 10
+
+[colors."a"]
 red = 255
-green = 100
+green = 107
+blue = 3
+
+[colors."b"]
+red = 255
+green = 114
+blue = 5
+
+[colors."c"]
+red = 255
+green = 139
+blue = 13
+
+[colors."d"]
+red = 255
+green = 152
+blue = 17
+
+[colors."e"]
+red = 255
+green = 133
+blue = 11
+
+[colors."f"]
+red = 152
+green = 19
+blue = 10
+
+[colors."g"]
+red = 255
+green = 158
+blue = 19
+
+[colors."h"]
+red = 255
+green = 204
+blue = 59
+
+[colors."i"]
+red = 255
+green = 212
+blue = 71
+
+[colors."j"]
+red = 255
+green = 146
+blue = 15
+
+[colors."k"]
+red = 203
+green = 36
+blue = 7
+
+[colors."l"]
+red = 207
+green = 41
+blue = 6
+
+[colors."m"]
+red = 255
+green = 171
+blue = 22
+
+[colors."n"]
+red = 255
+green = 181
+blue = 31
+
+[colors."o"]
+red = 255
+green = 165
+blue = 21
+
+[colors."p"]
+red = 231
+green = 68
+blue = 3
+
+[colors."q"]
+red = 255
+green = 186
+blue = 37
+
+[colors."r"]
+red = 255
+green = 177
+blue = 25
+
+[colors."s"]
+red = 255
+green = 195
+blue = 48
+
+[colors."t"]
+red = 255
+green = 241
+blue = 148
+
+[colors."u"]
+red = 255
+green = 190
+blue = 42
+
+[colors."v"]
+red = 235
+green = 73
+blue = 3
+
+[colors."w"]
+red = 255
+green = 238
+blue = 130
+
+[colors."x"]
+red = 136
+green = 16
+blue = 10
+
+[colors."y"]
+red = 255
+green = 208
+blue = 65
+
+[colors."z"]
+red = 240
+green = 79
+blue = 2
+
+[colors."A"]
+red = 255
+green = 236
+blue = 120
+
+[colors."B"]
+red = 255
+green = 199
+blue = 54
+
+[colors."C"]
+red = 255
+green = 217
+blue = 77
+
+[colors."D"]
+red = 255
+green = 226
+blue = 88
+
+[colors."E"]
+red = 255
+green = 244
+blue = 167
+
+[colors."F"]
+red = 255
+green = 249
+blue = 195
+
+[colors."G"]
+red = 255
+green = 221
+blue = 82
+
+[colors."H"]
+red = 226
+green = 63
+blue = 4
+
+[colors."I"]
+red = 255
+green = 246
+blue = 177
+
+[colors."J"]
+red = 255
+green = 230
+blue = 94
+
+[colors."K"]
+red = 159
+green = 21
+blue = 9
+
+[colors."L"]
+red = 255
+green = 233
+blue = 102
+
+[colors."M"]
+red = 255
+green = 235
+blue = 111
+
+[colors."N"]
+red = 245
+green = 84
+blue = 1
+
+[colors."O"]
+red = 255
+green = 239
+blue = 139
+
+[colors."P"]
+red = 167
+green = 22
+blue = 9
+
+[colors."Q"]
+red = 254
+green = 95
 blue = 0
 
-[colors."█"]
+[colors."R"]
+red = 249
+green = 90
+blue = 1
+
+[colors."S"]
 red = 255
-green = 200
-blue = 50
+green = 101
+blue = 2
+
+[colors."T"]
+red = 96
+green = 8
+blue = 12
+
+[colors."U"]
+red = 128
+green = 14
+blue = 11
+
+[colors."V"]
+red = 255
+green = 126
+blue = 9
+
+[colors."W"]
+red = 120
+green = 13
+blue = 11
+

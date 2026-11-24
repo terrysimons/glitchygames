@@ -1,12 +1,16 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "timing_demo"
+profile = "8-bit+"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
 width = 2
 height = 2
-
 
 [[animation]]
 namespace = "timing_demo"
@@ -153,3 +157,4 @@ blue = 128
 red = 255
 green = 255
 blue = 255
+

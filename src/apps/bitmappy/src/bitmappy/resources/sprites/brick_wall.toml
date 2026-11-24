@@ -1,64 +1,213 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "brick.fg"
+profile = "8-bit+"
 pixels = """
-23333212220030122330201003320011
-02222013332232102322001022202211
-00002010033023133203331333300011
-11111111111111111111111111111111
-32100003021033330213330000133331
-20133222001222302210220220102201
-00103300201000333012200333100001
-11111111111111111111111111111111
-33000210022000133302001020302011
-30022212223220103020301022322011
-22220012003333103223301333200011
-11111111111111111111111111111111
-30133330201333020010300033103331
-23102222201222220310302222102221
-00100033331000333313303330133321
-11111111111111111111111111111111
-03333010000020103020001220302211
-22220013302220133020031022222011
-00020013322333122203331033330011
-11111111111111111111111111111111
-00133003301333300013333300133301
-22133222331022003010220003102201
-00103000201002223310002233100201
-11111111111111111111111111111111
-33333010033322100032001333002011
-22222013332222103332221022222311
-00333013000000103000001333000011
-11111111111111111111111111111111
-33133333301333330010030300100001
-23122220301222223010323000133201
-20100022031200000313022220130221
-11111111111111111111111111111111
+mJJlloiaGdeefdbahfkddeAadBBAAcba
+JHHmiiL.eAcbBAC.fBBAAcD.BCCDbBE.
+HMOOLLq.DbbCCDF.BCCDDbK.CFbEEgK.
+.a......a......a......a......a..
+GheafBBAAcDaheecddAakfddeecanhhn
+efc.BCCDDbE.AcBBAAD.dBAAccE.hekd
+cBb.CFFEbgp.BbCCDDE.ACDFbbg.fBBA
+a......a......a......a......a...
+nfBdeecaBbCCDDEahefdGeAaJiHHmiOa
+dBAAccb.CgFFEKp.fdBAAcD.HLMOOLI.
+ACDDbbg.FKKKppK.BCCDDbE.MIIILqI.
+......a......a......a......a....
+BBCakddeefcadAAccbbajjNPPjmadBAA
+CCF.dAAccBb.ADFbbCg.NllomJi.ACDD
+FFK.ADDbbCC.DEEggFK.lmiiiLL.DDEE
+.....a......a......a......a.....
+eccBbACajjjjjjNahefdddeakddeefca
+cEbCCDF.jjoNNPl.fcBdAAD.dAAccBb.
+bggFFEK.oJJlHoi.dbCCDbE.ADDbbCC.
+....a......a......a......a......
+GdeajJNPPjJaGeeffdBahfdGdeAanGhh
+eec.NlloJJH.eccBbAC.GBBAAcb.heff
+ccb.lmiiHHM.cEbCCDF.BCCDbbE.fcBd
+...a......a......a......a......a
+eccBBAgadBdAAcbanhkkGGeafDBBAADa
+cbbgCDF.BCCDbbE.kfddehc.BbCCDbE.
+EggFFEK.CFFEEgK.dBeAccb.CgFFEEp.
+..a......a......a......a......a.
+iHLakfdBeecaGdeefdBankkGGneaJHHm
+IMI.BBAAccb.eAcBBAg.kdGeefc.HMMO
+III.ACDDbbg.cbbECDF.dAAccBb.MIII
+.a......a......a......a......a..
 """
 
-[sprite.hitbox]
-offset_x = 0
-offset_y = 0
-width = 32
-height = 32
-
-
 [colors]
-[colors.0]
-red = 79
-green = 7
-blue = 23
+[colors."."]
+red = 32
+green = 10
+blue = 34
 
-[colors.1]
-red = 0
-green = 0
-blue = 0
+[colors."a"]
+red = 64
+green = 26
+blue = 56
 
-[colors.2]
-red = 135
-green = 15
-blue = 79
+[colors."A"]
+red = 153
+green = 31
+blue = 89
 
-[colors.3]
-red = 119
-green = 0
-blue = 135
+[colors."b"]
+red = 101
+green = 13
+blue = 57
+
+[colors."B"]
+red = 140
+green = 24
+blue = 80
+
+[colors."c"]
+red = 127
+green = 19
+blue = 72
+
+[colors."C"]
+red = 114
+green = 16
+blue = 65
+
+[colors."d"]
+red = 178
+green = 46
+blue = 106
+
+[colors."D"]
+red = 88
+green = 10
+blue = 50
+
+[colors."e"]
+red = 190
+green = 55
+blue = 115
+
+[colors."E"]
+red = 64
+green = 6
+blue = 39
+
+[colors."f"]
+red = 166
+green = 39
+blue = 97
+
+[colors."F"]
+red = 53
+green = 5
+blue = 36
+
+[colors."g"]
+red = 75
+green = 8
+blue = 43
+
+[colors."G"]
+red = 208
+green = 83
+blue = 137
+
+[colors."h"]
+red = 217
+green = 96
+blue = 149
+
+[colors."H"]
+red = 112
+green = 22
+blue = 129
+
+[colors."i"]
+red = 97
+green = 18
+blue = 116
+
+[colors."I"]
+red = 28
+green = 4
+blue = 52
+
+[colors."j"]
+red = 214
+green = 112
+blue = 206
+
+[colors."J"]
+red = 144
+green = 39
+blue = 154
+
+[colors."k"]
+red = 199
+green = 69
+blue = 126
+
+[colors."K"]
+red = 30
+green = 2
+blue = 28
+
+[colors."l"]
+red = 160
+green = 49
+blue = 167
+
+[colors."L"]
+red = 67
+green = 10
+blue = 89
+
+[colors."m"]
+red = 128
+green = 29
+blue = 142
+
+[colors."M"]
+red = 82
+green = 13
+blue = 102
+
+[colors."n"]
+red = 226
+green = 110
+blue = 160
+
+[colors."N"]
+red = 188
+green = 78
+blue = 188
+
+[colors."o"]
+red = 175
+green = 60
+blue = 178
+
+[colors."O"]
+red = 54
+green = 8
+blue = 77
+
+[colors."p"]
+red = 41
+green = 3
+blue = 32
+
+[colors."P"]
+red = 201
+green = 95
+blue = 197
+
+[colors."q"]
+red = 41
+green = 6
+blue = 64
+

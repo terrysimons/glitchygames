@@ -1,12 +1,15 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "ghosty"
 description = """Purple ghost with a teal belly, recreated from a Bitmappy screenshot.
 Frame 0 is exact (editor canvas); frames 1-7 come from the film strip, where the black
 outline is indistinguishable from the background, so their outer outline is inferred.
 Animations: front (facing forward), back (facing away), left and right (mirror images)."""
+profile = "8-bit+"
 
-# The union of every frame's visible (non-magenta) pixels. TOML animated sprites keep magenta
-# as opaque pixels, so the visible-pixel default hitbox would be the full 32x32 frame.
 [sprite.hitbox]
 offset_x = 0
 offset_y = 1
@@ -437,3 +440,4 @@ blue = 104
 red = 173
 green = 26
 blue = 0
+

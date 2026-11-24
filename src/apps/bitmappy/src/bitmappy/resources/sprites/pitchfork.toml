@@ -1,38 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "PITCHFRK.GET"
+profile = "8-bit+"
 pixels = """
-66666663666666366666636666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635366663536666303666666666
-66666635036630503663503666666666
-66666635036630503663503666666666
-66666663503300500335036666666666
-66666663550055555550036666666666
-66666666335555555003366666666666
-66666666663355550336666666666666
-66666666666634513666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666634213666666666666666
-66666666666663436666666666666666
-66666666666666366666666666666666
+.......j......L......I..........
+......Izk....LYL....jZI.........
+......IXZ....lyZ....jzZ.........
+......IvZ....KvZ....jxZ.........
+......Ise....jsg....Jwf.........
+......IRd....IsF....kVF.........
+......jqe....Isf....KtF.........
+......jRE....IwE....kqF.........
+......JRRj..jZWqJ..Jymf.........
+......kPqF..jZWnf..jvhE.........
+.......kqVkJZZXOtIIXId..........
+.......KqPYZZzwHHoPHBB..........
+........lgPOQsneddBBB...........
+..........KFQPHeddB.............
+............GsssG...............
+............GpiaG...............
+............GSMaG...............
+............GTMAG...............
+............GrNAG...............
+............GrNcG...............
+............GuMCG...............
+............GuMDG...............
+............GrNDG...............
+............GrNCG...............
+............GuMcG...............
+............GUMcG...............
+............GrMcG...............
+............GpibG...............
+............GNcbG...............
+............GMbAG...............
+.............GAG................
+..............G.................
 """
 
 [sprite.hitbox]
@@ -41,39 +46,269 @@ offset_y = 0
 width = 17
 height = 32
 
-
 [colors]
-[colors.0]
-red = 162
-green = 162
-blue = 162
-
-[colors.1]
-red = 113
-green = 97
-blue = 56
-
-[colors.2]
-red = 113
-green = 89
-blue = 81
-
-[colors.3]
-red = 0
-green = 0
-blue = 0
-
-[colors.4]
-red = 65
-green = 48
-blue = 0
-
-[colors.5]
-red = 97
-green = 97
-blue = 97
-
-[colors.6]
+[colors."."]
 red = 255
 green = 0
 blue = 255
+
+[colors."a"]
+red = 28
+green = 10
+blue = 22
+
+[colors."A"]
+red = 32
+green = 10
+blue = 18
+
+[colors."b"]
+red = 34
+green = 10
+blue = 16
+
+[colors."B"]
+red = 4
+green = 20
+blue = 46
+
+[colors."c"]
+red = 36
+green = 10
+blue = 14
+
+[colors."C"]
+red = 38
+green = 10
+blue = 12
+
+[colors."d"]
+red = 7
+green = 20
+blue = 43
+
+[colors."D"]
+red = 39
+green = 10
+blue = 11
+
+[colors."e"]
+red = 8
+green = 20
+blue = 42
+
+[colors."E"]
+red = 10
+green = 20
+blue = 40
+
+[colors."f"]
+red = 11
+green = 20
+blue = 39
+
+[colors."F"]
+red = 12
+green = 20
+blue = 38
+
+[colors."g"]
+red = 16
+green = 20
+blue = 34
+
+[colors."G"]
+red = 108
+green = 6
+blue = 0
+
+[colors."h"]
+red = 32
+green = 42
+blue = 63
+
+[colors."H"]
+red = 44
+green = 56
+blue = 78
+
+[colors."i"]
+red = 106
+green = 42
+blue = 1
+
+[colors."I"]
+red = 63
+green = 74
+blue = 96
+
+[colors."j"]
+red = 65
+green = 74
+blue = 94
+
+[colors."J"]
+red = 67
+green = 74
+blue = 92
+
+[colors."k"]
+red = 68
+green = 74
+blue = 91
+
+[colors."K"]
+red = 69
+green = 74
+blue = 90
+
+[colors."l"]
+red = 71
+green = 74
+blue = 88
+
+[colors."L"]
+red = 77
+green = 74
+blue = 82
+
+[colors."m"]
+red = 70
+green = 78
+blue = 96
+
+[colors."M"]
+red = 149
+green = 72
+blue = 0
+
+[colors."n"]
+red = 88
+green = 95
+blue = 113
+
+[colors."N"]
+red = 166
+green = 86
+blue = 2
+
+[colors."o"]
+red = 97
+green = 106
+blue = 124
+
+[colors."O"]
+red = 110
+green = 114
+blue = 128
+
+[colors."p"]
+red = 188
+green = 112
+blue = 26
+
+[colors."P"]
+red = 122
+green = 126
+blue = 138
+
+[colors."q"]
+red = 148
+green = 151
+blue = 161
+
+[colors."Q"]
+red = 153
+green = 158
+blue = 168
+
+[colors."r"]
+red = 219
+green = 150
+blue = 60
+
+[colors."R"]
+red = 162
+green = 168
+blue = 178
+
+[colors."s"]
+red = 169
+green = 172
+blue = 179
+
+[colors."S"]
+red = 222
+green = 168
+blue = 95
+
+[colors."t"]
+red = 174
+green = 177
+blue = 186
+
+[colors."T"]
+red = 225
+green = 172
+blue = 99
+
+[colors."u"]
+red = 230
+green = 172
+blue = 94
+
+[colors."U"]
+red = 232
+green = 172
+blue = 92
+
+[colors."v"]
+red = 188
+green = 192
+blue = 201
+
+[colors."V"]
+red = 200
+green = 202
+blue = 209
+
+[colors."w"]
+red = 202
+green = 207
+blue = 218
+
+[colors."W"]
+red = 220
+green = 226
+blue = 236
+
+[colors."x"]
+red = 220
+green = 226
+blue = 238
+
+[colors."X"]
+red = 231
+green = 236
+blue = 244
+
+[colors."y"]
+red = 238
+green = 236
+blue = 239
+
+[colors."Y"]
+red = 247
+green = 244
+blue = 243
+
+[colors."z"]
+red = 246
+green = 248
+blue = 252
+
+[colors."Z"]
+red = 254
+green = 254
+blue = 255
+

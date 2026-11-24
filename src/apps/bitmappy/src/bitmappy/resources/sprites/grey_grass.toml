@@ -1,38 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "GREYGRAS.BKG"
+profile = "8-bit+"
 pixels = """
-01010001010100010101000101010000
-11100000111000001110000011100000
-01000000010000000100000001000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00101010001010100010101000101011
-00011100000111000001110000011100
-00001000000010000000100000001000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-01010001010100010101000101010000
-11100000111000001110000011100000
-01000000010000000100000001000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00101010001010100010101000101011
-00011100000111000001110000011100
-00001000000010000000100000001000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
-00000000000000000000000000000000
+012345617689abcd9b6e3f33033fg5hi
+3j53k07j6h6kel88bmji33f3a3ffn3o4
+pn33qq0nc7r64sb6b6tu03339k3fv3wx
+f3f7m33q8vp0h706064533f3ffvl33y5
+3v3eh3m0e6jz00p0A650033f3fBe03d5
+fmpi5934p6nc06o6666603f3f3j430C3
+re3x34qDz66C66bzbbb66333afn53s88
+ftf5fxm5c6686bvybEbb073vf3939rfs
+pi3335nlC6bbbeEdEEE66l0h333mhv3q
+huf33ant866bisb8EEbbi03pw3faejmh
+0zF30G0iH06sx6bbEbb6xy0vd33k4te3
+0r30pB0k00oC506666265839833r5u3i
+Bc0ovIGc6y0800pp666H686Jpv0B0504
+jdwe3n180C303zo00706G666zzeH3005
+n8c30B006860cw0060p716bhCchG00Kh
+a0C33j066607Cc00027zgoby8v5B303z
+00830I0qb6p08C2066Hpncb82m6j03ak
+30202n0m7900080L066Go8b8dH0n302d
+0300rk6e2sq0006k6H61w6bbsiMnagra
+k706j61s0dom3006G66gc96E8pB01IN8
+p39qnjjh68ae7066rb6n86vbExq3Inn3
+H10v6naz0G8iwp61B766066e657pn3no
+0g66lomH130kC0ogq6p660v460tszfrw
+3n06ytldG33Gt6wjnm0o7l35334dhgy0
+0060Cut8133156cn66ewtp0333x8znd0
+H00075i97e3g568n660iu0o33353yn83
+3sv30s4f9j3I6666666u53y003038f3r
+Oevo7qhfxq3n0666660553d0003qffvf
+iOlwylofsemn7666b6600380600fmfiO
+aveCdtwwfoq0ss666600333000fffe5f
+5fij84Cc0Py6b6obb66q3H33033ffi5f
+53kntx8QG9dbkbwwbb6mG3f3332fOus3
 """
 
 [sprite.hitbox]
@@ -41,14 +46,269 @@ offset_y = 0
 width = 32
 height = 32
 
-
 [colors]
-[colors.0]
-red = 130
-green = 130
+[colors."0"]
+red = 103
+green = 108
+blue = 102
+
+[colors."1"]
+red = 110
+green = 106
+blue = 95
+
+[colors."2"]
+red = 156
+green = 151
+blue = 138
+
+[colors."3"]
+red = 100
+green = 105
+blue = 99
+
+[colors."4"]
+red = 93
+green = 98
+blue = 91
+
+[colors."5"]
+red = 74
+green = 79
+blue = 72
+
+[colors."6"]
+red = 106
+green = 111
+blue = 105
+
+[colors."7"]
+red = 152
+green = 158
+blue = 157
+
+[colors."8"]
+red = 71
+green = 76
+blue = 77
+
+[colors."9"]
+red = 154
+green = 160
+blue = 147
+
+[colors."a"]
+red = 148
+green = 143
 blue = 130
 
-[colors.1]
-red = 69
-green = 69
-blue = 69
+[colors."b"]
+red = 109
+green = 114
+blue = 108
+
+[colors."c"]
+red = 92
+green = 98
+blue = 98
+
+[colors."d"]
+red = 85
+green = 91
+blue = 92
+
+[colors."e"]
+red = 115
+green = 120
+blue = 111
+
+[colors."f"]
+red = 96
+green = 101
+blue = 95
+
+[colors."g"]
+red = 96
+green = 92
+blue = 83
+
+[colors."h"]
+red = 129
+green = 135
+blue = 134
+
+[colors."i"]
+red = 100
+green = 105
+blue = 97
+
+[colors."j"]
+red = 90
+green = 86
+blue = 77
+
+[colors."k"]
+red = 133
+green = 128
+blue = 115
+
+[colors."l"]
+red = 122
+green = 128
+blue = 118
+
+[colors."m"]
+red = 130
+green = 136
+blue = 125
+
+[colors."n"]
+red = 77
+green = 74
+blue = 65
+
+[colors."o"]
+red = 121
+green = 127
+blue = 127
+
+[colors."p"]
+red = 137
+green = 143
+blue = 142
+
+[colors."q"]
+red = 146
+green = 152
+blue = 139
+
+[colors."r"]
+red = 118
+green = 113
+blue = 101
+
+[colors."s"]
+red = 144
+green = 150
+blue = 149
+
+[colors."t"]
+red = 107
+green = 113
+blue = 104
+
+[colors."u"]
+red = 87
+green = 92
+blue = 85
+
+[colors."v"]
+red = 138
+green = 144
+blue = 132
+
+[colors."w"]
+red = 106
+green = 112
+blue = 112
+
+[colors."x"]
+red = 80
+green = 85
+blue = 78
+
+[colors."y"]
+red = 99
+green = 105
+blue = 105
+
+[colors."z"]
+red = 114
+green = 120
+blue = 120
+
+[colors."A"]
+red = 232
+green = 228
+blue = 208
+
+[colors."B"]
+red = 103
+green = 99
+blue = 89
+
+[colors."C"]
+red = 78
+green = 83
+blue = 84
+
+[colors."D"]
+red = 90
+green = 112
+blue = 80
+
+[colors."E"]
+red = 112
+green = 117
+blue = 111
+
+[colors."F"]
+red = 160
+green = 144
+blue = 128
+
+[colors."G"]
+red = 125
+green = 120
+blue = 108
+
+[colors."H"]
+red = 141
+green = 136
+blue = 122
+
+[colors."I"]
+red = 83
+green = 80
+blue = 71
+
+[colors."J"]
+red = 200
+green = 192
+blue = 160
+
+[colors."K"]
+red = 106
+green = 138
+blue = 96
+
+[colors."L"]
+red = 224
+green = 216
+blue = 240
+
+[colors."M"]
+red = 138
+green = 160
+blue = 176
+
+[colors."N"]
+red = 176
+green = 160
+blue = 144
+
+[colors."O"]
+red = 93
+green = 98
+blue = 92
+
+[colors."P"]
+red = 80
+green = 64
+blue = 46
+
+[colors."Q"]
+red = 216
+green = 208
+blue = 224
+

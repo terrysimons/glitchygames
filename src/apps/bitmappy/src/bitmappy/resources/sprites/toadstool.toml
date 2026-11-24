@@ -1,23 +1,28 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "animated_sprite"
+profile = "8-bit+"
 pixels = """
 ................
 ................
-.....aaaaaa.....
-...aaaaaaaaaa...
-..aaaAaaAaAaaa..
-.aaaaaaaaaaaaaa.
-.aaaAaaaAaaAaaa.
-.aaaaaaaaaaaaaa.
-..aaaaaaaaaaaa..
+.....abbccd.....
+...eabbccccdd...
+..eefgccgcgchi..
+.aeecccccccjhhi.
+.eecgcccgcjghhi.
+.eccccccccjhhii.
+..dkkkkiiiiill..
 ................
-....AAAAAAAA....
-....AAAAAAAA....
-...AAAAAAAAAA...
-...AAAAAAAAAA...
-...AAAAAAAAAA...
-....AAAAAAAA....
-.....AAAAAA.....
+....mmmmmmnn....
+....oppqqqrr....
+...opppqqqrrn...
+...oppqqqqrrn...
+...ppqqqqrrnn...
+....pqqqrrnn....
+.....qqrrnn.....
 ................
 """
 
@@ -27,9 +32,104 @@ offset_y = 0
 width = 16
 height = 18
 
-
 [colors]
-"█" = { red = 255, green = 0, blue = 255, alpha = 255 }
-"." = { red = 0, green = 0, blue = 0 }
-"a" = { red = 255, green = 0, blue = 0 }
-"A" = { red = 255, green = 255, blue = 255 }
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
+[colors."."]
+red = 0
+green = 0
+blue = 0
+
+[colors."a"]
+red = 255
+green = 176
+blue = 160
+
+[colors."b"]
+red = 255
+green = 103
+blue = 80
+
+[colors."c"]
+red = 236
+green = 57
+blue = 39
+
+[colors."d"]
+red = 203
+green = 31
+blue = 26
+
+[colors."e"]
+red = 255
+green = 140
+blue = 120
+
+[colors."f"]
+red = 247
+green = 79
+blue = 57
+
+[colors."g"]
+red = 244
+green = 240
+blue = 246
+
+[colors."h"]
+red = 179
+green = 22
+blue = 21
+
+[colors."i"]
+red = 116
+green = 12
+blue = 7
+
+[colors."j"]
+red = 221
+green = 41
+blue = 30
+
+[colors."k"]
+red = 147
+green = 16
+blue = 14
+
+[colors."l"]
+red = 58
+green = 10
+blue = 0
+
+[colors."m"]
+red = 102
+green = 90
+blue = 111
+
+[colors."n"]
+red = 74
+green = 60
+blue = 82
+
+[colors."o"]
+red = 255
+green = 255
+blue = 244
+
+[colors."p"]
+red = 249
+green = 235
+blue = 212
+
+[colors."q"]
+red = 217
+green = 201
+blue = 189
+
+[colors."r"]
+red = 161
+green = 149
+blue = 160
+
