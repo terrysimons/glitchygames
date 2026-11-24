@@ -11,6 +11,7 @@ away.
 
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 import pygame
@@ -102,7 +103,8 @@ EMOTE_SCANCODES: Final[tuple[int, ...]] = (
     pygame.KSCAN_9,
     pygame.KSCAN_0,
 )
-EMOTE_OF_SCANCODE: Final[dict[int, str]] = dict(zip(EMOTE_SCANCODES, EMOTE_NAMES, strict=True))
+# Read-only: process state no code may change (tests/test_process_state_guard.py)
+EMOTE_OF_SCANCODE: Final = MappingProxyType(dict(zip(EMOTE_SCANCODES, EMOTE_NAMES, strict=True)))
 SWITCH_SCANCODE: Final = pygame.KSCAN_TAB
 
 # The fly key: held with a direction the owl flies that way, held alone it hovers in place
