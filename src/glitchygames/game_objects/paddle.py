@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Self, override
 import pygame
 from pygame import draw
 
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.game_objects.sprite_file_look import SpriteFileLook
 from glitchygames.movement import Horizontal, Vertical
 from glitchygames.movement.speed import Speed
@@ -107,17 +108,17 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
         """
         if self._sprite_look is not None and self._sprite_look.advance(dt):
             self._sprite_look.draw_onto(image=self.image, tint=self._color)
-            self.dirty = 1
+            mark_dirty_for_redraw(self)
 
     def move_horizontal(self: Self) -> None:
         """Move the paddle horizontally."""
         self.rect.x += self._move.current_speed
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def move_vertical(self: Self) -> None:
         """Move the paddle vertically."""
         self.rect.y += self._move.current_speed
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def is_at_bottom_of_screen(self: Self) -> bool:
         """Check if the paddle is at the bottom of the screen.
@@ -221,17 +222,17 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
     def left(self: Self) -> None:
         """Move left."""
         self._move.left()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def right(self: Self) -> None:
         """Move right."""
         self._move.right()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def stop(self: Self) -> None:
         """Stop moving."""
         self._move.stop()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def speed_up(self: Self) -> None:
         """Speed up."""
@@ -254,7 +255,7 @@ class HorizontalPaddle(BasePaddle[Horizontal]):
         # Clamped here, in game logic, so the frame's collision sees the paddle on screen
         # (update() runs in the render phase, after collision: the pose rule, CLAUDE.md)
         self._clamp_to_screen()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
 
 class VerticalPaddle(BasePaddle[Vertical]):
@@ -320,17 +321,17 @@ class VerticalPaddle(BasePaddle[Vertical]):
     def up(self: Self) -> None:
         """Move up."""
         self._move.up()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def down(self: Self) -> None:
         """Move down."""
         self._move.down()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def stop(self: Self) -> None:
         """Stop moving."""
         self._move.stop()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     def speed_up(self: Self) -> None:
         """Speed up."""
@@ -353,4 +354,4 @@ class VerticalPaddle(BasePaddle[Vertical]):
         # Clamped here, in game logic, so the frame's collision sees the paddle on screen
         # (update() runs in the render phase, after collision: the pose rule, CLAUDE.md)
         self._clamp_to_screen()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)

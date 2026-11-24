@@ -14,6 +14,7 @@ import pygame
 from pygame import Rect
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
@@ -527,7 +528,7 @@ class ColorWellSprite(BitmappySprite):
             self.alpha = active_color[3]
         else:
             self.alpha = 255  # Default to fully opaque if not specified
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def update_nested_sprites(self: Self) -> None:

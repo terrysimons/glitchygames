@@ -122,9 +122,13 @@ dirty, and the background under where they were:
 - **Any other sprite** keeps pygame's default `dirty = 1` and is marked `dirty = 1` again whenever
   its picture or place changes (where it swaps its `image` or moves its `rect`); the group draws
   it and clears the mark. Hiding or showing needs nothing more: pygame's `visible` setter marks it.
-  Never clear the mark yourself after changing the picture (the group would never draw it), and
-  leave a hidden sprite at `dirty = 0` (the group clears a mark only when it draws, so a hidden
-  dirty sprite redraws its area every frame).
+  Never clear the mark yourself after changing the picture (the group would never draw it). A
+  hidden sprite at `dirty = 1` costs one needless repaint of its area (the group clears a 1
+  whether or not the sprite is shown); only one at `dirty = 2` repaints every frame.
+- **The engine's own marks** (a frame or look change, a tween step, world positioning, a forced
+  redraw) go through `glitchygames.dirty_marks.mark_dirty_for_redraw`, which marks a clean sprite
+  `dirty = 1` and never lowers a `dirty = 2` pin
+  (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
 - **The scene** marks every sprite dirty once, on the frame after it becomes active or after
   `SceneManager._force_scene_redraw` (`Scene.dirty`), then not again; becoming active also
   repaints its whole background and presents the whole surface once.

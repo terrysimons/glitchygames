@@ -367,6 +367,25 @@ class TestGhostSprite:
         ghost.update()
         assert ghost.dirty == 1
 
+    def test_a_new_image_keeps_a_pinned_ghost_pinned(self):
+        """A ghost at dirty 2 (redrawn every frame) is still at 2 after its image changes."""
+        track = GhostTrack(
+            samples=(
+                sample(seconds=0.0, x=0.0, appearance={'frame': 0}),
+                sample(seconds=1.0, x=0.0, appearance={'frame': 1}),
+            )
+        )
+        ghost = GhostSprite(track=track, image_for=plain_image)
+        scene = GameTimedStandIn(game_time=0.0)
+        ghost.scene = scene
+        ghost.update()
+        image_before = ghost.image
+        ghost.dirty = 2
+        scene.game_time = 1.0
+        ghost.update()
+        assert ghost.image is not image_before
+        assert ghost.dirty == 2
+
     def test_update_nested_sprites_does_nothing(self):
         """Scene.update() calls it on every sprite; a ghost has no nested sprites."""
         track = GhostTrack(samples=(sample(seconds=0.0, x=0.0),))

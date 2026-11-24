@@ -12,6 +12,7 @@ import pygame
 from pygame import Rect
 
 from glitchygames import clock
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font, relative_font, render_label
 from glitchygames.input.state import current_input
@@ -372,9 +373,9 @@ class InputDialog(BitmappySprite):
         )
 
         # Mark components as dirty
-        self.dialog_text_sprite.dirty = 1
-        self.cancel_button.dirty = 1
-        self.confirm_button.dirty = 1
+        mark_dirty_for_redraw(self.dialog_text_sprite)
+        mark_dirty_for_redraw(self.cancel_button)
+        mark_dirty_for_redraw(self.confirm_button)
 
         # Blit to self.image instead of self.screen
         self.image.blit(

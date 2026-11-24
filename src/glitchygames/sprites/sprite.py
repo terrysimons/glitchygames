@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 import pygame
 
 from glitchygames.checks import required
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViewsABC
 from glitchygames.render_target import display_surface
@@ -248,7 +249,7 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
 
         """
         self.rect.width = new_width
-        self.dirty = 1 if not self.dirty else self.dirty
+        mark_dirty_for_redraw(self)
 
     @property
     def height(self: Self) -> int | float:
@@ -269,7 +270,7 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
 
         """
         self.rect.height = new_height
-        self.dirty = 1 if not self.dirty else self.dirty
+        mark_dirty_for_redraw(self)
 
     def dt_tick(self: Self, dt: float) -> None:
         """Update the sprite's delta time.

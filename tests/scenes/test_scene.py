@@ -3351,3 +3351,43 @@ class TestMissingDisplaySurfaceStopsTheScene:
 
         with pytest.raises(MissingValueError, match=f'^{re.escape(NO_DISPLAY_SURFACE)}$'):
             scene.background_pattern = BackgroundPattern.CHANNEL_THREE
+
+
+class _PlayerScene(Scene):
+    """A scene with a screen-space ``player`` sprite in the given dirty mode."""
+
+    def __init__(self, *, player_mode: int) -> None:
+        self.player_mode = player_mode
+        super().__init__()
+
+    def setup(self) -> None:
+        """Add the player, in its mode."""
+        self.player = RecordingSprite(name='player')
+        self.all_sprites.add(self.player)
+        self.player.dirty = self.player_mode
+
+
+class TestTransitionCaptureKeepsThePlayersMode:
+    """The screenshots of a transition hide the player, then give it back its own mode.
+
+    A player at 0 or 1 is marked to draw once (it was hidden, then shown); one pinned at 2 stays
+    pinned. The capture used to leave every player at 2
+    (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
+    """
+
+    @pytest.mark.parametrize(('before', 'after'), [(0, 1), (1, 1), (2, 2)])
+    def test_both_players_keep_their_mode(self, mocker, before, after):
+        """The leaving and the arriving player end the capture in their own mode."""
+        scene_manager = SceneManager()
+        leaving = _PlayerScene(player_mode=before)
+        scene_manager.switch_to_scene(leaving)
+        leaving.player.dirty = before
+        arriving = _PlayerScene(player_mode=before)
+
+        scene_manager._start_transition(arriving, mocker.Mock())
+
+        assert scene_manager.active_scene is arriving
+        assert leaving.player.dirty == after
+        assert arriving.player.dirty == after
+        assert leaving.player.visible
+        assert arriving.player.visible

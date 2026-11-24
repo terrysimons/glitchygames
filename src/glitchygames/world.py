@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import pygame
 
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.pixel_snap import PixelSnapMode, resolve_snap_mode, snap_to_pixel
 
 if TYPE_CHECKING:
@@ -24,10 +25,6 @@ _scenes_warned_about_double_update: weakref.WeakSet[Scene] = weakref.WeakSet()
 
 # Sprites this far outside the screen still count as visible, so they never pop in at the edge
 CULL_MARGIN_PIXELS = 32
-
-# pygame DirtySprite.dirty values: redraw once, and redraw every frame
-DIRTY_REDRAW_ONCE = 1
-DIRTY_ALWAYS_REDRAW = 2
 
 
 class CoordinateSpace(enum.Enum):
@@ -230,8 +227,7 @@ def position_world_sprites(
         if positioned_sprite.rect.topleft != new_topleft:
             positioned_sprite.rect.topleft = new_topleft
             # dirty == 2 sprites already redraw every frame; keep their mode
-            if positioned_sprite.dirty != DIRTY_ALWAYS_REDRAW:
-                positioned_sprite.dirty = DIRTY_REDRAW_ONCE
+            mark_dirty_for_redraw(positioned_sprite)
         # Looked up by name: a world sprite need not declare hidden (World Space)
         is_visible = positioned_sprite.rect.colliderect(cull_rect) and not getattr(
             sprite, 'hidden', False

@@ -20,6 +20,7 @@ from glitchygames.collision import CollisionManager
 from glitchygames.color import BLACK, RGB_COMPONENT_COUNT, RGBA_COMPONENT_COUNT
 from glitchygames.debug import DebugFrameInfo, DebugOverlay
 from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
 from glitchygames.engine_context import ContextSlot, current_context
@@ -980,6 +981,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         # Looked up by name: player is the game's own attribute, which a scene may not have
         old_player = getattr(self.active_scene, 'player', None) if self.active_scene else None
+        # Its own dirty mode, given back after the capture (hiding and showing it write dirty)
+        old_player_mode = old_player.dirty if old_player is not None else None
         old_player_was_hidden = self._hide_world_player_for_capture(old_player)
 
         # Clear a WORLD shake so the old-floor screenshot is unshaken.
@@ -1008,7 +1011,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if old_player is not None:
                 # Not updated (dirty 0 above, so Scene.update skips its pose), but marked now:
                 # the group erases where the hidden player was drawn
-                old_player.dirty = 1
+                mark_dirty_for_redraw(old_player)
             outgoing_scene.render(screen)
         old_surface = self.screen.copy() if self.screen else pygame.Surface((800, 600))
         if old_player is not None:
@@ -1018,7 +1021,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 self._restore_world_player_after_capture(
                     player=old_player, was_hidden=old_player_was_hidden
                 )
-            old_player.dirty = 2
+            # Its own mode back, marked so it is drawn again: a pinned player stays pinned
+            old_player.dirty = old_player_mode
+            mark_dirty_for_redraw(old_player)
         return old_surface
 
     @staticmethod
@@ -1071,6 +1076,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             camera = self.active_scene.camera
             # Looked up by name: player is the game's own attribute, which a scene may not have
             player = getattr(self.active_scene, 'player', None)
+            # Its own dirty mode, given back after the capture (hiding and showing it write dirty)
+            player_mode = player.dirty if player is not None else None
             # A world-space player is hidden with hidden (positioning then culls it); a
             # screen-space player's visible is written directly, as it always was
             player_was_hidden = self._hide_world_player_for_capture(player)
@@ -1102,7 +1109,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if player is not None:
                 # Not updated (dirty 0 above), but marked now: the group erases where the
                 # hidden player was drawn
-                player.dirty = 1
+                mark_dirty_for_redraw(player)
             self.active_scene.render(self.screen)
             # Restore the player for when gameplay resumes
             if player is not None:
@@ -1112,7 +1119,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     self._restore_world_player_after_capture(
                         player=player, was_hidden=player_was_hidden
                     )
-                player.dirty = 2
+                # Its own mode back, marked so it is drawn again: a pinned player stays pinned
+                player.dirty = player_mode
+                mark_dirty_for_redraw(player)
         return self.screen.copy() if self.screen else pygame.Surface((800, 600))
 
     def _finalize_transition(self: Self) -> None:
@@ -1122,7 +1131,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # a transition never finishes without one)
         if self.active_scene:  # pragma: no branch - see above
             for sprite in self.active_scene.all_sprites:
-                sprite.dirty = max(sprite.dirty, 1)
+                mark_dirty_for_redraw(sprite)
 
     @property
     def in_playback_scope(self: Self) -> bool:
@@ -3638,7 +3647,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # without a dirty mark (glitchygames.testing.full_repaint finds those)
         if self.dirty:
             for sprite in self.all_sprites:
-                sprite.dirty = 1 if not sprite.dirty else sprite.dirty
+                mark_dirty_for_redraw(sprite)
             self.dirty = 0
 
     def light_sprites(self: Self) -> None:

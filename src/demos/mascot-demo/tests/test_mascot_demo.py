@@ -23,6 +23,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites import AnimatedSprite
+from glitchygames.testing.full_repaint import differing_area, full_repaint
 from tests.demo_runs import engine_run_environment, run_demo_main
 
 if TYPE_CHECKING:
@@ -873,6 +874,35 @@ def test_the_screen_shows_the_owl_pixels_and_the_name(scene: mascot_demo.Game) -
         for x_position in range(name_area.left, name_area.right)
         for y_position in range(name_area.top, name_area.bottom)
     )
+
+
+@pytest.mark.draws_frames
+def test_a_walking_owl_equals_a_full_repaint_on_every_frame(scene: mascot_demo.Game) -> None:
+    """The owl, pinned at dirty 2, animates and moves by its rect; no frame shows a stale owl.
+
+    A frame change used to drop the pin to dirty 1, so after one draw the owl was clean and its
+    moves left the old pixels on screen
+    (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
+    """
+    assert scene.screen is not None
+    hold(pygame.KSCAN_RIGHT, pygame.KSCAN_DOWN)
+    frame_changes = 0
+    moves = 0
+    for _ in range(90):
+        owl = scene.active_owl
+        shown_before = (owl.current_animation, owl.frame_manager.current_frame)
+        center_before = owl.rect.center
+        frame(scene, seconds=1 / 60)
+        scene.render(scene.screen)
+        frame_changes += (owl.current_animation, owl.frame_manager.current_frame) != shown_before
+        moves += owl.rect.center != center_before
+        repainted = full_repaint(scene=scene, background=scene.background)
+
+        assert differing_area(drawn=scene.screen, repainted=repainted) is None
+        assert owl.dirty == 2
+    # The hazard was reached: the owl changed frames and moved, many times
+    assert frame_changes > 5
+    assert moves > 60
 
 
 @pytest.mark.draws_frames

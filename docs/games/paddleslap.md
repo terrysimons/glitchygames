@@ -319,8 +319,9 @@ Background
 
 Dirty rendering
 :   All sprites live in one `pygame.sprite.LayeredDirty` (`all_sprites`). The ball and the
-    paddles set `dirty = 1` in every `dt_tick`, so they are redrawn every frame (the ball's
-    constructor also sets `dirty = 2`, which its first tick replaces).
+    paddles mark themselves dirty in every `dt_tick`, so they are redrawn every frame (the
+    ball's constructor pins it at `dirty = 2`, which its ticks keep: the engine's marks never
+    lower a pin, `glitchygames.dirty_marks`).
 
 Pose
 :   Neither sprite changes its image with its state (a ball's image changes only when its

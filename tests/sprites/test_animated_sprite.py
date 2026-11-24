@@ -5950,6 +5950,105 @@ class TestLookAtOnceAndTintedFrames:
         assert sprite.apply_lighting() is False
 
 
+def _show_frame_one(sprite: AnimatedSprite) -> None:
+    sprite.set_frame(1)
+
+
+def _mirror(sprite: AnimatedSprite) -> None:
+    sprite.mirrored = True
+
+
+def _tint(sprite: AnimatedSprite) -> None:
+    sprite.tint = Tint(color=(255, 255, 255))
+
+
+def _fade(sprite: AnimatedSprite) -> None:
+    sprite.alpha = 100
+
+
+def _set_the_whole_look(sprite: AnimatedSprite) -> None:
+    sprite.set_look(mirrored=True, tint=Tint(color=(255, 0, 0)), alpha=50)
+
+
+def _play_through_time(sprite: AnimatedSprite) -> None:
+    sprite.play()
+    # Frames last 0.1 s: three updates of 0.05 s leave it on frame 1
+    for _ in range(3):
+        sprite.update(0.05)
+
+
+def _switch_animation(sprite: AnimatedSprite) -> None:
+    sprite.set_animation('rest')
+
+
+def _rescale(sprite: AnimatedSprite) -> None:
+    sprite.scale = 2
+
+
+# Every change that rebuilds an animated sprite's image during frame logic
+IMAGE_CHANGES = (
+    _show_frame_one,
+    _mirror,
+    _tint,
+    _fade,
+    _set_the_whole_look,
+    _play_through_time,
+    _switch_animation,
+    _rescale,
+)
+
+
+class TestAPinnedSpriteStaysPinned:
+    """A sprite at dirty 2 (redrawn every frame) stays at 2 through any frame or look change.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+
+    @staticmethod
+    def _walker() -> AnimatedSprite:
+        sprite = AnimatedSprite(groups=None)
+        sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
+        sprite.set_animation('walk')
+        return sprite
+
+    @pytest.mark.parametrize('change', IMAGE_CHANGES, ids=lambda change: change.__name__)
+    def test_a_pinned_sprite_stays_at_two(self, change):
+        """The change rebuilds image, and the sprite is still redrawn every frame."""
+        sprite = self._walker()
+        before = sprite.image
+        sprite.dirty = 2
+
+        change(sprite)
+
+        assert sprite.image is not before
+        assert sprite.dirty == 2
+
+    @pytest.mark.parametrize('change', IMAGE_CHANGES, ids=lambda change: change.__name__)
+    def test_a_clean_sprite_is_marked_to_redraw_once(self, change):
+        """An unmarked sprite is marked dirty 1 by the same change: drawn once, then clean."""
+        sprite = self._walker()
+        sprite.dirty = 0
+
+        change(sprite)
+
+        assert sprite.dirty == 1
+
+    def test_playing_frames_change_while_the_pin_holds(self):
+        """update(dt) plays through both frames, and dirty is 2 after every one of them."""
+        sprite = self._walker()
+        sprite.play()
+        sprite.is_looping = True
+        sprite.dirty = 2
+        frames_seen = set()
+
+        for _ in range(6):
+            sprite.update(0.05)
+            frames_seen.add(sprite.frame_manager.current_frame)
+            assert sprite.dirty == 2
+
+        assert frames_seen == {0, 1}
+
+
 class TestAnimatedSpriteSaveIsWholeOrNothing:
     """An interrupted save leaves the earlier file as it was.
 

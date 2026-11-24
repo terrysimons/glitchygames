@@ -36,9 +36,9 @@ materials layer). Then the sprite shows it (`AnimatedSprite.apply_lighting`): wh
 its look or its quantized light key changed since it was last lit (or image is no longer the
 lit one: the game or a rebuild replaced it), its `image` becomes `lit_frame_with_look()`,
 computed once, and it is marked dirty for the repaint (a sprite at dirty 2 stays at 2; a hidden
-one is left unmarked, as the group never clears a hidden sprite's mark, and showing it marks
-it). A sprite no longer lit (excluded, the lights removed, gone from the scene) is handed None
-and gets its unlit image back. A binding is per-sprite state the step sets; nothing here is
+one is left unmarked, sparing one needless repaint of its area, and showing it marks it). A
+sprite no longer lit (excluded, the lights removed, gone from the scene) is handed None and gets
+its unlit image back. A binding is per-sprite state the step sets; nothing here is
 module state. A Scene subclass whose `update()` skips `super().update()` is still lit: the step
 is the engine's, not `update()`'s.
 

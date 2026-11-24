@@ -4542,3 +4542,82 @@ class TestLabelsShareOneBaseline:
         )
 
         assert _first_letter_bottom_row(first.image) == _first_letter_bottom_row(second.image)
+
+
+def _move_right(widget):
+    widget.x = 30
+
+
+def _move_down(widget):
+    widget.y = 50
+
+
+def _press(widget):
+    widget.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
+
+
+def _release(widget):
+    widget.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
+
+
+def _recolor(widget):
+    widget.active_color = (10, 200, 30)
+
+
+@pytest.mark.parametrize(
+    ('make_widget', 'change'),
+    [
+        (_button, _move_right),
+        (_button, _move_down),
+        (_button, _press),
+        (_button, _release),
+        (_checkbox, _release),
+        (_color_well, _recolor),
+        (_text_box_sprite, _press),
+        (_text_box_sprite, _release),
+    ],
+    ids=[
+        'button x',
+        'button y',
+        'button press',
+        'button release',
+        'checkbox toggle',
+        'color well color',
+        'text box press',
+        'text box release',
+    ],
+)
+def test_a_pinned_widget_stays_pinned(make_widget, change):
+    """A widget a game pins at dirty 2 is still at 2 after the change; a clean one is marked 1.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    pinned = make_widget()
+    pinned.dirty = 2
+    clean = make_widget()
+    clean.dirty = 0
+
+    change(pinned)
+    change(clean)
+
+    assert pinned.dirty == 2
+    assert clean.dirty == 1
+
+
+def test_an_input_dialogs_update_keeps_its_pinned_parts_pinned():
+    """The dialog marks its text and buttons each update; a part pinned at 2 stays at 2."""
+    dialog = _input_dialog()
+    parts = (dialog.dialog_text_sprite, dialog.cancel_button, dialog.confirm_button)
+    for part in parts:
+        part.dirty = 2
+
+    dialog.update()
+
+    assert [part.dirty for part in parts] == [2, 2, 2]
+
+    for part in parts:
+        part.dirty = 0
+
+    dialog.update()
+
+    assert [part.dirty for part in parts] == [1, 1, 1]

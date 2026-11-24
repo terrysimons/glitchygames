@@ -1151,7 +1151,7 @@ def test_a_lit_sprite_pinned_at_dirty_2_stays_pinned():
 
 
 def test_a_hidden_lit_sprite_is_relit_but_not_marked():
-    """A hidden sprite's mark is never cleared by the group: relit, it stays unmarked."""
+    """A hidden sprite relit stays unmarked: a mark would cost a needless repaint of its area."""
     scene = lit_scene(lights=LEFT_POINT)
     hidden = lamp(scene=scene)
     hidden.visible = False

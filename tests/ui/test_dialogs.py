@@ -1258,6 +1258,21 @@ class TestDismissWithPreviousSceneSprites:
 
         assert sprite.dirty == 1
 
+    def test_dismiss_keeps_a_pinned_previous_scene_sprite_pinned(self, previous_scene):
+        """A previous scene's sprite at dirty 2 is still redrawn every frame after the dialog.
+
+        bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+        """
+        (sprite,) = previous_scene.all_sprites.sprites()
+        sprite.dirty = 2
+        dialog = InputConfirmationDialogScene(
+            previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty()
+        )
+
+        dialog.dismiss()
+
+        assert sprite.dirty == 2
+
 
 class TestBaseOnConfirmEventIsinstance:
     """Test InputConfirmationDialogScene.on_confirm_event isinstance branches (lines 242-254)."""

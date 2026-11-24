@@ -21,15 +21,13 @@ import pygame
 
 from glitchygames.animation import AnimationStateMachine
 from glitchygames.collision.bounds import trims_transparent_hitbox
-
-# YAML support removed - TOML only
-# Import constants
 from glitchygames.color import (
     MAGENTA_TRANSPARENCY_KEY,
     MAX_COLOR_CHANNEL_VALUE,
     MAX_PER_PIXEL_ALPHA,
     RGBA_COMPONENT_COUNT,
 )
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.output_files import write_text_whole
 
 from . import sprite_toml
@@ -1102,7 +1100,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.get_current_frame() is None:
             return
         self.image = self._frame_logic_image()
-        self.dirty = 1
+        # A sprite pinned at dirty 2 stays pinned
+        mark_dirty_for_redraw(self)
 
     def _frame_logic_image(self: Self) -> pygame.Surface:
         """Return the image a frame or look change shows during frame logic.
@@ -1223,11 +1222,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _mark_dirty_for_redraw(self: Self) -> None:
         """Mark a shown sprite for the group to redraw, keeping one pinned at dirty 2 there.
 
-        A hidden sprite is left unmarked: the group never clears a hidden sprite's mark, so it
-        would repaint its area every frame; showing it again (pygame's visible setter) marks it.
+        A hidden sprite is left unmarked: a hidden sprite at dirty 1 costs one needless repaint
+        of its area (the group clears a 1 whether or not the sprite is shown); only one at dirty
+        2 repaints every frame. Showing it again (pygame's visible setter) marks it.
         """
-        if self.visible and not self.dirty:
-            self.dirty = 1
+        if self.visible:
+            mark_dirty_for_redraw(self)
 
     @staticmethod
     def _create_optimized_surface(frame: SpriteFrame) -> pygame.Surface:
@@ -3477,8 +3477,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Update frame tracking
         self._last_drawn_frame = current_frame_key
 
-        # Mark as dirty for pygame's dirty sprite system
-        self.dirty = 1
+        # Mark as dirty for pygame's dirty sprite system; a sprite pinned at dirty 2 stays pinned
+        mark_dirty_for_redraw(self)
 
         # Runs on every frame change of every playing sprite: read the arguments only for DEBUG
         if self.log.isEnabledFor(logging.DEBUG):

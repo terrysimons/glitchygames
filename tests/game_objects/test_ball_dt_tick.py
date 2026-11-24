@@ -56,3 +56,18 @@ class TestBallDtTick:
         # The engine draws the ball at its snapped world position
         assert drawn_position(ball) == (round(expected_x), round(expected_y))
         assert ball.alive()
+
+
+def test_the_ball_stays_pinned_through_its_ticks():
+    """The ball pins itself at dirty 2 (always redrawn); a tick never unpins it.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    ball = BallSprite()
+    ball.world_x = CENTER_X
+    ball.world_y = CENTER_Y
+    assert ball.dirty == 2
+
+    for _ in range(3):
+        ball.dt_tick(1.0 / FRAMES_PER_SECOND)
+        assert ball.dirty == 2

@@ -69,6 +69,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict, field_serializer, field_validator, model_validator
 
 from glitchygames.checks import required
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.scenes import SceneManager
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import frozen_json_value, thawed_json_value
@@ -446,8 +447,7 @@ class GhostSprite(pygame.sprite.DirtySprite):
         # The size follows the image; the engine owns the position (rect.topleft)
         rect = required(self.rect, what="the ghost's rect")
         rect.size = image.get_size()
-        if self.dirty == 0:
-            self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @property
     def world_x(self: Self) -> float:

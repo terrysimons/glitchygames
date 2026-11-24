@@ -14,6 +14,7 @@ from pygame import Rect
 from glitchygames import clock
 from glitchygames.clipboard import ClipboardUnavailableError, system_clipboard
 from glitchygames.color import WHITE
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
     TextFont,
@@ -574,7 +575,7 @@ class TextBoxSprite(BitmappySprite):
 
         """
         self.background_color = (128, 128, 128)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
@@ -585,7 +586,7 @@ class TextBoxSprite(BitmappySprite):
 
         """
         self.background_color = (0, 0, 0)
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
 
 class Scrollbar:

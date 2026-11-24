@@ -789,3 +789,67 @@ class TestVerticalPaddleSpeedUp:
 
         assert paddle._move.speed.y > original_speed_y
         assert paddle._move.current_speed == paddle._move.speed.y
+
+
+def _horizontal_paddle() -> HorizontalPaddle:
+    return HorizontalPaddle(
+        name='test_horizontal',
+        size=(SIZE_100, SIZE_20),
+        position=(POS_200, POS_300),
+        color=(0, 255, 0),
+        speed=5,
+    )
+
+
+def _vertical_paddle() -> VerticalPaddle:
+    return VerticalPaddle(
+        name='test_vertical',
+        size=(SIZE_20, SIZE_100),
+        position=(POS_200, POS_300),
+        color=(0, 0, 255),
+        speed=5,
+    )
+
+
+@pytest.mark.parametrize(
+    ('make_paddle', 'step'),
+    [
+        (_horizontal_paddle, HorizontalPaddle.left),
+        (_horizontal_paddle, HorizontalPaddle.right),
+        (_horizontal_paddle, HorizontalPaddle.stop),
+        (_horizontal_paddle, lambda paddle: paddle.dt_tick(1.0)),
+        (_horizontal_paddle, HorizontalPaddle.move_horizontal),
+        (_vertical_paddle, VerticalPaddle.up),
+        (_vertical_paddle, VerticalPaddle.down),
+        (_vertical_paddle, VerticalPaddle.stop),
+        (_vertical_paddle, lambda paddle: paddle.dt_tick(1.0)),
+        (_vertical_paddle, VerticalPaddle.move_vertical),
+    ],
+    ids=[
+        'left',
+        'right',
+        'horizontal stop',
+        'horizontal dt_tick',
+        'move_horizontal',
+        'up',
+        'down',
+        'vertical stop',
+        'vertical dt_tick',
+        'move_vertical',
+    ],
+)
+def test_a_pinned_paddle_stays_pinned(make_paddle, step):
+    """A paddle a game pins at dirty 2 is still at 2 after any move; a clean one is marked 1.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    pinned = make_paddle()
+    pinned.dirty = 2
+    clean = make_paddle()
+    clean.dirty = 0
+
+    step(pinned)
+    step(clean)
+
+    assert pinned.dirty == 2
+    assert clean.dirty == 1

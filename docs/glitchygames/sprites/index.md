@@ -102,7 +102,8 @@ it.
   kept for the last tint drawn (a flash switched off and on reuses it); a faded frame is a new
   copy each time it is built.
 
-Setting any of them to a new value rebuilds `image` once and marks the sprite dirty;
+Setting any of them to a new value rebuilds `image` once and marks the sprite dirty (a sprite
+pinned at `dirty = 2` stays pinned, as it does through a frame change);
 `set_look(mirrored=..., tint=..., alpha=...)` sets all three with one rebuild. None changes
 `rect` or `visible`, so recordings (sprite ids, rects and visibility) are unchanged. With no look,
 `image` is `unlit_frame_surface()` itself. A game sets these instead of flipping, tinting or

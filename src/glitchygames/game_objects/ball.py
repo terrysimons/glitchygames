@@ -21,6 +21,7 @@ from glitchygames.collision.detection import get_collision_rect, snapped_world_p
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.collision.solids import entered_from_left
 from glitchygames.color import WHITE
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.game_objects.sprite_file_look import SpriteFileLook
 from glitchygames.movement import Speed
 
@@ -764,8 +765,8 @@ class BallSprite(Sprite):
         self.world_x += self.speed.x * dt
         self.world_y += self.speed.y * dt
 
-        # Ensure the ball is marked as dirty for redrawing
-        self.dirty = 1
+        # Ensure the ball is marked as dirty for redrawing (it is pinned at 2 from __init__)
+        mark_dirty_for_redraw(self)
 
         # A sprite file's animation plays by the ball's own time, redrawn when its frame changes
         if self._sprite_look is not None and self._sprite_look.advance(dt):
