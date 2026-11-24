@@ -1,3 +1,7 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "Grimwire"
 profile = "16-bit+"
@@ -8,6 +12,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -45,6 +50,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -82,6 +88,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 2
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -119,6 +126,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 3
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -156,6 +164,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -193,6 +202,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_s"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -235,6 +245,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 0
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -272,6 +283,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 1
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -309,6 +321,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 2
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -346,6 +359,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 3
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -383,6 +397,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -420,6 +435,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_se"
 frame_index = 5
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -462,6 +478,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 0
 pixels = """
 @@@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@
@@ -499,6 +516,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 1
 pixels = """
 @@@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@
@@ -536,6 +554,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 2
 pixels = """
 @@@@@@@@@@kooA@@@@@Aook@@@@@@@@@
@@ -573,6 +592,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 3
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -610,6 +630,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 4
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -647,6 +668,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "idle_e"
 frame_index = 5
 pixels = """
 @@@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@
@@ -689,6 +711,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 0
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -726,6 +749,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 1
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -763,6 +787,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 2
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -800,6 +825,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 3
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -837,6 +863,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -874,6 +901,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_ne"
 frame_index = 5
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -916,6 +944,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -953,6 +982,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -990,6 +1020,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 2
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -1027,6 +1058,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 3
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -1064,6 +1096,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -1101,6 +1134,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_n"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -1143,6 +1177,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1180,6 +1215,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1217,6 +1253,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 2
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -1254,6 +1291,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 3
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -1291,6 +1329,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -1328,6 +1367,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_nw"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1370,6 +1410,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 0
 pixels = """
 @@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@@
@@ -1407,6 +1448,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 1
 pixels = """
 @@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@@
@@ -1444,6 +1486,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 2
 pixels = """
 @@@@@@@@@kooA@@@@@Aook@@@@@@@@@@
@@ -1481,6 +1524,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 3
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -1518,6 +1562,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 4
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -1555,6 +1600,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_w"
 frame_index = 5
 pixels = """
 @@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@@
@@ -1597,6 +1643,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1634,6 +1681,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1671,6 +1719,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 2
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -1708,6 +1757,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 3
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -1745,6 +1795,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -1782,6 +1833,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "idle_sw"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -1824,6 +1876,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -1861,6 +1914,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -1898,6 +1952,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -1935,6 +1990,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 3
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -1972,6 +2028,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -2009,6 +2066,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_s"
 frame_index = 5
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -2051,6 +2109,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 0
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -2088,6 +2147,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 1
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -2125,6 +2185,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 2
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -2162,6 +2223,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 3
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -2199,6 +2261,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -2236,6 +2299,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_se"
 frame_index = 5
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -2278,6 +2342,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 0
 pixels = """
 @@@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@
@@ -2315,6 +2380,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 1
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -2352,6 +2418,7 @@ AoqRRRqRRRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 2
 pixels = """
 @@@@@@@@@@AA@@@@@@@@@AA@@@@@@@@@
@@ -2389,6 +2456,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 3
 pixels = """
 @@@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@
@@ -2426,6 +2494,7 @@ AoRRRqRRRqoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 4
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -2463,6 +2532,7 @@ AoqRRRqRRRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "walk_e"
 frame_index = 5
 pixels = """
 @@@@@@@@@@AA@@@@@@@@@AA@@@@@@@@@
@@ -2505,6 +2575,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 0
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -2542,6 +2613,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 1
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -2579,6 +2651,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 2
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -2616,6 +2689,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 3
 pixels = """
 @@@@@@@@AA@@@@@@@@@@@@@@AA@@@@@@
@@ -2653,6 +2727,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -2690,6 +2765,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_ne"
 frame_index = 5
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -2732,6 +2808,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -2769,6 +2846,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -2806,6 +2884,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -2843,6 +2922,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 3
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -2880,6 +2960,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -2917,6 +2998,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_n"
 frame_index = 5
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -2959,6 +3041,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -2996,6 +3079,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -3033,6 +3117,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -3070,6 +3155,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 3
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -3107,6 +3193,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -3144,6 +3231,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_nw"
 frame_index = 5
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -3186,6 +3274,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 0
 pixels = """
 @@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@@
@@ -3223,6 +3312,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 1
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -3260,6 +3350,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 2
 pixels = """
 @@@@@@@@@AA@@@@@@@@@AA@@@@@@@@@@
@@ -3297,6 +3388,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 3
 pixels = """
 @@@@@@@@@@AA@@@@@@@AA@@@@@@@@@@@
@@ -3334,6 +3426,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 4
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -3371,6 +3464,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_w"
 frame_index = 5
 pixels = """
 @@@@@@@@@AA@@@@@@@@@AA@@@@@@@@@@
@@ -3413,6 +3507,7 @@ frame_interval = 0.12
 loop = true
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -3450,6 +3545,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -3487,6 +3583,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -3524,6 +3621,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 3
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@AA@@@@@@@@
@@ -3561,6 +3659,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -3598,6 +3697,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "walk_sw"
 frame_index = 5
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -3640,6 +3740,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 0
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -3677,6 +3778,7 @@ AoPPhRhHvvvvvvvvvvvvvvvvHhRhPPoA
 """
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -3714,6 +3816,7 @@ AoPoPhhHHHhhvvvvvvvvPPpHHhhPoPoA
 """
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 2
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -3751,6 +3854,7 @@ AAoAAoAAoVPPPPPddpppppvoAAoAAoAA
 """
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 3
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -3788,6 +3892,7 @@ AAA@@@@AoBBBBoAAAAoBBBBoA@@@@AAA
 """
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -3825,6 +3930,7 @@ AAoA@A@@AoVvPpppppppvvoA@@A@AoAA
 """
 
 [[animation.frame]]
+namespace = "fly_s"
 frame_index = 5
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -3867,6 +3973,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 0
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -3904,6 +4011,7 @@ AAohPRRhhvvVVvhhhPPBPvvvvhPoA@@@
 """
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 1
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -3941,6 +4049,7 @@ AAoPoPhPhhHHHVvvvvvvdHHhhvvoA@@@
 """
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 2
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -3978,6 +4087,7 @@ A@AoooRRqooVvvvvPPppvvooA@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 3
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -4015,6 +4125,7 @@ A@@AoooAAooooA@@@AooooA@@@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4052,6 +4163,7 @@ AAoRRRqRRbbbbvvvvvbbbboA@@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_se"
 frame_index = 5
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4094,6 +4206,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 0
 pixels = """
 @@@@@@@@@@kooA@@@@@Aook@@@@@@@@@
@@ -4131,6 +4244,7 @@ AoRqRRRqRRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 1
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -4168,6 +4282,7 @@ AoRRqRRRqRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 2
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -4205,6 +4320,7 @@ AoRRqRRRqRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 3
 pixels = """
 @@@@@@@@@@kooA@@@@@Aook@@@@@@@@@
@@ -4242,6 +4358,7 @@ AAoAooAA@AoBBBBooBBBBoA@@@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 4
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -4279,6 +4396,7 @@ AoRqRRRqRRoovvvvvvvvvvoooA@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_e"
 frame_index = 5
 pixels = """
 @@@@@@@@@kooA@@@@@@@Aook@@@@@@@@
@@ -4321,6 +4439,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 0
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -4358,6 +4477,7 @@ AAouuVvVVvvVVvvvvvvvvvvvvuVoA@@@
 """
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 1
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4395,6 +4515,7 @@ AAoVoVvuuuuuvVvvvvvvVvuvvvvoA@@@
 """
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 2
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4432,6 +4553,7 @@ A@@AoooRqRRVvvvvvvvvvvooA@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 3
 pixels = """
 @@@@@@@kooA@@@@@@@@@@@@Aook@@@@@
@@ -4469,6 +4591,7 @@ A@@AorrrqrrrqroAAooooA@@@@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 4
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4506,6 +4629,7 @@ A@AoRRqRRRbbbbvvvbbbboAA@@@@@@@@
 """
 
 [[animation.frame]]
+namespace = "fly_ne"
 frame_index = 5
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -4548,6 +4672,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 0
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -4585,6 +4710,7 @@ AoVuuvVVvvvvvvvvvvvvvvvvVVvuuVoA
 """
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -4622,6 +4748,7 @@ AoVovuuuvuuuvvvvvvvvvvvvuuuvoVoA
 """
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 2
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -4659,6 +4786,7 @@ AAoAAoAAoVvVvvvvvvvvvvvoAAoAAoAA
 """
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 3
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -4696,6 +4824,7 @@ AAA@@@@@@@@AorrrrrroA@@@@@@@@AAA
 """
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -4733,6 +4862,7 @@ AAoA@A@@AoVvvvvvvvvvvvoA@@A@AoAA
 """
 
 [[animation.frame]]
+namespace = "fly_n"
 frame_index = 5
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -4775,6 +4905,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 0
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -4812,6 +4943,7 @@ AoVuuYcVuuuVVVVvVVVvvvvvvqqUUuuu
 """
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -4849,6 +4981,7 @@ AoVuuyeVVVVVVVVvvvvvvvvvvuuuuuuu
 """
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 2
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -4886,6 +5019,7 @@ AoVVVVuuuuuVVvVVVvvuuuuvvvuuuuuu
 """
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 3
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -4923,6 +5057,7 @@ AoVVuoovVvVVvvvvvvvvvvvovvuVVuuu
 """
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -4960,6 +5095,7 @@ AoVVVuuuvvvvVVVvvvvvvvuuuvVuuuuu
 """
 
 [[animation.frame]]
+namespace = "fly_nw"
 frame_index = 5
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -5002,6 +5138,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 0
 pixels = """
 @@@@@@@@@kooA@@@@@Aook@@@@@@@@@@
@@ -5039,6 +5176,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 1
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -5076,6 +5214,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 2
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -5113,6 +5252,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 3
 pixels = """
 @@@@@@@@@kooA@@@@@Aook@@@@@@@@@@
@@ -5150,6 +5290,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 4
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -5187,6 +5328,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "fly_w"
 frame_index = 5
 pixels = """
 @@@@@@@@kooA@@@@@@@Aook@@@@@@@@@
@@ -5229,6 +5371,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 0
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -5266,6 +5409,7 @@ AoPhhuuYccyYYYYYecCCeyvvvqqVVRhh
 """
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -5303,6 +5447,7 @@ AoPhhvvyeeyhbbPPyeceyvvvvRRRcRhh
 """
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 2
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -5340,6 +5485,7 @@ AoPPRchhhHHCCddPppvHHHhRcRhhhhhh
 """
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 3
 pixels = """
 @@@@@kooA@@@@@@@@@@@@Aook@@@@@@@
@@ -5377,6 +5523,7 @@ AoPPhooPVvPpdppppvvvvvPoPhPRchhh
 """
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 4
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -5414,6 +5561,7 @@ AoPPRPPhPPHddcdpppvHHHhhhRRhhhhh
 """
 
 [[animation.frame]]
+namespace = "fly_sw"
 frame_index = 5
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -5456,6 +5604,7 @@ frame_interval = 0.15
 loop = true
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 0
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -5493,6 +5642,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -5530,6 +5680,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 2
 pixels = """
 @@@@AkQRoA@@AAAAAAAA@@AoRQkA@@@@
@@ -5567,6 +5718,7 @@ AoPPPhRHHHHhdccddccdPPPHHRhPPPoA
 """
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 3
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -5604,6 +5756,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 4
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -5641,6 +5794,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_happy"
 frame_index = 5
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -5683,6 +5837,7 @@ frame_interval = 0.1
 loop = true
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 0
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -5720,6 +5875,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 1
 pixels = """
 @@@@AkQRoAA@@AAAAAAAA@@AAoRQkA@@
@@ -5757,6 +5913,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -5794,6 +5951,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 3
 pixels = """
 @@@@AkQRoAA@@AAAAAAAA@@AAoRQkA@@
@@ -5831,6 +5989,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 4
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -5868,6 +6027,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 5
 pixels = """
 @@@@AkQRoAA@@AAAAAAAA@@AAoRQkA@@
@@ -5905,6 +6065,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 6
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -5942,6 +6103,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_laugh"
 frame_index = 7
 pixels = """
 @@@@AkQRoAA@@AAAAAAAA@@AAoRQkA@@
@@ -5984,6 +6146,7 @@ frame_interval = 0.18
 loop = true
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6021,6 +6184,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 1
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -6058,6 +6222,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 2
 pixels = """
 @@@@@@kooA@@@@@@@@@@@@@@Aook@@@@
@@ -6095,6 +6260,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 3
 pixels = """
 @o8o8oAA@@@@@@@@@@@@@@@@@@AA@@@@
@@ -6132,6 +6298,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 4
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6169,6 +6336,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 5
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@@@Aook@@@@
@@ -6206,6 +6374,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 6
 pixels = """
 @@@@kooA@@@@@@@@@@@@@@Aook@@@@@@
@@ -6243,6 +6412,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_love"
 frame_index = 7
 pixels = """
 @@@@AA@@@@@@@@@@@@@@@@@@AAoo8o8o
@@ -6285,6 +6455,7 @@ frame_interval = 0.14
 loop = true
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6322,6 +6493,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 1
 pixels = """
 @@@@koqRooooooooooooooooRqok@@@@
@@ -6359,6 +6531,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 2
 pixels = """
 @@@@koqRooooooooooooooooRqok@@@@
@@ -6396,6 +6569,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 3
 pixels = """
 @@@@@kooA@@@@@@@@@@@@@@Aook@@@@@
@@ -6433,6 +6607,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 4
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6470,6 +6645,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_surprised"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6512,6 +6688,7 @@ frame_interval = 0.2
 loop = true
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6549,6 +6726,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 1
 pixels = """
 @@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6586,6 +6764,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@@
@@ -6623,6 +6802,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 3
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -6660,6 +6840,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 4
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -6697,6 +6878,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@
@@ -6734,6 +6916,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 6
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -6771,6 +6954,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_confused"
 frame_index = 7
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -6813,6 +6997,7 @@ frame_interval = 0.25
 loop = true
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 0
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -6850,6 +7035,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 1
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -6887,6 +7073,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 2
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -6924,6 +7111,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 3
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -6961,6 +7149,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 4
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -6998,6 +7187,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 5
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7035,6 +7225,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 6
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7072,6 +7263,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sad"
 frame_index = 7
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7114,6 +7306,7 @@ frame_interval = 0.15
 loop = true
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 0
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@AaaA@@@@@
@@ -7151,6 +7344,7 @@ hHHhPaoVVyeceyhbbPyeceyvvoahHHhP
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 1
 pixels = """
 @@@AaaA@@@@@@@@@@@@@@@@AaaA@@@@@
@@ -7188,6 +7382,7 @@ hHHhPuuYeCCRRyYYRRCCceyvvoahHHhP
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 2
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@AaaA@@@@@
@@ -7225,6 +7420,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 3
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@@@AaaA@@@
@@ -7262,6 +7458,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 4
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@AaaA@@@@@
@@ -7299,6 +7496,7 @@ hHHhPaoVVyeceyhbbPyeceyvvoahHHhP
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 5
 pixels = """
 @@@AaaA@@@@@@@@@@@@@@@@AaaA@@@@@
@@ -7336,6 +7534,7 @@ hHHhPuuYeCCRRyYYRRCCceyvvoahHHhP
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 6
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@AaaA@@@@@
@@ -7373,6 +7572,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_angry"
 frame_index = 7
 pixels = """
 @@@@@AaaA@@@@@@@@@@@@@@@@AaaA@@@
@@ -7415,6 +7615,7 @@ frame_interval = 0.3
 loop = true
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -7452,6 +7653,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -7489,6 +7691,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 2
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7526,6 +7729,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 3
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7563,6 +7767,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 4
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7600,6 +7805,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 5
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7637,6 +7843,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 6
 pixels = """
 @@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@
@@ -7674,6 +7881,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_sleepy"
 frame_index = 7
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -7716,6 +7924,7 @@ frame_interval = 0.2
 loop = true
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -7753,6 +7962,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 1
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -7790,6 +8000,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 2
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -7827,6 +8038,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 3
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -7864,6 +8076,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 4
 pixels = """
 @@@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@
@@ -7901,6 +8114,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 5
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@
@@ -7938,6 +8152,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 6
 pixels = """
 @@@@@AA@@@@@@@@@@@@@@@@@@AA@@@@@
@@ -7975,6 +8190,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_thinking"
 frame_index = 7
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -8017,6 +8233,7 @@ frame_interval = 0.18
 loop = true
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 0
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -8054,6 +8271,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 1
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -8091,6 +8309,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 2
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -8128,6 +8347,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 3
 pixels = """
 @@@@@@AA@@@@@@@@@@@@@@@@AA@@@@@@
@@ -8165,6 +8385,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 4
 pixels = """
 @@@AkooaAA@@AAAAAAAA@@AAaookA@@@
@@ -8202,6 +8423,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 5
 pixels = """
 @@@@AaaA@@@@@@@@@@@@@@@@AaaA@l@@
@@ -8239,6 +8461,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 6
 pixels = """
 @@@AkooaAA@@AAAAAAAA@@AAaookAl@@
@@ -8276,6 +8499,7 @@ pixels = """
 """
 
 [[animation.frame]]
+namespace = "emote_idea"
 frame_index = 7
 pixels = """
 @@@@AaaA@@@@@@@@@@@@@@@@AaaA@@@@
