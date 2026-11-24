@@ -1,30 +1,35 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
 [sprite]
 name = "animated_sprite"
+profile = "8-bit+"
 pixels = """
 ................................
 ................................
 ................................
 ................................
-..........aaaaaaaaaa............
-..........aAAAAAAAAa............
-..........aAAAAAAAAa............
-..........aAAAAAAAAa............
-..........aAAAAAAAAa............
-..........aAAAAAAAAa............
-..........aaaaaaaaaa............
-..........abbbbbbbba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abBBBBBBba............
-..........abbbbbbbba............
-..........aaaaaaaaaa............
+..........bbbbbbbbbb............
+..........bccccddefb............
+..........bccceeffgh............
+..........bdeeffiigh............
+..........bdffiijklh............
+..........befiiggmlh............
+..........bnnnnooooh............
+..........pqrrqstttp............
+..........puvwvxyztA............
+..........puwBwvxytA............
+..........puuCurqstA............
+..........puwBwvxytA............
+..........puwBurxytA............
+..........puwBurxytA............
+..........puwBwvxytA............
+..........puuCurqstA............
+..........puvwvxyztA............
+..........puvwvxyztA............
+..........pruurqsttA............
+..........ppAAAAAAAA............
 ................................
 ................................
 ................................
@@ -41,10 +46,149 @@ offset_y = 4
 width = 10
 height = 20
 
-
 [colors]
-"." = { red = 255, green = 0, blue = 255 }
-"a" = { red = 0, green = 0, blue = 0 }
-"A" = { red = 255, green = 192, blue = 203 }
-"b" = { red = 150, green = 75, blue = 0 }
-"B" = { red = 218, green = 165, blue = 32 }
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."b"]
+red = 70
+green = 22
+blue = 40
+
+[colors."c"]
+red = 255
+green = 238
+blue = 242
+
+[colors."d"]
+red = 255
+green = 214
+blue = 222
+
+[colors."e"]
+red = 255
+green = 186
+blue = 200
+
+[colors."f"]
+red = 244
+green = 150
+blue = 170
+
+[colors."g"]
+red = 176
+green = 74
+blue = 104
+
+[colors."h"]
+red = 44
+green = 12
+blue = 26
+
+[colors."i"]
+red = 222
+green = 112
+blue = 136
+
+[colors."j"]
+red = 196
+green = 120
+blue = 138
+
+[colors."k"]
+red = 170
+green = 98
+blue = 118
+
+[colors."l"]
+red = 120
+green = 40
+blue = 70
+
+[colors."m"]
+red = 140
+green = 80
+blue = 100
+
+[colors."n"]
+red = 96
+green = 34
+blue = 56
+
+[colors."o"]
+red = 62
+green = 20
+blue = 38
+
+[colors."p"]
+red = 40
+green = 22
+blue = 8
+
+[colors."q"]
+red = 130
+green = 68
+blue = 10
+
+[colors."r"]
+red = 160
+green = 88
+blue = 14
+
+[colors."s"]
+red = 96
+green = 48
+blue = 8
+
+[colors."t"]
+red = 52
+green = 26
+blue = 6
+
+[colors."u"]
+red = 186
+green = 110
+blue = 24
+
+[colors."v"]
+red = 248
+green = 208
+blue = 92
+
+[colors."w"]
+red = 255
+green = 228
+blue = 138
+
+[colors."x"]
+red = 232
+green = 182
+blue = 54
+
+[colors."y"]
+red = 206
+green = 152
+blue = 34
+
+[colors."z"]
+red = 166
+green = 112
+blue = 22
+
+[colors."A"]
+red = 28
+green = 14
+blue = 4
+
+[colors."B"]
+red = 255
+green = 244
+blue = 190
+
+[colors."C"]
+red = 208
+green = 134
+blue = 40
+
