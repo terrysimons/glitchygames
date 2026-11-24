@@ -28,6 +28,7 @@ OWL_SPRITE_FILE_NAMES = [
     'kelvin.toml',
     'henry.toml',
     'watt.toml',
+    'farad.toml',
     'diode.toml',
     'relay.toml',
     'patch.toml',
@@ -39,6 +40,7 @@ OWL_SPRITE_FILE_NAMES = [
     'augur.toml',
     'cantrip.toml',
     'cinder.toml',
+    'strix.toml',
     'puca.toml',
     'ogham.toml',
 ]
