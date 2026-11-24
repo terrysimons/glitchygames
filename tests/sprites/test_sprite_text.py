@@ -7,7 +7,7 @@ import pytest
 
 from glitchygames.color import RGBA_COMPONENT_COUNT
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import AnimatedSprite, SpriteFactory
+from glitchygames.sprites import AnimatedSprite, SpriteFactory, compiled_sprites
 from glitchygames.sprites.constants import SPRITE_GLYPHS
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_file_schema import SpriteFileError
@@ -260,6 +260,47 @@ def test_repair_warnings_name_the_text_source(caplog):
 
     assert 'dex from the console' in caplog.text
     assert sprite.pixel_row_repairs
+
+
+def test_a_sprite_keeps_the_source_name_its_compile_was_keyed_by(tmp_path):
+    """source_name is the name the load was given, cached load or not; '<data>' before any."""
+    sprite_file = tmp_path / 'blink.toml'
+    sprite_file.write_text(ANIMATED_TEXT, encoding='utf-8')
+
+    compiled = AnimatedSprite(str(sprite_file))
+    shared = AnimatedSprite(str(sprite_file))
+    from_text = sprite_from_text(text=ANIMATED_TEXT, source_name='blink from the console')
+
+    assert AnimatedSprite().source_name == '<data>'
+    assert compiled.source_name == str(sprite_file)
+    assert shared.source_name == str(sprite_file)
+    assert from_text.source_name == 'blink from the console'
+
+
+def test_a_file_load_records_the_files_resolved_path(tmp_path, monkeypatch, mocker):
+    """source_path is the file's resolved path, cached load or not; None for text or no load."""
+    (tmp_path / 'sprites').mkdir()
+    sprite_file = tmp_path / 'sprites' / 'blink'
+    sprite_file.write_text(ANIMATED_TEXT, encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    resolved = sprite_file.resolve().as_posix()
+    compiles = mocker.spy(compiled_sprites, 'compile_sprite_text')
+
+    compiled = AnimatedSprite('./sprites/../sprites/blink')
+    shared = AnimatedSprite('./sprites/../sprites/blink')
+    compiles_for_one_name = compiles.call_count
+    absolute = AnimatedSprite(str(sprite_file))
+    reloaded_from_text = AnimatedSprite('sprites/blink')
+    reloaded_from_text.load_text(text=ANIMATED_TEXT, source_name='blink from the console')
+
+    # The second load came from the first one's compile
+    assert compiles_for_one_name == 1
+    assert AnimatedSprite().source_path is None
+    assert compiled.source_path == resolved
+    assert shared.source_path == resolved
+    assert absolute.source_path == resolved
+    assert compiled.source_name == './sprites/../sprites/blink'
+    assert reloaded_from_text.source_path is None
 
 
 def test_an_animated_text_loads_every_animation_key():

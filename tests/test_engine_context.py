@@ -68,6 +68,7 @@ from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
+from glitchygames.lighting.materials import glow_declarations, set_emissive
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.pixel_snap import (
@@ -123,7 +124,7 @@ from glitchygames.sources import (
     stop_observing_save_store_openings,
     without_discarded_scope_posts,
 )
-from glitchygames.sprites import Singleton, Sprite
+from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
@@ -1260,6 +1261,26 @@ def check_inner_channels(*, first: EngineContext, second: EngineContext) -> None
         release_inner_context_channels()
 
 
+def check_glow_declarations(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps the glow its game declared, the default context none."""
+
+    class Glowing(AnimatedSprite):
+        """The sprite class both contexts declare glow for."""
+
+    with first.active():
+        set_emissive(sprite_class=Glowing, source_name='glowing.toml', colors=[(250, 210, 40)])
+    with second.active():
+        set_emissive(sprite_class=Glowing, source_name='glowing.toml', colors=[(30, 90, 250)])
+    with first.active():
+        first_colors = [declaration.colors for declaration in glow_declarations()]
+    with second.active():
+        second_colors = [declaration.colors for declaration in glow_declarations()]
+
+    assert first_colors == [((250, 210, 40),)]
+    assert second_colors == [((30, 90, 250),)]
+    assert glow_declarations() == ()
+
+
 # Every engine slot, with the check that proves its values never leak between contexts. Each
 # check takes keyword-only first= and second= contexts, which Callable[..., None] cannot spell
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
@@ -1284,6 +1305,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.recording.private_event_queue': check_private_event_queue,
     'glitchygames.audio.route.audio_route': check_audio_route,
     'glitchygames.audio.voices.inner_channels': check_inner_channels,
+    'glitchygames.lighting.materials.glow_declarations': check_glow_declarations,
 }
 
 

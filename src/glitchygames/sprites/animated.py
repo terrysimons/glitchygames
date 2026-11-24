@@ -579,6 +579,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.pixel_row_repairs: list[str] = []
         # Names the source in the repair warnings: the file being loaded
         self._pixel_rows_source = '<data>'
+        # The file the last load read, resolved once as it was read; None for a load from text
+        self._source_path: str | None = None
         self._is_playing: bool = False
         self._is_looping: bool = False
         self._frame_timer: float = 0.0
@@ -723,6 +725,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # Fallback to frame's existing surface
         return frame.read_only_image.copy()
+
+    @property
+    def source_name(self: Self) -> str:
+        """What the sprite's text was loaded from, as the load was given it (its file name).
+
+        The name its compile was keyed by (``compiled_sprites.sprite_key``), so lighting keys a
+        game's glow by it; ``'<data>'`` for a sprite never loaded from text.
+        """
+        return self._pixel_rows_source
+
+    @property
+    def source_path(self: Self) -> str | None:
+        """The file the sprite was loaded from: its resolved absolute path, in forward slashes.
+
+        Taken once, as the load read the file, so every spelling of one file's path gives the
+        same value; None for a sprite loaded from text (``load_text``: the console, a spawned
+        sprite) or never loaded. ``source_name`` stays the name the load was given.
+        """
+        return self._source_path
 
     # Animation state properties (read-only)
     @property
@@ -1356,6 +1377,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.load_text(
             text=text, source_name=filename, require_sprite_content=require_sprite_content
         )
+        # After load_text, which clears it: the file this text was read from
+        self._source_path = Path(filename).resolve().as_posix()
 
     def load_text(
         self: Self, *, text: str, source_name: str, require_sprite_content: bool = False
@@ -1386,6 +1409,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 sprite and animations both.
 
         """
+        # A load from text came from no file; _load_toml sets the file's path after this returns
+        self._source_path = None
         # Imported here: compiled_sprites imports this module (its compile runs this loader)
         from glitchygames.sprites.compiled_sprites import (
             ENGINE_SPRITE_CACHE,
