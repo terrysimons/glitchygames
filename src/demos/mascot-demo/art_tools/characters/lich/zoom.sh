@@ -1,3 +1,0 @@
-#!/bin/zsh
-# usage: ./zoom.sh out.png scale anim:frame ...
-cd /Users/terry/Dropbox/dev.glitchygames/glitchygames-spare-credits-plan && uv run python /Users/terry/Documents/lucid-circuit-mascots/characters/lich/zoom.py "$@"

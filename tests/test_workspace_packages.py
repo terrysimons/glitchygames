@@ -190,6 +190,59 @@ def test_a_src_layout_package_keeps_its_declared_path(tmp_path):
     assert member.import_roots == (member_directory / 'src',)
 
 
+def test_a_package_the_wheel_leaves_out_is_still_scanned(tmp_path):
+    """An art package beside the shipped one is source the guards scan; a plain folder is not."""
+    write_workspace(tmp_path)
+    member_directory = tmp_path / 'src' / 'games' / 'space-game'
+    (member_directory / 'space_game').rmdir()
+    for package in ('space_game', 'space_game_art'):
+        (member_directory / 'src' / package).mkdir(parents=True)
+        (member_directory / 'src' / package / '__init__.py').write_text('', encoding='utf-8')
+    # Not a package (no __init__.py): data, not source
+    (member_directory / 'src' / 'space_game_sheets').mkdir()
+    (member_directory / 'pyproject.toml').write_text(
+        MEMBER_PYPROJECT.replace('["space_game"]', '["src/space_game"]'), encoding='utf-8'
+    )
+
+    (member,) = workspace_members(project_root=tmp_path)
+
+    art_directory = member_directory / 'src' / 'space_game_art'
+    assert member.package_directories == (member_directory / 'src' / 'space_game',)
+    assert member.unshipped_package_directories == (art_directory,)
+    assert member.source_import_packages == ('space_game', 'space_game_art')
+    assert source_package_directories(project_root=tmp_path) == [
+        tmp_path / 'src' / 'glitchygames',
+        member_directory / 'src' / 'space_game',
+        art_directory,
+    ]
+
+
+def test_the_mascot_demos_art_code_is_scanned():
+    """The real repository's unshipped package, the Mascot Demo's art code, is in the scan."""
+    directories = source_package_directories(project_root=PROJECT_ROOT)
+
+    art_package = PROJECT_ROOT / 'src' / 'demos' / 'mascot-demo' / 'src' / 'mascot_demo_art'
+    assert art_package in directories
+
+
+def test_a_flat_member_has_no_unshipped_packages(tmp_path):
+    """A flat member's import root is its own directory: a package beside it is not source.
+
+    Its tests folder (a package, with ``__init__.py``) or any other folder there would otherwise
+    be scanned as code the member keeps; only a src layout's ``src/`` holds unshipped packages.
+    """
+    write_workspace(tmp_path)
+    member_directory = tmp_path / 'src' / 'games' / 'space-game'
+    for folder in ('tests', 'space_game_art'):
+        (member_directory / folder).mkdir()
+        (member_directory / folder / '__init__.py').write_text('', encoding='utf-8')
+
+    (member,) = workspace_members(project_root=tmp_path)
+
+    assert member.unshipped_package_directories == ()
+    assert member.source_package_directories == (member_directory / 'space_game',)
+
+
 def test_a_flat_members_import_root_is_its_directory(tmp_path):
     """Packages = ["space_game"] at the member's root: imports resolve from the member itself."""
     write_workspace(tmp_path)

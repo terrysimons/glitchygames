@@ -56,7 +56,11 @@ _CODE_DIRS = [
     # website-design.md), formatted and linted by the same ruff rules
     'infra',
 ]
-# The source packages vulture and bandit scan: the engine's and each workspace member's
+# The source packages vulture and bandit scan: the engine's and each workspace member's, shipped
+# or not (a member's unshipped packages, such as the Mascot Demo's art code, are source too:
+# scripts/workspace_packages.py, WorkspaceMember.source_package_directories). Listed here, not read
+# from there, for the reason _MEMBER_DISTRIBUTIONS gives; tests/test_workspace_config.py keeps it
+# complete
 _SOURCE_PACKAGE_DIRS = [
     'src/glitchygames',
     'src/games/mr-muncher/src/mr_muncher',
@@ -71,6 +75,7 @@ _SOURCE_PACKAGE_DIRS = [
     'src/demos/dt-demo/src/dt_demo',
     'src/demos/joystick-demo/src/joystick_demo',
     'src/demos/mascot-demo/src/mascot_demo',
+    'src/demos/mascot-demo/src/mascot_demo_art',
     'src/demos/sound-board-demo/src/sound_board_demo',
     'src/demos/text-input-demo/src/text_input_demo',
     'src/apps/bitmappy/src/bitmappy',

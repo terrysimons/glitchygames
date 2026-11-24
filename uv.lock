@@ -1403,12 +1403,16 @@ version = "1.0.0"
 source = { editable = "src/demos/mascot-demo" }
 dependencies = [
     { name = "glitchygames" },
+    { name = "numpy" },
+    { name = "pydantic" },
     { name = "pygame-ce" },
 ]
 
 [package.metadata]
 requires-dist = [
     { name = "glitchygames", editable = "." },
+    { name = "numpy" },
+    { name = "pydantic" },
     { name = "pygame-ce" },
 ]
 

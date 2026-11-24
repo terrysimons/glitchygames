@@ -127,6 +127,42 @@ class WorkspaceMember(BaseModel):
         return tuple(dict.fromkeys(directory.parent for directory in self.package_directories))
 
     @property
+    def unshipped_package_directories(self: Self) -> tuple[Path, ...]:
+        """The packages beside its import packages that its wheel leaves out, sorted.
+
+        A package directory (one holding ``__init__.py``) in one of its src-layout import roots
+        (its ``src/`` folder) that the wheel does not declare: code kept with the member's source
+        but not shipped, such as the Mascot Demo's ``mascot_demo_art``. Its editable install still
+        imports them. A flat-layout member's import root is the member directory itself, which
+        holds its tests and anything else beside the package, so it has none.
+        """
+        shipped = set(self.package_directories)
+        return tuple(
+            candidate
+            for root in self.import_roots
+            if root != self.directory and root.is_dir()
+            for candidate in sorted(root.iterdir())
+            if candidate not in shipped and (candidate / '__init__.py').is_file()
+        )
+
+    @property
+    def source_package_directories(self: Self) -> tuple[Path, ...]:
+        """Every source package it holds: its wheel's, then the unshipped ones.
+
+        What the engine's guards scan (``source_package_directories``): a rule on source holds for
+        code the member keeps, whether the wheel ships it or not.
+        """
+        return (*self.package_directories, *self.unshipped_package_directories)
+
+    @property
+    def source_import_packages(self: Self) -> tuple[str, ...]:
+        """The import names of every source package it holds (its wheel's, then the unshipped)."""
+        return (
+            *self.import_packages,
+            *(directory.name for directory in self.unshipped_package_directories),
+        )
+
+    @property
     def layer(self: Self) -> str:
         """The workspace layer it belongs to: its directory's parent under src/ (``games``)."""
         return self.directory.parent.name
@@ -260,6 +296,9 @@ def _wheel_packages(*, member_path: str, directory: Path, member: dict[str, Any]
 def source_package_directories(*, project_root: Path) -> list[Path]:
     """Return every source package the engine's guards scan: the engine's, then each member's.
 
+    A member's are its wheel's packages and then the packages it keeps beside them unshipped
+    (``WorkspaceMember.source_package_directories``).
+
     Args:
         project_root: The repository.
 
@@ -269,7 +308,7 @@ def source_package_directories(*, project_root: Path) -> list[Path]:
     """
     directories = [project_root / ENGINE_DIRECTORY]
     for member in workspace_members(project_root=project_root):
-        directories.extend(member.package_directories)
+        directories.extend(member.source_package_directories)
     return directories
 
 

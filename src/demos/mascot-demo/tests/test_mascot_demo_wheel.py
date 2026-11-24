@@ -1,4 +1,4 @@
-"""The Mascot demo's wheel holds every owl sprite, so an installed demo can read them."""
+"""The Mascot demo's wheel holds every owl sprite, for an installed demo, and not the art code."""
 
 from __future__ import annotations
 
@@ -6,6 +6,8 @@ import os
 import shutil
 import zipfile
 from pathlib import Path
+
+import pytest
 
 from glitchygames.process import OutputCapture, run_command
 
@@ -54,13 +56,32 @@ SPRITE_WHEEL_PATHS = tuple(
 WHEEL_BUILD_TIMEOUT_SECONDS = 300.0
 
 
-def test_the_owl_sprites_ship_in_the_wheel(tmp_path):
-    """The member's wheel holds every sprite file, byte for byte as the package has them."""
+# The owl art code sits beside the package in the member's src/, for the repository only
+ART_PACKAGE = 'mascot_demo_art'
+
+
+@pytest.fixture(scope='module')
+def member_wheel(tmp_path_factory):
+    """Build the member's wheel once for this module's tests.
+
+    Returns:
+        The wheel's path.
+
+    """
     uv = shutil.which('uv')
     assert uv is not None, 'uv is not on PATH: it builds the member wheel'
+    output_directory = tmp_path_factory.mktemp('wheel')
 
     completed = run_command(
-        command=[uv, 'build', '--package', 'mascot-demo', '--wheel', '--out-dir', str(tmp_path)],
+        command=[
+            uv,
+            'build',
+            '--package',
+            'mascot-demo',
+            '--wheel',
+            '--out-dir',
+            str(output_directory),
+        ],
         environment=os.environ,
         timeout_seconds=WHEEL_BUILD_TIMEOUT_SECONDS,
         capture_output=OutputCapture.TOGETHER,
@@ -68,10 +89,25 @@ def test_the_owl_sprites_ship_in_the_wheel(tmp_path):
     )
 
     assert completed.returncode == 0, completed.stdout
-    (wheel,) = tmp_path.glob('mascot_demo-*.whl')
+    (wheel,) = output_directory.glob('mascot_demo-*.whl')
+    return wheel
+
+
+def test_the_owl_sprites_ship_in_the_wheel(member_wheel):
+    """The member's wheel holds every sprite file, byte for byte as the package has them."""
+    wheel = member_wheel
     package_sprites = PROJECT_ROOT / 'src' / 'demos' / 'mascot-demo' / 'src' / 'mascot_demo'
     with zipfile.ZipFile(wheel) as archive:
         for wheel_path in SPRITE_WHEEL_PATHS:
             assert wheel_path in archive.namelist()
             shipped = (package_sprites / 'sprites' / Path(wheel_path).name).read_bytes()
             assert archive.read(wheel_path) == shipped
+
+
+def test_the_owl_generators_do_not_ship_in_the_wheel(member_wheel):
+    """The wheel holds mascot_demo only: the art code beside it stays in the repository."""
+    with zipfile.ZipFile(member_wheel) as archive:
+        names = archive.namelist()
+
+    assert any(name.startswith('mascot_demo/') for name in names), names
+    assert [name for name in names if name.startswith(f'{ART_PACKAGE}/')] == []

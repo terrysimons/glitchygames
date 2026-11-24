@@ -223,7 +223,8 @@ def test_dependency_dead_code_security_and_complexity_scans_cover_every_member(m
     assert deptry['package_module_name_map'][member.distribution] == list(member.import_packages)
     # Members are projects of their own: the root's dependency check leaves their layer out
     assert repository_path(member.directory.parent) in deptry['extend_exclude']
-    for package_directory in member.package_directories:
+    # vulture and bandit scan every package the member keeps, its wheel's and the unshipped ones
+    for package_directory in member.source_package_directories:
         assert repository_path(package_directory) in noxfile._SOURCE_PACKAGE_DIRS
     assert repository_path(member.directory) in wily['wily']['path'].split(',')
 
@@ -942,7 +943,8 @@ def stale_member_paths_in_configuration(
     """List the configuration entries inside a member that the workspace does not derive.
 
     An entry inside a member's directory is derived when it is one of that member's import roots,
-    package directories or tests directory, or (in a list that takes it) the member directory.
+    source package directories (shipped or not) or tests directory, or (in a list that takes it)
+    the member directory.
 
     Args:
         project_root: The repository, whose configuration files are read.
@@ -967,7 +969,7 @@ def stale_member_paths_in_configuration(
                         path.relative_to(project_root).as_posix()
                         for path in (
                             *member.import_roots,
-                            *member.package_directories,
+                            *member.source_package_directories,
                             member.tests_directory,
                         )
                     ),
@@ -1133,9 +1135,11 @@ def undeclared_imports(*, member: WorkspaceMember, owners: dict[str, set[str]]) 
 
     """
     problems: list[str] = []
-    for package_directory in member.package_directories:
+    # Every package the member keeps counts, shipped or not: an unshipped tool package (the
+    # Mascot Demo's art code) still runs from the member's own install
+    for package_directory in member.source_package_directories:
         for module in sorted(imported_top_level_modules(package_directory=package_directory)):
-            if module in sys.stdlib_module_names or module in member.import_packages:
+            if module in sys.stdlib_module_names or module in member.source_import_packages:
                 continue
             distributions = owners.get(module, set())
             if not distributions & set(member.dependencies):
@@ -1181,6 +1185,29 @@ def test_an_undeclared_import_is_found(tmp_path):
         directory=tmp_path,
         distribution='space-game',
         import_packages=('space_game',),
+        console_scripts=(),
+        dependencies=('glitchygames', 'pygame-ce'),
+    )
+
+    problems = undeclared_imports(member=member, owners=distributions_by_module(members=MEMBERS))
+
+    assert problems == ['space-game imports pydantic (pydantic) undeclared']
+
+
+def test_an_undeclared_import_in_a_package_the_wheel_leaves_out_is_found(tmp_path):
+    """An unshipped tools package beside the member's own still declares what it imports."""
+    source_directory = tmp_path / 'src'
+    for package in ('space_game', 'space_game_tools'):
+        (source_directory / package).mkdir(parents=True)
+        (source_directory / package / '__init__.py').write_text('', encoding='utf-8')
+    (source_directory / 'space_game_tools' / 'sheet.py').write_text(
+        'import pydantic\nimport space_game\nimport space_game_tools\n', encoding='utf-8'
+    )
+    member = WorkspaceMember(
+        directory=tmp_path,
+        distribution='space-game',
+        import_packages=('space_game',),
+        package_relative_paths=(Path('src') / 'space_game',),
         console_scripts=(),
         dependencies=('glitchygames', 'pygame-ce'),
     )

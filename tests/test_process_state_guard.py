@@ -16,12 +16,17 @@ What the scan reports (the rules; nothing else is decided):
    ``Literal[...]``, ``Annotated[...]``, ``vars(SomeClass)['name']``), a lambda, a comparison or
    boolean expression, a tuple (starred items included) of evidently immutable values, a unary
    or binary operation on them, a method call on a string literal (``'; '.join(...)``), and a
-   call to one of ``IMMUTABLE_CALLS`` (spelled in full or by its last name alone), to
+   call to one of ``IMMUTABLE_CALLS`` (spelled in full or by its last name alone; a builtin's
+   name, ``len`` or ``range``, counts only when the module neither imports nor defines it), to
    ``math.*``, or to a class in ``frozen_class_names`` (scanned classes that subclass ``Enum``,
    ``IntEnum``, ``StrEnum``, ``Flag`` or ``NamedTuple``, are ``@dataclass(frozen=True)``, or
-   set ``model_config = ConfigDict(frozen=True, ...)``, and whose name no unfrozen scanned
-   class shares). ``typing.cast(type, value)`` returns its value unchanged, so it is as
-   immutable as that value. A view (``ReadOnlyView``, ``ClassOnlyView``) computes on every read
+   set ``model_config = ConfigDict(frozen=True, ...)``). A called name is resolved through the
+   module's imports and its own classes to the class's qualified name (``pygame.Surface`` is
+   pygame's, never a scanned ``Surface``); a name imported from a scanned package that does not
+   resolve exactly (a re-export, ``from glitchygames.sprites import Thing``) is trusted when a
+   frozen scanned class has that name and no unfrozen one does. A ``range(...)`` or
+   ``len(...)`` is immutable. ``typing.cast(type, value)`` returns its value unchanged, so it is
+   as immutable as that value. A view (``ReadOnlyView``, ``ClassOnlyView``) computes on every read
    and stores nothing. A ``type X = ...`` statement is not a binding and is never reported, nor
    is anything in a script's ``if __name__ == '__main__':`` block (never run on import).
 2. Except: a constant-named binding (``_*[A-Z][A-Z0-9_]*``) whose value is a dict, list or set
@@ -62,8 +67,11 @@ first pass over the files collects only names (``frozen_class_names``,
 from __future__ import annotations
 
 import ast
+import builtins
 import re
 from typing import TYPE_CHECKING
+
+from pydantic import BaseModel, ConfigDict
 
 from tests.ast_scanning import PROJECT_ROOT
 from tests.workspace_sources import scanned_source_files, write_project_with_member_module
@@ -112,8 +120,15 @@ IMMUTABLE_CALLS = frozenset({
     'collections.namedtuple',
     'ReadOnlyView',
     'ClassOnlyView',
+    'range',
+    'len',
 })
 IMMUTABLE_CALL_LAST_NAMES = frozenset(name.rsplit('.', 1)[-1] for name in IMMUTABLE_CALLS)
+# The entries that are builtins (``len``, ``range``, ``tuple``...): a call counts only when the
+# module neither imports nor defines that name, so it is the builtin's
+IMMUTABLE_BUILTIN_CALLS = frozenset(
+    name for name in IMMUTABLE_CALLS if '.' not in name and hasattr(builtins, name)
+)
 # typing.cast, as spelled: immutable only when the value it is given is (rule 1)
 CAST_CALLS = frozenset({'cast', 'typing.cast'})
 # The arguments cast takes: the type, then the value it returns
@@ -241,27 +256,233 @@ def _is_frozen_class(node: ast.ClassDef) -> bool:
     )
 
 
-def frozen_class_names(*, source_paths: Sequence[Path]) -> frozenset[str]:
-    """Return the names of the scanned classes whose instances are immutable (rule 1).
+def module_name(*, source_path: Path) -> str:
+    """Return the dotted name a file is imported as: its stem under each enclosing package.
+
+    A package is a folder holding ``__init__.py``; a file outside every package (a script, a
+    test's planted file) is imported by its stem alone.
+
+    Returns:
+        The module's name (``glitchygames.sprites.bitmappy_sprite``).
+
+    """
+    parts = [] if source_path.stem == '__init__' else [source_path.stem]
+    folder = source_path.parent
+    while (folder / '__init__.py').is_file():
+        parts.insert(0, folder.name)
+        folder = folder.parent
+    return '.'.join(parts)
+
+
+def _class_definitions(
+    statements: list[ast.stmt], *, prefix: str
+) -> Iterator[tuple[str, ast.ClassDef]]:
+    """Yield each class a scope defines (nested ones too), its name qualified by ``prefix``."""
+    for statement in statements:
+        if isinstance(statement, ast.ClassDef):
+            qualified = f'{prefix}.{statement.name}' if prefix else statement.name
+            yield qualified, statement
+            yield from _class_definitions(statement.body, prefix=qualified)
+        elif isinstance(statement, ast.FunctionDef | ast.AsyncFunctionDef):
+            # A class made inside a function is named by its function's scope
+            yield from _class_definitions(statement.body, prefix=f'{prefix}.{statement.name}')
+        else:
+            yield from _class_definitions(list(_child_statements(statement)), prefix=prefix)
+
+
+def _from_import_base(*, node: ast.ImportFrom, package: str) -> str:
+    """Return the module a ``from ... import`` reads from, a relative one resolved."""
+    if not node.level:
+        return node.module or ''
+    anchor = package.split('.') if package else []
+    anchor = anchor[: len(anchor) - (node.level - 1)]
+    return '.'.join([*anchor, *([node.module] if node.module else [])])
+
+
+class ResolvedName(BaseModel):
+    """A called name resolved in its module.
+
+    Attributes:
+        qualified: The name as its definition's module spells it (``pygame.Surface``,
+            ``owls.surface.Surface``), or as written when nothing binds it (a builtin).
+        imported: Whether an import binds its first part.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    qualified: str
+    imported: bool
+
+
+class ModuleNames(BaseModel):
+    """What a module's names refer to: its imports and its own classes (rule 1's calls).
+
+    Attributes:
+        module: The module's dotted name.
+        package: The package its relative imports start from.
+        imports: Each name an import binds -> what it is (``np``: ``numpy``, ``Surface``:
+            ``owls.surface.Surface``).
+        own_classes: The names of the classes the module defines at its top level.
+        own_names: Every name the module binds at its top level (classes, functions,
+            assignments), so a builtin's name it shadows is known not to be the builtin.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    module: str
+    package: str
+    imports: dict[str, str]
+    own_classes: frozenset[str]
+    own_names: frozenset[str] = frozenset()
+
+    @classmethod
+    def of(cls, *, tree: ast.Module, module: str, is_package: bool = False) -> ModuleNames:
+        """Read a parsed module's imports (relative ones resolved) and top-level classes.
+
+        Args:
+            tree: The parsed module.
+            module: Its dotted name.
+            is_package: Whether it is a package's ``__init__`` (its relative imports start
+                from itself).
+
+        Returns:
+            The module's names.
+
+        """
+        package = module if is_package else module.rpartition('.')[0]
+        imports: dict[str, str] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.asname is None:
+                        top = alias.name.split('.')[0]
+                        imports[top] = top
+                    else:
+                        imports[alias.asname] = alias.name
+            elif isinstance(node, ast.ImportFrom):
+                base = _from_import_base(node=node, package=package)
+                for alias in node.names:
+                    imports[alias.asname or alias.name] = (
+                        f'{base}.{alias.name}' if base else alias.name
+                    )
+        own_classes = frozenset(
+            statement.name for statement in tree.body if isinstance(statement, ast.ClassDef)
+        )
+        own_names = frozenset(
+            name for statement in tree.body for name in _top_level_bound_names(statement=statement)
+        )
+        return cls(
+            module=module,
+            package=package,
+            imports=imports,
+            own_classes=own_classes,
+            own_names=own_names,
+        )
+
+    def binds(self, *, name: str) -> bool:
+        """Return whether the module imports or defines a name (so it is not the builtin).
+
+        Returns:
+            True when an import or a top-level definition binds it.
+
+        """
+        return name in self.imports or name in self.own_names
+
+    def resolve(self, *, spelled: str) -> ResolvedName:
+        """Return what a called name (``pygame.Surface``, ``Settings``) refers to.
+
+        Returns:
+            Its qualified name, and whether an import binds it.
+
+        """
+        head, dot, rest = spelled.partition('.')
+        if head in self.imports:
+            return ResolvedName(qualified=f'{self.imports[head]}{dot}{rest}', imported=True)
+        if head in self.own_classes:
+            return ResolvedName(qualified=f'{self.module}.{spelled}', imported=False)
+        return ResolvedName(qualified=spelled, imported=False)
+
+
+def _top_level_bound_names(*, statement: ast.stmt) -> list[str]:
+    """Return the names a top-level statement binds (a class, a function, an assignment)."""
+    if isinstance(statement, ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef):
+        return [statement.name]
+    targets: list[ast.expr] = []
+    if isinstance(statement, ast.Assign):
+        targets = [flat for target in statement.targets for flat in _flattened_targets(target)]
+    elif isinstance(statement, ast.AnnAssign):
+        targets = [statement.target]
+    return [target.id for target in targets if isinstance(target, ast.Name)]
+
+
+class FrozenClasses(BaseModel):
+    """The scanned classes whose instances are immutable (rule 1).
+
+    Attributes:
+        qualified_names: Each one's qualified name (``owls.surface.Surface``).
+        unshared_names: The names of frozen classes that no unfrozen scanned class shares; a
+            name imported from a scanned package that does not resolve exactly (a re-export) is
+            trusted by these.
+        scanned_packages: The top-level packages (or script modules) of the scanned files.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    qualified_names: frozenset[str] = frozenset()
+    unshared_names: frozenset[str] = frozenset()
+    scanned_packages: frozenset[str] = frozenset()
+
+    def is_frozen(self, *, resolved: ResolvedName) -> bool:
+        """Return whether a resolved call makes an instance of a frozen scanned class.
+
+        Returns:
+            True for an exact match; for an import from a scanned package, or a bare name
+            nothing binds (a star import), a frozen class's unshared name.
+
+        """
+        if resolved.qualified in self.qualified_names:
+            return True
+        top = resolved.qualified.split('.', 1)[0]
+        last_name = resolved.qualified.rsplit('.', 1)[-1]
+        if resolved.imported:
+            return top in self.scanned_packages and last_name in self.unshared_names
+        return '.' not in resolved.qualified and last_name in self.unshared_names
+
+
+def frozen_class_names(*, source_paths: Sequence[Path]) -> FrozenClasses:
+    """Return the scanned classes whose instances are immutable (rule 1).
 
     Args:
         source_paths: The files to read, one at a time.
 
     Returns:
-        The class names (``Point``) of every class that subclasses an enum or ``NamedTuple``,
-        is ``@dataclass(frozen=True)`` or sets ``model_config = ConfigDict(frozen=True, ...)``,
-        less every name another scanned class that is not frozen also has: a call is matched by
-        its class's name alone, so a shared name could be either class.
+        Every class that subclasses an enum or ``NamedTuple``, is ``@dataclass(frozen=True)``
+        or sets ``model_config = ConfigDict(frozen=True, ...)``, by qualified name, and the
+        names of those whose name no unfrozen scanned class also has.
 
     """
+    frozen_qualified: set[str] = set()
     frozen_names: set[str] = set()
     unfrozen_names: set[str] = set()
+    packages: set[str] = set()
     for source_path in source_paths:
+        module = module_name(source_path=source_path)
+        packages.add(module.split('.', 1)[0])
         tree = ast.parse(source_path.read_text(encoding='utf-8'))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                (frozen_names if _is_frozen_class(node) else unfrozen_names).add(node.name)
-    return frozenset(frozen_names - unfrozen_names)
+        for qualified, node in _class_definitions(tree.body, prefix=module):
+            if _is_frozen_class(node):
+                frozen_qualified.add(qualified)
+                frozen_names.add(node.name)
+            else:
+                unfrozen_names.add(node.name)
+    return FrozenClasses(
+        qualified_names=frozenset(frozen_qualified),
+        unshared_names=frozenset(frozen_names - unfrozen_names),
+        scanned_packages=frozenset(packages),
+    )
 
 
 def _written_base(node: ast.expr) -> str | None:
@@ -327,7 +548,9 @@ def _is_table_display(node: ast.expr) -> bool:
     return False
 
 
-def _is_immutable_call(*, node: ast.Call, frozen_classes: frozenset[str]) -> bool:
+def _is_immutable_call(
+    *, node: ast.Call, frozen_classes: FrozenClasses, names: ModuleNames
+) -> bool:
     """Return whether a call's result is evidently immutable (rule 1)."""
     if isinstance(node.func, ast.Attribute) and isinstance(node.func.value, ast.Constant):
         return isinstance(node.func.value.value, str)
@@ -337,16 +560,23 @@ def _is_immutable_call(*, node: ast.Call, frozen_classes: frozenset[str]) -> boo
     if spelled is None:
         return False
     last_name = spelled.rsplit('.', 1)[-1]
+    if spelled in IMMUTABLE_BUILTIN_CALLS and names.binds(name=spelled):
+        # The module's own len or range, not the builtin: only a frozen class it names counts
+        return frozen_classes.is_frozen(resolved=names.resolve(spelled=spelled))
     return (
         spelled in IMMUTABLE_CALLS
         or (spelled == last_name and last_name in IMMUTABLE_CALL_LAST_NAMES)
         or spelled.split('.', 1)[0] in IMMUTABLE_CALL_MODULES
-        or last_name in frozen_classes
+        or frozen_classes.is_frozen(resolved=names.resolve(spelled=spelled))
     )
 
 
 def _is_evidently_immutable(
-    *, node: ast.expr, reported_names: set[str], frozen_classes: frozenset[str]
+    *,
+    node: ast.expr,
+    reported_names: set[str],
+    frozen_classes: FrozenClasses,
+    names: ModuleNames,
 ) -> bool:
     """Return whether a bound value is evidently immutable (rule 1)."""
     if isinstance(
@@ -378,12 +608,15 @@ def _is_evidently_immutable(
             return False
         operands = [node.args[1]]
     elif isinstance(node, ast.Call):
-        return _is_immutable_call(node=node, frozen_classes=frozen_classes)
+        return _is_immutable_call(node=node, frozen_classes=frozen_classes, names=names)
     else:
         return False
     return all(
         _is_evidently_immutable(
-            node=operand, reported_names=reported_names, frozen_classes=frozen_classes
+            node=operand,
+            reported_names=reported_names,
+            frozen_classes=frozen_classes,
+            names=names,
         )
         for operand in operands
     )
@@ -417,12 +650,14 @@ class _BindingScan:
         self: _BindingScan,
         *,
         found: dict[str, int],
-        frozen_classes: frozenset[str],
+        frozen_classes: FrozenClasses,
         written_tables: frozenset[str],
+        names: ModuleNames,
     ) -> None:
         self.found = found
         self.frozen_classes = frozen_classes
         self.written_tables = written_tables
+        self.names = names
 
     def scan(
         self: _BindingScan, *, statements: list[ast.stmt], prefix: str, reported_names: set[str]
@@ -477,7 +712,10 @@ class _BindingScan:
                 is_reported = name in self.written_tables
             else:
                 is_reported = not _is_evidently_immutable(
-                    node=value, reported_names=reported_names, frozen_classes=self.frozen_classes
+                    node=value,
+                    reported_names=reported_names,
+                    frozen_classes=self.frozen_classes,
+                    names=self.names,
                 )
             if is_reported:
                 reported_names.add(name)
@@ -669,7 +907,7 @@ class _WriteScan(ast.NodeVisitor):
 def process_state_in_source(
     *,
     source_path: Path,
-    frozen_classes: frozenset[str],
+    frozen_classes: FrozenClasses,
     written_tables: frozenset[str] | None = None,
 ) -> dict[str, int]:
     """Return the process state one file holds, by the five rules.
@@ -690,9 +928,14 @@ def process_state_in_source(
     if written_tables is None:
         written_tables = frozenset(_tables_written_in(tree))
     found: dict[str, int] = {}
-    _BindingScan(found=found, frozen_classes=frozen_classes, written_tables=written_tables).scan(
-        statements=tree.body, prefix='', reported_names=set()
+    names = ModuleNames.of(
+        tree=tree,
+        module=module_name(source_path=source_path),
+        is_package=source_path.stem == '__init__',
     )
+    _BindingScan(
+        found=found, frozen_classes=frozen_classes, written_tables=written_tables, names=names
+    ).scan(statements=tree.body, prefix='', reported_names=set())
     _WriteScan(found=found, imported_names=_imported_names(tree)).visit(tree)
     return found
 
@@ -872,7 +1115,6 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'R16: a tuple of strings, its harmonics unpacked from a generator expression, '
             'which the rules do not read.'
         ),
-        'HIGHEST_HARMONIC': 'R16: an int, the length of HARMONIC_FIELD_NAMES.',
     },
     'audio/instruments/voices.py': {
         '_VOICE_BUILDS': (
@@ -1120,9 +1362,6 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     'src/apps/bitmappy/src/bitmappy/pixel_sprite.py': {
         'BitmapPixelSprite.PIXEL_CACHE': "R10: Bitmappy's pixel surfaces by colour and size.",
     },
-    'src/demos/sound-board-demo/src/sound_board_demo/__init__.py': {
-        'STEPS_PER_ROW': 'R16: an int, the length of a tuple of scancodes.',
-    },
     'src/games/brave-adventurer/src/brave_adventurer/player.py': {
         '_COMMON_POSE_X_RANGES': (
             "R14: the game's own cache of the x-span every pose frame shares, by facing."
@@ -1320,8 +1559,131 @@ def test_a_class_name_also_defined_unfrozen_is_not_trusted(tmp_path):
 
     found = process_state_in_source(source_path=mutable_path, frozen_classes=frozen)
 
-    assert 'Settings' not in frozen
+    assert 'Settings' not in frozen.unshared_names
+    assert 'mutable_settings.Settings' not in frozen.qualified_names
+    assert 'frozen_settings.Settings' in frozen.qualified_names
     assert found == {'SETTINGS': 6}
+
+
+OWL_SURFACE_SOURCE = """\
+from pydantic import BaseModel, ConfigDict
+
+
+class Surface(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    depth: float = 0.0
+"""
+
+SPRITE_SURFACES_SOURCE = """\
+import pygame
+from pygame import Surface as PygameSurface
+
+from owls.surface import Surface
+
+DEFAULT_SURFACE = pygame.Surface((1, 1))
+SPARE_SURFACE = PygameSurface((1, 1))
+OWL_SURFACE = Surface()
+"""
+
+
+def test_a_frozen_class_is_matched_through_the_imports_not_by_its_last_name(tmp_path):
+    """An owl's frozen ``Surface`` does not make ``pygame.Surface(...)`` read as immutable.
+
+    Before the scan resolved names, every call whose last name was a frozen scanned class's
+    was trusted, so a mutable pygame surface bound at import went unreported.
+    """
+    package = tmp_path / 'owls'
+    package.mkdir()
+    (package / '__init__.py').write_text('', encoding='utf-8')
+    owl_path = package / 'surface.py'
+    owl_path.write_text(OWL_SURFACE_SOURCE, encoding='utf-8')
+    sprite_path = tmp_path / 'sprite.py'
+    sprite_path.write_text(SPRITE_SURFACES_SOURCE, encoding='utf-8')
+    frozen = frozen_class_names(source_paths=[owl_path, sprite_path])
+
+    found = process_state_in_source(source_path=sprite_path, frozen_classes=frozen)
+
+    assert found == {'DEFAULT_SURFACE': 6, 'SPARE_SURFACE': 7}
+
+
+RELATIVE_SURFACES_SOURCE = """\
+from . import surface
+from .surface import Surface as OwlSurface
+
+FIRST = OwlSurface()
+SECOND = surface.Surface()
+THIRD = surface.Missing()
+"""
+
+
+def test_a_relative_import_resolves_to_the_frozen_class_in_its_package(tmp_path):
+    """``from .surface import Surface`` and ``from . import surface`` reach the frozen class."""
+    package = tmp_path / 'owls'
+    package.mkdir()
+    (package / '__init__.py').write_text('', encoding='utf-8')
+    owl_path = package / 'surface.py'
+    owl_path.write_text(OWL_SURFACE_SOURCE, encoding='utf-8')
+    sprite_path = package / 'sprite.py'
+    sprite_path.write_text(RELATIVE_SURFACES_SOURCE, encoding='utf-8')
+    frozen = frozen_class_names(source_paths=[owl_path, sprite_path])
+
+    found = process_state_in_source(source_path=sprite_path, frozen_classes=frozen)
+
+    assert found == {'THIRD': 6}
+
+
+IMMUTABLE_BUILTIN_RESULTS_SOURCE = """\
+FRAMES = range(1, 5)
+SIZE = len('abc')
+SEEN = list(range(3))
+"""
+
+
+def test_a_range_and_a_length_are_immutable(tmp_path):
+    """``range(...)`` and ``len(...)`` give immutable values; a list made from a range does not."""
+    source_path = tmp_path / 'builtin_results.py'
+    source_path.write_text(IMMUTABLE_BUILTIN_RESULTS_SOURCE, encoding='utf-8')
+
+    found = process_state_in_source(
+        source_path=source_path, frozen_classes=frozen_class_names(source_paths=[source_path])
+    )
+
+    assert found == {'SEEN': 3}
+
+
+SHADOWED_BUILTIN_CALLS_SOURCE = """\
+from elsewhere import tuple as make_table
+from tables import len
+
+
+def range(count):
+    return [0] * count
+
+
+class frozenset(list):
+    pass
+
+
+IMPORTED = len('abc')
+DEFINED = range(3)
+SUBCLASSED = frozenset()
+BUILTIN = make_table()
+"""
+
+
+def test_a_builtin_name_the_module_imports_or_defines_is_not_the_builtin(tmp_path):
+    """``len``, ``range`` and the others count only as the builtins: a module's own is unknown.
+
+    The aliased import keeps the module's ``tuple`` the builtin's, so ``make_table()`` is not
+    trusted either (it is not spelled ``tuple``).
+    """
+    source_path = tmp_path / 'shadowed_builtins.py'
+    source_path.write_text(SHADOWED_BUILTIN_CALLS_SOURCE, encoding='utf-8')
+
+    found = process_state_in_source(source_path=source_path, frozen_classes=FrozenClasses())
+
+    assert found == {'IMPORTED': 13, 'DEFINED': 14, 'SUBCLASSED': 15, 'BUILTIN': 16}
 
 
 IMPORT_TIME_WRITES_SOURCE = """\
@@ -1341,7 +1703,7 @@ def test_an_import_time_write_to_a_class_or_a_module_is_reported(tmp_path):
     source_path = tmp_path / 'import_time_writes.py'
     source_path.write_text(IMPORT_TIME_WRITES_SOURCE, encoding='utf-8')
 
-    found = process_state_in_source(source_path=source_path, frozen_classes=frozenset())
+    found = process_state_in_source(source_path=source_path, frozen_classes=FrozenClasses())
 
     assert found == {'other.Thing.attr': 5, 'Other.flag': 6, 'other.setting': 7}
 
@@ -1361,7 +1723,7 @@ def test_a_cast_is_as_immutable_as_its_value(tmp_path):
     source_path = tmp_path / 'casts.py'
     source_path.write_text(CAST_SOURCE, encoding='utf-8')
 
-    found = process_state_in_source(source_path=source_path, frozen_classes=frozenset())
+    found = process_state_in_source(source_path=source_path, frozen_classes=FrozenClasses())
 
     assert found == {'HIDDEN': 3, 'hidden_list': 4}
 
@@ -1380,7 +1742,7 @@ def test_a_scripts_main_block_is_not_scanned(tmp_path):
     source_path = tmp_path / 'script.py'
     source_path.write_text(MAIN_BLOCK_SOURCE, encoding='utf-8')
 
-    assert process_state_in_source(source_path=source_path, frozen_classes=frozenset()) == {}
+    assert process_state_in_source(source_path=source_path, frozen_classes=FrozenClasses()) == {}
 
 
 def test_process_state_in_a_member_is_reported_under_its_repository_path(tmp_path):
