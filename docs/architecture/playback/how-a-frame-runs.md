@@ -105,6 +105,12 @@ Points that matter for replay:
   colors only, never alpha, so hitboxes and collision never need it. The step marks what it
   relights dirty for the repaint below. The transition captures run the same three steps.
   Contract: `src/glitchygames/lighting/scene.py`'s docstring.
+- An inner game (an Arcade tile, `src/glitchygames/inner_game.py`) runs this same frame step,
+  unpaced, inside its own context, one `InnerGame.step()` a frame; its host decides when. A
+  tile's `DemoPlayer` (`src/glitchygames/demo_player.py`) steps it as the recorded-frame pacer
+  owes frames from the host's frame time, within the host's real-time budget
+  ([A demo in a tile](speeds-and-timing.md#a-demo-in-a-tile)), and the host draws the tile's
+  render target: the tile never presents.
 
 ### What is drawn again: dirty sprites
 
