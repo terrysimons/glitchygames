@@ -7,8 +7,8 @@ occupies x 7..25, y 5..17) and are drawn before finalize_canvas so they get the 
 import math
 from typing import TYPE_CHECKING, Final
 
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 from mascot_demo_art.owls.watt.owl import (
-    NEIGHBOR_STEPS,
     Canvas,
     Pose,
     draw_owl,

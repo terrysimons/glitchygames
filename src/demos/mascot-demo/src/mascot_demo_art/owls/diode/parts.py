@@ -19,11 +19,11 @@ from __future__ import annotations
 
 import math
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, override
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing import canvas as shared_canvas
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -46,11 +46,10 @@ class GlyphPicker(Protocol):
 
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 KEY: Final = '@'
-OUTLINE: Final = 'o'
 CLEAR: Final = '.'
 
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),
+    KEY: (255, 0, 255, 255),
     'o': (5, 6, 12, 255),  # outline
     # body ramp: near-black blue-black, dark to light
     '1': (18, 20, 34, 255),
@@ -109,6 +108,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     'h': (60, 120, 220, 255),  # tear dark
 })
 SOFT_GLYPHS: Final = frozenset('Hzx')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 # The ground shadow's glyphs: with the key, the only ones a flight frame's border may hold
 SHADOW_GLYPHS: Final = frozenset('zx')
 
@@ -119,7 +120,6 @@ _LIGHT: Final = (-0.55, -0.62, 0.56)
 _LENGTH: Final = math.sqrt(sum(component * component for component in _LIGHT))
 LIGHT: Final = tuple(component / _LENGTH for component in _LIGHT)
 TILT: Final = 0.28  # how far features curve down toward the viewer (top-down view)
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 # The body ellipsoid's radii and the head's (before breath and squash)
 BODY_RADIUS_X: Final = 6.4
@@ -264,67 +264,24 @@ def _clamp(*, value: float, low: float, high: float) -> float:
     return max(low, min(high, value))
 
 
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
+class Canvas(shared_canvas.Canvas):
+    """A canvas whose outline also covers the soft glyphs next to the silhouette."""
 
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def line(self, *, start: Cell, end: Cell, glyph: str) -> None:
-        """Paint a straight line of pixels from ``start`` to ``end``, both included."""
-        start_x, start_y = start
-        end_x, end_y = end
-        steps = max(abs(end_x - start_x), abs(end_y - start_y), 1)
-        for step in range(steps + 1):
-            self.paint(
-                x=round(start_x + (end_x - start_x) * step / steps),
-                y=round(start_y + (end_y - start_y) * step / steps),
-                glyph=glyph,
-            )
-
-    def bitmap(self, *, rows: list[str], x: int, y: int) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != CLEAR:
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, *, glyph: str = OUTLINE) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
+    @override
+    def outline(self) -> None:
+        """Paint every empty or soft pixel next to a solid one (soft glyphs are not solid)."""
+        key = self.settings.transparency_key
+        soft_glyphs = self.settings.soft_glyphs
         solid = {
             (x, y)
             for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
+            if self.grid.get(x=x, y=y) != key and self.grid.get(x=x, y=y) not in soft_glyphs
         }
         for x, y in solid:
-            for step_x, step_y in NEIGHBOR_STEPS:
+            for step_x, step_y in shared_canvas.NEIGHBOR_STEPS:
                 neighbor = self.get(x=x + step_x, y=y + step_y)
-                if neighbor == KEY or neighbor in SOFT_GLYPHS:
-                    self.paint(x=x + step_x, y=y + step_y, glyph=glyph)
+                if neighbor == key or neighbor in soft_glyphs:
+                    self.paint(x=x + step_x, y=y + step_y, glyph=self.settings.outline_glyph)
 
 
 def _normalize_angle(angle: float) -> float:
@@ -1004,7 +961,7 @@ def render(direction: str, pose: Pose, extras: Callable[[Canvas], None] | None =
     yaw = YAW[direction]
     sine = math.sin(math.radians(yaw))
     cosine = math.cos(math.radians(yaw))
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     draw_shadow(canvas, pose=pose)
     body = _body_surface(pose=pose, yaw=yaw)
     body_center_x, body_center_y = body.center

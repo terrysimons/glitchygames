@@ -38,7 +38,7 @@ type GlyphSource = str | Callable[[int, int], str]
 
 # glyph -> (red, green, blue, alpha).  Base palette: 27 entries including the key.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (27, 16, 48, 255),  # outline
     'v': (54, 32, 94, 255),  # violet shadow
     'V': (90, 58, 150, 255),  # violet

@@ -46,6 +46,11 @@ OPAQUE_ALPHA: Final = 255
 BRIEF_CHARACTERS: Final = frozenset(
     '.aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@'
 )
+# The brief's colors in the order an owl reserves them for its modules ('.' stays transparent in
+# bitmaps, so it is never a color), the modules that may add colors, and how many each reserves
+RESERVABLE_CHARACTERS: Final = 'aAbBcCdDeEfFgGhHiIjJkKlLmMnNoOpPqQrRsStTuUvVwWxXyYzZ0123456789@'
+EXTENDING_MODULES: Final = ('locomotion', 'emotes_a', 'emotes_b')
+CHARACTERS_PER_MODULE: Final = 8
 FLIGHT_PREFIX: Final = 'fly_'
 
 type Frame = list[str]
@@ -69,6 +74,26 @@ class DrawingModule(BaseModel):
     # The characters this module may add, when the owl reserves some per module; None: any
     # character the palette does not hold yet
     reserved_characters: str | None = None
+
+
+def reserved_module_glyphs(*, palette: Mapping[str, object]) -> dict[str, str]:
+    """Return the characters reserved for each module's colors: 8 each, from those still free.
+
+    For an owl whose modules each add their own colors to its palette (``DrawingModule``'s
+    ``reserved_characters``), so no two modules can take the same character.
+
+    Args:
+        palette: The owl's base palette (only its characters are read).
+
+    Returns:
+        Module name -> its reserved characters, in ``RESERVABLE_CHARACTERS``' order.
+
+    """
+    free = [glyph for glyph in RESERVABLE_CHARACTERS if glyph not in palette]
+    return {
+        module: ''.join(free[index * CHARACTERS_PER_MODULE : (index + 1) * CHARACTERS_PER_MODULE])
+        for index, module in enumerate(EXTENDING_MODULES)
+    }
 
 
 class PosePreview(BaseModel):

@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -73,7 +74,6 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 })
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT: Final = frozenset('saA')
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 BODY_CENTER_X: Final = 16.0
 BODY_CENTER_Y: Final = 17.6

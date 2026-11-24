@@ -23,7 +23,18 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing import canvas as shared_canvas
+from mascot_demo_art.drawing.geometry import (
+    LIGHT,
+    angle_difference,
+    direction_vector,
+    ellipsoid_pixels,
+    moved_along,
+    point_between,
+    project,
+    view_to_world,
+    world_to_view,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -35,7 +46,7 @@ KEY = '@'
 
 # glyph: (red, green, blue, alpha). Iron gray body, tawny face, amber eyes, red and blue poles.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (8, 8, 12, 255),  # outline
     # feather ramp, dark to light (cool iron gray)
     '1': (20, 22, 30, 255),
@@ -94,6 +105,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS = frozenset('HIzx')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 EYE_AZIMUTH = 36.0  # degrees either side of the head's facing direction
 EYE_HALF_WIDTH = 15.0  # degrees of azimuth
@@ -110,141 +123,28 @@ type Cell = tuple[int, int]
 type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# Halo strengths: below the first nothing is drawn; from the second the near ring is drawn and a
-# far ring outside it
-HALO_THRESHOLD: Final = 0.05
-HALO_NEAR_RING: Final = 0.5
-
 
 # --------------------------------------------------------------------------------------
 # Canvas
 # --------------------------------------------------------------------------------------
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
+class Canvas(shared_canvas.Canvas):
+    """A canvas that also remembers where ``draw_owl`` put the head."""
 
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-        self.head_anchor = (
-            16.0,
-            12.8,
-        )  # where draw_owl put the head; finalize_canvas hangs the filings on it
+    def __init__(self, *, settings: shared_canvas.CanvasSettings) -> None:
+        """Start with every pixel the transparency key and the head at its rest.
 
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
+        Args:
+            settings: The owl's glyphs.
 
         """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def bitmap(self, *, rows: list[str], x: int, y: int, clip: set[Cell] | None = None) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != '.' and (clip is None or (x + column, y + row_index) in clip):
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, *, glyph: str = 'o') -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        solid = {
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
-        }
-        for x, y in self.grid.cells():
-            if self.grid.get(x=x, y=y) == KEY and any(
-                (x + step_x, y + step_y) in solid for step_x, step_y in NEIGHBOR_STEPS
-            ):
-                self.grid.set(x=x, y=y, glyph=glyph)
-
-    def halo(self, *, strength: float, near: str = 'H', far: str = 'I') -> None:
-        """Soft glow rings around the outline. strength 0..1: 0 none, 0.5 near ring, 1 both."""
-        if strength <= HALO_THRESHOLD:
-            return
-        outline_cells = [(x, y) for x, y in self.grid.cells() if self.grid.get(x=x, y=y) == 'o']
-        ring_near: list[Cell] = []
-        for x, y in outline_cells:
-            for step_x, step_y in NEIGHBOR_STEPS:
-                if self.get(x=x + step_x, y=y + step_y) == KEY:
-                    ring_near.append((x + step_x, y + step_y))
-        for x, y in ring_near:
-            self.paint(x=x, y=y, glyph=far if strength < HALO_NEAR_RING else near, only_empty=True)
-        if strength >= HALO_NEAR_RING:
-            for x, y in set(ring_near):
-                for step_x, step_y in NEIGHBOR_STEPS:
-                    self.paint(x=x + step_x, y=y + step_y, glyph=far, only_empty=True)
+        super().__init__(settings=settings)
+        # where draw_owl put the head; finalize_canvas hangs the filings on it
+        self.head_anchor = (16.0, 12.8)
 
 
 # --------------------------------------------------------------------------------------
 # Geometry helpers
 # --------------------------------------------------------------------------------------
-PITCH = math.radians(20.0)
-_LIGHT = (-0.5, 0.6, 0.62)
-_LIGHT_LENGTH = math.sqrt(sum(component * component for component in _LIGHT))
-LIGHT: Vector = (
-    _LIGHT[0] / _LIGHT_LENGTH,
-    _LIGHT[1] / _LIGHT_LENGTH,
-    _LIGHT[2] / _LIGHT_LENGTH,
-)
-
-
-def direction_vector(*, azimuth_degrees: float, elevation_degrees: float) -> Vector:
-    """World unit vector. Azimuth 0 points at the viewer, +90 to screen right; y is up.
-
-    Returns:
-        The vector.
-
-    """
-    azimuth = math.radians(azimuth_degrees)
-    elevation = math.radians(elevation_degrees)
-    return (
-        math.sin(azimuth) * math.cos(elevation),
-        math.sin(elevation),
-        math.cos(azimuth) * math.cos(elevation),
-    )
-
-
-def world_to_view(*, vector: Vector) -> Vector:
-    """Apply the camera pitch (looking down). Returns (right, up, toward-viewer) in view space.
-
-    Returns:
-        The vector in view space.
-
-    """
-    x, y, z = vector
-    return (x, y * math.cos(PITCH) - z * math.sin(PITCH), y * math.sin(PITCH) + z * math.cos(PITCH))
-
-
-def view_to_world(*, vector: Vector) -> Vector:
-    """Undo the camera pitch: a view-space vector back in world space.
-
-    Returns:
-        The vector in world space.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) + z * math.sin(PITCH),
-        -y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
 
 
 def dot(first: Vector, second: Vector) -> float:
@@ -267,47 +167,6 @@ def shade(*, ramp: str, normal_view: Vector, shift: int = 0) -> str:
     lambert = max(0.0, dot(normal_view, LIGHT))
     index = min(len(ramp) - 1, max(0, int((0.08 + 0.8 * lambert) * len(ramp)) + shift))
     return ramp[index]
-
-
-def ellipsoid_pixels(
-    *, center: Point, radius_x: float, radius_y: float
-) -> Iterator[tuple[int, int, Vector]]:
-    """Yield (x, y, view-space normal) for each pixel of an ellipsoid seen from the front.
-
-    Yields:
-        Each pixel and its normal.
-
-    """
-    center_x, center_y = center
-    for y in range(math.floor(center_y - radius_y), math.ceil(center_y + radius_y) + 1):
-        for x in range(math.floor(center_x - radius_x), math.ceil(center_x + radius_x) + 1):
-            across = (x + 0.5 - center_x) / radius_x
-            upward = (center_y - (y + 0.5)) / radius_y
-            squared = across * across + upward * upward
-            if squared <= 1.0:
-                yield x, y, (across, upward, math.sqrt(1.0 - squared))
-
-
-def project(*, point: Vector, center: Point, radius_x: float, radius_y: float) -> Vector:
-    """World point (unit-sphere space) to screen (x, y) plus view depth.
-
-    Returns:
-        The screen x, the screen y and the view depth.
-
-    """
-    center_x, center_y = center
-    view_x, view_y, view_z = world_to_view(vector=point)
-    return center_x + view_x * radius_x, center_y - view_y * radius_y, view_z
-
-
-def angle_difference(*, angle: float, reference: float) -> float:
-    """Return the signed difference of two angles in degrees, in -180..180.
-
-    Returns:
-        The difference.
-
-    """
-    return (angle - reference + 180.0) % 360.0 - 180.0
 
 
 # --------------------------------------------------------------------------------------
@@ -720,24 +579,6 @@ def draw_chest_magnet(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) 
             )
 
 
-def _along(*, base: Vector, direction: Vector, distance: float) -> Vector:
-    """Return the point ``distance`` from ``base`` along ``direction`` (per component)."""
-    return (
-        base[0] + direction[0] * distance,
-        base[1] + direction[1] * distance,
-        base[2] + direction[2] * distance,
-    )
-
-
-def _between(*, start: Vector, end: Vector, fraction: float) -> Vector:
-    """Return the point ``fraction`` of the way from ``start`` to ``end`` (per component)."""
-    return (
-        start[0] + (end[0] - start[0]) * fraction,
-        start[1] + (end[1] - start[1]) * fraction,
-        start[2] + (end[2] - start[2]) * fraction,
-    )
-
-
 class WingEdges(BaseModel):
     """A spread wing's four corners in world space, and its span and chord."""
 
@@ -774,16 +615,16 @@ def _spread_wing_edges(*, yaw: float, pose: Pose, side: int) -> WingEdges:
         lateral[1] * math.cos(angle) + up[1] * math.sin(angle),
         lateral[2] * math.cos(angle) + up[2] * math.sin(angle),
     )
-    tip = _along(
-        base=_along(base=shoulder, direction=tip_direction, distance=span),
+    tip = moved_along(
+        base=moved_along(base=shoulder, direction=tip_direction, distance=span),
         direction=facing,
         distance=pose.wing_sweep,
     )
     return WingEdges(
-        leading_root=_along(base=shoulder, direction=facing, distance=1.2),
-        trailing_root=_along(base=shoulder, direction=facing, distance=-chord),
-        leading_tip=_along(base=tip, direction=facing, distance=0.4),
-        trailing_tip=_along(base=tip, direction=facing, distance=-chord * 0.55),
+        leading_root=moved_along(base=shoulder, direction=facing, distance=1.2),
+        trailing_root=moved_along(base=shoulder, direction=facing, distance=-chord),
+        leading_tip=moved_along(base=tip, direction=facing, distance=0.4),
+        trailing_tip=moved_along(base=tip, direction=facing, distance=-chord * 0.55),
         span=span,
         chord=chord,
     )
@@ -825,14 +666,14 @@ def _spread_wing_row(
         if span_fraction < SPREAD_WING_EDGE_END
         else 0.5
     )
-    lead = _between(start=edges.leading_root, end=edges.leading_tip, fraction=span_fraction)
-    trail = _between(start=edges.trailing_root, end=edges.trailing_tip, fraction=span_fraction)
+    lead = point_between(start=edges.leading_root, end=edges.leading_tip, fraction=span_fraction)
+    trail = point_between(start=edges.trailing_root, end=edges.trailing_tip, fraction=span_fraction)
     chord_steps = max(8, int(edges.chord * 3.5))
     for chord_index in range(chord_steps + 1):
         chord_fraction = chord_index / chord_steps
         if chord_fraction > edge:
             continue
-        view = world_to_view(vector=_between(start=lead, end=trail, fraction=chord_fraction))
+        view = world_to_view(vector=point_between(start=lead, end=trail, fraction=chord_fraction))
         # feathers hang in screen space so an edge-on wing keeps a width
         view_y = view[1] - chord_fraction * edges.chord * 0.62
         yield (
@@ -1371,7 +1212,7 @@ def draw_owl(
     pose = pose or Pose()
     shapes = EYE_GLYPHS if eye_glyphs is None else eye_glyphs
     yaw = YAW[direction]
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     body_x = BODY_CENTER[0] + pose.body_offset_x
     body_y = BODY_CENTER[1] + pose.body_offset_y
     head_x = HEAD_CENTER[0] + pose.body_offset_x + pose.head_offset_x

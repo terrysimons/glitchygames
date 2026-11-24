@@ -97,18 +97,43 @@ class CanvasMeasurement:
         while frame is not None:
             module = str(frame.f_globals.get('__name__', ''))
             where = f'{module.rsplit(".", 1)[-1]}:{frame.f_code.co_name}'
-            if painter == UNATTRIBUTED and module.startswith(OWLS_PACKAGE):
-                # A Canvas method (paint, line, bitmap) is the brush, not the shape: skip it
-                is_canvas_method = 'self' in frame.f_code.co_varnames[:1] and (
-                    type(frame.f_locals.get('self')).__name__ == 'Canvas'
-                )
-                if not is_canvas_method:
-                    painter = where
+            # A canvas method (paint, line, bitmap, or one an owl adds) is the brush, not the
+            # shape: skip it
+            if (
+                painter == UNATTRIBUTED
+                and module.startswith(OWLS_PACKAGE)
+                and not _is_canvas_method(frame=frame)
+            ):
+                painter = where
             if module in self.drawing_modules:
                 drawn_by = where
                 break
             frame = frame.f_back
         self.dropped.append(DroppedPaint(x=x, y=y, drawn_by=drawn_by, painter=painter))
+
+
+def _is_canvas_method(*, frame: FrameType) -> bool:
+    """Return whether a stack frame is a method of an owl's canvas.
+
+    The shared ``drawing.canvas.Canvas`` is outside the owls package, so its own methods never
+    reach this check; a subclass's methods do (Strix's ``glitch``, Kelvin's ``stamp``), whatever
+    the subclass is named. An owl with a whole canvas of its own (Grimwire's, Augur's, Retort's,
+    Tempest's) is told by its class's name, ``Canvas``.
+
+    Args:
+        frame: The stack frame.
+
+    Returns:
+        True for a method whose ``self`` is an owl's canvas.
+
+    """
+    # Imported here, not at the top: drawing.canvas imports this module (for GlyphGrid)
+    from mascot_demo_art.drawing.canvas import Canvas
+
+    if 'self' not in frame.f_code.co_varnames[:1]:
+        return False
+    receiver = frame.f_locals.get('self')
+    return isinstance(receiver, Canvas) or type(receiver).__name__ == 'Canvas'
 
 
 _ACTIVE_MEASUREMENT: ContextVar[CanvasMeasurement | None] = ContextVar(

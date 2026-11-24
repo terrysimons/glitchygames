@@ -22,7 +22,15 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
+from mascot_demo_art.drawing.geometry import (
+    AMBIENT,
+    CAMERA_PITCH,
+    DIFFUSE,
+    LIGHT,
+    direction_vector,
+    dot,
+)
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -35,11 +43,10 @@ type Vector = tuple[float, float, float]
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 KEY: Final = '@'
-OUTLINE: Final = 'o'
 
 # glyph: (red, green, blue, alpha). Navy body, phosphor-green screens and accents.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (8, 12, 34, 255),  # outline
     # chrome environment bands: sky (3 4 5 6), dark horizon (1 2), ground (7 8 9 a)
     '1': (10, 18, 46, 255),
@@ -91,120 +98,17 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzxR')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 EYE_HALF_WIDTH: Final = 25.0  # degrees of azimuth
 EYE_HALF_HEIGHT: Final = 30.0  # degrees of elevation
 WING: Final = 'kKnN'
-# In a bitmap stamped onto the canvas, this glyph leaves the canvas as it is
-CLEAR: Final = '.'
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# Halo strengths: below the first nothing is drawn; from the second the near ring is drawn and a
-# far ring outside it
-HALO_THRESHOLD: Final = 0.05
-HALO_NEAR_RING: Final = 0.5
-
-
-# --------------------------------------------------------------------------------------
-# Canvas
-# --------------------------------------------------------------------------------------
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
-
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def bitmap(self, *, rows: list[str], x: int, y: int, clip: set[Cell] | None = None) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != CLEAR and (clip is None or (x + column, y + row_index) in clip):
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, glyph: str = OUTLINE) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        solid = {
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
-        }
-        for x, y in self.grid.cells():
-            if self.grid.get(x=x, y=y) == KEY and any(
-                (x + step_x, y + step_y) in solid for step_x, step_y in NEIGHBOR_STEPS
-            ):
-                self.grid.set(x=x, y=y, glyph=glyph)
-
-    def halo(self, strength: float, *, near: str = 'H', far: str = 'I') -> None:
-        """Soft glow rings around the outline. strength 0..1: 0 none, 0.5 near ring, 1 both."""
-        if strength <= HALO_THRESHOLD:
-            return
-        outline_cells = [(x, y) for x, y in self.grid.cells() if self.grid.get(x=x, y=y) == OUTLINE]
-        ring_near: list[Cell] = []
-        for x, y in outline_cells:
-            for step_x, step_y in NEIGHBOR_STEPS:
-                if self.get(x=x + step_x, y=y + step_y) == KEY:
-                    ring_near.append((x + step_x, y + step_y))
-        for x, y in ring_near:
-            self.paint(x=x, y=y, glyph=far if strength < HALO_NEAR_RING else near, only_empty=True)
-        if strength >= HALO_NEAR_RING:
-            for x, y in set(ring_near):
-                for step_x, step_y in NEIGHBOR_STEPS:
-                    self.paint(x=x + step_x, y=y + step_y, glyph=far, only_empty=True)
 
 
 # --------------------------------------------------------------------------------------
 # Geometry helpers
 # --------------------------------------------------------------------------------------
-PITCH: Final = math.radians(20.0)
-_LIGHT: Final = (-0.5, 0.6, 0.62)
-_LIGHT_LENGTH: Final = math.sqrt(sum(component * component for component in _LIGHT))
-LIGHT: Final[Vector] = (
-    _LIGHT[0] / _LIGHT_LENGTH,
-    _LIGHT[1] / _LIGHT_LENGTH,
-    _LIGHT[2] / _LIGHT_LENGTH,
-)
-# Lambert shading: brightness = AMBIENT + DIFFUSE * lambert, as a fraction of the ramp
-AMBIENT: Final = 0.08
-DIFFUSE: Final = 0.8
-
-
-def direction_vector(*, azimuth_degrees: float, elevation_degrees: float) -> Vector:
-    """World unit vector. Azimuth 0 points at the viewer, +90 to screen right; y is up.
-
-    Returns:
-        The vector.
-
-    """
-    azimuth = math.radians(azimuth_degrees)
-    elevation = math.radians(elevation_degrees)
-    return (
-        math.sin(azimuth) * math.cos(elevation),
-        math.sin(elevation),
-        math.cos(azimuth) * math.cos(elevation),
-    )
 
 
 def world_to_view(*, x: float, y: float, z: float) -> Vector:
@@ -214,7 +118,11 @@ def world_to_view(*, x: float, y: float, z: float) -> Vector:
         The vector in view space.
 
     """
-    return (x, y * math.cos(PITCH) - z * math.sin(PITCH), y * math.sin(PITCH) + z * math.cos(PITCH))
+    return (
+        x,
+        y * math.cos(CAMERA_PITCH) - z * math.sin(CAMERA_PITCH),
+        y * math.sin(CAMERA_PITCH) + z * math.cos(CAMERA_PITCH),
+    )
 
 
 def view_to_world(*, x: float, y: float, z: float) -> Vector:
@@ -226,21 +134,8 @@ def view_to_world(*, x: float, y: float, z: float) -> Vector:
     """
     return (
         x,
-        y * math.cos(PITCH) + z * math.sin(PITCH),
-        -y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
-
-
-def dot(first: Vector, second: Vector) -> float:
-    """Return the dot product of two vectors.
-
-    Returns:
-        The dot product.
-
-    """
-    return sum(
-        first_component * second_component
-        for first_component, second_component in zip(first, second, strict=True)
+        y * math.cos(CAMERA_PITCH) + z * math.sin(CAMERA_PITCH),
+        -y * math.sin(CAMERA_PITCH) + z * math.cos(CAMERA_PITCH),
     )
 
 
@@ -251,7 +146,7 @@ def shade(ramp: str, normal_view: Vector, *, shift: int = 0) -> str:
         The glyph.
 
     """
-    lambert = max(0.0, dot(normal_view, LIGHT))
+    lambert = max(0.0, dot(first=normal_view, second=LIGHT))
     index = min(len(ramp) - 1, max(0, int((AMBIENT + DIFFUSE * lambert) * len(ramp)) + shift))
     return ramp[index]
 
@@ -433,7 +328,7 @@ def chrome(normal: Vector, *, offset: float = 0.0) -> str:
 
     """
     normal_x, normal_y, normal_z = normal
-    if dot(normal, LIGHT) > CHROME_HIGHLIGHT:
+    if dot(first=normal, second=LIGHT) > CHROME_HIGHLIGHT:
         return '6'
     reflected_x = 2.0 * normal_z * normal_x
     reflected_y = 2.0 * normal_z * normal_y + offset + 0.1 * math.sin(reflected_x * 5.0)
@@ -474,7 +369,7 @@ def draw_shadow(canvas: Canvas, pose: Pose, *, center_x: float) -> None:
             angle = step / 24.0 * 2.0 * math.pi
             x = round(center_x + math.cos(angle) * radius - 0.5)
             y = round(30.8 + math.sin(angle) * radius * 0.27 - 0.5)
-            if canvas.get(x=x, y=y) in {'z', 'x', '@'}:
+            if canvas.get(x=x, y=y) in {'z', 'x', KEY}:
                 canvas.paint(x=x, y=y, glyph='R')
     else:  # a small gleam of the sky on the puddle
         gleam_x = round(center_x - 2.5 * scale)
@@ -657,14 +552,14 @@ def _body_glyph(*, shading: BodyShading, x: int, y: int, normal: Vector) -> str:
     """Return the glyph for one body pixel: chrome, chevrons, flecks and the folded wings."""
     world = view_to_world(x=normal[0], y=normal[1], z=normal[2])
     glyph = chrome(normal, offset=-0.1)
-    if dot(world, shading.back) > BACK_CHEVRON_FACING and scallop_cell(
+    if dot(first=world, second=shading.back) > BACK_CHEVRON_FACING and scallop_cell(
         x=x, y=y, origin_x=shading.origin_x, origin_y=shading.origin_y
     ):
         glyph = DARKER[glyph]
     azimuth = math.degrees(math.atan2(world[0], world[2]))
     elevation = math.degrees(math.asin(max(-1.0, min(1.0, world[1]))))
     if (
-        dot(world, shading.breast) > BREAST_FLECK_FACING
+        dot(first=world, second=shading.breast) > BREAST_FLECK_FACING
         and (x - shading.origin_x + 2 * (y - shading.origin_y)) % BREAST_FLECK_SPACING == 0
     ):
         glyph = DARKER[glyph]  # breast feather flecks
@@ -1151,7 +1046,7 @@ def _paint_head_surface(canvas: Canvas, head: HeadFrame) -> list[set[Cell]]:
         world = view_to_world(x=normal[0], y=normal[1], z=normal[2])
         elevation = math.degrees(math.asin(max(-1.0, min(1.0, world[1]))))
         glyph = chrome(normal, offset=0.3)
-        if dot(world, back) > HEAD_BACK_FACING and scallop_cell(
+        if dot(first=world, second=back) > HEAD_BACK_FACING and scallop_cell(
             x=x, y=y, origin_x=origin_x, origin_y=origin_y
         ):
             glyph = DARKER[glyph]
@@ -1162,7 +1057,7 @@ def _paint_head_surface(canvas: Canvas, head: HeadFrame) -> list[set[Cell]]:
                 glyph = 'b'
                 sockets[index].add((x, y))
             elif distance <= EYE_RIM_DISTANCE:
-                glyph = 'f' if dot(normal, LIGHT) > RIM_LIT_NORMAL else 'e'
+                glyph = 'f' if dot(first=normal, second=LIGHT) > RIM_LIT_NORMAL else 'e'
         canvas.paint(x=x, y=y, glyph=glyph)
     return sockets
 
@@ -1320,7 +1215,7 @@ def draw_owl(
     """
     pose = pose or Pose()
     yaw = YAW[direction]
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     body_x = BODY_CENTER[0] + pose.body_offset_x
     body_y = BODY_CENTER[1] + pose.body_offset_y
     head_x = HEAD_CENTER[0] + pose.body_offset_x + pose.head_offset_x
@@ -1346,7 +1241,7 @@ def finalize_canvas(canvas: Canvas, pose: Pose | None = None) -> None:
     """Outline, halo and ground shadow. Call once, after any props have been drawn."""
     pose = pose or Pose()
     canvas.outline()
-    canvas.halo(pose.glow)
+    canvas.halo(strength=pose.glow)
     draw_shadow(canvas, pose, center_x=16.0 + pose.shadow_offset_x)
 
 

@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -37,7 +38,7 @@ DIRECTION_ANGLES: Final[Mapping[str, int]] = MappingProxyType(
 
 # Each glyph's color as red, green, blue and alpha
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),
+    KEY: (255, 0, 255, 255),
     'o': (44, 14, 38, 255),  # outline
     '1': (255, 247, 224, 255),  # cream ramp, light to dark
     '2': (240, 224, 188, 255),
@@ -73,7 +74,6 @@ RED_RAMP: Final = '5678'
 LIGHT: Final = (-0.55, -0.62)
 # The glyphs the outline treats as empty: the key and the ground shadow
 EMPTY_GLYPHS: Final = frozenset({KEY, 'z'})
-NEIGHBOR_STEPS: Final = ((1, 0), (-1, 0), (0, 1), (0, -1))
 # In a bitmap stamped onto the canvas, this glyph leaves the canvas as it is
 CLEAR: Final = '.'
 # Card faces: '2' cream, '6' red (only red faces carry a circuit trace)

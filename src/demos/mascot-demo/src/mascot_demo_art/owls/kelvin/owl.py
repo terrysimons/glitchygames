@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing import canvas as shared_canvas
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -34,7 +34,7 @@ KEY: Final = '@'
 
 # Each glyph maps to its red, green, blue and alpha
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (28, 40, 88, 255),  # outline, deep frost navy
     # frost-white feather ramp, shadow to light
     '1': (84, 106, 156, 255),
@@ -88,6 +88,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 })
 FOG_GLYPHS = 'ilmnstABD'
 SOFT_GLYPHS = frozenset('zx' + FOG_GLYPHS)
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = shared_canvas.CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 FEATHER = '12345'
 BAR = 'abdef'
 
@@ -256,35 +258,8 @@ class Pose(BaseModel):
     stamps: tuple[tuple[str, int, int], ...] = ()
 
 
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
-
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
+class Canvas(shared_canvas.Canvas):
+    """A canvas that can also paint a named stamp."""
 
     def stamp(self, *, name: str, x: int, y: int) -> None:
         """Paint a named stamp bitmap with its top-left near (x, y), kept inside the margin."""
@@ -295,23 +270,8 @@ class Canvas:
         top = max(low + STAMP_MARGIN, min(y, high - STAMP_MARGIN - height))
         for row_index, row in enumerate(STAMPS[name]):
             for column, glyph in enumerate(row):
-                if glyph != '.':
+                if glyph != self.settings.clear_glyph:
                     self.paint(x=left + column, y=top + row_index, glyph=glyph)
-
-    def outline(self) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        marks = [
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) == KEY
-            and any(
-                self.get(x=x + step_x, y=y + step_y) != KEY
-                and self.get(x=x + step_x, y=y + step_y) not in SOFT_GLYPHS
-                for step_x, step_y in ((-1, 0), (1, 0), (0, -1), (0, 1))
-            )
-        ]
-        for x, y in marks:
-            self.grid.set(x=x, y=y, glyph='o')
 
 
 class Ellipsoid(BaseModel):
@@ -1093,7 +1053,7 @@ def owl_rows(direction: str, pose: Pose) -> list[str]:
         pose = pose.model_copy(
             update={'body_offset_x': pose.body_offset_x - FRAMING_SHIFT * math.sin(radians)}
         )
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     draw_shadow(canvas=canvas, pose=pose)
     tail_in_front = math.cos(radians) < TAIL_FRONT_COSINE
     behind, front = wing_sides(pose=pose, yaw=yaw)

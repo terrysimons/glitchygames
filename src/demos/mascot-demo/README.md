@@ -47,8 +47,10 @@ tests (the engine's `uv run pytest` runs them too).
 ## Art code
 
 `src/mascot_demo_art/` is the code that draws the owls: each owl's drawing modules in
-`owls/<owl>/` (its `character.py` declares it), the shared build (`build.py`, `owl_sprite.py`,
-`roster.py`, `canvas_bounds.py`), and beside them the tools below (`sheet.py`, `triage.py` with
+`owls/<owl>/` (its `character.py` declares it), the drawing code they share (`drawing/`: the
+canvas, the camera and vector helpers, the wing geometry; each owl passes in its own glyphs as a
+`CanvasSettings`), the shared build (`build.py`, `owl_sprite.py`, `roster.py`,
+`canvas_bounds.py`), and beside them the tools below (`sheet.py`, `triage.py` with
 `clipping.py`, `sheet_drawing.py` and `add_owls_to_demo.py`). It sits beside `mascot_demo` in
 the demo's `src/` so the editable install imports it and the type checkers resolve it, but the
 wheel does not ship it (`[tool.hatch.build.targets.wheel] packages` names only `mascot_demo`):

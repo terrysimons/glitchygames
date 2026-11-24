@@ -23,7 +23,33 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import HALO_THRESHOLD, Canvas, CanvasSettings
+from mascot_demo_art.drawing.geometry import (
+    LIGHT,
+    Head,
+    angle_difference,
+    direction_vector,
+    dot,
+    ellipsoid_pixels,
+    moved_along,
+    point_between,
+    project,
+    shade,
+    surface_angles,
+    to_cell,
+    view_to_world,
+    world_to_view,
+)
+from mascot_demo_art.drawing.wings import (
+    SPREAD_WING_SAWTOOTH_END,
+    WING_FEATHERS,
+    WING_MIDDLE_BAND,
+    WING_TRAILING_BAND,
+    WingEdges,
+    side_wing_level,
+    side_wing_samples,
+    side_wing_shape,
+)
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -32,11 +58,10 @@ if TYPE_CHECKING:
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 KEY: Final = '@'
-OUTLINE: Final = 'o'
 
 # Each glyph's red, green, blue and alpha. Cream and butter feathers, brown wings, glass, filament.
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (58, 34, 20, 255),  # outline, warm dark brown
     # feather ramp, dark to light (amber shadow, butter, cream)
     '1': (112, 72, 36, 255),
@@ -98,6 +123,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('HIzx')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 
 WING: Final = 'kKnN'
 # Feather ramps: the cream face and chest, the butter sides, the amber back and crown
@@ -109,239 +136,10 @@ MODULE_GLYPHS: Final = MappingProxyType({
     'emotes_a': 'LmMpqrsT',  # hearts, tears, sparkle, confusion
     'emotes_b': 'uU',  # anger
 })
-# In a bitmap stamped onto the canvas, this glyph leaves the canvas as it is
-CLEAR: Final = '.'
 
 type Cell = tuple[int, int]
 type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
-
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# Halo strengths: below the first nothing is drawn; from the second the near ring is drawn and a
-# far ring outside it
-HALO_THRESHOLD: Final = 0.05
-HALO_NEAR_RING: Final = 0.5
-
-
-# --------------------------------------------------------------------------------------
-# Canvas
-# --------------------------------------------------------------------------------------
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
-
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def bitmap(self, *, rows: list[str], x: int, y: int, clip: set[Cell] | None = None) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != CLEAR and (clip is None or (x + column, y + row_index) in clip):
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, *, glyph: str = OUTLINE) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        solid = {
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
-        }
-        for x, y in self.grid.cells():
-            if self.grid.get(x=x, y=y) == KEY and any(
-                (x + step_x, y + step_y) in solid for step_x, step_y in NEIGHBOR_STEPS
-            ):
-                self.grid.set(x=x, y=y, glyph=glyph)
-
-    def halo(self, *, strength: float, near: str = 'H', far: str = 'I') -> None:
-        """Soft glow rings around the outline. strength 0..1: 0 none, 0.5 near ring, 1 both."""
-        if strength <= HALO_THRESHOLD:
-            return
-        outline_cells = [(x, y) for x, y in self.grid.cells() if self.grid.get(x=x, y=y) == OUTLINE]
-        ring_near: list[Cell] = []
-        for x, y in outline_cells:
-            for step_x, step_y in NEIGHBOR_STEPS:
-                if self.get(x=x + step_x, y=y + step_y) == KEY:
-                    ring_near.append((x + step_x, y + step_y))
-        for x, y in ring_near:
-            self.paint(x=x, y=y, glyph=far if strength < HALO_NEAR_RING else near, only_empty=True)
-        if strength >= HALO_NEAR_RING:
-            for x, y in set(ring_near):
-                for step_x, step_y in NEIGHBOR_STEPS:
-                    self.paint(x=x + step_x, y=y + step_y, glyph=far, only_empty=True)
-
-
-# --------------------------------------------------------------------------------------
-# Geometry helpers
-# --------------------------------------------------------------------------------------
-PITCH: Final = math.radians(20.0)
-_LIGHT: Final = (-0.5, 0.6, 0.62)
-_LIGHT_LENGTH: Final = math.sqrt(sum(component * component for component in _LIGHT))
-LIGHT: Final[Vector] = (
-    _LIGHT[0] / _LIGHT_LENGTH,
-    _LIGHT[1] / _LIGHT_LENGTH,
-    _LIGHT[2] / _LIGHT_LENGTH,
-)
-# Lambert shading: brightness = AMBIENT + DIFFUSE * lambert, as a fraction of the ramp
-AMBIENT: Final = 0.08
-DIFFUSE: Final = 0.8
-
-
-def direction_vector(*, azimuth_degrees: float, elevation_degrees: float) -> Vector:
-    """World unit vector. Azimuth 0 points at the viewer, +90 to screen right; y is up.
-
-    Returns:
-        The vector.
-
-    """
-    azimuth = math.radians(azimuth_degrees)
-    elevation = math.radians(elevation_degrees)
-    return (
-        math.sin(azimuth) * math.cos(elevation),
-        math.sin(elevation),
-        math.cos(azimuth) * math.cos(elevation),
-    )
-
-
-def world_to_view(*, vector: Vector) -> Vector:
-    """Apply the camera pitch (looking down). Returns (right, up, toward-viewer) in view space.
-
-    Returns:
-        The vector in view space.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) - z * math.sin(PITCH),
-        y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
-
-
-def view_to_world(*, vector: Vector) -> Vector:
-    """Undo the camera pitch: a view-space vector back in world space.
-
-    Returns:
-        The vector in world space.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) + z * math.sin(PITCH),
-        -y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
-
-
-def dot(first: Vector, second: Vector) -> float:
-    """Return the dot product of two vectors.
-
-    Returns:
-        The dot product.
-
-    """
-    return sum(
-        first_component * second_component
-        for first_component, second_component in zip(first, second, strict=True)
-    )
-
-
-def shade(*, ramp: str, normal_view: Vector, shift: int = 0) -> str:
-    """Pick a ramp glyph for a surface's view-space normal, lit by ``LIGHT``.
-
-    Returns:
-        The glyph.
-
-    """
-    lambert = max(0.0, dot(normal_view, LIGHT))
-    index = min(len(ramp) - 1, max(0, int((AMBIENT + DIFFUSE * lambert) * len(ramp)) + shift))
-    return ramp[index]
-
-
-def ellipsoid_pixels(
-    *, center: Point, radius_x: float, radius_y: float
-) -> Iterator[tuple[int, int, Vector]]:
-    """Yield (x, y, view-space normal) for each pixel of an ellipsoid seen from the front.
-
-    Yields:
-        Each pixel and its normal.
-
-    """
-    center_x, center_y = center
-    for y in range(math.floor(center_y - radius_y), math.ceil(center_y + radius_y) + 1):
-        for x in range(math.floor(center_x - radius_x), math.ceil(center_x + radius_x) + 1):
-            across = (x + 0.5 - center_x) / radius_x
-            upward = (center_y - (y + 0.5)) / radius_y
-            squared = across * across + upward * upward
-            if squared <= 1.0:
-                yield x, y, (across, upward, math.sqrt(1.0 - squared))
-
-
-def project(*, point: Vector, center: Point, radius_x: float, radius_y: float) -> Vector:
-    """World point (unit-sphere space) to screen (x, y) plus view depth.
-
-    Returns:
-        (screen x, screen y, depth toward the viewer).
-
-    """
-    center_x, center_y = center
-    view_x, view_y, view_z = world_to_view(vector=point)
-    return center_x + view_x * radius_x, center_y - view_y * radius_y, view_z
-
-
-def angle_difference(*, angle: float, reference: float) -> float:
-    """Return ``angle - reference`` in degrees, wrapped to -180..180.
-
-    Returns:
-        The difference.
-
-    """
-    return (angle - reference + 180.0) % 360.0 - 180.0
-
-
-def to_cell(*, x: float, y: float) -> Cell:
-    """Return the pixel holding a screen point (pixel centers sit at half coordinates).
-
-    Returns:
-        The pixel.
-
-    """
-    return round(x - 0.5), round(y - 0.5)
-
-
-def surface_angles(*, world: Vector) -> tuple[float, float]:
-    """Return a world-space surface normal's azimuth and elevation, in degrees.
-
-    Returns:
-        (azimuth, elevation).
-
-    """
-    azimuth = math.degrees(math.atan2(world[0], world[2]))
-    elevation = math.degrees(math.asin(max(-1.0, min(1.0, world[1]))))
-    return azimuth, elevation
 
 
 # --------------------------------------------------------------------------------------
@@ -632,7 +430,7 @@ def _glass_glyph(
     elif gem > GLASS_WARM:
         glyph = 'g' if ratio < GLASS_WARM_CORE else 'e'
     else:
-        glyph = 'e' if dot(normal, LIGHT) > GLASS_LIT else 'b'
+        glyph = 'e' if dot(first=normal, second=LIGHT) > GLASS_LIT else 'b'
     return glyph
 
 
@@ -659,7 +457,7 @@ def _bulb_glyph(
     if abs(relative) <= BASE_HALF_ANGLE and BASE_BOTTOM < elevation <= NECK_BOTTOM:
         if BASE_BAND_BOTTOM < elevation < BASE_BAND_TOP:
             return 'c'
-        return 'y' if dot(normal, LIGHT) > BASE_LIT else 'Y'
+        return 'y' if dot(first=normal, second=LIGHT) > BASE_LIT else 'Y'
     return glyph
 
 
@@ -779,7 +577,7 @@ def draw_body(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) -> None:
         angles = surface_angles(world=world)
         glyph = _plumage_glyph(
             normal=normal,
-            facing_amount=dot(world, chest_direction),
+            facing_amount=dot(first=world, second=chest_direction),
             elevation=angles[1],
             fleck=(x - origin_x) * 5 + (y - origin_y) * 3,
         )
@@ -878,21 +676,12 @@ def _line_over_glass(canvas: Canvas, *, start: ChestPoint, end: ChestPoint, glyp
 
 # Wing glyph bands across the chord (from the leading edge), and the feather tips' band
 WING_LEADING_BAND: Final = 0.12
-WING_MIDDLE_BAND: Final = 0.45
-WING_TRAILING_BAND: Final = 0.78
 WING_TIP_DEPTH: Final = 0.12
 WING_TIP_FROM: Final = 0.5
-WING_FEATHERS: Final = 4
-# Spread wing: the sawtooth edge ends at this fraction of the span; past it the edge is flat
-SPREAD_WING_SAWTOOTH_END: Final = 0.96
-SIDE_WING_SAWTOOTH_END: Final = 0.95
-SIDE_WING_LEADING_BAND: Final = 0.14
 # A wing this far toward the viewer (or less) sits behind the body
 WING_IN_FRONT_DEPTH: Final = 0.3
 # A view this sideways (|sin yaw|) or more draws the wings in the screen plane (``_side_wing``)
 SIDE_VIEW: Final = 0.5
-# Seen this nearly head-on (|sin yaw| below it), both side wings count as near
-HEAD_ON_VIEW: Final = 0.3
 
 
 def _spread_wing_band(*, chord_fraction: float, edge: float) -> str:
@@ -913,45 +702,6 @@ def _spread_wing_band(*, chord_fraction: float, edge: float) -> str:
     if chord_fraction > edge - WING_TIP_DEPTH and chord_fraction > WING_TIP_FROM:
         glyph = '5'  # cream feather tips
     return glyph
-
-
-def _along(*, base: Vector, direction: Vector, distance: float) -> Vector:
-    """Return ``base`` moved ``distance`` along ``direction``.
-
-    Returns:
-        The moved point.
-
-    """
-    return (
-        base[0] + direction[0] * distance,
-        base[1] + direction[1] * distance,
-        base[2] + direction[2] * distance,
-    )
-
-
-def _between(*, start: Vector, end: Vector, fraction: float) -> Vector:
-    """Return the point a fraction of the way from ``start`` to ``end``.
-
-    Returns:
-        The point.
-
-    """
-    return (
-        start[0] + (end[0] - start[0]) * fraction,
-        start[1] + (end[1] - start[1]) * fraction,
-        start[2] + (end[2] - start[2]) * fraction,
-    )
-
-
-class WingEdges(BaseModel):
-    """A spread wing's four corners in unit-sphere space: leading and trailing, root and tip."""
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    leading_root: Vector
-    trailing_root: Vector
-    leading_tip: Vector
-    trailing_tip: Vector
 
 
 def _spread_wing_edges(*, yaw: float, pose: Pose, side: int) -> WingEdges:
@@ -983,10 +733,10 @@ def _spread_wing_edges(*, yaw: float, pose: Pose, side: int) -> WingEdges:
         shoulder[2] + tip_direction[2] * span + facing[2] * pose.wing_sweep,
     )
     return WingEdges(
-        leading_root=_along(base=shoulder, direction=facing, distance=1.2),
-        trailing_root=_along(base=shoulder, direction=facing, distance=-chord),
-        leading_tip=_along(base=tip, direction=facing, distance=0.4),
-        trailing_tip=_along(base=tip, direction=facing, distance=-chord * 0.55),
+        leading_root=moved_along(base=shoulder, direction=facing, distance=1.2),
+        trailing_root=moved_along(base=shoulder, direction=facing, distance=-chord),
+        leading_tip=moved_along(base=tip, direction=facing, distance=0.4),
+        trailing_tip=moved_along(base=tip, direction=facing, distance=-chord * 0.55),
     )
 
 
@@ -1010,12 +760,20 @@ def _spread_wing_samples(
             if span_fraction < SPREAD_WING_SAWTOOTH_END
             else 0.5
         )
-        lead = _between(start=edges.leading_root, end=edges.leading_tip, fraction=span_fraction)
-        trail = _between(start=edges.trailing_root, end=edges.trailing_tip, fraction=span_fraction)
+        lead = point_between(
+            start=edges.leading_root, end=edges.leading_tip, fraction=span_fraction
+        )
+        trail = point_between(
+            start=edges.trailing_root, end=edges.trailing_tip, fraction=span_fraction
+        )
         for chord_index in range(chord_steps + 1):
             chord_fraction = chord_index / chord_steps
             if chord_fraction <= edge:
-                yield _between(start=lead, end=trail, fraction=chord_fraction), chord_fraction, edge
+                yield (
+                    point_between(start=lead, end=trail, fraction=chord_fraction),
+                    chord_fraction,
+                    edge,
+                )
 
 
 def _spread_wing(canvas: Canvas, *, yaw: float, pose: Pose, side: int, center: Point) -> None:
@@ -1029,103 +787,6 @@ def _spread_wing(canvas: Canvas, *, yaw: float, pose: Pose, side: int, center: P
         canvas.paint(x=cell[0], y=cell[1], glyph=glyph)
 
 
-def _side_wing_level(*, chord_fraction: float, near: bool) -> int:
-    """Return a side wing's ramp level across its chord (one darker on the far wing).
-
-    Returns:
-        The index into ``WING``.
-
-    """
-    if chord_fraction < SIDE_WING_LEADING_BAND:
-        level = 3
-    elif chord_fraction < WING_MIDDLE_BAND:
-        level = 2
-    elif chord_fraction < WING_TRAILING_BAND:
-        level = 1
-    else:
-        level = 0
-    if not near:
-        level = max(0, level - 1)
-    return level
-
-
-class SideWing(BaseModel):
-    """A side-view wing in screen space: its root, axis along the span, and chord direction."""
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    near: bool  # the wing on the viewer's side (the far one is higher, shorter and darker)
-    span: float
-    chord: float
-    axis: Point
-    perpendicular: Point
-    root: Point
-
-
-def _side_wing_shape(*, yaw: float, pose: Pose, side: int, center: Point) -> SideWing:
-    """Return where a side-view wing sits and which way it points.
-
-    Returns:
-        The wing.
-
-    """
-    sine = math.sin(math.radians(yaw))
-    back = -1.0 if sine > 0 else 1.0  # screen x direction away from where the owl faces
-    near = -sine * side > 0.0 or abs(sine) < HEAD_ON_VIEW
-    angle = math.radians(pose.wing_angle + (0.0 if near else 18.0))
-    bias_x, bias_y = back * (math.cos(angle) + 0.4), -math.sin(angle)
-    length = math.hypot(bias_x, bias_y)
-    axis = (bias_x / length, bias_y / length)
-    perpendicular = (axis[1], -axis[0])
-    if perpendicular[0] * back + perpendicular[1] * 0.3 < 0.0:
-        perpendicular = (-perpendicular[0], -perpendicular[1])
-    return SideWing(
-        near=near,
-        span=pose.wing_span * 1.15 * (1.0 if near else 0.82),
-        chord=pose.wing_chord * (1.0 if near else 0.85),
-        axis=axis,
-        perpendicular=perpendicular,
-        root=(
-            center[0] + back * 1.5 + (0.0 if near else back * 0.5),
-            center[1] - 2.4 - (0.0 if near else 1.5),
-        ),
-    )
-
-
-def _side_wing_samples(*, wing: SideWing) -> Iterator[tuple[float, float, float, float]]:
-    """Yield the screen points of a side-view wing, up to its sawtooth trailing edge.
-
-    Yields:
-        (screen x, screen y, fraction across the chord, the edge's fraction there).
-
-    """
-    steps_along = max(12, int(wing.span * 4))
-    steps_across = max(8, int(wing.chord * 4))
-    for along_index in range(steps_along + 1):
-        span_fraction = along_index / steps_along
-        edge = (
-            0.6 + 0.4 * ((span_fraction * WING_FEATHERS) % 1.0)
-            if span_fraction < SIDE_WING_SAWTOOTH_END
-            else 0.45
-        )
-        width = wing.chord * (1.0 - 0.4 * span_fraction)
-        for across_index in range(steps_across + 1):
-            chord_fraction = across_index / steps_across
-            if chord_fraction > edge:
-                continue
-            x = (
-                wing.root[0]
-                + wing.axis[0] * wing.span * span_fraction
-                + wing.perpendicular[0] * width * (chord_fraction - 0.25)
-            )
-            y = (
-                wing.root[1]
-                + wing.axis[1] * wing.span * span_fraction
-                + wing.perpendicular[1] * width * (chord_fraction - 0.25)
-            )
-            yield x, y, chord_fraction, edge
-
-
 def _side_wing(canvas: Canvas, *, yaw: float, pose: Pose, side: int, center: Point) -> None:
     """A wing seen from the side: it pivots at the shoulder in the screen plane, like a lever.
 
@@ -1133,9 +794,9 @@ def _side_wing(canvas: Canvas, *, yaw: float, pose: Pose, side: int, center: Poi
     line. Wing angle 90 points straight up, 0 straight back, negative down and back. The wing on
     the far side is drawn a little higher, shorter and darker, so the pair reads as two wings.
     """
-    wing = _side_wing_shape(yaw=yaw, pose=pose, side=side, center=center)
-    for x, y, chord_fraction, edge in _side_wing_samples(wing=wing):
-        glyph = WING[_side_wing_level(chord_fraction=chord_fraction, near=wing.near)]
+    wing = side_wing_shape(yaw=yaw, pose=pose, side=side, center=center)
+    for x, y, chord_fraction, edge in side_wing_samples(wing=wing):
+        glyph = WING[side_wing_level(chord_fraction=chord_fraction, near=wing.near)]
         if chord_fraction > edge - WING_TIP_DEPTH and chord_fraction > WING_TIP_FROM:
             glyph = '5' if wing.near else '3'
         cell = to_cell(x=x, y=y)
@@ -1192,15 +853,6 @@ def head_pixels(
                 flat = max(HEAD_MINIMUM_DEPTH, 1.0 - across * across - upward * upward)
                 length = math.sqrt(across * across + upward * upward + flat)
                 yield x, y, (across / length, upward / length, math.sqrt(flat) / length)
-
-
-class Head(BaseModel):
-    """Where the head is drawn: its yaw (turned toward the viewer) and its center on screen."""
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    yaw: float
-    center: Point
 
 
 def _project_on_head(*, head: Head, direction: Vector) -> Vector:
@@ -1288,7 +940,7 @@ def _socket_glyph(
             glyph = '7'
             sockets.append(index)
         elif distance <= EYE_RING_EDGE:
-            glyph = '8' if dot(normal, LIGHT) > EYE_RING_LIT else '7'
+            glyph = '8' if dot(first=normal, second=LIGHT) > EYE_RING_LIT else '7'
     return glyph, sockets
 
 
@@ -1510,7 +1162,7 @@ def draw_owl(
     """
     pose = pose or Pose()
     yaw = YAW[direction]
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     body = (BODY_CENTER[0] + pose.body_offset_x, BODY_CENTER[1] + pose.body_offset_y)
     head = (
         HEAD_CENTER[0] + pose.body_offset_x + pose.head_offset_x,

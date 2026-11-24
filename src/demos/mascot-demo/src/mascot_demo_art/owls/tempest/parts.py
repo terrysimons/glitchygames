@@ -18,6 +18,8 @@ import numpy as np
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
+from mascot_demo_art.drawing.geometry import CAMERA_PITCH
 from mascot_demo_art.owl_sprite import DIRECTIONS, FRAME_SIZE
 
 if TYPE_CHECKING:
@@ -76,7 +78,6 @@ BEAK_RAMP: Final = 'rqQ'
 
 EMPTY_OR_SOFT: Final = frozenset({KEY, 'z'})
 EMPTY_OR_EDGE: Final = frozenset({KEY, 'o', 'z'})
-NEIGHBOR_STEPS: Final = ((1, 0), (-1, 0), (0, 1), (0, -1))
 # A ray whose chord direction is shorter than this has no usable perpendicular
 COLLINEAR_EPSILON: Final = 1e-6
 # A lid closed past this much is drawn as a flat slit instead of an eye
@@ -112,7 +113,6 @@ MATERIALS: Final = {
 # The 2x2 Bayer dither thresholds ((0, 0.5), (0.75, 0.25)) centered on zero (less 0.375)
 BAYER: Final = ((-0.375, 0.125), (0.375, -0.125))
 
-PITCH: Final = math.radians(20.0)
 # The light direction, as a tuple so no drawing can change it (numpy takes it as is)
 _RAW_LIGHT: Final = (-0.5, 0.62, 0.6)
 LIGHT: Final = tuple(
@@ -211,8 +211,8 @@ def view_matrix(yaw_degrees: float) -> np.ndarray:
     yaw_matrix = np.array([[cosine, 0.0, sine], [0.0, 1.0, 0.0], [-sine, 0.0, cosine]])
     pitch_matrix = np.array([
         [1.0, 0.0, 0.0],
-        [0.0, math.cos(PITCH), -math.sin(PITCH)],
-        [0.0, math.sin(PITCH), math.cos(PITCH)],
+        [0.0, math.cos(CAMERA_PITCH), -math.sin(CAMERA_PITCH)],
+        [0.0, math.sin(CAMERA_PITCH), math.cos(CAMERA_PITCH)],
     ])
     return pitch_matrix @ yaw_matrix
 
@@ -337,7 +337,7 @@ def cast(
         shade: A global brightness shift.
 
     Returns:
-        The canvas's glyphs ('@' where empty): the 32x32 frame, unless a measurement grows it.
+        The canvas's glyphs (the key where empty): the 32x32 frame, unless a measurement grows it.
 
     """
     grid = GlyphGrid(fill=KEY)
@@ -855,7 +855,7 @@ class Canvas:
         self.grid = grid
 
     def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a cell ('@' outside the canvas).
+        """Return the glyph at a cell (the key outside the canvas).
 
         Args:
             x: The column.

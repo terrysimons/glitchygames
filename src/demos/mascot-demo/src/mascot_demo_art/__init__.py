@@ -2,7 +2,9 @@
 
 Each owl is a package under ``owls/`` holding its own drawing code (``owl.py``, or ``parts.py``,
 and one module per group of animations: ``idle``, ``locomotion``, ``emotes_a``, ``emotes_b``) and
-an ``OwlCharacter`` in its ``character.py`` that names those modules. One build, ``owl_sprite``,
+an ``OwlCharacter`` in its ``character.py`` that names those modules. The drawing code two or more
+owls had copied is in ``drawing`` (the canvas, the camera and vector helpers, the wing geometry),
+each owl passing in its own glyphs; each owl's art stays its own. One build, ``owl_sprite``,
 assembles any owl's animations into its sprite file, written by the engine's own writer in the
 canonical form the demo ships, so a rebuild of an unchanged owl gives its committed file byte for
 byte (``tests/test_mascot_demo_art.py`` checks that for every owl). Beside the build are the

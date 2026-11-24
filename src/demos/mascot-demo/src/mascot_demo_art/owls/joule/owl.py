@@ -25,7 +25,17 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS, Canvas, CanvasSettings
+from mascot_demo_art.drawing.geometry import (
+    AMBIENT,
+    LIGHT,
+    Head,
+    direction_vector,
+    dot,
+    ellipsoid_pixels,
+    view_to_world,
+    world_to_view,
+)
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -34,10 +44,9 @@ if TYPE_CHECKING:
 # Facing angle in degrees. 0 faces the viewer; +90 faces screen right (east); 180 faces away.
 YAW: Final = {name: index * 45.0 for index, name in enumerate(DIRECTIONS)}
 KEY: Final = '@'
-OUTLINE: Final = 'o'
 
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (34, 22, 28, 255),  # outline, warm near-black
     # emerald crystal ramp (facial disc, crown crystals)
     '1': (5, 36, 32, 255),
@@ -93,6 +102,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 })
 
 SOFT_GLYPHS: Final = frozenset('zZ')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = CanvasSettings(transparency_key=KEY, soft_glyphs=SOFT_GLYPHS)
 EMERALD: Final = '12345'
 GOLD: Final = 'kKlLm'
 TAWNY: Final = 'tTuUv'
@@ -103,146 +114,13 @@ type Cell = tuple[int, int]
 type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
-PITCH: Final = math.radians(20.0)
-_LIGHT: Final = (-0.5, 0.6, 0.62)
-_LIGHT_LENGTH: Final = math.sqrt(sum(component * component for component in _LIGHT))
-LIGHT: Final[Vector] = (
-    _LIGHT[0] / _LIGHT_LENGTH,
-    _LIGHT[1] / _LIGHT_LENGTH,
-    _LIGHT[2] / _LIGHT_LENGTH,
-)
 # Lambert shading: brightness = AMBIENT + DIFFUSE * lambert, as a fraction of the ramp
-AMBIENT: Final = 0.08
 DIFFUSE: Final = 0.85
-
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# In a bitmap stamped onto the canvas, this glyph leaves the canvas as it is
-CLEAR: Final = '.'
-
-
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
-
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def line(self, *, start: Cell, end: Cell, glyph: str) -> None:
-        """Paint a straight line of pixels from ``start`` to ``end``, both included."""
-        start_x, start_y = start
-        end_x, end_y = end
-        steps = max(abs(end_x - start_x), abs(end_y - start_y), 1)
-        for step in range(steps + 1):
-            self.paint(
-                x=round(start_x + (end_x - start_x) * step / steps),
-                y=round(start_y + (end_y - start_y) * step / steps),
-                glyph=glyph,
-            )
-
-    def bitmap(self, *, rows: list[str], x: int, y: int) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != CLEAR:
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, *, glyph: str = OUTLINE) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        solid = {
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
-        }
-        for x, y in self.grid.cells():
-            if self.grid.get(x=x, y=y) == KEY and any(
-                (x + step_x, y + step_y) in solid for step_x, step_y in NEIGHBOR_STEPS
-            ):
-                self.grid.set(x=x, y=y, glyph=glyph)
 
 
 # --------------------------------------------------------------------------------------
 # Geometry
 # --------------------------------------------------------------------------------------
-def view_to_world(*, vector: Vector) -> Vector:
-    """Undo the camera pitch: a view-space vector back in world space.
-
-    Returns:
-        The vector in world space.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) + z * math.sin(PITCH),
-        -y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
-
-
-def world_to_view(*, vector: Vector) -> Vector:
-    """Apply the camera pitch (looking down). Returns (right, up, toward-viewer) in view space.
-
-    Returns:
-        The vector in view space.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) - z * math.sin(PITCH),
-        y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
-
-
-def direction_vector(*, azimuth_degrees: float, elevation_degrees: float) -> Vector:
-    """World unit vector. Azimuth 0 points at the viewer, +90 to screen right; y is up.
-
-    Returns:
-        The vector.
-
-    """
-    azimuth = math.radians(azimuth_degrees)
-    elevation = math.radians(elevation_degrees)
-    return (
-        math.sin(azimuth) * math.cos(elevation),
-        math.sin(elevation),
-        math.cos(azimuth) * math.cos(elevation),
-    )
-
-
-def dot(first: Vector, second: Vector) -> float:
-    """Return the dot product of two vectors.
-
-    Returns:
-        The dot product.
-
-    """
-    return sum(
-        first_component * second_component
-        for first_component, second_component in zip(first, second, strict=True)
-    )
 
 
 def wrap(angle: float) -> float:
@@ -291,27 +169,8 @@ def shade_index(*, normal_view: Vector, count: int = RAMP_LENGTH, shift: int = 0
         The index, 0..count-1.
 
     """
-    lambert = max(0.0, dot(normal_view, LIGHT))
+    lambert = max(0.0, dot(first=normal_view, second=LIGHT))
     return min(count - 1, max(0, int((AMBIENT + DIFFUSE * lambert) * count) + shift))
-
-
-def ellipsoid_pixels(
-    *, center: Point, radius_x: float, radius_y: float
-) -> Iterator[tuple[int, int, Vector]]:
-    """Yield (x, y, view-space normal) for each pixel of an ellipsoid seen from the front.
-
-    Yields:
-        Each pixel and its normal.
-
-    """
-    center_x, center_y = center
-    for y in range(math.floor(center_y - radius_y), math.ceil(center_y + radius_y) + 1):
-        for x in range(math.floor(center_x - radius_x), math.ceil(center_x + radius_x) + 1):
-            across = (x + 0.5 - center_x) / radius_x
-            upward = (center_y - (y + 0.5)) / radius_y
-            squared = across * across + upward * upward
-            if squared <= 1.0:
-                yield x, y, (across, upward, math.sqrt(1.0 - squared))
 
 
 def project_point(*, point: Vector, center: Point) -> Vector:
@@ -1212,7 +1071,7 @@ def facet_shade(*, relative: float, elevation: float, normal: Vector, pose: Pose
             return '6'
         if abs(position - pose.scan) < SCAN_EDGE:
             return '5'
-    lambert = max(0.0, dot(normal, LIGHT))
+    lambert = max(0.0, dot(first=normal, second=LIGHT))
     index = int((0.25 + 0.75 * lambert) * 5) + (cell_index % 3 - 1)
     return EMERALD[max(2, min(4, index))]
 
@@ -1315,15 +1174,6 @@ def _head_surface_glyph(*, point: HeadPoint, pose: Pose) -> str:
         rows_per_half=13.0,
         seed=21,
     )
-
-
-class Head(BaseModel):
-    """Where the head is drawn: its yaw (turned toward the viewer) and its center on screen."""
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    yaw: float
-    center: Point
 
 
 def draw_head(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) -> None:
@@ -1456,11 +1306,11 @@ def draw_crystals(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) -> N
 
     def nearness(index: int) -> float:
         return -dot(
-            direction_vector(
+            first=direction_vector(
                 azimuth_degrees=head.yaw + SHARDS[index][0],
                 elevation_degrees=SHARD_SORT_ELEVATION,
             ),
-            toward_viewer,
+            second=toward_viewer,
         )
 
     for index in sorted(range(len(SHARDS)), key=nearness):
@@ -1492,7 +1342,7 @@ def draw_owl(
 
     """
     pose = pose or Pose()
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     _draw_parts(canvas, yaw=YAW[direction], pose=pose)
     if before_outline is not None:
         before_outline(canvas)

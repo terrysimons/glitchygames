@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -125,7 +126,6 @@ TEARDROP_NARROWING: Final = 0.16
 MINIMUM_NORMAL_DEPTH_SQUARED: Final = 0.03
 # A normal facing away from the viewer by more than this is not drawn as a face or wing
 FACE_MINIMUM_DEPTH: Final = 0.02
-NEIGHBOR_STEPS: Final = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 SHADOW_CENTER_X: Final = 16
 SHADOW_CENTER_Y: Final = 29.4

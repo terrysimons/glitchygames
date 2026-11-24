@@ -721,6 +721,70 @@ def test_a_missing_dependency_of_an_owl_is_not_reported_as_a_missing_owl(subcomm
     assert 'no owl named' not in printed
 
 
+# Adds an owl package (a folder appended to the owls package's path, so nothing is written into
+# the repository: argv[1]) whose canvas subclasses the shared Canvas under another name, then
+# measures it: the subclass's method paints off the canvas, called by the owl's draw_smudge (both
+# in its owl.py, as every owl's canvas is; its idle module draws the frame)
+CANVAS_SUBCLASS_OWL = """
+import sys
+from pathlib import Path
+
+import mascot_demo_art.owls
+from mascot_demo_art.clipping import measure_owl
+from mascot_demo_art.owl_sprite import DrawingModule, OwlCharacter
+
+folder = Path(sys.argv[1])
+(folder / 'easel').mkdir()
+(folder / 'easel' / '__init__.py').write_text('', encoding='utf-8')
+(folder / 'easel' / 'owl.py').write_text('''
+from mascot_demo_art.drawing.canvas import Canvas, CanvasSettings
+
+SETTINGS = CanvasSettings(transparency_key='@')
+
+
+class Easel(Canvas):
+    def smudge(self):
+        self.paint(x=-1, y=3, glyph='a')
+
+
+def draw_smudge(canvas):
+    canvas.smudge()
+''', encoding='utf-8')
+(folder / 'easel' / 'idle.py').write_text('''
+from mascot_demo_art.owls.easel.owl import SETTINGS, Easel, draw_smudge
+
+
+def animations():
+    canvas = Easel(settings=SETTINGS)
+    draw_smudge(canvas)
+    return [('idle_s', 0.1, [canvas.rows()])]
+''', encoding='utf-8')
+mascot_demo_art.owls.__path__.append(str(folder))
+from mascot_demo_art.owls.easel import idle
+
+owl = OwlCharacter(
+    stem='easel',
+    palette={'@': (255, 0, 255, 255), 'a': (0, 0, 0, 255)},
+    transparency_key='@',
+    modules=(DrawingModule(name='idle', animations=idle.animations),),
+)
+for paint in measure_owl(character=owl).dropped:
+    print('dropped', paint.x, paint.y, 'painter', paint.painter, 'drawn by', paint.drawn_by)
+"""
+
+
+def test_a_canvas_subclass_of_any_name_is_the_brush_not_the_painter(tmp_path):
+    """A shared Canvas subclass's method is skipped: the owl's function that called it painted.
+
+    The class is named ``Easel``, so the fallback check by the name ``Canvas`` (for owls with a
+    whole canvas of their own) would not see it.
+    """
+    exit_code, printed = run_python('-c', CANVAS_SUBCLASS_OWL, str(tmp_path))
+
+    assert exit_code == ExitCode.SUCCESS, printed
+    assert 'dropped -1 3 painter owl:draw_smudge drawn by idle:animations' in printed
+
+
 # Exercises canvas_bounds.GlyphGrid as an owl's canvas does, and prints what it saw as JSON
 GLYPH_GRID_CHILD = """
 import json

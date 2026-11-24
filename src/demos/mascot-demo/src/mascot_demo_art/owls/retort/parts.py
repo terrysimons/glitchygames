@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -37,7 +38,6 @@ type Shape = dict[Cell, str]
 # A named sprite and where its top-left goes
 type Stamp = tuple[str, int, int]
 
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 # Facing as a ground-plane vector (east, south). South faces the viewer.
 FACING: Final[dict[str, Point]] = {
@@ -63,7 +63,7 @@ TAIL_VECTOR: Final[dict[str, Point]] = {
 }
 
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (30, 24, 42, 255),  # outline
     # glass ramp, light to dark
     'g': (226, 248, 242, 255),

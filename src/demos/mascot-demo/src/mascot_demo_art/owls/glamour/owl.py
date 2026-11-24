@@ -25,7 +25,18 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS, Canvas, CanvasSettings
+from mascot_demo_art.drawing.geometry import (
+    AMBIENT,
+    DIFFUSE,
+    LIGHT,
+    angle_difference,
+    direction_vector,
+    to_cell,
+    view_to_world,
+    world_to_view,
+)
+from mascot_demo_art.drawing.wings import WING_FEATHERS
 from mascot_demo_art.owl_sprite import DIRECTIONS
 
 if TYPE_CHECKING:
@@ -43,7 +54,7 @@ LEVEL_SATURATION_VALUE: Final = ((0.78, 0.36), (0.68, 0.60), (0.52, 0.86), (0.28
 SHEEN_CYCLE: Final = 8.0  # sheen units for one full ping-pong (gold to violet and back)
 
 _BASE_PALETTE: Final = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (22, 12, 44, 255),  # outline and eye socket, deep indigo
     # pearl face disc, dark to light
     'A': (122, 112, 156, 255),
@@ -108,6 +119,10 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
 
 # Soft glyphs are not part of the silhouette: no outline is drawn around them.
 SOFT_GLYPHS: Final = frozenset('MNzx')
+# The glyphs this owl's canvas paints with
+CANVAS_SETTINGS: Final = CanvasSettings(
+    transparency_key=KEY, soft_glyphs=SOFT_GLYPHS, halo_near_glyph='M', halo_far_glyph='N'
+)
 FACE_RAMP: Final = 'ABDE'
 BELLY_RAMP: Final = 'FGHI'
 
@@ -118,101 +133,13 @@ type Cell = tuple[int, int]
 type Point = tuple[float, float]
 type Vector = tuple[float, float, float]
 
-NEIGHBOR_STEPS: Final[tuple[Cell, ...]] = ((1, 0), (-1, 0), (0, 1), (0, -1))
-# Halo strengths: below the first nothing is drawn; from the second the near ring is drawn and a
-# far ring outside it
-HALO_THRESHOLD: Final = 0.05
-HALO_NEAR_RING: Final = 0.5
-# In a bitmap stamped onto the canvas, this glyph leaves the canvas as it is
-CLEAR: Final = '.'
 OUTLINE: Final = 'o'
-
-
-# --------------------------------------------------------------------------------------
-# Canvas
-# --------------------------------------------------------------------------------------
-class Canvas:
-    """A 32x32 grid of glyphs. Out-of-range writes are ignored."""
-
-    def __init__(self) -> None:
-        """Start with every pixel the transparency key."""
-        self.grid = GlyphGrid(fill=KEY)
-
-    def get(self, *, x: int, y: int) -> str:
-        """Return the glyph at a pixel (the key outside the canvas).
-
-        Returns:
-            The glyph.
-
-        """
-        return self.grid.get(x=x, y=y)
-
-    def paint(self, *, x: int, y: int, glyph: str, only_empty: bool = False) -> None:
-        """Paint a pixel (with ``only_empty``, only where the canvas is still empty)."""
-        if not only_empty or self.grid.get(x=x, y=y) == KEY:
-            self.grid.set(x=x, y=y, glyph=glyph)
-
-    def rows(self) -> list[str]:
-        """Return the canvas as 32 strings of 32 glyphs.
-
-        Returns:
-            The rows.
-
-        """
-        return self.grid.rows()
-
-    def bitmap(self, *, rows: list[str], x: int, y: int, clip: set[Cell] | None = None) -> None:
-        """Stamp rows of glyphs with top-left at (x, y); '.' is transparent."""
-        for row_index, row in enumerate(rows):
-            for column, glyph in enumerate(row):
-                if glyph != CLEAR and (clip is None or (x + column, y + row_index) in clip):
-                    self.paint(x=x + column, y=y + row_index, glyph=glyph)
-
-    def outline(self, *, glyph: str = OUTLINE) -> None:
-        """Paint every empty pixel next to a solid one (soft glyphs are not solid)."""
-        solid = {
-            (x, y)
-            for x, y in self.grid.cells()
-            if self.grid.get(x=x, y=y) != KEY and self.grid.get(x=x, y=y) not in SOFT_GLYPHS
-        }
-        for x, y in self.grid.cells():
-            if self.grid.get(x=x, y=y) == KEY and any(
-                (x + step_x, y + step_y) in solid for step_x, step_y in NEIGHBOR_STEPS
-            ):
-                self.grid.set(x=x, y=y, glyph=glyph)
-
-    def halo(self, *, strength: float, near: str = 'M', far: str = 'N') -> None:
-        """Soft glow rings around the outline. strength 0..1: 0 none, 0.5 near ring, 1 both."""
-        if strength <= HALO_THRESHOLD:
-            return
-        outline_cells = [(x, y) for x, y in self.grid.cells() if self.grid.get(x=x, y=y) == OUTLINE]
-        ring_near: list[Cell] = []
-        for x, y in outline_cells:
-            for step_x, step_y in NEIGHBOR_STEPS:
-                if self.get(x=x + step_x, y=y + step_y) == KEY:
-                    ring_near.append((x + step_x, y + step_y))
-        for x, y in ring_near:
-            self.paint(x=x, y=y, glyph=far if strength < HALO_NEAR_RING else near, only_empty=True)
-        if strength >= HALO_NEAR_RING:
-            for x, y in set(ring_near):
-                for step_x, step_y in NEIGHBOR_STEPS:
-                    self.paint(x=x + step_x, y=y + step_y, glyph=far, only_empty=True)
 
 
 # --------------------------------------------------------------------------------------
 # Geometry helpers
 # --------------------------------------------------------------------------------------
-PITCH: Final = math.radians(20.0)
-_LIGHT: Final = (-0.5, 0.6, 0.62)
-_LIGHT_LENGTH: Final = math.sqrt(sum(component * component for component in _LIGHT))
-LIGHT: Final[Vector] = (
-    _LIGHT[0] / _LIGHT_LENGTH,
-    _LIGHT[1] / _LIGHT_LENGTH,
-    _LIGHT[2] / _LIGHT_LENGTH,
-)
 # Shading: the light level 0 (dark) to 3 (lit) is the ambient plus the diffuse share, in quarters
-AMBIENT: Final = 0.08
-DIFFUSE: Final = 0.8
 LIGHT_LEVELS: Final = 4
 BRIGHTEST_LEVEL: Final = 3
 # The sheen ping-pongs through the hue states: this far along the cycle it turns back
@@ -225,48 +152,6 @@ FRAME_CENTER: Final = 16.0
 # Scallops: a feather's dark edge repeats this often across and down
 SCALLOP_PERIOD: Final = 4
 SCALLOP_ROW_PERIOD: Final = 2
-
-
-def direction_vector(*, azimuth_degrees: float, elevation_degrees: float) -> Vector:
-    """Return the world unit vector. Azimuth 0 points at the viewer, +90 to screen right; y is up.
-
-    Returns:
-        The unit vector.
-
-    """
-    azimuth = math.radians(azimuth_degrees)
-    elevation = math.radians(elevation_degrees)
-    return (
-        math.sin(azimuth) * math.cos(elevation),
-        math.sin(elevation),
-        math.cos(azimuth) * math.cos(elevation),
-    )
-
-
-def world_to_view(*, vector: Vector) -> Vector:
-    """Return a world vector as seen from the camera (tilted down by ``PITCH``).
-
-    Returns:
-        The view-space vector.
-
-    """
-    x, y, z = vector
-    return (x, y * math.cos(PITCH) - z * math.sin(PITCH), y * math.sin(PITCH) + z * math.cos(PITCH))
-
-
-def view_to_world(*, vector: Vector) -> Vector:
-    """Return a view-space vector as a world vector.
-
-    Returns:
-        The world vector.
-
-    """
-    x, y, z = vector
-    return (
-        x,
-        y * math.cos(PITCH) + z * math.sin(PITCH),
-        -y * math.sin(PITCH) + z * math.cos(PITCH),
-    )
 
 
 def dot(first: Vector, second: Vector) -> float:
@@ -370,26 +255,6 @@ def project(*, point: Vector, center: Point, radius_x: float, radius_y: float) -
     """
     view_x, view_y, view_z = world_to_view(vector=point)
     return center[0] + view_x * radius_x, center[1] - view_y * radius_y, view_z
-
-
-def angle_difference(*, angle: float, reference: float) -> float:
-    """Return the signed difference of two angles in degrees, wrapped to -180..180.
-
-    Returns:
-        The difference.
-
-    """
-    return (angle - reference + 180.0) % 360.0 - 180.0
-
-
-def to_cell(*, x: float, y: float) -> Cell:
-    """Return the pixel a sample at ``(x, y)`` falls in (pixel centers are at half units).
-
-    Returns:
-        The pixel.
-
-    """
-    return round(x - 0.5), round(y - 0.5)
 
 
 # --------------------------------------------------------------------------------------
@@ -804,9 +669,8 @@ def draw_chest_jewel(canvas: Canvas, *, yaw: float, pose: Pose, center: Point) -
 # --------------------------------------------------------------------------------------
 # Wings
 # --------------------------------------------------------------------------------------
-# A wing is a grid of samples across its span and chord; the feather edge is scalloped in this
-# many feathers, and the gold tips are the outer band of the chord
-WING_FEATHERS: Final = 4
+# A wing is a grid of samples across its span and chord; the feather edge is scalloped in
+# ``WING_FEATHERS`` feathers, and the gold tips are the outer band of the chord
 WING_TIP_BAND: Final = 0.12
 WING_TIP_FROM: Final = 0.5
 # Facing views that show a wing from the side rather than spread toward the viewer
@@ -1374,7 +1238,7 @@ def stamp_decoy(canvas: Canvas, source: Canvas, *, center_x: float, gap: int) ->
 
 def _add_decoy(canvas: Canvas, *, center_x: float, gap: int) -> None:
     """Draw the mirror-image decoy behind whatever the canvas already holds."""
-    decoy_canvas = Canvas()
+    decoy_canvas = Canvas(settings=CANVAS_SETTINGS)
     stamp_decoy(decoy_canvas, canvas, center_x=center_x, gap=gap)
     for x, y in canvas.grid.cells():
         if canvas.get(x=x, y=y) == KEY and decoy_canvas.get(x=x, y=y) != KEY:
@@ -1390,7 +1254,7 @@ def draw_owl(direction: str, pose: Pose | None = None, *, finalize: bool = True)
     """
     pose = pose or Pose()
     yaw = YAW[direction]
-    canvas = Canvas()
+    canvas = Canvas(settings=CANVAS_SETTINGS)
     body = (BODY_CENTER[0] + pose.body_offset_x, BODY_CENTER[1] + pose.body_offset_y)
     head = (
         HEAD_CENTER[0] + pose.body_offset_x + pose.head_offset_x,

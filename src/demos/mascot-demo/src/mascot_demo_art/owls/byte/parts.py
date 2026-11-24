@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
+from mascot_demo_art.drawing.canvas import NEIGHBOR_STEPS
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -56,11 +57,10 @@ EAST_DIRECTIONS: Final = frozenset({'s', 'se', 'e', 'ne', 'n'})
 MIRROR_OF: Final = {'nw': 'ne', 'w': 'e', 'sw': 'se'}
 FRONT_WING_DIRECTIONS: Final = frozenset({'s', 'se', 'n', 'ne'})
 FLARE_DIRECTIONS: Final = frozenset({'s', 'n'})
-NEIGHBOR_STEPS: Final = ((1, 0), (-1, 0), (0, 1), (0, -1))
 
 # Each glyph's color: (red, green, blue, alpha)
 PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
-    '@': (255, 0, 255, 255),  # transparency key
+    KEY: (255, 0, 255, 255),  # transparency key
     'o': (46, 28, 30, 255),  # outline, warm near-black
     '1': (104, 70, 52, 255),  # feather dark (wings, tail)
     '2': (150, 108, 76, 255),  # feather mid (head, back)
