@@ -2,8 +2,8 @@
 
 The Mascot Demo shows the 33 candidate mascots of Lucid Circuit (the engine's AI platform), owls
 listed in Tab's order in `OWL_FILES` (`src/mascot_demo/game.py`), from Nixie and Grimwire to Púca
-and Ogham, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile,
-up to 64 colors with partial alpha) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
+and Ogham, each a TOML animated sprite of 32 by 32 pixel frames (`16-bit+` profile:
+up to 256 colors, partial alpha allowed) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
 at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
 window), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second

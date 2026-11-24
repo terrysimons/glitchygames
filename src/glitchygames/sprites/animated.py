@@ -11,6 +11,7 @@ import copy
 import hashlib
 import logging
 import operator
+from collections import Counter
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -32,9 +33,10 @@ from glitchygames.color import (
 
 from . import sprite_toml
 from .animated_interface import AnimatedSpriteInterface
-from .constants import DEFAULT_FILE_FORMAT, SPRITE_GLYPHS
+from .constants import DEFAULT_FILE_FORMAT
 from .file_format import detect_file_format
 from .frame import FrameManager, SpriteFrame
+from .glyphs import sprite_glyphs
 from .pixel_utils import (
     PADDING_GLYPH,
     NormalizedPixelRows,
@@ -2239,7 +2241,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             for frame in frames
             if frame not in kept_rows
         ]
-        universal_chars = SPRITE_GLYPHS
+        universal_chars = sprite_glyphs()
         char_index = 0
 
         # If we have an original color map from loading, build reverse mapping (color -> char)
@@ -2263,36 +2265,36 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_map[magenta_key] = key_glyph
             # New colors never take the key's glyph
             used_chars.add(key_glyph)
-            universal_chars = [c for c in universal_chars if c != TRANSPARENCY_KEY_GLYPH]
+            # (The key's glyph is outside SPRITE_GLYPHS, so no new color can take it.)
 
-        # Only frames written by color need glyphs: an unchanged frame keeps its loaded rows
-        for frame in frames_written_by_color:
-            pixels = frame.get_pixel_data()
-            needs_alpha = sprite_needs_alpha
+        # Only frames written by color need glyphs: an unchanged frame keeps its loaded rows.
+        # A color the palette already has keeps its glyph; a new color takes the first unused
+        # glyph in list order, the most-used new colors first (ties in first-seen order), so the
+        # busiest parts of a new sprite get the most readable glyphs.
+        pixel_counts: Counter[tuple[int, ...]] = Counter(
+            normalize_pixel_for_color_map(pixel, needs_alpha=sprite_needs_alpha)
+            for frame in frames_written_by_color
+            for pixel in frame.get_pixel_data()
+        )
+        for color_tuple, _count in pixel_counts.most_common():
+            if color_tuple in color_map:
+                continue
 
-            for pixel in pixels:
-                color_tuple = normalize_pixel_for_color_map(pixel, needs_alpha=needs_alpha)
+            # First try to use original character assignment
+            if color_tuple in original_color_to_char:
+                color_map[color_tuple] = original_color_to_char[color_tuple]
+                continue
 
-                if color_tuple in color_map:
-                    continue
-
-                # First try to use original character assignment
-                if color_tuple in original_color_to_char:
-                    color_map[color_tuple] = original_color_to_char[color_tuple]
-                    continue
-
-                # New color - assign next available character
-                # Skip characters already used in original map
-                while (
-                    char_index < len(universal_chars) and universal_chars[char_index] in used_chars
-                ):
-                    char_index += 1
-                if char_index >= len(universal_chars):
-                    raise ValueError(ERR_TOO_MANY_COLORS.format(len(universal_chars)))
-                char = universal_chars[char_index]
-                color_map[color_tuple] = char
-                used_chars.add(char)
+            # New color - assign next available character
+            # Skip characters already used in original map
+            while char_index < len(universal_chars) and universal_chars[char_index] in used_chars:
                 char_index += 1
+            if char_index >= len(universal_chars):
+                raise ValueError(ERR_TOO_MANY_COLORS.format(len(universal_chars)))
+            char = universal_chars[char_index]
+            color_map[color_tuple] = char
+            used_chars.add(char)
+            char_index += 1
 
         return color_map
 
@@ -2325,10 +2327,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             return remembered_glyph
         if TRANSPARENCY_KEY_GLYPH not in used_chars:
             return TRANSPARENCY_KEY_GLYPH
-        for glyph in SPRITE_GLYPHS:
+        for glyph in sprite_glyphs():
             if glyph not in used_chars:
                 return glyph
-        raise ValueError(ERR_TOO_MANY_COLORS.format(len(SPRITE_GLYPHS)))
+        raise ValueError(ERR_TOO_MANY_COLORS.format(len(sprite_glyphs())))
 
     def _kept_rows_by_frame(self: Self) -> dict[SpriteFrame, tuple[str, ...]]:
         """Return the frames whose loaded rows a save writes back, each with its rows.

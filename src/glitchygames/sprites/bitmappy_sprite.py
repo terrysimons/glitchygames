@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import tomllib
+from collections import Counter
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, NoReturn, Self, cast, override
@@ -31,7 +32,8 @@ import tomli_w
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.engine_context import ContextSlot, current_context
 
-from .constants import DEFAULT_FILE_FORMAT, SPRITE_GLYPHS
+from .constants import DEFAULT_FILE_FORMAT
+from .glyphs import sprite_glyphs
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
@@ -93,9 +95,6 @@ class BitmappySprite(Sprite):
     DEFAULT_SURFACE_W = 42
     DEFAULT_SURFACE_H = 42
     DEFAULT_SURFACE = pygame.Surface((DEFAULT_SURFACE_W, DEFAULT_SURFACE_H))
-
-    # Use the universal character set from constants
-    from .constants import SPRITE_GLYPHS
 
     def __init__(  # ruff: ignore[too-many-arguments]
         self: Self,
@@ -253,7 +252,7 @@ class BitmappySprite(Sprite):
 
         """
         raise ValueError(
-            _ERR_TOO_MANY_COLORS.format(color_count=color_count, max_glyphs=len(SPRITE_GLYPHS)),
+            _ERR_TOO_MANY_COLORS.format(color_count=color_count, max_glyphs=len(sprite_glyphs())),
         )
 
     def _load_static_toml(self: Self, filename: str) -> tuple[pygame.Surface, pygame.Rect, str]:
@@ -560,7 +559,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Sample pixels: %s', self.pixels[:10])
 
         # Check if there are too many colors
-        if len(unique_colors) > len(SPRITE_GLYPHS):
+        if len(unique_colors) > len(sprite_glyphs()):
             self._raise_too_many_colors_error(len(unique_colors))
 
         # Create color to character mapping using the helper method
@@ -714,20 +713,19 @@ class BitmappySprite(Sprite):
         if not self.pixels:
             return {}
 
-        # Get unique colors from the pixels list
-        unique_colors = set(self.pixels)
+        # Get unique colors from the pixels list, the most-used first (ties in first-seen order),
+        # so the busiest colors get the earliest, most readable glyphs
+        color_counts = Counter(self.pixels)
+        unique_colors = set(color_counts)
         color_map: dict[str, Any] = {}
 
-        # Filter out dangerous characters that could break file formats
-        dangerous_chars = {'\n', '\r', '\t', '\0', '\b', '\f', '\v', '\a'}
-        printable_chars = ''.join(c for c in SPRITE_GLYPHS if c not in dangerous_chars)
-
-        # Assign characters sequentially from SPRITE_CHARS (every glyph is printable and none is
-        # dangerous, so each is used as it is); colors past the last glyph get none
-        for char_index, color in enumerate(unique_colors):
-            if char_index >= len(printable_chars):
+        # Assign glyphs sequentially from SPRITE_GLYPHS (every glyph is printable and safe in a
+        # file, so each is used as it is); a color past the last glyph gets none
+        glyphs = sprite_glyphs()
+        for char_index, (color, _count) in enumerate(color_counts.most_common()):
+            if char_index >= len(glyphs):
                 break
-            color_map[printable_chars[char_index]] = color
+            color_map[glyphs[char_index]] = color
 
         # Always include the magenta padding color (255, 0, 255) with a special character
         padding_color = (255, 0, 255)

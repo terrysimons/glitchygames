@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.color import ALPHA_TRANSPARENCY_THRESHOLD
-from glitchygames.sprites import SPRITE_GLYPHS
+from glitchygames.sprites import CORE_GLYPH_COUNT, sprite_glyphs
 
 if TYPE_CHECKING:
     import logging
@@ -822,8 +822,10 @@ def build_color_to_glyph_mapping(
     if log is None:
         log = LOG
 
-    max_glyphs = 64 if force_single_char_glyphs else 1000
-    available_glyphs = list(SPRITE_GLYPHS[:max_glyphs])
+    # The core 64 when forced, else the first 1,000 of the whole list: the image import quantizes
+    # to at most 1,000 colors (quantize_colors_if_needed), so each of them gets its own glyph
+    max_glyphs = CORE_GLYPH_COUNT if force_single_char_glyphs else 1000
+    available_glyphs = list(sprite_glyphs()[:max_glyphs])
     reserved_for_transparency = 1 if has_transparency else 0
     available_color_count = len(available_glyphs) - reserved_for_transparency
 

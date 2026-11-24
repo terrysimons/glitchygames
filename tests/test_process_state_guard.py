@@ -902,6 +902,13 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             "game's too, so an Arcade tile's restart compiles nothing; CLAUDE.md)."
         ),
     },
+    'sprites/glyphs.py': {
+        'sprite_glyphs': (
+            'R17: the sprite glyph list, a read-only string built once on first use from frozen '
+            'code-point runs, the same in every context and on every Python (the owner, '
+            '2026-11-23: built on first use and cached, never at import).'
+        ),
+    },
     'sprites/compiled_sprites.py': {
         'ENGINE_SPRITE_CACHE': (
             'R17: compiled, read-only sprite frames by text and source, one cache per process by '

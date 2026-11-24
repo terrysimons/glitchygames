@@ -30,7 +30,7 @@ from bitmappy.toml_processing import (
     normalize_toml_data,
     quantize_colors_if_needed,
 )
-from glitchygames.sprites import SPRITE_GLYPHS
+from glitchygames.sprites import CORE_SPRITE_GLYPHS, SPRITE_GLYPHS
 
 LOG = logging.getLogger('test.toml_processing')
 
@@ -416,6 +416,15 @@ class TestBuildColorToGlyphMapping:
 
         assert mapping == {MAGENTA_TRANSPARENT: SPRITE_GLYPHS[0]}
 
+    def test_without_the_single_char_limit_each_color_up_to_1000_gets_its_own_glyph(self):
+        """Not forced to the core 64, 200 colors get 200 distinct glyphs (the old slice gave 64)."""
+        colors = {(index, 0, 0) for index in range(200)}
+
+        mapping = build_color_to_glyph_mapping(colors, has_transparency=False)
+
+        assert len(set(mapping.values())) == 200
+        assert ''.join(mapping[color] for color in sorted(colors)) == SPRITE_GLYPHS[:200]
+
     def test_colors_beyond_the_single_char_glyphs_share_the_closest_glyph(self):
         """With 64 glyphs, the 65th color reuses the glyph of its nearest mapped color."""
         colors = {(index, 0, 0) for index in range(64)} | {(63, 0, 1)}
@@ -428,7 +437,7 @@ class TestBuildColorToGlyphMapping:
 
         assert len(mapping) == 65
         assert len(set(mapping.values())) == 64
-        assert set(mapping.values()) == set(SPRITE_GLYPHS[:64])
+        assert set(mapping.values()) == set(CORE_SPRITE_GLYPHS)
         # (63, 0, 1) sorts after (63, 0, 0), so it is the one left over
         assert mapping[63, 0, 1] == mapping[63, 0, 0]
 

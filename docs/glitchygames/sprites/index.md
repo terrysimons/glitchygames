@@ -96,6 +96,33 @@ text `AnimatedSprite.save` writes to its file.
     server, a command-line converter) can parse and write sprite files. It deals in data;
     `sprite_text` turns that data into the `AnimatedSprite` the engine draws.
 
+### Glyphs: one character per color
+
+A sprite file writes each pixel as one character, a glyph, and its `[colors]` table says what each
+glyph means. `SPRITE_GLYPHS` (`glitchygames.sprites`) is the ordered list writers take glyphs from,
+39,655 of them, so a sprite can hold up to that many colors (a full High Color sprite fits):
+
+| Tier | Glyphs | What |
+| --- | --- | --- |
+| Core | 64 | `CORE_SPRITE_GLYPHS`, `.aAbB...9@`: every file written before the list grew uses only these |
+| 1 | 27 | the rest of safe ASCII punctuation (91 ASCII glyphs in all) |
+| 2 | 340 | accented Latin, grouped by base letter (`à á â ä`) |
+| 3 | 265 | Greek and Cyrillic, less lookalikes of anything earlier |
+| 4 | 303 | other single-cell letters and symbols that read apart |
+| 5 | 38,656 | double-width CJK ideographs and Hangul syllables: one character is still one pixel |
+
+- **Never `"`, `\` or `'`**, whitespace, control characters or combining marks, and nothing that
+  Unicode normalization (NFKC) would change; each tier leaves out lookalikes of earlier glyphs.
+- **Frozen and append-only:** the core is a literal; each later tier is generated from frozen
+  code-point ranges (`glyph_ranges.py`, written by `scripts/build_sprite_glyphs.py`) with no
+  Unicode database at run time, so the list is the same on every Python, the browser's included.
+  It is built on first use and cached, never at import. Glyphs are only ever added at the end, so
+  no saved file changes meaning.
+- **How a writer assigns glyphs:** a color the sprite was loaded with keeps its glyph through a
+  re-save; a new color takes the first unused glyph, the most-used colors first.
+- `glyphs_for_color_count` returns the glyphs for a number of colors and raises
+  `SpriteGlyphLimitError` past the list or a given profile's budget.
+
 !!! warning "Opaque magenta cannot be kept"
 
     A sprite file's transparency key is magenta (255, 0, 255). `sprite_text_from_frames` writes

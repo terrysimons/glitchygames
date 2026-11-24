@@ -254,15 +254,19 @@ def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, 
         Dictionary mapping RGB tuples to glyph characters.
 
     """
-    from glitchygames.sprites import SPRITE_GLYPHS
+    from glitchygames.sprites import glyphs_for_color_count
 
-    unique_colors: dict[tuple[int, ...], str] = {}
-    char_index = 0
+    distinct_colors: list[tuple[int, ...]] = []
+    seen_colors: set[tuple[int, ...]] = set()
     for pixel in pixels:
         rgb = pixel[:3] if len(pixel) == RGBA_COMPONENT_COUNT else pixel
-        if rgb not in unique_colors:
-            unique_colors[rgb] = SPRITE_GLYPHS[char_index % len(SPRITE_GLYPHS)]
-            char_index += 1
+        if rgb not in seen_colors:
+            seen_colors.add(rgb)
+            distinct_colors.append(rgb)
+
+    # One glyph per color, never wrapped: two colors sharing a glyph drew one in the other's color
+    glyphs = glyphs_for_color_count(len(distinct_colors))
+    unique_colors: dict[tuple[int, ...], str] = dict(zip(distinct_colors, glyphs, strict=True))
 
     if unique_colors:
         LOG.debug(f'render_frame_to_ascii: Found {len(unique_colors)} unique colors')

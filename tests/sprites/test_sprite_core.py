@@ -1623,16 +1623,11 @@ class TestBitmappySpriteColorMapRealPygame:
 
         magenta = (255, 0, 255)
         glyph_count = len(SPRITE_GLYPHS)
-        # Tuples of ints hash the same in every run, so this set's order is fixed: find a gray
-        # count that puts magenta after the last glyph
-        for gray_count in range(glyph_count, glyph_count * 4):
-            colors = {(gray, gray, gray) for gray in range(gray_count)} | {magenta}
-            if list(colors).index(magenta) >= glyph_count:
-                break
-        else:
-            pytest.fail('no color set puts magenta past the last glyph')
+        # Colors take glyphs most-used first, ties in first-seen order: with every color used once,
+        # magenta last is the color that finds no glyph left
+        colors = [(gray, gray, gray) for gray in range(glyph_count)] + [magenta]
         sprite = BitmappySprite(x=0, y=0, width=len(colors), height=1)
-        sprite.pixels = list(colors)
+        sprite.pixels = colors
 
         result = sprite._create_color_map()
 

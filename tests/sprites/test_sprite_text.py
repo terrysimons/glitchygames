@@ -491,8 +491,11 @@ def test_partial_alpha_is_kept():
     assert {'red': 255, 'green': 0, 'blue': 0, 'alpha': 128} in colors
 
 
-def distinct_color_surface(*, color_count):
+def distinct_color_surface(*, color_count, blue=20):
     """Build a surface of color_count distinct opaque colors in a row.
+
+    The glyph list holds tens of thousands of glyphs, so a color's index spreads over two channels;
+    a different ``blue`` gives a set of colors that shares none with another surface's.
 
     Returns:
         The surface.
@@ -500,7 +503,7 @@ def distinct_color_surface(*, color_count):
     """
     surface = pygame.Surface((color_count, 1), pygame.SRCALPHA)
     for x in range(color_count):
-        surface.set_at((x, 0), (x, 10, 20, 255))
+        surface.set_at((x, 0), (x % 256, 10 + x // 256, blue, 255))
     return surface
 
 
@@ -516,8 +519,6 @@ def test_more_colors_than_glyphs_is_refused_with_the_count():
         )
 
     assert (refusal.value.color_count, refusal.value.limit) == (too_many, len(SPRITE_GLYPHS))
-    # The same check with literal values: it pins today's limit of 64 glyphs
-    assert (refusal.value.color_count, refusal.value.limit) == (65, 64)
     assert isinstance(refusal.value, ValueError)
 
 
@@ -525,9 +526,7 @@ def test_the_colors_of_all_frames_are_counted_together():
     """Colors are counted across frames, not per frame."""
     half = len(SPRITE_GLYPHS) // 2 + 1
     first = distinct_color_surface(color_count=half)
-    second = pygame.Surface((half, 1), pygame.SRCALPHA)
-    for x in range(half):
-        second.set_at((x, 0), (x, 200, 20, 255))
+    second = distinct_color_surface(color_count=half, blue=99)
 
     with pytest.raises(SpriteColorLimitError):
         sprite_text_from_frames(frames=[first, second], frame_intervals=[0.1, 0.1], name='x')

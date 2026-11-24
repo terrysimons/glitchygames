@@ -16,6 +16,7 @@ from bitmappy.toml_processing import normalize_toml_data
 
 # Test constants to avoid magic values
 TEST_SIZE_64 = 64
+TEST_COLOR_COUNT = 100
 TEST_SIZE_32 = 32
 TEST_SIZE_1024 = 1024
 
@@ -549,14 +550,15 @@ class TestColorQuantization:
         assert [glyph_colours[glyph] for glyph in rows[0]] == pixels[:32]
 
     def test_generate_frame_toml_without_quantization_many_colours_is_valid_toml(self):
-        """Without quantization, more colours than glyphs must still produce valid TOML."""
+        """Without quantization, every one of the 100 colours gets its own glyph in valid TOML."""
         toml_content = self.mock_scene._ai_integration._generate_frame_toml_content(
             self.mock_scene.canvas.pixels,
             force_single_char_glyphs=False,
         )
 
         data = tomllib.loads(toml_content)
-        assert len(data['colors']) <= TEST_SIZE_64
+        # More than the 64 core glyphs: the list is longer, so no two colors share a glyph
+        assert len(data['colors']) == TEST_COLOR_COUNT
         # Every glyph the pixels use has a color table
         used_glyphs = set(data['sprite']['pixels'].replace('\n', ''))
         assert used_glyphs <= set(data['colors'])

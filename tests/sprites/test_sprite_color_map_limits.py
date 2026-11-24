@@ -1,7 +1,8 @@
-"""Test suite for character limit enforcement across all sprite modes.
+"""Test suite for glyph limit enforcement across all sprite modes.
 
-This module tests that the 64-character limit is properly enforced
-across static sprites, animated sprites, and legacy sprites.
+A sprite file holds as many colors as the glyph list has glyphs (SPRITE_GLYPHS, about 39,000);
+the legacy INI format keeps to the core 64. This module tests that each limit is enforced across
+static sprites, animated sprites, and legacy sprites, and that 65 colors no longer fail.
 """
 
 import tempfile
@@ -12,13 +13,26 @@ import pygame
 import pytest
 from scripts.raw_sprite_loader import BitmappyLegacySprite
 
-from glitchygames.sprites import SPRITE_GLYPHS, BitmappySprite
+from glitchygames.sprites import CORE_SPRITE_GLYPHS, SPRITE_GLYPHS, BitmappySprite
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from tests.logged_messages import logged_messages
 
 # Constants for test values
 CHARACTER_LIMIT = 64
 EXPECTED_ERROR_COUNT_2 = 2
+
+# How many colors the writers hold: one glyph each
+GLYPH_LIST_LIMIT = len(SPRITE_GLYPHS)
+
+
+def distinct_colors(count):
+    """Return ``count`` distinct opaque colors, none of them the magenta transparency key.
+
+    Returns:
+        The colors.
+
+    """
+    return [(index % 256, (index // 256) % 256, index // 65536) for index in range(count)]
 
 
 class TestCharacterLimitEnforcement:
@@ -32,8 +46,10 @@ class TestCharacterLimitEnforcement:
     @staticmethod
     def test_character_limit_constant():
         """Test that the character limit is properly defined."""
-        glyphs = SPRITE_GLYPHS
-        assert len(glyphs) == CHARACTER_LIMIT, 'SPRITE_GLYPHS should contain exactly 64 characters'
+        glyphs = CORE_SPRITE_GLYPHS
+        assert len(glyphs) == CHARACTER_LIMIT, 'CORE_SPRITE_GLYPHS should be exactly 64 characters'
+        assert SPRITE_GLYPHS.startswith(glyphs)
+        assert len(SPRITE_GLYPHS) > CHARACTER_LIMIT
 
         # Check that it contains expected character types
         assert any(c.isupper() for c in glyphs), 'Should contain uppercase letters'
@@ -43,7 +59,7 @@ class TestCharacterLimitEnforcement:
         # Check for dangerous characters
         dangerous_chars = {'\n', '\r', '\t', '\0', '\b', '\f', '\v', '\a'}
         for char in dangerous_chars:
-            assert char not in glyphs, f"Dangerous character '{char}' found in glyphs"
+            assert char not in SPRITE_GLYPHS, f"Dangerous character '{char}' found in glyphs"
 
         # Test that we can create exactly 64 unique colors
         colors = []
@@ -84,21 +100,23 @@ class TestCharacterLimitEnforcement:
         sprite.save(str(toml_file), 'toml')
         assert toml_file.exists()
 
-        # Test with 65 colors (should fail)
+        # Test with 65 colors (saves: the list holds far more than 64)
         sprite.pixels = [*colors, (255, 255, 255)]  # Add one more color
-        sprite.pixels_across = 9
-        sprite.pixels_tall = 9
+        sprite.pixels_across = 65
+        sprite.pixels_tall = 1
+        sprite.save(str(toml_file), 'toml')
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+
+        # Test with one more color than the glyph list holds (should fail)
+        sprite.pixels = distinct_colors(GLYPH_LIST_LIMIT + 1)
+        sprite.pixels_across = GLYPH_LIST_LIMIT + 1
+        sprite.pixels_tall = 1
 
         # Patch the sprite's logger to check what it logs (and keep the output quiet)
         mock_log = mocker.patch.object(sprite, 'log')
         with pytest.raises(ValueError, match='Too many colors'):
             sprite.save(str(toml_file), 'toml')
 
-        # Verify the ERROR log message was called for non-exception errors
-        error_args_list = logged_messages(mock_log.error.call_args_list)
-        assert any(
-            'Pixels list length mismatch: 65 vs expected 81' in msg for msg in error_args_list
-        )
         # Verify the EXCEPTION log messages were called (inside except blocks)
         exception_args_list = logged_messages(mock_log.exception.call_args_list)
         assert any('Error in deflate' in msg for msg in exception_args_list)
@@ -130,8 +148,16 @@ class TestCharacterLimitEnforcement:
         animated_sprite.save(str(toml_file), 'toml')
         assert toml_file.exists()
 
-        # Test with 65 colors (should fail)
-        overflow_pixels: list[tuple[int, ...]] = [*colors, (255, 255, 255)]  # Add one more color
+        # Test with 65 colors (saves: the list holds far more than 64)
+        frame.image = pygame.Surface((65, 1))
+        more_pixels: list[tuple[int, ...]] = [*colors, (255, 255, 255)]  # Add one more color
+        frame.set_pixel_data(more_pixels)
+        animated_sprite.save(str(toml_file), 'toml')
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+
+        # Test with one more color than the glyph list holds (should fail)
+        frame.image = pygame.Surface((GLYPH_LIST_LIMIT + 1, 1))
+        overflow_pixels: list[tuple[int, ...]] = list(distinct_colors(GLYPH_LIST_LIMIT + 1))
         frame.set_pixel_data(overflow_pixels)
 
         with pytest.raises(ValueError, match='Too many colors'):
@@ -181,38 +207,30 @@ class TestCharacterLimitEnforcement:
             legacy_sprite.deflate()
 
     def test_mixed_animation_character_limit(self):
-        """Test character limit enforcement across multiple animations."""
+        """Test glyph limit enforcement across multiple animations."""
         animated_sprite = AnimatedSprite()
         animated_sprite.name = 'test_mixed_animations'
 
-        # Create first animation with 33 colors
-        colors1 = []
-        for i in range(33):
-            r = (i * 3) % 256
-            g = (i * 5) % 256
-            b = (i * 7) % 256
-            colors1.append((r, g, b))
-
+        # Two animations with different colors: together they are 65, which saves
+        first_colors: list[tuple[int, ...]] = list(distinct_colors(33))
         frame1 = SpriteFrame(pygame.Surface((33, 1)))
-        colors1_pixels: list[tuple[int, ...]] = colors1
-        frame1.set_pixel_data(colors1_pixels)  # Use all 33 colors
+        frame1.set_pixel_data(first_colors)
         animated_sprite.add_animation('anim1', [frame1])
 
-        # Create second animation with 32 different colors (offset to avoid overlap)
-        colors2 = []
-        for i in range(32):
-            r = ((i + 50) * 4) % 256  # Offset to avoid overlap with first animation
-            g = ((i + 50) * 6) % 256
-            b = ((i + 50) * 8) % 256
-            colors2.append((r, g, b))
-
+        second_colors: list[tuple[int, ...]] = list(distinct_colors(65)[33:])
         frame2 = SpriteFrame(pygame.Surface((32, 1)))
-        colors2_pixels: list[tuple[int, ...]] = colors2
-        frame2.set_pixel_data(colors2_pixels)  # Use all 32 colors
+        frame2.set_pixel_data(second_colors)
         animated_sprite.add_animation('anim2', [frame2])
 
-        # Total unique colors should be 65 (should fail)
         toml_file = self.temp_path / 'test_mixed_animations.toml'
+        animated_sprite.save(str(toml_file), 'toml')
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+
+        # Together past the glyph list, the colors no longer fit (should fail)
+        beyond_list: list[tuple[int, ...]] = list(distinct_colors(GLYPH_LIST_LIMIT + 1))
+        frame1.image = pygame.Surface((GLYPH_LIST_LIMIT - 31, 1))
+        frame1.set_pixel_data(beyond_list[: GLYPH_LIST_LIMIT - 31])
+        frame2.set_pixel_data(beyond_list[GLYPH_LIST_LIMIT - 31 :][:32])
         with pytest.raises(ValueError, match='Too many colors'):
             animated_sprite.save(str(toml_file), 'toml')
 
@@ -261,17 +279,10 @@ class TestCharacterLimitEnforcement:
         # Test static sprite error message
         sprite = BitmappySprite(x=0, y=0, width=8, height=8, name='test_error')
 
-        # Create 65 colors
-        colors = []
-        for i in range(65):
-            r = (i * 3) % 256
-            g = (i * 5) % 256
-            b = (i * 7) % 256
-            colors.append((r, g, b))
-
-        sprite.pixels = colors
-        sprite.pixels_across = 13  # 13 * 5 = 65 pixels, exactly matching 65 colors
-        sprite.pixels_tall = 5
+        # One more color than the glyph list holds, one pixel each
+        sprite.pixels = distinct_colors(GLYPH_LIST_LIMIT + 1)
+        sprite.pixels_across = GLYPH_LIST_LIMIT + 1
+        sprite.pixels_tall = 1
 
         # Patch the sprite's logger to check what it logs (and keep the output quiet)
         mock_log = mocker.patch.object(sprite, 'log')
@@ -323,22 +334,11 @@ class TestCharacterLimitEnforcement:
 
     def test_character_limit_performance(self, mocker):
         """Test that character limit enforcement is efficient."""
-        # Create sprite with exactly 65 colors (more than 64 limit)
-        sprite = BitmappySprite(x=0, y=0, width=65, height=1, name='test_performance')
+        # Create a sprite with one more color than the glyph list holds
+        sprite = BitmappySprite(x=0, y=0, width=8, height=8, name='test_performance')
 
-        # Create 65 colors (more than limit)
-        colors = []
-        for i in range(65):
-            r = (i * 3) % 256
-            g = (i * 5) % 256
-            b = (i * 7) % 256
-            colors.append((r, g, b))
-
-        # Set up pixel data to use all 65 colors
-        pixels = [colors[i] for i in range(65)]  # 65x1 = 65 pixels
-
-        sprite.pixels = pixels
-        sprite.pixels_across = 65
+        sprite.pixels = distinct_colors(GLYPH_LIST_LIMIT + 1)
+        sprite.pixels_across = GLYPH_LIST_LIMIT + 1
         sprite.pixels_tall = 1
 
         # Measure time to detect limit violation

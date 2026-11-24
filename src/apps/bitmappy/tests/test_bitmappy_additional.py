@@ -53,6 +53,7 @@ from bitmappy.toml_processing import (
     normalize_toml_data,
     parse_toml_robustly,
 )
+from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
 from glitchygames.sprites.file_format import detect_file_format
 
 EXPECTED_CALLS_AFTER_ONE_RETRY = 2
@@ -1354,6 +1355,23 @@ class TestBuildColorToGlyphMap:
         """Test with empty pixel list."""
         result = _build_color_to_glyph_map([])
         assert result == {}
+
+    def test_more_colors_than_core_glyphs_get_distinct_glyphs(self):
+        """65 colors get 65 distinct glyphs: none wraps around to share a glyph."""
+        pixels = cast('list[tuple[int, ...]]', [(red, 0, 0) for red in range(65)])
+        result = _build_color_to_glyph_map(pixels)
+        assert len(result) == 65
+        assert len(set(result.values())) == 65
+        # The first 64 are the core glyphs in their order: a small sprite's preview is as before
+        assert ''.join(result.values())[:64] == CORE_SPRITE_GLYPHS
+
+    def test_more_colors_than_the_glyph_list_raises(self):
+        """A color count past the glyph list is refused, naming the limit, not wrapped."""
+        pixels = cast(
+            'list[tuple[int, ...]]', [(red, 0, 0) for red in range(len(sprite_glyphs()) + 1)]
+        )
+        with pytest.raises(SpriteGlyphLimitError, match='glyph list holds'):
+            _build_color_to_glyph_map(pixels)
 
 
 # ---------------------------------------------------------------------------

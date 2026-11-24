@@ -16,8 +16,8 @@ import pygame
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 
 from .animated import AnimatedSprite
-from .constants import SPRITE_GLYPHS
 from .frame import SpriteFrame
+from .glyphs import sprite_glyphs
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -205,8 +205,8 @@ def sprite_text_from_frames(
     distinct_colors = {
         pixel for pixels in frame_pixels for pixel in pixels if pixel not in _KEY_GLYPH_COLORS
     }
-    if len(distinct_colors) > len(SPRITE_GLYPHS):
-        raise SpriteColorLimitError(color_count=len(distinct_colors), limit=len(SPRITE_GLYPHS))
+    if len(distinct_colors) > len(sprite_glyphs()):
+        raise SpriteColorLimitError(color_count=len(distinct_colors), limit=len(sprite_glyphs()))
 
     sprite = AnimatedSprite(groups=None)
     sprite.name = name

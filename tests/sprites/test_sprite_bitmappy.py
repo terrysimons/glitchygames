@@ -183,23 +183,20 @@ class TestBitmappySprite:
         assert any('Error in deflate' in msg for msg in exception_args_list)
 
     def test_bitmappy_sprite_deflate_method_too_many_colors(self, mocker):
-        """Test BitmappySprite deflate method with too many colors."""
-        sprite = BitmappySprite()
-        # Create sprite with too many colors
-        sprite.pixels = [(i, i, i) for i in range(100)]
+        """Deflate gives 100 colors a glyph each; more than the glyph list holds fail."""
+        small_sprite = BitmappySprite()
+        small_sprite.pixels = [(i, i, i) for i in range(100)] + [(0, 0, 0)] * (1024 - 100)
+        assert len(small_sprite.deflate('toml')['colors']) == 100
+
+        sprite = BitmappySprite(width=200, height=200)
+        # One distinct color per pixel: 40,000, more than the glyph list holds
+        sprite.pixels = [(i % 256, (i // 256) % 256, i // 65536) for i in range(200 * 200)]
 
         # Use pytest logger wrapper to suppress logs during successful runs
         mock_log = mocker.patch.object(sprite, 'log')
         with pytest.raises(ValueError, match='Too many colors'):
             sprite.deflate('toml')
 
-        # Verify the ERROR log message was called for validation warnings
-        assert mock_log.error.call_count >= 1
-        # Check that the log messages contain the expected content
-        error_args_list = logged_messages(mock_log.error.call_args_list)
-        assert any(
-            'Pixels list length mismatch: 100 vs expected 1024' in msg for msg in error_args_list
-        )
         # "Error in deflate" is logged via LOG.exception (inside except block)
         assert mock_log.exception.call_count >= 1
         exception_args_list = logged_messages(mock_log.exception.call_args_list)
