@@ -91,9 +91,6 @@ HEADER_HAS_THE_CURRENT_VERSION = KnownSpriteFailures(
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
         'tests/fixtures/sprites/colors.toml',
-        'tests/fixtures/sprites/foo2.toml',
-        'tests/fixtures/sprites/girl.toml',
-        'tests/fixtures/sprites/static.toml',
     }),
 )
 
@@ -207,9 +204,6 @@ TRANSPARENCY_KEY_ENTRY_IS_PRESENT = KnownSpriteFailures(
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'tests/fixtures/sprites/colors.toml',
-        'tests/fixtures/sprites/foo2.toml',
-        'tests/fixtures/sprites/girl.toml',
-        'tests/fixtures/sprites/static.toml',
     }),
 )
 
@@ -313,9 +307,6 @@ NO_KEY_STAND_IN = KnownSpriteFailures(
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
-        'tests/fixtures/sprites/foo2.toml',
-        'tests/fixtures/sprites/girl.toml',
-        'tests/fixtures/sprites/static.toml',
     }),
 )
 
@@ -334,9 +325,6 @@ WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
         'tests/fixtures/sprites/colors.toml',
-        'tests/fixtures/sprites/foo2.toml',
-        'tests/fixtures/sprites/girl.toml',
-        'tests/fixtures/sprites/static.toml',
     }),
 )
 
