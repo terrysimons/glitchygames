@@ -32,7 +32,7 @@ from mascot_demo_art import demo_files
 from mascot_demo_art.forest import build
 from mascot_demo_art.forest.backdrop import BLACK_GLYPH, tree_line_row
 from mascot_demo_art.forest.build import ForestSpriteError, piece_sprite_text
-from mascot_demo_art.forest.firefly import FIREFLY_GLOW_COLORS
+from mascot_demo_art.forest.firefly import FIREFLY_BODY_COLORS, FIREFLY_GLOW_COLORS, HALO_COLOR
 from mascot_demo_art.forest.outline import (
     OUTLINE_LEAST_DISTANCE,
     OUTLINE_MOST_DISTANCE,
@@ -98,6 +98,10 @@ FLAT_PIECES = [
 # The firefly (the design's 5.2): a 5x5 sprite whose flicker animation has two frames
 FIREFLY_SIZE = 5
 FIREFLY_FRAME_COUNT = 2
+# Its body is three pixels down the middle column (head, then the two-pixel lantern), and its
+# halo the lantern's neighbors left, right and below
+FIREFLY_BODY_PIXELS = 3
+FIREFLY_HALO_PIXELS = 5
 # CIELAB of sRGB red (255, 0, 0), D65: (L*, a*, b*)
 RED_LAB = (53.24, 80.09, 67.20)
 # The firefly's wings stay darker than this L*: a light gray goes near white under its light
@@ -660,9 +664,9 @@ def test_the_leaf_cluster_is_a_crown_seen_from_above():
 def test_the_firefly_flickers_on_two_frames():
     """Its ``flicker`` animation has two 5x5 frames, each holding every glow color, wings moving.
 
-    The body's glyphs (those colored in ``FIREFLY_GLOW_COLORS``) stay put; the other pixels (the
-    wings) are not where they were, raised above the head in a V in the first frame, and are a
-    darker gray that won't compete with the glow.
+    The glowing glyphs (those colored in ``FIREFLY_GLOW_COLORS``: the body and its halo) stay put;
+    the other pixels (the wings) are not where they were, raised above the head in a V in the
+    first frame, and are a darker gray that won't compete with the glow.
     """
     document = piece_document(piece=named_piece(name='firefly'))
     (animation,) = document['animation']
@@ -689,7 +693,7 @@ def test_the_firefly_flickers_on_two_frames():
         assert {colors[glyph] for row in rows for glyph in row} >= set(FIREFLY_GLOW_COLORS)
         wing_colors = {colors[glyph] for _x, _y, glyph in cells(rows, glow=False)}
         assert all(lab_color(color=color)[0] < WING_MOST_LIGHTNESS for color in wing_colors)
-    assert len(cells(frames[0], glow=True)) == 3
+    assert len(cells(frames[0], glow=True)) == FIREFLY_BODY_PIXELS + FIREFLY_HALO_PIXELS
     assert cells(frames[0], glow=True) == cells(frames[1], glow=True)
     assert cells(frames[0], glow=False)
     assert cells(frames[0], glow=False).isdisjoint(cells(frames[1], glow=False))
@@ -699,13 +703,55 @@ def test_the_firefly_flickers_on_two_frames():
 
 
 def test_the_firefly_glows_in_light_yellow_greens():
-    """The glow colors are NES colors, light (L* above 85) and yellow-green (a* < 0 < b*)."""
-    assert FIREFLY_GLOW_COLORS
-    for color in FIREFLY_GLOW_COLORS:
+    """The body's colors are NES colors, light (L* above 85) and yellow-green (a* < 0 < b*)."""
+    assert FIREFLY_BODY_COLORS
+    assert (*FIREFLY_BODY_COLORS, HALO_COLOR) == FIREFLY_GLOW_COLORS
+    for color in FIREFLY_BODY_COLORS:
         lightness, green_to_red, blue_to_yellow = lab_color(color=color)
         assert color in nes_palette_colors()
         assert lightness > 85
         assert green_to_red < 0 < blue_to_yellow
+
+
+def test_the_firefly_has_a_dim_halo_around_its_lantern():
+    """In both frames the halo is the lantern's neighbors left, right and below, in a dimmer green.
+
+    The halo color is an NES green (a* < 0) darker than either body color and lighter than the
+    wings' ceiling, so it reads as glow spreading from the lantern; the firefly stays 5x5.
+    """
+    document = piece_document(piece=named_piece(name='firefly'))
+    (animation,) = document['animation']
+    colors = {
+        glyph: (color['red'], color['green'], color['blue'])
+        for glyph, color in document['colors'].items()
+    }
+    halo_lightness, halo_green_to_red, _ = lab_color(color=HALO_COLOR)
+
+    assert HALO_COLOR in nes_palette_colors()
+    assert halo_green_to_red < 0
+    assert halo_lightness > WING_MOST_LIGHTNESS
+    assert all(halo_lightness < lab_color(color=color)[0] for color in FIREFLY_BODY_COLORS)
+    for frame in animation['frame']:
+        rows = frame['pixels'].strip('\n').split('\n')
+        assert len(rows) == FIREFLY_SIZE
+        cells_of = {
+            color: {
+                (x, y)
+                for y, row in enumerate(rows)
+                for x, glyph in enumerate(row)
+                if colors[glyph] == color
+            }
+            for color in (*FIREFLY_BODY_COLORS, HALO_COLOR)
+        }
+        (head,) = cells_of[FIREFLY_BODY_COLORS[0]]
+        lantern = cells_of[FIREFLY_BODY_COLORS[1]]
+        neighbors = {
+            (x + step_x, y + step_y)
+            for x, y in lantern
+            for step_x, step_y in ((-1, 0), (1, 0), (0, -1), (0, 1))
+        }
+        assert cells_of[HALO_COLOR] == neighbors - lantern - {head}
+        assert len(cells_of[HALO_COLOR]) == FIREFLY_HALO_PIXELS
 
 
 def test_a_forest_piece_is_frozen_and_refuses_unknown_fields():

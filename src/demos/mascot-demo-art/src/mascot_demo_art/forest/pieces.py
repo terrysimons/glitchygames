@@ -43,6 +43,7 @@ LEAF_GREEN: Final[RGB] = (0, 168, 0)  # 16
 SEA_GREEN: Final[RGB] = (0, 168, 68)  # 18
 YELLOW_GREEN: Final[RGB] = (184, 248, 24)  # 19
 PALE_YELLOW_GREEN: Final[RGB] = (216, 248, 120)  # 20
+LIGHT_GREEN: Final[RGB] = (88, 216, 84)  # 32
 
 
 class ForestLayer(enum.StrEnum):

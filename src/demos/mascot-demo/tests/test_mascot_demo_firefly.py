@@ -3,9 +3,10 @@
 The spec (plans/2026-11-24-engine-lighting-3-owl-forest.md, 5.2 and 5.4; the implementation
 plan's Global Constraints and Review Focus 3 and 4): one firefly, a 5x5 sprite at the owl's
 scale with a ``PhysicsBody`` of no behaviors and no constraints, so it holds still. Its light is
-one point light at the body, 24 native pixels above the ground at any scale, sRGB
-(200, 255, 120), over an ambient floor of 0.08. The throb is a 1.6-second cycle between
-intensity 0.45 and 1.0, rounded to 8 levels, each on a 1/32 intensity band's representative, so
+one point light at the body, 48 native pixels above the ground at any scale (rendered at its
+length band's representative, about 45.25), sRGB (200, 255, 120), over an ambient floor of 2/32
+(the owner's values of 2026-11-24). The throb is a 1.6-second cycle between intensity 0.75 and
+1.6875, rounded to 8 levels, each on a 1/32 intensity band's representative, so
 it takes 8 light keys and no more. The body's glow colors stay as stored whatever the light. A
 mirrored or left-facing owl is lit on the side facing the firefly. After the second cycle, with
 nothing moving, the lit-frame cache gains nothing.
@@ -46,12 +47,14 @@ DEMO_DISPLAY_SIZE = (1728, 972)
 SMALL_DISPLAY_SIZE = (800, 480)
 FRAME_SECONDS = 0.1
 # The spec's light and throb (Global Constraints)
-LIGHT_HEIGHT_NATIVE = 24
+LIGHT_HEIGHT_NATIVE = 48
+RENDERED_LIGHT_HEIGHT_NATIVE = 2 ** (22 / 4)
+LIGHT_MINIMUM_DISTANCE_NATIVE = 4
 LIGHT_COLOR = (200, 255, 120)
-AMBIENT_INTENSITY = 0.08
+AMBIENT_INTENSITY = 0.0625
 THROB_CYCLE_SECONDS = 1.6
-LOWEST_INTENSITY = 0.45
-HIGHEST_INTENSITY = 1.0
+LOWEST_INTENSITY = 0.75
+HIGHEST_INTENSITY = 1.6875
 THROB_LEVELS = 8
 INTENSITY_STEPS_PER_UNIT = 32
 # Points sampled over one throb cycle
@@ -200,7 +203,7 @@ def test_the_throb_takes_exactly_eight_light_keys(scene: mascot_demo.Game) -> No
 
 
 def test_the_throb_runs_between_its_bounds() -> None:
-    """Every level's intensity is in [0.45, 1.0], on a 1/32 band, and the cycle is 1.6 s.
+    """Every level's intensity is in [0.75, 1.6875], on a 1/32 band, and the cycle is 1.6 s.
 
     Both ends are reached (level 0 at the cycle's start, level 7 half-way), each level is
     brighter than the one before, and a time and the same time a cycle later have one level;
@@ -212,6 +215,7 @@ def test_the_throb_runs_between_its_bounds() -> None:
     assert all(LOWEST_INTENSITY <= intensity <= HIGHEST_INTENSITY for intensity in intensities)
     assert all((intensity * INTENSITY_STEPS_PER_UNIT).is_integer() for intensity in intensities)
     assert intensities == sorted(set(intensities))
+    assert intensities[0] == LOWEST_INTENSITY
     assert intensities[-1] == HIGHEST_INTENSITY
     assert {throb_level(seconds=time) for time in seconds} == set(range(THROB_LEVELS))
     assert throb_level(seconds=0.0) == 0
@@ -225,14 +229,19 @@ def test_the_throb_runs_between_its_bounds() -> None:
 
 
 def test_the_firefly_stays_where_it_was_placed(scene: mascot_demo.Game) -> None:
-    """1,000 ticks later its body is still at its home, with no behaviors or constraints."""
+    """1,000 ticks later its body is still at its home, with no behaviors or constraints.
+
+    Its home is the center of its native pixel, so the sprite's top-left is on the forest's grid.
+    """
     body = scene.firefly.body
-    home = forest.native_to_world(
+    scale = scene.owl_scale
+    corner = forest.native_to_world(
         native_x=FIREFLY_HOME_NATIVE[0],
         native_y=FIREFLY_HOME_NATIVE[1],
-        scale=scene.owl_scale,
+        scale=scale,
         window_size=DEMO_DISPLAY_SIZE,
     )
+    home = (corner[0] + scale / 2, corner[1] + scale / 2)
 
     for _ in range(STILL_TICKS):
         scene.dt_tick(FRAME_SECONDS)
@@ -243,6 +252,10 @@ def test_the_firefly_stays_where_it_was_placed(scene: mascot_demo.Game) -> None:
     # The sprite is centered on the body
     assert scene.firefly.world_x + scene.firefly.rect.width / 2 == home[0]
     assert scene.firefly.world_y + scene.firefly.rect.height / 2 == home[1]
+    # Its top-left is a native pixel's corner: a whole number of native pixels from the forest's
+    origin_x, origin_y = forest.forest_origin(scale=scale, window_size=DEMO_DISPLAY_SIZE)
+    assert (scene.firefly.world_x - origin_x) % scale == 0
+    assert (scene.firefly.world_y - origin_y) % scale == 0
 
 
 def test_the_firefly_is_a_forest_piece_and_not_an_owl(scene: mascot_demo.Game) -> None:
@@ -267,10 +280,14 @@ def test_the_firefly_is_a_forest_piece_and_not_an_owl(scene: mascot_demo.Game) -
     assert layers.get_layer_of_sprite(fly) > layers.get_layer_of_sprite(scene.active_owl)
 
 
-def test_the_light_is_24_native_pixels_high_at_every_scale(
+def test_the_light_is_48_native_pixels_high_at_every_scale(
     scene_on_each_window: mascot_demo.Game,
 ) -> None:
-    """One point light at the body, the spec's color, over ambient 0.08: 24 native pixels high."""
+    """One point light at the body, the spec's color, over ambient 2/32: 48 native pixels high.
+
+    Its minimum distance is 4 native pixels; as quantized for lighting, the height is its length
+    band's representative, about 45.25, and the ambient stays 2/32 (exactly on a band).
+    """
     scene = scene_on_each_window
     fly = scene.firefly
 
@@ -281,6 +298,7 @@ def test_the_light_is_24_native_pixels_high_at_every_scale(
         assert point.color == LIGHT_COLOR
         assert point.intensity == throb_intensity(level=level)
         assert point.height == LIGHT_HEIGHT_NATIVE * scene.owl_scale
+        assert point.minimum_distance == LIGHT_MINIMUM_DISTANCE_NATIVE * scene.owl_scale
         assert light_set.directionals == ()
         assert light_set.ambient.intensity == AMBIENT_INTENSITY
         sprite_space = lights_for_sprite(
@@ -291,6 +309,10 @@ def test_the_light_is_24_native_pixels_high_at_every_scale(
             sprite_size=(5, 5),
         )
         assert sprite_space.points[0].height == LIGHT_HEIGHT_NATIVE
+        rendered = sprite_space.quantized()
+        assert rendered.points[0].height == RENDERED_LIGHT_HEIGHT_NATIVE
+        assert rendered.points[0].intensity == throb_intensity(level=level)
+        assert rendered.ambient.intensity == AMBIENT_INTENSITY
 
 
 def test_each_level_keeps_its_light_set(scene: mascot_demo.Game) -> None:
@@ -494,16 +516,19 @@ def test_an_idling_owl_adds_lit_frames_only_until_each_frame_met_each_level(
 
     Its idle loop (6 frames of 0.2 s) is out of step with the 1.6-second throb, so some of its
     frames meet a level for the first time after the second cycle; but the cache never holds more
-    than 8 entries per frame lit, and once each frame has met each level, a long run adds
-    nothing.
+    than 8 entries per frame lit, never drops one, and holds the bound by the tenth cycle. When
+    the bound is first reached depends on how the owl's frames fall against the throb (cycle 5
+    here: ``AnimatedSprite.update`` starts each frame's timer again from 0 rather than carrying
+    the remainder, so at 60 frames a second each 0.2 s frame lasts 13 frames), so only the bound
+    and the tenth cycle are checked.
     """
     entries_after_cycle, frames_lit = run_throb_cycles(scene, mocker)
 
     bound = THROB_LEVELS * len(frames_lit)
     assert all(entries <= bound for entries in entries_after_cycle.values())
+    counts = [entries_after_cycle[cycle] for cycle in range(1, LONG_RUN_CYCLES + 1)]
+    assert counts == sorted(counts)
     assert entries_after_cycle[LONG_RUN_CYCLES] == bound
-    settled = LONG_RUN_CYCLES // 2
-    assert {entries_after_cycle[cycle] for cycle in range(settled, LONG_RUN_CYCLES + 1)} == {bound}
 
 
 def test_the_throb_level_reads_the_frame_clock(mocker: MockerFixture) -> None:

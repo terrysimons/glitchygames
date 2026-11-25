@@ -23,10 +23,10 @@ The owl stands in a forest clearing (``mascot_demo.forest``): 320x180 native pix
 owl's scale, centered in the window, the backdrop, far trunks and floor behind, and the near
 trunk, stump, ferns and leaves sharing one depth-sorted layer with the owl, so the owl walks in
 front of a trunk below its foot and behind it above. A firefly hovers near the owl's starting
-place (``mascot_demo.firefly``), its body glowing, its light throbbing over 1.6 seconds in 8
-levels: the forest's one light, over a low night ambient. Every animated sprite but the backdrop
-is lit by it (``LitPolicy.ALL_ANIMATED``); the owls are stored with their shading baked in, so
-they look shaded twice until their unshaded re-export (the design's section 6, decision 2).
+place (``mascot_demo.firefly``), its body and halo glowing, its light throbbing over 1.6 seconds
+in 8 levels: the forest's one light, over a low night ambient. Every animated sprite but the
+backdrop is lit by it (``LitPolicy.ALL_ANIMATED``); the owls are stored with their shading baked
+in, so they look shaded twice until their unshaded re-export (the design's section 6, decision 2).
 ``Game.apply_lighting`` is the one place the policy and the lights are chosen.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in

@@ -77,10 +77,11 @@ drawn over everything. The demo keeps its own copy of each piece's name, layer a
 against the art.
 
 A firefly hovers up and left of the owl's starting place (`mascot_demo/firefly.py`): the forest's
-one light, a point light 24 native pixels above the ground in a warm yellow-green over a low
-night ambient (0.08), throbbing between intensity 0.45 and 1.0 over 1.6 seconds in 8 levels, so
-the lighting caches see 8 light keys and no more. Its body's colors glow (declared emissive),
-so it stays bright whatever the light. Every animated sprite but the backdrop is lit by it; the
+one light, a point light 48 native pixels above the ground (it renders at 45.25, the height's
+quantized step) in a warm yellow-green over a low night ambient (2/32), throbbing between
+intensity 0.75 and 1.6875 over 1.6 seconds in 8 levels, so the lighting caches see 8 light keys
+and no more. Its body and the dimmer green halo around its lantern glow (declared emissive), so
+it stays bright whatever the light. Every animated sprite but the backdrop is lit by it; the
 owls are stored with their shading baked in, so they look shaded twice until their unshaded
 re-export. The demo also keeps its own copy of the glow colors, which the art member's tests
 check.
