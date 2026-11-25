@@ -1,7 +1,8 @@
 """Where the art code finds the Mascot Demo's files: in the repository checkout it runs in.
 
 The art code edits the demo's source: it writes the sprite files
-(``src/demos/mascot-demo/src/mascot_demo/sprites/<owl>.toml``) and the character sheets
+(``src/demos/mascot-demo/src/mascot_demo/sprites/<owl>.toml``, and the forest's in
+``sprites/forest/``) and the character sheets
 (``src/demos/mascot-demo/sheets/<owl>-sheet.png``), and ``add_owls_to_demo`` rewrites the demo's
 code and tests. So it looks for them in the checkout, never in an installed copy: an installed
 ``mascot_demo`` (``importlib.resources``) is the checkout only in an editable install, and in a
@@ -19,6 +20,8 @@ from typing import Final
 DEMO_RELATIVE_PATH: Final = Path('src', 'demos', 'mascot-demo')
 # Where the demo keeps its sprite files and its sheets, from the demo's directory
 SPRITES_RELATIVE_PATH: Final = Path('src', 'mascot_demo', 'sprites')
+# Where the forest's sprite files are, inside the sprites directory
+FOREST_DIRECTORY_NAME: Final = 'forest'
 SHEETS_RELATIVE_PATH: Final = Path('sheets')
 # The file that marks the demo's directory as the demo's
 DEMO_MARKER: Final = 'pyproject.toml'
@@ -64,6 +67,21 @@ def sprites_directory(*, demo: Path) -> Path:
 
     """
     return demo / SPRITES_RELATIVE_PATH
+
+
+def forest_sprites_directory(*, demo: Path | None = None) -> Path:
+    """Return where the demo keeps the forest's sprite files, beside the owls'.
+
+    Args:
+        demo: The demo's directory (None: ``demo_directory()``, the checkout's).
+
+    Returns:
+        ``<demo>/src/mascot_demo/sprites/forest``.
+
+    """
+    return sprites_directory(demo=demo_directory() if demo is None else demo) / (
+        FOREST_DIRECTORY_NAME
+    )
 
 
 def sheets_directory(*, demo: Path) -> Path:

@@ -62,6 +62,20 @@ def test_the_build_command_parses_its_arguments_and_exits_with_the_builds_code(t
     assert '--only needs --output' in refused_output
 
 
+def test_the_forest_build_command_writes_every_piece_and_refuses_an_unknown_option(tmp_path):
+    """``forest.build --output-directory DIR`` writes the pieces (0); an unknown option exits 2."""
+    built_code, built_output = run_module(
+        'mascot_demo_art.forest.build', '--output-directory', str(tmp_path)
+    )
+    refused_code, refused_output = run_module('mascot_demo_art.forest.build', '--owl', 'hertz')
+
+    assert built_code == ExitCode.SUCCESS, built_output
+    assert f'wrote {tmp_path / "backdrop.toml"}' in built_output
+    assert (tmp_path / 'backdrop.toml').is_file()
+    assert refused_code == ExitCode.ARGUMENT_PARSER_ERROR, refused_output
+    assert 'unrecognized arguments: --owl' in refused_output
+
+
 def test_the_sheet_command_parses_its_arguments_and_exits_with_the_sheets_code(tmp_path):
     """``sheet hertz --animation idle_s --output FILE`` writes it (0); a missing owl exits 66."""
     output = tmp_path / 'sheet.png'

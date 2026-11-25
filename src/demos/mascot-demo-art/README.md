@@ -17,8 +17,13 @@ src/mascot_demo_art/
                        character alike
   drawing/             the drawing code the owls share: the canvas (each owl passes in its own
                        glyphs as a CanvasSettings), the camera and vector helpers, the wing geometry
+  forest/              the forest the owls walk in (plans/2026-11-24-engine-lighting-3-owl-forest.md):
+                       pieces.py (each piece, FOREST_PIECES, the canvas a piece is drawn on),
+                       backdrop.py (the night backdrop, shading painted in), ground.py (moss,
+                       roots and stones, drawn flat for the light) and build.py (their files)
   owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
-                       OwlFrame, each owl's frame
+                       OwlFrame, each owl's frame; its writer (checked_sprite_text) writes the
+                       forest's files too
   build.py             the build's command line
   roster.py            the owls in the demo's Tab order, and the names it shows
   canvas_bounds.py     the bounds every owl's canvas keeps, and the recorder triage clip turns on
@@ -77,6 +82,7 @@ repository root (or anywhere inside it):
 | Command | Does |
 | --- | --- |
 | `uv run python -m mascot_demo_art.build OWL [OWL ...] [--sheet]` | rebuilds each owl's sprite file from its drawing code; `--sheet` also renders its sheet. `--output FILE` (one owl) writes elsewhere; `--only MODULE --output FILE` builds idle plus one module, to try it out |
+| `uv run python -m mascot_demo_art.forest.build` | rebuilds every forest piece's sprite file (the demo's `src/mascot_demo/sprites/forest/<piece>.toml`) from its drawing code; `--output-directory DIR` writes them elsewhere |
 | `uv run python -m mascot_demo_art.sheet OWL [OWL ...] --output OUT.png` | one owl's character sheet, or several stacked in one PNG, from the shipped sprite files; `--sprite FILE` adds any sprite file (a fresh `--output` build, to see an edit before it lands), `--animation NAME` keeps one animation (or, for a prefix such as `emote_`, a family) |
 | `uv run python -m mascot_demo_art.triage zoom OWL [NAME[:FRAMES] ...] --output OUT.png` | chosen frames drawn large over the demo's background (`--background light`, `gray` or `checker`, `--scale`, `--flat`), with each frame's color count |
 | `uv run python -m mascot_demo_art.triage check OWL` | solid pixels on the canvas sides (`--sides`, `--soft GLYPHS`), repeated frames, missing animations, glyphs outside the brief's 64, colors close to the magenta key, and with `--frame-count NAME=LEAST[-MOST]` (repeatable: `idle=4-6`) animations whose frame count is outside the range; exits 65 on any |
@@ -101,6 +107,10 @@ the test's own process, so coverage sees it:
   to equal the shipped one byte for byte, so a change to the drawing code or the shared build that
   changes a single pixel fails; it also tests the build's rules and options, `demo_files` and
   `add_owls_to_demo` (against a temporary copy of the four files).
+- `test_mascot_demo_art_forest.py` rebuilds every forest piece and requires its file to equal the
+  shipped one, and keeps the pieces' rules: the backdrop fills the 320x180 forest, opaque; each lit
+  piece holds at most its base, a darker and a lighter edge, and the key; every color is the NES
+  palette's.
 - `test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools and the clipping
   measurement, every owl measured and every pose preview drawn.
 - `test_mascot_demo_art_entry_points.py` runs each tool once as `python -m`, in a child process,

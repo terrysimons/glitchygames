@@ -402,21 +402,27 @@ def sprite_document(*, character: OwlCharacter, only: str | None = None) -> dict
                 'frame_interval': frame_interval,
                 'loop': True,
                 'frame': [
-                    {'namespace': namespace, 'frame_index': frame_index, 'pixels': _pixels(rows)}
+                    {
+                        'namespace': namespace,
+                        'frame_index': frame_index,
+                        'pixels': pixel_text(rows=rows),
+                    }
                     for frame_index, rows in enumerate(frames)
                 ],
             }
             for namespace, frame_interval, frames in animations
         ],
         'colors': {
-            character_name: _color_table(color=palette[character_name])
+            character_name: color_table(color=palette[character_name])
             for character_name in characters
         },
     }
 
 
-def _pixels(rows: Frame) -> str:
+def pixel_text(*, rows: Frame) -> str:
     """Return a frame's rows as a sprite file's ``pixels`` value (one row per line).
+
+    Shared with the forest's pieces (``forest.build``), which write the same way.
 
     Returns:
         The pixel text.
@@ -425,8 +431,10 @@ def _pixels(rows: Frame) -> str:
     return ''.join(f'{row}\n' for row in rows)
 
 
-def _color_table(*, color: Color) -> dict[str, int]:
+def color_table(*, color: Color) -> dict[str, int]:
     """Return a color as its ``[colors]`` table, with ``alpha`` only when it is not opaque.
+
+    Shared with the forest's pieces (``forest.build``).
 
     Returns:
         The table.
@@ -450,8 +458,27 @@ def sprite_text(*, character: OwlCharacter, only: str | None = None) -> str:
         The file's text, in the engine's canonical saved form.
 
     """
-    text = write_sprite_toml(data=sprite_document(character=character, only=only))
-    source_name = f'{character.stem}.toml'
+    return checked_sprite_text(
+        document=sprite_document(character=character, only=only),
+        source_name=f'{character.stem}.toml',
+    )
+
+
+def checked_sprite_text(*, document: Mapping[str, Any], source_name: str) -> str:
+    """Write a sprite document with the engine's writer, and check the text against its schema.
+
+    The one writing path every generated sprite file takes: the owls' (``sprite_text``) and the
+    forest's pieces' (``forest.build``).
+
+    Args:
+        document: The sprite document, as ``parse_sprite_toml`` gives a file's.
+        source_name: The file's name, for the schema check's messages.
+
+    Returns:
+        The file's text, in the engine's canonical saved form.
+
+    """
+    text = write_sprite_toml(data=document)
     validate_sprite_file(
         data=parse_sprite_toml(text=text, source_name=source_name), source_name=source_name
     )

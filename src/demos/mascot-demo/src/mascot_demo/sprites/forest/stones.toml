@@ -1,0 +1,37 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "stones"
+profile = "8-bit+"
+pixels = """
+██llll██
+█laaaal█
+laaaaaal
+daaaaaad
+█daaaad█
+██dddd██
+"""
+
+[colors]
+[colors."a"]
+red = 188
+green = 188
+blue = 188
+
+[colors."d"]
+red = 124
+green = 124
+blue = 124
+
+[colors."l"]
+red = 248
+green = 248
+blue = 248
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

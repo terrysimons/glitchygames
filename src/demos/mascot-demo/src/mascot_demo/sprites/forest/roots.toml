@@ -1,0 +1,39 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "roots"
+profile = "8-bit+"
+pixels = """
+████████████████████████
+███████████lllllll██████
+ll███████llaaaaaaall████
+aalllllllaadddddddaallll
+ddaaaaaaadd███████daaaaa
+██dddddda██████████daadd
+████████dl██████████da██
+█████████dd██████████dd█
+"""
+
+[colors]
+[colors."a"]
+red = 172
+green = 124
+blue = 0
+
+[colors."d"]
+red = 80
+green = 48
+blue = 0
+
+[colors."l"]
+red = 240
+green = 208
+blue = 176
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

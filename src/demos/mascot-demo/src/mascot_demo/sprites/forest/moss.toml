@@ -1,0 +1,43 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "moss"
+profile = "8-bit+"
+pixels = """
+████████████l████l██████████████
+███████████lallllalll█l█████████
+███████llllaaaaaaaaaalal████████
+██████laaaaaaaaaaaaaaaaall█l████
+████llaaaaaaaaaaaaaaaaaaaala████
+██llaaaaaaaaaaaaaaaaaaaaaaaal███
+██aaaaaaaaaaaaaaaaaaaaaaaaaaal██
+█laaaaaaaaaaaaaaaaaaaaaaaaaaaal█
+█aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa█
+laaaaaaaaaaaaaaaaaaaaaaaaaaaaaal
+aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+dddddddddddddddddddddddddddddddd
+"""
+
+[colors]
+[colors."a"]
+red = 0
+green = 168
+blue = 0
+
+[colors."d"]
+red = 0
+green = 88
+blue = 0
+
+[colors."l"]
+red = 88
+green = 216
+blue = 84
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
