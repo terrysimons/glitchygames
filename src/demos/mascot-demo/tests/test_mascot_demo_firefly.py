@@ -1,21 +1,27 @@
-"""Test the Mascot demo's firefly (mascot_demo.firefly): its place, its glow, its throbbing light.
+"""Test the Mascot demo's fireflies (mascot_demo.firefly): their flight, glow and throbbing light.
 
 The spec (plans/2026-11-24-engine-lighting-3-owl-forest.md, 5.2 and 5.4; the implementation
-plan's Global Constraints and Review Focus 3 and 4): one firefly, a 5x5 sprite at the owl's
-scale with a ``PhysicsBody`` of no behaviors and no constraints, so it holds still. Its light is
-one point light at the body, 48 native pixels above the ground at any scale (rendered at its
-length band's representative, about 45.25), sRGB (200, 255, 120), over an ambient floor of 2/32
-(the owner's values of 2026-11-24). The throb is a 1.6-second cycle between intensity 0.75 and
-1.6875, rounded to 8 levels, each on a 1/32 intensity band's representative, so
-it takes 8 light keys and no more. The body's glow colors stay as stored whatever the light. A
-mirrored or left-facing owl is lit on the side facing the firefly. After the second cycle, with
-nothing moving, the lit-frame cache gains nothing.
+plan's Global Constraints and Review Focus 3 and 4; the flight brief of 2026-11-25): fireflies,
+each a 5x5 sprite at the owl's scale on a ``PhysicsBody`` that wanders its own home area of the
+clearing (a wander behavior drawing targets from the firefly's own named stream, and the area's
+bounds), deterministic for a seed, at speeds in native pixels per second times the scale.
+``--fireflies N`` (default 6) sets how many. Each one's light is one point light at its body, 48
+native pixels above the ground at any scale (rendered at its length band's representative, about
+45.25), sRGB (200, 255, 120), over an ambient floor of 2/32 (the owner's values of 2026-11-24).
+The throb is a 1.6-second cycle between intensity 0.75 and 1.6875, rounded to 8 levels, each on a
+1/32 intensity band's representative, so one firefly takes 8 light keys and no more; each firefly
+throbs at a phase of its own. The body's glow colors stay as stored whatever the light. A mirrored
+or left-facing owl is lit on the side facing the firefly. After the second cycle, with nothing
+moving (the fireflies held still), the lit-frame cache gains nothing.
 """
 
 from __future__ import annotations
 
+import argparse
 import itertools
 import math
+import secrets
+import sys
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -23,25 +29,49 @@ import pygame
 import pytest
 
 import mascot_demo
-from glitchygames.display_mode import set_display_mode
+from glitchygames.events.base import HashableEvent
+from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import LightSet, lights_for_sprite
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE
 from glitchygames.lighting.scene import LitPolicy
+from glitchygames.physics import BoundsConstraint
+from glitchygames.randomness import reset_streams
+from glitchygames.replay.tools.registry import add_game_flags, tool_flags
 from glitchygames.sprites import AnimatedSprite
+from glitchygames.tracing import read_trace_result
 from mascot_demo import firefly, forest
 from mascot_demo.firefly import (
+    CLEARING_NATIVE,
+    CRUISE_SPEED_NATIVE,
     FIREFLY_GLOW_COLORS,
     FIREFLY_HOME_NATIVE,
+    STEERING_ACCELERATION_NATIVE,
     Firefly,
-    firefly_light_set,
+    firefly_point_light,
+    home_areas_native,
     throb_intensity,
     throb_level,
+    throb_levels_now,
+    throb_phase_seconds,
+    wander_stream_name,
 )
+from mascot_demo.flight import FlightArea, WanderBehavior
 from mascot_demo.forest import ForestPieceSprite
 from mascot_demo.lighting_modes import ForestLighting
+from tests.demo_runs import (
+    DEMO_RUN_ARGUMENTS,
+    DemoRunEngine,
+    ScriptedInput,
+    engine_run_environment,
+)
+from tests.display_canvas import show_canvas_on_new_display
+from tests.replay.replay_helpers import replay_through_engine
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
 
 DEMO_DISPLAY_SIZE = (1728, 972)
@@ -69,6 +99,19 @@ LONG_RUN_CYCLES = 10
 BESIDE_NATIVE = 40
 # The transparency key, which lighting never touches
 MAGENTA = (255, 0, 255)
+# The fireflies a scene has by default, and the master seeds the flight tests fly from
+DEFAULT_FIREFLIES = 6
+TEST_SEED = 20261125
+OTHER_SEED = 20261126
+# Frames of flight the path tests compare: 20 seconds at 0.1 s
+FLIGHT_FRAMES = 200
+# The flight key, and its labels as the demo words them
+G_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_G)
+FLYING_LABEL = 'G: fireflies flying'
+STANDING_LABEL = 'G: fireflies still'
+# The recorded run with the flight key: G on frame 2, an emote on the last scripted frame
+RECORDED_RESOLUTION = '800x480'
+RECORDED_LAST_FRAME = 60
 
 
 def hold() -> None:
@@ -84,21 +127,57 @@ def hold() -> None:
     )
 
 
-def scene_on(size: tuple[int, int]) -> mascot_demo.Game:
-    """Return the demo's scene on a window of that size, nothing held.
+def scene_on(
+    size: tuple[int, int],
+    *,
+    fireflies: int | None = 1,
+    seed: int = TEST_SEED,
+    flight: bool | None = True,
+) -> mascot_demo.Game:
+    """Return the demo's scene on a window of that size, nothing held, its streams seeded.
+
+    One firefly unless told otherwise (None: the option's default), so a test of one light sees
+    one light; flying unless told otherwise (None: the option's default, standing).
 
     Returns:
         The scene.
 
     """
-    set_display_mode(size=size)
+    # A display opened in a test body is black until the canvas is shown on it
+    show_canvas_on_new_display(size=size)
     hold()
-    return mascot_demo.Game(options={})
+    reset_streams(seed=seed)
+    options: dict[str, object] = {}
+    if fireflies is not None:
+        options['fireflies'] = fireflies
+    if flight is not None:
+        options['firefly_flight'] = flight
+    return mascot_demo.Game(options=options)
+
+
+def hold_fireflies_still(scene: mascot_demo.Game) -> None:
+    """Take every firefly's wander behavior away, so its body stays where it is."""
+    for fly in scene.fireflies:
+        fly.body.behaviors.clear()
+
+
+def fly(scene: mascot_demo.Game, *, frames: int = FLIGHT_FRAMES) -> list[list[tuple[float, float]]]:
+    """Run frames of logic and return each frame's firefly body positions, in index order.
+
+    Returns:
+        One list of (x, y) per frame.
+
+    """
+    positions = []
+    for _ in range(frames):
+        scene.dt_tick(FRAME_SECONDS)
+        positions.append([(each.body.world_x, each.body.world_y) for each in scene.fireflies])
+    return positions
 
 
 @pytest.fixture
 def scene() -> mascot_demo.Game:
-    """Return the demo's scene on its default 1728 by 972 window.
+    """Return the demo's scene on its default 1728 by 972 window, with one firefly.
 
     Returns:
         The scene.
@@ -192,9 +271,10 @@ def test_the_throb_takes_exactly_eight_light_keys(scene: mascot_demo.Game) -> No
     """Over one cycle sampled 600 times, the light set gives a lit sprite 8 keys, never more."""
     (stump,) = [piece for piece in scene.forest_pieces if piece.forest_piece.name == 'stump']
 
+    hold_fireflies_still(scene)
     keys = {
         light_key(
-            light_set=firefly_light_set(firefly=scene.firefly, level=throb_level(seconds=seconds)),
+            light_set=scene.scene_light_set(levels=(throb_level(seconds=seconds),)),
             sprite=stump,
         )
         for seconds in cycle_seconds()
@@ -229,38 +309,267 @@ def test_the_throb_runs_between_its_bounds() -> None:
     assert half_a_cycle_later != [throb_level(seconds=time) for time in seconds]
 
 
-def test_the_firefly_stays_where_it_was_placed(scene: mascot_demo.Game) -> None:
-    """1,000 ticks later its body is still at its home, with no behaviors or constraints.
+def test_each_firefly_starts_at_its_home_areas_center_and_flies_by_wandering(
+    scene_on_each_window: mascot_demo.Game,
+) -> None:
+    """Its body has the wander behavior and its area's bounds, on its own stream, and it moves.
 
-    Its home is the center of its native pixel, so the sprite's top-left is on the forest's grid.
+    Its area is its home area of the clearing in world pixels (one firefly: the whole clearing);
+    it starts at its home (the pre-flight home, which the clearing holds; the sprite centered on
+    the body), and frames later it has left it.
     """
-    body = scene.firefly.body
+    scene = scene_on_each_window
+    fly_0 = scene.firefly
     scale = scene.owl_scale
-    corner = forest.native_to_world(
-        native_x=FIREFLY_HOME_NATIVE[0],
-        native_y=FIREFLY_HOME_NATIVE[1],
-        scale=scale,
-        window_size=DEMO_DISPLAY_SIZE,
+    origin_x, origin_y = forest.forest_origin(
+        scale=scale, window_size=(scene.screen_width, scene.screen_height)
     )
-    home = (corner[0] + scale / 2, corner[1] + scale / 2)
+    left, top, right, bottom = CLEARING_NATIVE
+    expected_area = FlightArea(
+        left=origin_x + left * scale,
+        top=origin_y + top * scale,
+        right=origin_x + right * scale,
+        bottom=origin_y + bottom * scale,
+    )
+    center = (
+        origin_x + (FIREFLY_HOME_NATIVE[0] + 0.5) * scale,
+        origin_y + (FIREFLY_HOME_NATIVE[1] + 0.5) * scale,
+    )
 
-    for _ in range(STILL_TICKS):
-        scene.dt_tick(FRAME_SECONDS)
+    assert fly_0.flight_area == expected_area
+    assert (fly_0.body.world_x, fly_0.body.world_y) == center
+    assert fly_0.world_x + fly_0.rect.width / 2 == center[0]
+    (behavior,) = fly_0.body.behaviors
+    assert isinstance(behavior, WanderBehavior)
+    assert behavior.area == expected_area
+    assert behavior.stream_name == 'mascot_demo.firefly.0.wander'
+    assert behavior.settings.cruise_speed == CRUISE_SPEED_NATIVE * scale
+    assert behavior.settings.steering_acceleration == STEERING_ACCELERATION_NATIVE * scale
+    (bounds,) = fly_0.body.constraints
+    assert isinstance(bounds, BoundsConstraint)
+    assert (bounds.min_x, bounds.min_y, bounds.max_x, bounds.max_y) == (
+        expected_area.left,
+        expected_area.top,
+        expected_area.right,
+        expected_area.bottom,
+    )
 
-    assert body.behaviors == []
-    assert body.constraints == []
-    assert (body.world_x, body.world_y) == home
-    # The sprite is centered on the body
-    assert scene.firefly.world_x + scene.firefly.rect.width / 2 == home[0]
-    assert scene.firefly.world_y + scene.firefly.rect.height / 2 == home[1]
-    # Its top-left is a native pixel's corner: a whole number of native pixels from the forest's
-    origin_x, origin_y = forest.forest_origin(scale=scale, window_size=DEMO_DISPLAY_SIZE)
-    assert (scene.firefly.world_x - origin_x) % scale == 0
-    assert (scene.firefly.world_y - origin_y) % scale == 0
+    fly(scene, frames=20)
+
+    assert (fly_0.body.world_x, fly_0.body.world_y) != center
+    # The sprite follows the body
+    assert fly_0.world_x + fly_0.rect.width / 2 == fly_0.body.world_x
+    assert fly_0.world_y + fly_0.rect.height / 2 == fly_0.body.world_y
+
+
+def test_the_path_is_the_same_for_the_same_seed_and_differs_for_another() -> None:
+    """Two scenes from one master seed fly every firefly along the same path; another seed not.
+
+    Six fireflies, 200 frames: positions equal exactly, frame for frame.
+    """
+    first = fly(scene_on(DEMO_DISPLAY_SIZE, fireflies=None, seed=TEST_SEED))
+    again = fly(scene_on(DEMO_DISPLAY_SIZE, fireflies=None, seed=TEST_SEED))
+    other = fly(scene_on(DEMO_DISPLAY_SIZE, fireflies=None, seed=OTHER_SEED))
+
+    assert len(first[0]) == DEFAULT_FIREFLIES
+    assert first == again
+    assert first != other
+    # Every firefly differs under the other seed: each has a stream of its own
+    for index in range(DEFAULT_FIREFLIES):
+        assert [frame[index] for frame in first] != [frame[index] for frame in other]
+
+
+@pytest.mark.parametrize('seed', ['random', TEST_SEED])
+def test_every_firefly_stays_inside_its_home_area(seed: int | str) -> None:
+    """Over 200 frames each body stays in its own area, and the areas lie inside the clearing.
+
+    The ``random`` case draws a fresh master seed each run and names it on failure.
+    """
+    chosen_seed = secrets.randbits(64) if seed == 'random' else int(seed)
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, seed=chosen_seed)
+    clearing = FlightArea.bounding(areas=[each.flight_area for each in scene.fireflies])
+
+    for frame in fly(scene):
+        for each, (world_x, world_y) in zip(scene.fireflies, frame, strict=True):
+            assert each.flight_area.contains(world_x=world_x, world_y=world_y), chosen_seed
+            assert clearing.contains(world_x=world_x, world_y=world_y), chosen_seed
+
+
+def test_the_path_in_native_pixels_is_the_same_at_every_scale() -> None:
+    """At 6x and 3x, a firefly crosses the same native pixels in the same time.
+
+    Its speeds are native pixels per second times the scale, and its targets the same fractions
+    of its area, so its offset from its area's corner over the scale is the same path.
+    """
+    paths = []
+    for size in (DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE):
+        scene = scene_on(size, fireflies=None)
+        positions = fly(scene, frames=50)
+        area = scene.firefly.flight_area
+        paths.append([
+            ((x - area.left) / scene.owl_scale, (y - area.top) / scene.owl_scale)
+            for x, y in (frame[0] for frame in positions)
+        ])
+
+    for at_six, at_three in zip(*paths, strict=True):
+        assert at_six == pytest.approx(at_three, abs=1e-9)
+
+
+def test_each_firefly_wanders_independently() -> None:
+    """Holding firefly 0 still leaves every other firefly's path exactly as it was.
+
+    Each draws from its own stream (``mascot_demo.firefly.<index>.wander``), so no firefly's
+    draws shift another's.
+    """
+    flying = fly(scene_on(DEMO_DISPLAY_SIZE, fireflies=None))
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None)
+    scene.firefly.body.behaviors.clear()
+    one_still = fly(scene)
+
+    assert [frame[1:] for frame in flying] == [frame[1:] for frame in one_still]
+    assert {frame[0] for frame in one_still} == {one_still[0][0]}
+    assert len({each.body.behaviors[0].stream_name for each in scene.fireflies[1:]}) == (
+        DEFAULT_FIREFLIES - 1
+    )
+    assert [wander_stream_name(index=index) for index in range(2)] == [
+        'mascot_demo.firefly.0.wander',
+        'mascot_demo.firefly.1.wander',
+    ]
+
+
+def test_the_home_areas_cut_the_clearing_into_a_grid() -> None:
+    """6 fireflies: 2 rows of 3 equal cells; 1: the whole clearing; 0 is refused.
+
+    The cells never overlap and lie inside the clearing, at any count.
+    """
+    left, top, right, bottom = CLEARING_NATIVE
+    six = home_areas_native(count=6)
+    width, height = (right - left) / 3, (bottom - top) / 2
+
+    assert home_areas_native(count=1) == (tuple(float(edge) for edge in CLEARING_NATIVE),)
+    assert six == tuple(
+        (
+            left + column * width,
+            top + row * height,
+            left + (column + 1) * width,
+            top + (row + 1) * height,
+        )
+        for row in range(2)
+        for column in range(3)
+    )
+    for count in (1, 2, 3, 5, 6, 10, 16, 40):
+        areas = home_areas_native(count=count)
+        assert len(areas) == count
+        for area in areas:
+            assert left <= area[0] < area[2] <= right
+            assert top <= area[1] < area[3] <= bottom
+        for first, second in itertools.combinations(areas, 2):
+            assert (
+                first[2] <= second[0]
+                or second[2] <= first[0]
+                or first[3] <= second[1]
+                or second[3] <= first[1]
+            )
+    with pytest.raises(ValueError, match='at least one firefly'):
+        home_areas_native(count=0)
+
+
+def test_each_firefly_throbs_at_a_phase_of_its_own(mocker: MockerFixture) -> None:
+    """Firefly 0's phase is 0; the six phases differ, so their levels are not all one level."""
+    phases = [throb_phase_seconds(index=index) for index in range(DEFAULT_FIREFLIES)]
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None)
+    mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=THROB_CYCLE_SECONDS / 4)
+
+    assert phases[0] == 0.0
+    assert len(set(phases)) == DEFAULT_FIREFLIES
+    assert all(0.0 <= phase < THROB_CYCLE_SECONDS for phase in phases)
+    levels = throb_levels_now(fireflies=scene.fireflies)
+    assert levels == tuple(throb_level(seconds=THROB_CYCLE_SECONDS / 4 + phase) for phase in phases)
+    assert levels[0] == firefly.throb_level_now()
+    assert len(set(levels)) > 1
+
+
+def test_the_lights_follow_every_flying_body(mocker: MockerFixture) -> None:
+    """Frame after frame, light i is at firefly i's body, the sprite centered on it.
+
+    Six fireflies in flight: the scene's light set holds one light per firefly first, in index
+    order, each at its body's position this frame, at its own throb level's intensity.
+    """
+    frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None)
+    scene.set_lighting_mode(mode=ForestLighting.B)
+
+    for frame_number in range(30):
+        frame_clock.return_value = frame_number * FRAME_SECONDS
+        frame_and_light(scene)
+        lights = scene.lighting.lights
+        assert lights is not None
+        levels = throb_levels_now(fireflies=scene.fireflies)
+        for index, each in enumerate(scene.fireflies):
+            point = lights.points[index]
+            assert (point.world_x, point.world_y) == (each.body.world_x, each.body.world_y)
+            assert point.intensity == throb_intensity(level=levels[index])
+            assert each.world_x + each.rect.width / 2 == each.body.world_x
+            assert each.world_y + each.rect.height / 2 == each.body.world_y
+            assert each.lighting is not None
+
+
+def test_the_count_option_defaults_to_six_and_takes_another() -> None:
+    """``--fireflies`` parses to 6 by default and a scene given nothing has 6; 3 gives 3.
+
+    Each count's fireflies are indexed 0 up, each in the scene and in the middle layer's sort.
+    """
+    parser = argparse.ArgumentParser()
+    mascot_demo.Game.args(parser)
+
+    assert parser.parse_args([]).fireflies == DEFAULT_FIREFLIES
+    assert parser.parse_args(['--fireflies', '3']).fireflies == 3
+    for count, scene in (
+        (DEFAULT_FIREFLIES, scene_on(DEMO_DISPLAY_SIZE, fireflies=None)),
+        (3, scene_on(DEMO_DISPLAY_SIZE, fireflies=3)),
+    ):
+        assert [each.index for each in scene.fireflies] == list(range(count))
+        assert scene.firefly is scene.fireflies[0]
+        in_scene = [sprite for sprite in scene.all_sprites if isinstance(sprite, Firefly)]
+        assert {id(sprite) for sprite in in_scene} == {id(each) for each in scene.fireflies}
+        assert len(in_scene) == count
+        lights = scene.scene_light_set(levels=throb_levels_now(fireflies=scene.fireflies))
+        assert len(lights.points) == count + len(scene.lamps)
+    help_text = ' '.join(parser.format_help().split())
+    assert '--fireflies N' in help_text
+    assert 'Gameplay' in help_text
+    assert '(default: 6)' in help_text
+
+
+@pytest.mark.parametrize('typed', ['0', '-2', 'many', '2.5'])
+def test_a_count_under_one_or_not_whole_is_refused(
+    typed: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The parser refuses it with its usage error's status, naming what was typed."""
+    parser = argparse.ArgumentParser()
+    mascot_demo.Game.args(parser)
+
+    with pytest.raises(SystemExit) as exit_information:
+        parser.parse_args(['--fireflies', typed])
+
+    assert exit_information.value.code == ExitCode.ARGUMENT_PARSER_ERROR
+    assert f"a firefly count is a whole number, 1 or more, not '{typed}'" in capsys.readouterr().err
+
+
+def test_the_count_option_clashes_with_no_tool_option() -> None:
+    """No tool or tool option has the flag, and the game's parser builds with every tool flag."""
+    parser = argparse.ArgumentParser()
+    mascot_demo.Game.args(parser)
+
+    add_game_flags(parser=parser)
+
+    assert '--fireflies' not in tool_flags()
+    assert '--fireflies' in parser.format_help()
 
 
 def test_the_firefly_is_a_forest_piece_and_not_an_owl(scene: mascot_demo.Game) -> None:
     """It is the forest's ``firefly`` piece, on the middle layer, depth-sorted by its base."""
+    hold_fireflies_still(scene)
     fly = scene.firefly
 
     assert isinstance(fly, Firefly)
@@ -290,11 +599,13 @@ def test_the_light_is_48_native_pixels_high_at_every_scale(
     band's representative, about 45.25, and the ambient stays 2/32 (exactly on a band).
     """
     scene = scene_on_each_window
+    hold_fireflies_still(scene)
     fly = scene.firefly
 
     for level in range(THROB_LEVELS):
-        light_set = firefly_light_set(firefly=fly, level=level)
-        (point,) = light_set.points
+        light_set = scene.scene_light_set(levels=(level,))
+        point = light_set.points[0]
+        assert point == firefly_point_light(firefly=fly, level=level)
         assert (point.world_x, point.world_y) == (fly.body.world_x, fly.body.world_y)
         assert point.color == LIGHT_COLOR
         assert point.intensity == throb_intensity(level=level)
@@ -316,20 +627,21 @@ def test_the_light_is_48_native_pixels_high_at_every_scale(
         assert rendered.ambient.intensity == AMBIENT_INTENSITY
 
 
-def test_each_level_keeps_its_light_set(scene: mascot_demo.Game) -> None:
-    """A level's light set is built once and kept, so its cached quantized key is reused.
+def test_each_set_of_levels_keeps_its_light_set(scene: mascot_demo.Game) -> None:
+    """While nothing moves, a level's light set is built once and kept, so its key is reused.
 
-    A new body position builds the sets again, from the new position.
+    A body that moved builds the sets again, from the new position.
     """
+    hold_fireflies_still(scene)
     fly = scene.firefly
-    first = [fly.light_set(level=level) for level in range(THROB_LEVELS)]
-    again = [fly.light_set(level=level) for level in reversed(range(THROB_LEVELS))]
+    first = [scene.scene_light_set(levels=(level,)) for level in range(THROB_LEVELS)]
+    again = [scene.scene_light_set(levels=(level,)) for level in reversed(range(THROB_LEVELS))]
 
     assert all(kept is built for kept, built in zip(first, reversed(again), strict=True))
     assert len({id(light_set) for light_set in first}) == THROB_LEVELS
 
     fly.body.world_x += scene.owl_scale
-    moved = fly.light_set(level=0)
+    moved = scene.scene_light_set(levels=(0,))
 
     assert moved is not first[0]
     assert moved.points[0].world_x == fly.body.world_x
@@ -340,19 +652,20 @@ def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
 ) -> None:
     """Each frame's light set holds the firefly's light at the throb level of the frame clock.
 
-    The firefly's light and ambient come first and unchanged, the lamps' lights after them
+    The firefly's light comes first, the lamps' lights after it, over the night ambient
     (``Game.scene_light_set``). In lighting mode B every animated sprite is lit
-    (``LitPolicy.ALL_ANIMATED``) but the backdrop, never lit; the set changes only when the
-    level does.
+    (``LitPolicy.ALL_ANIMATED``) but the backdrop, never lit; with the firefly still, the set
+    changes only when the level does.
     """
+    hold_fireflies_still(scene)
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
     scene.set_lighting_mode(mode=ForestLighting.B)
     scene.dt_tick(FRAME_SECONDS)
     at_start = scene.lighting.lights
 
-    assert at_start is scene.scene_light_set(level=0)
-    assert at_start.points[0] == scene.firefly.light_set(level=0).points[0]
-    assert at_start.ambient == scene.firefly.light_set(level=0).ambient
+    assert at_start is scene.scene_light_set(levels=(0,))
+    assert at_start.points[0] == firefly_point_light(firefly=scene.firefly, level=0)
+    assert at_start.ambient.intensity == AMBIENT_INTENSITY
     assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
     (backdrop,) = [piece for piece in scene.forest_pieces if piece.forest_piece.name == 'backdrop']
     assert not scene.lighting.is_lit(sprite=backdrop)
@@ -371,9 +684,9 @@ def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
     frame_clock.return_value = THROB_CYCLE_SECONDS / 2
     scene.dt_tick(FRAME_SECONDS)
     brightest = scene.lighting.lights
-    assert brightest is scene.scene_light_set(level=THROB_LEVELS - 1)
+    assert brightest is scene.scene_light_set(levels=(THROB_LEVELS - 1,))
     assert brightest is not None
-    assert brightest.points[0] == scene.firefly.light_set(level=THROB_LEVELS - 1).points[0]
+    assert brightest.points[0] == firefly_point_light(firefly=scene.firefly, level=THROB_LEVELS - 1)
 
 
 def test_apply_lighting_turns_the_lights_off_and_back_on(scene: mascot_demo.Game) -> None:
@@ -393,7 +706,9 @@ def test_apply_lighting_turns_the_lights_off_and_back_on(scene: mascot_demo.Game
     scene.set_lighting_mode(mode=ForestLighting.B)
 
     assert scene.lighting_label.text == 'lighting: B, the whole forest lit'
-    assert scene.lighting.lights is scene.scene_light_set(level=firefly.throb_level_now())
+    assert scene.lighting.lights is scene.scene_light_set(
+        levels=throb_levels_now(fireflies=scene.fireflies)
+    )
     assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
 
 
@@ -458,6 +773,7 @@ def test_the_owl_facing_left_is_lit_on_the_firefly_side(
     light than the other; left of the firefly, the right half does: never mirrored away.
     """
     mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=THROB_CYCLE_SECONDS / 2)
+    hold_fireflies_still(scene)
     if how == 'facing_west':
         scene.facing = 'w'
     owl = scene.active_owl
@@ -520,6 +836,7 @@ def test_many_cycles_add_no_lit_frames(
     """
     scene.set_lighting_mode(mode=mode)
     scene.lighting.exclude(sprite=scene.active_owl)
+    hold_fireflies_still(scene)
 
     entries_after_cycle, frames_lit = run_throb_cycles(scene, mocker)
 
@@ -543,6 +860,7 @@ def test_an_idling_owl_adds_lit_frames_only_until_each_frame_met_each_level(
     the remainder, so at 60 frames a second each 0.2 s frame lasts 13 frames), so only the bound
     and the tenth cycle are checked.
     """
+    hold_fireflies_still(scene)
     entries_after_cycle, frames_lit = run_throb_cycles(scene, mocker)
 
     bound = THROB_LEVELS * len(frames_lit)
@@ -578,3 +896,200 @@ def test_the_cycle_is_a_smooth_pulse() -> None:
     assert levels[half:] == sorted(levels[half:], reverse=True)
     assert all(abs(after - before) <= 1 for before, after in itertools.pairwise(levels))
     assert math.isclose(THROB_CYCLE_SECONDS, firefly.THROB_CYCLE_SECONDS)
+
+
+def test_the_flight_option_defaults_to_standing_and_takes_both_forms() -> None:
+    """``--firefly-flight`` / ``--no-firefly-flight``, standing by default; its help says gameplay.
+
+    A scene given nothing stands every firefly (no behavior on its body) and names it on the
+    label; the flag clashes with no tool option.
+    """
+    parser = argparse.ArgumentParser()
+    mascot_demo.Game.args(parser)
+
+    assert parser.parse_args([]).firefly_flight is False
+    assert parser.parse_args(['--firefly-flight']).firefly_flight is True
+    assert parser.parse_args(['--no-firefly-flight']).firefly_flight is False
+    help_text = ' '.join(parser.format_help().split())
+    assert '--firefly-flight, --no-firefly-flight' in help_text
+    assert 'the G key switches it while playing. Gameplay' in help_text
+    add_game_flags(parser=parser)
+    assert '--firefly-flight' not in tool_flags()
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, flight=None)
+    assert scene.firefly_flight is False
+    assert all(each.body.behaviors == [] and not each.flying for each in scene.fireflies)
+    assert scene.firefly_flight_label.text == STANDING_LABEL
+    assert scene.firefly_flight_label in scene.all_sprites
+
+
+@pytest.mark.parametrize(
+    'size', [DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE], ids=['1728x972', '800x480']
+)
+def test_a_standing_firefly_stays_at_the_pre_flight_home(size: tuple[int, int]) -> None:
+    """Standing, the one firefly is at the center of native pixel (136, 78), as before flight.
+
+    1,000 ticks later its body is still there, the sprite centered on it with its top-left on
+    the forest's grid of native pixels.
+    """
+    scene = scene_on(size, flight=False)
+    body = scene.firefly.body
+    scale = scene.owl_scale
+    corner = forest.native_to_world(
+        native_x=FIREFLY_HOME_NATIVE[0],
+        native_y=FIREFLY_HOME_NATIVE[1],
+        scale=scale,
+        window_size=size,
+    )
+    home = (corner[0] + scale / 2, corner[1] + scale / 2)
+
+    for _ in range(STILL_TICKS):
+        scene.dt_tick(FRAME_SECONDS)
+
+    assert FIREFLY_HOME_NATIVE == (136, 78)
+    assert (body.world_x, body.world_y) == home
+    assert body.behaviors == []
+    assert scene.firefly.world_x + scene.firefly.rect.width / 2 == home[0]
+    assert scene.firefly.world_y + scene.firefly.rect.height / 2 == home[1]
+    origin_x, origin_y = forest.forest_origin(scale=scale, window_size=size)
+    assert (scene.firefly.world_x - origin_x) % scale == 0
+    assert (scene.firefly.world_y - origin_y) % scale == 0
+
+
+def test_g_lets_the_fireflies_fly_and_stops_them_where_they_are() -> None:
+    """G: every firefly flies and the label says so; G again: each stops where it is and holds.
+
+    Stopped, a firefly has no behavior and no velocity, and the label says so.
+    """
+    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, flight=None)
+    starts = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
+
+    scene.on_key_down_event(G_EVENT)
+    flown = fly(scene, frames=20)
+
+    assert scene.firefly_flight is True
+    assert scene.firefly_flight_label.text == FLYING_LABEL
+    assert all(each.flying for each in scene.fireflies)
+    assert flown[-1] != starts
+
+    scene.on_key_down_event(G_EVENT)
+    stopped_at = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
+    held = fly(scene, frames=20)
+
+    assert scene.firefly_flight is False
+    assert scene.firefly_flight_label.text == STANDING_LABEL
+    assert all(
+        each.body.behaviors == [] and (each.body.velocity_x, each.body.velocity_y) == (0.0, 0.0)
+        for each in scene.fireflies
+    )
+    assert held[-1] == stopped_at
+    # A firefly told what it already does changes nothing
+    scene.firefly.set_flying(flying=False)
+    assert scene.firefly.body.behaviors == []
+
+
+def test_g_cuts_the_floor_light_again_in_the_same_sprite() -> None:
+    """One firefly: standing, the circle around it; flying, the clearing's reach; then again.
+
+    The patch stays one sprite (one id, one layer); its rect follows where the firefly can be:
+    larger while it flies, and the circle around where it stopped once it stands.
+    """
+    scene = scene_on(DEMO_DISPLAY_SIZE, flight=None)
+    patch = scene.floor_light
+    layer = scene.all_sprites.get_layer_of_sprite(patch)
+    standing_size = patch.rect.size
+
+    scene.on_key_down_event(G_EVENT)
+    flying_size = patch.rect.size
+    fly(scene, frames=20)
+    scene.on_key_down_event(G_EVENT)
+
+    assert scene.floor_light is patch
+    assert scene.all_sprites.get_layer_of_sprite(patch) == layer
+    assert flying_size[0] > standing_size[0]
+    assert flying_size[1] > standing_size[1]
+    assert patch.rect.size[0] < flying_size[0]
+
+
+def test_the_flight_label_keeps_one_size() -> None:
+    """Both states' labels fit the one rect, which the recording compares, so it never changes."""
+    scene = scene_on(DEMO_DISPLAY_SIZE)
+    rect = scene.firefly_flight_label.rect.copy()
+
+    for flying in (False, True, False):
+        scene.set_firefly_flight(flying=flying)
+        assert scene.firefly_flight_label.rect == rect
+        assert scene.font.size(scene.firefly_flight_label.text)[0] <= rect.width
+
+
+@pytest.fixture
+def engine_run(mocker: MockerFixture) -> Generator[None]:
+    """Let the test start real engines (see demo_runs.engine_run_environment).
+
+    Yields:
+        None, while the environment is in place.
+
+    """
+    yield from engine_run_environment(mocker)
+
+
+def key_down_event(*, key: int, scancode: int, unicode: str = '') -> pygame.event.Event:
+    """Return a key press as the engine's queue holds it.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(
+        pygame.KEYDOWN, key=key, mod=0, unicode=unicode, scancode=scancode, window=None
+    )
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run')
+def test_a_recorded_flight_replays_the_same_path(mocker: MockerFixture, tmp_path: Path) -> None:
+    """A real run that starts standing and presses G replays every frame without a divergence.
+
+    The firefly's recorded rect moves after G (it flew), and the replay, under the recording's
+    seed and frame times, draws it in the same place on every frame.
+    """
+    path = tmp_path / 'flight.jsonl.gz'
+    script = ScriptedInput(
+        events_by_frame={
+            2: [key_down_event(key=pygame.K_g, scancode=pygame.KSCAN_G, unicode='g')],
+            RECORDED_LAST_FRAME: [
+                key_down_event(key=pygame.K_3, scancode=pygame.KSCAN_3, unicode='3')
+            ],
+        }
+    )
+    mocker.patch.object(DemoRunEngine, 'SCRIPT', script)
+    mocker.patch.object(mascot_demo.game, 'GameEngine', DemoRunEngine)
+    mocker.patch.object(
+        sys,
+        'argv',
+        [
+            mascot_demo.game.__name__,
+            '--resolution',
+            RECORDED_RESOLUTION,
+            *DEMO_RUN_ARGUMENTS,
+            '--fireflies',
+            '1',
+            '--record-trace',
+            str(path),
+        ],
+    )
+    mascot_demo.main()
+    trace = read_trace_result(path=path).trace
+    assert trace['options']['firefly_flight'] is False
+    firefly_rects = [
+        sprite['rect']
+        for frame in trace['frames']
+        for sprite in frame['sprites']
+        if sprite['id'] == 'Firefly#0'
+    ]
+    assert len(set(map(tuple, firefly_rects))) > 1
+
+    replay = replay_through_engine(mocker=mocker, scene_class=mascot_demo.Game, path=path)
+
+    assert replay.result.divergence is None
+    assert replay.result.frames_replayed == replay.result.frames_recorded
+    assert replay.exit_status == ExitCode.SUCCESS

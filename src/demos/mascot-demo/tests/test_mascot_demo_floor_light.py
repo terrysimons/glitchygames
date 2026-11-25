@@ -1,10 +1,11 @@
-"""Test the Mascot demo's floor light (mascot_demo.floor_light): the ground's pool of light.
+"""Test the Mascot demo's floor light (mascot_demo.floor_light): the ground's pools of light.
 
-The spec (the owner, 2026-11-24): a circle of the backdrop's floor around the firefly, cut from
-the backdrop the scene draws (one source of truth), lit over an ambient of its own (white at 1.0:
-the art as stored, the firefly's light added), on a layer just above the backdrop and below the
-far trunks and the floor pieces, out to where the light still shows (about 100 native pixels).
-Its edge does not show: at the dimmest and the brightest level its border is within 4 levels of
+The spec (the owner, 2026-11-24; with flight, 2026-11-25): the backdrop's floor within the
+light's reach (100 native pixels) of where the fireflies fly, cut once from the backdrop the scene
+draws (one source of truth), lit over an ambient of its own (white at 1.0: the art as stored, the
+fireflies' light added), on a layer just above the backdrop and below the far trunks and the floor
+pieces. Its edge does not show wherever a firefly flies: at the dimmest and the brightest level,
+with a firefly at any corner of its flight area or its middle, its border is within 4 levels of
 the backdrop beside it. Its center is visibly brighter at the brightest level. It is behind the
 option ``--forest-floor-light {on,off}`` (default on) and the F key; off means not lit, not
 absent: the patch stays in the scene, unlit, its pixels the backdrop's beneath it. Graphics only:
@@ -25,14 +26,15 @@ import pygame
 import pytest
 
 import mascot_demo
-from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.scene import LitPolicy
+from glitchygames.randomness import reset_streams
 from glitchygames.tracing import StableSpriteIds, read_trace_result, sample_scene_frame
 from glitchygames.world import position_world_sprites
 from mascot_demo import floor_light
+from mascot_demo.flight import FlightArea
 from mascot_demo.floor_light import FloorLightPatch
 from mascot_demo.forest import FLOOR_LIGHT_LAYER, ForestLayer, ForestPieceSprite
 from mascot_demo.light_combine import LightCombine
@@ -43,6 +45,7 @@ from tests.demo_runs import (
     ScriptedInput,
     engine_run_environment,
 )
+from tests.display_canvas import show_canvas_on_new_display
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
 
 if TYPE_CHECKING:
@@ -58,8 +61,15 @@ THROB_CYCLE_SECONDS = 1.6
 THROB_LEVELS = 8
 DIMMEST_LEVEL = 0
 BRIGHTEST_LEVEL = THROB_LEVELS - 1
-# The spec's radius, in native pixels, and how far from the backdrop the edge may be
+# The master seed every scene's streams are reset to
+TEST_SEED = 20261125
+# The spec's reach, in native pixels, and how far from the backdrop the edge may be
 RADIUS_NATIVE = 100
+# The reach with more than one firefly, whose lights add at the edge
+MANY_RADIUS_NATIVE = 110
+# The window between two scale steps (4x), whose grown backdrop leaves the reach an edge to show
+# even with many fireflies
+BETWEEN_STEPS_DISPLAY_SIZE = (1366, 768)
 SEAM_TOLERANCE = 4
 # The brightest level brightens the floor under the firefly by at least this much
 CENTER_GAIN = 30
@@ -83,17 +93,74 @@ def hold(*scancodes: int) -> None:
     )
 
 
-def scene_on(size: tuple[int, int], *, floor_light_option: str | None = None) -> mascot_demo.Game:
-    """Return the demo's scene on a window, with the option given (None: left to its default).
+def scene_on(
+    size: tuple[int, int],
+    *,
+    floor_light_option: str | None = None,
+    fireflies: int | None = 1,
+    flight: bool | None = True,
+) -> mascot_demo.Game:
+    """Return the demo's scene on a window, with the options given (None: left to its default).
+
+    One firefly unless told otherwise, flying unless told otherwise, its streams seeded, so every
+    scene a test makes flies the same paths.
 
     Returns:
         The scene.
 
     """
-    set_display_mode(size=size)
+    # A display opened in a test body is black until the canvas is shown on it
+    show_canvas_on_new_display(size=size)
     hold()
-    options = {} if floor_light_option is None else {'forest_floor_light': floor_light_option}
+    reset_streams(seed=TEST_SEED)
+    options: dict[str, object] = {}
+    if floor_light_option is not None:
+        options['forest_floor_light'] = floor_light_option
+    if fireflies is not None:
+        options['fireflies'] = fireflies
+    if flight is not None:
+        options['firefly_flight'] = flight
     return mascot_demo.Game(options=options)
+
+
+def hold_fireflies_still(scene: mascot_demo.Game) -> None:
+    """Take every firefly's wander behavior away, so its body stays where it is put."""
+    for each in scene.fireflies:
+        each.body.behaviors.clear()
+
+
+def reach_area(scene: mascot_demo.Game) -> FlightArea:
+    """Return where the scene's fireflies can be, in world pixels.
+
+    Flying, every home area together; standing, the points where they stand.
+
+    Returns:
+        The area.
+
+    """
+    if scene.firefly_flight:
+        return FlightArea.bounding(areas=[each.flight_area for each in scene.fireflies])
+    return FlightArea.bounding(
+        areas=[
+            FlightArea(
+                left=each.body.world_x,
+                top=each.body.world_y,
+                right=each.body.world_x,
+                bottom=each.body.world_y,
+            )
+            for each in scene.fireflies
+        ]
+    )
+
+
+def reach_radius(scene: mascot_demo.Game) -> int:
+    """Return the spec's reach for the scene's count: 100 for one firefly, 110 for more.
+
+    Returns:
+        The reach in native pixels.
+
+    """
+    return RADIUS_NATIVE if len(scene.fireflies) == 1 else MANY_RADIUS_NATIVE
 
 
 @pytest.fixture
@@ -208,12 +275,14 @@ def the_patch(scene: mascot_demo.Game) -> FloorLightPatch:
     return scene.floor_light
 
 
-def circle_masks(patch: FloorLightPatch, scene: mascot_demo.Game) -> tuple[np.ndarray, np.ndarray]:
-    """Return the patch's pixels (not the key) and its circle's border, in native pixels.
+def reach_masks(patch: FloorLightPatch, scene: mascot_demo.Game) -> tuple[np.ndarray, np.ndarray]:
+    """Return the patch's pixels (not the key) and its border, in native pixels.
 
-    The border is the circle's outermost ring (the last native pixel and a half inside the
-    radius); the cut's sides where it reaches the backdrop's own edge are not border, as no
-    backdrop lies beside them.
+    Also checks the cut is exactly the backdrop's pixels within the reach of where the fireflies
+    can be: a pixel is in the patch when its center is within the reach (100 native pixels for
+    one firefly, 110 for more) of that area. The border
+    is the reach's outermost ring (the last native pixel and a half inside it); the cut's sides
+    where it reaches the backdrop's own edge are not border, as no backdrop lies beside them.
 
     Returns:
         The patch's pixels and the border, (width, height) booleans.
@@ -222,13 +291,18 @@ def circle_masks(patch: FloorLightPatch, scene: mascot_demo.Game) -> tuple[np.nd
     scale = patch.scale
     unlit = native_rgb(patch.unlit_frame_surface(), scale=scale)
     inside = np.any(unlit != np.array(MAGENTA), axis=2)
-    center_x = (scene.firefly.body.world_x - patch.world_x) / scale
-    center_y = (scene.firefly.body.world_y - patch.world_y) / scale
+    area = reach_area(scene)
+    radius = reach_radius(scene)
+    left, right = (area.left - patch.world_x) / scale, (area.right - patch.world_x) / scale
+    top, bottom = (area.top - patch.world_y) / scale, (area.bottom - patch.world_y) / scale
     columns, rows = np.meshgrid(
         np.arange(inside.shape[0]) + 0.5, np.arange(inside.shape[1]) + 0.5, indexing='ij'
     )
-    distance = np.hypot(columns - center_x, rows - center_y)
-    return inside, inside & (distance > RADIUS_NATIVE - 1.5)
+    outside_x = np.maximum(np.maximum(left - columns, 0.0), columns - right)
+    outside_y = np.maximum(np.maximum(top - rows, 0.0), rows - bottom)
+    distance = np.hypot(outside_x, outside_y)
+    assert np.array_equal(inside, distance <= radius)
+    return inside, inside & (distance > radius - 1.5)
 
 
 @pytest.fixture(params=WINDOW_SIZES, ids=[f'{width}x{height}' for width, height in WINDOW_SIZES])
@@ -250,7 +324,8 @@ def test_the_floor_light_is_cut_from_the_backdrop_the_scene_draws(
 ) -> None:
     """Its pixels are the backdrop's at the same place, at every window size.
 
-    A circle of 100 native pixels around the firefly, the rest of its square the transparency key.
+    Every pixel within 100 native pixels of the flight area, the rest of its rectangle the
+    transparency key; the rectangle no larger than the area grown by the reach.
     """
     scene = scene_on_each_window
     patch = the_patch(scene)
@@ -262,16 +337,18 @@ def test_the_floor_light_is_cut_from_the_backdrop_the_scene_draws(
     backdrop_pixels = native_rgb(backdrop.unlit_frame_surface(), scale=scale)
     width, height = patch_pixels.shape[:2]
     under = backdrop_pixels[offset_x : offset_x + width, offset_y : offset_y + height]
-    inside, _ = circle_masks(patch, scene)
+    inside, _ = reach_masks(patch, scene)
+    area = reach_area(scene)
 
     assert (patch.world_x - backdrop.world_x) % scale == 0
     assert (patch.world_y - backdrop.world_y) % scale == 0
     assert np.array_equal(patch_pixels[inside], under[inside])
     assert (patch_pixels[~inside] == np.array(MAGENTA)).all()
     assert patch.scale == scene.owl_scale
-    assert max(width, height) <= 2 * RADIUS_NATIVE + 1
-    # The circle is whole where the backdrop's art reaches: it spans 200 native pixels across
-    assert inside.sum(axis=0).max() >= 2 * RADIUS_NATIVE - 1
+    assert width <= (area.right - area.left) / scale + 2 * RADIUS_NATIVE + 1
+    assert height <= (area.bottom - area.top) / scale + 2 * RADIUS_NATIVE + 1
+    # Not the whole backdrop: some of it lies beyond the reach, so the patch has an edge
+    assert not inside.all()
 
 
 @pytest.mark.parametrize('combine', list(LightCombine))
@@ -282,23 +359,81 @@ def test_the_floor_light_has_no_seam(
     level: int,
     combine: LightCombine,
 ) -> None:
-    """Lit, its border is within 4 levels of the unlit backdrop beside it, at both ends.
+    """Lit, its border is within 4 levels of the unlit backdrop beside it, wherever it flies.
 
-    At every window size (1728x972, 1366x768 with its mirrored margins, 800x480), and with the
-    lamps' lights combined each way (``mascot_demo.lamps``: their pools fall inside the circle,
+    The firefly at each corner of its flight area and its middle, at both ends of the throb, at
+    every window size (1728x972, 1366x768 with its mirrored margins, 800x480), and with the
+    lamps' lights combined each way (``mascot_demo.lamps``: their pools fall inside the reach,
     so the brightest, ``patch-average``'s lamp, still fades out before its edge).
     """
     scene = scene_on_each_window
     scene.set_light_combine(combine=combine)
-    light_at_level(scene, mocker, level=level)
+    hold_fireflies_still(scene)
+    area = scene.firefly.flight_area
+    body = scene.firefly.body
     patch = the_patch(scene)
-    lit = native_rgb(patch.image, scale=patch.scale)
     unlit = native_rgb(patch.unlit_frame_surface(), scale=patch.scale)
-    _, border = circle_masks(patch, scene)
+    _, border = reach_masks(patch, scene)
+    # The edge inside the art: only where the reach falls short of the backdrop's bottom right
+    assert border.sum() > 0
 
-    assert patch.lighting is not None
-    assert border.sum() > 2 * math.pi * RADIUS_NATIVE / 2
-    assert np.abs(lit - unlit)[border].max() <= SEAM_TOLERANCE
+    for world_x, world_y in (
+        (area.left, area.top),
+        (area.right, area.top),
+        (area.left, area.bottom),
+        (area.right, area.bottom),
+        ((area.left + area.right) / 2, (area.top + area.bottom) / 2),
+    ):
+        body.world_x, body.world_y = world_x, world_y
+        light_at_level(scene, mocker, level=level)
+        lit = native_rgb(patch.image, scale=patch.scale)
+
+        assert patch.lighting is not None
+        assert np.abs(lit - unlit)[border].max() <= SEAM_TOLERANCE, (world_x, world_y)
+
+
+def test_the_floor_light_has_no_seam_with_six_fireflies_at_its_nearest_corners(
+    mocker: MockerFixture,
+) -> None:
+    """Six fireflies, each at its area's corner nearest the patch's edge, at the brightest level.
+
+    At 1366x768, where the grown backdrop leaves the reach an edge: it is nearest the clearing's
+    right corners, so every firefly is put at its own area's top-right corner, then its
+    bottom-right one. Their lights add, and the 110-pixel reach keeps the border within 4 levels
+    (at 100 it showed by 7).
+    """
+    scene = scene_on(BETWEEN_STEPS_DISPLAY_SIZE, fireflies=None)
+    hold_fireflies_still(scene)
+    patch = the_patch(scene)
+    unlit = native_rgb(patch.unlit_frame_surface(), scale=patch.scale)
+    _, border = reach_masks(patch, scene)
+    assert len(scene.fireflies) == 6
+    assert border.sum() > 0
+
+    for corner in ('top', 'bottom'):
+        for each in scene.fireflies:
+            each.body.world_x = each.flight_area.right
+            each.body.world_y = getattr(each.flight_area, corner)
+        light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+        lit = native_rgb(patch.image, scale=patch.scale)
+
+        assert np.abs(lit - unlit)[border].max() <= SEAM_TOLERANCE, corner
+
+
+def test_standing_the_floor_light_is_the_pre_flight_circle() -> None:
+    """One standing firefly: the circle of 100 native pixels around it, as before flight.
+
+    Its square is at most 201 native pixels a side, and the circle is whole where the backdrop
+    reaches: it spans 200 native pixels across.
+    """
+    scene = scene_on(DEMO_DISPLAY_SIZE, flight=False)
+    patch = the_patch(scene)
+    inside, _ = reach_masks(patch, scene)
+    width, height = inside.shape
+
+    assert reach_area(scene).left == reach_area(scene).right == scene.firefly.body.world_x
+    assert max(width, height) <= 2 * RADIUS_NATIVE + 1
+    assert inside.sum(axis=0).max() >= 2 * RADIUS_NATIVE - 1
 
 
 def test_the_floor_light_is_brighter_at_its_center_at_the_brightest_level(
@@ -372,7 +507,7 @@ def test_off_the_floor_light_is_there_unlit_and_shows_the_backdrop(mocker: Mocke
     beneath = native_rgb(backdrop.image, scale=scale)[
         offset_x : offset_x + width, offset_y : offset_y + height
     ]
-    inside, _ = circle_masks(patch, scene)
+    inside, _ = reach_masks(patch, scene)
     assert np.array_equal(drawn[inside], beneath[inside])
     screen = render(scene)
     point = open_floor_point(scene)
@@ -442,14 +577,14 @@ def test_the_floor_light_changes_only_pixels(mocker: MockerFixture) -> None:
     """The same served frames, on and off: every sprite's record is the same; pixels differ.
 
     The recording's frame sample (rect, visibility, draw order) of every sprite, the patch
-    included, is identical frame for frame, walking, flying and through the throb; only the
-    screens differ.
+    included, is identical frame for frame, walking, flying and through the throb, with the six
+    fireflies flying (their streams reset to one seed for each scene); only the screens differ.
     """
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
     records = {}
     screens = {}
     for option in ('on', 'off'):
-        scene = scene_on(DEMO_DISPLAY_SIZE, floor_light_option=option)
+        scene = scene_on(DEMO_DISPLAY_SIZE, floor_light_option=option, fireflies=None)
         ids = StableSpriteIds()
         frames = []
         for frame_number in range(COMPARED_FRAMES):
@@ -476,16 +611,24 @@ def test_the_floor_light_changes_only_pixels(mocker: MockerFixture) -> None:
     assert not np.array_equal(screens['on'], screens['off'])
 
 
-def test_a_floor_light_cut_keeps_the_circle_and_keys_the_rest() -> None:
-    """A cut of a small art: the pixels within the radius of the center, the square clipped."""
+def test_a_floor_light_cut_keeps_the_reach_and_keys_the_rest() -> None:
+    """A cut of a small art: the pixels within the reach of a rectangle, the rest keyed.
+
+    A rectangle of no size cuts a circle; a wider one, its rounded rectangle, clipped to the art.
+    """
     text = 'header\npixels = """\nabcde\nfghij\nklmno\npqrst\n"""\nfooter'
 
-    cut, left, top = floor_light.floor_light_text(
-        text=text, center_column=1.5, center_row=1.5, radius=1.2
+    circle, left, top = floor_light.floor_light_text(
+        text=text, area=(1.5, 1.5, 1.5, 1.5), radius=1.2
+    )
+    rounded, rounded_left, rounded_top = floor_light.floor_light_text(
+        text=text, area=(1.5, 1.5, 3.5, 1.5), radius=1.2
     )
 
     assert (left, top) == (0, 0)
-    assert cut == 'header\npixels = """\n█b█\nfgh\n█l█\n"""\nfooter'
+    assert circle == 'header\npixels = """\n█b█\nfgh\n█l█\n"""\nfooter'
+    assert (rounded_left, rounded_top) == (0, 0)
+    assert rounded == 'header\npixels = """\n█bcd█\nfghij\n█lmn█\n"""\nfooter'
 
 
 @pytest.fixture

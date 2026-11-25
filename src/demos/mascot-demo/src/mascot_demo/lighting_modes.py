@@ -53,7 +53,7 @@ if TYPE_CHECKING:
 
 
 class ForestLighting(enum.StrEnum):
-    """How much of the forest the firefly lights: none (Off), the near pieces (A), all of it (B).
+    """How much of the forest the lights reach: none (Off), the near pieces (A), all of it (B).
 
     Each value is the ``--forest-lighting`` choice that starts in that mode.
     """
@@ -116,8 +116,8 @@ def mode_lights(*, mode: ForestLighting, light_set: LightSet | None) -> LightSet
 
     Args:
         mode: The mode.
-        light_set: The scene's light set: the firefly's light at this frame's throb level and
-            the lamps' (``Game.scene_light_set``; None: no light).
+        light_set: The scene's light set: the fireflies' lights at this frame's throb levels
+            and the lamps' (``Game.scene_light_set``; None: no light).
 
     Returns:
         The light set, or None in Off.
@@ -153,11 +153,11 @@ def apply_mode(*, mode: ForestLighting, scene: Scene, light_set: LightSet | None
     every sprite takes the mode at once; the lighting step then relights or restores each sprite
     on the same frame. It changes no sprite's rect, visibility or place in the scene.
 
-    - The lights: the scene's light set (the firefly's and the lamps'), or none in Off
+    - The lights: the scene's light set (the fireflies' and the lamps'), or none in Off
       (``mode_lights``).
     - The policy: ``POLICY_OF_MODE``.
     - Included (lit under opt-in): every animated sprite that is not a forest piece (the owl),
-      the firefly, and every tintable piece lit in mode A. The far trunks are never included, so
+      the fireflies, and every tintable piece lit in mode A. The far trunks are never included, so
       A leaves them unlit and B, which lights all but the excluded, lights them. Nothing is
       excluded here: the backdrop (excluded at load) and the floor light (its own setting) keep
       their state.
@@ -167,8 +167,8 @@ def apply_mode(*, mode: ForestLighting, scene: Scene, light_set: LightSet | None
     Args:
         mode: The mode.
         scene: The scene (its ``all_sprites`` and ``lighting``).
-        light_set: The scene's light set: the firefly's light at this frame's throb level and
-            the lamps' (``Game.scene_light_set``; None: no light).
+        light_set: The scene's light set: the fireflies' lights at this frame's throb levels
+            and the lamps' (``Game.scene_light_set``; None: no light).
 
     """
     lighting = scene.lighting

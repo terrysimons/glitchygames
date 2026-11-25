@@ -26,14 +26,15 @@ distance of ``LAMP_LIGHT_MINIMUM_DISTANCE_NATIVE`` (4, the firefly's), in the wa
 a lamp standing on the floor lights a tight pool around itself, not the whole clearing (on the
 flat floor, the falloff times the angle goes as (height / distance) cubed).
 
-**The floor light.** The ground shows light only through the floor light, the lit circle of 100
-native pixels around the firefly (``mascot_demo.floor_light``), so the lamps stand inside it,
-below the owl's starting place, and their pools land on its ground. Its edge must not show
-(``test_the_floor_light_has_no_seam``, within 4 levels): the inverse square never reaches zero,
-so each lamp's light is low and the lamps are near enough to the firefly that even the
-brightest light, the lamp's under ``patch-average`` (all nine bulb pixels in one light, 15.6),
-has faded out before the circle's edge. At height 12, with the lamps lower and farther apart
-(bases at native x 112 to 208, y 136 to 140), the edge showed by up to 58 levels (measured
+**The floor light.** The ground shows light only through the floor light, the backdrop lit
+within 100 native pixels of the clearing the fireflies fly in (``mascot_demo.floor_light``), so
+the lamps stand inside it, below the owl's starting place, and their pools land on its ground.
+Its edge must not show (``test_the_floor_light_has_no_seam``, within 4 levels): the inverse
+square never reaches zero, so each lamp's light is low and the lamps stand near enough to the
+clearing that even the brightest light, the lamp's under ``patch-average`` (all nine bulb pixels
+in one light, 15.6), has faded out before the edge. At height 12, with the lamps lower and
+farther apart (bases at native x 112 to 208, y 136 to 140), the edge of the floor light of then
+(a circle around one still firefly at (136, 78)) showed by up to 58 levels (measured
 2026-11-25); at 8, where they stand now, it stays within the 4. The glowing
 pixels (the flame, the bulb, the ember) are declared emissive by the scene, so they show as drawn
 whatever the light.
@@ -110,8 +111,8 @@ class LampDesign(BaseModel):
 
 # The three lamps, left to right below the owl's starting place (its feet near native (160,
 # 102), its name below them), 26 and 36 native pixels apart (the candle just right of the moss
-# at (92, 126)), each within about 57 of the firefly's (136, 78), so their pools fall inside the
-# floor light's circle (the module's docstring)
+# at (92, 126)), each 4 native pixels below the fireflies' clearing (its bottom edge at y 120),
+# so their pools fall inside the floor light (the module's docstring)
 LAMPS: Final[tuple[LampDesign, ...]] = (
     LampDesign(
         name='candle',

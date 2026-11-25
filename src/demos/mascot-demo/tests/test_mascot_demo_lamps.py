@@ -29,10 +29,12 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.lighting.lights import LightSteps
+from glitchygames.randomness import reset_streams
 from glitchygames.replay.tools.registry import add_game_flags, tool_flags
 from glitchygames.tracing import StableSpriteIds, sample_scene_frame
 from glitchygames.world import position_world_sprites
-from mascot_demo.firefly import throb_level_now
+from mascot_demo.firefly import CLEARING_NATIVE, firefly_point_light, throb_levels_now
 from mascot_demo.forest import FIXED_LAYER_OF, ForestLayer, native_to_world
 from mascot_demo.lamps import (
     LAMP_LIGHT_COLOR,
@@ -59,13 +61,17 @@ LABELS = {
 # The lights each choice gives the scene: the firefly's one, then the candle's, the lamp's and
 # the ember's (per pixel: 1, 9 and 5 lit pixels; per patch and patch average: one patch each)
 LIGHT_COUNTS = {'per-pixel': 1 + 1 + 9 + 5, 'per-patch': 1 + 3, 'patch-average': 1 + 3}
+# The night ambient under every light
+AMBIENT_INTENSITY = 2 / 32
 # Level D at the forest's brightness scale of 2.0
 D_BRIGHTNESS = 13 / 15 * 2.0
 # The lights' height and minimum distance in native pixels, as the module documents them
 LIGHT_HEIGHT_NATIVE = 8
 LIGHT_MINIMUM_DISTANCE_NATIVE = 4
-# The floor light's radius around the firefly, inside which every lamp stands
+# The floor light's reach around the fireflies' clearing, inside which every lamp stands
 FLOOR_LIGHT_RADIUS_NATIVE = 100
+# The master seed every scene's streams are reset to
+TEST_SEED = 20261125
 # Frames run in the choices' comparison, walking and flying
 COMPARED_FRAMES = 30
 C_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_C)
@@ -91,15 +97,23 @@ def display() -> None:
     set_display_mode(size=DEMO_DISPLAY_SIZE)
 
 
-def scene_on(*, combine: str | None = None, mode: str | None = None) -> mascot_demo.Game:
-    """Return the demo's scene with the options given (None: the default).
+def scene_on(
+    *, combine: str | None = None, mode: str | None = None, fireflies: int | None = 1
+) -> mascot_demo.Game:
+    """Return the demo's scene with the options given (None: the default), its streams seeded.
+
+    One firefly unless told otherwise, so the scene's lights are its one and the lamps'.
 
     Returns:
         The scene.
 
     """
     hold()
-    options: dict[str, object] = {}
+    reset_streams(seed=TEST_SEED)
+    # Flying, so the presentation knobs are compared with the fireflies in flight
+    options: dict[str, object] = {'firefly_flight': True}
+    if fireflies is not None:
+        options['fireflies'] = fireflies
     if combine is not None:
         options['light_combine'] = combine
     if mode is not None:
@@ -185,11 +199,13 @@ def test_an_art_glyph_with_no_color_is_refused() -> None:
 def test_the_lamps_stand_on_their_bases_on_the_floor_layer() -> None:
     """Each lamp's frame is centered on its base, on the floor layer, inside the floor light.
 
+    Inside: its base is within the floor light's reach of the clearing the fireflies fly in.
+
     Drawn at the owl's scale, the art as designed (its transparency key transparent).
     """
     scene = scene_on()
     window_size = (scene.screen_width, scene.screen_height)
-    firefly_x, firefly_y = 136, 78
+    clearing_left, clearing_top, clearing_right, clearing_bottom = CLEARING_NATIVE
     for lamp in scene.lamps:
         design = lamp.design
         base_x, base_y = native_to_world(
@@ -205,7 +221,10 @@ def test_the_lamps_stand_on_their_bases_on_the_floor_layer() -> None:
         assert lamp.world_x + lamp.rect.width / 2 == pytest.approx(base_x, abs=scene.owl_scale)
         assert lamp.world_y + lamp.rect.height == base_y
         assert scene.all_sprites.get_layer_of_sprite(lamp) == FIXED_LAYER_OF[ForestLayer.FLOOR]
-        distance = np.hypot(design.native_x - firefly_x, design.native_y - firefly_y)
+        distance = np.hypot(
+            max(clearing_left - design.native_x, 0, design.native_x - clearing_right),
+            max(clearing_top - design.native_y, 0, design.native_y - clearing_bottom),
+        )
         assert distance < FLOOR_LIGHT_RADIUS_NATIVE
 
 
@@ -218,11 +237,11 @@ def test_each_choice_gives_the_scene_its_lights(combine: str) -> None:
 
     assert lights is not None
     assert len(lights.points) == LIGHT_COUNTS[combine]
-    level_set = scene.firefly.light_set(level=throb_level_now())
-    assert lights.points[0] == level_set.points[0]
-    assert lights.ambient == level_set.ambient
-    assert lights.steps == level_set.steps
-    assert lights.directionals == level_set.directionals
+    (level,) = throb_levels_now(fireflies=scene.fireflies)
+    assert lights.points[0] == firefly_point_light(firefly=scene.firefly, level=level)
+    assert lights.ambient.intensity == AMBIENT_INTENSITY
+    assert lights.steps == LightSteps()
+    assert lights.directionals == ()
     for light in lights.points[1:]:
         assert light.color == LAMP_LIGHT_COLOR
         assert light.height == LIGHT_HEIGHT_NATIVE * scene.owl_scale
@@ -259,12 +278,12 @@ def test_the_lamps_lights_stand_where_their_lit_pixels_are() -> None:
 def test_the_lights_follow_a_lamp_that_moves() -> None:
     """The same set while nothing moves; a moved lamp's lights move with it, the rest stay."""
     scene = scene_on(combine='per-patch')
-    first = scene.scene_light_set(level=0)
-    assert scene.scene_light_set(level=0) is first
+    first = scene.scene_light_set(levels=(0,))
+    assert scene.scene_light_set(levels=(0,)) is first
 
     candle = lamp_named(scene, 'candle')
     candle.world_x += 3 * scene.owl_scale
-    moved = scene.scene_light_set(level=0)
+    moved = scene.scene_light_set(levels=(0,))
 
     assert moved is not first
     assert moved.points[1].world_x == first.points[1].world_x + 3 * scene.owl_scale
@@ -275,10 +294,10 @@ def test_the_lights_follow_a_lamp_that_moves() -> None:
 def test_the_lights_follow_the_firefly_that_moves() -> None:
     """A moved firefly gives a new set with its light where it is now."""
     scene = scene_on()
-    first = scene.scene_light_set(level=0)
+    first = scene.scene_light_set(levels=(0,))
     scene.firefly.body.world_x += scene.owl_scale
 
-    moved = scene.scene_light_set(level=0)
+    moved = scene.scene_light_set(levels=(0,))
 
     assert moved is not first
     assert moved.points[0].world_x == scene.firefly.body.world_x
@@ -435,7 +454,7 @@ def test_the_choices_change_only_pixels() -> None:
     records = {}
     screens = {}
     for combine in CHOICES:
-        scene = scene_on(combine=combine, mode=ForestLighting.B.value)
+        scene = scene_on(combine=combine, mode=ForestLighting.B.value, fireflies=None)
         ids = StableSpriteIds()
         frames = []
         for frame_number in range(COMPARED_FRAMES):

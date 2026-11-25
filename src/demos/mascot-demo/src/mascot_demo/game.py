@@ -19,6 +19,8 @@ Controls:
   in the bottom right corner names it.
 * C switches how the lamps' lit pixels combine into lights: per-pixel, per-patch, patch-average,
   then per-pixel again (graphics only), and the label above the lighting mode's names it.
+* G lets the fireflies fly or makes them stand where they are (gameplay: recorded), and the label
+  above the lamps' names it.
 * Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
   the previous one. The new owl takes over the position, facing and state (walking, flying,
   standing or the emote, which restarts).
@@ -27,19 +29,25 @@ Controls:
 The owl stands in a forest clearing (``mascot_demo.forest``): 320x180 native pixels drawn at the
 owl's scale, centered in the window, the backdrop, far trunks and floor behind, and the near
 trunk, stump, ferns and leaves sharing one depth-sorted layer with the owl, so the owl walks in
-front of a trunk below its foot and behind it above. A firefly hovers near the owl's starting
-place (``mascot_demo.firefly``), its body and halo glowing, its light throbbing over 1.6 seconds
-in 8 levels: the forest's one light, over a low night ambient. How much of the forest it lights
+front of a trunk below its foot and behind it above. Fireflies wander the clearing
+(``mascot_demo.firefly``; ``--fireflies N``, default 6, each in a home area of its own, steering
+toward targets drawn from its own named random stream: ``mascot_demo.flight``), their bodies and
+halos glowing, each one's light throbbing over 1.6 seconds in 8 levels at a phase of its own, over
+a low night ambient. ``--firefly-flight`` (default ``--no-firefly-flight``: standing, as before
+flight, until flight's jitter is fixed) and the G key let them fly. Their flight is gameplay (their
+sprites are recorded), the same in a run and its replay; the count and the flight are recorded
+with the options. How much of the forest they light
 is the lighting mode (``mascot_demo.lighting_modes``): Off (no lights; every forest piece
-night-tinted), A (the owl, the firefly and the near pieces lit, the far trunks night-tinted:
+night-tinted), A (the owl, the fireflies and the near pieces lit, the far trunks night-tinted:
 ``LitPolicy.OPT_IN``) or B (every animated sprite but the backdrop lit, no tint:
 ``LitPolicy.ALL_ANIMATED``). ``--forest-lighting {off,a,b}`` (default b) chooses the starting mode
 and L cycles it; a label in the bottom right corner names it. Graphics only: a mode changes
 pixels, never a sprite's rect, visibility or place, so recordings never depend on it.
 ``Game.apply_lighting`` is the one place the mode is put on the scene. The owls are stored with
 their shading baked in, so they look shaded twice until their unshaded re-export (the design's
-section 6, decision 2). The ground under the firefly shows its pool of light through the floor
-light (``mascot_demo.floor_light``), a lit circle cut from the backdrop, always in the scene;
+section 6, decision 2). The ground under the fireflies shows their pools of light through the
+floor light (``mascot_demo.floor_light``), cut once from the backdrop as far as their light
+reaches from the clearing, always in the scene;
 ``--forest-floor-light {on,off}`` (default on) and the F key light it or leave it unlit, drawn as
 the backdrop beneath it. Graphics only: turning it off changes how the floor looks and the cost,
 never the game. The two settings combine: A and B light the floor light when it is on, Off never
@@ -47,7 +55,7 @@ does, and neither changes the other's setting. Three lamps stand on the floor be
 (``mascot_demo.lamps``: a candle, a lamp and an ember), each lit by its own cast-light grid;
 ``--light-combine {per-pixel,per-patch,patch-average}`` (default per-patch) and the C key choose
 how each grid's lit pixels become lights (``mascot_demo.light_combine``). Graphics only, like the
-lighting mode: their lights join the firefly's in A and B, and Off has none.
+lighting mode: their lights join the fireflies' in A and B, and Off has none.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
@@ -69,6 +77,7 @@ on screen, and nothing moves on Tab or on the next step. Movement is in ``dt_tic
 
 from __future__ import annotations
 
+import argparse
 import enum
 import math
 from pathlib import Path
@@ -82,7 +91,7 @@ from glitchygames.engine import GameEngine
 from glitchygames.fonts.font_manager import bundled_font, relative_font_size
 from glitchygames.input.state import current_input
 from glitchygames.lighting.ambient import set_ambient
-from glitchygames.lighting.lights import LightSet
+from glitchygames.lighting.lights import AmbientLight, LightSet
 from glitchygames.lighting.materials import set_emissive
 from glitchygames.scenes import Scene
 from glitchygames.screen_fit import FitScreen
@@ -93,6 +102,7 @@ from mascot_demo.controls import (
     DEFAULT_FACING,
     EMOTE_OF_SCANCODE,
     FACING_OF_DIRECTION,
+    FIREFLY_FLIGHT_SCANCODE,
     FLOOR_LIGHT_SCANCODE,
     LIGHT_COMBINE_SCANCODE,
     LIGHTING_MODE_SCANCODE,
@@ -102,11 +112,17 @@ from mascot_demo.controls import (
     held_direction,
 )
 from mascot_demo.firefly import (
+    AMBIENT_INTENSITY,
+    FIREFLY_COUNT_DEFAULT,
     FIREFLY_FILE,
+    FIREFLY_FLIGHT_DEFAULT,
     FIREFLY_GLOW_COLORS,
+    LIGHT_STEPS,
     Firefly,
-    load_firefly,
-    throb_level_now,
+    firefly_point_light,
+    load_fireflies,
+    reach_area,
+    throb_levels_now,
 )
 from mascot_demo.floor_light import (
     FLOOR_LIGHT_AMBIENT,
@@ -114,6 +130,8 @@ from mascot_demo.floor_light import (
     FLOOR_LIGHT_DEFAULT,
     FLOOR_LIGHT_SOURCE_NAME,
     FloorLightPatch,
+    cut_floor_light,
+    floor_light_radius,
     load_floor_light,
 )
 from mascot_demo.forest import (
@@ -151,8 +169,6 @@ from mascot_demo.lighting_modes import (
 )
 
 if TYPE_CHECKING:
-    import argparse
-
     from glitchygames.events.base import KeyEvent
     from glitchygames.sprites import AnimatedSprite
 
@@ -355,6 +371,28 @@ class LightCombineLabel(TextLine):
     WIDEST_TEXT: ClassVar[str | None] = LONGEST_COMBINE_LABEL
 
 
+class FireflyFlightLabel(TextLine):
+    """The line naming whether the fireflies fly: one size for both states (the wider's).
+
+    So its rect, which a recording compares, never changes with the state.
+    """
+
+    WIDEST_TEXT: ClassVar[str | None] = 'G: fireflies flying'
+
+
+def firefly_flight_label(*, flying: bool) -> str:
+    """Return the label naming the fireflies' flight and its key.
+
+    Args:
+        flying: Whether they fly.
+
+    Returns:
+        ``G: fireflies flying`` or ``G: fireflies still``.
+
+    """
+    return 'G: fireflies flying' if flying else 'G: fireflies still'
+
+
 class Pose(enum.Enum):
     """What the owl is doing, which names the animation it plays."""
 
@@ -408,16 +446,7 @@ class Game(Scene):
         self.middle_pieces = [
             piece for piece in self.forest_pieces if piece.forest_piece.layer is ForestLayer.MIDDLE
         ]
-        # The firefly, the forest's one light: its body's colors glow whatever the light (the
-        # declaration matches the file the firefly is loaded from), and it joins the middle
-        # layer's depth sort
-        set_emissive(
-            sprite_class=Firefly, source_name=str(FIREFLY_FILE), colors=FIREFLY_GLOW_COLORS
-        )
-        self.firefly = load_firefly(
-            scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
-        )
-        self.all_sprites.add(self.firefly, layer=MIDDLE_FIRST_LAYER)
+        self._add_fireflies()
         # The backdrop is never lit: one large image, the costliest to light (the design's 5.3)
         for piece in self.forest_pieces:
             if piece.forest_piece.layer is ForestLayer.BACKDROP:
@@ -435,17 +464,19 @@ class Game(Scene):
             source_name=FLOOR_LIGHT_SOURCE_NAME,
             ambient=FLOOR_LIGHT_AMBIENT,
         )
-        (backdrop,) = (
+        (self.backdrop,) = (
             piece
             for piece in self.forest_pieces
             if piece.forest_piece.layer is ForestLayer.BACKDROP
         )
+        self.backdrop_text = backdrop_text(
+            scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
+        )
         self.floor_light = load_floor_light(
-            backdrop=backdrop,
-            backdrop_text=backdrop_text(
-                scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
-            ),
-            firefly=self.firefly,
+            backdrop=self.backdrop,
+            backdrop_text=self.backdrop_text,
+            reach_area=reach_area(fireflies=self.fireflies, flying=self.firefly_flight),
+            radius=floor_light_radius(firefly_count=len(self.fireflies)),
         )
         self.all_sprites.add(self.floor_light, layer=FLOOR_LIGHT_LAYER)
         self.set_floor_light(on=self.options.get('forest_floor_light', FLOOR_LIGHT_DEFAULT) == 'on')
@@ -517,14 +548,36 @@ class Game(Scene):
             )
         )
         self._add_light_combine_label(margin=margin, line_spacing=line_spacing)
+        self._add_firefly_flight_label(line_spacing=line_spacing)
         self.show_active_owl(restart=True)
         self.apply_lighting()
+
+    def _add_fireflies(self: Self) -> None:
+        """Add the fireflies (``--fireflies``) to the middle layer, their glow declared.
+
+        Gameplay: their sprites are recorded. Their bodies' colors glow whatever the light (the
+        declaration matches the file each is loaded from), and they join the middle layer's
+        depth sort. ``firefly`` is the first of them, firefly 0.
+        """
+        set_emissive(
+            sprite_class=Firefly, source_name=str(FIREFLY_FILE), colors=FIREFLY_GLOW_COLORS
+        )
+        self.firefly_flight = bool(self.options.get('firefly_flight', FIREFLY_FLIGHT_DEFAULT))
+        self.fireflies = load_fireflies(
+            count=int(cast('int', self.options.get('fireflies', FIREFLY_COUNT_DEFAULT))),
+            scale=self.owl_scale,
+            window_size=(self.screen_width, self.screen_height),
+            flying=self.firefly_flight,
+        )
+        self.firefly = self.fireflies[0]
+        for firefly in self.fireflies:
+            self.all_sprites.add(firefly, layer=MIDDLE_FIRST_LAYER)
 
     def _add_lamps(self: Self) -> None:
         """Add the three lamps to the floor and take the option choosing how their light combines.
 
         Graphics only (``mascot_demo.lamps``): their flames, bulb and ember glow, and the scene's
-        light set (the firefly's light and the lamps') is kept per throb level and choice, for
+        light set (the fireflies' lights and the lamps') is kept per throb levels and choice, for
         the positions it was built at (``scene_light_set``).
         """
         self.lamps = load_lamps(
@@ -540,7 +593,7 @@ class Game(Scene):
         self.light_combine = LightCombine(
             str(self.options.get('light_combine', LIGHT_COMBINE_DEFAULT))
         )
-        self._scene_light_sets: dict[tuple[int, LightCombine], LightSet] = {}
+        self._scene_light_sets: dict[tuple[tuple[int, ...], LightCombine], LightSet] = {}
         self._scene_light_sets_positions = self._light_positions()
 
     def _add_light_combine_label(self: Self, *, margin: int, line_spacing: int) -> None:
@@ -572,6 +625,57 @@ class Game(Scene):
             )
         )
 
+    def _add_firefly_flight_label(self: Self, *, line_spacing: int) -> None:
+        """Put up the label naming the fireflies' flight, above the lamps' label.
+
+        Right-aligned with the labels below it.
+
+        Args:
+            line_spacing: The space between lines, in screen pixels.
+
+        """
+        self.firefly_flight_label = FireflyFlightLabel(
+            font=self.font,
+            text=firefly_flight_label(flying=self.firefly_flight),
+            color=WHITE,
+            name='Firefly flight label',
+            groups=self.all_sprites,
+        )
+        self.all_sprites.change_layer(self.firefly_flight_label, TEXT_LAYER)
+        self.firefly_flight_label.place(
+            topleft=(
+                round(self.light_combine_label.rect.right - self.firefly_flight_label.rect.width),
+                round(
+                    self.light_combine_label.rect.top
+                    - line_spacing
+                    - self.firefly_flight_label.rect.height
+                ),
+            )
+        )
+
+    def set_firefly_flight(self: Self, *, flying: bool) -> None:
+        """Let the fireflies fly, or make them stand where they are; name it on the label.
+
+        Gameplay (the G key is recorded): the bodies take or lose their wander behavior
+        (``Firefly.set_flying``), and the floor light is cut again in the same sprite around
+        where they can now be (``floor_light_reach_area``), a one-time load.
+
+        Args:
+            flying: Whether they fly.
+
+        """
+        self.firefly_flight = flying
+        for firefly in self.fireflies:
+            firefly.set_flying(flying=flying)
+        self.firefly_flight_label.text = firefly_flight_label(flying=flying)
+        cut_floor_light(
+            patch=self.floor_light,
+            backdrop=self.backdrop,
+            backdrop_text=self.backdrop_text,
+            reach_area=reach_area(fireflies=self.fireflies, flying=self.firefly_flight),
+            radius=floor_light_radius(firefly_count=len(self.fireflies)),
+        )
+
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:
         """Add game-specific arguments to the global parser.
@@ -588,12 +692,33 @@ class Game(Scene):
             help='print the game version and exit',
         )
         parser.add_argument(
+            '--fireflies',
+            type=firefly_count,
+            default=FIREFLY_COUNT_DEFAULT,
+            metavar='N',
+            help=(
+                'how many fireflies wander the clearing, each in a home area of its own, each a '
+                'light (1 or more). Gameplay: their flight is recorded and replays the same '
+                '(default: %(default)s)'
+            ),
+        )
+        parser.add_argument(
+            '--firefly-flight',
+            action=argparse.BooleanOptionalAction,
+            default=FIREFLY_FLIGHT_DEFAULT,
+            help=(
+                'let the fireflies wander the clearing, or have them stand at their homes (as '
+                'before flight); the G key switches it while playing. Gameplay: their flight is '
+                'recorded and replays the same (default: %(default)s)'
+            ),
+        )
+        parser.add_argument(
             '--forest-floor-light',
             choices=FLOOR_LIGHT_CHOICES,
             default=FLOOR_LIGHT_DEFAULT,
             help=(
-                "light the clearing's floor around the firefly (on) or leave it unlit, as painted "
-                '(off); the F key switches it while playing. Graphics only: turning it off '
+                "light the clearing's floor around the fireflies (on) or leave it unlit, as "
+                'painted (off); the F key switches it while playing. Graphics only: turning it off '
                 'changes how the floor looks and the cost, never the game (default: %(default)s)'
             ),
         )
@@ -602,8 +727,8 @@ class Game(Scene):
             choices=[mode.value for mode in ForestLighting],
             default=FOREST_LIGHTING_DEFAULT.value,
             help=(
-                'how much of the forest the firefly lights: off (no lights, every piece '
-                'night-tinted), a (the owl, the firefly and the near pieces lit) or b (the whole '
+                'how much of the forest the fireflies light: off (no lights, every piece '
+                'night-tinted), a (the owl, the fireflies and the near pieces lit) or b (the whole '
                 'forest lit but the backdrop); the L key cycles them while playing. Graphics only: '
                 'a mode changes how the forest looks and the cost, never the game '
                 '(default: %(default)s)'
@@ -686,49 +811,50 @@ class Game(Scene):
         self.apply_lighting()
 
     def _light_positions(self: Self) -> tuple[tuple[float, float], ...]:
-        """Return where the lights are placed from: the firefly's body, then each lamp's top-left.
+        """Return where the lights are placed from: the fireflies' bodies, then the lamps' corners.
 
         Returns:
-            The firefly's world (x, y), then one per lamp, in ``LAMPS``' order.
+            Each firefly's world (x, y) in index order, then one per lamp, in ``LAMPS``' order.
 
         """
         return (
-            (self.firefly.body.world_x, self.firefly.body.world_y),
+            *((firefly.body.world_x, firefly.body.world_y) for firefly in self.fireflies),
             *((lamp.world_x, lamp.world_y) for lamp in self.lamps),
         )
 
-    def scene_light_set(self: Self, *, level: int) -> LightSet:
-        """Return the scene's lights: the firefly's at a throb level, and the lamps' lights.
+    def scene_light_set(self: Self, *, levels: tuple[int, ...]) -> LightSet:
+        """Return the scene's lights: each firefly's at its throb level, then the lamps' lights.
 
-        The firefly's light set (``Firefly.light_set``) keeps its light and ambient unchanged;
-        the lamps' lights, combined the current way (``lamps.lamp_point_lights``), follow it.
-        One set is kept per level and choice while the lamps and the firefly stay where they
-        are, so the lighting step finds each binding current; a lamp or the firefly moving
-        builds them again.
+        The fireflies' lights (``firefly_point_light``) come first, in index order, then the
+        lamps', combined the current way (``lamps.lamp_point_lights``), over the night ambient
+        (``AMBIENT_INTENSITY``). One set is kept per levels and choice while the lamps and the
+        fireflies stay where they are, so the lighting step finds each binding current; a lamp
+        or a firefly moving (flying fireflies move every frame) builds them again.
 
         Args:
-            level: The throb level, 0 to 7.
+            levels: Each firefly's throb level, in index order.
 
         Returns:
-            The same ``LightSet`` object for a level and choice while nothing moves.
+            The same ``LightSet`` object for the levels and choice while nothing moves.
 
         """
         positions = self._light_positions()
         if positions != self._scene_light_sets_positions:
             self._scene_light_sets = {}
             self._scene_light_sets_positions = positions
-        key = (level, self.light_combine)
+        key = (levels, self.light_combine)
         light_set = self._scene_light_sets.get(key)
         if light_set is None:
-            firefly_light_set = self.firefly.light_set(level=level)
             light_set = LightSet(
                 points=(
-                    *firefly_light_set.points,
+                    *(
+                        firefly_point_light(firefly=firefly, level=level)
+                        for firefly, level in zip(self.fireflies, levels, strict=True)
+                    ),
                     *lamp_point_lights(lamps=self.lamps, combine=self.light_combine),
                 ),
-                directionals=firefly_light_set.directionals,
-                ambient=firefly_light_set.ambient,
-                steps=firefly_light_set.steps,
+                ambient=AmbientLight(intensity=AMBIENT_INTENSITY),
+                steps=LIGHT_STEPS,
             )
             self._scene_light_sets[key] = light_set
         return light_set
@@ -739,24 +865,25 @@ class Game(Scene):
         The one place (``mascot_demo.lighting_modes.apply_mode``), run at the end of loading,
         when the mode changes (L) and when Tab brings an owl, so every sprite takes the mode at
         once; the frame's lighting step then relights each lit sprite and restores each unlit
-        one. Each frame's ``dt_tick`` then hands the scene the firefly's light set at the
-        throb's level and the lamps' lights (``update_lighting``).
+        one. Each frame's ``dt_tick`` then hands the scene the fireflies' lights at their
+        throb levels and the lamps' lights (``update_lighting``).
         """
         apply_mode(
             mode=self.lighting_mode,
             scene=self,
-            light_set=self.scene_light_set(level=throb_level_now()),
+            light_set=self.scene_light_set(levels=throb_levels_now(fireflies=self.fireflies)),
         )
 
     def update_lighting(self: Self) -> None:
-        """Give the scene this frame's lights: the firefly's and the lamps', none in Off.
+        """Give the scene this frame's lights: the fireflies' and the lamps', none in Off.
 
-        One light set is kept per throb level and lamp choice (``scene_light_set``), so while the
-        level holds the scene keeps the same set, and the lighting step finds every binding
-        current.
+        One light set is kept per throb levels and lamp choice (``scene_light_set``), so while
+        nothing moves and the levels hold, the scene keeps the same set, and the lighting step
+        finds every binding current.
         """
         self.lighting.lights = mode_lights(
-            mode=self.lighting_mode, light_set=self.scene_light_set(level=throb_level_now())
+            mode=self.lighting_mode,
+            light_set=self.scene_light_set(levels=throb_levels_now(fireflies=self.fireflies)),
         )
 
     def name_room(self: Self) -> int:
@@ -817,7 +944,7 @@ class Game(Scene):
         return self.active_owl.rect.centery + self.figure_size // 2 + self.camera.world_y
 
     def sort_middle_layer(self: Self) -> None:
-        """Draw the owl, the firefly and the middle pieces back to front by their bases' y.
+        """Draw the owl, the fireflies and the middle pieces back to front by their bases' y.
 
         The owl is given last, so feet exactly on a piece's foot line draw in front of it.
         """
@@ -825,7 +952,7 @@ class Game(Scene):
             group=self.all_sprites,
             sprites_and_base_y=[
                 *((piece, piece.base_world_y) for piece in self.middle_pieces),
-                (self.firefly, self.firefly.base_world_y),
+                *((firefly, firefly.base_world_y) for firefly in self.fireflies),
                 (self.active_owl, self.owl_feet_world_y()),
             ],
         )
@@ -851,18 +978,20 @@ class Game(Scene):
 
     @override
     def dt_tick(self: Self, dt: float) -> None:
-        """Move the owl by the held keys, choose its animation, and place the firefly's light.
+        """Fly the fireflies, move the owl by the held keys, choose its animation, place lights.
 
-        The firefly's body ticks first (the pose rule), so the depth sort at the end of the
-        owl's placement and the light set both see where it is this frame; the light set is
-        handed to the scene before the engine's lighting step, which runs after ``update()``.
+        The fireflies' bodies tick first, in index order (the pose rule), so the depth sort at
+        the end of the owl's placement and the light set both see where they are this frame;
+        the light set is handed to the scene before the engine's lighting step, which runs after
+        ``update()``.
 
         Args:
             dt: The frame's seconds.
 
         """
         super().dt_tick(dt)
-        self.firefly.tick(dt=dt)
+        for firefly in self.fireflies:
+            firefly.tick(dt=dt)
         self.update_lighting()
         snapshot = current_input()
         horizontal, vertical = held_direction(snapshot=snapshot)
@@ -920,7 +1049,7 @@ class Game(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Play an emote (1 to 9, 0), switch owls (Tab), floor light (F), lighting (L), lamps (C).
+        """Emote (1-9, 0), switch owls (Tab), floor light (F), lighting (L), lamps (C), flight (G).
 
         Any other key passes to the scene's own handling.
 
@@ -938,6 +1067,8 @@ class Game(Scene):
             self.set_lighting_mode(mode=self.lighting_mode.next())
         elif event.scancode == LIGHT_COMBINE_SCANCODE:
             self.set_light_combine(combine=self.light_combine.next())
+        elif event.scancode == FIREFLY_FLIGHT_SCANCODE:
+            self.set_firefly_flight(flying=not self.firefly_flight)
         else:
             super().on_key_down_event(event)
 
@@ -970,6 +1101,30 @@ class Game(Scene):
         self.active_owl = self._load_owl(index=self.active_index)
         self.show_active_owl(restart=True)
         self.apply_lighting()
+
+
+def firefly_count(text: str) -> int:
+    """Parse ``--fireflies``: a whole number, 1 or more.
+
+    Args:
+        text: The option's value as typed.
+
+    Returns:
+        The count.
+
+    Raises:
+        argparse.ArgumentTypeError: If it is not a whole number of at least 1 (argparse then
+            reports it as a usage error).
+
+    """
+    try:
+        count = int(text)
+    except ValueError:
+        count = 0
+    if count < 1:
+        message = f'a firefly count is a whole number, 1 or more, not {text!r}'
+        raise argparse.ArgumentTypeError(message)
+    return count
 
 
 def main() -> None:

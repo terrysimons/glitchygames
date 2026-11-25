@@ -39,11 +39,13 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import FontManager, bundled_font
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.scene import LitPolicy
+from glitchygames.randomness import reset_streams
 from glitchygames.replay.tools.registry import add_game_flags, tool_flags
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.sprites.tint import Tint, tinted
 from glitchygames.tracing import StableSpriteIds, read_trace_result, sample_scene_frame
 from glitchygames.world import position_world_sprites
+from mascot_demo.firefly import throb_levels_now
 from mascot_demo.forest import ForestLayer, ForestPieceSprite
 from mascot_demo.lighting_modes import (
     NIGHT_TINT,
@@ -82,6 +84,8 @@ LABELS = {
 COMPARED_FRAMES = 40
 # The window a recorded run opens (3x)
 RECORDED_RESOLUTION = '800x480'
+# The master seed every scene's streams are reset to
+TEST_SEED = 20261125
 # Native pixels between the firefly's body and the center of the piece it is put beside
 BESIDE_NATIVE = 6
 # Times L is pressed in the stale-state test, one press per frame across a throb
@@ -125,7 +129,9 @@ def display(display_size: tuple[int, int]) -> None:
     set_display_mode(size=display_size)
 
 
-def scene_on(*, mode: str | None = None, floor_light_option: str | None = None) -> mascot_demo.Game:
+def scene_on(
+    *, mode: str | None = None, floor_light_option: str | None = None, fireflies: int | None = 1
+) -> mascot_demo.Game:
     """Return the demo's scene on the test's window, with the options given (None: the default).
 
     Returns:
@@ -133,11 +139,17 @@ def scene_on(*, mode: str | None = None, floor_light_option: str | None = None) 
 
     """
     hold()
+    # Seeded, so every scene a test makes flies its fireflies along the same paths
+    reset_streams(seed=TEST_SEED)
     options: dict[str, object] = {}
     if mode is not None:
         options['forest_lighting'] = mode
     if floor_light_option is not None:
         options['forest_floor_light'] = floor_light_option
+    # Flying, so the presentation knobs are compared with the fireflies in flight
+    options['firefly_flight'] = True
+    if fireflies is not None:
+        options['fireflies'] = fireflies
     return mascot_demo.Game(options=options)
 
 
@@ -262,8 +274,12 @@ def lit_to_unlit(piece: AnimatedSprite) -> float:
 
 
 def put_firefly_beside(scene: mascot_demo.Game, piece: AnimatedSprite) -> None:
-    """Move the firefly's body just left of a piece's center, so its left half faces the light."""
+    """Move the firefly's body just left of a piece's center and hold it there (no flight).
+
+    Its left half then faces the light.
+    """
     body = scene.firefly.body
+    body.behaviors.clear()
     body.world_x = piece.world_x + piece.rect.width / 2 - BESIDE_NATIVE * scene.owl_scale
     body.world_y = piece.world_y + piece.rect.height / 2
 
@@ -543,6 +559,8 @@ def test_repeated_switching_leaves_nothing_stale(mocker: MockerFixture, start: s
     images: dict[bool, list[list[tuple[str, bytes, object]]]] = {True: [], False: []}
     tab_frame = REPEATED_PRESSES
     for scene, presses in ((switched, True), (fresh, False)):
+        # Each scene's fireflies draw their first targets on its first frame: from one seed
+        reset_streams(seed=TEST_SEED)
         for frame_number in range(tab_frame + 2):
             frame_clock.return_value = frame_number * THROB_CYCLE_SECONDS / REPEATED_PRESSES / 2
             if presses and frame_number < REPEATED_PRESSES:
@@ -628,7 +646,7 @@ def test_apply_mode_touches_no_tint_but_the_forest_pieces() -> None:
     scene = scene_on(mode='b')
     flash = Tint(color=(255, 255, 255))
     scene.active_owl.tint = flash
-    light_set = scene.firefly.light_set(level=0)
+    light_set = scene.scene_light_set(levels=throb_levels_now(fireflies=scene.fireflies))
 
     for mode in ForestLighting:
         apply_mode(mode=mode, scene=scene, light_set=light_set)
@@ -642,14 +660,14 @@ def test_the_modes_change_only_pixels(mocker: MockerFixture) -> None:
     """The same served frames in Off, A and B: every sprite's record is the same; pixels differ.
 
     The recording's frame sample (id, rect, visibility, draw order) of every sprite, the label
-    included, is identical frame for frame, walking, flying and through the throb; only the
-    screens differ.
+    included, is identical frame for frame, walking, flying and through the throb, with the six
+    fireflies flying (their streams reset to one seed for each scene); only the screens differ.
     """
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
     records = {}
     screens = {}
     for mode in MODES:
-        scene = scene_on(mode=mode)
+        scene = scene_on(mode=mode, fireflies=None)
         ids = StableSpriteIds()
         frames = []
         for frame_number in range(COMPARED_FRAMES):

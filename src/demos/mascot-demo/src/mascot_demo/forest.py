@@ -26,9 +26,9 @@ All three wait for the part that makes the owl a world sprite and moves the came
 forest of the design's 5.1).
 
 Layers, back to front (``LayeredDirty`` layers, ``FIXED_LAYER_OF`` then ``MIDDLE_FIRST_LAYER``):
-the backdrop; the floor light cut from it around the firefly (``FLOOR_LIGHT_LAYER``,
+the backdrop; the floor light cut from it where the fireflies fly (``FLOOR_LIGHT_LAYER``,
 ``mascot_demo.floor_light``); the far trunks; the clearing floor; then one depth-sorted layer
-holding the owl, the firefly (``mascot_demo.firefly``) and the near trunk, stump, ferns and leaf
+holding the owl, the fireflies (``mascot_demo.firefly``) and the near trunk, stump, ferns and leaf
 cluster. ``depth_sort`` gives each sprite of that layer a layer of its own by the y of its base,
 lowest base farthest back, run each frame after movement: the owl is drawn in front of a trunk
 when its feet are below the trunk's foot, behind it when above. The engine has no depth sort;

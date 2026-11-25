@@ -117,6 +117,9 @@ LIGHTING_MODE_SCANCODE: Final = pygame.KSCAN_L
 # during play: the replay's own keys are only read in a replay, and the AI console's Ctrl+C only
 # while it is open)
 LIGHT_COMBINE_SCANCODE: Final = pygame.KSCAN_C
+# The fireflies' flight, on or off (gameplay, recorded; G, like F, L and C, is bound by no other
+# control and by nothing in the engine during play)
+FIREFLY_FLIGHT_SCANCODE: Final = pygame.KSCAN_G
 
 # The fly key: held with a direction the owl flies that way, held alone it hovers in place
 FLY_SCANCODE: Final = pygame.KSCAN_SPACE

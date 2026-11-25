@@ -1,4 +1,4 @@
-"""The floor light: the backdrop's floor around the firefly, lit, so the ground shows its pool.
+"""The floor light: the backdrop's floor where the fireflies fly, lit, to show their pools.
 
 Graphics only: turning it off (``--forest-floor-light off``, or the F key) changes how the floor
 looks and what lighting costs, never the game. Nothing the game reads comes from it. Off means
@@ -8,8 +8,10 @@ recorded frame therefore never depend on the option; a replay shows the floor li
 recording's option says (a replay applies the recorded options).
 
 The backdrop is never lit (the design's 5.3: one large image, the costliest to light), so on its
-own the ground never shows the firefly's light. The floor light is a circle cut from the backdrop
-around the firefly (``floor_light_text``), loaded at load time from the same grown backdrop text
+own the ground never shows the fireflies' light. The floor light is cut from the backdrop: every
+pixel within ``FLOOR_LIGHT_RADIUS_NATIVE`` of the area the fireflies fly in (the clearing,
+``mascot_demo.firefly.CLEARING_NATIVE``; ``floor_light_text``), loaded at load time from the same
+grown backdrop text
 the backdrop itself is loaded from (``mascot_demo.forest.backdrop_text``: one source of truth,
 never a second copy of the floor), and drawn exactly over it on ``FLOOR_LIGHT_LAYER``, above the
 backdrop and below everything standing on it.
@@ -18,13 +20,35 @@ The backdrop is painted as it looks at night: lit over the scene's low ambient, 
 be far darker than the backdrop beside it (measured: (0, 26, 0) against (0, 88, 0) 100 native
 pixels from the firefly). So the patch declares its own ambient (``FLOOR_LIGHT_AMBIENT``, white
 at 1.0, through ``glitchygames.lighting.ambient.set_ambient``): where no light reaches it shows
-the backdrop exactly as stored, and the firefly's light only adds. Its radius,
-``FLOOR_LIGHT_RADIUS_NATIVE``, is where the added light has faded to within a few levels at the
-brightest throb, so its edge never shows (``test_the_floor_light_has_no_seam``).
+the backdrop exactly as stored, and the fireflies' light only adds. Its reach,
+``FLOOR_LIGHT_RADIUS_NATIVE``, is where one firefly's added light has faded to within a few levels
+at the brightest throb, so its edge never shows wherever a firefly flies
+(``test_the_floor_light_has_no_seam``).
 
-The patch is one more lit sprite: its single frame is lit once per throb level and then hit in
-the lit-frame cache (8 entries); it is cut once, at the firefly's place, so it does not follow a
-firefly that flies (a later part, with flight).
+**Following flying fireflies: one fixed cut, as large as their reach** (chosen 2026-11-25, with
+flight). The cut is made once, at load, around the whole flight area, not around a firefly: its
+pixels never change and its rect never moves, and the light moving over it is all the lighting
+step sees. The alternatives cost more for the same picture:
+
+- re-cutting a circle around each firefly as it moves loads a new sprite from text (parsing,
+  building and scaling its frame) every frame it moves, for each firefly, and moves a recorded
+  rect with it;
+- one circle per firefly lights about 31,000 native pixels per firefly (6 fireflies: 188,000),
+  each by every light (overlapping circles must agree), while the fixed cut lights its pixels
+  once for every firefly together (at most the 320x180 backdrop's 57,600);
+- the nearest firefly only would leave the others' pools dark.
+
+With the fireflies flying, the lights move every frame, so the patch is relit nearly every frame
+(its light key changes), at a cost that grows with its pixels times the lights. Measured at
+1920x1080, mode B, per-patch lamps (2026-11-25): it adds about 3.5 ms to the lighting step's mean
+with one firefly and 30 ms with six, and holds 7.9 MiB of scaled frames; turning it off
+(``--forest-floor-light off``, F) is the demo's largest single saving. Flying, with the clearing as
+it is, the cut is all of the 320x180 backdrop but 48 pixels in its bottom right corner for one
+firefly (reach 100), and all of it for more (reach 110), so the patch is (nearly) the backdrop lit
+over its own ambient, drawn over the unlit one. Standing, it is cut around the points where the
+fireflies stand: for one, the pre-flight circle exactly. The jitter triage of 2026-11-25 (the
+firefly flight report) found this patch's relights, each a lit-frame cache miss of about 17 ms
+while a firefly flies, the cause of the frames over budget.
 """
 
 from __future__ import annotations
@@ -37,12 +61,17 @@ from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
 from mascot_demo.forest import ForestPieceSprite, forest_piece_named, pixel_block
 
 if TYPE_CHECKING:
-    from mascot_demo.firefly import Firefly
+    from mascot_demo.flight import FlightArea
 
-# The patch's radius in native pixels around the firefly. At its edge the firefly's light adds
-# at most 3 levels to the floor at the brightest throb and 1 at the dimmest (measured at 1728x972,
-# 1366x768 and 800x480, 2026-11-24; 80 left 6, 60 left 12), so the edge does not show
+# The patch's reach in native pixels around where the fireflies can be. One firefly: at its edge
+# its light adds at most 3 levels to the floor at the brightest throb and 1 at the dimmest
+# (measured at 1728x972, 1366x768 and 800x480, 2026-11-24; 80 left 6, 60 left 12), so the edge
+# does not show
 FLOOR_LIGHT_RADIUS_NATIVE: Final = 100
+# More than one firefly: their lights add at the edge. Six fireflies, each at its home area's
+# corner nearest the edge, at the brightest throb, added 7 levels at 100 and 5 at 105, and 3 at
+# 110 (measured at 1366x768, 2026-11-25), so the reach is 110 for them
+FLOOR_LIGHT_MANY_RADIUS_NATIVE: Final = 110
 # The name the patch's text is loaded under (it comes from no file of its own), which its ambient
 # declaration matches exactly
 FLOOR_LIGHT_SOURCE_NAME: Final = 'backdrop.toml, the floor light'
@@ -53,6 +82,20 @@ FLOOR_LIGHT_CHOICES: Final = ('on', 'off')
 FLOOR_LIGHT_DEFAULT: Final = 'on'
 
 
+def floor_light_radius(*, firefly_count: int) -> int:
+    """Return the floor light's reach for a count of fireflies, in native pixels.
+
+    Args:
+        firefly_count: How many fireflies the scene has.
+
+    Returns:
+        ``FLOOR_LIGHT_RADIUS_NATIVE`` for one (the pre-flight floor light's),
+        ``FLOOR_LIGHT_MANY_RADIUS_NATIVE`` for more.
+
+    """
+    return FLOOR_LIGHT_RADIUS_NATIVE if firefly_count == 1 else FLOOR_LIGHT_MANY_RADIUS_NATIVE
+
+
 class FloorLightPatch(ForestPieceSprite):
     """The floor light: a lit circle of the backdrop, drawn over it (a forest piece, not an owl).
 
@@ -61,19 +104,18 @@ class FloorLightPatch(ForestPieceSprite):
 
 
 def floor_light_text(
-    *, text: str, center_column: float, center_row: float, radius: float
+    *, text: str, area: tuple[float, float, float, float], radius: float
 ) -> tuple[str, int, int]:
-    """Cut a circle of pixels out of a static sprite file's text, the rest made transparent.
+    """Cut the pixels within a reach of a rectangle out of a static sprite file's text.
 
-    The circle's pixels are those whose centers are within ``radius`` of the center; the cut is
-    the square around it, clipped to the art, every pixel outside the circle the transparency
-    key glyph.
+    A pixel is kept when its center is within ``radius`` of the rectangle (inside it, or that
+    near its nearest edge or corner); the cut is the square around them, clipped to the art,
+    every other pixel the transparency key glyph. A rectangle of no size cuts a circle.
 
     Args:
         text: The sprite file's text (static: the grown backdrop's).
-        center_column: The circle's center, in pixels from the art's left edge.
-        center_row: The circle's center, in pixels from the art's top edge.
-        radius: The circle's radius in pixels.
+        area: The rectangle, (left, top, right, bottom) in pixels from the art's top-left.
+        radius: The reach in pixels.
 
     Returns:
         The cut's text, and the column and row of its top-left pixel in the art.
@@ -81,15 +123,21 @@ def floor_light_text(
     """
     lines, first_row, end_row = pixel_block(text=text)
     rows = lines[first_row:end_row]
-    left = max(0, math.floor(center_column - radius))
-    right = min(len(rows[0]), math.ceil(center_column + radius))
-    top = max(0, math.floor(center_row - radius))
-    bottom = min(len(rows), math.ceil(center_row + radius))
+    area_left, area_top, area_right, area_bottom = area
+    left = max(0, math.floor(area_left - radius))
+    right = min(len(rows[0]), math.ceil(area_right + radius))
+    top = max(0, math.floor(area_top - radius))
+    bottom = min(len(rows), math.ceil(area_bottom + radius))
+
+    def within_reach(*, column: int, row: int) -> bool:
+        center_x, center_y = column + 0.5, row + 0.5
+        outside_x = max(area_left - center_x, 0.0, center_x - area_right)
+        outside_y = max(area_top - center_y, 0.0, center_y - area_bottom)
+        return math.hypot(outside_x, outside_y) <= radius
+
     cut_rows = [
         ''.join(
-            rows[row][column]
-            if math.hypot(column + 0.5 - center_column, row + 0.5 - center_row) <= radius
-            else TRANSPARENCY_KEY_GLYPH
+            rows[row][column] if within_reach(column=column, row=row) else TRANSPARENCY_KEY_GLYPH
             for column in range(left, right)
         )
         for row in range(top, bottom)
@@ -98,34 +146,71 @@ def floor_light_text(
 
 
 def load_floor_light(
-    *, backdrop: ForestPieceSprite, backdrop_text: str, firefly: Firefly
+    *, backdrop: ForestPieceSprite, backdrop_text: str, reach_area: FlightArea, radius: float
 ) -> FloorLightPatch:
-    """Cut the floor light from the backdrop around the firefly and place it over the backdrop.
+    """Cut the floor light from the backdrop around an area and place it over the backdrop.
 
     Args:
         backdrop: The scene's backdrop sprite, placed (its world position and scale).
         backdrop_text: The text the backdrop was loaded from
             (``mascot_demo.forest.backdrop_text``).
-        firefly: The firefly, whose body is the circle's center.
+        reach_area: Where the fireflies can be, in world pixels: every flying firefly's home
+            area together, or the points where they stand.
+        radius: The reach around it, in native pixels (``floor_light_radius``).
 
     Returns:
         The patch, at the backdrop's scale, in no scene yet.
 
     """
-    scale = backdrop.scale
-    text, left, top = floor_light_text(
-        text=backdrop_text,
-        center_column=(firefly.body.world_x - backdrop.world_x) / scale,
-        center_row=(firefly.body.world_y - backdrop.world_y) / scale,
-        radius=FLOOR_LIGHT_RADIUS_NATIVE,
-    )
     # The backdrop's piece, as its pixels are: a loop picking the backdrop by its forest_piece
     # (its name or layer) over all_sprites would catch the patch too, so look the backdrop up
     # in Game.forest_pieces, which the patch is not in
     patch = FloorLightPatch(forest_piece=forest_piece_named(name='backdrop'))
+    cut_floor_light(
+        patch=patch,
+        backdrop=backdrop,
+        backdrop_text=backdrop_text,
+        reach_area=reach_area,
+        radius=radius,
+    )
+    return patch
+
+
+def cut_floor_light(
+    *,
+    patch: FloorLightPatch,
+    backdrop: ForestPieceSprite,
+    backdrop_text: str,
+    reach_area: FlightArea,
+    radius: float,
+) -> None:
+    """Cut the patch's pixels from the backdrop around an area, and place it over the backdrop.
+
+    At load, and again in the same sprite when the fireflies start or stop flying
+    (``Game.set_firefly_flight``), so its id and layer never change; only its pixels and rect do,
+    as the recorded key press that caused it says.
+
+    Args:
+        patch: The patch to (re)load.
+        backdrop: The scene's backdrop sprite, placed (its world position and scale).
+        backdrop_text: The text the backdrop was loaded from.
+        reach_area: Where the fireflies can be, in world pixels.
+        radius: The reach around it, in native pixels (``floor_light_radius``).
+
+    """
+    scale = backdrop.scale
+    text, left, top = floor_light_text(
+        text=backdrop_text,
+        area=(
+            (reach_area.left - backdrop.world_x) / scale,
+            (reach_area.top - backdrop.world_y) / scale,
+            (reach_area.right - backdrop.world_x) / scale,
+            (reach_area.bottom - backdrop.world_y) / scale,
+        ),
+        radius=radius,
+    )
     patch.load_text(text=text, source_name=FLOOR_LIGHT_SOURCE_NAME, require_sprite_content=True)
     patch.scale = scale
     patch.world_x = backdrop.world_x + left * scale
     patch.world_y = backdrop.world_y + top * scale
     patch.base_world_y = patch.world_y + patch.rect.height
-    return patch

@@ -37,6 +37,7 @@ at every window size.
 | F | light the floor light or leave it unlit (graphics only) |
 | L | switch the forest's lighting mode: Off, A, B, then Off again (graphics only) |
 | C | switch how the lamps' lit pixels combine into lights: per-pixel, per-patch, patch-average, then per-pixel again (graphics only) |
+| G | let the fireflies fly, or make them stand where they are (gameplay: recorded); the label above the lamps' names it |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to
@@ -79,19 +80,48 @@ drawn over everything. The demo keeps its own copy of each piece's name, layer a
 (`FOREST_PIECES`, as it never imports the art member), and the art member's tests check the copy
 against the art.
 
-A firefly hovers up and left of the owl's starting place (`mascot_demo/firefly.py`): the forest's
-one light, a point light 48 native pixels above the ground (it renders at 45.25, the height's
-quantized step) in a warm yellow-green over a low night ambient (2/32), throbbing between
-intensity 0.75 and 1.6875 over 1.6 seconds in 8 levels, so the lighting caches see 8 light keys
-and no more. Its body and the dimmer green halo around its lantern glow (declared emissive), so
-it stays bright whatever the light. The owls are stored with their shading baked in, so they
+Fireflies live in the clearing (`mascot_demo/firefly.py`): `--fireflies N` (default 6, at least
+1) sets how many. They stand still by default, as before flight, until flight's jitter is fixed:
+`--firefly-flight` (or the G key while playing; `--no-firefly-flight` is the default) lets them
+fly, and G again stops each where it is. A label above the lamps' names the state ("G: fireflies
+still" or "G: fireflies flying"). One standing firefly is exactly the pre-flight scene: at the
+center of native pixel (136, 78), with the floor light the same circle (every sprite's rect,
+visibility and draw order the same, frame for frame, plus the new label). The clearing (native x
+56 to 232, y 48 to 120, between the far trunks' line and the lamps, left of the near trunk) is cut
+into a grid of home areas, one per firefly (6: two rows of three). Each firefly's home is its
+area's center (firefly 0's is (136, 78) when its area holds it, always with one firefly); flying,
+it drifts toward targets drawn inside its area
+(`mascot_demo/flight.py`: a `WanderBehavior`, the demo's own `PhysicsBehavior`, and the engine's
+`BoundsConstraint` on the area). Its targets come from a random stream of its own,
+`mascot_demo.firefly.<index>.wander`, seeded from the run's seed, so a run and its replay fly the
+same paths and no firefly's draws shift another's. It cruises at 18 native pixels a second
+(slower than the owl's walk), turns at 30 native pixels a second squared, slows within 16 of a
+target and takes the next within 3 of it, or after 6 seconds; every length is native pixels
+times the owl's scale, so it crosses the same share of the forest at every window size. The
+flight is gameplay (the fireflies' sprites are recorded); the count and the flight are recorded
+options, and G is a recorded key.
+
+Each firefly is a light: a point light 48 native pixels above the ground (it renders at 45.25,
+the height's quantized step) in a warm yellow-green over a low night ambient (2/32), throbbing
+between intensity 0.75 and 1.6875 over 1.6 seconds in 8 levels, each firefly at a phase of its
+own (its index times the golden ratio's fraction of a cycle). Its body and the dimmer green halo
+around its lantern glow (declared emissive), so it stays bright whatever the light.
+
+Flight is costly, and it makes the demo jitter: a moving light gives the lit sprites light keys
+they have not had before, so their relights miss the lit-frame cache, and a miss on the floor
+light (the backdrop lit, the size of the window) takes about 17 ms. Measured at 1920 by 1080 in
+lighting mode B: with one flying firefly, 17.5% of frames ran over the 16.7 ms budget (39 ms on
+average), each followed by a short catch-up frame, so everything that moves by the frame's time
+(the owl too) moves in uneven steps; standing, or flying with `--forest-floor-light off`, 0.2%,
+as before flight. Six flying fireflies take the lighting step about 52 ms on average. The
+firefly flight report in the lighting work's records has the measurements and the options. The owls are stored with their shading baked in, so they
 look shaded twice until their unshaded re-export. The demo also keeps its own copy of the glow
 colors, which the art member's tests check.
 
-How much of the forest the firefly lights is the lighting mode (`mascot_demo/lighting_modes.py`),
+How much of the forest the lights reach is the lighting mode (`mascot_demo/lighting_modes.py`),
 named by a label in the window's bottom right corner:
 
-| Mode | The backdrop | The forest pieces | The owl and firefly |
+| Mode | The backdrop | The forest pieces | The owl and fireflies |
 | --- | --- | --- | --- |
 | Off | painted | night-tinted | drawn as stored (no lights at all) |
 | A | painted, never lit | the near pieces lit; the far trunks night-tinted | lit |
@@ -99,20 +129,25 @@ named by a label in the window's bottom right corner:
 
 `--forest-lighting {off,a,b}` (default `b`, the whole forest lit, with the floor light on)
 chooses the starting mode and the L key cycles Off, A, B. A uses the engine's opt-in policy
-(`LitPolicy.OPT_IN`: the owl, the firefly and the pieces marked `lit_in_mode_a` are lit), B the
+(`LitPolicy.OPT_IN`: the owl, the fireflies and the pieces marked `lit_in_mode_a` are lit), B the
 all-animated one (`LitPolicy.ALL_ANIMATED`). The pieces are
 stored flat and bright, for lighting, so a piece the mode leaves unlit carries one dark blue night
 tint (`NIGHT_TINT`, the engine's per-sprite `tint`); the backdrop, the floor light, the owl and
-the firefly never take it. Graphics only: a mode changes pixels, never a sprite's rect,
+the fireflies never take it. Graphics only: a mode changes pixels, never a sprite's rect,
 visibility or draw order, so recordings never depend on it (a replay shows the mode the
 recording's option says). Tab keeps the mode, and the new owl is lit on its first frame.
 
-The ground under the firefly shows its pool of light through the floor light
-(`mascot_demo/floor_light.py`): a circle of the backdrop, 100 native pixels around the firefly,
-cut at load from the same backdrop text the scene draws, drawn over the backdrop below
+The ground under the fireflies shows their pools of light through the floor light
+(`mascot_demo/floor_light.py`): the backdrop within 100 native pixels (110 for more than one
+firefly, whose lights add at its edge) of where they can be (the clearing while they fly, the
+points where they stand), cut at load, and again when G starts or stops them, from the same backdrop text the scene draws, drawn over the backdrop below
 everything standing on it, and lit over an ambient of its own (the engine's per-sprite ambient,
-`glitchygames.lighting.ambient`: the art as painted, the firefly's light added), so its edge
-matches the unlit backdrop beside it. `--forest-floor-light {on,off}` (default `on`) chooses
+`glitchygames.lighting.ambient`: the art as painted, the fireflies' light added), so its edge
+matches the unlit backdrop beside it wherever a firefly flies. With the clearing as it is, that
+is all of the backdrop but 48 pixels in its bottom right corner. One fixed cut for every firefly, not a circle
+following each: re-cutting would load a new sprite every frame, and a circle per firefly would
+light about 31,000 native pixels each, where the one cut lights its pixels once for all of
+them. `--forest-floor-light {on,off}` (default `on`) chooses
 whether it is lit at start and the F key switches it while playing. Off means not lit, not
 absent: the patch stays in the scene, unlit, showing exactly the backdrop beneath it, so the
 scene's sprites and recorded frames never depend on the option (a replay shows the floor light
@@ -145,9 +180,9 @@ while playing, and a label above the lighting mode's names the choice:
 | `patch-average` | each patch is one light, its mean glyph times its pixel count, at the weighted center | 1 light each: the lamp as bright as all nine pixels together, the ember at its five pixels' sum |
 
 Each light is 8 native pixels above the floor with a minimum distance of 4, warm (255, 196, 120),
-falling off with the inverse square like the firefly's, and follows its lamp. The lamps stand
-inside the floor light's circle, near enough to the firefly that even the brightest of their
-lights fades out before its edge. The lamps' lights join the firefly's in modes A and B (Off has
+falling off with the inverse square like the fireflies', and follows its lamp. The lamps stand
+inside the floor light, near enough to the clearing that even the brightest of their lights fades
+out before its edge. The lamps' lights join the fireflies' in modes A and B (Off has
 no lights). Graphics only: the choice changes how the lamps light the forest and the cost
 (`per-pixel` makes 16 lights where the others make 4, and its lighting step took about twice as
 long, measured 2026-11-25), never a sprite's rect, visibility or draw order, so recordings never

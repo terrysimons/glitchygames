@@ -353,12 +353,13 @@ def test_tab_keeps_the_owl_in_the_forest_and_in_place(scene: mascot_demo.Game) -
 
 
 def test_the_text_is_drawn_over_the_forest(scene: mascot_demo.Game) -> None:
-    """The owl's name, the legend and the two labels are on the text layer, above the rest."""
+    """The owl's name, the legend and the three labels are on the text layer, above the rest."""
     text_lines = [
         scene.name_line,
         *scene.legend_lines,
         scene.lighting_label,
         scene.light_combine_label,
+        scene.firefly_flight_label,
     ]
     others = [sprite for sprite in scene.all_sprites if sprite not in text_lines]
 
@@ -410,10 +411,10 @@ def test_every_piece_is_a_world_sprite_drawn_at_the_owl_scale(
 
 
 def test_the_firefly_is_placed_by_its_own_module_not_the_layout(scene: mascot_demo.Game) -> None:
-    """The firefly is a described piece, placed once at its home by ``mascot_demo.firefly``.
+    """The firefly is a described piece, placed by ``mascot_demo.firefly``, not the layout.
 
-    It stands where its body is, not on a layout base, so ``FOREST_LAYOUT`` leaves it out and
-    the scene holds exactly one.
+    Each stands where its body is, not on a layout base, so ``FOREST_LAYOUT`` leaves it out and
+    the scene holds exactly its fireflies.
     """
     assert 'firefly' in {piece.name for piece in FOREST_PIECES}
     assert 'firefly' not in {placed.piece_name for placed in FOREST_LAYOUT}
@@ -422,7 +423,8 @@ def test_the_firefly_is_placed_by_its_own_module_not_the_layout(scene: mascot_de
         for sprite in scene.all_sprites
         if isinstance(sprite, ForestPieceSprite) and sprite.forest_piece.name == 'firefly'
     ]
-    assert fireflies == [scene.firefly]
+    assert {id(sprite) for sprite in fireflies} == {id(sprite) for sprite in scene.fireflies}
+    assert len(fireflies) == len(scene.fireflies)
 
 
 def test_the_middle_pieces_are_inside_the_smallest_window() -> None:
