@@ -17,176 +17,176 @@ loop = true
 namespace = "bronze"
 frame_index = 0
 pixels = """
-.....ab..ca.....
-...ccdb..ccef...
-....acggcdgf....
-.c..cceeeebf..g.
-.caceegbbgeeggb.
+█████ab██ca█████
+███ccdb██ccef███
+████acggcdgf████
+█c██cceeeebf██g█
+█caceegbbgeeggb█
 adccebaaaagecgbh
-bbgegaa..eeaeehh
-..geba....eceh..
-..ceba....ecef..
-ccdegae..eeaegee
+bbgegaa██eeaeehh
+██geba████eceh██
+██ceba████ecef██
+ccdegae██eeaegee
 acgbegeeeecebbfh
-.effeeaccaeehhh.
-.f..gceeeebh..h.
-....ggehfgbh....
-...gbbh..efhh...
-.....hh..eh.....
+█effeeaccaeehhh█
+█f██gceeeebh██h█
+████ggehfgbh████
+███gbbh██efhh███
+█████hh██eh█████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 1
 pixels = """
-.....cab..c.....
-....cicb..cge...
-.....cgggcdbf...
-.ca.cdeeeegh....
-.cdaeegbbgeeb.g.
+█████cab██c█████
+████cicb██cge███
+█████cgggcdbf███
+█ca█cdeeeegh████
+█cdaeegbbgeeb█g█
 ggccebaaaagecgae
-..gegaa..eeaegbh
-..ceba....eceehh
-ccdeba....eceh..
-acgegae..eeaef..
+██gegaa██eeaegbh
+██ceba████eceehh
+ccdeba████eceh██
+acgegae██eeaef██
 bgfbegeeeecebbff
-.f.beeaccaeeheh.
-....ageeeeeh.hh.
-...acehfggh.....
-...beh..bbfh....
-.....h..efh.....
+█f█beeaccaeeheh█
+████ageeeeeh█hh█
+███acehfggh█████
+███beh██bbfh████
+█████h██efh█████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 2
 pixels = """
-.....cab........
-.....cdb..cab...
-..a..caggaicbf..
-.ciacdeeeeabh...
-.adceegbbgeef...
-.gaaebaaaagegggb
-..gegaa..eeaeabh
-..ceba....eceehh
-ccdeba....eceh..
-acgegae..eeaef..
-beegegeeeecegbf.
-...geeaccaeebeh.
-...acgeeeeehhfh.
-..acbfhfggh..h..
-...ehh..beh.....
-........ehh.....
+█████cab████████
+█████cdb██cab███
+██a██caggaicbf██
+█ciacdeeeeabh███
+█adceegbbgeef███
+█gaaebaaaagegggb
+██gegaa██eeaeabh
+██ceba████eceehh
+ccdeba████eceh██
+acgegae██eeaef██
+beegegeeeecegbf█
+███geeaccaeebeh█
+███acgeeeeehhfh█
+██acbfhfggh██h██
+███ehh██beh█████
+████████ehh█████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 3
 pixels = """
-.....ccab.......
-......ccb..ag...
-..ca.cdgggadgf..
-.cidadeeeecgeh..
-.acceegbbgeeh...
-..gcebaaaagebb.b
-..cegaa..eeaecbe
-ccdeba....ecegeh
-adgeba....eceehh
-bebegae..eeaeh..
-e.bcegeeeecebf..
-...aeeaccaeebbf.
-..adgbeeeeehefh.
-..ggfhfggeh.hh..
-...fh..bbh......
-.......efhh.....
+█████ccab███████
+██████ccb██ag███
+██ca█cdgggadgf██
+█cidadeeeecgeh██
+█acceegbbgeeh███
+██gcebaaaagebb█b
+██cegaa██eeaecbe
+ccdeba████ecegeh
+adgeba████eceehh
+bebegae██eeaeh██
+e█bcegeeeecebf██
+███aeeaccaeebbf█
+██adgbeeeeehefh█
+██ggfhfggeh█hh██
+███fh██bbh██████
+███████efhh█████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 4
 pixels = """
-......ccgb......
-...a..cdab..a...
-..cdacdagggacb..
-.addcceeeeccgbf.
-..aceegbbgeebh..
-..ccebaaaagebf..
-ccdegaa..eeaegbe
-cdaeba....eceagf
-gageba....ecegfh
-bbgegae..eeaeehh
-..gcegeeeecebh..
-..aceeaccaeebh..
-.acgbbeeeebbeeh.
-..bbhfgagehheh..
-...f..bgfh..h...
-......efhh......
+██████ccgb██████
+███a██cdab██a███
+██cdacdagggacb██
+█addcceeeeccgbf█
+██aceegbbgeebh██
+██ccebaaaagebf██
+ccdegaa██eeaegbe
+cdaeba████eceagf
+gageba████ecegfh
+bbgegae██eeaeehh
+██gcegeeeecebh██
+██aceeaccaeebh██
+█acgbbeeeebbeeh█
+██bbhfgagehheh██
+███f██bgfh██h███
+██████efhh██████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 5
 pixels = """
-.......cabe.....
-...ca..cde......
-..cicgcdgbb.ag..
-..adcceeeecadgf.
-...aeegbbgeegfh.
-c.cdebaaaagebh..
-ccdegaa..eeaef..
-acgeba....ecegbe
-bbgeba....ecegbf
-..gegae..eeaeehh
-..acegeeeeceeh.h
-.adgeeaccaeeh...
-.ggehbeeeebbeh..
-..fh.bcgehfbfh..
-......beh..fh...
-.....behh.......
+███████cabe█████
+███ca██cde██████
+██cicgcdgbb█ag██
+██adcceeeecadgf█
+███aeegbbgeegfh█
+c█cdebaaaagebh██
+ccdegaa██eeaef██
+acgeba████ecegbe
+bbgeba████ecegbf
+██gegae██eeaeehh
+██acegeeeeceeh█h
+█adgeeaccaeeh███
+█ggehbeeeebbeh██
+██fh█bcgehfbfh██
+██████beh██fh███
+█████behh███████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 6
 pixels = """
-........cab.....
-...cag..cce.....
-..aidagcdge..a..
-...acaeeeeggace.
-...ceegbbgeecbh.
-cccdebaaaagegfh.
-adaegaa..eeaeh..
-bbgeba....ecef..
-..geba....ecegbe
-..aegae..eeaegeh
-.ciaegeeeeceehhh
-.acbeeaccaeeh...
-.bbhfgeeeegbh...
-..f..gaehfbefh..
-.....gbh..fhh...
-.....bhh........
+████████cab█████
+███cag██cce█████
+██aidagcdge██a██
+███acaeeeeggace█
+███ceegbbgeecbh█
+cccdebaaaagegfh█
+adaegaa██eeaeh██
+bbgeba████ecef██
+██geba████ecegbe
+██aegae██eeaegeh
+█ciaegeeeeceehhh
+█acbeeaccaeeh███
+█bbhfgeeeegbh███
+██f██gaehfbefh██
+█████gbh██fhh███
+█████bhh████████
 """
 
 [[animation.frame]]
 namespace = "bronze"
 frame_index = 7
 pixels = """
-.....g..cab.....
-...ccg..ccgf....
-...adcgcdgf.....
-....aceeeebb.ab.
-.c.ceegbbgeeace.
+█████g██cab█████
+███ccg██ccgf████
+███adcgcdgf█████
+████aceeeebb█ab█
+█c█ceegbbgeeace█
 cicdebaaaagegehh
-acgegaa..eeaeh..
-bbgeba....ecef..
-..geba....ecegbe
-..cegae..eeaegbf
+acgegaa██eeaeh██
+bbgeba████ecef██
+██geba████ecegbe
+██cegae██eeaegbf
 ccdgegeeeeceehfh
-.gbheeaccaeeh.h.
-.ef.bceeeebh....
-.....ggehfbeh...
-....gabh..fhh...
-.....ehh..f.....
+█gbheeaccaeeh█h█
+█ef█bceeeebh████
+█████ggehfbeh███
+████gabh██fhh███
+█████ehh██f█████
 """
 
 [[animation]]
@@ -198,176 +198,176 @@ loop = true
 namespace = "silver"
 frame_index = 0
 pixels = """
-.....jk..lj.....
-...llmk..llno...
-....jlpplmpo....
-.l..llnnnnko..p.
-.ljlnnpkkpnnppk.
+█████jk██lj█████
+███llmk██llno███
+████jlpplmpo████
+█l██llnnnnko██p█
+█ljlnnpkkpnnppk█
 jmllnkjjjjpnlpkq
-kkpnpjj..nnjnnqq
-..pnkj....nlnq..
-..lnkj....nlno..
-llmnpjn..nnjnpnn
+kkpnpjj██nnjnnqq
+██pnkj████nlnq██
+██lnkj████nlno██
+llmnpjn██nnjnpnn
 jlpknpnnnnlnkkoq
-.noonnjlljnnqqq.
-.o..plnnnnkq..q.
-....ppnqopkq....
-...pkkq..noqq...
-.....qq..nq.....
+█noonnjlljnnqqq█
+█o██plnnnnkq██q█
+████ppnqopkq████
+███pkkq██noqq███
+█████qq██nq█████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 1
 pixels = """
-.....ljk..l.....
-....lrlk..lpn...
-.....lppplmko...
-.lj.lmnnnnpq....
-.lmjnnpkkpnnk.p.
+█████ljk██l█████
+████lrlk██lpn███
+█████lppplmko███
+█lj█lmnnnnpq████
+█lmjnnpkkpnnk█p█
 ppllnkjjjjpnlpjn
-..pnpjj..nnjnpkq
-..lnkj....nlnnqq
-llmnkj....nlnq..
-jlpnpjn..nnjno..
+██pnpjj██nnjnpkq
+██lnkj████nlnnqq
+llmnkj████nlnq██
+jlpnpjn██nnjno██
 kpoknpnnnnlnkkoo
-.o.knnjlljnnqnq.
-....jpnnnnnq.qq.
-...jlnqoppq.....
-...knq..kkoq....
-.....q..noq.....
+█o█knnjlljnnqnq█
+████jpnnnnnq█qq█
+███jlnqoppq█████
+███knq██kkoq████
+█████q██noq█████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 2
 pixels = """
-.....ljk........
-.....lmk..ljk...
-..j..ljppjrlko..
-.lrjlmnnnnjkq...
-.jmlnnpkkpnno...
-.pjjnkjjjjpnpppk
-..pnpjj..nnjnjkq
-..lnkj....nlnnqq
-llmnkj....nlnq..
-jlpnpjn..nnjno..
-knnpnpnnnnlnpko.
-...pnnjlljnnknq.
-...jlpnnnnnqqoq.
-..jlkoqoppq..q..
-...nqq..knq.....
-........nqq.....
+█████ljk████████
+█████lmk██ljk███
+██j██ljppjrlko██
+█lrjlmnnnnjkq███
+█jmlnnpkkpnno███
+█pjjnkjjjjpnpppk
+██pnpjj██nnjnjkq
+██lnkj████nlnnqq
+llmnkj████nlnq██
+jlpnpjn██nnjno██
+knnpnpnnnnlnpko█
+███pnnjlljnnknq█
+███jlpnnnnnqqoq█
+██jlkoqoppq██q██
+███nqq██knq█████
+████████nqq█████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 3
 pixels = """
-.....lljk.......
-......llk..jp...
-..lj.lmpppjmpo..
-.lrmjmnnnnlpnq..
-.jllnnpkkpnnq...
-..plnkjjjjpnkk.k
-..lnpjj..nnjnlkn
-llmnkj....nlnpnq
-jmpnkj....nlnnqq
-knknpjn..nnjnq..
-n.klnpnnnnlnko..
-...jnnjlljnnkko.
-..jmpknnnnnqnoq.
-..ppoqoppnq.qq..
-...oq..kkq......
-.......noqq.....
+█████lljk███████
+██████llk██jp███
+██lj█lmpppjmpo██
+█lrmjmnnnnlpnq██
+█jllnnpkkpnnq███
+██plnkjjjjpnkk█k
+██lnpjj██nnjnlkn
+llmnkj████nlnpnq
+jmpnkj████nlnnqq
+knknpjn██nnjnq██
+n█klnpnnnnlnko██
+███jnnjlljnnkko█
+██jmpknnnnnqnoq█
+██ppoqoppnq█qq██
+███oq██kkq██████
+███████noqq█████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 4
 pixels = """
-......llpk......
-...j..lmjk..j...
-..lmjlmjpppjlk..
-.jmmllnnnnllpko.
-..jlnnpkkpnnkq..
-..llnkjjjjpnko..
-llmnpjj..nnjnpkn
-lmjnkj....nlnjpo
-pjpnkj....nlnpoq
-kkpnpjn..nnjnnqq
-..plnpnnnnlnkq..
-..jlnnjlljnnkq..
-.jlpkknnnnkknnq.
-..kkqopjpnqqnq..
-...o..kpoq..q...
-......noqq......
+██████llpk██████
+███j██lmjk██j███
+██lmjlmjpppjlk██
+█jmmllnnnnllpko█
+██jlnnpkkpnnkq██
+██llnkjjjjpnko██
+llmnpjj██nnjnpkn
+lmjnkj████nlnjpo
+pjpnkj████nlnpoq
+kkpnpjn██nnjnnqq
+██plnpnnnnlnkq██
+██jlnnjlljnnkq██
+█jlpkknnnnkknnq█
+██kkqopjpnqqnq██
+███o██kpoq██q███
+██████noqq██████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 5
 pixels = """
-.......ljkn.....
-...lj..lmn......
-..lrlplmpkk.jp..
-..jmllnnnnljmpo.
-...jnnpkkpnnpoq.
-l.lmnkjjjjpnkq..
-llmnpjj..nnjno..
-jlpnkj....nlnpkn
-kkpnkj....nlnpko
-..pnpjn..nnjnnqq
-..jlnpnnnnlnnq.q
-.jmpnnjlljnnq...
-.ppnqknnnnkknq..
-..oq.klpnqokoq..
-......knq..oq...
-.....knqq.......
+███████ljkn█████
+███lj██lmn██████
+██lrlplmpkk█jp██
+██jmllnnnnljmpo█
+███jnnpkkpnnpoq█
+l█lmnkjjjjpnkq██
+llmnpjj██nnjno██
+jlpnkj████nlnpkn
+kkpnkj████nlnpko
+██pnpjn██nnjnnqq
+██jlnpnnnnlnnq█q
+█jmpnnjlljnnq███
+█ppnqknnnnkknq██
+██oq█klpnqokoq██
+██████knq██oq███
+█████knqq███████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 6
 pixels = """
-........ljk.....
-...ljp..lln.....
-..jrmjplmpn..j..
-...jljnnnnppjln.
-...lnnpkkpnnlkq.
-lllmnkjjjjpnpoq.
-jmjnpjj..nnjnq..
-kkpnkj....nlno..
-..pnkj....nlnpkn
-..jnpjn..nnjnpnq
-.lrjnpnnnnlnnqqq
-.jlknnjlljnnq...
-.kkqopnnnnpkq...
-..o..pjnqoknoq..
-.....pkq..oqq...
-.....kqq........
+████████ljk█████
+███ljp██lln█████
+██jrmjplmpn██j██
+███jljnnnnppjln█
+███lnnpkkpnnlkq█
+lllmnkjjjjpnpoq█
+jmjnpjj██nnjnq██
+kkpnkj████nlno██
+██pnkj████nlnpkn
+██jnpjn██nnjnpnq
+█lrjnpnnnnlnnqqq
+█jlknnjlljnnq███
+█kkqopnnnnpkq███
+██o██pjnqoknoq██
+█████pkq██oqq███
+█████kqq████████
 """
 
 [[animation.frame]]
 namespace = "silver"
 frame_index = 7
 pixels = """
-.....p..ljk.....
-...llp..llpo....
-...jmlplmpo.....
-....jlnnnnkk.jk.
-.l.lnnpkkpnnjln.
+█████p██ljk█████
+███llp██llpo████
+███jmlplmpo█████
+████jlnnnnkk█jk█
+█l█lnnpkkpnnjln█
 lrlmnkjjjjpnpnqq
-jlpnpjj..nnjnq..
-kkpnkj....nlno..
-..pnkj....nlnpkn
-..lnpjn..nnjnpko
+jlpnpjj██nnjnq██
+kkpnkj████nlno██
+██pnkj████nlnpkn
+██lnpjn██nnjnpko
 llmpnpnnnnlnnqoq
-.pkqnnjlljnnq.q.
-.no.klnnnnkq....
-.....ppnqoknq...
-....pjkq..oqq...
-.....nqq..o.....
+█pkqnnjlljnnq█q█
+█no█klnnnnkq████
+█████ppnqoknq███
+████pjkq██oqq███
+█████nqq██o█████
 """
 
 [[animation]]
@@ -379,180 +379,180 @@ loop = true
 namespace = "gold"
 frame_index = 0
 pixels = """
-.....st..us.....
-...uuvt..uuwx...
-....suyyuvyx....
-.u..uuwwwwtx..y.
-.usuwwyttywwyyt.
+█████st██us█████
+███uuvt██uuwx███
+████suyyuvyx████
+█u██uuwwwwtx██y█
+█usuwwyttywwyyt█
 svuuwtssssywuytz
-ttywyss..wwswwzz
-..ywts....wuwz..
-..uwts....wuwx..
-uuvwysw..wwswyww
+ttywyss██wwswwzz
+██ywts████wuwz██
+██uwts████wuwx██
+uuvwysw██wwswyww
 suytwywwwwuwttxz
-.wxxwwsuuswwzzz.
-.x..yuwwwwtz..z.
-....yywzxytz....
-...yttz..wxzz...
-.....zz..wz.....
+█wxxwwsuuswwzzz█
+█x██yuwwwwtz██z█
+████yywzxytz████
+███yttz██wxzz███
+█████zz██wz█████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 1
 pixels = """
-.....ust..u.....
-....uAut..uyw...
-.....uyyyuvtx...
-.us.uvwwwwyz....
-.uvswwyttywwt.y.
+█████ust██u█████
+████uAut██uyw███
+█████uyyyuvtx███
+█us█uvwwwwyz████
+█uvswwyttywwt█y█
 yyuuwtssssywuysw
-..ywyss..wwswytz
-..uwts....wuwwzz
-uuvwts....wuwz..
-suywysw..wwswx..
+██ywyss██wwswytz
+██uwts████wuwwzz
+uuvwts████wuwz██
+suywysw██wwswx██
 tyxtwywwwwuwttxx
-.x.twwsuuswwzwz.
-....sywwwwwz.zz.
-...suwzxyyz.....
-...twz..ttxz....
-.....z..wxz.....
+█x█twwsuuswwzwz█
+████sywwwwwz█zz█
+███suwzxyyz█████
+███twz██ttxz████
+█████z██wxz█████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 2
 pixels = """
-.....ust........
-.....uvt..ust...
-..s..usyysAutx..
-.uAsuvwwwwstz...
-.svuwwyttywwx...
-.ysswtssssywyyyt
-..ywyss..wwswstz
-..uwts....wuwwzz
-uuvwts....wuwz..
-suywysw..wwswx..
-twwywywwwwuwytx.
-...ywwsuuswwtwz.
-...suywwwwwzzxz.
-..sutxzxyyz..z..
-...wzz..twz.....
-........wzz.....
+█████ust████████
+█████uvt██ust███
+██s██usyysAutx██
+█uAsuvwwwwstz███
+█svuwwyttywwx███
+█ysswtssssywyyyt
+██ywyss██wwswstz
+██uwts████wuwwzz
+uuvwts████wuwz██
+suywysw██wwswx██
+twwywywwwwuwytx█
+███ywwsuuswwtwz█
+███suywwwwwzzxz█
+██sutxzxyyz██z██
+███wzz██twz█████
+████████wzz█████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 3
 pixels = """
-.....uust.......
-......uut..sy...
-..us.uvyyysvyx..
-.uAvsvwwwwuywz..
-.suuwwyttywwz...
-..yuwtssssywtt.t
-..uwyss..wwswutw
-uuvwts....wuwywz
-svywts....wuwwzz
-twtwysw..wwswz..
-w.tuwywwwwuwtx..
-...swwsuuswwttx.
-..svytwwwwwzwxz.
-..yyxzxyywz.zz..
-...xz..ttz......
-.......wxzz.....
+█████uust███████
+██████uut██sy███
+██us█uvyyysvyx██
+█uAvsvwwwwuywz██
+█suuwwyttywwz███
+██yuwtssssywtt█t
+██uwyss██wwswutw
+uuvwts████wuwywz
+svywts████wuwwzz
+twtwysw██wwswz██
+w█tuwywwwwuwtx██
+███swwsuuswwttx█
+██svytwwwwwzwxz█
+██yyxzxyywz█zz██
+███xz██ttz██████
+███████wxzz█████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 4
 pixels = """
-......uuyt......
-...s..uvst..s...
-..uvsuvsyyysut..
-.svvuuwwwwuuytx.
-..suwwyttywwtz..
-..uuwtssssywtx..
-uuvwyss..wwswytw
-uvswts....wuwsyx
-ysywts....wuwyxz
-ttywysw..wwswwzz
-..yuwywwwwuwtz..
-..suwwsuuswwtz..
-.suyttwwwwttwwz.
-..ttzxysywzzwz..
-...x..tyxz..z...
-......wxzz......
+██████uuyt██████
+███s██uvst██s███
+██uvsuvsyyysut██
+█svvuuwwwwuuytx█
+██suwwyttywwtz██
+██uuwtssssywtx██
+uuvwyss██wwswytw
+uvswts████wuwsyx
+ysywts████wuwyxz
+ttywysw██wwswwzz
+██yuwywwwwuwtz██
+██suwwsuuswwtz██
+█suyttwwwwttwwz█
+██ttzxysywzzwz██
+███x██tyxz██z███
+██████wxzz██████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 5
 pixels = """
-.......ustw.....
-...us..uvw......
-..uAuyuvytt.sy..
-..svuuwwwwusvyx.
-...swwyttywwyxz.
-u.uvwtssssywtz..
-uuvwyss..wwswx..
-suywts....wuwytw
-ttywts....wuwytx
-..ywysw..wwswwzz
-..suwywwwwuwwz.z
-.svywwsuuswwz...
-.yywztwwwwttwz..
-..xz.tuywzxtxz..
-......twz..xz...
-.....twzz.......
+███████ustw█████
+███us██uvw██████
+██uAuyuvytt█sy██
+██svuuwwwwusvyx█
+███swwyttywwyxz█
+u█uvwtssssywtz██
+uuvwyss██wwswx██
+suywts████wuwytw
+ttywts████wuwytx
+██ywysw██wwswwzz
+██suwywwwwuwwz█z
+█svywwsuuswwz███
+█yywztwwwwttwz██
+██xz█tuywzxtxz██
+██████twz██xz███
+█████twzz███████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 6
 pixels = """
-........ust.....
-...usy..uuw.....
-..sAvsyuvyw..s..
-...suswwwwyysuw.
-...uwwyttywwutz.
-uuuvwtssssywyxz.
-svswyss..wwswz..
-ttywts....wuwx..
-..ywts....wuwytw
-..swysw..wwswywz
-.uAswywwwwuwwzzz
-.sutwwsuuswwz...
-.ttzxywwwwytz...
-..x..yswzxtwxz..
-.....ytz..xzz...
-.....tzz........
+████████ust█████
+███usy██uuw█████
+██sAvsyuvyw██s██
+███suswwwwyysuw█
+███uwwyttywwutz█
+uuuvwtssssywyxz█
+svswyss██wwswz██
+ttywts████wuwx██
+██ywts████wuwytw
+██swysw██wwswywz
+█uAswywwwwuwwzzz
+█sutwwsuuswwz███
+█ttzxywwwwytz███
+██x██yswzxtwxz██
+█████ytz██xzz███
+█████tzz████████
 """
 
 [[animation.frame]]
 namespace = "gold"
 frame_index = 7
 pixels = """
-.....y..ust.....
-...uuy..uuyx....
-...svuyuvyx.....
-....suwwwwtt.st.
-.u.uwwyttywwsuw.
+█████y██ust█████
+███uuy██uuyx████
+███svuyuvyx█████
+████suwwwwtt█st█
+█u█uwwyttywwsuw█
 uAuvwtssssywywzz
-suywyss..wwswz..
-ttywts....wuwx..
-..ywts....wuwytw
-..uwysw..wwswytx
+suywyss██wwswz██
+ttywts████wuwx██
+██ywts████wuwytw
+██uwysw██wwswytx
 uuvywywwwwuwwzxz
-.ytzwwsuuswwz.z.
-.wx.tuwwwwtz....
-.....yywzxtwz...
-....ystz..xzz...
-.....wzz..x.....
+█ytzwwsuuswwz█z█
+█wx█tuwwwwtz████
+█████yywzxtwz███
+████ystz██xzz███
+█████wzz██x█████
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

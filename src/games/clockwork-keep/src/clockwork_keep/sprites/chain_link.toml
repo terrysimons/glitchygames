@@ -8,22 +8,22 @@ description = """One copper chain link of the Gear Works chain"""
 tags = ["background", "chain"]
 profile = "8-bit+"
 pixels = """
-...ab...
-..acdc..
-.ac..cd.
-.be..bc.
-ad....cd
-fg....bg
-bg....be
-bd....ce
-.cd..ag.
-.cc..ce.
-..ccde..
-...de...
+███ab███
+██acdc██
+█ac██cd█
+█be██bc█
+ad████cd
+fg████bg
+bg████be
+bd████ce
+█cd██ag█
+█cc██ce█
+██ccde██
+███de███
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
