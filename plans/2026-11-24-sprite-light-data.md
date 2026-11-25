@@ -303,6 +303,18 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     discovered by the engine (2.10; 10b question 2, decided).
 47. **(owner, 2026-11-25) The main sprite file is `<stem>.gg.toml`:** every sprite file renamed
     (2.11, Task 0a); old `.toml` names still load.
+48. **(owner, 2026-11-25) A palette entry may carry a `name`:** an optional label
+    (`[colors."f"] name = "flame"`), shown in Bitmappy's palette, QuickLook and the debug panels,
+    used in error messages ("flame (`f`) is missing from the palette"), given to the AI, and the
+    way gear swaps later match entries across palettes. Grids and property tables stay keyed by
+    the one-character glyph (one way to say each thing). The owner: "Yes", to keeping glyphs the
+    keys and names as labels.
+49. **(owner, 2026-11-25) Transparency follows alpha everywhere; hitboxes fit the visible pixels
+    by default:** only alpha 0 is invisible, the key is exactly (255, 0, 255, 0) on `█`, and
+    magenta's RGB is no longer reserved (this reverses 2.6b's reservation, to be rewritten);
+    a sprite with no collision data fits to its visible pixels. Collision data itself is designed
+    in [Collision data in sprite files](2026-11-25-collision-data-design.md); the clean-up and the
+    engine change are [Sprite clean-up](2026-11-25-sprite-cleanup.md) Tasks 4 and 5b.
 
 What this plan decides beyond those, each marked **(proposal)** where it appears and gathered in
 section 10 as questions: the depth scale (one level is one pixel), the glow formula (a blend that
