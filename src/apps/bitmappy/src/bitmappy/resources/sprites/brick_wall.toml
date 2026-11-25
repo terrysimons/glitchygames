@@ -41,6 +41,11 @@ III.ACDDbbg.cbbECDF.dAAccBb.MIII
 """
 
 [colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
 [colors."."]
 red = 32
 green = 10

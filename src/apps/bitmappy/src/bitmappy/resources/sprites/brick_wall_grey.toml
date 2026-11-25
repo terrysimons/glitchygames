@@ -41,6 +41,11 @@ HHr.hddddNd.EddNkdd.chkEDbN.LHJJ
 """
 
 [colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
 [colors."."]
 red = 26
 green = 26

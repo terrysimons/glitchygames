@@ -6,38 +6,38 @@ version = 1
 name = "GRAVE1.WAL"
 profile = "8-bit+"
 pixels = """
-00000000001111111111000000000000
-00000000012322424456100000000000
-00000001133332244556511000000000
-0000001323787799a9a9566100000000
-00001133338787799a9a966611000000
-00013328777777aaaabaaab56c100000
-001333877777799aabaaababcdd10000
-00133877999799aabbbbbbbabde10000
-00f73379999979ababbbabaaaegf0000
-00f72879ff79a9fff7bbbf7abhif0000
-00f7388f77f7aa7f77abf7f7biif0000
-00f7287f7f77bbbf7abaff77ciff0000
-00f7388ff77aabaf7aabf77jjiif0000
-00f7287f7f7af7fff7f7f7jjciff0000
-00f72777777a7777777777jccfif0000
-0017479799aajbjbjjccccccdif10000
-00142979799bbjbjbjjccccdcii10000
-0012499999aabbjjjjccdcdcdif10000
-00122999999bbjbjjcjccdcccii10000
-00124999a9aabbjjcjccdddcdii10000
-00142999999aabbjjjcdcdcccii10000
-001249a9a9aabbjjjjccdddddif10000
-00142a9a9aabbbbbbjjccddddfi10000
-00124aaababbbbjbjbjjcceehff10000
-00142aaaababbbbbbbjjjddeefi10000
-00124abababkjbjbjjjjcceehff10000
-0014llmmmkllbjkkkkknkddeefi10000
-001mmomolllmnkklklklkkkkkkn10000
-001opppmomoollmlmlmlmlmlmll10000
-001ppqopppppmmmomomomomomom10000
-001qrpqqqqrqpopopoppppppppp10000
-00111111111111111111111111110000
+██████████1111111111████████████
+█████████123224244561███████████
+███████1133332244556511█████████
+██████1323787799a9a95661████████
+████1133338787799a9a966611██████
+███13328777777aaaabaaab56c1█████
+██1333877777799aabaaababcdd1████
+██133877999799aabbbbbbbabde1████
+██f73379999979ababbbabaaaegf████
+██f72879ff79a9fff7bbbf7abhif████
+██f7388f77f7aa7f77abf7f7biif████
+██f7287f7f77bbbf7abaff77ciff████
+██f7388ff77aabaf7aabf77jjiif████
+██f7287f7f7af7fff7f7f7jjciff████
+██f72777777a7777777777jccfif████
+██17479799aajbjbjjccccccdif1████
+██142979799bbjbjbjjccccdcii1████
+██12499999aabbjjjjccdcdcdif1████
+██122999999bbjbjjcjccdcccii1████
+██124999a9aabbjjcjccdddcdii1████
+██142999999aabbjjjcdcdcccii1████
+██1249a9a9aabbjjjjccdddddif1████
+██142a9a9aabbbbbbjjccddddfi1████
+██124aaababbbbjbjbjjcceehff1████
+██142aaaababbbbbbbjjjddeefi1████
+██124abababkjbjbjjjjcceehff1████
+██14llmmmkllbjkkkkknkddeefi1████
+██1mmomolllmnkklklklkkkkkkn1████
+██1opppmomoollmlmlmlmlmlmll1████
+██1ppqopppppmmmomomomomomom1████
+██1qrpqqqqrqpopopoppppppppp1████
+██11111111111111111111111111████
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 26
 height = 32
 
 [colors]
-[colors."0"]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

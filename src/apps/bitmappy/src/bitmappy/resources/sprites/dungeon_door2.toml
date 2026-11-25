@@ -6,38 +6,38 @@ version = 1
 name = "DUNGEON2.WAL"
 profile = "8-bit+"
 pixels = """
-@@@@@@@@@aaaaaaaaaaaa@@@@@@@@@@@
-@@@@@@@aalllnnglkhlliaa@@@@@@@@@
-@@@@@aaimiiliikhhiiikkkaa@@@@@@@
-@@@@anlilllklkhiieklkihema@@@@@@
-@@aalikiiiiiheeddhhkkkhedmaa@@@@
-@alllihhiiihoommmihhheeddhlla@@@
-aalilemmkiikllkiiedmmmheddidaa@@
-akkkiikkiikaaaaaaaaihhddceklla@@
-akhkeehihiahhhhhhhhahddcmhhkha@@
-akhimmkiiah@@k@@k@@kahccmhhkea@@
-aikiimkhhac@@k@@k@@kahmmgihkka@@
-akhlhiiihac@@k@@k@@kahoiiehiea@@
-akikoolihac@@k@@k@@kakkhedeiea@@
-akkilkihhkaccccccccakhhedmiiia@@
-alilhoiheeiaaaaaaaakheecmgikea@@
-aniliimicdddhhilllidheddehekea@@
-annhhiidmhcmdehkkhooieddcdekka@@
-ankoolhhiecmmhhihokieecbcdekea@@
-anikolihhhehheehhkhhhdmmecckea@@
-allklkikiihdddeeeehiihhecbmika@@
-anilkhikkkemecdddedhihebbbmiea@@
-alilhoolkiiemmheedoiihcmmcmiea@@
-akkihogkiieekkhhedooidccdbmgea@@
-aliliiookhooliiihhiicommdcdhda@@
-alikhiioioglkhiiiihdogeecbbhca@@
-ahieokhkhkjjjojjjjddehccbbbdca@@
-alihokheeehjjjooooooohdcbbbhca@@
-alihoieheddjjjjiiiiijedcbmdhca@@
-ahooiedhdbmjjjjeeeejjebbbmddca@@
-alikhhhecbmooojedddefcmmmgdhca@@
-aldjjjhdcdhjjooeccddddeffecdcaa@
-@aaaaaaaaaaaaaaaaaaaaaaaaaaaa@@@
+█████████aaaaaaaaaaaa███████████
+███████aalllnnglkhlliaa█████████
+█████aaimiiliikhhiiikkkaa███████
+████anlilllklkhiieklkihema██████
+██aalikiiiiiheeddhhkkkhedmaa████
+█alllihhiiihoommmihhheeddhlla███
+aalilemmkiikllkiiedmmmheddidaa██
+akkkiikkiikaaaaaaaaihhddceklla██
+akhkeehihiahhhhhhhhahddcmhhkha██
+akhimmkiiah██k██k██kahccmhhkea██
+aikiimkhhac██k██k██kahmmgihkka██
+akhlhiiihac██k██k██kahoiiehiea██
+akikoolihac██k██k██kakkhedeiea██
+akkilkihhkaccccccccakhhedmiiia██
+alilhoiheeiaaaaaaaakheecmgikea██
+aniliimicdddhhilllidheddehekea██
+annhhiidmhcmdehkkhooieddcdekka██
+ankoolhhiecmmhhihokieecbcdekea██
+anikolihhhehheehhkhhhdmmecckea██
+allklkikiihdddeeeehiihhecbmika██
+anilkhikkkemecdddedhihebbbmiea██
+alilhoolkiiemmheedoiihcmmcmiea██
+akkihogkiieekkhhedooidccdbmgea██
+aliliiookhooliiihhiicommdcdhda██
+alikhiioioglkhiiiihdogeecbbhca██
+ahieokhkhkjjjojjjjddehccbbbdca██
+alihokheeehjjjooooooohdcbbbhca██
+alihoieheddjjjjiiiiijedcbmdhca██
+ahooiedhdbmjjjjeeeejjebbbmddca██
+alikhhhecbmooojedddefcmmmgdhca██
+aldjjjhdcdhjjooeccddddeffecdcaa█
+█aaaaaaaaaaaaaaaaaaaaaaaaaaaa███
 """
 
 [sprite.hitbox]
@@ -47,6 +47,11 @@ width = 31
 height = 32
 
 [colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
 [colors."a"]
 red = 6
 green = 6
@@ -121,9 +126,4 @@ blue = 115
 red = 138
 green = 77
 blue = 36
-
-[colors."@"]
-red = 255
-green = 0
-blue = 255
 

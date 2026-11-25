@@ -123,6 +123,11 @@ pixels = """
 """
 
 [colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
 [colors."0"]
 red = 5
 green = 4

@@ -6,9 +6,9 @@ version = 1
 name = "HEDGE.WAL"
 profile = "8-bit+"
 pixels = """
-..iihHIIIHHhijjjjjjiihHHHHhi....
-.i873tLdddlhgDji454XPPpOLHloh...
-i454eyGnddCDDD44VuT1WPxxzzwq6H..
+██iihHIIIHHhijjjjjjiihHHHHhi████
+█i873tLdddlhgDji454XPPpOLHloh███
+i454eyGnddCDDD44VuT1WPxxzzwq6H██
 j888y9NnJdCDDX44XPuT3YR2260Sz6II
 j887VNeLGdCCDTVVsMPTsPl0zxvOzS6A
 j41VPHwxSvxZ51MMh58587Yvtqx22zSA
@@ -32,12 +32,12 @@ HvwSy9N@2xRMoMKgeyYMUWsM155ZppTa
 HxtndNe00xrYZYTYy9NPCCRssWTTMcMa
 HRplddw0zqnwYWW1VNelplMMoPMCacCa
 HMHacAHLLwSw3513ZsgplfclGcaaaCbb
-HGppnfJLLdAGOpMgsMbfcaaCcaaaab..
-.HWMMCacdOOntpo74QDbbbbaaaaaa...
-..HabbaaaSnHHHUXQibbbbbbaaAA....
-.........EBBmmmmBBBBE...........
-..........EmmmmBBBBE............
-...........EEEEEEEE.............
+HGppnfJLLdAGOpMgsMbfcaaCcaaaab██
+█HWMMCacdOOntpo74QDbbbbaaaaaa███
+██HabbaaaSnHHHUXQibbbbbbaaAA████
+█████████EBBmmmmBBBBE███████████
+██████████EmmmmBBBBE████████████
+███████████EEEEEEEE█████████████
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 32
 height = 32
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
