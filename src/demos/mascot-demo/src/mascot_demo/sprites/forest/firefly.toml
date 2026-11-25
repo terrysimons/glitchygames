@@ -1,0 +1,56 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "firefly"
+profile = "8-bit+"
+
+[[animation]]
+namespace = "flicker"
+frame_interval = 0.1
+loop = true
+
+[[animation.frame]]
+namespace = "flicker"
+frame_index = 0
+pixels = """
+█████
+█whw█
+██l██
+██l██
+█████
+"""
+
+[[animation.frame]]
+namespace = "flicker"
+frame_index = 1
+pixels = """
+█████
+██h██
+w█l█w
+██l██
+█████
+"""
+
+[colors]
+[colors."h"]
+red = 184
+green = 248
+blue = 24
+
+[colors."l"]
+red = 216
+green = 248
+blue = 120
+
+[colors."w"]
+red = 188
+green = 188
+blue = 188
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

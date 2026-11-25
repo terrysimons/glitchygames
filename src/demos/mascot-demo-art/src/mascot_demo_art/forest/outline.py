@@ -9,7 +9,9 @@ the palette has, even where that is a long step (the palette has no gray between
 and (124, 124, 124)).
 
 CIELAB from sRGB with the D65 white point, as in IEC 61966-2-1 (sRGB) and CIE 15 (CIELAB):
-https://en.wikipedia.org/wiki/SRGB and https://en.wikipedia.org/wiki/CIELAB_color_space.
+https://en.wikipedia.org/wiki/SRGB and https://en.wikipedia.org/wiki/CIELAB_color_space. The
+sRGB transfer curve is the engine's own (``glitchygames.lighting.color.srgb_to_linear``), the one
+every lighting stage uses, so the outline rule and the light agree on what linear light is.
 """
 
 from __future__ import annotations
@@ -17,7 +19,10 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Final
 
+import numpy as np
+
 from glitchygames.color.palette import NES, ColorPalette
+from glitchygames.lighting.color import srgb_to_linear
 
 if TYPE_CHECKING:
     from mascot_demo_art.forest.pieces import RGB
@@ -27,11 +32,6 @@ type Lab = tuple[float, float, float]
 # The NES master palette's size: the engine's list holds fewer (55), so the rest answer None
 NES_PALETTE_SIZE: Final = 64
 CHANNEL_MAXIMUM: Final = 255
-# sRGB's transfer function (IEC 61966-2-1): below the threshold it is linear
-SRGB_LINEAR_THRESHOLD: Final = 0.04045
-SRGB_LINEAR_SLOPE: Final = 12.92
-SRGB_OFFSET: Final = 0.055
-SRGB_EXPONENT: Final = 2.4
 # Linear sRGB to CIE XYZ (D65), one row per X, Y, Z
 SRGB_TO_XYZ: Final = (
     (0.4124, 0.3576, 0.1805),
@@ -75,11 +75,8 @@ def lab_color(*, color: RGB) -> Lab:
         Its L* (0 black to 100 white), a* and b*.
 
     """
-    linear = [_linear_channel(value=channel / CHANNEL_MAXIMUM) for channel in color]
-    x, y, z = (
-        sum(weight * value for weight, value in zip(row, linear, strict=True))
-        for row in SRGB_TO_XYZ
-    )
+    linear = srgb_to_linear(values=np.array(color, dtype=np.float64) / CHANNEL_MAXIMUM)
+    x, y, z = (float(value) for value in np.array(SRGB_TO_XYZ) @ linear)
     f_x = _lab_f(t=x / WHITE_X)
     f_y = _lab_f(t=y)
     f_z = _lab_f(t=z / WHITE_Z)
@@ -115,18 +112,6 @@ def outline_color(*, base: RGB) -> RGB:
         message = f'{base}: no NES color is darker'
         raise ValueError(message)
     return min(darker, key=lambda color: color_distance(first=base, second=color))
-
-
-def _linear_channel(*, value: float) -> float:
-    """Return an sRGB channel (0 to 1) as linear light.
-
-    Returns:
-        The linear value.
-
-    """
-    if value <= SRGB_LINEAR_THRESHOLD:
-        return value / SRGB_LINEAR_SLOPE
-    return ((value + SRGB_OFFSET) / (1 + SRGB_OFFSET)) ** SRGB_EXPONENT
 
 
 def _lab_f(*, t: float) -> float:

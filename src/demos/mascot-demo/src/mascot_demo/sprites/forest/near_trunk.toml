@@ -1,0 +1,122 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "near_trunk"
+profile = "8-bit+"
+pixels = """
+███dddddddddd███
+███daaaadaaad███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaaad███
+███dadaaaaaad███
+███dadaadaaad███
+███dadaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaaad███
+███daaaadaaad███
+███daaaaaaaad███
+███daaaaaaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaaad███
+███daaaadaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███dadaaaaadd███
+███dadaaaaadd███
+███dadaaaaaad███
+███dadaaaaaad███
+███dadaaaaaad███
+███dadaaaaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███daaaadaadd███
+███dadaadaadd███
+███dadaadaadd███
+███dadaadaadd███
+███dadaadaaad███
+███dadaadaaad███
+███dadaaaaaad███
+███dadaaaaaad███
+███dadaaaaaad███
+███daaaaaaaad███
+███daaaaaaaad███
+███dadaaaaaad███
+███dadaadaaad███
+███dadaadaaad███
+███dadaadaaad███
+███dadaadaaad███
+██daaaaadaaaad██
+██daaaaaaaaaad██
+██daaaaaaaadad██
+█daaaaaaaaadaad█
+█daaaaaaaaadaad█
+daaaaaaaaaadaaad
+daaaaaaaaaaaaaad
+█dddaaaaaaaaddd█
+████dddddddd████
+"""
+
+[colors]
+[colors."a"]
+red = 252
+green = 160
+blue = 68
+
+[colors."d"]
+red = 172
+green = 124
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

@@ -1,0 +1,42 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "fern"
+profile = "8-bit+"
+pixels = """
+███████████d████████████
+██████████dad███████████
+█████████dadad██████████
+███d██d██dadad██d██d████
+███dddd██dadad██dddd████
+███dddaddaadaaddaddd████
+███daadaaaadaaaadaad████
+████daaddaadaaddaad█████
+█████daaddadaddaad██████
+█████daaadaaadaaad██████
+███ddaaaadaaadaaaadd████
+██daaddddaaaaaddddaad███
+█daddaaaaadadaaaaaddad██
+██ddaddddadddaddddadd███
+████d████dd█dd████d█████
+█████████d███d██████████
+"""
+
+[colors]
+[colors."a"]
+red = 0
+green = 168
+blue = 0
+
+[colors."d"]
+red = 0
+green = 120
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

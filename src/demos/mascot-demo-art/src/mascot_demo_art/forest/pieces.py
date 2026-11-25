@@ -1,10 +1,11 @@
 """The forest's pieces: what each one is, the canvas it is drawn on and the art it gives.
 
 A ``ForestPiece`` names a piece (its file stem), its size in native pixels, its layer in the
-forest and whether mode A lights it (the design's 5.3: the backdrop is never lit; the floor and
-the near pieces are). ``FOREST_PIECES`` lists every piece the build writes. Each piece is drawn on
-a ``PieceCanvas`` in its own coordinates, (0, 0) its top-left pixel, and its drawing gives a
-``PieceArt``: its rows of glyphs and the color of each glyph.
+forest and whether mode A lights it (the design's 5.3: the backdrop is never lit, nor in mode A
+the far trunk; the floor, the near pieces and the firefly are). ``FOREST_PIECES`` lists every
+piece the build writes. Each piece is drawn on a ``PieceCanvas`` in its own coordinates, (0, 0)
+its top-left pixel, and its drawing gives a ``PieceArt`` (its rows of glyphs and the color of each
+glyph) or, for a piece that moves (the firefly), a ``PieceAnimation`` (its frames).
 
 The colors are the NES palette's as the engine lists them (``glitchygames/color/resources/
 nes.palette``), with the magenta transparency key: the forest is 8-bit+ art (the NES's 64-color
@@ -36,6 +37,10 @@ MOSS_GREEN: Final[RGB] = (0, 184, 0)  # 35
 TEAL: Final[RGB] = (0, 136, 136)  # 17
 TAN: Final[RGB] = (252, 160, 68)  # 30
 LIGHT_GRAY: Final[RGB] = (188, 188, 188)  # 31
+LEAF_GREEN: Final[RGB] = (0, 168, 0)  # 16
+SEA_GREEN: Final[RGB] = (0, 168, 68)  # 18
+YELLOW_GREEN: Final[RGB] = (184, 248, 24)  # 19
+PALE_YELLOW_GREEN: Final[RGB] = (216, 248, 120)  # 20
 
 
 class ForestLayer(enum.StrEnum):
@@ -89,6 +94,25 @@ class PieceArt(BaseModel):
     palette: tuple[tuple[str, RGB], ...]
 
 
+class PieceAnimation(BaseModel):
+    """A moving piece's drawing: one looping animation's frames, and each glyph's color.
+
+    Attributes:
+        namespace: The animation's name in the sprite file (the firefly's ``flicker``).
+        frame_interval: Seconds each frame shows.
+        frames: The frames, each the piece's ``height`` rows of ``width`` glyphs.
+        palette: (glyph, (red, green, blue)) pairs, sorted by glyph, as ``PieceArt``'s.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    namespace: str
+    frame_interval: Annotated[float, Field(gt=0)]
+    frames: tuple[tuple[str, ...], ...]
+    palette: tuple[tuple[str, RGB], ...]
+
+
 BACKDROP: Final = ForestPiece(
     name='backdrop', width=320, height=180, lit_in_mode_a=False, layer=ForestLayer.BACKDROP
 )
@@ -101,8 +125,39 @@ ROOTS: Final = ForestPiece(
 STONES: Final = ForestPiece(
     name='stones', width=8, height=6, lit_in_mode_a=True, layer=ForestLayer.FLOOR
 )
-# Every piece the build writes, back to front
-FOREST_PIECES: Final[tuple[ForestPiece, ...]] = (BACKDROP, MOSS, ROOTS, STONES)
+# The full-height trunks stand in front of the backdrop's tree line. The far one is lit only in
+# mode B (in mode A it carries the night tint); the near one stands among the owl and the props
+FAR_TRUNK: Final = ForestPiece(
+    name='far_trunk', width=16, height=96, lit_in_mode_a=False, layer=ForestLayer.FAR
+)
+NEAR_TRUNK: Final = ForestPiece(
+    name='near_trunk', width=16, height=96, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+)
+STUMP: Final = ForestPiece(
+    name='stump', width=24, height=20, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+)
+FERN: Final = ForestPiece(
+    name='fern', width=24, height=16, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+)
+LEAF_CLUSTER: Final = ForestPiece(
+    name='leaf_cluster', width=32, height=24, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+)
+FIREFLY: Final = ForestPiece(
+    name='firefly', width=5, height=5, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+)
+# Every piece the build writes, back to front (the middle layer is depth-sorted in the demo)
+FOREST_PIECES: Final[tuple[ForestPiece, ...]] = (
+    BACKDROP,
+    FAR_TRUNK,
+    MOSS,
+    ROOTS,
+    STONES,
+    NEAR_TRUNK,
+    STUMP,
+    FERN,
+    LEAF_CLUSTER,
+    FIREFLY,
+)
 
 
 class PieceCanvas:

@@ -21,9 +21,12 @@ src/mascot_demo_art/
                        pieces.py (each piece, FOREST_PIECES, the canvas a piece is drawn on),
                        backdrop.py (the night clearing in three-quarter view, shading painted
                        in), ground.py (moss, roots and stones seen from above, drawn flat for
-                       the light), outline.py (a lit piece's outline: the darker NES color
-                       nearest its base by CIELAB distance), noise.py (deterministic hash and
-                       value noise) and build.py (their files)
+                       the light), trees.py (the far and near trunks, the stump, the fern and
+                       the leaf cluster in three-quarter view, drawn flat), firefly.py (its
+                       glowing body, FIREFLY_GLOW_COLORS, and its two-frame wing flicker),
+                       outline.py (a lit piece's outline: the darker NES color nearest its
+                       base by CIELAB distance), noise.py (deterministic hash and value noise)
+                       and build.py (their files)
   owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
                        OwlFrame, each owl's frame; its writer (checked_sprite_text) writes the
                        forest's files too
@@ -112,10 +115,13 @@ the test's own process, so coverage sees it:
   `add_owls_to_demo` (against a temporary copy of the four files).
 - `test_mascot_demo_art_forest.py` rebuilds every forest piece and requires its file to equal the
   shipped one, and keeps the pieces' rules: the backdrop fills the 320x180 forest, opaque, a
-  clearing seen from above at an angle (a high tree line, the floor at least 70% of it); each lit
-  piece holds at most four colors with the key, its edges the same on opposite sides (no baked
-  light direction), its outline the darker NES color nearest its base; the floor's front has no
-  black holes; every color is the NES palette's.
+  clearing seen from above at an angle (a high tree line, the floor at least 70% of it); each
+  piece a mode lights (all but the backdrop and the glowing firefly) holds at most four colors
+  with the key, its edges the same on opposite sides (no baked light direction), its outline the
+  darker NES color nearest its base; a trunk is full height on a foot wider than its bark, the
+  leaf cluster an oval crown; the firefly's `flicker` has two 5x5 frames, each with every glow
+  color, its wings moving; the floor's front has no black holes; every color is the NES
+  palette's.
 - `test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools and the clipping
   measurement, every owl measured and every pose preview drawn.
 - `test_mascot_demo_art_entry_points.py` runs each tool once as `python -m`, in a child process,

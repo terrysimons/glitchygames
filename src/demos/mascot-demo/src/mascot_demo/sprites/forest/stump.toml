@@ -1,0 +1,46 @@
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "stump"
+profile = "8-bit+"
+pixels = """
+████████████████████████
+██████dddddddddddd██████
+████ddaaddddddddaadd████
+███daaddaaaddaaaddaad███
+██daaddaadddaddaaddaad██
+██ddaddaaddaaddaaddadd██
+██dddaddaaaddaaaddaddd██
+██dadddaddddddddadddad██
+██daaadddddaadddddaaad██
+██daaaaaaadaaaaaaaaaad██
+██daaaaaaadaaaaaaaaaad██
+██daaaaaaadaaaaaaaaaad██
+██daaaaaaadaaadaaaaaad██
+██daaaaaaaaaaadaaaaaad██
+██daaaaaaaaaaadaaaaaad██
+█daaaaaaaaaaaadaaaaaaad█
+daaaaaaaaaaaaadaaaaaaaad
+█ddaaaaaaadaaadaaaaaadd█
+███ddddaaadaaadaaaddd███
+██████dddddddddddd██████
+"""
+
+[colors]
+[colors."a"]
+red = 252
+green = 160
+blue = 68
+
+[colors."d"]
+red = 172
+green = 124
+blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+

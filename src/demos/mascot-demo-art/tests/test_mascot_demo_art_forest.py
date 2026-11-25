@@ -4,8 +4,11 @@ Each forest piece (``mascot_demo_art.forest``) is drawn in this process and its 
 the one the demo ships (``src/demos/mascot-demo/src/mascot_demo/sprites/forest/<piece>.toml``).
 The backdrop fills the forest's 320x180 native pixels, opaque, its night shading baked in, and is
 a clearing seen in three-quarter view: a high tree line, the floor below it most of the picture.
-The pieces the light may reach are stored flat (a base color and edges no lighter on one side
-than another, the key), so the light gives them their shape. Every color is one of the NES
+The pieces the light may reach (in mode A or B: every piece but the backdrop) are stored flat (a
+base color and edges no lighter on one side than another, the key), so the light gives them their
+shape; the firefly glows instead, its body in light yellow-greens, its wings flickering on two
+frames. Trees and props are seen from above at an angle too: a trunk shows its bark and a
+foreshortened foot, a leaf cluster is a crown seen from above. Every color is one of the NES
 palette's, the 8-bit+ profile's (the NES's 64-color master palette) own colors as the engine
 lists them. The build's command line,
 run as ``python -m``, is tested in test_mascot_demo_art_entry_points.py.
@@ -26,6 +29,7 @@ from mascot_demo_art import demo_files
 from mascot_demo_art.forest import build
 from mascot_demo_art.forest.backdrop import BLACK_GLYPH, tree_line_row
 from mascot_demo_art.forest.build import ForestSpriteError, piece_sprite_text
+from mascot_demo_art.forest.firefly import FIREFLY_GLOW_COLORS
 from mascot_demo_art.forest.outline import (
     color_distance,
     lab_color,
@@ -36,6 +40,7 @@ from mascot_demo_art.forest.pieces import (
     FOREST_PIECES,
     ForestLayer,
     ForestPiece,
+    PieceAnimation,
     PieceArt,
     PieceCanvas,
 )
@@ -69,6 +74,19 @@ OUTLINE_MOST_DISTANCE = 26.0
 OPPOSITE_STEPS = (((0, -1), (0, 1)), ((-1, 0), (1, 0)))
 MAGENTA = (255, 0, 255)
 PIECE_NAMES = [piece.name for piece in FOREST_PIECES]
+# The pieces stored flat: every piece some mode lights (A, or only B: the far trunk), so every one
+# but the backdrop (never lit, its shading painted in) and the firefly (it glows; its body is
+# declared emissive in the demo, so the light never shades it)
+FLAT_PIECES = [
+    piece
+    for piece in FOREST_PIECES
+    if piece.layer is not ForestLayer.BACKDROP and piece.name != 'firefly'
+]
+# The firefly (the design's 5.2): a 5x5 sprite whose flicker animation has two frames
+FIREFLY_SIZE = 5
+FIREFLY_FRAME_COUNT = 2
+# CIELAB of sRGB red (255, 0, 0), D65: (L*, a*, b*)
+RED_LAB = (53.24, 80.09, 67.20)
 
 
 def piece_document(*, piece: ForestPiece) -> dict:
@@ -140,11 +158,9 @@ def test_the_backdrop_fills_the_native_forest():
     )
 
 
-@pytest.mark.parametrize(
-    'piece', [piece for piece in FOREST_PIECES if piece.lit_in_mode_a], ids=lambda piece: piece.name
-)
+@pytest.mark.parametrize('piece', FLAT_PIECES, ids=lambda piece: piece.name)
 def test_lit_pieces_are_stored_flat(piece):
-    """A lit piece holds at most its base, a darker and a lighter edge, and the key."""
+    """A piece some mode lights holds at most its base, a darker and a lighter edge, and the key."""
     rows = piece_rows(piece=piece)
     colors = piece_document(piece=piece)['colors']
 
@@ -154,9 +170,7 @@ def test_lit_pieces_are_stored_flat(piece):
     assert len(colors) <= FLAT_PIECE_MAXIMUM_COLORS
 
 
-@pytest.mark.parametrize(
-    'piece', [piece for piece in FOREST_PIECES if piece.lit_in_mode_a], ids=lambda piece: piece.name
-)
+@pytest.mark.parametrize('piece', FLAT_PIECES, ids=lambda piece: piece.name)
 def test_lit_pieces_carry_no_light_direction_in_their_edges(piece):
     """A lit piece's top and bottom rims use the same glyphs, and so do its left and right.
 
@@ -258,9 +272,7 @@ def lit_piece_base_and_outline(*, piece: ForestPiece) -> tuple[tuple, tuple]:
     return base, outline
 
 
-@pytest.mark.parametrize(
-    'piece', [piece for piece in FOREST_PIECES if piece.lit_in_mode_a], ids=lambda piece: piece.name
-)
+@pytest.mark.parametrize('piece', FLAT_PIECES, ids=lambda piece: piece.name)
 def test_a_lit_pieces_outline_is_the_darker_nes_color_nearest_its_base(piece):
     """No NES color darker than the base is nearer to it than the outline, and that is close."""
     base, outline = lit_piece_base_and_outline(piece=piece)
@@ -283,6 +295,11 @@ def test_a_lit_pieces_outline_is_the_darker_nes_color_nearest_its_base(piece):
 def test_lab_lightness_matches_the_cielab_reference_values(color, lightness):
     """L* of white, black, mid gray (119: L* 50) and sRGB blue (L* 32.3), to 0.1."""
     assert lab_color(color=color)[0] == pytest.approx(lightness, abs=0.1)
+
+
+def test_lab_color_matches_the_cielab_reference_for_red():
+    """Pure sRGB red is about (53.24, 80.09, 67.20) in CIELAB: L*, a* and b* each within 0.1."""
+    assert lab_color(color=(255, 0, 0)) == pytest.approx(RED_LAB, abs=0.1)
 
 
 def test_the_outline_rule_picks_the_next_green_and_refuses_black():
@@ -321,25 +338,128 @@ def test_every_piece_declares_the_8_bit_plus_profile_and_its_name(piece):
     assert document['sprite']['name'] == piece.name
 
 
-def test_the_backdrop_is_never_lit_and_the_floor_is_lit_in_mode_a():
-    """The backdrop is the backdrop layer and unlit; moss, roots and stones are the lit floor."""
+def test_each_piece_has_its_layer_and_mode_a_lights_all_but_the_backdrop_and_far_trunk():
+    """The backdrop and far trunk are unlit in mode A; the floor and the middle layer are lit."""
     layers = {piece.name: (piece.layer, piece.lit_in_mode_a) for piece in FOREST_PIECES}
 
     assert layers == {
         'backdrop': (ForestLayer.BACKDROP, False),
+        'far_trunk': (ForestLayer.FAR, False),
         'moss': (ForestLayer.FLOOR, True),
         'roots': (ForestLayer.FLOOR, True),
         'stones': (ForestLayer.FLOOR, True),
+        'near_trunk': (ForestLayer.MIDDLE, True),
+        'stump': (ForestLayer.MIDDLE, True),
+        'fern': (ForestLayer.MIDDLE, True),
+        'leaf_cluster': (ForestLayer.MIDDLE, True),
+        'firefly': (ForestLayer.MIDDLE, True),
     }
 
 
-def test_the_floor_pieces_have_their_sizes():
-    """Moss 32x12, roots 24x8, stones 8x6 (the brief's sizes)."""
+def test_the_pieces_have_their_sizes():
+    """Every piece's size in native pixels (the brief's sizes)."""
     sizes = {piece.name: (piece.width, piece.height) for piece in FOREST_PIECES}
 
-    assert sizes['moss'] == (32, 12)
-    assert sizes['roots'] == (24, 8)
-    assert sizes['stones'] == (8, 6)
+    assert sizes == {
+        'backdrop': (320, 180),
+        'far_trunk': (16, 96),
+        'moss': (32, 12),
+        'roots': (24, 8),
+        'stones': (8, 6),
+        'near_trunk': (16, 96),
+        'stump': (24, 20),
+        'fern': (24, 16),
+        'leaf_cluster': (32, 24),
+        'firefly': (5, 5),
+    }
+
+
+def solid_columns(*, row: str) -> int:
+    """Return how many pixels of a row are solid (not the transparency key).
+
+    Returns:
+        The count.
+
+    """
+    return sum(glyph != TRANSPARENCY_KEY_GLYPH for glyph in row)
+
+
+@pytest.mark.parametrize('name', ['far_trunk', 'near_trunk'])
+def test_a_trunk_is_full_height_bark_on_a_foreshortened_foot(name):
+    """A trunk fills its piece top to bottom, and its foot, seen from above, is wider than its bark.
+
+    Three-quarter view: the bark front runs the piece's height (row 0 solid), and where it meets
+    the ground the foot spreads into the ground plane, wider than the bark above it.
+    """
+    rows = piece_rows(piece=named_piece(name=name))
+    bark = solid_columns(row=rows[len(rows) // 2])
+    foot = max(solid_columns(row=row) for row in rows[-6:])
+
+    assert all(solid_columns(row=row) > 0 for row in rows)
+    assert foot > bark
+
+
+def test_the_leaf_cluster_is_a_crown_seen_from_above():
+    """Its solid pixels form an oval: wider than tall, widest across its middle rows."""
+    rows = piece_rows(piece=named_piece(name='leaf_cluster'))
+    solid = [index for index, row in enumerate(rows) if solid_columns(row=row) > 0]
+    widths = [solid_columns(row=row) for row in rows]
+    widest = max(widths)
+    spread = max(
+        sum(glyph != TRANSPARENCY_KEY_GLYPH for glyph in column)
+        for column in zip(*rows, strict=True)
+    )
+
+    assert widest > len(solid)
+    assert widest > spread
+    assert widths.index(widest) in range(len(rows) // 4, 3 * len(rows) // 4)
+    assert widths[solid[0]] < widest
+    assert widths[solid[-1]] < widest
+
+
+def test_the_firefly_flickers_on_two_frames():
+    """Its ``flicker`` animation has two 5x5 frames, each holding every glow color, wings moving.
+
+    The body's glyphs (those colored in ``FIREFLY_GLOW_COLORS``) stay put; the other pixels (the
+    wings) are not where they were.
+    """
+    document = piece_document(piece=named_piece(name='firefly'))
+    (animation,) = document['animation']
+    frames = [frame['pixels'].strip('\n').split('\n') for frame in animation['frame']]
+    colors = {
+        glyph: (color['red'], color['green'], color['blue'])
+        for glyph, color in document['colors'].items()
+    }
+    glow_glyphs = {glyph for glyph, color in colors.items() if color in FIREFLY_GLOW_COLORS}
+
+    def cells(rows: list[str], *, glow: bool) -> set[tuple[int, int, str]]:
+        return {
+            (x, y, glyph)
+            for y, row in enumerate(rows)
+            for x, glyph in enumerate(row)
+            if glyph != TRANSPARENCY_KEY_GLYPH and (glyph in glow_glyphs) == glow
+        }
+
+    assert animation['namespace'] == 'flicker'
+    assert len(frames) == FIREFLY_FRAME_COUNT
+    for rows in frames:
+        assert len(rows) == FIREFLY_SIZE
+        assert {len(row) for row in rows} == {FIREFLY_SIZE}
+        assert {colors[glyph] for row in rows for glyph in row} >= set(FIREFLY_GLOW_COLORS)
+    assert len(cells(frames[0], glow=True)) == 3
+    assert cells(frames[0], glow=True) == cells(frames[1], glow=True)
+    assert cells(frames[0], glow=False)
+    assert cells(frames[0], glow=False).isdisjoint(cells(frames[1], glow=False))
+
+
+def test_the_firefly_glows_in_light_yellow_greens():
+    """The glow colors are NES colors, light (L* above 85) and yellow-green (a* < 0 < b*)."""
+    assert FIREFLY_GLOW_COLORS
+    for color in FIREFLY_GLOW_COLORS:
+        lightness, green_to_red, blue_to_yellow = lab_color(color=color)
+        assert color in nes_palette_colors()
+        assert lightness > 85
+        assert green_to_red < 0 < blue_to_yellow
 
 
 def test_a_forest_piece_is_frozen_and_refuses_unknown_fields():
@@ -389,6 +509,21 @@ def test_art_giving_a_glyph_two_colors_is_refused():
         build.piece_file_text(piece=piece, art=twice)
     with pytest.raises(ForestSpriteError, match='more than one color'):
         build.piece_file_text(piece=piece, art=keyed)
+
+
+def test_an_animation_with_a_frame_of_the_wrong_size_is_refused():
+    """Each frame of a moving piece is checked against the piece's size, as a still piece is."""
+    piece = named_piece(name='firefly')
+    rows = tuple('a' * piece.width for _ in range(piece.height))
+    animation = PieceAnimation(
+        namespace='flicker',
+        frame_interval=0.1,
+        frames=(rows, rows[:-1]),
+        palette=(('a', (0, 0, 0)),),
+    )
+
+    with pytest.raises(ForestSpriteError, match='firefly: not 5x5'):
+        build.piece_file_text(piece=piece, art=animation)
 
 
 def test_art_with_more_colors_than_the_profile_allows_is_refused():
