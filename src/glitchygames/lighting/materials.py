@@ -33,6 +33,11 @@ How a source is matched, with plain string comparisons (no filesystem call per m
 
 A sprite that is not an `AnimatedSprite` (a `BitmappySprite`) keeps no source and never glows.
 
+The matching is shared: `declaration_for_sprite` picks a sprite's declaration from any
+declarations made per class and source (`DeclaredForSource`), and `declared_source_path` resolves
+a declared name, so the per-sprite ambient (`glitchygames.lighting.ambient`) matches exactly as
+glow does.
+
 The declarations are per running game: an engine context slot (glitchygames.engine_context), so
 one game's glow never reaches another game running in the same process (the Arcade). The slot
 holds a tuple of frozen declarations that `set_emissive` replaces whole, never changes in place.
@@ -42,7 +47,7 @@ from __future__ import annotations
 
 import functools
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Self
+from typing import TYPE_CHECKING, Annotated, Protocol, Self
 
 import numpy as np
 import pydantic
@@ -54,7 +59,7 @@ from glitchygames.lighting.parameters import LayeredParameters, ParameterLayer
 from glitchygames.sprites.animated import AnimatedSprite
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Sequence
 
     from glitchygames.lighting.regions import RegionMap
     from glitchygames.sprites.root_sprite import RootSprite
@@ -221,6 +226,77 @@ GLOW_DECLARATIONS_SLOT: ContextSlot[_GlowDeclarations] = ContextSlot(
 )
 
 
+class DeclaredForSource(Protocol):
+    """A declaration made for the sprites of one class loaded from one source (glow, ambient)."""
+
+    @property
+    def sprite_class(self) -> type[AnimatedSprite]:
+        """The class declared for; its subclasses match too."""
+        ...
+
+    @property
+    def source_name(self) -> str:
+        """The source as declared, which a sprite not loaded from a file matches exactly."""
+        ...
+
+    @property
+    def source_path(self) -> str:
+        """The declared name resolved as a path, which a file's `source_path` matches."""
+        ...
+
+
+def declared_source_path(*, source_name: str) -> str:
+    """Resolve a declared source name as a path, now, whether or not the file exists yet.
+
+    Args:
+        source_name (str): The name as declared (a relative one resolves against the working
+            directory now).
+
+    Returns:
+        str: The resolved absolute path in forward slashes.
+
+    """
+    return Path(source_name).resolve(strict=False).as_posix()
+
+
+def declaration_for_sprite[DeclarationT: DeclaredForSource](
+    *, sprite: RootSprite, declarations: Sequence[DeclarationT]
+) -> DeclarationT | None:
+    """Return the declaration that applies to a sprite, by its source and its class.
+
+    A declaration matches a sprite loaded from its source (the sprite's `source_path`, else its
+    exact `source_name`) whose class is the declared class or a subclass. Among those, the one for
+    the class nearest the sprite's own in its method resolution order wins; for one class, the
+    declaration last in `declarations` wins (two spellings of one file). See the module docstring.
+
+    Args:
+        sprite (RootSprite): The sprite. Only an `AnimatedSprite` keeps a source; any other
+            sprite matches nothing.
+        declarations (Sequence[DeclarationT]): The declarations, in the order they were set.
+
+    Returns:
+        DeclarationT | None: The declaration, or None when none applies.
+
+    """
+    if not isinstance(sprite, AnimatedSprite):
+        return None
+    source_path = sprite.source_path
+    declared_for_source = {
+        declaration.sprite_class: declaration
+        for declaration in declarations
+        if (
+            declaration.source_path == source_path
+            if source_path is not None
+            else declaration.source_name == sprite.source_name
+        )
+    }
+    for sprite_class in type(sprite).__mro__:
+        declaration = declared_for_source.get(sprite_class)
+        if declaration is not None:
+            return declaration
+    return None
+
+
 def set_emissive(
     *,
     sprite_class: type[AnimatedSprite],
@@ -249,7 +325,7 @@ def set_emissive(
     declaration = GlowDeclaration(
         sprite_class=sprite_class,
         source_name=source_name,
-        source_path=Path(source_name).resolve(strict=False).as_posix(),
+        source_path=declared_source_path(source_name=source_name),
         colors=tuple(dict.fromkeys(colors)),
         layer=layer,
     )
@@ -288,24 +364,9 @@ def material_parameters_for(*, sprite: RootSprite) -> LayeredParameters[Material
 
     """
     parameters = LayeredParameters(defaults=MaterialParameters())
-    if not isinstance(sprite, AnimatedSprite):
+    declaration = declaration_for_sprite(sprite=sprite, declarations=glow_declarations())
+    if declaration is None:
         return parameters
-    source_path = sprite.source_path
-    # Built in declaration order, so for one class the declaration set last wins (two spellings
-    # of one file); walking the method resolution order then picks the most specific class's
-    declared_for_source = {
-        declaration.sprite_class: declaration
-        for declaration in glow_declarations()
-        if (
-            declaration.source_path == source_path
-            if source_path is not None
-            else declaration.source_name == sprite.source_name
-        )
-    }
-    for sprite_class in type(sprite).__mro__:
-        declaration = declared_for_source.get(sprite_class)
-        if declaration is not None:
-            return parameters.with_layer(
-                layer=declaration.layer, values={'emissive_colors': declaration.colors}
-            )
-    return parameters
+    return parameters.with_layer(
+        layer=declaration.layer, values={'emissive_colors': declaration.colors}
+    )

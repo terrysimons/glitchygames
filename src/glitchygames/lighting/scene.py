@@ -30,10 +30,12 @@ hitboxes come from visible pixels, so collision and the pose rule (CLAUDE.md, Wo
 need the lit image. Colors a game reads during frame logic are therefore unlit.
 
 The step, for each lit sprite: it hands the sprite a `SpriteLighting`
-(`AnimatedSprite.set_lighting`): the scene's lights, where the sprite is in the world, its scale
-and its settings (the scene's, with the sprite's own glow from `material_parameters_for` in the
-materials layer). Then the sprite shows it (`AnimatedSprite.apply_lighting`): when its frame,
-its look or its quantized light key changed since it was last lit (or image is no longer the
+(`AnimatedSprite.set_lighting`): the scene's lights, where the sprite is in the world, its scale,
+its own ambient if it declared one (`glitchygames.lighting.ambient.ambient_for`: in place of the
+scene's, presentation only) and its settings (the scene's, with the sprite's own glow from
+`material_parameters_for` in the materials layer). Then the sprite shows it
+(`AnimatedSprite.apply_lighting`): when its frame, its look or its quantized light key changed
+since it was last lit (or image is no longer the
 lit one: the game or a rebuild replaced it), its `image` becomes `lit_frame_with_look()`,
 computed once, and it is marked dirty for the repaint (a sprite at dirty 2 stays at 2; a hidden
 one is left unmarked, sparing one needless repaint of its area, and showing it marks it). A
@@ -49,12 +51,13 @@ world, the camera at the origin), read at the step, so a sprite moved in `update
 it is drawn that frame.
 
 Per-frame cost. The step keeps each sprite's binding and builds a new one only when what it is
-made of changed: the light set or settings object, the glow declarations, the sprite's position
-or scale. A sprite whose binding, frame, look and image are those it was last lit with does no
-work at all, so a still scene does no lighting work on later frames. A new binding relights only
-when its quantized light key changed (`SpriteLighting.change_key`), so a sprite moving within its
-light's bands keeps its lit frame. Lighting never writes `rect` or `visible`: it draws pixels, not
-state, so recordings (which compare sprite ids, rects and visibility) are unchanged.
+made of changed: the light set or settings object, the glow or ambient declarations, the
+sprite's position or scale. A sprite whose binding, frame, look and image are those it was last
+lit with does no work at all, so a still scene does no lighting work on later frames. A new
+binding relights only when its quantized light key changed (`SpriteLighting.change_key`), so a
+sprite moving within its light's bands keeps its lit frame. Lighting never writes `rect` or
+`visible`: it draws pixels, not state, so recordings (which compare sprite ids, rects and
+visibility) are unchanged.
 
 A `mirrored` sprite (the engine draws it mirrored, `AnimatedSprite.mirrored`) is lit with its
 lights mirrored about the frame's vertical center line, which is exactly lighting the mirrored
@@ -82,7 +85,9 @@ from typing import TYPE_CHECKING, Annotated, NamedTuple, cast
 
 import pydantic
 
+from glitchygames.lighting.ambient import AmbientDeclaration, ambient_declarations, ambient_for
 from glitchygames.lighting.lights import (
+    AmbientLight,
     DirectionalLight,
     LightSet,
     SpriteSpaceLights,
@@ -180,9 +185,9 @@ def mirrored_lights(*, lights: SpriteSpaceLights) -> SpriteSpaceLights:
 class SpriteLighting(RevalidatingModel):
     """One sprite's lighting for now: what the scene's lighting step hands it (`set_lighting`).
 
-    Holds the scene's lights in the world, the world top-left and scale of the sprite, and its
-    settings (glow included). The lights relative to a frame are worked out on first use per
-    frame size and flip, and kept with the binding.
+    Holds the scene's lights in the world, the world top-left and scale of the sprite, its own
+    ambient (None: the scene's) and its settings (glow included). The lights relative to a frame
+    are worked out on first use per frame size and flip, and kept with the binding.
     """
 
     model_config = pydantic.ConfigDict(frozen=True, extra='forbid')
@@ -192,6 +197,7 @@ class SpriteLighting(RevalidatingModel):
     sprite_world_y: float
     scale: Annotated[int, pydantic.Field(ge=1)]
     settings: LightingSettings
+    ambient: AmbientLight | None = None
 
     @functools.cached_property
     def _lights_by_frame(self) -> dict[tuple[tuple[int, int], bool], SpriteSpaceLights]:
@@ -216,8 +222,14 @@ class SpriteLighting(RevalidatingModel):
         """
         lights = self._lights_by_frame.get((sprite_size, flipped))
         if lights is None:
+            # The sprite's own ambient, when it declared one, in place of the scene's
+            light_set = (
+                self.light_set
+                if self.ambient is None
+                else self.light_set.model_copy(update={'ambient': self.ambient})
+            )
             lights = lights_for_sprite(
-                light_set=self.light_set,
+                light_set=light_set,
                 sprite_world_x=self.sprite_world_x,
                 sprite_world_y=self.sprite_world_y,
                 scale=self.scale,
@@ -291,6 +303,7 @@ class _Binding(NamedTuple):
     lighting: SpriteLighting
     scene_settings: LightingSettings
     declarations: tuple[GlowDeclaration, ...]
+    ambient_declarations: tuple[AmbientDeclaration, ...]
 
 
 def sprite_world_top_left(*, sprite: AnimatedSprite) -> tuple[float, float]:
@@ -431,6 +444,7 @@ class SceneLighting:
         bindings: dict[AnimatedSprite, _Binding] = {}
         if light_set is not None:
             declarations = glow_declarations()
+            ambients = ambient_declarations()
             for sprite in sprites:
                 if (
                     not isinstance(sprite, AnimatedSprite)
@@ -439,7 +453,10 @@ class SceneLighting:
                 ):
                     continue
                 binding = self._binding_for(
-                    sprite=sprite, light_set=light_set, declarations=declarations
+                    sprite=sprite,
+                    light_set=light_set,
+                    declarations=declarations,
+                    ambients=ambients,
                 )
                 bindings[sprite] = binding
                 if sprite.lighting is not binding.lighting:
@@ -458,6 +475,7 @@ class SceneLighting:
         sprite: AnimatedSprite,
         light_set: LightSet,
         declarations: tuple[GlowDeclaration, ...],
+        ambients: tuple[AmbientDeclaration, ...],
     ) -> _Binding:
         """Return the sprite's current binding: its last one when nothing it came from changed.
 
@@ -471,6 +489,7 @@ class SceneLighting:
             last is not None
             and last.scene_settings is self.settings
             and last.declarations is declarations
+            and last.ambient_declarations is ambients
         ):
             placement = (last.lighting.sprite_world_x, last.lighting.sprite_world_y)
             if (
@@ -488,8 +507,14 @@ class SceneLighting:
             sprite_world_y=world_y,
             scale=sprite.scale,
             settings=settings,
+            ambient=ambient_for(sprite=sprite),
         )
-        return _Binding(lighting=lighting, scene_settings=self.settings, declarations=declarations)
+        return _Binding(
+            lighting=lighting,
+            scene_settings=self.settings,
+            declarations=declarations,
+            ambient_declarations=ambients,
+        )
 
     def _settings_for(self, *, sprite: AnimatedSprite) -> LightingSettings:
         """Return the scene's settings with the sprite's own glow in the materials layer.

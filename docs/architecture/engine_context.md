@@ -80,6 +80,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.audio.route.audio_route'` | `src/glitchygames/audio/route.py` | `is_audible`, `set_audible` (whether the context's sound is heard: the default context audible, a new inner game silent; `InnerGame.audible`, `InnerGame.set_audible`) |
     | `'glitchygames.audio.voices.inner_channels'` | `src/glitchygames/audio/voices.py` | `inner_context_partition`, `take_heard_set`, `give_back_heard_set`, `heard_set_start`, `release_inner_context_channels`, `plain_plays_followed`, `plain_play_channel_indices`, `stop_plain_plays_and_mute_the_live_pool`, `current_inner_context_channel_indices` (an inner context's channels: its partition, live pool, heard set while heard, and the plain plays it started while heard) |
     | `'glitchygames.lighting.materials.glow_declarations'` | `src/glitchygames/lighting/materials.py` | `set_emissive`, `glow_declarations`, `material_parameters_for` (the glow a game declares per sprite file and class) |
+    | `'glitchygames.lighting.ambient.ambient_declarations'` | `src/glitchygames/lighting/ambient.py` | `set_ambient`, `ambient_declarations`, `ambient_for` (the ambient a game declares per sprite file and class in place of the scene's; presentation only) |
 
 `tests/test_engine_context.py` proves, for every slot, that two contexts in one process never
 see each other's values; a slot added without such a check fails the suite.

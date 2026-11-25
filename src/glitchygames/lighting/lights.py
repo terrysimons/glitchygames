@@ -15,7 +15,9 @@ them to linear light.
 `lights_for_sprite` turns a world `LightSet` into `SpriteSpaceLights`: every length divided by the
 sprite's scale (point positions relative to its top-left, heights and minimum distances too), so
 a sprite drawn at scale 2 is lit as its native frame scaled up, the same as computing in world
-pixels.
+pixels. A sprite that declared its own ambient (`glitchygames.lighting.ambient`) is given a light
+set with it in place of the scene's (`scene.SpriteLighting.lights_for`), so it is quantized and
+keyed here like any ambient.
 
 Quantization (spec 5.6). `SpriteSpaceLights.key()` is the lit-frame cache key, and
 `SpriteSpaceLights.quantized()` rebuilds each light at its band's representative value. The light

@@ -19,6 +19,10 @@ each in declaration order), float64 throughout and never rounded here:
 
     total = albedo * (ambient + sum of color * intensity * model(n . l) * falloff) + highlights
 
+The ambient is the scene's, or the sprite's own where it declared one
+(`glitchygames.lighting.ambient`: white at 1.0 gives the albedo back exactly where no other light
+reaches, so the other lights only add).
+
 Light colors are sRGB 0-255 and decoded to linear light. A directional light's falloff is 1. A
 point light's is `max(height, minimum_distance) ** 2 / max(distance, minimum_distance) ** 2`, so
 the light at its own height directly over a flat pixel gives exactly `intensity`, and a light at

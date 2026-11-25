@@ -69,6 +69,8 @@ from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
+from glitchygames.lighting.ambient import ambient_declarations, set_ambient
+from glitchygames.lighting.lights import AmbientLight
 from glitchygames.lighting.materials import glow_declarations, set_emissive
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
@@ -1282,6 +1284,34 @@ def check_glow_declarations(*, first: EngineContext, second: EngineContext) -> N
     assert glow_declarations() == ()
 
 
+def check_ambient_declarations(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps the ambient its game declared, the default context none."""
+
+    class Painted(AnimatedSprite):
+        """The sprite class both contexts declare an ambient for."""
+
+    with first.active():
+        set_ambient(
+            sprite_class=Painted, source_name='painted.toml', ambient=AmbientLight(intensity=1.0)
+        )
+    with second.active():
+        set_ambient(
+            sprite_class=Painted, source_name='painted.toml', ambient=AmbientLight(intensity=0.5)
+        )
+    with first.active():
+        first_intensities = [
+            declaration.ambient.intensity for declaration in ambient_declarations()
+        ]
+    with second.active():
+        second_intensities = [
+            declaration.ambient.intensity for declaration in ambient_declarations()
+        ]
+
+    assert first_intensities == [1.0]
+    assert second_intensities == [0.5]
+    assert ambient_declarations() == ()
+
+
 def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
     """Each context's registry names only the live streams made in it, the default none."""
     import pygame
@@ -1336,6 +1366,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.audio.route.audio_route': check_audio_route,
     'glitchygames.audio.voices.inner_channels': check_inner_channels,
     'glitchygames.lighting.materials.glow_declarations': check_glow_declarations,
+    'glitchygames.lighting.ambient.ambient_declarations': check_ambient_declarations,
     'glitchygames.audio.live.live_streams': check_live_streams,
 }
 

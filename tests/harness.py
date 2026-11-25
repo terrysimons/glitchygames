@@ -59,6 +59,7 @@ from glitchygames.events.base import SHARED_INSTANCES_SLOT, UNHANDLED_EVENT_TYPE
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
 from glitchygames.input.state import reset_current_input
+from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT
@@ -732,15 +733,18 @@ def reset_engine_bookkeeping():
     in every later test on the worker. The sprite counters and breakpoints
     (glitchygames.sprites.sprite; audit C18) likewise: a breakpoint one test registered would
     stop every later test's sprites in the debugger. The glow a game declared
-    (glitchygames.lighting.materials) likewise: one test's glow would light later tests' sprites.
+    (glitchygames.lighting.materials) likewise: one test's glow would light later tests' sprites;
+    and the ambient a game declared (glitchygames.lighting.ambient) for the same reason.
     """
     default_context().reset_value(slot=UNHANDLED_EVENT_TYPES_SLOT)
     default_context().reset_value(slot=SPRITE_COUNTERS_SLOT)
     default_context().reset_value(slot=GLOW_DECLARATIONS_SLOT)
+    default_context().reset_value(slot=AMBIENT_DECLARATIONS_SLOT)
     yield
     default_context().reset_value(slot=UNHANDLED_EVENT_TYPES_SLOT)
     default_context().reset_value(slot=SPRITE_COUNTERS_SLOT)
     default_context().reset_value(slot=GLOW_DECLARATIONS_SLOT)
+    default_context().reset_value(slot=AMBIENT_DECLARATIONS_SLOT)
 
 
 @pytest.fixture
