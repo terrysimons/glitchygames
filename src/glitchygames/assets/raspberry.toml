@@ -6,22 +6,22 @@ version = 1
 name = "Tiley McTile Face"
 profile = "8-bit+"
 pixels = """
-...bcdb..bdeb...
-...bfghbbegib...
-..jklfimnfiopq..
-..jkmikrlnfstq..
-...jikirlflfq...
-..jkmrrifrospq..
-.jkrrrlfiosuptq.
-.jfrrlfifisupiq.
-.qmfifrnosifipq.
-.qllfroosupipiq.
-.qnnioosuppfiiq.
-..qosisuppfpiq..
-...qioififpfq...
-....qiiiiiiq....
-.....qiiiiq.....
-......qqqq......
+███bcdb██bdeb███
+███bfghbbegib███
+██jklfimnfiopq██
+██jkmikrlnfstq██
+███jikirlflfq███
+██jkmrrifrospq██
+█jkrrrlfiosuptq█
+█jfrrlfifisupiq█
+█qmfifrnosifipq█
+█qllfroosupipiq█
+█qnnioosuppfiiq█
+██qosisuppfpiq██
+███qioififpfq███
+████qiiiiiiq████
+█████qiiiiq█████
+██████qqqq██████
 """
 
 [sprite.hitbox]
@@ -31,7 +31,7 @@ width = 14
 height = 16
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
