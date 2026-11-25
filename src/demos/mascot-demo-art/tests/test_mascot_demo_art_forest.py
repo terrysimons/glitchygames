@@ -58,6 +58,8 @@ FOREST_SPRITES_DIRECTORY = (
 )
 # The demo's own copy of the pieces' descriptions (it never imports the art)
 DEMO_FOREST_MODULE = FOREST_SPRITES_DIRECTORY.parents[1] / 'forest.py'
+# The demo's own copy of the firefly's glow colors (it never imports the art)
+DEMO_FIREFLY_MODULE = FOREST_SPRITES_DIRECTORY.parents[1] / 'firefly.py'
 # The forest's native size (the design, 5.1): the backdrop fills it
 NATIVE_WIDTH = 320
 NATIVE_HEIGHT = 180
@@ -867,3 +869,37 @@ def test_the_demo_copy_of_the_forest_pieces_matches():
     expected = [(piece.name, piece.layer.name, piece.lit_in_mode_a) for piece in FOREST_PIECES]
 
     assert demo_forest_pieces() == expected
+
+
+def demo_firefly_glow_colors() -> object:
+    """Return the value the demo's ``mascot_demo/firefly.py`` gives ``FIREFLY_GLOW_COLORS``.
+
+    Read from the demo's source, as the art never imports the demo (nor the demo the art).
+
+    Returns:
+        The literal assigned, evaluated (``ast.literal_eval``).
+
+    Raises:
+        AssertionError: If the module assigns no ``FIREFLY_GLOW_COLORS``.
+
+    """
+    source = DEMO_FIREFLY_MODULE.read_text(encoding='utf-8')
+    for node in ast.walk(ast.parse(source)):
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == 'FIREFLY_GLOW_COLORS'
+            and node.value is not None
+        ):
+            return ast.literal_eval(node.value)
+    message = f'{DEMO_FIREFLY_MODULE.name} assigns no FIREFLY_GLOW_COLORS'
+    raise AssertionError(message)
+
+
+def test_the_demo_copy_of_the_glow_colors_matches():
+    """The demo declares emissive exactly the art's glow colors, in order.
+
+    The demo keeps the firefly's body bright with its own copy (``set_emissive``): a glow color
+    changed here and not there would leave a body pixel lit like any other.
+    """
+    assert demo_firefly_glow_colors() == FIREFLY_GLOW_COLORS

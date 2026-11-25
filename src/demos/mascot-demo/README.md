@@ -72,9 +72,18 @@ the world's origin, so world and screen positions are the same numbers. Back to 
 backdrop, the far trunks, the floor (moss, roots, stones), then one layer the demo sorts each
 frame by the y of each sprite's base (the owl's feet, a trunk's foot): the owl is drawn in front
 of the near trunk when its feet are below the trunk's foot and behind it when above. The text is
-drawn over everything. The forest is not lit yet: every piece draws as stored. The demo keeps
-its own copy of each piece's name, layer and lighting (`FOREST_PIECES`, as it never imports the
-art member), and the art member's tests check the copy against the art.
+drawn over everything. The demo keeps its own copy of each piece's name, layer and lighting
+(`FOREST_PIECES`, as it never imports the art member), and the art member's tests check the copy
+against the art.
+
+A firefly hovers up and left of the owl's starting place (`mascot_demo/firefly.py`): the forest's
+one light, a point light 24 native pixels above the ground in a warm yellow-green over a low
+night ambient (0.08), throbbing between intensity 0.45 and 1.0 over 1.6 seconds in 8 levels, so
+the lighting caches see 8 light keys and no more. Its body's colors glow (declared emissive),
+so it stays bright whatever the light. Every animated sprite but the backdrop is lit by it; the
+owls are stored with their shading baked in, so they look shaded twice until their unshaded
+re-export. The demo also keeps its own copy of the glow colors, which the art member's tests
+check.
 
 `sheets/<owl>-sheet.png` (one per owl) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.

@@ -404,10 +404,20 @@ def test_every_piece_is_a_world_sprite_drawn_at_the_owl_scale(
         assert piece.base_world_y == base_y
 
 
-def test_the_firefly_is_not_placed_yet() -> None:
-    """The firefly is described (for the next part) but nothing places it in this one."""
+def test_the_firefly_is_placed_by_its_own_module_not_the_layout(scene: mascot_demo.Game) -> None:
+    """The firefly is a described piece, placed once at its home by ``mascot_demo.firefly``.
+
+    It stands where its body is, not on a layout base, so ``FOREST_LAYOUT`` leaves it out and
+    the scene holds exactly one.
+    """
     assert 'firefly' in {piece.name for piece in FOREST_PIECES}
     assert 'firefly' not in {placed.piece_name for placed in FOREST_LAYOUT}
+    fireflies = [
+        sprite
+        for sprite in scene.all_sprites
+        if isinstance(sprite, ForestPieceSprite) and sprite.forest_piece.name == 'firefly'
+    ]
+    assert fireflies == [scene.firefly]
 
 
 def test_the_middle_pieces_are_inside_the_smallest_window() -> None:

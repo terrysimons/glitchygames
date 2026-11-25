@@ -22,8 +22,12 @@ Controls:
 The owl stands in a forest clearing (``mascot_demo.forest``): 320x180 native pixels drawn at the
 owl's scale, centered in the window, the backdrop, far trunks and floor behind, and the near
 trunk, stump, ferns and leaves sharing one depth-sorted layer with the owl, so the owl walks in
-front of a trunk below its foot and behind it above. The forest is lit by nothing yet: every
-piece draws as stored.
+front of a trunk below its foot and behind it above. A firefly hovers near the owl's starting
+place (``mascot_demo.firefly``), its body glowing, its light throbbing over 1.6 seconds in 8
+levels: the forest's one light, over a low night ambient. Every animated sprite but the backdrop
+is lit by it (``LitPolicy.ALL_ANIMATED``); the owls are stored with their shading baked in, so
+they look shaded twice until their unshaded re-export (the design's section 6, decision 2).
+``Game.apply_lighting`` is the one place the policy and the lights are chosen.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
@@ -57,6 +61,8 @@ from glitchygames.color import WHITE, YELLOW
 from glitchygames.engine import GameEngine
 from glitchygames.fonts.font_manager import bundled_font, relative_font_size
 from glitchygames.input.state import current_input
+from glitchygames.lighting.materials import set_emissive
+from glitchygames.lighting.scene import LitPolicy
 from glitchygames.scenes import Scene
 from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import SpriteFactory
@@ -70,6 +76,13 @@ from mascot_demo.controls import (
     SWITCH_SCANCODE,
     fly_is_held,
     held_direction,
+)
+from mascot_demo.firefly import (
+    FIREFLY_FILE,
+    FIREFLY_GLOW_COLORS,
+    Firefly,
+    load_firefly,
+    throb_level_now,
 )
 from mascot_demo.forest import (
     MIDDLE_FIRST_LAYER,
@@ -322,6 +335,22 @@ class Game(Scene):
         self.middle_pieces = [
             piece for piece in self.forest_pieces if piece.forest_piece.layer is ForestLayer.MIDDLE
         ]
+        # The firefly, the forest's one light: its body's colors glow whatever the light (the
+        # declaration matches the file the firefly is loaded from), and it joins the middle
+        # layer's depth sort
+        set_emissive(
+            sprite_class=Firefly, source_name=str(FIREFLY_FILE), colors=FIREFLY_GLOW_COLORS
+        )
+        self.firefly = load_firefly(
+            scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
+        )
+        self.all_sprites.add(self.firefly, layer=MIDDLE_FIRST_LAYER)
+        # The backdrop is never lit: one large image, the costliest to light (the design's 5.3)
+        for piece in self.forest_pieces:
+            if piece.forest_piece.layer is ForestLayer.BACKDROP:
+                self.lighting.exclude(sprite=piece)
+        self.firefly_light_on = True
+        self.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=True)
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start
         # and memory for each owl added. Tab swaps the sprite for the next owl's
@@ -412,6 +441,32 @@ class Game(Scene):
         self.all_sprites.add(owl, layer=MIDDLE_FIRST_LAYER)
         return owl
 
+    def apply_lighting(self: Self, *, policy: LitPolicy, lights_on: bool) -> None:
+        """Choose which sprites are lit and whether the firefly's light is on: the one place.
+
+        The lighting modes (Off, A, B: the next part) choose through here. With the light on,
+        each frame's ``dt_tick`` hands the scene the firefly's light set at the throb's level
+        (``update_lighting``); off, the scene has no lights and every sprite draws as stored.
+
+        Args:
+            policy: Which sprites are lit (``LitPolicy``).
+            lights_on: Whether the firefly's light lights the scene.
+
+        """
+        self.lighting.policy = policy
+        self.firefly_light_on = lights_on
+        self.update_lighting()
+
+    def update_lighting(self: Self) -> None:
+        """Give the scene this frame's lights: the firefly's at the throb's level, or none.
+
+        The firefly keeps one light set per level (``Firefly.light_set``), so while the level
+        holds the scene keeps the same set, and the lighting step finds every binding current.
+        """
+        self.lighting.lights = (
+            self.firefly.light_set(level=throb_level_now()) if self.firefly_light_on else None
+        )
+
     def name_room(self: Self) -> int:
         """Return the height below the owl's figure kept free for any owl's name.
 
@@ -470,7 +525,7 @@ class Game(Scene):
         return self.active_owl.rect.centery + self.figure_size // 2 + self.camera.world_y
 
     def sort_middle_layer(self: Self) -> None:
-        """Draw the owl and the middle pieces back to front by the y of their bases.
+        """Draw the owl, the firefly and the middle pieces back to front by their bases' y.
 
         The owl is given last, so feet exactly on a piece's foot line draw in front of it.
         """
@@ -478,6 +533,7 @@ class Game(Scene):
             group=self.all_sprites,
             sprites_and_base_y=[
                 *((piece, piece.base_world_y) for piece in self.middle_pieces),
+                (self.firefly, self.firefly.base_world_y),
                 (self.active_owl, self.owl_feet_world_y()),
             ],
         )
@@ -503,13 +559,19 @@ class Game(Scene):
 
     @override
     def dt_tick(self: Self, dt: float) -> None:
-        """Move the owl by the held keys and choose its animation.
+        """Move the owl by the held keys, choose its animation, and place the firefly's light.
+
+        The firefly's body ticks first (the pose rule), so the depth sort at the end of the
+        owl's placement and the light set both see where it is this frame; the light set is
+        handed to the scene before the engine's lighting step, which runs after ``update()``.
 
         Args:
             dt: The frame's seconds.
 
         """
         super().dt_tick(dt)
+        self.firefly.tick(dt=dt)
+        self.update_lighting()
         snapshot = current_input()
         horizontal, vertical = held_direction(snapshot=snapshot)
         flying = fly_is_held(snapshot=snapshot)
