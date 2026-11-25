@@ -5,8 +5,10 @@ is three pixels down the middle column, in light yellow-greens from the NES pale
 (``FIREFLY_GLOW_COLORS``): the head in the deeper one, the lantern (the abdomen) in the paler,
 brighter one. The demo declares those colors emissive (``glitchygames.lighting.materials.
 set_emissive``), so the body stays bright whatever the light; the demo holds its own copy of the
-constant, since it never imports this member. The wings are one pale pixel each side of the body:
-raised beside the head in the first frame, spread level with the lantern in the second.
+constant, since it never imports this member. The wings are one gray pixel each side of the body:
+raised above the head in a V in the first frame, spread level with the lantern in the second. They
+are the darker gray (124, 124, 124): a light gray goes near white under the firefly's own light
+and competes with the glow.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Final
 
 from mascot_demo_art.forest.pieces import (
-    LIGHT_GRAY,
+    GRAY,
     PALE_YELLOW_GREEN,
     YELLOW_GREEN,
     PieceAnimation,
@@ -36,9 +38,9 @@ WING_GLYPH: Final = 'w'
 # The body: the head above the two lantern pixels, down the middle column
 HEAD_CELL: Final[Cell] = (2, 1)
 LANTERN_CELLS: Final[tuple[Cell, ...]] = ((2, 2), (2, 3))
-# Each frame's two wing pixels: raised beside the head, then spread level with the lantern
+# Each frame's two wing pixels: raised above the head in a V, then spread level with the lantern
 WING_CELLS_BY_FRAME: Final[tuple[tuple[Cell, ...], ...]] = (
-    ((1, 1), (3, 1)),
+    ((1, 0), (3, 0)),
     ((0, 2), (4, 2)),
 )
 
@@ -62,7 +64,7 @@ def draw_firefly(*, piece: ForestPiece) -> PieceAnimation:
         for x, y in wing_cells:
             canvas.paint(x=x, y=y, glyph=WING_GLYPH)
         frames.append(tuple(canvas.rows()))
-    palette = {HEAD_GLYPH: YELLOW_GREEN, LANTERN_GLYPH: PALE_YELLOW_GREEN, WING_GLYPH: LIGHT_GRAY}
+    palette = {HEAD_GLYPH: YELLOW_GREEN, LANTERN_GLYPH: PALE_YELLOW_GREEN, WING_GLYPH: GRAY}
     return PieceAnimation(
         namespace=FLICKER_NAMESPACE,
         frame_interval=FLICKER_FRAME_INTERVAL,

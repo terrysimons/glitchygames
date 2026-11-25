@@ -15,8 +15,8 @@ loop = true
 namespace = "flicker"
 frame_index = 0
 pixels = """
-█████
-█whw█
+█w█w█
+██h██
 ██l██
 ██l██
 █████
@@ -45,9 +45,9 @@ green = 248
 blue = 120
 
 [colors."w"]
-red = 188
-green = 188
-blue = 188
+red = 124
+green = 124
+blue = 124
 
 [colors."█"]
 red = 255

@@ -106,14 +106,14 @@ daaaaaaaaaaaaaad
 
 [colors]
 [colors."a"]
-red = 188
-green = 188
-blue = 188
+red = 168
+green = 16
+blue = 0
 
 [colors."d"]
-red = 124
-green = 124
-blue = 124
+red = 136
+green = 20
+blue = 0
 
 [colors."█"]
 red = 255

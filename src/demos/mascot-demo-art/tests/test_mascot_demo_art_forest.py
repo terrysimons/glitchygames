@@ -16,6 +16,7 @@ run as ``python -m``, is tested in test_mascot_demo_art_entry_points.py.
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import pydantic
@@ -31,6 +32,8 @@ from mascot_demo_art.forest.backdrop import BLACK_GLYPH, tree_line_row
 from mascot_demo_art.forest.build import ForestSpriteError, piece_sprite_text
 from mascot_demo_art.forest.firefly import FIREFLY_GLOW_COLORS
 from mascot_demo_art.forest.outline import (
+    OUTLINE_LEAST_DISTANCE,
+    OUTLINE_MOST_DISTANCE,
     color_distance,
     lab_color,
     nes_palette_colors,
@@ -44,6 +47,7 @@ from mascot_demo_art.forest.pieces import (
     PieceArt,
     PieceCanvas,
 )
+from mascot_demo_art.forest.trees import fern_fronds
 
 # src/demos/mascot-demo-art/tests/ -> the repository and the demo's forest sprites
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
@@ -67,9 +71,6 @@ FLOOR_LEAST_SHARE = 0.70
 # 60 pixels) that showed the holes, so the share is tighter and the cluster size is pinned too
 FRONT_FLOOR_BLACK_MOST_SHARE = 0.03
 FRONT_FLOOR_BLACK_LARGEST_CLUSTER = 6
-# A lit piece's outline is close to its base: within this CIELAB distance (the stones' gray step,
-# 24.2, is the longest the palette forces; the round-0 roots' 43 was too far)
-OUTLINE_MOST_DISTANCE = 26.0
 # The four directions a rim pixel can face: (step, its opposite)
 OPPOSITE_STEPS = (((0, -1), (0, 1)), ((-1, 0), (1, 0)))
 MAGENTA = (255, 0, 255)
@@ -87,6 +88,8 @@ FIREFLY_SIZE = 5
 FIREFLY_FRAME_COUNT = 2
 # CIELAB of sRGB red (255, 0, 0), D65: (L*, a*, b*)
 RED_LAB = (53.24, 80.09, 67.20)
+# The firefly's wings stay darker than this L*: a light gray goes near white under its light
+WING_MOST_LIGHTNESS = 60
 
 
 def piece_document(*, piece: ForestPiece) -> dict:
@@ -274,7 +277,7 @@ def lit_piece_base_and_outline(*, piece: ForestPiece) -> tuple[tuple, tuple]:
 
 @pytest.mark.parametrize('piece', FLAT_PIECES, ids=lambda piece: piece.name)
 def test_a_lit_pieces_outline_is_the_darker_nes_color_nearest_its_base(piece):
-    """No NES color darker than the base is nearer to it than the outline, and that is close."""
+    """The outline is visibly apart and close; no darker NES color as far apart is nearer."""
     base, outline = lit_piece_base_and_outline(piece=piece)
     distance = color_distance(first=base, second=outline)
     base_lightness = lab_color(color=base)[0]
@@ -284,8 +287,9 @@ def test_a_lit_pieces_outline_is_the_darker_nes_color_nearest_its_base(piece):
         color_distance(first=base, second=color) >= distance
         for color in nes_palette_colors()
         if lab_color(color=color)[0] < base_lightness
+        and color_distance(first=base, second=color) >= OUTLINE_LEAST_DISTANCE
     )
-    assert distance <= OUTLINE_MOST_DISTANCE
+    assert OUTLINE_LEAST_DISTANCE <= distance <= OUTLINE_MOST_DISTANCE
 
 
 @pytest.mark.parametrize(
@@ -307,6 +311,25 @@ def test_the_outline_rule_picks_the_next_green_and_refuses_black():
     assert outline_color(base=(0, 168, 0)) == (0, 120, 0)
     with pytest.raises(ValueError, match='no NES color is darker'):
         outline_color(base=(0, 0, 0))
+
+
+def test_the_outline_rule_skips_a_darker_color_too_close_to_see():
+    """Near white's nearest darker color, 1.4 away, is skipped for the next one, 22.1 away."""
+    near_white = (252, 252, 252)
+
+    assert color_distance(first=near_white, second=(248, 248, 248)) < OUTLINE_LEAST_DISTANCE
+    assert outline_color(base=near_white) == (248, 216, 248)
+
+
+@pytest.mark.parametrize(
+    'base',
+    [(124, 124, 124), (1, 1, 1)],
+    ids=['medium gray: next visible is 31.4 away', 'near black: only black, too close'],
+)
+def test_the_outline_rule_refuses_a_base_with_no_visible_outline_close_enough(base):
+    """Medium gray's only visible darker colors are past the ceiling; near black has none."""
+    with pytest.raises(ValueError, match=r'no darker NES color within 26\.0 that is visible'):
+        outline_color(base=base)
 
 
 @pytest.mark.parametrize('piece', FOREST_PIECES, ids=PIECE_NAMES)
@@ -366,7 +389,7 @@ def test_the_pieces_have_their_sizes():
         'moss': (32, 12),
         'roots': (24, 8),
         'stones': (8, 6),
-        'near_trunk': (16, 96),
+        'near_trunk': (16, 180),
         'stump': (24, 20),
         'fern': (24, 16),
         'leaf_cluster': (32, 24),
@@ -399,6 +422,110 @@ def test_a_trunk_is_full_height_bark_on_a_foreshortened_foot(name):
     assert foot > bark
 
 
+def test_the_far_trunk_is_no_lighter_than_the_near_trunk():
+    """The far trunk's base L* is at most the near trunk's, so it reads behind it in every mode."""
+    far_base, _ = lit_piece_base_and_outline(piece=named_piece(name='far_trunk'))
+    near_base, _ = lit_piece_base_and_outline(piece=named_piece(name='near_trunk'))
+
+    assert lab_color(color=far_base)[0] <= lab_color(color=near_base)[0]
+
+
+def frond_side(*, midrib: tuple[tuple[int, int], ...], cell: tuple[int, int]) -> int:
+    """Return which side of a midrib a pixel is on (1 or -1; 0 on its line), by its nearest part.
+
+    Returns:
+        The sign of the cross product of the midrib's direction there and the pixel's offset.
+
+    """
+    index = min(range(len(midrib)), key=lambda at: math.dist(midrib[at], cell))
+    before = midrib[max(index - 1, 0)]
+    after = midrib[min(index + 1, len(midrib) - 1)]
+    cross = (after[0] - before[0]) * (cell[1] - midrib[index][1]) - (after[1] - before[1]) * (
+        cell[0] - midrib[index][0]
+    )
+    return (cross > 0) - (cross < 0)
+
+
+def test_each_fern_frond_is_pinnate_and_arched():
+    """Each frond has leaflets on both sides of its midrib, and its tip bends down from its peak.
+
+    The fronds' lengths vary, and the midribs and leaflets are what the file holds: midribs in
+    the outline color, leaflets in the base.
+    """
+    piece = named_piece(name='fern')
+    fronds = fern_fronds(piece=piece)
+    rows = piece_rows(piece=piece)
+    base_glyph = rows_glyph_of_color(piece=piece, lightest=True)
+
+    for frond in fronds:
+        sides = {
+            frond_side(midrib=frond.midrib, cell=cell)
+            for leaflet in frond.leaflets
+            for cell in leaflet
+        }
+        peak = min(y for _x, y in frond.midrib)
+        assert {1, -1} <= sides, frond
+        assert frond.midrib[-1][1] > peak, frond
+    assert len({len(frond.midrib) for frond in fronds}) > 1
+    leaflet_cells = {
+        (x, y)
+        for frond in fronds
+        for leaflet in frond.leaflets
+        for x, y in leaflet
+        if 0 <= x < piece.width and 0 <= y < piece.height
+    }
+    assert any(rows[y][x] == base_glyph for x, y in leaflet_cells)
+
+
+def test_the_fern_is_centered_and_short_of_its_top_edge():
+    """Its solid columns' margins differ by at most one, and its top row is empty."""
+    rows = piece_rows(piece=named_piece(name='fern'))
+    solid = [
+        x for x in range(len(rows[0])) if any(row[x] != TRANSPARENCY_KEY_GLYPH for row in rows)
+    ]
+
+    assert abs(solid[0] - (len(rows[0]) - 1 - solid[-1])) <= 1
+    assert solid_columns(row=rows[0]) == 0
+
+
+def rows_glyph_of_color(*, piece: ForestPiece, lightest: bool) -> str:
+    """Return a flat piece's base glyph (``lightest``) or its outline glyph, from its file.
+
+    Returns:
+        The glyph.
+
+    """
+    colors = {
+        glyph: (color['red'], color['green'], color['blue'])
+        for glyph, color in piece_document(piece=piece)['colors'].items()
+        if glyph != TRANSPARENCY_KEY_GLYPH
+    }
+    ordered = sorted(colors, key=lambda glyph: lab_color(color=colors[glyph])[0])
+    return ordered[-1] if lightest else ordered[0]
+
+
+def test_the_stump_has_a_ringed_elliptical_top_and_a_foot():
+    """Across its top's middle row, the outline crosses five or more times (rim, rings, rim).
+
+    Its top is an ellipse narrower than its foot, the widest rows in its last few.
+    """
+    piece = named_piece(name='stump')
+    rows = piece_rows(piece=piece)
+    outline_glyph = rows_glyph_of_color(piece=piece, lightest=False)
+    top_row = rows[5]
+    outline_runs = sum(
+        1
+        for x, glyph in enumerate(top_row)
+        if glyph == outline_glyph and (x == 0 or top_row[x - 1] != outline_glyph)
+    )
+    widths = [solid_columns(row=row) for row in rows]
+
+    assert outline_runs >= 5
+    assert widths[0] < max(widths[:5])
+    assert max(widths[-5:]) > max(widths[:9])
+    assert widths[-1] < max(widths[-5:])
+
+
 def test_the_leaf_cluster_is_a_crown_seen_from_above():
     """Its solid pixels form an oval: wider than tall, widest across its middle rows."""
     rows = piece_rows(piece=named_piece(name='leaf_cluster'))
@@ -421,7 +548,8 @@ def test_the_firefly_flickers_on_two_frames():
     """Its ``flicker`` animation has two 5x5 frames, each holding every glow color, wings moving.
 
     The body's glyphs (those colored in ``FIREFLY_GLOW_COLORS``) stay put; the other pixels (the
-    wings) are not where they were.
+    wings) are not where they were, raised above the head in a V in the first frame, and are a
+    darker gray that won't compete with the glow.
     """
     document = piece_document(piece=named_piece(name='firefly'))
     (animation,) = document['animation']
@@ -446,10 +574,15 @@ def test_the_firefly_flickers_on_two_frames():
         assert len(rows) == FIREFLY_SIZE
         assert {len(row) for row in rows} == {FIREFLY_SIZE}
         assert {colors[glyph] for row in rows for glyph in row} >= set(FIREFLY_GLOW_COLORS)
+        wing_colors = {colors[glyph] for _x, _y, glyph in cells(rows, glow=False)}
+        assert all(lab_color(color=color)[0] < WING_MOST_LIGHTNESS for color in wing_colors)
     assert len(cells(frames[0], glow=True)) == 3
     assert cells(frames[0], glow=True) == cells(frames[1], glow=True)
     assert cells(frames[0], glow=False)
     assert cells(frames[0], glow=False).isdisjoint(cells(frames[1], glow=False))
+    # The first frame's wings are raised above the head in a V (beside it, they made a T)
+    body_top = min(y for _x, y, _glyph in cells(frames[0], glow=True))
+    assert all(y < body_top for _x, y, _glyph in cells(frames[0], glow=False))
 
 
 def test_the_firefly_glows_in_light_yellow_greens():
@@ -524,6 +657,12 @@ def test_an_animation_with_a_frame_of_the_wrong_size_is_refused():
 
     with pytest.raises(ForestSpriteError, match='firefly: not 5x5'):
         build.piece_file_text(piece=piece, art=animation)
+
+
+def test_an_animation_with_no_frames_is_refused():
+    """A ``PieceAnimation`` holds at least one frame."""
+    with pytest.raises(pydantic.ValidationError, match='frames'):
+        PieceAnimation(namespace='flicker', frame_interval=0.1, frames=(), palette=())
 
 
 def test_art_with_more_colors_than_the_profile_allows_is_refused():

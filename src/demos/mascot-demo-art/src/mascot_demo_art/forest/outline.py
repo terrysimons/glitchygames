@@ -3,10 +3,12 @@
 A lit piece is stored flat (the design's 5.6): its base color, and an outline close to it so its
 silhouette reads without baking in a light direction. The outline is chosen by one rule, never by
 hand: among the NES palette's colors (as the engine lists them, ``glitchygames/color/resources/
-nes.palette``) darker than the base (a lower CIELAB lightness, L*), the one nearest the base by
-CIELAB distance (Delta E 1976). So a green base gets the next green down, and a gray the next gray
-the palette has, even where that is a long step (the palette has no gray between (188, 188, 188)
-and (124, 124, 124)).
+nes.palette``) darker than the base (a lower CIELAB lightness, L*) and at least
+``OUTLINE_LEAST_DISTANCE`` from it by CIELAB distance (Delta E 1976), the nearest; it must be
+within ``OUTLINE_MOST_DISTANCE``. So a green base gets the next green down, and a gray the next
+gray the palette has, even where that is a long step (the palette has no gray between
+(188, 188, 188) and (124, 124, 124)). The floor keeps an outline visible: (124, 124, 124)'s
+nearest darker color, (120, 120, 120), is 1.6 away, too close to see, so the rule skips it.
 
 CIELAB from sRGB with the D65 white point, as in IEC 61966-2-1 (sRGB) and CIE 15 (CIELAB):
 https://en.wikipedia.org/wiki/SRGB and https://en.wikipedia.org/wiki/CIELAB_color_space. The
@@ -29,6 +31,11 @@ if TYPE_CHECKING:
 
 type Lab = tuple[float, float, float]
 
+# An outline is at least this far from its base (closer is too close to see: about 2.3 is just
+# noticeable) and at most this far (further is a different material: the stones' gray step, 24.2,
+# is the longest a flat piece takes; the round-0 roots' 43 was too far)
+OUTLINE_LEAST_DISTANCE: Final = 5.0
+OUTLINE_MOST_DISTANCE: Final = 26.0
 # The NES master palette's size: the engine's list holds fewer (55), so the rest answer None
 NES_PALETTE_SIZE: Final = 64
 CHANNEL_MAXIMUM: Final = 255
@@ -94,16 +101,18 @@ def color_distance(*, first: RGB, second: RGB) -> float:
 
 
 def outline_color(*, base: RGB) -> RGB:
-    """Return a lit piece's outline: the darker NES color nearest its base.
+    """Return a lit piece's outline: the darker NES color nearest its base, but visibly apart.
 
     Args:
         base: The piece's base color.
 
     Returns:
-        The NES color with a lower L* than the base nearest to it by CIELAB distance.
+        Among the NES colors with a lower L* than the base and at least
+        ``OUTLINE_LEAST_DISTANCE`` from it, the nearest by CIELAB distance.
 
     Raises:
-        ValueError: If no NES color is darker than the base (a black base).
+        ValueError: If no NES color is darker than the base (a black base), or none far enough
+            to see is within ``OUTLINE_MOST_DISTANCE``.
 
     """
     lightness = lab_color(color=base)[0]
@@ -111,7 +120,16 @@ def outline_color(*, base: RGB) -> RGB:
     if not darker:
         message = f'{base}: no NES color is darker'
         raise ValueError(message)
-    return min(darker, key=lambda color: color_distance(first=base, second=color))
+    visible = [
+        color
+        for color in darker
+        if color_distance(first=base, second=color) >= OUTLINE_LEAST_DISTANCE
+    ]
+    nearest = min(visible, key=lambda color: color_distance(first=base, second=color), default=None)
+    if nearest is None or color_distance(first=base, second=nearest) > OUTLINE_MOST_DISTANCE:
+        message = f'{base}: no darker NES color within {OUTLINE_MOST_DISTANCE} that is visible'
+        raise ValueError(message)
+    return nearest
 
 
 def _lab_f(*, t: float) -> float:

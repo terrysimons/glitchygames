@@ -3,15 +3,17 @@
 Three-quarter view, as the backdrop and the floor are (the owner's decision, the design's 5.1 and
 6): a trunk shows its bark front running the piece's full height and a foreshortened foot where it
 meets the ground, an ellipse in the ground plane wider than the bark; the stump shows its cut top
-as an ellipse with its rings, above its bark front and foot; the fern is a fan of fronds seen from
-above at an angle, the back fronds reaching up the piece, the front ones foreshortened; the leaf
-cluster is a crown seen from above, an oval.
+as an ellipse with its rings, above its bark front and foot; the fern is a rosette of pinnate
+fronds squashed toward the ground plane, each an arched midrib whose tip bends down, short
+leaflets alternating along both its sides; the leaf cluster is a crown seen from above, an oval.
 
-Every one is drawn flat for the light, as the floor is (``ground.flat_art``): its base color, and
-the outline the rule picks (``outline.outline_color``) all the way round its rim and for its inner
-lines (bark grooves, rings, midribs, leaf clumps), with no light direction baked in. The far trunk
-is drawn the same way though mode A never lights it (it carries the night tint there): mode B does.
-Shapes are computed, their irregularities from ``noise``, so the same file is written every run.
+Every one is drawn flat for the light through ``flat``, as the floor is: its base color, and the
+outline the rule picks (``outline.outline_color``) round its rim and for its inner lines (bark
+grooves, rings, leaf clumps), with no light direction baked in. The fern alone is not rimmed: its
+leaflets are a pixel wide, so a rim would turn every one the outline color; its midribs are the
+outline color and its leaflets the base. The far trunk is drawn flat though mode A never lights it
+(it carries the night tint there): mode B does. Shapes are computed, their irregularities from
+``noise``, so the same file is written every run.
 """
 
 from __future__ import annotations
@@ -19,12 +21,32 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING, Final
 
-from mascot_demo_art.forest.ground import BASE_GLYPH, OUTLINE_GLYPH, flat_art
-from mascot_demo_art.forest.noise import value_noise
-from mascot_demo_art.forest.pieces import LEAF_GREEN, LIGHT_GRAY, SEA_GREEN, TAN, PieceCanvas
+from pydantic import BaseModel, ConfigDict
+
+from mascot_demo_art.forest.flat import (
+    BASE_GLYPH,
+    OUTLINE_GLYPH,
+    OvalClumps,
+    OvalEdge,
+    ellipse_distance,
+    flat_art,
+    paint_ragged_oval_with_clumps,
+    two_color_art,
+)
+from mascot_demo_art.forest.noise import hash_unit, value_noise
+from mascot_demo_art.forest.pieces import (
+    LEAF_GREEN,
+    RED_BROWN,
+    SEA_GREEN,
+    TAN,
+    Cell,
+    PieceCanvas,
+)
 
 if TYPE_CHECKING:
     from mascot_demo_art.forest.pieces import RGB, ForestPiece, PieceArt
+
+type Point = tuple[float, float]
 
 # A trunk: its bark front BARK_HALF_WIDTH (far, near) pixels each side of the piece's middle, the
 # sides wobbling by up to BARK_WOBBLE pixels over noise cells BARK_WOBBLE_CELL_SIZE rows long. Over
@@ -59,55 +81,69 @@ STUMP_RIM_FRACTION: Final = 0.78
 STUMP_GROOVE_COLUMNS: Final = (6, 10, 14, 18)
 STUMP_SEED: Final = 23
 
-# The fern: FERN_FRONDS fronds fanning from its heart, FERN_HEART (column, row), the first at
-# FERN_FIRST_ANGLE degrees; a frond reaches FERN_REACH_X pixels sideways, FERN_REACH_UP up the
-# piece (the back fronds) and FERN_REACH_DOWN down it (the front ones, foreshortened). A frond is
-# a blade at most FERN_FROND_HALF_WIDTH pixels each side of its midrib, its edge cut into
-# FERN_LEAFLETS leaflets a side; the heart is a disk FERN_HEART_RADIUS across
-FERN_FRONDS: Final = 7
-FERN_HEART: Final = (11.5, 10.5)
-FERN_FIRST_ANGLE: Final = -90.0
-FERN_REACH_X: Final = 11.5
-FERN_REACH_UP: Final = 10.5
-FERN_REACH_DOWN: Final = 5.0
-FERN_FROND_HALF_WIDTH: Final = 3.2
-FERN_LEAFLETS: Final = 4
-FERN_LEAFLET_DEPTH: Final = 0.35
-FERN_MIDRIB_REACH: Final = 0.8
-FERN_HEART_RADIUS: Final = 1.6
-# A frond's midrib, and the narrowest its blade gets: this many pixels each side of its axis
-FROND_NARROWEST_HALF_WIDTH: Final = 0.5
+# The fern: a frond leaves the heart (the piece's middle column, FERN_HEART_ROW down) for each of
+# FERN_FRONDS, at its angle (degrees: 0 right, -90 up the piece) and its length in pixels (the
+# back fronds longest, the front ones short), shortened by up to FERN_LENGTH_VARIATION of that by
+# noise. The rosette lies on the ground seen at an angle,
+# so a frond's run down the piece is squashed by FERN_GROUND_SQUASH. Each frond arches: its midrib
+# rises FERN_ARCH of its length at its height and bends down toward its tip, over
+# FERN_ARCH_SPAN of a half sine. A leaflet leaves the midrib every FERN_LEAFLET_SPACING pixels,
+# sides alternating, from FERN_LEAFLET_START of the frond (nearer the heart the fronds crowd) up
+# to FERN_LEAFLET_REACH of it, slanted FERN_LEAFLET_SLANT toward the
+# tip, FERN_LEAFLET_LENGTH pixels long at the heart, shortening by FERN_LEAFLET_TAPER toward the tip
+FERN_HEART_ROW: Final = 12.5
+FERN_FRONDS: Final = (
+    (-90.0, 13.0),
+    (-45.0, 12.0),
+    (-135.0, 12.0),
+    (-10.0, 11.0),
+    (-170.0, 11.0),
+    (55.0, 7.0),
+    (125.0, 7.0),
+)
+FERN_LENGTH_VARIATION: Final = 0.15
+FERN_GROUND_SQUASH: Final = 0.6
+FERN_ARCH: Final = 0.35
+FERN_ARCH_SPAN: Final = 1.0
+FERN_LEAFLET_SPACING: Final = 1.5
+FERN_LEAFLET_START: Final = 0.2
+FERN_LEAFLET_REACH: Final = 0.9
+FERN_LEAFLET_SLANT: Final = 0.7
+FERN_LEAFLET_LENGTH: Final = 2.0
+FERN_LEAFLET_TAPER: Final = 0.6
+FERN_SEED: Final = 26
+# How finely a frond's curve is sampled: this many points a pixel of its length
+FERN_SAMPLES_PER_PIXEL: Final = 4
+# Half a step along a frond, for its tangent at a point
+FERN_TANGENT_STEP: Final = 0.02
 
-# The leaf cluster: an oval filling its piece, its edge ragged by up to LEAF_RAGGEDNESS of its
-# radius over noise cells LEAF_EDGE_CELL_SIZE across; inside, a pixel whose noise (cells
-# LEAF_CLUMP_CELL_SIZE across) is above LEAF_CLUMP_THRESHOLD is a darker leaf clump
-LEAF_RAGGEDNESS: Final = 0.15
-LEAF_EDGE_CELL_SIZE: Final = 4.0
-LEAF_EDGE_SEED: Final = 24
-LEAF_CLUMP_CELL_SIZE: Final = 2.5
-LEAF_CLUMP_THRESHOLD: Final = 0.7
-LEAF_CLUMP_SEED: Final = 25
+# The leaf cluster: an oval filling its piece, its edge ragged by up to 0.15 of its radius over
+# noise cells 4 pixels across, with leaf-sized darker flecks inside (noise cells 1.2 across, above
+# 0.78)
+LEAF_EDGE: Final = OvalEdge(raggedness=0.15, cell_size=4.0, seed=24)
+LEAF_FLECKS: Final = OvalClumps(cell_size=1.2, threshold=0.78, seed=25)
 
 
-def ellipse_distance(
-    *, x: float, y: float, center: tuple[float, float], radii: tuple[float, float]
-) -> float:
-    """Return how far a pixel's center is from an ellipse's center, 1 on its edge.
+class Frond(BaseModel):
+    """One fern frond, in the piece's pixels: its midrib and its leaflets.
 
-    Returns:
-        The normalized distance (below 1 inside).
+    Attributes:
+        midrib: The midrib's pixels, from the heart to the tip, each next to the one before.
+        leaflets: Each leaflet's pixels, from beside the midrib outward.
 
     """
-    across = (x + 0.5 - center[0]) / radii[0]
-    down = (y + 0.5 - center[1]) / radii[1]
-    return math.hypot(across, down)
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    midrib: tuple[Cell, ...]
+    leaflets: tuple[tuple[Cell, ...], ...]
 
 
 def draw_trunk(*, piece: ForestPiece, bark_half_width: float, base: RGB, seed: int) -> PieceArt:
     """Draw a full-height trunk: its bark front, flaring into a foreshortened foot.
 
     Args:
-        piece: The trunk piece (16x96).
+        piece: The trunk piece (16 wide, the far 96 tall, the near 180).
         bark_half_width: The bark's half-width in pixels, above the flare.
         base: The bark's color.
         seed: The noise seed for its wobble and grooves.
@@ -143,7 +179,7 @@ def draw_trunk(*, piece: ForestPiece, bark_half_width: float, base: RGB, seed: i
 
 
 def draw_far_trunk(*, piece: ForestPiece) -> PieceArt:
-    """Draw the far trunk: narrower gray bark, the distance's paler wood.
+    """Draw the far trunk: narrower red-brown bark, darker than the near trunk's.
 
     Args:
         piece: The far trunk piece (16x96).
@@ -153,7 +189,7 @@ def draw_far_trunk(*, piece: ForestPiece) -> PieceArt:
 
     """
     return draw_trunk(
-        piece=piece, bark_half_width=FAR_BARK_HALF_WIDTH, base=LIGHT_GRAY, seed=FAR_TRUNK_SEED
+        piece=piece, bark_half_width=FAR_BARK_HALF_WIDTH, base=RED_BROWN, seed=FAR_TRUNK_SEED
     )
 
 
@@ -161,7 +197,7 @@ def draw_near_trunk(*, piece: ForestPiece) -> PieceArt:
     """Draw the near trunk: wider tan bark, the wood the floor's roots are.
 
     Args:
-        piece: The near trunk piece (16x96).
+        piece: The near trunk piece (16x180, the forest's height).
 
     Returns:
         The art.
@@ -213,47 +249,145 @@ def draw_stump(*, piece: ForestPiece) -> PieceArt:
     return flat_art(canvas=canvas, base=TAN)
 
 
-def fern_reach(*, angle: float) -> float:
-    """Return how far a frond at an angle reaches: the fan's ellipse, longer up than down.
+def cell_of(*, point: Point) -> Cell:
+    """Return the pixel a point is in.
+
+    Returns:
+        The pixel.
+
+    """
+    return (math.floor(point[0]), math.floor(point[1]))
+
+
+class FrondCurve(BaseModel):
+    """A frond's midrib as a curve: from the heart along its run, arched, its tip bending down.
+
+    Attributes:
+        heart: Where it starts (the fern's heart).
+        run: Where it would end unarched, from the heart (squashed toward the ground plane).
+        length: Its length in pixels.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    heart: Point
+    run: Point
+    length: float
+
+    def point(self, *, along: float) -> Point:
+        """Return the point a share of the way along the frond (0 the heart, 1 the tip).
+
+        Returns:
+            The point.
+
+        """
+        rise = FERN_ARCH * self.length * math.sin(math.pi * FERN_ARCH_SPAN * along)
+        return (self.heart[0] + self.run[0] * along, self.heart[1] + self.run[1] * along - rise)
+
+    def direction(self, *, along: float) -> Point:
+        """Return the unit direction the frond runs in at a share of the way along it.
+
+        Returns:
+            The direction.
+
+        """
+        before = self.point(along=along - FERN_TANGENT_STEP)
+        after = self.point(along=along + FERN_TANGENT_STEP)
+        distance = math.dist(before, after)
+        return ((after[0] - before[0]) / distance, (after[1] - before[1]) / distance)
+
+    def midrib(self) -> tuple[Cell, ...]:
+        """Return the midrib's pixels, from the heart to the tip, no pixel twice in a row.
+
+        Returns:
+            The pixels, each next to the one before (a frond whose tip bends back over its own
+            line, as the back frond's does, visits those pixels again).
+
+        """
+        samples = math.ceil(self.length * FERN_SAMPLES_PER_PIXEL)
+        cells: list[Cell] = []
+        for sample in range(samples + 1):
+            cell = cell_of(point=self.point(along=sample / samples))
+            if not cells or cells[-1] != cell:
+                cells.append(cell)
+        return tuple(cells)
+
+    def leaflet(self, *, index: int, midrib: tuple[Cell, ...]) -> tuple[Cell, ...]:
+        """Return a leaflet's pixels: off the midrib, the side alternating, slanted to the tip.
+
+        Args:
+            index: Which leaflet, counted from the heart in ``FERN_LEAFLET_SPACING`` steps (odd
+                ones on one side, even ones on the other).
+            midrib: The midrib's pixels, which the leaflet leaves out.
+
+        Returns:
+            The pixels, from beside the midrib outward.
+
+        """
+        along = index * FERN_LEAFLET_SPACING / self.length
+        side = 1 if index % 2 else -1
+        forward = self.direction(along=along)
+        outward = (
+            -forward[1] * side + FERN_LEAFLET_SLANT * forward[0],
+            forward[0] * side + FERN_LEAFLET_SLANT * forward[1],
+        )
+        scale = math.hypot(*outward)
+        start = self.point(along=along)
+        reach = FERN_LEAFLET_LENGTH * (1 - FERN_LEAFLET_TAPER * along)
+        cells: list[Cell] = []
+        for sample in range(1, math.ceil(reach * FERN_SAMPLES_PER_PIXEL) + 1):
+            distance = sample / FERN_SAMPLES_PER_PIXEL / scale
+            cell = cell_of(
+                point=(start[0] + outward[0] * distance, start[1] + outward[1] * distance)
+            )
+            if cell not in midrib and cell not in cells:
+                cells.append(cell)
+        return tuple(cells)
+
+
+def fern_frond(*, piece: ForestPiece, index: int) -> Frond:
+    """Return one of the fern's fronds: its arched midrib and its alternating leaflets.
 
     Args:
-        angle: The frond's direction in radians (0 right, a negative angle up the piece).
+        piece: The fern piece (24x16).
+        index: Which frond (its angle and length in ``FERN_FRONDS``, and its length's noise).
 
     Returns:
-        Its reach in pixels.
+        The frond.
 
     """
-    reach_y = FERN_REACH_UP if math.sin(angle) < 0 else FERN_REACH_DOWN
-    return 1 / math.hypot(math.cos(angle) / FERN_REACH_X, math.sin(angle) / reach_y)
+    angle_degrees, full_length = FERN_FRONDS[index]
+    angle = math.radians(angle_degrees)
+    length = full_length * (1 - FERN_LENGTH_VARIATION * hash_unit(x=index, y=0, seed=FERN_SEED))
+    curve = FrondCurve(
+        heart=(piece.width / 2, FERN_HEART_ROW),
+        run=(length * math.cos(angle), length * math.sin(angle) * FERN_GROUND_SQUASH),
+        length=length,
+    )
+    midrib = curve.midrib()
+    first = math.ceil(length * FERN_LEAFLET_START / FERN_LEAFLET_SPACING)
+    last = math.floor(length * FERN_LEAFLET_REACH / FERN_LEAFLET_SPACING)
+    leaflets = tuple(
+        curve.leaflet(index=leaflet, midrib=midrib) for leaflet in range(first, last + 1)
+    )
+    return Frond(midrib=midrib, leaflets=leaflets)
 
 
-def frond_glyph(*, x: int, y: int, angle: float) -> str | None:
-    """Return the glyph a frond paints at a pixel: its midrib, its blade, or nothing.
+def fern_fronds(*, piece: ForestPiece) -> tuple[Frond, ...]:
+    """Return every frond of the fern, one for each of ``FERN_FRONDS``.
 
     Returns:
-        ``OUTLINE_GLYPH`` on the midrib, ``BASE_GLYPH`` on the blade, else None.
+        The fronds.
 
     """
-    reach = fern_reach(angle=angle)
-    relative_x = x + 0.5 - FERN_HEART[0]
-    relative_y = y + 0.5 - FERN_HEART[1]
-    along = relative_x * math.cos(angle) + relative_y * math.sin(angle)
-    across = abs(relative_x * math.sin(angle) - relative_y * math.cos(angle))
-    reached = along / reach
-    if not 0 < reached <= 1:
-        return None
-    leaflets = 1 - FERN_LEAFLET_DEPTH * abs(math.sin(reached * FERN_LEAFLETS * math.pi))
-    half_width = FERN_FROND_HALF_WIDTH * math.sin(math.pi * reached) ** 0.6 * leaflets
-    half_width *= min(1.0, math.sqrt(reach / FERN_REACH_UP))
-    if across > max(half_width, FROND_NARROWEST_HALF_WIDTH):
-        return None
-    if across < FROND_NARROWEST_HALF_WIDTH and reached < FERN_MIDRIB_REACH:
-        return OUTLINE_GLYPH
-    return BASE_GLYPH
+    return tuple(fern_frond(piece=piece, index=index) for index in range(len(FERN_FRONDS)))
 
 
 def draw_fern(*, piece: ForestPiece) -> PieceArt:
-    """Draw a fern seen from above at an angle: a fan of tapering fronds round its heart.
+    """Draw a fern seen from above at an angle: a rosette of arched, pinnate fronds.
+
+    The leaflets are painted in the base glyph, then every midrib over them in the outline glyph.
 
     Args:
         piece: The fern piece (24x16).
@@ -263,24 +397,19 @@ def draw_fern(*, piece: ForestPiece) -> PieceArt:
 
     """
     canvas = PieceCanvas(piece=piece)
-    angles = [
-        math.radians(FERN_FIRST_ANGLE + index * 360 / FERN_FRONDS) for index in range(FERN_FRONDS)
-    ]
-    for y in range(piece.height):
-        for x in range(piece.width):
-            glyphs = {frond_glyph(x=x, y=y, angle=angle) for angle in angles} - {None}
-            in_heart = (
-                math.hypot(x + 0.5 - FERN_HEART[0], y + 0.5 - FERN_HEART[1]) <= FERN_HEART_RADIUS
-            )
-            if in_heart or BASE_GLYPH in glyphs:
+    fronds = fern_fronds(piece=piece)
+    for frond in fronds:
+        for leaflet in frond.leaflets:
+            for x, y in leaflet:
                 canvas.paint(x=x, y=y, glyph=BASE_GLYPH)
-            if OUTLINE_GLYPH in glyphs and not in_heart:
-                canvas.paint(x=x, y=y, glyph=OUTLINE_GLYPH)
-    return flat_art(canvas=canvas, base=LEAF_GREEN)
+    for frond in fronds:
+        for x, y in frond.midrib:
+            canvas.paint(x=x, y=y, glyph=OUTLINE_GLYPH)
+    return two_color_art(canvas=canvas, base=LEAF_GREEN)
 
 
 def draw_leaf_cluster(*, piece: ForestPiece) -> PieceArt:
-    """Draw a leaf cluster seen from above: a ragged oval crown with darker leaf clumps inside.
+    """Draw a leaf cluster seen from above: a ragged oval crown with darker leaf flecks inside.
 
     Args:
         piece: The leaf cluster piece (32x24).
@@ -290,15 +419,5 @@ def draw_leaf_cluster(*, piece: ForestPiece) -> PieceArt:
 
     """
     canvas = PieceCanvas(piece=piece)
-    center = (piece.width / 2, piece.height / 2)
-    for y in range(piece.height):
-        for x in range(piece.width):
-            ragged = value_noise(x=x, y=y, cell_size=LEAF_EDGE_CELL_SIZE, seed=LEAF_EDGE_SEED)
-            distance = ellipse_distance(x=x, y=y, center=center, radii=center)
-            if distance > 1 - LEAF_RAGGEDNESS * ragged:
-                continue
-            canvas.paint(x=x, y=y, glyph=BASE_GLYPH)
-            clump = value_noise(x=x, y=y, cell_size=LEAF_CLUMP_CELL_SIZE, seed=LEAF_CLUMP_SEED)
-            if clump > LEAF_CLUMP_THRESHOLD:
-                canvas.paint(x=x, y=y, glyph=OUTLINE_GLYPH)
+    paint_ragged_oval_with_clumps(canvas=canvas, edge=LEAF_EDGE, clumps=LEAF_FLECKS)
     return flat_art(canvas=canvas, base=SEA_GREEN)

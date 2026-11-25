@@ -6,22 +6,22 @@ version = 1
 name = "fern"
 profile = "8-bit+"
 pixels = """
-███████████d████████████
-██████████dad███████████
-█████████dadad██████████
-███d██d██dadad██d██d████
-███dddd██dadad██dddd████
-███dddaddaadaaddaddd████
-███daadaaaadaaaadaad████
-████daaddaadaaddaad█████
-█████daaddadaddaad██████
-█████daaadaaadaaad██████
-███ddaaaadaaadaaaadd████
-██daaddddaaaaaddddaad███
-█daddaaaaadadaaaaaddad██
-██ddaddddadddaddddadd███
-████d████dd█dd████d█████
-█████████d███d██████████
+████████████████████████
+████████████████████████
+████████████████████████
+████████████aa██████████
+█████aa███aad███a███████
+█████ddd█a██da██a███████
+███addaad█a█da█dddda████
+███d███a█daadadaaadd████
+███addddddd█dddddddd████
+███dda█addd█dddd█a█dda██
+██dd█████dddddda███a█d██
+██da██████ddddd███████d█
+█████████ddddad█████████
+████████ada███dd████████
+████████d██████da███████
+████████d██████d████████
 """
 
 [colors]

@@ -20,12 +20,13 @@ src/mascot_demo_art/
   forest/              the forest the owls walk in (plans/2026-11-24-engine-lighting-3-owl-forest.md):
                        pieces.py (each piece, FOREST_PIECES, the canvas a piece is drawn on),
                        backdrop.py (the night clearing in three-quarter view, shading painted
-                       in), ground.py (moss, roots and stones seen from above, drawn flat for
-                       the light), trees.py (the far and near trunks, the stump, the fern and
+                       in), flat.py (the one way a lit piece is drawn flat: its two glyphs,
+                       its rim outline, the shared ellipse and ragged oval), ground.py (moss,
+                       roots and stones seen from above, drawn flat for the light), trees.py (the far and near trunks, the stump, the fern and
                        the leaf cluster in three-quarter view, drawn flat), firefly.py (its
                        glowing body, FIREFLY_GLOW_COLORS, and its two-frame wing flicker),
                        outline.py (a lit piece's outline: the darker NES color nearest its
-                       base by CIELAB distance), noise.py (deterministic hash and value noise)
+                       base by CIELAB distance, at least 5 and at most 26 away), noise.py (deterministic hash and value noise)
                        and build.py (their files)
   owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
                        OwlFrame, each owl's frame; its writer (checked_sprite_text) writes the
@@ -118,8 +119,10 @@ the test's own process, so coverage sees it:
   clearing seen from above at an angle (a high tree line, the floor at least 70% of it); each
   piece a mode lights (all but the backdrop and the glowing firefly) holds at most four colors
   with the key, its edges the same on opposite sides (no baked light direction), its outline the
-  darker NES color nearest its base; a trunk is full height on a foot wider than its bark, the
-  leaf cluster an oval crown; the firefly's `flicker` has two 5x5 frames, each with every glow
+  darker NES color nearest its base, visibly apart (5 to 26 away); a trunk is full height on a
+  foot wider than its bark, the far one no lighter than the near; the fern's fronds are pinnate
+  (leaflets on both sides) and arched, the fern centered; the stump has a ringed top and a wider
+  foot; the leaf cluster is an oval crown; the firefly's `flicker` has two 5x5 frames, each with every glow
   color, its wings moving; the floor's front has no black holes; every color is the NES
   palette's.
 - `test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools and the clipping

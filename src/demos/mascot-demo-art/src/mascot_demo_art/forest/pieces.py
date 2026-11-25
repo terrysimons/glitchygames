@@ -37,6 +37,8 @@ MOSS_GREEN: Final[RGB] = (0, 184, 0)  # 35
 TEAL: Final[RGB] = (0, 136, 136)  # 17
 TAN: Final[RGB] = (252, 160, 68)  # 30
 LIGHT_GRAY: Final[RGB] = (188, 188, 188)  # 31
+GRAY: Final[RGB] = (124, 124, 124)  # 1
+RED_BROWN: Final[RGB] = (168, 16, 0)  # 23
 LEAF_GREEN: Final[RGB] = (0, 168, 0)  # 16
 SEA_GREEN: Final[RGB] = (0, 168, 68)  # 18
 YELLOW_GREEN: Final[RGB] = (184, 248, 24)  # 19
@@ -109,7 +111,7 @@ class PieceAnimation(BaseModel):
 
     namespace: str
     frame_interval: Annotated[float, Field(gt=0)]
-    frames: tuple[tuple[str, ...], ...]
+    frames: Annotated[tuple[tuple[str, ...], ...], Field(min_length=1)]
     palette: tuple[tuple[str, RGB], ...]
 
 
@@ -126,12 +128,13 @@ STONES: Final = ForestPiece(
     name='stones', width=8, height=6, lit_in_mode_a=True, layer=ForestLayer.FLOOR
 )
 # The full-height trunks stand in front of the backdrop's tree line. The far one is lit only in
-# mode B (in mode A it carries the night tint); the near one stands among the owl and the props
+# mode B (in mode A it carries the night tint); the near one stands among the owl and the props,
+# as tall as the forest (180), so its top is above the window wherever its foot is
 FAR_TRUNK: Final = ForestPiece(
     name='far_trunk', width=16, height=96, lit_in_mode_a=False, layer=ForestLayer.FAR
 )
 NEAR_TRUNK: Final = ForestPiece(
-    name='near_trunk', width=16, height=96, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
+    name='near_trunk', width=16, height=180, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
 )
 STUMP: Final = ForestPiece(
     name='stump', width=24, height=20, lit_in_mode_a=True, layer=ForestLayer.MIDDLE
