@@ -315,6 +315,20 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     a sprite with no collision data fits to its visible pixels. Collision data itself is designed
     in [Collision data in sprite files](2026-11-25-collision-data-design.md); the clean-up and the
     engine change are [Sprite clean-up](2026-11-25-sprite-cleanup.md) Tasks 4 and 5b.
+50. **(owner, 2026-11-25) The color keys are renamed in version 2:** `profile` becomes
+    `color_budget` (how many colors one sprite may use: `8-bit+` is 64) and `color_space` becomes
+    `master_palette` (the set of colors a sprite may choose from: `nes`, `9-bit RGB`, `32-bit
+    RGBA`). "Color profile" and "color space" already mean ICC profiles and sRGB-style spaces in
+    graphics; "master palette" is the retro term, and it states the hierarchy: a sprite's palette
+    (`[colors]`) picks from the master palette, up to its budget. Old files' `profile` and
+    `color_space` keys are read and rewritten at the version 2 conversion
+    ([the color profiles plan](2026-11-17-sprite-color-profiles.md) keeps its old words as history).
+51. **(owner, 2026-11-25) A version 1 and version 2 golden pair:** QuickLook's
+    `slime-jump-alpha.toml` stays as a listed old-style golden, and Task 1 adds its twin
+    `slime-jump-alpha.gg.toml`: written by the version 2 writer from the old file (never by hand),
+    passing every version 2 check, and drawing identically to the old file in the engine and in
+    QuickLook. The owner: "Keep this and also make a slime-jump-alpha.gg.toml that is the v2 that
+    lints to v2 properly."
 
 What this plan decides beyond those, each marked **(proposal)** where it appears and gathered in
 section 10 as questions: the depth scale (one level is one pixel), the glow formula (a blend that

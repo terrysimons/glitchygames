@@ -43,8 +43,10 @@ first, so every fix after them is seen failing, then passing.
   explained.
 - **(owner, 2026-11-25) QuickLook:** the plugin is updated with the conversion; full support for
   every format version (1, 2, and later) comes in a later patch.
-- **(open, the owner)** QuickLook's `Golden/slime-jump-alpha.toml` (two keys, a duplicate color,
-  `[alpha]`): list it as a deliberate old-style golden, or convert it and its expected frames.
+- **(owner, 2026-11-25)** QuickLook's `Golden/slime-jump-alpha.toml` (two keys, a duplicate color,
+  `[alpha]`) is kept as a listed old-style golden: it proves QuickLook still reads old files. A
+  version 2 twin, `slime-jump-alpha.gg.toml`, is added when version 2 exists (the light-data plan's
+  Task 1), written by the version 2 writer from the old file and passing every version 2 check.
 - **(open, the owner)** The Zombies demo (untracked): fix its generator to write through the
   engine's writer, and whether the demo becomes a tracked workspace member.
 - **Not in this plan:** frame intervals off the 60 Hz grid (705) and float transition conditions
@@ -122,6 +124,13 @@ first, so every fix after them is seen failing, then passing.
   pairs); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
   `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`); whether `[sprite] name` must equal
   the file stem (85 differ). The rename itself is the light-data plan's Task 0a.
+
+## 3b. Renamed keys (the owner, 2026-11-25)
+
+`profile` becomes `color_budget` and `color_space` becomes `master_palette` (the light-data plan's
+decision 50). The rename rides with the version 2 conversion, not a separate pass; the check named
+`profile_is_declared` today becomes the color budget check then. The 13 files without one get a
+budget chosen from the colors they use, as their own small step.
 
 ## 4. Tests and invariants
 
