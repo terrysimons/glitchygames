@@ -59,10 +59,22 @@ channel.play(one_second_sound())  # C, while A still plays
 print('BUG: Sound B was freed while still referenced' if freed else 'ok: Sound B is alive')
 ```
 
-**Workaround here**: the engine's live voices keep their own reference to every Sound they play or
-queue until the channel has moved past it, so pygame's table never holds the last reference and
-`endsound_callback` never deallocates inside itself; a regression test built from the
-reproduction holds it.
+**Workaround here**: `LiveStream` (`src/glitchygames/audio/live.py`), the only engine code that
+queues Sounds, keeps its own reference to every chunk it plays or queues (`held_chunks`) and lets
+go of one only once its channel no longer names it, or after stopping the channel. A stream
+dropped unstopped stops its channel first (a `weakref.finalize`). So pygame's table never holds
+the last reference and `endsound_callback` never deallocates inside itself. `SceneManager.terminate`
+releases the live voices at every game end. A stream collected unreleased is reported by its
+finalizer, which never raises, to its engine context's registry of live streams and to the log.
+After every test, the harness asks that registry and fails a channel queue naming a Sound no live
+stream holds, and any stream still holding chunks or reported. The tests are
+`TestLiveStreamKeepsItsChunks` in `tests/audio/test_live.py`: the reproduction's pattern through
+two live voices on one channel (it segfaulted 5 of 5 runs before the fix), and the invariant that
+every Sound on a voice's channel is held by the voice, at most two. Complementing it, the
+golden-trace harness's `golden_game` releases the game's live voices and halts the mixer at
+teardown (`test_a_golden_games_teardown_leaves_no_mixer_channel_busy`). Bug record:
+`bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md`. Remove the guard only after a fixed
+pygame-ce release ships.
 
 **Fix to propose upstream**: update both slots, then release the old Sound:
 
@@ -73,14 +85,19 @@ channeldata[channel].queue = NULL;
 Py_XDECREF(old_sound);
 ```
 
-Two related defects in the same file, not triggered here: `chan_play` indexes
-`channeldata[channelnum]` without checking for `-1` (`Mix_PlayChannelTimed`'s failure value), and
-`chan_queue`'s first branch assigns `channeldata[n].sound` without releasing the previous value (a
-leaked reference).
+Three related defects in the same file. `chan_get_sound` and `chan_get_queue` index `channeldata`
+with no `MIXER_INIT_CHECK` and no bounds check. `chan_play` indexes `channeldata[channelnum]`
+without checking for `-1` (`Mix_PlayChannelTimed`'s failure value, for a channel SDL refuses), and
+has no init check either. A freshly built `Channel(index)` is safe, since `_channel_init` checks init
+and range and raises. The hazard is a stored `Channel` outliving a mixer quit (a NULL table) or
+restart (a table of 8, below an inner game's live pool). Only `audio/live.py` stores Channels; it
+reads and plays only while the table has the channel (`_channel_in_the_table`,
+`_channel_table_slots`). Not triggered here: `chan_queue`'s first branch assigns
+`channeldata[n].sound` without releasing the previous value (a leaked reference).
 
 **Drafted issue text**: the title "`Channel.play()` over a playing Sound with a Sound queued frees
 the queued Sound while it is still referenced (re-entrant `endsound_callback`)", then the
-versions, the reproduction, the cause and the suggested fix above, and the two related defects.
+versions, the reproduction, the cause and the suggested fix above, and the three related defects.
 
 ### `mkdocs serve` keeps every rebuild alive (griffe and mkdocstrings-python)
 
