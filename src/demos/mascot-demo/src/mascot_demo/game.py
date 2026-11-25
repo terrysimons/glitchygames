@@ -39,7 +39,7 @@ from __future__ import annotations
 import enum
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Final, Self, cast, override
 
 import pygame
 from pydantic import BaseModel, ConfigDict
@@ -114,10 +114,13 @@ BACKGROUND_COLOR: Final = (38, 54, 80)
 # Every owl's figure is drawn in a square this many pixels a side, at the center of its frame (an
 # even number of pixels each way, at least this, so the center is a whole pixel at any scale)
 FIGURE_SIZE: Final = 32
-# The owl is drawn at the largest whole scale that keeps its figure under about two fifths of the
-# window's height: one scale step per this many pixels of window height (480 high: 6x, a figure of
-# 192 pixels)
-WINDOW_HEIGHT_PER_SCALE_STEP: Final = 80
+# The owl is drawn at the largest whole scale that keeps its figure under about a fifth of the
+# window's height: one scale step per this many pixels of window height (1080 high, the demo's
+# default window: 6x, a figure of 192 pixels; 480 high, with --resolution 800x480: 3x). It was 80
+# (two fifths: 6x at 480 high) until the owner halved it on 2026-11-24, with the larger window.
+WINDOW_HEIGHT_PER_SCALE_STEP: Final = 160
+# The demo's default window, which --resolution replaces
+DEFAULT_WINDOW_SIZE: Final = (1920, 1080)
 
 # Pixels per second
 WALK_SPEED: Final = 140.0
@@ -244,6 +247,7 @@ class Game(Scene):
 
     NAME = 'Mascot Demo'
     VERSION = '1.0'
+    DEFAULT_RESOLUTION: ClassVar[tuple[int, int] | None] = DEFAULT_WINDOW_SIZE
 
     def __init__(
         self: Self,

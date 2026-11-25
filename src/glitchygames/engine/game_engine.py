@@ -228,6 +228,8 @@ PYGAME_MIN_MAJOR_VERSION = 2
 PYGAME_MIN_MINOR_VERSION = 2
 UNKNOWN_SDL2_EVENT_TYPE_1543 = 1543
 
+# A declared default resolution is a (width, height) pair
+DECLARED_RESOLUTION_LENGTH = 2
 GAME_NOT_INITIALIZED_MSG = 'Game not initialized.  Pass a game class to the GameEngine constructor.'
 ASYNC_RUN_NEEDS_HOST_MSG = (
     'start_async() runs live games and watched replays only: a headless replay never gives '
@@ -1083,7 +1085,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             -f, --target-fps (default: the game's TARGET_FPS, else 60.01; 0 = uncapped)
             --fps-log-interval-ms
             -w, --windowed, --no-windowed (default: windowed)
-            -r, --resolution
+            -r, --resolution (default: 800x480, or the game's DEFAULT_RESOLUTION)
             --use-gfxdraw
             --update-type
             --video-driver
@@ -1430,6 +1432,44 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         return float(game_target_fps)
 
+    @staticmethod
+    def declared_default_resolution(*, game: type[Scene] | Scene) -> tuple[int, int] | None:
+        """Return the game's DEFAULT_RESOLUTION, checked, or None when it declares none.
+
+        Args:
+            game: The game scene class or instance, which may declare DEFAULT_RESOLUTION.
+
+        Returns:
+            tuple[int, int] | None: The (width, height) in pixels, or None for the engine's.
+
+        Raises:
+            TypeError: If it is neither None nor a pair of (non-bool) integers.
+            ValueError: If a side is not positive.
+
+        """
+        # Looked up by name: DEFAULT_RESOLUTION is optional on a game (Scene declares None)
+        declared: object = getattr(game, 'DEFAULT_RESOLUTION', None)
+        if declared is None:
+            return None
+
+        scene_class = scene_class_of(game)
+        sides = cast('tuple[object, ...]', declared) if isinstance(declared, tuple) else ()
+        if len(sides) != DECLARED_RESOLUTION_LENGTH or not all(
+            isinstance(side, int) and not isinstance(side, bool) for side in sides
+        ):
+            message = (
+                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be None or a (width, height) '
+                f'tuple of integers, got {declared!r}'
+            )
+            raise TypeError(message)
+        if min(cast('tuple[int, int]', declared)) <= 0:
+            message = (
+                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be positive, got {declared!r}'
+            )
+            raise ValueError(message)
+        width, height = cast('tuple[int, int]', declared)
+        return (width, height)
+
     @classmethod
     def initialize_arguments(cls, game: type[Scene] | Scene) -> dict[str, Any]:
         """Initialize the game arguments.
@@ -1453,6 +1493,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
 
         parser = GameEngine.args(parser)
+
+        # The game's own default resolution replaces the engine's as the option's default, so an
+        # explicit --resolution still wins, the help shows the default this game has, and a
+        # recording stores the resolution the run really used (as it does for the engine's)
+        declared_resolution = cls.declared_default_resolution(game=game)
+        if declared_resolution is not None:
+            width, height = declared_resolution
+            parser.set_defaults(resolution=f'{width}x{height}')
 
         # args is a class method, which allows us to call it before initializing a game
         # object, which allows us to query all of the game engine objects for their

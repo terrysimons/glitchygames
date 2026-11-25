@@ -3167,6 +3167,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # A game's preferred default target FPS (0.0 = uncapped); None uses the engine default.
     # An explicit --target-fps on the command line always wins.
     TARGET_FPS: ClassVar[float | None] = None
+    # A game's preferred default window size, (width, height) in pixels; None keeps the engine's
+    # 800x480. An explicit --resolution on the command line always wins.
+    DEFAULT_RESOLUTION: ClassVar[tuple[int, int] | None] = None
     # How many inner games (Arcade tiles, glitchygames/inner_game.py) this game runs at once as a
     # host. Its engine declares their mixer channels with its own partition at construction, in
     # one growth before anything plays (glitchygames.audio.reserve_inner_game_channels, Arcade

@@ -140,6 +140,22 @@ game arguments appear under their own heading in `--help` output.
     (`reserved_flag_refusal`), not argparse's traceback. It fails every run of that game, not
     only the tool's.
 
+### A game's default resolution
+
+A game that wants another window size declares it on its scene class, like `TARGET_FPS`:
+
+```py
+class MyGame(Scene):
+    DEFAULT_RESOLUTION = (1920, 1080)  # (width, height); anything else is refused
+```
+
+`GameEngine.initialize_arguments` makes it `--resolution`'s default for that game, so an explicit
+`-r/--resolution` still wins and a game that declares nothing keeps 800x480. A value that is not a
+pair of integers raises `TypeError`, and a side that is not positive raises `ValueError`. The
+resolution a run used is what a recording's header stores (`options['resolution']`), and a replay
+opens its window at the recorded `screen_size` whatever the game's default now is, so recordings
+made at any default replay at their own size.
+
 ## OPTIONS Dictionary Flow
 
 After parsing, the `Namespace` is converted to a plain dict and propagated to
@@ -154,7 +170,8 @@ flowchart TD
     PARSE["parser.parse_args()"] --> VARS["vars(args)\nNamespace -> dict"]
     VARS --> OPT["engine.options (the engine's own)"]
 
-    OPT --> FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
+    OPT --> RES["options['resolution'] defaulted\n(--resolution, else the game's DEFAULT_RESOLUTION, else 800x480)"]
+    RES --> FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
     FPS --> SM_OPT["manager.engine_options = engine.options\n(the game_engine setter)"]
     SM_OPT --> SCENE_INIT["Scene.__init__(options=engine.options)"]
     SCENE_INIT --> SELF_OPT["self.options = options"]
@@ -216,7 +233,7 @@ Added by `GameEngine.args()` in `src/glitchygames/engine/game_engine.py`.
 - `--fps-log-interval-ms FPS_LOG_INTERVAL_MS` (`float`): how often to log the FPS counter in ms (default: 1000)
 - `-w, --windowed, --no-windowed` (`bool`): run in a window; --no-windowed runs fullscreen (default: windowed)
 - `--ai, --no-ai` (`bool`): connect to the local AI service if it is installed, starting its models as the game loads; --no-ai never touches it (default: on, but never with --headless or in a replay)
-- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480)
+- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480, or the game's DEFAULT_RESOLUTION, shown as its own in that game's `--help`)
 - `--use-gfxdraw` (`store_true`, default `False`): not used yet: stored, but nothing draws with pygame.gfxdraw because of it
 - `--update-type {update,flip}` (`choice`): update or flip (default: update)
 - `--timer-backend {auto,fast,pygame}` (`choice`): timer backend for draw loop pacing (default: auto, the fast backend with this machine's sleep delay measured, so each sleep wakes in time; fast assumes sleeps wake on time; pygame is the legacy backend)

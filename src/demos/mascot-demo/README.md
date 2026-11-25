@@ -5,11 +5,14 @@ listed in Tab's order in `OWL_FILES` (`src/mascot_demo/game.py`), from Nixie and
 and Ogham, each a TOML animated sprite (`8-bit+` profile, the
 NES's whole 64-color master palette, partial alpha allowed) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
-at a time, drawn at a whole-number scale that follows the window (6x in the default 800 by 480
-window), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second
+at a time, drawn at a whole-number scale that follows the window (6x in the default 1920 by 1080
+window, 3x with `--resolution 800x480`; one scale step per 160 pixels of window height), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second
 each), so start-up time and memory stay the same however many owls the demo offers. It is a member of the demos layer (distribution `mascot-demo`, import package
 `mascot_demo`, under `src/demos/mascot-demo/`), with its tests beside it. Demos get no browser
 build.
+
+The demo declares its own default window, 1920 by 1080 (`Game.DEFAULT_RESOLUTION`; the engine's
+other games keep 800 by 480); `--resolution WIDTHxHEIGHT` overrides it.
 
 | Key | Does |
 | --- | --- |

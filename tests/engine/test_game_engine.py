@@ -80,6 +80,7 @@ from glitchygames.input.devices import (
 from glitchygames.input.input_devices import InputMode, RecordedDevices
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
+from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import (
     active_sources,
@@ -3198,7 +3199,74 @@ class TestResolutionArgument:
         resolution = next(action for action in parser._actions if action.dest == 'resolution')
 
         assert resolution.default == '800x480'
-        assert 'default: 800x480' in parser.format_help()
+        assert 'default: 800x480' in ' '.join(parser.format_help().split())
+
+    def test_the_help_of_a_game_shows_its_own_default(self, mocker, capsys):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        for game, shown in ((WideGame, '1920x1080'), (EngineTestGame, '800x480')):
+            mocker.patch.object(sys, 'argv', ['test_game_engine', '--help'])
+            with pytest.raises(SystemExit):
+                GameEngine.initialize_arguments(game)
+            help_text = ' '.join(capsys.readouterr().out.split())
+
+            assert f'the resolution to use (default: {shown})' in help_text
+
+    def test_an_undeclared_game_keeps_the_engine_default(self, mocker):
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(EngineTestGame)['resolution'] == '800x480'
+
+    def test_a_declared_default_resolution_is_used(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(WideGame)['resolution'] == '1920x1080'
+
+    def test_an_explicit_resolution_overrides_the_declared_default(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--resolution', '800x480'])
+
+        assert GameEngine.initialize_arguments(WideGame)['resolution'] == '800x480'
+
+    def test_a_declared_default_resolution_reaches_the_engine(self, mocker):
+        class WideGame(EngineTestGame):
+            DEFAULT_RESOLUTION = (1920, 1080)
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+        options = GameEngine.initialize_arguments(WideGame)
+
+        assert options['resolution'] == '1920x1080'
+        # What a recording stores, and what the replay then asks for (a replay's screen_size
+        # replaces it, whatever the game declares now)
+        replay_options = dict(options)
+        apply_recorded_screen_size(options=replay_options, screen_size=(800, 480))
+        assert replay_options['resolution'] == '800x480'
+
+    @pytest.mark.parametrize(
+        ('declared', 'error'),
+        [
+            ((1920,), TypeError),
+            ('1920x1080', TypeError),
+            ((1920.0, 1080), TypeError),
+            ((True, 1080), TypeError),
+            ((0, 1080), ValueError),
+            ((1920, -1), ValueError),
+        ],
+    )
+    def test_a_bad_declared_default_resolution_is_refused(self, mocker, declared, error):
+        class BadGame(EngineTestGame):
+            DEFAULT_RESOLUTION = declared
+
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        with pytest.raises(error, match='DEFAULT_RESOLUTION'):
+            GameEngine.initialize_arguments(BadGame)
 
 
 def _engine_parser_action(*, destination: str) -> argparse.Action:

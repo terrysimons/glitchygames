@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import math
+import sys
 import tomllib
 from typing import TYPE_CHECKING
 
@@ -20,6 +21,7 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
+from glitchygames.engine import GameEngine
 from glitchygames.events.base import HashableEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites import AnimatedSprite
@@ -31,8 +33,13 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-DEMO_DISPLAY_SIZE = (800, 480)
+# The demo's own default window (Game.DEFAULT_RESOLUTION), and the smaller one a player can ask for
+# with --resolution 800x480
+DEMO_DISPLAY_SIZE = (1920, 1080)
+SMALL_DISPLAY_SIZE = (800, 480)
 FRAME_SECONDS = 0.1
+# Flying diagonally from one edge of the 1920 by 1080 window to the other takes under 200 frames
+EDGE_TO_EDGE_FRAMES = 200
 # Playing an animation out steps finer than any frame's duration, so none is skipped over
 PLAYBACK_STEP_SECONDS = 0.02
 # The screen's y axis points down: south faces the viewer. (right, down) -> the animation suffix
@@ -137,7 +144,7 @@ def engine_run(mocker: MockerFixture) -> Generator[None]:
 
 @pytest.fixture
 def scene() -> mascot_demo.Game:
-    """Return the demo's scene on the engine's default 800 by 480 window, with nothing held.
+    """Return the demo's scene on its default 1920 by 1080 window, with nothing held.
 
     Returns:
         The scene.
@@ -150,13 +157,26 @@ def scene() -> mascot_demo.Game:
 
 @pytest.fixture
 def small_scene() -> mascot_demo.Game:
-    """Return the demo's scene on a 320 by 240 window, with nothing held.
+    """Return the demo's scene on an explicit 800 by 480 window, with nothing held.
 
     Returns:
         The scene.
 
     """
-    set_display_mode(size=(320, 240))
+    set_display_mode(size=SMALL_DISPLAY_SIZE)
+    hold()
+    return mascot_demo.Game(options={})
+
+
+@pytest.fixture(params=[DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE], ids=['1920x1080', '800x480'])
+def scene_on_any_window(request: pytest.FixtureRequest) -> mascot_demo.Game:
+    """Return the demo's scene on its default window and on the smaller one, nothing held.
+
+    Returns:
+        The scene.
+
+    """
+    set_display_mode(size=request.param)
     hold()
     return mascot_demo.Game(options={})
 
@@ -265,6 +285,9 @@ def test_only_nixie_is_loaded_and_shown_at_the_start(scene: mascot_demo.Game) ->
 
 def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_demo.Game) -> None:
     """On the default window the owl is drawn 6 times as big (a 192-pixel figure), whole on screen.
+
+    1080 high is 6 steps of 160 pixels: the figure is 192 of the window's 1080 pixels, about a
+    fifth of its height.
 
     Nixie's frame is 40 by 46 pixels (its figure's 32-pixel square at the center, and room for
     everything it draws around it), so 240 by 276 on screen.
@@ -511,15 +534,16 @@ def test_flying_is_faster_than_walking(scene: mascot_demo.Game) -> None:
     assert flown > walked > 0
 
 
-def test_the_owl_stops_at_the_edges_of_the_window(scene: mascot_demo.Game) -> None:
+def test_the_owl_stops_at_the_edges_of_the_window(scene_on_any_window: mascot_demo.Game) -> None:
     """Held toward each edge for long enough, the whole owl (and its name) stays on screen."""
-    window = pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE)
+    scene = scene_on_any_window
+    window = pygame.Rect(0, 0, scene.screen_width, scene.screen_height)
     for keys in (
         (pygame.KSCAN_LEFT, pygame.KSCAN_UP),
         (pygame.KSCAN_RIGHT, pygame.KSCAN_DOWN),
     ):
         hold(*keys, fly=True)
-        for _ in range(60):
+        for _ in range(EDGE_TO_EDGE_FRAMES):
             frame(scene)
         assert window.contains(scene.active_owl.rect)
         assert window.contains(scene.name_line.rect)
@@ -685,15 +709,17 @@ CORNERS = {
 
 @pytest.mark.parametrize('corner', sorted(CORNERS))
 def test_tab_in_a_corner_keeps_every_owl_on_screen_and_in_place(
-    scene: mascot_demo.Game, corner: str
+    scene_on_any_window: mascot_demo.Game, corner: str
 ) -> None:
     """Pressed into a corner, Tab through all 33 owls: none off screen, none ever moves.
 
     The limits are every owl's, not the active one's (the largest frame and the tallest name),
     so after Tab the next owl is whole on screen where the last one was, and a step further into
-    the corner moves nothing (it would jump if the limits changed with the owl).
+    the corner moves nothing (it would jump if the limits changed with the owl). On the default
+    1920 by 1080 window and on an explicit 800 by 480 one.
     """
-    window = pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE)
+    scene = scene_on_any_window
+    window = pygame.Rect(0, 0, scene.screen_width, scene.screen_height)
     hold(*CORNERS[corner], fly=True)
     for _ in range(60):
         frame(scene)
@@ -731,16 +757,17 @@ def test_the_limits_are_the_largest_frame_and_the_tallest_name(scene: mascot_dem
 
 @pytest.mark.parametrize('owl_name', ['Wyrd', 'Ferro', 'Byte'])
 def test_every_owl_size_stops_at_the_edges_of_the_window(
-    scene: mascot_demo.Game, owl_name: str
+    scene_on_any_window: mascot_demo.Game, owl_name: str
 ) -> None:
     """The widest (Wyrd), tallest (Ferro) and smallest (Byte) frames stay whole on screen.
 
     Each stops where the largest frame (Wyrd's 50x48) would touch the edge, centered on the same
     point, so a smaller owl stops short of the edge by half the difference.
     """
+    scene = scene_on_any_window
     while scene.active_owl.name != owl_name:
         scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
-    window = pygame.Rect(0, 0, *DEMO_DISPLAY_SIZE)
+    window = pygame.Rect(0, 0, scene.screen_width, scene.screen_height)
     owl_rect = scene.active_owl.rect
     gap_x = (50 * scene.owl_scale - owl_rect.width) // 2
     gap_y = (48 * scene.owl_scale - owl_rect.height) // 2
@@ -749,7 +776,7 @@ def test_every_owl_size_stops_at_the_edges_of_the_window(
         (pygame.KSCAN_RIGHT, pygame.KSCAN_DOWN),
     ):
         hold(*keys, fly=True)
-        for _ in range(60):
+        for _ in range(EDGE_TO_EDGE_FRAMES):
             frame(scene)
         owl_rect = scene.active_owl.rect
         assert window.contains(owl_rect)
@@ -933,10 +960,32 @@ def test_the_other_owl_is_drawn_after_tab(scene: mascot_demo.Game) -> None:
 
 
 def test_the_owl_is_smaller_in_a_smaller_window(small_scene: mascot_demo.Game) -> None:
-    """The scale follows the window height: 240 high gives 3 times (Nixie's 40x46 frame)."""
+    """The scale follows the window height: 480 high gives 3 times (Nixie's 40x46 frame)."""
     assert small_scene.owl_scale == 3
     assert small_scene.figure_size == 96
     assert small_scene.active_owl.rect.size == (120, 138)
+
+
+def test_the_demo_help_names_its_default_window(
+    mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--help`` shows the 1920x1080 the demo really opens at."""
+    mocker.patch.object(sys, 'argv', ['mascot-demo', '--help'])
+    with pytest.raises(SystemExit):
+        GameEngine.initialize_arguments(mascot_demo.Game)
+
+    assert 'the resolution to use (default: 1920x1080)' in ' '.join(capsys.readouterr().out.split())
+
+
+def test_the_demo_declares_a_1920_by_1080_default_window(mocker: MockerFixture) -> None:
+    """The engine opens the demo at 1920x1080 unless --resolution says otherwise."""
+    assert mascot_demo.Game.DEFAULT_RESOLUTION == (1920, 1080)
+
+    mocker.patch.object(sys, 'argv', ['mascot-demo'])
+    assert GameEngine.initialize_arguments(mascot_demo.Game)['resolution'] == '1920x1080'
+
+    mocker.patch.object(sys, 'argv', ['mascot-demo', '--resolution', '800x480'])
+    assert GameEngine.initialize_arguments(mascot_demo.Game)['resolution'] == '800x480'
 
 
 def test_args_adds_the_version_flag() -> None:
