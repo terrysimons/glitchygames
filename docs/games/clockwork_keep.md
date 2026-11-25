@@ -707,8 +707,8 @@ Clockwork Keep has both of the engine's golden checks:
   `scripts/golden_inputs.py`, fixed dt 1/60) recorded before the world-space change. It
   jumps for a cog, walks both ways, is placed on the first elevator at frame 330 (reaching it
   takes more platforming than the script holds), presses W at frame 350, rides frames 352-592,
-  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility must
-  match the baseline frame by frame; six `ExpectedDifference` entries explain every difference
+  then walks and pauses (frames 740-790) on Gear Works. Each sprite's rect and visibility, and the
+  draw order of the sprites visible in both runs, must match the baseline frame by frame; six `ExpectedDifference` entries explain every difference
   (engine culling, separate snapping of sprite and camera, and the pose fix's 2 px on frame 0 and
   during the ride).
 - **Golden replay** (`src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz`, 532 frames): the

@@ -1444,6 +1444,9 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/frame_phase_probe.py',
         'scripts/build_browser_bundle.py',
     ),
+    'tests/test_measure_golden_trace_draw_order.py': (
+        'scripts/measure_golden_trace_draw_order.py',
+    ),
     'tests/test_measure_on_raspberry_pi.py': ('scripts/measure_on_raspberry_pi.py',),
     'tests/test_measure_staged_replays.py': ('scripts/measure_staged_replays.py',),
     'tests/test_microphone_capture_check.py': ('scripts/microphone_capture_check.py',),

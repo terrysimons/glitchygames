@@ -2,7 +2,8 @@
 
 GlitchyGames can record a play session and replay it exactly through the real engine. Same
 engine version and same recording give bit-identical sprite traces: every frame's sprite
-`rect` and `visible` match the recording. Audio is played during a replay but is not compared.
+`rect` and `visible`, and the order the visible sprites are drawn in, match the recording. Audio
+is played during a replay but is not compared.
 
 This page covers recording, exact replay, watching a replay (with step back and bookmarks),
 headless runs, the determinism audit, golden replays and rebaselining them, the tools any game
@@ -325,8 +326,21 @@ replays with one warning too: it has no input snapshots, so polled input reads a
 
 Each frame, the replay serves the recorded events, `dt`, input, devices, saves and clocks. Then
 it compares the frame with the recording: the active scene's class, then each recorded sprite in
-draw order (present, `rect`, `visible`), along with the frame's internal events, control events
-and pump count. The first difference stops a headless replay, as does the last recorded frame;
+draw order (present, `rect`, `visible`), then the draw order itself, along with the frame's
+internal events, control events and pump count. The draw order is the order of the visible
+sprites in the scene's group, which draws them back to front; a sprite with `visible` false
+draws nothing, so where it sits in the group is not compared. It matters wherever a game sorts
+its sprites by depth: in the Mascot demo's forest the owl is drawn in front of a trunk when its
+feet are below the trunk's foot, and a replay that drew it behind would show another picture
+with every `rect` the same (the owner, 2026-11-24). The order is compared only when every
+sprite's presence, `rect` and `visible` match, and a difference names the first two sprites
+drawn the other way round, with each one's place among the frame's visible sprites:
+
+```text
+Replay diverged at frame 120: sprite Owl#0 draw order expected Owl#0 before Trunk#3 (visible places 4, 5), got Trunk#3 before Owl#0 (visible places 4, 6)
+```
+
+The first difference stops a headless replay, as does the last recorded frame;
 a [watched replay](#watching-a-replay) pauses there instead. Closing the window stops any
 replay. Then it reports how it went (logged, or printed to stdout under
 [`--headless`](#headless-runs-headless)). A sprite divergence lists that sprite in

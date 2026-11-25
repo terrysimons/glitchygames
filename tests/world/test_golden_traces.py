@@ -5,7 +5,8 @@ before any world-space engine change (plans/2026-10-18-engine-world-space.md), f
 that existed then (``GOLDEN_TRACE_GAMES``; later games are covered by their golden replays in
 their members' ``tests/fixtures/replays/``). Each test
 replays the same scripted, deterministic run and compares every sprite's rect and visibility,
-frame by frame.
+frame by frame, and the draw order of the sprites visible in both runs (the replay's rule,
+``glitchygames.replay.driver.draw_order_difference``; the owner, 2026-11-24).
 
 A difference fails the test unless an entry in ``EXPECTED_DIFFERENCES`` explains it: same
 field, frame inside the entry's range (or any frame), sprite id matching its pattern, and
@@ -48,7 +49,12 @@ from clockwork_keep.player import Tinker
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.logical_names import logical_name
 from glitchygames.pixel_snap import PixelSnapMode, snap_to_pixel
-from glitchygames.replay.driver import GAME_HEADER_FIELD
+from glitchygames.replay.driver import (
+    DRAW_ORDER_FIELD,
+    GAME_HEADER_FIELD,
+    DrawOrderPair,
+    draw_order_difference,
+)
 from glitchygames.replay.tools.golden_traces import (
     RANDOM_SEED,
     record_trace,
@@ -215,9 +221,10 @@ class ExpectedDifference:
         frames: The frames the entry covers (``range(n, n + 1)`` for one frame), or None for
             every frame (an entry whose rule proves each difference wherever it occurs).
         sprite_pattern: fnmatch pattern for sprite ids (``<ClassName>#<n>``).
-        field: ``'rect'`` (list), ``'visible'`` (bool) or ``'present'`` (bool: is the sprite
-            in the current run) for a sprite; ``'scene'`` or ``'frame_count'`` for the frame
-            or the whole trace.
+        field: ``'rect'`` (list), ``'visible'`` (bool), ``'present'`` (bool: is the sprite
+            in the current run) or ``'draw order'`` (a ``DrawOrderPair``, the sprite id being
+            the pair's first in the baseline) for a sprite; ``'scene'`` or ``'frame_count'``
+            for the frame or the whole trace.
         reason: Why the difference is expected.
         expected: The value the current run must now produce.
         rule: Accepts (baseline value, current value) for a systematic difference.
@@ -1331,6 +1338,22 @@ def _frame_differences(
             for field_name in ('rect', 'visible')
             if baseline_sprite[field_name] != current_sprite[field_name]
         )
+    # The replay's draw-order rule (glitchygames/replay/driver.py, draw_order_difference): the
+    # sprites visible in both runs, in group order
+    pairs = draw_order_difference(
+        recorded_sprites=baseline_frame['sprites'], replayed_sprites=current_frame['sprites']
+    )
+    if pairs is not None:
+        baseline_pair, current_pair = pairs
+        differences.append(
+            TraceDifference(
+                frame=frame_number,
+                sprite_id=baseline_pair.first_id,
+                field=DRAW_ORDER_FIELD,
+                baseline=baseline_pair,
+                current=current_pair,
+            )
+        )
     return differences
 
 
@@ -1546,6 +1569,42 @@ def test_altered_middle_frame_is_found_at_its_frame_and_sprite(game_key, tmp_pat
     assert unexplained == differences
 
 
+@pytest.mark.parametrize('game_key', sorted(GOLDEN_TRACE_GAMES))
+def test_two_visible_sprites_swapped_in_a_middle_frame_are_a_draw_order_difference(
+    game_key, tmp_path
+):
+    """The baseline's draw order is compared: two visible sprites swapped are one difference."""
+    baseline = read_trace(path=golden_path(game_key))
+    swapped = copy.deepcopy(baseline)
+    middle_frame = next(
+        frame
+        for frame in swapped['frames'][len(swapped['frames']) // 2 :]
+        if sum(sprite['visible'] for sprite in frame['sprites']) >= 2
+    )
+    first_index, second_index = [
+        index for index, sprite in enumerate(middle_frame['sprites']) if sprite['visible']
+    ][:2]
+    sprites = middle_frame['sprites']
+    sprites[first_index], sprites[second_index] = sprites[second_index], sprites[first_index]
+    swapped_path = tmp_path / 'swapped.jsonl.gz'
+    write_trace(trace=swapped, path=swapped_path)
+
+    differences = trace_differences(baseline=baseline, current=read_trace(path=swapped_path))
+
+    assert [difference.key for difference in differences] == [
+        (middle_frame['frame'], sprites[second_index]['id'], DRAW_ORDER_FIELD)
+    ]
+    (difference,) = differences
+    assert difference.baseline == DrawOrderPair(
+        first_id=sprites[second_index]['id'],
+        first_place=0,
+        second_id=sprites[first_index]['id'],
+        second_place=1,
+    )
+    unexplained, _ = unexplained_and_stale(differences=differences, expected=[])
+    assert unexplained == differences
+
+
 # The golden scripts' own round trip, moved here from tests/world/test_gameplay_replay.py (Part 3,
 # Stage D, Task D9) with our games' scripts, so that engine test reaches no scripts.*: how many
 # frames each game's golden script records (its seed, GOLDEN_SCRIPT_SEED, is the one those tests
@@ -1635,6 +1694,40 @@ class TestTraceComparison:
             (0, 'Wall#0', 'present'),
             (0, 'Coin#0', 'present'),
         ]
+
+    def test_draw_order_is_compared_over_the_sprites_visible_in_both_runs(self):
+        baseline = self._trace(
+            self._frame(
+                0,
+                self._sprite('Ball#0', [0] * 4),
+                self._sprite('Hidden#0', [0] * 4, visible=False),
+                self._sprite('Culled#0', [0] * 4),
+                self._sprite('Ball#1', [0] * 4),
+            ),
+            self._frame(1, self._sprite('Ball#0', [0] * 4), self._sprite('Ball#1', [0] * 4)),
+        )
+        current = self._trace(
+            # An invisible sprite elsewhere, and one visible in one run only, are not ordered
+            self._frame(
+                0,
+                self._sprite('Culled#0', [0] * 4, visible=False),
+                self._sprite('Ball#0', [0] * 4),
+                self._sprite('Ball#1', [0] * 4),
+                self._sprite('Hidden#0', [0] * 4, visible=False),
+            ),
+            self._frame(1, self._sprite('Ball#1', [0] * 4), self._sprite('Ball#0', [0] * 4)),
+        )
+        differences = trace_differences(baseline=baseline, current=current)
+        assert [difference.key for difference in differences] == [
+            (0, 'Culled#0', 'visible'),
+            (1, 'Ball#0', DRAW_ORDER_FIELD),
+        ]
+        assert differences[1].baseline == DrawOrderPair(
+            first_id='Ball#0', first_place=0, second_id='Ball#1', second_place=1
+        )
+        assert differences[1].current == DrawOrderPair(
+            first_id='Ball#1', first_place=0, second_id='Ball#0', second_place=1
+        )
 
     def test_frame_count_difference_is_found(self):
         baseline = self._trace(self._frame(0), self._frame(1))

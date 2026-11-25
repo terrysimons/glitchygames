@@ -87,6 +87,7 @@ from glitchygames.replay.audit import (
 from glitchygames.replay.controls import CONTROL_TICK_SECONDS, FIRST_PAUSED_FRAME
 from glitchygames.replay.driver import (
     DEFAULT_REPLAY_OPTIONS,
+    DRAW_ORDER_FIELD,
     EVENT_DIVERGENCE,
     LENGTH_DIVERGENCE,
     REAL_REPLAY_FPS,
@@ -97,6 +98,7 @@ from glitchygames.replay.driver import (
     SPRITE_DIVERGENCE,
     WATCHED_REAL_KEY_EVENT_TYPES,
     Divergence,
+    DrawOrderPair,
     RecordedFrames,
     ReplayExitPolicy,
     ReplayOptions,
@@ -755,6 +757,41 @@ def recorded_frame(*, frame_number: int, dt: float = 0.25) -> dict[str, Any]:
     }
 
 
+def add_second_marker(*, visible: bool, drawn_behind: bool) -> Callable[[], None]:
+    """Return a scripted action that adds a second marker to the active scene.
+
+    Args:
+        visible: Whether the second marker is visible.
+        drawn_behind: True to move it to the back of the scene's group (drawn before the first
+            marker), False to leave it where ``add`` puts it (drawn after).
+
+    Returns:
+        The action.
+
+    """
+
+    def add() -> None:
+        scene = SceneManager().active_scene
+        second_marker = Marker(x=50)
+        second_marker.visible = int(visible)
+        scene.all_sprites.add(second_marker)
+        if drawn_behind:
+            scene.all_sprites.move_to_back(second_marker)
+
+    return add
+
+
+def visible_sprite_ids(*, recording_path: Path, frame_number: int) -> list[str]:
+    """Return a recorded frame's visible sprites' ids, in recorded (draw) order.
+
+    Returns:
+        The ids.
+
+    """
+    frame = read_trace_result(path=recording_path).trace['frames'][frame_number]
+    return [sprite['id'] for sprite in frame['sprites'] if sprite['visible']]
+
+
 def post_supervisor_goal(*, as_input: bool) -> Callable[[], None]:
     """Return a scripted action that posts a user event, as input or as the game's own post.
 
@@ -1186,6 +1223,161 @@ class TestDivergence:
         assert divergence.describe() == (
             'frame 6120: sprite Ball#2 rect expected [412, 300, 16, 16], got [412, 301, 16, 16]'
         )
+
+    @pytest.mark.draws_frames
+    def test_a_live_run_drawing_two_sprites_the_other_way_round_diverges_naming_both(
+        self, mocker, tmp_path
+    ):
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert visible_sprite_ids(
+            recording_path=recording_path, frame_number=CLOCK_ACTION_FRAME
+        ) == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=True),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        divergence = result.divergence
+        assert divergence is not None
+        assert (divergence.frame_number, divergence.kind, divergence.field) == (
+            CLOCK_ACTION_FRAME,
+            SPRITE_DIVERGENCE,
+            DRAW_ORDER_FIELD,
+        )
+        assert divergence.expected == DrawOrderPair(
+            first_id='Marker#0', first_place=0, second_id='Marker#1', second_place=1
+        )
+        assert divergence.actual == DrawOrderPair(
+            first_id='Marker#1', first_place=0, second_id='Marker#0', second_place=1
+        )
+        assert divergence.describe() == (
+            f'frame {CLOCK_ACTION_FRAME}: sprite Marker#0 draw order expected Marker#0 before '
+            'Marker#1 (visible places 0, 1), got Marker#1 before Marker#0 (visible places 0, 1)'
+        )
+        assert result.affected_sprite_ids == ['Marker#0', 'Marker#1']
+        assert result.end_reason == 'diverged'
+
+    @pytest.mark.draws_frames
+    def test_a_replay_drawing_its_sprites_in_the_recorded_order_matches(self, mocker, tmp_path):
+        add_marker = add_second_marker(visible=True, drawn_behind=False)
+        recording_path = record_session(
+            tmp_path=tmp_path, mocker=mocker, action=add_marker, action_frame=CLOCK_ACTION_FRAME
+        )
+        # Two visible sprites in a frame: their order is compared, not vacuously equal
+        assert visible_sprite_ids(
+            recording_path=recording_path, frame_number=CLOCK_ACTION_FRAME
+        ) == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=True, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        assert result.divergence is None
+        assert result.end_reason == 'end_of_recording'
+
+    @pytest.mark.draws_frames
+    def test_an_invisible_sprite_drawn_elsewhere_in_the_group_does_not_diverge(
+        self, mocker, tmp_path
+    ):
+        """An invisible sprite draws nothing, so its place in the draw order shows nothing."""
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=add_second_marker(visible=False, drawn_behind=False),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        recorded_frame_record = read_trace_result(path=recording_path).trace['frames'][
+            CLOCK_ACTION_FRAME
+        ]
+        assert [sprite['id'] for sprite in recorded_frame_record['sprites']] == [
+            'Marker#0',
+            'Marker#1',
+        ]
+        engine = replay_session(
+            recording_path=recording_path,
+            mocker=mocker,
+            action=add_second_marker(visible=False, drawn_behind=True),
+            action_frame=CLOCK_ACTION_FRAME,
+        )
+        assert engine.replay_sources is not None
+        result = engine.replay_sources.result
+        assert result.divergence is None
+        assert result.end_reason == 'end_of_recording'
+
+    def test_only_the_visible_sprites_order_is_compared(self):
+        def frame_record(order: list[tuple[str, bool]]) -> dict[str, Any]:
+            return {
+                'scene': 'Game',
+                'sprites': [
+                    {'id': sprite_id, 'rect': [0, 0, 4, 4], 'visible': visible}
+                    for sprite_id, visible in order
+                ],
+            }
+
+        recorded = frame_record([('Ball#0', True), ('Hidden#0', False), ('Ball#1', True)])
+        for replayed_order in (
+            [('Hidden#0', False), ('Ball#0', True), ('Ball#1', True)],
+            [('Ball#0', True), ('Ball#1', True), ('Hidden#0', False)],
+        ):
+            replayed = frame_record(replayed_order)
+            assert (
+                driver_module.first_frame_difference(
+                    frame_index=0, recorded=recorded, replayed=replayed
+                )
+                is None
+            )
+            assert driver_module.differing_sprite_ids(recorded=recorded, replayed=replayed) == []
+        swapped = frame_record([('Ball#1', True), ('Hidden#0', False), ('Ball#0', True)])
+        divergence = driver_module.first_frame_difference(
+            frame_index=0, recorded=recorded, replayed=swapped
+        )
+        assert divergence is not None
+        assert divergence.field == DRAW_ORDER_FIELD
+        assert driver_module.differing_sprite_ids(recorded=recorded, replayed=swapped) == [
+            'Ball#0',
+            'Ball#1',
+        ]
+
+    def test_a_sprite_that_differs_otherwise_is_reported_before_the_draw_order(self):
+        recorded = {
+            'scene': 'Game',
+            'sprites': [
+                {'id': 'Ball#0', 'rect': [0, 0, 4, 4], 'visible': True},
+                {'id': 'Ball#1', 'rect': [8, 0, 4, 4], 'visible': True},
+            ],
+        }
+        replayed = {
+            'scene': 'Game',
+            'sprites': [
+                {'id': 'Ball#1', 'rect': [8, 1, 4, 4], 'visible': True},
+                {'id': 'Ball#0', 'rect': [0, 0, 4, 4], 'visible': True},
+            ],
+        }
+        divergence = driver_module.first_frame_difference(
+            frame_index=0, recorded=recorded, replayed=replayed
+        )
+        assert divergence is not None
+        assert (divergence.subject, divergence.field) == ('Ball#1', 'rect')
+        assert driver_module.differing_sprite_ids(recorded=recorded, replayed=replayed) == [
+            'Ball#1'
+        ]
 
     def test_a_different_scene_is_a_scene_divergence(self, mocker):
         frame = recorded_frame(frame_number=0)

@@ -75,7 +75,13 @@ session again, and every frame's sprites are compared with the recorded frame. T
    control events that are not applied again (markers the replayed code records by itself)
    are compared with the recorded ones, in order; then the scene's sprites are sampled as the
    recorder samples them and compared with the recorded frame (scene class, then each sprite:
-   present, ``rect``, ``visible``). The first difference stops a headless replay, as does
+   present, ``rect``, ``visible``; then, when none of those differ, the draw order: the visible
+   sprites in the order the scene's group draws them, which is the order the frame record lists
+   them in. Invisible sprites draw nothing, so their place in the group is not compared. The
+   first place the two orders part names its two sprites, ``DrawOrderPair``: ``frame 120: sprite
+   Owl#0 draw order expected Owl#0 before Trunk#3 (visible places 4, 5), got Trunk#3 before
+   Owl#0 (visible places 4, 6)``; the owner, 2026-11-24, as a depth-sorted game shows its order).
+   The first difference stops a headless replay, as does
    the last recorded frame; a watched replay pauses there instead (rule 14). Under
    ``ReplayOptions.stop_on_divergence`` False (``--rebaseline``, rule 17) a difference stops
    nothing: the result keeps the first one, counts the frames that differ
@@ -250,7 +256,7 @@ import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, cast
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, cast, override
 
 import pygame
 from pydantic import BaseModel, ConfigDict, Field
@@ -446,6 +452,8 @@ SCENE_SUBJECT = 'scene'
 SCENE_CLASS_FIELD = 'class'
 PRESENT_FIELD = 'present'
 VISIBLE_FIELD = 'visible'
+# The visible sprites' draw order (rule 8): a pair drawn the other way round than recorded
+DRAW_ORDER_FIELD = 'draw order'
 RECORDING_SUBJECT = 'recording'
 FRAME_COUNT_FIELD = 'frames'
 PUMP_COUNT_FIELD = 'pump count'
@@ -821,6 +829,39 @@ class BookmarkedCopy:
         return destination
 
 
+class DrawOrderPair(BaseModel):
+    """Two visible sprites in the order one run drew them (a draw-order divergence's values).
+
+    Attributes:
+        first_id: The sprite drawn first (behind).
+        first_place: Its place among the sprites visible in both frames compared, from 0
+            (the back): in a replay, every visible sprite (``draw_order_difference``).
+        second_id: The sprite drawn after it (in front).
+        second_place: Its place among the same sprites.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    first_id: str
+    first_place: int = Field(ge=0)
+    second_id: str
+    second_place: int = Field(ge=0)
+
+    @override
+    def __str__(self: Self) -> str:
+        """Describe the pair.
+
+        Returns:
+            For example ``Owl#0 before Trunk#3 (visible places 4, 5)``.
+
+        """
+        return (
+            f'{self.first_id} before {self.second_id} '
+            f'(visible places {self.first_place}, {self.second_place})'
+        )
+
+
 @dataclasses.dataclass(frozen=True)
 class Divergence:
     """The first difference between the replay and the recording.
@@ -831,11 +872,13 @@ class Divergence:
             ``LENGTH_DIVERGENCE``.
         subject: What differed: a sprite id, ``'scene'``, ``'recording'``, an event's name or
             a control event's kind.
-        field: Which of its fields: ``'rect'``, ``'visible'``, ``'present'``, ``'class'``,
-            ``'frames'``, ``'pump count'``, ``'missing internal event'``,
+        field: Which of its fields: ``'rect'``, ``'visible'``, ``'present'``, ``'draw order'``,
+            ``'class'``, ``'frames'``, ``'pump count'``, ``'missing internal event'``,
             ``'unexpected internal event'``, ``'control event'``.
-        expected: The recorded value (None when the replay has something the recording has not).
-        actual: The replayed value (None when the replay is missing something recorded).
+        expected: The recorded value (None when the replay has something the recording has
+            not); for ``'draw order'``, the two sprites as recorded (``DrawOrderPair``).
+        actual: The replayed value (None when the replay is missing something recorded); for
+            ``'draw order'``, the same two sprites as replayed, the other way round.
 
     """
 
@@ -1210,10 +1253,119 @@ def _sprite_differences(
     """Yield the sprite differences between two sampled frames, at most one per sprite.
 
     Recorded sprites are checked in recorded (draw) order: a missing one, else its rect, else
-    its visibility; then each replayed sprite the recording does not have.
+    its visibility; then each replayed sprite the recording does not have. When none of those
+    differ, the visible sprites' draw order is compared (``_draw_order_difference``).
 
     Yields:
-        Each sprite's first difference.
+        Each sprite's first difference, or the frame's one draw-order difference.
+
+    """
+    found_difference = False
+    for divergence in _sprite_field_differences(
+        frame_index=frame_index, recorded=recorded, replayed=replayed
+    ):
+        found_difference = True
+        yield divergence
+    if found_difference:
+        return
+    draw_order_divergence = _draw_order_difference(
+        frame_index=frame_index, recorded=recorded, replayed=replayed
+    )
+    if draw_order_divergence is not None:
+        yield draw_order_divergence
+
+
+def _visible_sprite_ids(*, sprites: Sequence[dict[str, Any]]) -> list[str]:
+    """Return a sampled frame's visible sprites' ids, in draw order (the frame's own order).
+
+    Returns:
+        The ids of the sprites whose ``visible`` is true.
+
+    """
+    return [sprite[SPRITE_ID_FIELD] for sprite in sprites if sprite[VISIBLE_FIELD]]
+
+
+def draw_order_difference(
+    *, recorded_sprites: Sequence[dict[str, Any]], replayed_sprites: Sequence[dict[str, Any]]
+) -> tuple[DrawOrderPair, DrawOrderPair] | None:
+    """Return the first pair of sprites two frames draw the other way round, or None (rule 8).
+
+    The one draw-order rule, shared by the replay (``_draw_order_difference``) and the golden
+    traces (tests/world/test_golden_traces.py). What is compared is the order of the sprites
+    visible in both frames, as each frame lists them (the scene's group order, back to front).
+    Invisible sprites draw nothing, so their place shows nothing; a sprite visible in one frame
+    only is a visibility or presence difference, not an order one. A replay compares the order
+    only once every sprite's presence and visibility match, so there the sprites visible in both
+    are every visible sprite. At the first place the two orders part, the recorded sprite there
+    was drawn before the replayed one there, and the replay drew them the other way round.
+
+    Args:
+        recorded_sprites: The recorded (baseline) frame's sprite records, in draw order.
+        replayed_sprites: The replayed (current) frame's sprite records, in draw order.
+
+    Returns:
+        (the pair in recorded order, the same pair in replayed order), each sprite with its
+        place among the sprites visible in both frames; or None when the orders agree.
+
+    """
+    recorded_visible = _visible_sprite_ids(sprites=recorded_sprites)
+    replayed_visible = _visible_sprite_ids(sprites=replayed_sprites)
+    visible_in_both = set(recorded_visible).intersection(replayed_visible)
+    recorded_order = [sprite_id for sprite_id in recorded_visible if sprite_id in visible_in_both]
+    replayed_order = [sprite_id for sprite_id in replayed_visible if sprite_id in visible_in_both]
+    for recorded_id, replayed_id in zip(recorded_order, replayed_order, strict=True):
+        if recorded_id == replayed_id:
+            continue
+        return (
+            DrawOrderPair(
+                first_id=recorded_id,
+                first_place=recorded_order.index(recorded_id),
+                second_id=replayed_id,
+                second_place=recorded_order.index(replayed_id),
+            ),
+            DrawOrderPair(
+                first_id=replayed_id,
+                first_place=replayed_order.index(replayed_id),
+                second_id=recorded_id,
+                second_place=replayed_order.index(recorded_id),
+            ),
+        )
+    return None
+
+
+def _draw_order_difference(
+    *, frame_index: int, recorded: dict[str, Any], replayed: dict[str, Any]
+) -> Divergence | None:
+    """Return the frame's draw-order divergence (``draw_order_difference``), or None.
+
+    Returns:
+        A ``DRAW_ORDER_FIELD`` divergence whose subject is the recorded sprite of the pair,
+        ``expected`` the pair in recorded order and ``actual`` the pair in replayed order.
+
+    """
+    pairs = draw_order_difference(
+        recorded_sprites=recorded[SPRITES_FIELD], replayed_sprites=replayed[SPRITES_FIELD]
+    )
+    if pairs is None:
+        return None
+    expected, actual = pairs
+    return Divergence(
+        frame_number=frame_index,
+        kind=SPRITE_DIVERGENCE,
+        subject=expected.first_id,
+        field=DRAW_ORDER_FIELD,
+        expected=expected,
+        actual=actual,
+    )
+
+
+def _sprite_field_differences(
+    *, frame_index: int, recorded: dict[str, Any], replayed: dict[str, Any]
+) -> Iterator[Divergence]:
+    """Yield each sprite's first difference in presence, ``rect`` or ``visible``.
+
+    Yields:
+        Recorded sprites' differences in recorded order, then each extra replayed sprite.
 
     """
     replayed_by_id = {sprite[SPRITE_ID_FIELD]: sprite for sprite in replayed[SPRITES_FIELD]}
@@ -1265,13 +1417,17 @@ def differing_sprite_ids(*, recorded: dict[str, Any], replayed: dict[str, Any]) 
 
     Returns:
         The sprite ids: recorded sprites that are missing or changed (rect or visibility), in
-        recorded order, then replayed sprites the recording does not have.
+        recorded order, then replayed sprites the recording does not have; or, when none
+        differs so, the two sprites of the frame's draw-order difference, in recorded order.
 
     """
-    return [
-        divergence.subject
-        for divergence in _sprite_differences(frame_index=0, recorded=recorded, replayed=replayed)
-    ]
+    sprite_ids: list[str] = []
+    for divergence in _sprite_differences(frame_index=0, recorded=recorded, replayed=replayed):
+        if isinstance(divergence.expected, DrawOrderPair):
+            sprite_ids.extend((divergence.expected.first_id, divergence.expected.second_id))
+        else:
+            sprite_ids.append(divergence.subject)
+    return sprite_ids
 
 
 def _take_live_match(
