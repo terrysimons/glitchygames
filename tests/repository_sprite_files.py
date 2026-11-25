@@ -11,13 +11,14 @@ invariant: no sprite file goes unchecked and unlisted). Three lists:
   rule (``src/quicklook/README.md``), which its Swift tests and golden frames compare with the
   engine's loader; converting them, or holding them to the actual-file checks, would destroy
   what they test (the sprite audit's row 8: 58 findings in these 12 files);
+- ``QUICKLOOK_OLD_STYLE_GOLDEN_SPRITE_FILES``: QuickLook's goldens kept in the old style on
+  purpose, to prove the preview still reads old files (the owner, 2026-11-25);
 - ``NOT_SPRITE_FILES``: files whose content looks like a sprite's to the discovery but are not
   sprites.
 
-QuickLook's other goldens (``Golden/player.toml``, ``slime-jump.toml``, ``slime-jump-alpha.toml``,
-``small_heart.toml``, ``soldier.toml``) are copies of real sprites, not deliberate edge cases, so
-they are actual sprites and not listed. ``slime-jump-alpha.toml`` waits for the owner's call
-(the plan's Task 3).
+QuickLook's other goldens (``Golden/player.toml``, ``slime-jump.toml``, ``small_heart.toml``,
+``soldier.toml``) are copies of real sprites, not deliberate edge cases, so they are actual sprites
+and not listed.
 
 ``REPOSITORY_SPRITE_FILES`` is every sprite file found; ``REPOSITORY_ACTUAL_SPRITE_FILES`` every one
 of them that is not listed. Nothing here reads the workspace (scripts/), so an engine-side
@@ -74,6 +75,17 @@ QUICKLOOK_EDGE_CASE_SPRITE_FILES: Mapping[str, str] = MappingProxyType({
     for name, reason in QUICKLOOK_EDGE_CASES.items()
 })
 
+# The owner, 2026-11-25 (plans/2026-11-25-sprite-cleanup.md, section 2): kept as a listed
+# old-style golden; its version 2 twin, slime-jump-alpha.gg.toml, comes with version 2
+# (plans/2026-11-24-sprite-light-data.md, decision 51)
+QUICKLOOK_OLD_STYLE_GOLDEN_SPRITE_FILES: Mapping[str, str] = MappingProxyType({
+    f'{QUICKLOOK_GOLDEN_DIRECTORY}/slime-jump-alpha.toml': (
+        'proves QuickLook still reads old files: no [glitchygames] header, two transparency key '
+        'glyphs (the old "." beside "█", both opaque magenta) and an [alpha] table; its version 2 '
+        'twin, slime-jump-alpha.gg.toml, comes with version 2 (the light-data plan, decision 51)'
+    ),
+})
+
 NOT_SPRITE_FILES: Mapping[str, str] = MappingProxyType({
     'tests/audio/fixtures/malformed/wrong_kind.toml': (
         'a sound file declaring kind = "sprite": the sound loader\'s negative fixture for a '
@@ -83,7 +95,9 @@ NOT_SPRITE_FILES: Mapping[str, str] = MappingProxyType({
 
 
 def listed_sprite_files() -> dict[Path, str]:
-    """Return every listed (exempt) sprite file with its reason: legacy, edge case, not a sprite.
+    """Return every listed (exempt) sprite file with its reason.
+
+    The lists: legacy fixtures, QuickLook edge cases, QuickLook old-style goldens, not sprites.
 
     Returns:
         The files, absolute, each with its reason, whether or not it exists (the listing tests
@@ -98,11 +112,15 @@ def listed_sprite_files() -> dict[Path, str]:
         PROJECT_ROOT / relative: f'QuickLook edge case: {reason}'
         for relative, reason in QUICKLOOK_EDGE_CASE_SPRITE_FILES.items()
     }
+    old_style_goldens = {
+        PROJECT_ROOT / relative: f'QuickLook old-style golden: {reason}'
+        for relative, reason in QUICKLOOK_OLD_STYLE_GOLDEN_SPRITE_FILES.items()
+    }
     not_sprites = {
         PROJECT_ROOT / relative: f'not a sprite: {reason}'
         for relative, reason in NOT_SPRITE_FILES.items()
     }
-    return {**legacy, **edge_cases, **not_sprites}
+    return {**legacy, **edge_cases, **old_style_goldens, **not_sprites}
 
 
 def repository_sprite_file_id(sprite_file: Path) -> str:

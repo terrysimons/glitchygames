@@ -62,6 +62,7 @@ from tests.repository_sprite_files import (
     NOT_SPRITE_FILES,
     PROJECT_ROOT,
     QUICKLOOK_EDGE_CASE_SPRITE_FILES,
+    QUICKLOOK_OLD_STYLE_GOLDEN_SPRITE_FILES,
     REPOSITORY_ACTUAL_ANIMATED_SPRITE_FILES,
     REPOSITORY_ACTUAL_SPRITE_FILES,
     REPOSITORY_SPRITE_FILES,
@@ -310,9 +311,9 @@ def test_save_keeps_the_parsed_document(sprite_file):
 def test_discovery_finds_every_tracked_sprite_file_the_audit_found_and_the_listed_ones():
     """The audit's 180 tracked sprite files (181 less the untracked Zombies demo) are all found.
 
-    Of them, the 3 legacy fixtures and QuickLook's 12 edge cases are listed; every other one is
-    actual. The non-sprite ``wrong_kind.toml`` is found too (it declares ``kind = "sprite"``) and
-    is listed.
+    Of them, the 3 legacy fixtures, QuickLook's 12 edge cases and its old-style golden are listed;
+    every other one is actual. The non-sprite ``wrong_kind.toml`` is found too (it declares
+    ``kind = "sprite"``) and is listed.
     """
     found = set(REPOSITORY_SPRITE_FILES)
     listed_and_found = found & set(LISTED_SPRITE_FILES)
@@ -376,7 +377,12 @@ def test_every_listed_sprite_file_exists_and_none_is_also_actual():
         repository_sprite_file_id(listed_file)
         for listed_file in LISTED_SPRITE_FILES
         if 'quicklook' in listed_file.parts
-    } == QUICKLOOK_EDGE_CASE_FILES_IN_THE_AUDIT
+    } == QUICKLOOK_EDGE_CASE_FILES_IN_THE_AUDIT | {
+        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml'
+    }
+    assert set(QUICKLOOK_OLD_STYLE_GOLDEN_SPRITE_FILES) == {
+        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml'
+    }
 
 
 # Task 2: the checks the sprite audit found missing, each run over every actual sprite file and

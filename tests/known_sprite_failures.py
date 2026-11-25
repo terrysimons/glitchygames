@@ -83,11 +83,6 @@ HEADER_HAS_THE_CURRENT_VERSION = KnownSpriteFailures(
     reason='no [glitchygames] header (version 0)',
     removed_by='Task 5',
     paths=frozenset({
-        'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
         'tests/fixtures/sprites/colors.toml',
     }),
 )
@@ -100,23 +95,19 @@ TRANSPARENCY_KEY_ENTRY_IS_PRESENT = KnownSpriteFailures(
     removed_by='Task 4',
     paths=frozenset({
         'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'tests/fixtures/sprites/colors.toml',
     }),
 )
 
-# TO FIX: opaque magenta on a glyph other than █ used as the key (. and others) (Task 4)
+# TO FIX: opaque magenta on a glyph other than █ used as the key (. and others) (Task 4). None
+# left: QuickLook's goldens were the last (batch 7); its slime-jump-alpha.toml is a listed
+# old-style golden (tests/repository_sprite_files.py)
 NO_KEY_STAND_IN = KnownSpriteFailures(
     check='no_key_stand_in',
     status='TO FIX',
     reason='opaque magenta on a glyph other than █ used as the key (. and others)',
     removed_by='Task 4',
-    paths=frozenset({
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: not in the writer's layout (the header-less files) (Task 5)
@@ -126,11 +117,6 @@ WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
     reason="not in the writer's layout (the header-less files)",
     removed_by='Task 5',
     paths=frozenset({
-        'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
         'tests/fixtures/sprites/colors.toml',
     }),
 )
@@ -168,7 +154,6 @@ PROFILE_IS_DECLARED = KnownSpriteFailures(
         'scripts/animated.toml',
         'scripts/animation.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
@@ -179,15 +164,14 @@ PROFILE_IS_DECLARED = KnownSpriteFailures(
     }),
 )
 
-# TO FIX: . and █ both opaque magenta in QuickLook slime-jump-alpha (Task 3)
+# TO FIX: . and █ both opaque magenta in QuickLook slime-jump-alpha (Task 3). None left: the
+# owner kept that file as a listed old-style golden (tests/repository_sprite_files.py)
 PALETTE_COLORS_ARE_UNIQUE = KnownSpriteFailures(
     check='palette_colors_are_unique',
     status='TO FIX',
-    reason='. and █ both opaque magenta in QuickLook slime-jump-alpha',
+    reason='. and █ both opaque magenta in QuickLook slime-jump-alpha (now a listed golden)',
     removed_by='Task 3',
-    paths=frozenset({
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: Bitmappy slime-jump.toml and slime_jump.toml are one file twice (Task 7)
@@ -321,7 +305,6 @@ SPRITE_NAME_MATCHES_THE_FILE_STEM = KnownSpriteFailures(
         'src/glitchygames/assets/eraser.toml',
         'src/glitchygames/assets/raspberry.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
         'tests/fixtures/sprites/colors.toml',
