@@ -6,38 +6,38 @@ version = 1
 name = "SIGN.SCN"
 profile = "8-bit+"
 pixels = """
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
-eeeee00000000000000000000eeeeeee
-eeeee0adada9c9c9988a87770eeeeeee
-eeeee0bcccaaaaaa999988880eeeeeee
-eeeee0dc4c4caa4a494994981eeeeeee
-eeeee0ad949484a4282924681eeeeeee
-eeeee0aaaaa94999988887771eeeeeee
-eeeee0aaaaaa9999888888770eeeeeee
-eeeee09a8aa97797788886570eeeeeee
-eeeee09998888877777766660eeeeeee
-eeeee0b998888887777666660eeeeeee
-eeeee00000000877700000000eeeeeee
-eeeeeeeeeeeee0660eeeeeeeeeeeeeee
-eeeeeeeeeeeee0660eeeeeeeeeeeeeee
-eeeeeeeeeeeee0660eeeeeeeeeeeeeee
-eeeeeeeeeeeee0660eeeeeeeeeeeeeee
-eeeeeeeeeeeee0350eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0350eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0650eeeeeeeeeeeeeee
-eeeeeeeeeeeee0350eeeeeeeeeeeeeee
-eeeeeeeeeeeee0550eeeeeeeeeeeeeee
-eeeeeeeeeeeeee00eeeeeeeeeeeeeeee
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+█████00000000000000000000███████
+█████0adada9c9c9988a87770███████
+█████0bcccaaaaaa999988880███████
+█████0dc4c4caa4a494994981███████
+█████0ad949484a4282924681███████
+█████0aaaaa94999988887771███████
+█████0aaaaaa9999888888770███████
+█████09a8aa97797788886570███████
+█████09998888877777766660███████
+█████0b998888887777666660███████
+█████00000000877700000000███████
+█████████████0660███████████████
+█████████████0660███████████████
+█████████████0660███████████████
+█████████████0660███████████████
+█████████████0350███████████████
+█████████████0650███████████████
+█████████████0650███████████████
+█████████████0650███████████████
+█████████████0350███████████████
+█████████████0650███████████████
+█████████████0650███████████████
+█████████████0650███████████████
+█████████████0350███████████████
+█████████████0550███████████████
+██████████████00████████████████
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 20
 height = 26
 
 [colors]
-[colors."e"]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

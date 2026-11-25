@@ -6,38 +6,38 @@ version = 1
 name = "deadice.fg"
 profile = "8-bit+"
 pixels = """
-.................kDj..........HM
-..............L..e...A.........g
-..............G..J.XYTbJ....e..J
-.GLG..lGLHMH.GYf.c1Sjb....Jcj..A
-.lXWg..LV...HLXKeJvj.....kYVA..j
-..lSl..huU...YXU..Tb....OdXc...A
-..FSVlG.hSSuWvVTRnRj..DO.72o...j
-...FSU.G.hLhLgUEJCj..C..47yO...D
-....FS..Q....KvJ.....k.1V8wO...J
-.....Fy6.p...EXe....k..YLQtO...D
-......q74.OkeXYUE..OflYRGQto...j
-......P4wy..JX1SK.O7qMMh.pmo...b
-......Qzz0fkeXXUgq6zPlh..OoN...j
-......QwwQUY11XSlwyq......N....C
-......qsr.gRSSvIBPsxq..........J
-......OtQ..FSRRglgpxO..........C
-.......O....fUSdF.OxO..........j
-............KUVIK.Ooo..........C
-............FUVkF.Oso..........J
-............KVVIK..O...........E
-............FvVIE..............K
-............KvVKJ..............f
-............fvVCb..............k
-............KvWij..............e
-............FvvJA..............J
-............KVVij..............c
-............EUWiA..............j
-............jVXRj..............C
-............aXYTooO............k
-.........NNNN668Z40pp..........F
-........o5588368324z4r.........L
-........o85583ZZxx0zxyr........H
+█████████████████kDj██████████HM
+██████████████L██e███A█████████g
+██████████████G██J█XYTbJ████e██J
+█GLG██lGLHMH█GYf█c1Sjb████Jcj██A
+█lXWg██LV███HLXKeJvj█████kYVA██j
+██lSl██huU███YXU██Tb████OdXc███A
+██FSVlG█hSSuWvVTRnRj██DO█72o███j
+███FSU█G█hLhLgUEJCj██C██47yO███D
+████FS██Q████KvJ█████k█1V8wO███J
+█████Fy6█p███EXe████k██YLQtO███D
+██████q74█OkeXYUE██OflYRGQto███j
+██████P4wy██JX1SK█O7qMMh█pmo███b
+██████Qzz0fkeXXUgq6zPlh██OoN███j
+██████QwwQUY11XSlwyq██████N████C
+██████qsr█gRSSvIBPsxq██████████J
+██████OtQ██FSRRglgpxO██████████C
+███████O████fUSdF█OxO██████████j
+████████████KUVIK█Ooo██████████C
+████████████FUVkF█Oso██████████J
+████████████KVVIK██O███████████E
+████████████FvVIE██████████████K
+████████████KvVKJ██████████████f
+████████████fvVCb██████████████k
+████████████KvWij██████████████e
+████████████FvvJA██████████████J
+████████████KVVij██████████████c
+████████████EUWiA██████████████j
+████████████jVXRj██████████████C
+████████████aXYTooO████████████k
+█████████NNNN668Z40pp██████████F
+████████o5588368324z4r█████████L
+████████o85583ZZxx0zxyr████████H
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 31
 height = 32
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

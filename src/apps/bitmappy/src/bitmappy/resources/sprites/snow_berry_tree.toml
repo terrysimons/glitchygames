@@ -6,38 +6,38 @@ version = 1
 name = "berryice.fg"
 profile = "8-bit+"
 pixels = """
-.........aabcccccdaa...........e
-........abcfgbbbhihda..........e
-.......abggggfbchhjika.........e
-......abgfgbbbcclhlmmka........e
-......ahbbbbbcchhhimkno........e
-.....abgbbbbcchhhjmddmka.......e
-.....ahbbbbfchhhjiimmpno.......e
-.....ahlcchhhjjjqimprnno.......e
-.....ahjjjjjjqiimdkrnnno.......e
-.....okmjjjimimmddrnsnno.......e
-......ajiiidmmddkrrnnno........e
-......okmdpkddkrrnnnnno........e
-.......ordrkdsrnsnnnno.........e
-........onndnnnnnnnno..........e
-.........oonnnnnnnoo...........e
-...........ooooooo.............e
-............tuvwx..............e
-............tuvwx..............e
-............tuvwx..............e
-............tyzwx..............e
-............tABwx..............e
-............tCBDx..............e
-............tABvx..............e
-............tABDx..............e
-............tAuDx..............e
-............tABDx..............e
-............tAEDx..............e
-............tABDx..............e
-..........FFFABDG..............e
-.........FHIIIJKKGG............e
-........GJJKLLLMMMNG...........e
-..........GGGGGGG.............Ge
+█████████aabcccccdaa███████████e
+████████abcfgbbbhihda██████████e
+███████abggggfbchhjika█████████e
+██████abgfgbbbcclhlmmka████████e
+██████ahbbbbbcchhhimkno████████e
+█████abgbbbbcchhhjmddmka███████e
+█████ahbbbbfchhhjiimmpno███████e
+█████ahlcchhhjjjqimprnno███████e
+█████ahjjjjjjqiimdkrnnno███████e
+█████okmjjjimimmddrnsnno███████e
+██████ajiiidmmddkrrnnno████████e
+██████okmdpkddkrrnnnnno████████e
+███████ordrkdsrnsnnnno█████████e
+████████onndnnnnnnnno██████████e
+█████████oonnnnnnnoo███████████e
+███████████ooooooo█████████████e
+████████████tuvwx██████████████e
+████████████tuvwx██████████████e
+████████████tuvwx██████████████e
+████████████tyzwx██████████████e
+████████████tABwx██████████████e
+████████████tCBDx██████████████e
+████████████tABvx██████████████e
+████████████tABDx██████████████e
+████████████tAuDx██████████████e
+████████████tABDx██████████████e
+████████████tAEDx██████████████e
+████████████tABDx██████████████e
+██████████FFFABDG██████████████e
+█████████FHIIIJKKGG████████████e
+████████GJJKLLLMMMNG███████████e
+██████████GGGGGGG█████████████Ge
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 27
 height = 32
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

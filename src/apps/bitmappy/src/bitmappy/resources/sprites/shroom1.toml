@@ -6,38 +6,38 @@ version = 1
 name = "SHROOM1.GET"
 profile = "8-bit+"
 pixels = """
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvv0000vvvvvvvvvvvvvvvvv
-vvvvvvvvvv0tpjf0vvvvvvvvvvvvvvvv
-vvvvvvvvv0tpsrfb0vvvvvvvvvvvvvvv
-vvvvvvvv0tlsrogbb0vvvvvvvvvvvvvv
-vvvvvvv0tlpromgbf90vvvvvvvvvvvvv
-vvvvvvv0pllnmggbf9r0vvvvvvvvvvvv
-vvvvvv0ppljbggbbfbom0vvvvvvvvvvv
-vvvvvv0ppurm3b9snbggg0vvvvvvvvvv
-vvvvv0ppjrogb89nibbbb90vvvvvvvvv
-vvvvv0jf8mggbbbgg3888880vvvvvvvv
-vvvv08bbccccccccccccccc0vvvvvvvv
-vvvv00000550550005505550vvvvvvvv
-vvvv00555050555055505000vvvvvvvv
-vvvv022552525hhd66425220vvvvvvvv
-vvvvv02ee2e2ehhd4462e20vvvvvvvvv
-vvvvvv000e2e2hhd664000vvvvvvvvvv
-vvvvvvvvv0002kh6000vvvvvvvvvvvvv
-vvvvvvvvvvv0khd60vvvvvvvvvvvvvvv
-vvvvvvvvvv0qqkh6d0vvvvvvvvvvvvvv
-vvvvvvvvv0aqkkhhh70vvvvvvvvvvvvv
-vvvvvvvvv0qa1kah7d0vvvvvvvvvvvvv
-vvvvvvvvvv0q111170vvvvvvvvvvvvvv
-vvvvvvvvvvv001a00vvvvvvvvvvvvvvv
-vvvvvvvvvvvvv00vvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
-vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+███████████0000█████████████████
+██████████0tpjf0████████████████
+█████████0tpsrfb0███████████████
+████████0tlsrogbb0██████████████
+███████0tlpromgbf90█████████████
+███████0pllnmggbf9r0████████████
+██████0ppljbggbbfbom0███████████
+██████0ppurm3b9snbggg0██████████
+█████0ppjrogb89nibbbb90█████████
+█████0jf8mggbbbgg3888880████████
+████08bbccccccccccccccc0████████
+████00000550550005505550████████
+████00555050555055505000████████
+████022552525hhd66425220████████
+█████02ee2e2ehhd4462e20█████████
+██████000e2e2hhd664000██████████
+█████████0002kh6000█████████████
+███████████0khd60███████████████
+██████████0qqkh6d0██████████████
+█████████0aqkkhhh70█████████████
+█████████0qa1kah7d0█████████████
+██████████0q111170██████████████
+███████████001a00███████████████
+█████████████00█████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 20
 height = 24
 
 [colors]
-[colors."v"]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

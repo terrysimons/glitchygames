@@ -27,17 +27,17 @@ cdhhhgfybicdhhhgfybicdhhhgfybicd
 yfgzhhdcibyfgzhhdcibyfgzhhdcibyf
 cdhhzgfybicdhhzgfybicdhhzgfybicd
 ABABABABABABABABABABABABABABABAB
-cdhC.CfybbcdhC.CfybbcdhC.Cfybbcd
-yfC...CcbyyfC...CcbyyfC...Ccbyyf
-cC.....CybcC.....CybcC.....Cybcd
-D.......EFG.......EFG.......EEDG
-.........D.........D.........H..
-G.......HII.......HII.......HIJJ
-.K.....D.K.L.....D.K.L.....D.K..
-.........J.........J.........L..
-................................
-................................
-................................
+cdhC█CfybbcdhC█CfybbcdhC█Cfybbcd
+yfC███CcbyyfC███CcbyyfC███Ccbyyf
+cC█████CybcC█████CybcC█████Cybcd
+D███████EFG███████EFG███████EEDG
+█████████D█████████D█████████H██
+G███████HII███████HII███████HIJJ
+█K█████D█K█L█████D█K█L█████D█K██
+█████████J█████████J█████████L██
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
 """
 
 [sprite.hitbox]
@@ -47,7 +47,7 @@ width = 32
 height = 29
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
