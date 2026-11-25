@@ -488,7 +488,7 @@ def write_sprite_toml(
       and its inline comment;
     - a removed key or table goes with the comments above it; the comments above whatever
       follows it stay there;
-    - a new key goes after the key the document puts before it, in the engine's layout (a
+    - a new key goes after the key the engine's layout puts before it, written that way (a
       value of a table before its sub-tables, as TOML needs). A new key where a removed one was
       (a renamed glyph in ``[colors]``) takes the removed key's place and the comments above it;
     - tables stay where the file put them, whatever order the document has;
@@ -842,7 +842,7 @@ def _merged_entries(
     inherited: set[str] = set()
     new_in_run: list[_Slot] = []
     removed_in_run: list[_Slot] = []
-    for name in _merged_order(original_slots=original_slots, target=target):
+    for name in _merged_order(original_slots=original_slots, layout_slots=layout_slots):
         if name not in target:
             removed_in_run.append(original_by_name[name])
         elif name not in original_by_name:
@@ -873,18 +873,18 @@ def _merged_entries(
     return [entry for leading, key, item in merged for entry in (*leading, (key, item))]
 
 
-def _merged_order(*, original_slots: Sequence[_Slot], target: Mapping[str, Any]) -> list[str]:
+def _merged_order(*, original_slots: Sequence[_Slot], layout_slots: Sequence[_Slot]) -> list[str]:
     """Return the keys of an edited container in order, the removed ones still in their places.
 
-    Every original key keeps the file's order; each new key goes after the nearest key the target
-    puts before it (first when there is none).
+    Every original key keeps the file's order; each new key goes after the nearest key the
+    engine's layout puts before it (first when there is none).
 
     Returns:
         The key names.
 
     """
     order = [key.key for _leading, key, _item in original_slots]
-    target_names = list(target)
+    target_names = [key.key for _leading, key, _item in layout_slots]
     for position, name in enumerate(target_names):
         if name not in order:
             earlier = set(target_names[:position])

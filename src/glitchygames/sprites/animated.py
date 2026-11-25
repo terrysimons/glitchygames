@@ -605,6 +605,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # The document's top-level tables and values the engine doesn't own (a game's own, such
         # as Drawing Fire's [swatches]), as loaded: a save writes them back unchanged
         self._game_tables: dict[str, Any] = {}
+        # The text the last load read (None for a sprite never loaded), one string shared with
+        # every sprite of its compile: a save to a new file keeps its comments
+        self._loaded_text: str | None = None
         # The [[transition]] tables as loaded (keys and values verbatim, in file order), so a
         # save writes the animation state machine back; transitions games add in code are not
         # part of it
@@ -1739,8 +1742,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         name, description, tags, frame_anchor, profile, color_space, the sprite-level default
         hitbox, the transitions, the game's own top-level tables (Drawing Fire's ``[swatches]``),
-        and the loaded color glyphs and their order (so a save reuses the source file's
-        characters).
+        the loaded text (a save to a new file keeps its comments), and the loaded color glyphs
+        and their order (so a save reuses the source file's characters).
         Bitmappy uses it when it builds a new sprite to save from a loaded one.
 
         Args:
@@ -1758,6 +1761,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         )
         self.copy_transitions_from(source)
         self._game_tables = copy.deepcopy(source._game_tables)
+        self._loaded_text = source._loaded_text
         self._color_map = dict(source._color_map)
         # A source never loaded has no color order: the copy gets an empty one
         self._color_order = list(source._color_order) if source._color_order is not None else []
@@ -2068,6 +2072,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             loop_flags=MappingProxyType(dict(self._loop_flags)),
             animations_without_frame_index=frozenset(self._animations_without_frame_index),
             game_tables=MappingProxyType(self._game_tables),
+            loaded_text=self._loaded_text,
             transition_data=tuple(self.transition_data),
             pixel_row_repairs=tuple(self.pixel_row_repairs),
             pixel_rows_source=self._pixel_rows_source,
@@ -2075,7 +2080,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_order=tuple(self._color_order or ()),
             drawn_surfaces=MappingProxyType(drawn_surfaces),
             is_one_sprite=is_one_sprite,
-            byte_count=compiled_sprite_bytes(animations=animations, drawn_surfaces=drawn_surfaces),
+            byte_count=compiled_sprite_bytes(
+                animations=animations,
+                drawn_surfaces=drawn_surfaces,
+                text=self._loaded_text or '',
+            ),
         )
 
     def _apply_compiled_sprite(self: Self, compiled: CompiledSprite, *, key: SpriteKey) -> None:
@@ -2121,6 +2130,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._loop_flags = dict(compiled.loop_flags)
         self._animations_without_frame_index = set(compiled.animations_without_frame_index)
         self._game_tables = copy.deepcopy(dict(compiled.game_tables))
+        self._loaded_text = compiled.loaded_text
         self.transition_data = [dict(transition) for transition in compiled.transition_data]
         self.pixel_row_repairs = list(compiled.pixel_row_repairs)
         self._pixel_rows_source = compiled.pixel_rows_source
@@ -2161,6 +2171,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # (sprite_file_schema.py), never later in update: a file's text and any other text alike
         validate_sprite_file(data=data, source_name=source_name)
 
+        self._loaded_text = text
         self.name = data.get('sprite', {}).get('name', 'animated_sprite')
         self.description = data.get('sprite', {}).get('description', '')
         # Optional [sprite] tags = ["item", ...], each in its one spelling (sprites/tags.py)
@@ -2646,7 +2657,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         An existing file is saved over (its comments, blank lines and order kept); one the save
         cannot edit without losing comments is refused with ``sprite_toml.SaveOverRefusedError``
-        (a ValueError) naming it, and left as it was.
+        (a ValueError) naming it, and left as it was. A new file keeps the comments of the text
+        the sprite was loaded from (the owner, 2026-11-25); when that text cannot be edited
+        without losing them, the new file is written without them and a warning says so (the
+        source file still has them, and a new file is the way out of a refused save).
 
         Raises:
             ValueError: If the file format is not supported.
@@ -2659,13 +2673,33 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # A save over an existing file edits its text, so its comments survive (the owner,
         # 2026-11-25: "We should retain comments in our writes")
         destination = Path(filename)
-        text = self.to_text(
-            original_text=sprite_toml.text_to_save_over(path=destination),
-            original_name=filename,
-        )
+        text_saved_over = sprite_toml.text_to_save_over(path=destination)
+        if text_saved_over is None:
+            text = self._new_file_text_with_loaded_comments(filename=filename)
+        else:
+            text = self.to_text(original_text=text_saved_over, original_name=filename)
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
         write_text_whole(destination=destination, text=text)
+
+    def _new_file_text_with_loaded_comments(self: Self, *, filename: str) -> str:
+        """Return the text of a new file: the loaded text's, changed only where the sprite differs.
+
+        Args:
+            filename: The new file, named in the warning when the comments cannot be kept.
+
+        Returns:
+            The text; a sprite never loaded, or whose text the save cannot edit, gets the
+            engine's layout.
+
+        """
+        try:
+            return self.to_text(
+                original_text=self._loaded_text, original_name='the text the sprite was loaded from'
+            )
+        except sprite_toml.SaveOverRefusedError as error:
+            self.log.warning('%s: comments were not carried over: %s', filename, error)
+            return self.to_text()
 
     def get_total_frame_count(self: Self) -> int:
         """Get the total number of frames across all animations.

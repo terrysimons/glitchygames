@@ -24,6 +24,7 @@ its class is in the key, so its compile is never another class's, in either load
 from __future__ import annotations
 
 import hashlib
+import sys
 import threading
 from collections import OrderedDict
 from types import MappingProxyType  # ruff: ignore[typing-only-standard-library-import] - pydantic resolves CompiledSprite's read-only mappings at runtime
@@ -62,6 +63,7 @@ SHARED_SPRITE_FIELDS: Final = (
     '_loop_flags',
     '_animations_without_frame_index',
     '_game_tables',
+    '_loaded_text',
     'transition_data',
     'pixel_row_repairs',
     '_pixel_rows_source',
@@ -122,6 +124,9 @@ class CompiledSprite(BaseModel):
     loop_flags: MappingProxyType[str, bool]
     animations_without_frame_index: frozenset[str]
     game_tables: MappingProxyType[str, Any]
+    # The text itself, one string every sprite of the compile shares: a save to a new file keeps
+    # its comments
+    loaded_text: str | None
     transition_data: tuple[dict[str, Any], ...]
     pixel_row_repairs: tuple[str, ...]
     pixel_rows_source: str
@@ -165,8 +170,9 @@ def compiled_sprite_bytes(
     *,
     animations: dict[str, tuple[SpriteFrame, ...]],
     drawn_surfaces: dict[tuple[str, int], pygame.Surface],
+    text: str,
 ) -> int:
-    """Return what a compile holds: its surfaces' pixel bytes and 8 bytes per pixel reference.
+    """Return what a compile holds: its surfaces' bytes, 8 per pixel reference, and its text's.
 
     Returns:
         int: The byte count.
@@ -177,7 +183,8 @@ def compiled_sprite_bytes(
     surface_bytes = sum(
         surface.get_width() * surface.get_height() * surface.get_bytesize() for surface in surfaces
     )
-    return surface_bytes + sum(8 * len(frame.read_only_pixels) for frame in frames)
+    pixel_bytes = sum(8 * len(frame.read_only_pixels) for frame in frames)
+    return surface_bytes + pixel_bytes + sys.getsizeof(text)
 
 
 def built_mirror_bytes(*, compiled: CompiledSprite) -> int:

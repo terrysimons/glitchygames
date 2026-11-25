@@ -448,13 +448,13 @@ def test_to_text_is_what_sprite_to_text_returns():
 
 
 def test_save_writes_the_text_and_refuses_other_formats(tmp_path):
-    """Save writes to_text() for a single-frame sprite, and refuses a format it cannot write."""
+    """A single-frame sprite saves as to_text() over its text; another format is refused."""
     sprite = sprite_from_text(text=SHORT_ROW_TEXT, source_name='static')
     saved_file = tmp_path / 'dex.toml'
 
     sprite.save(str(saved_file), 'toml')
 
-    assert saved_file.read_text(encoding='utf-8') == sprite.to_text()
+    assert saved_file.read_text(encoding='utf-8') == sprite.to_text(original_text=SHORT_ROW_TEXT)
     with pytest.raises(ValueError, match='ormat'):
         sprite.save(str(saved_file), 'png')
 
@@ -496,17 +496,106 @@ def test_an_edited_save_over_its_file_changes_only_the_edited_line(tmp_path):
     )
 
 
-def test_a_save_to_a_new_file_writes_the_new_file_layout(tmp_path):
-    """No file to keep: the save writes to_text(), the engine's layout without comments."""
+def test_a_save_to_a_new_file_keeps_the_loaded_texts_comments(tmp_path):
+    """Save as: the new file has the loaded file's comments and the edit; the old is untouched."""
     sprite_file = tmp_path / 'blink.toml'
     sprite_file.write_text(commented_engine_text(), encoding='utf-8')
-    sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
-    new_file = tmp_path / 'copy.toml'
+    first = SpriteFactory.load_sprite(filename=str(sprite_file))
+    # The second load comes from the compile the first one made
+    second = SpriteFactory.load_sprite(filename=str(sprite_file))
 
-    sprite.save(str(new_file), 'toml')
+    for sprite in (first, second):
+        new_file = tmp_path / 'copy.toml'
+        sprite.save(str(new_file), 'toml')
+        assert new_file.read_text(encoding='utf-8') == commented_engine_text()
+        new_file.unlink()
+
+    second.name = 'wink'
+    second.save(str(tmp_path / 'wink.toml'), 'toml')
+    assert (tmp_path / 'wink.toml').read_text(encoding='utf-8') == (
+        commented_engine_text().replace('name = "blink"', 'name = "wink"', 1)
+    )
+    assert sprite_file.read_text(encoding='utf-8') == commented_engine_text()
+
+
+def test_a_key_a_save_adds_goes_where_the_engines_layout_puts_it(tmp_path):
+    """A frame without a namespace gains it first in its table, not after its pixels."""
+    engine_text = sprite_from_text(text=ANIMATED_TEXT, source_name='animated').to_text()
+    frame_lines = '[[animation.frame]]\nnamespace = "blink"\n'
+    assert frame_lines in engine_text
+    sprite = sprite_from_text(
+        text=engine_text.replace(frame_lines, '[[animation.frame]]\n'), source_name='bare'
+    )
+
+    sprite.save(str(tmp_path / 'saved.toml'), 'toml')
+
+    assert (tmp_path / 'saved.toml').read_text(encoding='utf-8') == engine_text
+
+
+def test_a_sprite_loaded_from_text_keeps_its_comments_in_a_new_file(tmp_path):
+    """Text from a console or a model is a loaded text too."""
+    sprite = sprite_from_text(text=commented_engine_text(), source_name='console')
+
+    sprite.save(str(tmp_path / 'new.toml'), 'toml')
+
+    assert (tmp_path / 'new.toml').read_text(encoding='utf-8') == commented_engine_text()
+
+
+def test_to_text_without_an_original_is_the_new_file_layout():
+    """to_text() is the engine's layout, without the loaded text's comments, as before."""
+    sprite = sprite_from_text(text=commented_engine_text(), source_name='console')
+
+    assert sprite.to_text() == sprite_from_text(text=ANIMATED_TEXT, source_name='plain').to_text()
+
+
+def test_a_save_over_another_file_keeps_that_files_comments(tmp_path):
+    """The replaced file's comments exist nowhere else, so they win over the loaded text's."""
+    other = tmp_path / 'other.toml'
+    other.write_text('# the other file\n' + commented_engine_text(), encoding='utf-8')
+    sprite = sprite_from_text(
+        text='# the loaded text\n' + commented_engine_text(), source_name='console'
+    )
+
+    sprite.save(str(other), 'toml')
+
+    assert other.read_text(encoding='utf-8') == '# the other file\n' + commented_engine_text()
+
+
+def test_a_loaded_text_the_save_cannot_edit_gives_a_plain_new_file_and_a_warning(tmp_path, caplog):
+    """A refused save says "save to a new file", so that must work: it warns, never silently."""
+    dotted = commented_engine_text() + '\n[livery]\nhelmet.role = "primary"\n'
+    sprite = sprite_from_text(text=dotted, source_name='console')
+    sprite.name = 'wink'
+    new_file = tmp_path / 'new.toml'
+
+    with caplog.at_level('WARNING'):
+        sprite.save(str(new_file), 'toml')
 
     assert new_file.read_text(encoding='utf-8') == sprite.to_text()
-    assert '#' not in sprite.to_text().replace('"#"', '').replace('\n#\n', '')
+    assert 'comments were not carried over' in caplog.text
+    assert 'dotted key' in caplog.text
+
+
+def test_the_loaded_text_is_shared_by_every_sprite_of_the_compile():
+    """One copy of the text per compile, not one per sprite."""
+    text = commented_engine_text()
+    first = sprite_from_text(text=text, source_name='shared')
+    second = sprite_from_text(text=''.join(list(text)), source_name='shared')
+
+    assert first._loaded_text is second._loaded_text
+
+
+def test_the_loaded_text_is_copied_with_the_sprite_metadata(tmp_path):
+    """Bitmappy saves a one-frame sprite through a copy: its comments go with it."""
+    text = '# trooper colors\n' + SWATCHES_TEXT
+    source = sprite_from_text(text=text, source_name='trooper')
+    copy = AnimatedSprite()
+    copy.add_animation('trooper', list(source.animations['trooper']))
+    copy.copy_sprite_metadata_from(source)
+
+    copy.save(str(tmp_path / 'copy.toml'), 'toml')
+
+    assert '# trooper colors\n' in (tmp_path / 'copy.toml').read_text(encoding='utf-8')
 
 
 def solid_surface(*, size, color):

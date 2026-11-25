@@ -114,6 +114,8 @@ FLOAT_LITERAL = re.compile(r'(?<![\w.])\d+\.\d*|(?<![\w.])\.\d+')
 # A TOML table header line: [name] or [[name]]
 TABLE_HEADER_LINE = re.compile(r'^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$')
 MULTILINE_STRING_DELIMITERS = ('"""', "'''")
+# Where a TOML multi-line string opens or closes (lines_without_comment_lines)
+MULTILINE_STRING_DELIMITER: re.Pattern[str] = re.compile('|'.join(MULTILINE_STRING_DELIMITERS))
 COLORS_TABLE = 'colors'
 COLORS_TABLE_PREFIX = f'{COLORS_TABLE}.'
 SPRITE_HITBOX_TABLE = 'sprite.hitbox'
@@ -538,10 +540,11 @@ def check_text_and_file_loads_agree(*, sprite_file: Path) -> None:
 
 
 def check_save_writes_the_sprites_text(*, sprite_file: Path, directory: Path) -> None:
-    """Check that ``save`` writes the text ``sprite_to_text`` gives for the loaded sprite.
+    """Check that ``save`` writes the sprite ``sprite_to_text`` gives, over the loaded text.
 
-    Loads the file, saves it into ``directory`` and compares the saved file's text with
-    ``sprite_to_text``, so save and the text writer stay one path.
+    Loads the file, saves it into ``directory`` (a new file) and compares the saved file's text
+    with ``sprite_to_text``'s document written over the loaded file's text, so save and the text
+    writer stay one path and a new file keeps the loaded text's comments.
 
     Args:
         sprite_file: The sprite file to check.
@@ -555,7 +558,11 @@ def check_save_writes_the_sprites_text(*, sprite_file: Path, directory: Path) ->
     saved_file = directory / sprite_file.name
     sprite.save(str(saved_file), 'toml')
     saved_text = saved_file.read_text(encoding='utf-8')
-    expected_text = sprite_to_text(sprite=sprite)
+    expected_text = write_sprite_toml(
+        data=parse_sprite_toml(text=sprite_to_text(sprite=sprite), source_name=str(sprite_file)),
+        original_text=sprite_file.read_text(encoding='utf-8'),
+        original_name=str(sprite_file),
+    )
     if saved_text != expected_text:
         message = f'{sprite_file}: save wrote text that differs from sprite_to_text'
         raise AssertionError(message)
@@ -1295,7 +1302,7 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
     )
     message = _first_different_line_message(
         sprite_file=sprite_file,
-        text=text,
+        numbered_lines=list(enumerate(text.split('\n'), start=1)),
         written=written,
         writer='a save writes',
         rule=(
@@ -1312,8 +1319,10 @@ def check_text_is_in_the_writers_layout(*, sprite_file: Path) -> None:
 
     ``parse_sprite_toml`` then ``write_sprite_toml(data=...)`` (no original text): the file is
     in the layout the writer gives a new file, character for character, so a file made by hand
-    or by a tool reads like one the engine wrote. A comment, an extra blank line or a missing
-    final newline fails. Read in text mode, so line ends do not count; everything else does.
+    or by a tool reads like one the engine wrote. A comment's own line does not count (the owner,
+    2026-11-25: a commented file is judged by its layout only); an inline comment, an extra
+    blank line or a missing final newline fails. Read in text mode, so line ends do not count;
+    everything else does.
 
     Args:
         sprite_file: The sprite file to check.
@@ -1327,7 +1336,7 @@ def check_text_is_in_the_writers_layout(*, sprite_file: Path) -> None:
     written = write_sprite_toml(data=parse_sprite_toml(text=text, source_name=str(sprite_file)))
     message = _first_different_line_message(
         sprite_file=sprite_file,
-        text=text,
+        numbered_lines=lines_without_comment_lines(text=text),
         written=written,
         writer='the writer writes',
         rule=(
@@ -1339,14 +1348,46 @@ def check_text_is_in_the_writers_layout(*, sprite_file: Path) -> None:
         raise AssertionError(message)
 
 
+def lines_without_comment_lines(*, text: str) -> list[tuple[int, str]]:
+    """Return a TOML text's lines but for those holding only a comment, each with its number.
+
+    A line inside a multi-line string is never a comment (a pixel row may start with ``#``).
+
+    Args:
+        text: The TOML text.
+
+    Returns:
+        list[tuple[int, str]]: Each kept line's number (from 1) and the line.
+
+    """
+    kept: list[tuple[int, str]] = []
+    open_quotes: str | None = None
+    for number, line in enumerate(text.split('\n'), start=1):
+        if open_quotes is None and line.lstrip().startswith('#'):
+            continue
+        kept.append((number, line))
+        for delimiter in MULTILINE_STRING_DELIMITER.finditer(line):
+            quotes = delimiter.group()
+            if open_quotes is None:
+                open_quotes = quotes
+            elif open_quotes == quotes:
+                open_quotes = None
+    return kept
+
+
 def _first_different_line_message(
-    *, sprite_file: Path, text: str, written: str, writer: str, rule: str
+    *,
+    sprite_file: Path,
+    numbered_lines: list[tuple[int, str]],
+    written: str,
+    writer: str,
+    rule: str,
 ) -> str | None:
     """Name the first line where the written text differs from the file's.
 
     Args:
         sprite_file: The sprite file checked.
-        text: The file's text.
+        numbered_lines: The file's lines to compare, each with its number in the file.
         written: The text the writer gave.
         writer: Who wrote it, as the message says it (``the writer writes``).
         rule: The rule the check holds, closing the message.
@@ -1356,23 +1397,27 @@ def _first_different_line_message(
         texts are the same.
 
     """
-    if written == text:
-        return None
-    original_lines = text.split('\n')
+    original_lines = [line for _, line in numbered_lines]
     written_lines = written.split('\n')
-    line_number = next(
+    if written_lines == original_lines:
+        return None
+    position = next(
         (
-            number
-            for number, (original, rewritten) in enumerate(
-                zip(original_lines, written_lines, strict=False), start=1
+            index
+            for index, (original, rewritten) in enumerate(
+                zip(original_lines, written_lines, strict=False)
             )
             if original != rewritten
         ),
-        min(len(original_lines), len(written_lines)) + 1,
+        min(len(original_lines), len(written_lines)),
+    )
+    # The file's own line number, its comment lines counted
+    line_number = (
+        numbered_lines[position][0] if position < len(numbered_lines) else numbered_lines[-1][0] + 1
     )
 
     def line_at(lines: list[str]) -> str:
-        return lines[line_number - 1] if line_number <= len(lines) else '<end of file>'
+        return lines[position] if position < len(lines) else '<end of file>'
 
     return (
         f'{sprite_file}:{line_number}: {writer} {line_at(written_lines)!r} where the '

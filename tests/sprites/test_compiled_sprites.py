@@ -42,6 +42,7 @@ def _compiled(*, byte_count: int, name: str = 'kept') -> CompiledSprite:
         loop_flags=MappingProxyType({'idle': True}),
         animations_without_frame_index=frozenset(),
         game_tables=MappingProxyType({}),
+        loaded_text='',
         transition_data=(),
         pixel_row_repairs=(),
         pixel_rows_source='kept.toml',
@@ -314,6 +315,7 @@ def test_built_mirrors_count_when_the_cache_evicts():
         second.load_text(text=MIRRORED_TEXT + '\n', source_name='arrow.toml')
 
         assert len(ENGINE_SPRITE_CACHE) == 1
-        assert ENGINE_SPRITE_CACHE.bytes_held == compile_bytes
+        # The second text is one ASCII character longer, and a compile holds its text
+        assert ENGINE_SPRITE_CACHE.bytes_held == compile_bytes + 1
     finally:
         ENGINE_SPRITE_CACHE.limit_bytes = DEFAULT_SPRITE_CACHE_LIMIT_BYTES

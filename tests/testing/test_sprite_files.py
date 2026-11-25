@@ -1007,6 +1007,39 @@ class TestTextIsInTheWritersLayout:
         ):
             sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
 
+    def test_comment_lines_do_not_count(self, tmp_path):
+        text = CLEAN_SPRITE.replace('loop = true\n', '# it repeats\n  # """\nloop = true\n', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='noted.toml', text='# Top\n' + text)
+
+        sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
+
+    def test_a_layout_difference_below_a_comment_names_the_files_own_line(self, tmp_path):
+        text = '# Top\n' + CLEAN_SPRITE.replace('loop = true\n', 'loop = true\n\n', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='spaced.toml', text=text)
+        line = line_of(text=text, line_text='loop = true') + 2
+
+        with pytest.raises(AssertionError, match=rf'spaced\.toml:{line}: '):
+            sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
+
+    def test_an_inline_comment_still_fails(self, tmp_path):
+        text = CLEAN_SPRITE.replace('loop = true\n', 'loop = true  # repeats\n', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='inline.toml', text=text)
+
+        with pytest.raises(AssertionError, match='# repeats'):
+            sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
+
+    @pytest.mark.parametrize('quotes', ['"""', "'''"])
+    def test_a_pixel_row_starting_with_the_comment_sign_is_not_a_comment(self, quotes):
+        text = f'pixels = {quotes}\n#a\n{quotes}\n# gone\nloop = true\n'
+
+        assert sprite_files.lines_without_comment_lines(text=text) == [
+            (1, f'pixels = {quotes}'),
+            (2, '#a'),
+            (3, quotes),
+            (5, 'loop = true'),
+            (6, ''),
+        ]
+
     def test_a_missing_final_newline_fails_at_the_end_of_the_file(self, tmp_path):
         sprite_file = write_sprite(
             directory=tmp_path, name='short.toml', text=CLEAN_SPRITE.removesuffix('\n')

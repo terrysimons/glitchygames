@@ -2494,10 +2494,12 @@ standard library's `tomllib`. In order:
 1. **Sprites first (done, 2026-11-25):** one sprite writer, `write_sprite_toml(*, data,
    original_text=None)` (`sprites/sprite_toml.py`, whose docstring holds the rules). A new file
    (no `original_text`) is today's engine layout, byte for byte: every actual sprite file but the
-   commented goldens and the header-less `colors.toml` is its parsed document's new-file text
+   header-less `colors.toml` is its parsed document's new-file text, comment lines left out
    (`tests/test_workspace_sprite_files.py`). A save over an existing file edits that file's text
    as a tomlkit document and changes only what changed, so comments, blank lines and order
-   survive and an unchanged document saves byte for byte; a one-line edit of every actual sprite
+   survive and an unchanged document saves byte for byte. A loaded `AnimatedSprite` saved to a new
+   file keeps its loaded text's comments too (the owner, 2026-11-25; one text per compile, shared
+   by its sprites); over another file, that file's comments win; a one-line edit of every actual sprite
    file changes that one line. `AnimatedSprite.save` and `BitmappySprite`'s static save (now the
    one writer's layout, no second one) pass the replaced file's text
    (`sprite_toml.text_to_save_over`); QuickLook's `player` and `soldier` goldens left the writer
