@@ -76,14 +76,14 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 | `src/glitchygames/lighting/materials.py` | Material parameters, emissive colors (`set_emissive`) |
 | `src/glitchygames/lighting/lights.py` | `PointLight`, `DirectionalLight`, `AmbientLight`, `LightSet`, sprite-space conversion, quantization |
 | `src/glitchygames/lighting/model.py` | Light model strategies: `lambert`, `half-lambert`, `toon`; Blinn-Phong specular; sRGB conversion |
-| `src/glitchygames/lighting/pipeline.py` | `light_frame`: the stages in order, the normal-map and lit-frame caches |
-| `src/glitchygames/lighting/scene.py` | `SceneLighting`, policies (`all-animated`, `opt-in`), `exclude` / `include` |
-| `src/glitchygames/sprites/animated.py` (modify) | `lit_frame_surface()` / `lit_frame_with_look()` (lit), `unlit_frame_surface()` / `unlit_frame_with_look()` (unlit), `apply_lighting()` |
+| `src/glitchygames/lighting/pipeline.py` | `light_frame`: the stages in order, the normal-map and lit-frame caches, each counting its hits and misses (`CacheTraffic`, Task 10) |
+| `src/glitchygames/lighting/scene.py` | `SceneLighting`, policies (`all-animated`, `opt-in`), `exclude` / `include`; each step's `LightingStepReport` for the debug panel (Task 10) |
+| `src/glitchygames/sprites/animated.py` (modify) | `lit_frame_surface()` / `lit_frame_with_look()` (lit), `unlit_frame_surface()` / `unlit_frame_with_look()` (unlit), `apply_lighting()`; `lighting_stages()` and the scaled store's traffic and size for the debug panel (Task 10) |
 | `src/glitchygames/scenes/scene.py` (modify) | `Scene.lighting: SceneLighting`; `Scene.light_sprites()`, the lighting step SceneManager runs after `update()`, before the repaint |
 | `src/glitchygames/sprites/tint.py` (new, Task 8) | `Tint`, the look's color tint (a hit flash), applied after lighting |
-| `src/glitchygames/debug/overlay.py`, `debug/panels.py` (modify) | `DebugPanel.LIGHTING` and its panel |
+| `src/glitchygames/debug/overlay.py`, `debug/panels.py` (modify) | `DebugPanel.LIGHTING` and its panel (`draw_lighting_panel`); `DebugOverlay.font` |
 | `tests/lighting/` (new) | One test file per module, plus `test_lighting_golden.py` and `golden/` |
-| `docs/glitchygames/lighting/index.md` (new), `zensical.yml` (modify) | The engine docs page |
+| `docs/glitchygames/lighting/index.md` (new), `zensical.yml` (modify) | The engine docs page, with the Lighting panel's section (the overlay has no per-panel pages) |
 
 ---
 
@@ -428,15 +428,27 @@ deliberately, with a provenance line, the project's rule on goldens).
 
 ### Task 10: The debug overlay's Lighting panel, and the docs
 
-**Files:** modify `debug/overlay.py` (`DebugPanel.LIGHTING`), `debug/panels.py`
-(`draw_lighting_panel`); create `docs/glitchygames/lighting/index.md`; modify `zensical.yml`;
-tests in `tests/debug/` (the existing panel test file's pattern).
+**Files:** modify `debug/overlay.py` (`DebugPanel.LIGHTING`, `DebugOverlay.font`),
+`debug/panels.py` (`draw_lighting_panel`), `lighting/pipeline.py` (cache traffic),
+`lighting/scene.py` (the step's report), `sprites/animated.py` (`lighting_stages()`, the scaled
+store's traffic and size); create `docs/glitchygames/lighting/index.md`; modify `zensical.yml`;
+tests in `tests/debug/test_lighting_panel.py` (the Audio panel's own-file pattern), plus the
+lighting and sprite test files.
 
 **Interfaces — produces:** `draw_lighting_panel(*, surface: pygame.Surface, overlay: DebugOverlay,
-info: DebugFrameInfo) -> None`: for the lit sprite under the mouse (or the first lit sprite), a strip
-of the stage pictures (albedo, regions, height, normals, each light's share, the lit frame) scaled up
-by a whole number, and the resolved parameters with their source layer (`ENGINE`, `GAME`, `AI`), in
-the engine's bundled font.
+info: DebugFrameInfo, scene: InspectedScene, screen_offset: tuple[int, int]) -> None`: for the lit
+sprite under the mouse (or the first lit sprite), a strip of the stage pictures (albedo, regions,
+height, normals, each light's share, the lit frame) scaled up by a whole number, and the resolved
+parameters with their source layer (`ENGINE`, `GAME`, `AI`), in the overlay's font (the engine's
+bundled debug font). **(Changed in Task 10:** the panel needs the scene, to find its lit sprites,
+and the screen offset, to find the one under the mouse, so it takes them as the world panels do.
+Added for Task 6's benchmarks: the step's figures above the strip (its time from
+`clock.measured_seconds()` with the mean and maximum of the newest 120 steps, sprites lit,
+relights, each cache's hits and misses during the step, entries and memory against its budget,
+the policy, the light count and the shown sprite's quantized light key), from
+`SceneLighting.last_step_report` (`LightingStepReport`), `LightingCache.traffic()`
+(`CacheTraffic`) and `AnimatedSprite.lit_surface_store_traffic` / `lit_surface_store_size`; the
+stages from `AnimatedSprite.lighting_stages()`.)
 
 - [ ] **Step 1: tests.** `test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse`
   (pixels of the strip equal each map's `as_surface()` scaled); `test_the_panel_names_each_parameters_source`;

@@ -63,6 +63,8 @@ class DebugPanel(enum.Enum):
         PERFORMANCE (str): FPS readout, 1% low and frame-time graph.
         AUDIO (str): Audio engine header, audio-time graph, channels, buses and compile log.
         AI (str): The local AI's connection, models and requests.
+        LIGHTING (str): The lighting step's figures, and the stages and parameters of the lit
+            sprite under the mouse (or the first lit sprite).
 
     """
 
@@ -73,6 +75,7 @@ class DebugPanel(enum.Enum):
     PERFORMANCE = 'performance'
     AUDIO = 'audio'
     AI = 'ai'
+    LIGHTING = 'lighting'
 
 
 class DebugOverlay:
@@ -104,6 +107,13 @@ class DebugOverlay:
         # Every debug_draw hook owner that raised, keyed by id(). Holding the owner keeps it
         # alive, so a freed object's id can never be reused by a new object and wrongly disable it.
         self._disabled_hook_owners: dict[int, object] = {}
+
+    @property
+    def font(self) -> TextFont:
+        """The overlay's text font, loaded on first use (``load_debug_font``)."""
+        if self._font is None:
+            self._font = load_debug_font()
+        return self._font
 
     def toggle(self) -> None:
         """Show the overlay if it is hidden, hide it if it is shown."""
@@ -277,9 +287,7 @@ class DebugOverlay:
                 shake, mouse).
 
         """
-        if self._font is None:
-            self._font = load_debug_font()
-        font = self._font
+        font = self.font
         camera = scene.camera
 
         if self.shows(DebugPanel.COLLISION):
@@ -320,6 +328,14 @@ class DebugOverlay:
             )
         elif self.panel is DebugPanel.AI:
             panels.draw_ai_panel(surface=surface, font=font, frame_info=frame_info)
+        elif self.panel is DebugPanel.LIGHTING:
+            panels.draw_lighting_panel(
+                surface=surface,
+                overlay=self,
+                info=frame_info,
+                scene=scene,
+                screen_offset=screen_offset,
+            )
         elif self.panel is DebugPanel.ALL:
             # All panels: the Audio panel contributes only its header, below the camera panel's
             # lines (sound engine feature spec 11.1.1)
@@ -336,9 +352,14 @@ class DebugOverlay:
             inspected_scene_label=frame_info.inspected_scene_label,
         )
 
-        # The Performance and Audio panels are text and graphs over the whole screen: game
-        # annotations would sit on top of them
-        if self.panel not in {DebugPanel.PERFORMANCE, DebugPanel.AUDIO, DebugPanel.AI}:
+        # The Performance, Audio, AI and Lighting panels are text, graphs and pictures over the
+        # whole screen: game annotations would sit on top of them
+        if self.panel not in {
+            DebugPanel.PERFORMANCE,
+            DebugPanel.AUDIO,
+            DebugPanel.AI,
+            DebugPanel.LIGHTING,
+        }:
             self._call_hooks(surface=surface, scene=scene, camera=camera)
 
     def _call_hooks(

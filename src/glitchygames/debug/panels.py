@@ -1,4 +1,4 @@
-"""Debug overlay world panels: collision hitboxes and physics state.
+"""Debug overlay panels: hitboxes, physics, camera, performance, audio, AI and lighting.
 
 These are pure drawing functions. They read scene, sprite and camera state and draw onto
 the surface they are given; they never change positions, velocities, camera state or
@@ -18,15 +18,25 @@ from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.debug.protocols import HasPhysicsBody
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
+from glitchygames.lighting.parameters import ParameterLayer
+from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
+from glitchygames.lighting.scene import SceneLighting
+from glitchygames.sprites.animated import AnimatedSprite
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
+
+    import pydantic
 
     from glitchygames.audio.engine import AudioDiagnosticsSnapshot
     from glitchygames.audio.voices import ChannelState
     from glitchygames.camera import Camera2D
     from glitchygames.collision.layers import CollisionManager
     from glitchygames.debug.overlay import DebugOverlay, DebugPanel
+    from glitchygames.debug.protocols import InspectedScene
+    from glitchygames.lighting.parameters import LayeredParameters
+    from glitchygames.lighting.pipeline import CacheTraffic, LightingStages
+    from glitchygames.lighting.scene import LightingStepReport
 
 type Color = tuple[int, int, int]
 
@@ -132,6 +142,27 @@ AUDIO_ROW_HEIGHT = 12
 AUDIO_BUS_BAR_WIDTH = 100  # a bus at gain 1.0
 AUDIO_LEGEND_SWATCH_GAP = 3
 AUDIO_LEGEND_ENTRY_WIDTH = 50
+
+# The Lighting panel (lighting core plan, Task 10): the step's figures down the left side under
+# the mode line, then the shown sprite and its light key, a fixed number of lines so the stage
+# strip below them has a fixed top; then the strip, each picture's label under it; then the shown
+# sprite's parameters
+LIGHTING_SUMMARY_LINE_COUNT = 8
+LIGHTING_STRIP_TOP = (
+    AUDIO_PANEL_TOP + LIGHTING_SUMMARY_LINE_COUNT * HUD_LINE_HEIGHT + 2 * (AUDIO_SECTION_GAP)
+)
+LIGHTING_STRIP_GAP = 6  # between two pictures
+# The strip's pictures are at most this tall (a whole-number scale of the frame's height), and at
+# most this many times the frame's size
+LIGHTING_PICTURE_HEIGHT = 128
+LIGHTING_PICTURE_MAXIMUM_SCALE = 8
+# Behind each picture, so its transparent pixels read as empty, not as the game behind them
+LIGHTING_PICTURE_BACKGROUND: Color = (40, 40, 48)
+# The outline around the sprite the panel shows
+LIGHTING_HIGHLIGHT_COLOR: Color = (255, 220, 0)
+# A text line longer than this (the light key of many lights) is cut, ending in an ellipsis
+LIGHTING_TEXT_MAXIMUM_CHARACTERS = 200
+BYTES_PER_MEBIBYTE = 1024 * 1024
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1092,6 +1123,336 @@ def draw_ai_panel(*, surface: pygame.Surface, font: TextFont, frame_info: DebugF
     """
     lines = list(frame_info.ai_status) or ['No AI this run']
     _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+
+
+def lighting_picture_scale(
+    *, picture_size: tuple[int, int], picture_count: int, surface_width: int
+) -> int:
+    """Choose the whole-number scale of the Lighting panel's stage pictures.
+
+    The largest scale at which a picture is at most LIGHTING_PICTURE_HEIGHT tall, at most
+    LIGHTING_PICTURE_MAXIMUM_SCALE, and the whole strip (pictures and gaps) fits between the
+    margins; never below 1 (a strip too wide at scale 1 runs off the right edge).
+
+    Args:
+        picture_size (tuple[int, int]): One picture's native width and height (the frame's).
+        picture_count (int): The pictures in the strip.
+        surface_width (int): The width of the frame drawn onto.
+
+    Returns:
+        int: The scale.
+
+    """
+    width, height = picture_size
+    available_width = surface_width - 2 * HUD_MARGIN - (picture_count - 1) * LIGHTING_STRIP_GAP
+    return max(
+        1,
+        min(
+            LIGHTING_PICTURE_MAXIMUM_SCALE,
+            LIGHTING_PICTURE_HEIGHT // height,
+            available_width // (picture_count * width),
+        ),
+    )
+
+
+def _lit_sprite_to_show(
+    *,
+    sprites: Iterable[object],
+    mouse_position: tuple[int, int] | None,
+    screen_offset: tuple[int, int],
+) -> tuple[AnimatedSprite | None, bool]:
+    """Find the lit sprite under the mouse, the topmost drawn; else the first lit sprite.
+
+    Returns:
+        tuple[AnimatedSprite | None, bool]: The sprite (None when nothing is lit), and whether
+            it is the one under the mouse.
+
+    """
+    lit_sprites = [
+        sprite
+        for sprite in sprites
+        if isinstance(sprite, AnimatedSprite) and sprite.lighting is not None
+    ]
+    if mouse_position is not None:
+        point = (mouse_position[0] - screen_offset[0], mouse_position[1] - screen_offset[1])
+        for sprite in reversed(lit_sprites):
+            if sprite.rect.collidepoint(point):
+                return sprite, True
+    return (lit_sprites[0], False) if lit_sprites else (None, False)
+
+
+def _cut_line(text: str) -> str:
+    """Cut a line past LIGHTING_TEXT_MAXIMUM_CHARACTERS, ending it in an ellipsis.
+
+    Returns:
+        str: The line, at most that long.
+
+    """
+    if len(text) <= LIGHTING_TEXT_MAXIMUM_CHARACTERS:
+        return text
+    return text[: LIGHTING_TEXT_MAXIMUM_CHARACTERS - 3] + '...'
+
+
+def _cache_line(
+    *, name: str, traffic: CacheTraffic | None, entry_count: int, bytes_held: int, limit_bytes: int
+) -> str:
+    """Describe one process cache: the step's hits and misses, its entries and its memory.
+
+    Returns:
+        str: The line.
+
+    """
+    traffic_text = 'n/a' if traffic is None else f'{traffic.hits} hits, {traffic.misses} misses'
+    return (
+        f'{name}: {traffic_text}   {entry_count} entries   '
+        f'{bytes_held / BYTES_PER_MEBIBYTE:.2f} / {limit_bytes / BYTES_PER_MEBIBYTE:.0f} MiB'
+    )
+
+
+def _lighting_summary_lines(
+    *,
+    lighting: SceneLighting,
+    report: LightingStepReport | None,
+    lit_sprites: list[AnimatedSprite],
+) -> list[str]:
+    """Describe the scene's lights and the last lighting step, one line each.
+
+    Returns:
+        list[str]: LIGHTING_SUMMARY_LINE_COUNT - 2 lines (the shown sprite's two follow).
+
+    """
+    light_set = lighting.lights
+    directional_count = 0 if light_set is None else len(light_set.directionals)
+    point_count = 0 if light_set is None else len(light_set.points)
+    lines = [
+        (
+            f'lights: {1 + directional_count + point_count} (ambient, {directional_count} '
+            f'directional, {point_count} point)   policy: {lighting.policy.value}   '
+            f'lit: {len(lit_sprites)}'
+        ),
+    ]
+    history = lighting.step_seconds_history()
+    if report is None or not history:
+        lines += ['step: not run yet', 'relights: n/a']
+    else:
+        lines += [
+            (
+                f'step: {report.step_seconds * MILLISECONDS_PER_SECOND:.2f} ms   '
+                f'last {len(history)}: mean '
+                f'{sum(history) / len(history) * MILLISECONDS_PER_SECOND:.2f}, max '
+                f'{max(history) * MILLISECONDS_PER_SECOND:.2f}'
+            ),
+            f'relights: {report.relight_count}',
+        ]
+    store_entries = store_bytes = 0
+    for sprite in lit_sprites:
+        entries, byte_count = sprite.lit_surface_store_size
+        store_entries += entries
+        store_bytes += byte_count
+    store_traffic = (
+        'n/a'
+        if report is None
+        else f'{report.scaled_store.hits} hits, {report.scaled_store.misses} misses'
+    )
+    lines += [
+        _cache_line(
+            name='shape cache',
+            traffic=None if report is None else report.shape_cache,
+            entry_count=len(SHAPE_CACHE),
+            bytes_held=SHAPE_CACHE.bytes_held,
+            limit_bytes=SHAPE_CACHE.limit_bytes,
+        ),
+        _cache_line(
+            name='lit frame cache',
+            traffic=None if report is None else report.lit_frame_cache,
+            entry_count=len(LIT_FRAME_CACHE),
+            bytes_held=LIT_FRAME_CACHE.bytes_held,
+            limit_bytes=LIT_FRAME_CACHE.limit_bytes,
+        ),
+        (
+            f'scaled store: {store_traffic}   {store_entries} entries   '
+            f"{store_bytes / BYTES_PER_MEBIBYTE:.2f} MiB (the lit sprites' own, no budget)"
+        ),
+    ]
+    return lines
+
+
+def _parameter_lines(
+    *, heading: str, parameters: LayeredParameters[pydantic.BaseModel]
+) -> list[str]:
+    """List a stage's resolved parameters, each with the layer that set it.
+
+    A field no layer set is the engine's default, so its source is ENGINE.
+
+    Returns:
+        list[str]: The heading, then one indented line per field.
+
+    """
+    sources = parameters.sources()
+    resolved = parameters.resolve()
+    return [
+        heading,
+        *(
+            f'  {name} = {getattr(resolved, name)!r}  '
+            f'{sources.get(name, ParameterLayer.ENGINE).name}'
+            for name in type(resolved).model_fields
+        ),
+    ]
+
+
+def _stage_pictures(*, stages: LightingStages) -> list[tuple[str, pygame.Surface]]:
+    """Return the strip's pictures in order, each with its label.
+
+    Returns:
+        list[tuple[str, pygame.Surface]]: Albedo, regions, height, normals, each light's share
+            (labeled as the light model labels them) and the lit frame.
+
+    """
+    contributions = stages.contributions
+    return [
+        ('albedo', stages.albedo.as_surface()),
+        ('regions', stages.regions.as_surface()),
+        ('height', stages.height.as_surface()),
+        ('normals', stages.normals.as_surface()),
+        *(
+            (label, contributions.as_surface(index))
+            for index, label in enumerate(contributions.labels)
+        ),
+        ('lit', stages.lit.surface),
+    ]
+
+
+def _draw_stage_strip(*, surface: pygame.Surface, font: TextFont, stages: LightingStages) -> int:
+    """Draw the stage pictures side by side, scaled up, each labeled underneath.
+
+    Returns:
+        int: The y coordinate just below the labels.
+
+    """
+    pictures = _stage_pictures(stages=stages)
+    picture_size = pictures[0][1].get_size()
+    scale = lighting_picture_scale(
+        picture_size=picture_size,
+        picture_count=len(pictures),
+        surface_width=surface.get_width(),
+    )
+    scaled_size = (picture_size[0] * scale, picture_size[1] * scale)
+    left = HUD_MARGIN
+    for label, picture in pictures:
+        cell = pygame.Rect((left, LIGHTING_STRIP_TOP), scaled_size)
+        surface.fill(LIGHTING_PICTURE_BACKGROUND, cell)
+        surface.blit(pygame.transform.scale(picture, scaled_size), cell.topleft)
+        blit_text(
+            surface=surface,
+            text_surface=font.render(
+                label, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR
+            ),
+            position=(left, cell.bottom + TEXT_BACKING_PADDING + 1),
+        )
+        left += scaled_size[0] + LIGHTING_STRIP_GAP
+    return LIGHTING_STRIP_TOP + scaled_size[1] + TEXT_BACKING_PADDING + 1 + HUD_LINE_HEIGHT
+
+
+def draw_lighting_panel(
+    *,
+    surface: pygame.Surface,
+    overlay: DebugOverlay,
+    info: DebugFrameInfo,
+    scene: InspectedScene,
+    screen_offset: tuple[int, int],
+) -> None:
+    """Draw the Lighting panel: the lighting step's figures, and one lit sprite's stages.
+
+    Down the left side, under the mode line: the scene's lights, policy and lit sprites; the last
+    lighting step's time (with the mean and maximum of the newest steps); its relights; each
+    cache's hits and misses during the step, entries and memory against its budget (the scaled
+    store, the lit sprites' own frames as drawn, has none); and the sprite shown with its current
+    quantized light key. The sprite shown is the lit sprite under the mouse (the topmost drawn),
+    else the first lit sprite, outlined. Then its stage pictures (albedo, regions, height,
+    normals, each light's share, the lit frame), scaled up by a whole number
+    (``lighting_picture_scale``) with LIGHTING_STRIP_TOP as their top, each on
+    LIGHTING_PICTURE_BACKGROUND and labeled under it; then the parameters it is lit with, each
+    with the layer that set it (ENGINE, GAME, AI). With no lights, one line says so.
+
+    Debug output only: the step's figures were measured by the step itself
+    (``SceneLighting.last_step_report``), and the stages are read through the caches, so drawing
+    the panel changes nothing a game, a recording or a replay sees (a cold sprite's stages may
+    add one entry to each process cache).
+
+    Args:
+        surface (pygame.Surface): The presented frame to draw onto.
+        overlay (DebugOverlay): The overlay, whose font the panel draws in.
+        info (DebugFrameInfo): Supplies the mouse position.
+        scene (InspectedScene): The inspected scene (its `lighting` and `all_sprites`).
+        screen_offset (tuple[int, int]): Extra offset applied to the whole frame (screen shake).
+
+    """
+    font = overlay.font
+    lighting = getattr(scene, 'lighting', None)
+    if not isinstance(lighting, SceneLighting) or lighting.lights is None:
+        _draw_text_lines(
+            surface=surface,
+            font=font,
+            lines=['lighting: nothing lit (the scene has no lights)'],
+            top=AUDIO_PANEL_TOP,
+        )
+        return
+    sprites: list[object] = list(getattr(scene, 'all_sprites', ()))
+    lit_sprites = [
+        sprite
+        for sprite in sprites
+        if isinstance(sprite, AnimatedSprite) and sprite.lighting is not None
+    ]
+    lines = _lighting_summary_lines(
+        lighting=lighting, report=lighting.last_step_report, lit_sprites=lit_sprites
+    )
+    shown, under_mouse = _lit_sprite_to_show(
+        sprites=lit_sprites, mouse_position=info.mouse_position, screen_offset=screen_offset
+    )
+    if shown is None or shown.lighting is None:
+        lines.append(
+            f'lighting: nothing lit (no sprite matches the {lighting.policy.value} policy)'
+        )
+        _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+        return
+    binding = shown.lighting
+    frame_manager = shown.frame_manager
+    lines.append(
+        f'sprite: {type(shown).__name__} ({"under the mouse" if under_mouse else "first lit"})'
+        f'   frame: {frame_manager.current_animation} {frame_manager.current_frame}'
+    )
+    stages = shown.lighting_stages()
+    if stages is None:
+        lines.append('no stages: the frame has under 24 bits per pixel, so it draws unlit')
+        _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+        return
+    height, width = stages.albedo.alpha.shape
+    light_key = binding.lights_for(sprite_size=(width, height), flipped=shown.mirrored).key()
+    # The key's first two parts, the frame's size and the quantization steps, rarely change
+    lines.append(_cut_line(f'light key: {light_key[2:]!r}'))
+    _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+    pygame.draw.rect(surface, LIGHTING_HIGHLIGHT_COLOR, shown.rect.move(screen_offset), width=1)
+    parameters_top = _draw_stage_strip(surface=surface, font=font, stages=stages)
+    settings = binding.settings
+    _draw_text_lines(
+        surface=surface,
+        font=font,
+        lines=[
+            *_parameter_lines(
+                heading=f'shape: {settings.shape_strategy}', parameters=settings.shape_parameters
+            ),
+            *_parameter_lines(
+                heading=f'normals: {settings.normal_strategy}',
+                parameters=settings.normal_parameters,
+            ),
+            *_parameter_lines(heading='materials', parameters=settings.materials),
+            *_parameter_lines(
+                heading=f'light model: {settings.light_model}',
+                parameters=settings.model_parameters,
+            ),
+        ],
+        top=parameters_top + AUDIO_SECTION_GAP,
+    )
 
 
 def draw_mode_line(

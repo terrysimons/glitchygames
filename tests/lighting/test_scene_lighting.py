@@ -26,8 +26,10 @@ from glitchygames.lighting.materials import MaterialMaps, set_emissive
 from glitchygames.lighting.model import LightingInputs, LightingParameters, light_contributions
 from glitchygames.lighting.normals import NormalParameters, flipped
 from glitchygames.lighting.parameters import LayeredParameters, ParameterLayer
-from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, light_frame_with_stages
+from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, CacheTraffic, light_frame_with_stages
 from glitchygames.lighting.scene import (
+    STEP_HISTORY_LENGTH,
+    LightingStepReport,
     LitPolicy,
     SceneLighting,
     SpriteLighting,
@@ -1189,3 +1191,109 @@ def test_an_unbound_sprite_whose_image_was_rebuilt_keeps_it():
 
     assert sprite.image is unlit
     assert sprite.apply_lighting() is False
+
+
+def test_the_lighting_step_reports_its_work_for_the_debug_panel(mocker) -> None:
+    """Gap: the step kept no figures, so the Lighting panel (and Task 6) had nothing to read.
+
+    Two lamps of one frame under one sun: the first frame lights both (two relights), the first
+    missing every cache and the second hitting the first's lit frame; each misses its own scaled
+    store. The step's time is two readings of the diagnostic clock. A still second frame does no
+    work, and says so.
+    """
+    mocker.patch(
+        'glitchygames.lighting.scene.clock.measured_seconds', side_effect=[10.0, 10.5, 11.0, 11.0]
+    )
+    scene = lit_scene()
+    lamp(scene=scene, position=(10, 10))
+    lamp(scene=scene, position=(40, 10))
+
+    update_and_light(scene=scene)
+    first = scene.lighting.last_step_report
+    update_and_light(scene=scene)
+    second = scene.lighting.last_step_report
+
+    assert first == LightingStepReport(
+        step_seconds=0.5,
+        lit_sprite_count=2,
+        relight_count=2,
+        shape_cache=CacheTraffic(hits=0, misses=1),
+        lit_frame_cache=CacheTraffic(hits=1, misses=1),
+        scaled_store=CacheTraffic(hits=0, misses=2),
+    )
+    assert second == LightingStepReport(
+        step_seconds=0.0,
+        lit_sprite_count=2,
+        relight_count=0,
+        shape_cache=CacheTraffic(hits=0, misses=0),
+        lit_frame_cache=CacheTraffic(hits=0, misses=0),
+        scaled_store=CacheTraffic(hits=0, misses=0),
+    )
+    assert scene.lighting.step_seconds_history() == (0.5, 0.0)
+
+
+def test_the_step_time_history_keeps_the_newest_steps() -> None:
+    """The history the panel averages holds the newest STEP_HISTORY_LENGTH steps, oldest first."""
+    scene = lit_scene()
+    lamp(scene=scene)
+    for _ in range(STEP_HISTORY_LENGTH + 3):
+        update_and_light(scene=scene)
+
+    assert len(scene.lighting.step_seconds_history()) == STEP_HISTORY_LENGTH
+
+
+def test_a_scene_without_lights_reports_no_lighting_step() -> None:
+    """No lights and nothing to unbind: the step returns at once and reports nothing.
+
+    Taking the lights away clears the last report, so the panel never shows a stale one.
+    """
+    scene = Scene()
+    lamp(scene=scene)
+    update_and_light(scene=scene)
+    assert scene.lighting.last_step_report is None
+    assert scene.lighting.step_seconds_history() == ()
+
+    scene.lighting.lights = FROM_THE_LEFT
+    update_and_light(scene=scene)
+    assert scene.lighting.last_step_report is not None
+    scene.lighting.lights = None
+    update_and_light(scene=scene)  # unbinds the lamp
+    update_and_light(scene=scene)  # nothing left to unbind
+    assert scene.lighting.last_step_report is None
+
+
+def test_a_lit_sprite_gives_the_stages_it_is_lit_with() -> None:
+    """The panel's stage maps are those of the frame as the sprite is lit, mirror and scale too.
+
+    An unlit sprite has none. A lit one's stages light its native frame with its own lights
+    (mirrored when it is), so their lit frame, scaled as the sprite draws it, is its lit frame.
+    """
+    scene = lit_scene()
+    sprite = lamp(scene=scene)
+    assert sprite.lighting_stages() is None
+
+    sprite.scale = 2
+    sprite.mirrored = True
+    update_and_light(scene=scene)
+    stages = sprite.lighting_stages()
+
+    assert stages is not None
+    assert stages.albedo.color.shape[:2] == (LAMP_SIZE[1], LAMP_SIZE[0])
+    # lit_frame_surface: the frame lit (its lights mirrored) and scaled, before the look mirrors it
+    drawn = pygame.transform.scale(stages.lit.surface, (LAMP_SIZE[0] * 2, LAMP_SIZE[1] * 2))
+    assert surface_bytes(drawn) == surface_bytes(sprite.lit_frame_surface())
+
+
+def test_the_scaled_store_reports_its_entries_and_bytes() -> None:
+    """A lit sprite's store of lit frames as drawn: one entry per frame and mirror it drew."""
+    scene = lit_scene()
+    sprite = lamp(scene=scene)
+    assert sprite.lit_surface_store_size == (0, 0)
+
+    update_and_light(scene=scene)
+    entries, byte_count = sprite.lit_surface_store_size
+
+    assert entries == 1
+    assert byte_count == sprite.image.get_width() * sprite.image.get_height() * (
+        sprite.image.get_bytesize()
+    )

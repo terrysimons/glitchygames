@@ -74,10 +74,20 @@ composes on the lit colors. A lit sprite's `image` is the engine's: one a game c
 the look instead, or exclude the sprite from lighting (`exclude`). A game that must compose from
 colors in its own logic reads unlit colors (`unlit_frame_with_look()`); `lit_frame_with_look()`
 gives the lit ones, as the step will show them.
+
+What the step reports (for the debug overlay's Lighting panel, and the benchmarks): each step
+leaves a `LightingStepReport` in `SceneLighting.last_step_report`, read by the panel after the
+frame is drawn: the step's time (two readings of `clock.measured_seconds()`, diagnostics only:
+it never changes what is lit, drawn or recorded), the sprites lit, the relights (images
+rebuilt), and the hits and misses of each cache during the step (`SHAPE_CACHE`,
+`LIT_FRAME_CACHE` and the lit sprites' own stores of frames as drawn). The newest
+`STEP_HISTORY_LENGTH` step times are kept for the panel's mean and maximum. A step with no lights
+and nothing to unbind reports nothing (None), and costs no clock reading.
 """
 
 from __future__ import annotations
 
+import collections
 import enum
 import functools
 import weakref
@@ -85,6 +95,7 @@ from typing import TYPE_CHECKING, Annotated, NamedTuple, cast
 
 import pydantic
 
+from glitchygames import clock
 from glitchygames.lighting.ambient import AmbientDeclaration, ambient_declarations, ambient_for
 from glitchygames.lighting.lights import (
     AmbientLight,
@@ -104,8 +115,13 @@ from glitchygames.lighting.model import DEFAULT_LIGHT_MODEL, LightingParameters
 from glitchygames.lighting.normals import DEFAULT_NORMAL_STRATEGY, NormalParameters
 from glitchygames.lighting.parameters import LayeredParameters
 from glitchygames.lighting.pipeline import (
+    LIT_FRAME_CACHE,
+    SHAPE_CACHE,
+    CacheTraffic,
     LightingSettings,
+    LightingStages,
     light_frame,
+    light_frame_with_stages,
 )
 from glitchygames.lighting.revalidating_model import RevalidatingModel
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
@@ -118,6 +134,10 @@ if TYPE_CHECKING:
     import pygame
 
     from glitchygames.world import WorldPositioned
+
+
+# The step times kept for the debug panel's mean and maximum: two seconds at 60 frames a second
+STEP_HISTORY_LENGTH = 120
 
 
 class LitPolicy(enum.StrEnum):
@@ -296,6 +316,51 @@ class SpriteLighting(RevalidatingModel):
             settings=self.settings,
         ).surface
 
+    def stages(
+        self, *, frame_surface: pygame.Surface, frame_fingerprint: str, flipped: bool
+    ) -> LightingStages:
+        """Light a frame as `lit_surface` does, with every stage map (`light_frame_with_stages`).
+
+        Args:
+            frame_surface (pygame.Surface): The frame at native size, 24 or 32 bits per pixel.
+            frame_fingerprint (str): A digest standing for the frame's pixels.
+            flipped (bool): Whether the sprite is drawn mirrored.
+
+        Returns:
+            LightingStages: The lit frame (the cached one) and its stage maps.
+
+        """
+        lights = self.lights_for(sprite_size=frame_surface.get_size(), flipped=flipped)
+        return light_frame_with_stages(
+            frame_surface=frame_surface,
+            frame_fingerprint=frame_fingerprint,
+            lights=lights,
+            settings=self.settings,
+        )
+
+
+class LightingStepReport(pydantic.BaseModel):
+    """What one lighting step did, for the debug overlay's Lighting panel (see the docstring).
+
+    Attributes:
+        step_seconds (float): The step's time, from the diagnostic clock.
+        lit_sprite_count (int): The sprites the step lit.
+        relight_count (int): The lit sprites whose image the step rebuilt.
+        shape_cache (CacheTraffic): `SHAPE_CACHE`'s hits and misses during the step.
+        lit_frame_cache (CacheTraffic): `LIT_FRAME_CACHE`'s hits and misses during the step.
+        scaled_store (CacheTraffic): The lit sprites' stores of frames as drawn, summed.
+
+    """
+
+    model_config = pydantic.ConfigDict(frozen=True, extra='forbid')
+
+    step_seconds: float
+    lit_sprite_count: int
+    relight_count: int
+    shape_cache: CacheTraffic
+    lit_frame_cache: CacheTraffic
+    scaled_store: CacheTraffic
+
 
 class _Binding(NamedTuple):
     """A sprite's binding and what it was made from, to tell whether it is still current."""
@@ -360,6 +425,9 @@ class SceneLighting:
         self._included: weakref.WeakSet[AnimatedSprite] = weakref.WeakSet()
         # Each sprite this scene lit at its last lighting step, with what its binding came from
         self._bindings: dict[AnimatedSprite, _Binding] = {}
+        # What the last step did, and the newest steps' times (the debug panel's)
+        self.last_step_report: LightingStepReport | None = None
+        self._step_seconds: collections.deque[float] = collections.deque(maxlen=STEP_HISTORY_LENGTH)
 
     @property
     def shape_parameters(self) -> LayeredParameters[pydantic.BaseModel]:
@@ -408,6 +476,15 @@ class SceneLighting:
         self._included.add(sprite)
         self._excluded.discard(sprite)
 
+    def step_seconds_history(self) -> tuple[float, ...]:
+        """Return the newest lighting steps' times (at most `STEP_HISTORY_LENGTH`), oldest first.
+
+        Returns:
+            tuple[float, ...]: The times in seconds, from the diagnostic clock.
+
+        """
+        return tuple(self._step_seconds)
+
     def is_lit(self, *, sprite: object) -> bool:
         """Say whether this scene lights a sprite: an AnimatedSprite, lights, and the policy.
 
@@ -440,7 +517,12 @@ class SceneLighting:
         """
         light_set = self.lights
         if light_set is None and not self._bindings:
+            self.last_step_report = None
             return
+        started = clock.measured_seconds()
+        shape_traffic = SHAPE_CACHE.traffic()
+        lit_frame_traffic = LIT_FRAME_CACHE.traffic()
+        store_hits = store_misses = relight_count = 0
         bindings: dict[AnimatedSprite, _Binding] = {}
         if light_set is not None:
             declarations = glow_declarations()
@@ -461,13 +543,27 @@ class SceneLighting:
                 bindings[sprite] = binding
                 if sprite.lighting is not binding.lighting:
                     sprite.set_lighting(lighting=binding.lighting)
-                sprite.apply_lighting()
+                hits_before, misses_before = sprite.lit_surface_store_traffic
+                relight_count += sprite.apply_lighting()
+                hits_after, misses_after = sprite.lit_surface_store_traffic
+                store_hits += hits_after - hits_before
+                store_misses += misses_after - misses_before
         for sprite, binding in self._bindings.items():
             # Only a binding this scene gave is taken back: another scene may have bound it since
             if sprite not in bindings and sprite.lighting is binding.lighting:
                 sprite.set_lighting(lighting=None)
                 sprite.apply_lighting()
         self._bindings = bindings
+        step_seconds = clock.measured_seconds() - started
+        self._step_seconds.append(step_seconds)
+        self.last_step_report = LightingStepReport(
+            step_seconds=step_seconds,
+            lit_sprite_count=len(bindings),
+            relight_count=relight_count,
+            shape_cache=SHAPE_CACHE.traffic() - shape_traffic,
+            lit_frame_cache=LIT_FRAME_CACHE.traffic() - lit_frame_traffic,
+            scaled_store=CacheTraffic(hits=store_hits, misses=store_misses),
+        )
 
     def _binding_for(
         self,

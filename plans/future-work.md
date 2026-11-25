@@ -2289,6 +2289,15 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     game plays, not what is recorded).
   - **Order:** after the forest proves lighting and after lights attached to sprites; with or after
     Zombies' move to unshaded sprites.
+- **A budget for the lit sprites' scaled stores** (found 2026-11-24 by the core's Task 10, the
+  Lighting debug panel). Each lit sprite keeps its lit frames as drawn, at its scale, for its
+  current light key (`AnimatedSprite._lit_surface_cache`), with no budget, unlike `SHAPE_CACHE`
+  (64 MiB) and `LIT_FRAME_CACHE` (128 MiB). In the Mascot demo's forest at 1728x972 (scale 6, mode
+  B), 21 lit sprites held 24 entries, 7.46 MiB, already more than the two process caches together
+  (2.85 and 0.21 MiB). It is emptied on every new light key, so it does not grow without limit,
+  but it grows with the scale squared and the sprite count. The forest's Task 6 measures it per
+  mode on the Mac and the Pi 5; decide then whether it needs a budget, or sharing across sprites
+  of one compile at one scale.
 - **Kelvin's fog as an environmental effect, not part of his sprite** (the owner, 2026-11-24:
   "Kelvin's fog is clipping outside of the sprite area - perhaps that should be an environmental
   physics affect that gets applied to the sprite, similar to how we are looking to handle lighting

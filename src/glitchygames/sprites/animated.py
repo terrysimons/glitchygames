@@ -62,6 +62,7 @@ from .tint import Tint, tinted
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
+    from glitchygames.lighting.pipeline import LightingStages
     from glitchygames.lighting.scene import SpriteLighting
     from glitchygames.sprites.compiled_sprites import CompiledSprite, SpriteKey
 
@@ -652,6 +653,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # for one lighting change key only (the key they were lit for, emptied on a new one)
         self._lit_surface_cache: dict[tuple[object, ...], pygame.Surface] = {}
         self._lit_surface_cache_key: tuple[object, ...] | None = None
+        # Lookups in that store since the sprite was made: found, and lit afresh (the scene's
+        # lighting step reads them for the debug overlay's Lighting panel)
+        self._lit_surface_cache_hits = 0
+        self._lit_surface_cache_misses = 0
         # The image a frame or look change built without its tint while the sprite was lit
         # (_frame_logic_image), else None
         self._untinted_logic_image: pygame.Surface | None = None
@@ -935,22 +940,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         )
         mirror_key = (*cache_key, 'mirrored')
         if mirrored and mirror_key in self._lit_surface_cache:
+            self._lit_surface_cache_hits += 1
             return self._lit_surface_cache[mirror_key]
         surface = self._lit_surface_cache.get(cache_key)
         if surface is None:
-            # At scale 1 the unlit frame is the native one; at a larger scale, the unscaled frame
-            native = (
-                self._get_current_surface()
-                if self._scale == 1
-                else frame.shared_drawn_surface or self._create_optimized_surface(frame)
-            )
-            if native.get_bytesize() < _LIT_FRAME_MINIMUM_BYTES_PER_PIXEL:
+            frame_to_light = self._frame_to_light(frame=frame)
+            if frame_to_light is None:
                 return self._get_current_surface(mirrored=mirrored)
-            # The compile names a shared frame; a frame of the sprite's own is read per relight
-            shared = frame.shared_surfaces
-            fingerprint = None if shared is None else shared.fingerprint
-            if fingerprint is None:
-                fingerprint = hashlib.sha256(pygame.image.tobytes(native, 'RGBA')).hexdigest()
+            self._lit_surface_cache_misses += 1
+            native, fingerprint = frame_to_light
             surface = lighting.lit_surface(
                 frame_surface=native, frame_fingerprint=fingerprint, flipped=flipped
             )
@@ -960,11 +958,88 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     (surface.get_width() * self._scale, surface.get_height() * self._scale),
                 )
             self._lit_surface_cache[cache_key] = surface
+        else:
+            self._lit_surface_cache_hits += 1
         if not mirrored:
             return surface
         mirrored_surface = pygame.transform.flip(surface, flip_x=True, flip_y=False)
         self._lit_surface_cache[mirror_key] = mirrored_surface
         return mirrored_surface
+
+    def _frame_to_light(self: Self, *, frame: SpriteFrame) -> tuple[pygame.Surface, str] | None:
+        """Return the current frame at native size and its fingerprint, as lighting reads it.
+
+        Args:
+            frame: The current frame.
+
+        Returns:
+            The native frame and a digest standing for its pixels, or None when the frame has
+                under 24 bits per pixel (the pipeline lights only 24- and 32-bit frames).
+
+        """
+        # At scale 1 the unlit frame is the native one; at a larger scale, the unscaled frame
+        native = (
+            self._get_current_surface()
+            if self._scale == 1
+            else frame.shared_drawn_surface or self._create_optimized_surface(frame)
+        )
+        if native.get_bytesize() < _LIT_FRAME_MINIMUM_BYTES_PER_PIXEL:
+            return None
+        # The compile names a shared frame; a frame of the sprite's own is read per relight
+        shared = frame.shared_surfaces
+        fingerprint = None if shared is None else shared.fingerprint
+        if fingerprint is None:
+            fingerprint = hashlib.sha256(pygame.image.tobytes(native, 'RGBA')).hexdigest()
+        return native, fingerprint
+
+    def lighting_stages(self: Self) -> LightingStages | None:
+        """Return every stage map of the current frame as the sprite is lit (the debug panel's).
+
+        The native frame lit with the sprite's own lights, mirrored when the sprite is
+        (``SpriteLighting.stages``), so the stages' lit frame scaled up is
+        ``lit_frame_surface()``. It costs a moved light's relight (the materials and every
+        light's share are recomputed), so ask for it for the one sprite a panel shows.
+
+        Returns:
+            The stages, or None for a sprite that is not lit (or has no frame it can light).
+
+        """
+        lighting = self._lighting
+        frame = self.get_current_frame()
+        if lighting is None or frame is None:
+            return None
+        frame_to_light = self._frame_to_light(frame=frame)
+        if frame_to_light is None:
+            return None
+        native, fingerprint = frame_to_light
+        return lighting.stages(
+            frame_surface=native, frame_fingerprint=fingerprint, flipped=self._mirrored
+        )
+
+    @property
+    def lit_surface_store_traffic(self: Self) -> tuple[int, int]:
+        """The lookups in the sprite's store of lit frames as drawn: (hits, misses) so far.
+
+        A miss lights the frame (from the process caches when it can); the scene's lighting
+        step subtracts two readings to report each frame's.
+        """
+        return (self._lit_surface_cache_hits, self._lit_surface_cache_misses)
+
+    @property
+    def lit_surface_store_size(self: Self) -> tuple[int, int]:
+        """The sprite's store of lit frames as drawn: (entries, pixel bytes), for the debug panel.
+
+        It holds the current lighting change key's frames only, each at the sprite's scale, and
+        their mirrors when drawn mirrored.
+        """
+        surfaces = self._lit_surface_cache.values()
+        return (
+            len(self._lit_surface_cache),
+            sum(
+                surface.get_width() * surface.get_height() * surface.get_bytesize()
+                for surface in surfaces
+            ),
+        )
 
     @property
     def mirrored(self: Self) -> bool:

@@ -57,6 +57,7 @@ nav:
     - glitchygames.game_objects: "glitchygames/game_objects/index.md"
     - glitchygames.input: "glitchygames/input/index.md"
     - glitchygames.interfaces: "glitchygames/interfaces/index.md"
+    - glitchygames.lighting: "glitchygames/lighting/index.md"
     - glitchygames.movement: "glitchygames/movement/index.md"
     - glitchygames.physics: "glitchygames/physics/index.md"
     - glitchygames.pixels: "glitchygames/pixels/index.md"

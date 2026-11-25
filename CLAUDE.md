@@ -234,7 +234,7 @@ git, a git archive, or a build stamp; held by every recorded run.
 may use only SceneManager services.
 
 **Debug Overlay** (`src/glitchygames/debug/`): `--debug-overlay` or F3, F4 cycles panels
-(hitboxes, physics, camera, performance, audio, AI). Drawn in `_present_frame`, never in
+(hitboxes, physics, camera, performance, audio, AI, lighting). Drawn in `_present_frame`, never in
 screenshots or traces. Scenes and sprites may add `debug_draw(surface, camera)`.
 
 **Scene backgrounds** (`src/glitchygames/backgrounds.py`): a scene with no background shows the

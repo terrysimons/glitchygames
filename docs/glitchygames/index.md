@@ -254,6 +254,7 @@ Also in the reference: [glitchygames.audio](./audio/index.md) (the sound engine:
 [glitchygames.collision](./collision/index.md) (layers and hitbox-aware detection),
 [glitchygames.effects](./effects/index.md) (easing, tweens, screen shake),
 [glitchygames.input](./input/index.md) (action maps, devices, the per-frame input snapshot, rumble),
+[glitchygames.lighting](./lighting/index.md) (lights, the lighting step and its debug panel),
 [glitchygames.physics](./physics/index.md), [glitchygames.replay](./replay/index.md) (gameplay replay),
 [glitchygames.state](./state/index.md) (saves) and [glitchygames.transitions](./transitions/index.md)
 (scene transitions).

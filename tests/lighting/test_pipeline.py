@@ -22,6 +22,7 @@ from glitchygames.lighting.parameters import LayeredParameters, ParameterLayer
 from glitchygames.lighting.pipeline import (
     LIT_FRAME_CACHE,
     SHAPE_CACHE,
+    CacheTraffic,
     LightingCache,
     LightingSettings,
     LitFrame,
@@ -723,3 +724,47 @@ def test_frames_of_equal_bytes_but_different_sizes_do_not_share_shape_stages() -
         assert lit.surface.get_size() == frame.get_size()
 
     assert len(SHAPE_CACHE) == 2
+
+
+def test_each_lookup_counts_once_as_a_hit_or_a_miss() -> None:
+    """Gap: the caches kept no counts, so the debug panel could not show hits and misses.
+
+    A cold light misses both caches once each (not twice: light_frame looks the lit frame up
+    once), a repeat hits the lit frame only, a moved light misses the lit frame and hits the
+    shape side, and clear() starts the counts again.
+    """
+    frame = disc_frame()
+
+    def light(*, point_x: float) -> None:
+        light_frame(
+            frame_surface=frame,
+            frame_fingerprint='disc',
+            lights=four_lights(point_x=point_x),
+            settings=default_settings(),
+        )
+
+    light(point_x=2.0)
+    assert (SHAPE_CACHE.traffic(), LIT_FRAME_CACHE.traffic()) == (
+        CacheTraffic(hits=0, misses=1),
+        CacheTraffic(hits=0, misses=1),
+    )
+    light(point_x=2.0)
+    assert (SHAPE_CACHE.traffic(), LIT_FRAME_CACHE.traffic()) == (
+        CacheTraffic(hits=0, misses=1),
+        CacheTraffic(hits=1, misses=1),
+    )
+    light(point_x=10.0)
+    assert (SHAPE_CACHE.traffic(), LIT_FRAME_CACHE.traffic()) == (
+        CacheTraffic(hits=1, misses=1),
+        CacheTraffic(hits=1, misses=2),
+    )
+    SHAPE_CACHE.clear()
+    LIT_FRAME_CACHE.clear()
+    assert SHAPE_CACHE.traffic() == LIT_FRAME_CACHE.traffic() == CacheTraffic(hits=0, misses=0)
+
+
+def test_traffic_since_an_earlier_reading_is_the_difference() -> None:
+    """A reading minus an earlier one is the traffic between them (the lighting step's figures)."""
+    assert CacheTraffic(hits=5, misses=3) - CacheTraffic(hits=2, misses=1) == CacheTraffic(
+        hits=3, misses=2
+    )

@@ -18,6 +18,11 @@ a lock held only for a lookup or a store, the least recently used dropped past `
   model name and its parameters' fingerprint, the material parameters' fingerprint, the output
   mode and the shape-side key. A moved light misses here but still hits `SHAPE_CACHE`.
 
+Each cache counts its lookups (`traffic()`: hits and misses since it was last cleared), one per
+lookup: `light_frame` looks the lit frame up once, and the shape side only on a lit-frame miss.
+The scene's lighting step reads the counts before and after itself, so the debug overlay's
+Lighting panel shows each frame's hits and misses (`CacheTraffic` subtracts).
+
 The frame's size and format (bits per pixel, masks, per-pixel alpha, colorkey and surface alpha)
 are put in the keys here, so frames of equal pixel bytes but different sizes or formats never share
 an entry; the caller's `frame_fingerprint` need only stand for the pixel bytes.
@@ -266,6 +271,28 @@ class LightingStages(pydantic.BaseModel):
     contributions: LightContributions
 
 
+class CacheTraffic(NamedTuple):
+    """A cache's lookups: how many found a value (hits) and how many did not (misses).
+
+    A NamedTuple, not a pydantic model: read twice per cache on every lighting step.
+    """
+
+    hits: int
+    misses: int
+
+    def __sub__(self, other: CacheTraffic) -> CacheTraffic:
+        """Return the traffic between an earlier reading and this one.
+
+        Args:
+            other (CacheTraffic): The earlier reading.
+
+        Returns:
+            CacheTraffic: The hits and misses since then.
+
+        """
+        return CacheTraffic(hits=self.hits - other.hits, misses=self.misses - other.misses)
+
+
 class CachedValue(Protocol):
     """What a `LightingCache` keeps: its size and a digest of its contents."""
 
@@ -305,6 +332,9 @@ class LightingCache[KeyT, ValueT: CachedValue]:
         # Each kept value's byte count when kept, and their running sum (no sum per store)
         self._byte_counts: dict[KeyT, int] = {}
         self._held = 0
+        # Lookups since the last clear (traffic)
+        self._hits = 0
+        self._misses = 0
         self._lock = threading.Lock()
         self.limit_bytes: int = limit_bytes
 
@@ -335,9 +365,22 @@ class LightingCache[KeyT, ValueT: CachedValue]:
         """
         with self._lock:
             value = self._values.get(key)
-            if value is not None:
+            if value is None:
+                self._misses += 1
+            else:
+                self._hits += 1
                 self._values.move_to_end(key)
             return value
+
+    def traffic(self) -> CacheTraffic:
+        """Return the lookups (`kept`) since the cache was last cleared.
+
+        Returns:
+            CacheTraffic: The hits and misses.
+
+        """
+        with self._lock:
+            return CacheTraffic(hits=self._hits, misses=self._misses)
 
     def keep(self, *, key: KeyT, value: ValueT) -> ValueT:
         """Keep a fresh value under key, unless one is kept already.
@@ -380,12 +423,14 @@ class LightingCache[KeyT, ValueT: CachedValue]:
             ]
 
     def clear(self) -> None:
-        """Forget every value (the test harness's reset; the next light computes)."""
+        """Forget every value and the traffic (the harness's reset; the next light computes)."""
         with self._lock:
             self._values.clear()
             self._fingerprints.clear()
             self._byte_counts.clear()
             self._held = 0
+            self._hits = 0
+            self._misses = 0
 
     def _evict_past_the_limit(self, *, keep: KeyT) -> None:
         """Drop the least recently used values, never keep, until the rest fit the limit."""
@@ -526,8 +571,18 @@ def _stages_and_lit_frame(
     keys: _LightingKeys,
     lights: SpriteSpaceLights,
     settings: LightingSettings,
+    lit_frame_missed: bool,
 ) -> LightingStages:
     """Run every stage from the shape side on, keeping the shape side and the lit frame.
+
+    Args:
+        frame_surface (pygame.Surface): The frame.
+        keys (_LightingKeys): The call's cache keys.
+        lights (SpriteSpaceLights): The lights relative to the frame.
+        settings (LightingSettings): The strategies and parameters.
+        lit_frame_missed (bool): The caller looked the lit frame up and missed, so it is not
+            looked up (and counted) again; `keep` still gives the first value when another call
+            kept one meanwhile.
 
     Returns:
         LightingStages: The lit frame (the one kept, when another call kept one first) and maps.
@@ -547,7 +602,7 @@ def _stages_and_lit_frame(
         model=settings.light_model,
         parameters=settings.model_parameters.resolve(),
     )
-    lit = LIT_FRAME_CACHE.kept(key=keys.lit)
+    lit = None if lit_frame_missed else LIT_FRAME_CACHE.kept(key=keys.lit)
     if lit is None:
         surface = _free_output(
             frame_surface=frame_surface, albedo=stages.albedo, total=contributions.total
@@ -599,7 +654,11 @@ def light_frame(
     if lit is not None:
         return lit
     return _stages_and_lit_frame(
-        frame_surface=frame_surface, keys=keys, lights=lights, settings=settings
+        frame_surface=frame_surface,
+        keys=keys,
+        lights=lights,
+        settings=settings,
+        lit_frame_missed=True,
     ).lit
 
 
@@ -634,5 +693,9 @@ def light_frame_with_stages(
         settings=settings,
     )
     return _stages_and_lit_frame(
-        frame_surface=frame_surface, keys=keys, lights=lights, settings=settings
+        frame_surface=frame_surface,
+        keys=keys,
+        lights=lights,
+        settings=settings,
+        lit_frame_missed=False,
     )

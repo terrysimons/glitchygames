@@ -5515,6 +5515,22 @@ class TestLitDrawing:
         assert sprite.lit_frame_surface() is sprite._get_current_surface()
         assert _rgba_bytes(sprite.image) == unlit
 
+    def test_a_frame_under_24_bits_has_no_stages_to_show(self):
+        """The debug panel's stages: none for a frame the pipeline cannot light."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.add_animation('still', [SpriteFrame(_bumpy_surface(depth=8))])
+        sprite.set_animation('still')
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.lighting_stages() is None
+
+    def test_a_bound_sprite_without_frames_has_no_stages_to_show(self):
+        """Nothing to light, nothing for the debug panel to show."""
+        sprite = AnimatedSprite(groups=None)
+        sprite.set_lighting(lighting=_sprite_lighting())
+
+        assert sprite.lighting_stages() is None
+
     def test_a_bound_sprite_without_frames_draws_its_default_surface(self):
         """Nothing to light: the default surface, and no redraw."""
         sprite = AnimatedSprite(groups=None)

@@ -31,7 +31,7 @@ class TestToggleAndCycle:
         """F4 cycles through the panels in declaration order and wraps to ALL."""
         overlay = DebugOverlay(visible=True)
         seen_panels = []
-        for _ in range(8):
+        for _ in range(9):
             seen_panels.append(overlay.panel)
             overlay.cycle_panel()
         assert seen_panels == [
@@ -42,6 +42,7 @@ class TestToggleAndCycle:
             DebugPanel.PERFORMANCE,
             DebugPanel.AUDIO,
             DebugPanel.AI,
+            DebugPanel.LIGHTING,
             DebugPanel.ALL,
         ]
 
