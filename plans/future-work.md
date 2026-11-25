@@ -1972,6 +1972,8 @@ to be reminded at that time:
 - **Per-sprite lighting opt-in in the file.** Engine lighting (`plans/2026-11-23-engine-lighting.md`)
   starts with every animated sprite in a lit scene lit and a code-side opt-out; the alternative the
   owner saved is a key in the sprite file saying whether the sprite takes lighting.
+  **Taken up (2026-11-24)** by `plans/2026-11-24-sprite-light-data.md`: `mode = "unlit"` in the
+  file's `[lighting]` section, sprite format version 2, with heights, glow and shininess.
 
 
 Being built: the approved master plan is `plans/2026-11-17-sprite-color-profiles.md`, on
@@ -2224,6 +2226,69 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     changes no golden; a test checks the drawn pixels instead.
   - **First home:** the Mascot demo's lit scene (sub-plan 3 of the lighting plan): an owl walking
     and flying over a puddle under a moving light.
+- **Presentation options a replay viewer can choose** (found 2026-11-24 by the forest's Task 4
+  review; lighting master plan 5.8b). A replay applies the recorded options, so a viewer can't switch
+  a presentation knob (the Mascot demo's `--forest-floor-light`) when watching a recording: the
+  per-machine fidelity knob is unusable where it matters most (bundled demos, Arcade tiles, Pi
+  playback). Recordings are unaffected either way, so this is a to-do, not a defect. The change:
+  - options marked presentation (an engine helper such as `add_presentation_argument`, or a per-scene
+    `PRESENTATION_OPTIONS` the engine gathers, so the engine never names a member's option; precedent:
+    `--sound-cache` in `REPLAY_LOCAL_OPTIONS`, `replay/driver.py:379`);
+  - the replay's recorded-options loop (`replay/driver.py` around :3091) and inner games
+    (`inner_game.py`) take presentation options from the viewer, not the recording, which still
+    stores them for diagnosis;
+  - recorded toggles (the demo's F key) still fire: decide whether the toggle stays relative or a
+    pinned option ignores its recorded toggles;
+  - the invariant: `glitchygames verify` (or a shared check) replays every golden and bundled demo
+    with each presentation option at each value and requires no divergence, so a gameplay option
+    mislabeled as presentation is caught.
+- **Light as a true physics source that can affect gameplay** (the owner, 2026-11-24: "a TODO that
+  makes light a true physics source that can affect gameplay").
+  - **Today:** lighting (`src/glitchygames/lighting/`) only draws: it changes a sprite's pixels just
+    before the repaint, never `rect`, `visible` or any state, so recordings and goldens ignore it.
+    Its math is floating point and its result lives in rendered frames.
+  - **The idea:** light becomes a quantity the game can read and react to, beside temperature and
+    wind in the physics plan (`plans/2026-11-24-physics-particles-and-fields.md`, approach D):
+    - a light level per cell of the environment's integer grid, written by light sources (the
+      firefly, the Zombies TVs, a lamp, the sun, glowing materials) and read by rules and agents;
+    - gameplay that follows from it, emergent rather than scripted: moths and other creatures
+      drawn to or fleeing light (agents), stealth (an enemy sees the player only where it is lit),
+      plants growing toward light, ice melting faster under a warm light (with the temperature
+      field), solar-charged machines, zombies that only wake in the dark, darkness hiding pickups.
+  - **Determinism, the key constraint:** gameplay must replay identically on every platform, so the
+    gameplay light level is never read from rendered pixels or the floating-point lighting model. It
+    is its own integer quantity on the cell grid (the physics plan's rule for gameplay effects),
+    computed from the same light sources: an integer falloff (a lookup table, as the dew point is)
+    plus occlusion by solid cells if wanted. The drawn light and the gameplay light come from one
+    source description (each light's position, color, intensity and reach), so they never disagree
+    about where a light is; only their arithmetic differs.
+  - **Recording:** gameplay outcomes that depend on light (a creature reaching the lamp, the player
+    seen) are recorded as the physics plan's gameplay events.
+  - **Order:** with the physics plan's cell grid (sub-plan 2) and its rules (sub-plan 3), after
+    lights attached to sprites (lighting master plan 5.4). The Zombies TV item below is a likely
+    first gameplay use (a dark yard where TVs light the way).
+- **Zombies' TVs as true light sources** (the owner, 2026-11-24: "update the TVs in zombies to
+  produce a true light source, maybe even make them the only (current) illumination in the game, and
+  when they're completely burnt out, they show no light at all").
+  - **Today:** each TV (`src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/tv.py`,
+    `Tv`) shows static and spawns Lawn Zombies; zaps break it through intact, cracked, smashed and
+    destroyed (3 hits a stage, master plan decision 19), and a destroyed TV smokes and spawns
+    nothing. The yard is drawn as stored; nothing is lit.
+  - **The idea:** each TV carries a point light from its screen, its glow the static's color,
+    flickering with the static (quantized to a few levels, as the firefly's throb is, so the
+    lit-frame cache fills once). The light weakens stage by stage (cracked, smashed) and goes out
+    entirely when the TV is destroyed. Possibly the TVs are the yard's only light: a dark night
+    yard where the player sees by the TVs' glow, so breaking TVs darkens the yard around them.
+  - **What it needs from the lighting work:** lights attached to sprites (lighting master plan 5.4;
+    one light per TV, following it), a dark ambient for the yard, the TV screen's pixels declared
+    emissive (no sprite format change), and Zombies' sprites moved to unshaded storage (lighting
+    master plan, sub-plan 5: "Zombies first: its rig already has the flat art"). Several lights at
+    once: the cache and cost per light are measured in the forest's Task 6 first.
+  - **Gameplay and replays:** lighting draws pixels, not state, so goldens are unaffected; if the
+    dark yard hides zombies, that is a gameplay change for the owner to judge (it changes how the
+    game plays, not what is recorded).
+  - **Order:** after the forest proves lighting and after lights attached to sprites; with or after
+    Zombies' move to unshaded sprites.
 - **Kelvin's fog as an environmental effect, not part of his sprite** (the owner, 2026-11-24:
   "Kelvin's fog is clipping outside of the sprite area - perhaps that should be an environmental
   physics affect that gets applied to the sprite, similar to how we are looking to handle lighting

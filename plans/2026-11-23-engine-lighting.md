@@ -25,6 +25,9 @@ lit from the upper left. The owner reversed where that belongs:
 - **(owner)** No 3D data in the files: "Let's give it a shot without the 3d data." The engine
   works out each pixel's shape from the art.
 - **(owner)** No format changes: "I want to do it without any format changes."
+  **(owner, 2026-11-24: reversed for light data)** the owner chose an optional per-frame `heights`
+  grid and glow and shininess per glyph, sprite format version 2:
+  [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 - **(owner)** The lit result in all three ways, held to the sprite's profile, free gradients, or a
   per-scene choice: "I like all 3 options."
 - **(owner)** Built into the owl demo: "let's plan on building all of this into our owl demo app.
@@ -121,6 +124,11 @@ its edge:
 
 ### 5.2 Surface shape from the art (no format change)
 
+**(owner, 2026-11-24: reversed for light data)** the owner chose an optional per-frame `heights`
+grid and glow and shininess per glyph, sprite format version 2:
+[plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md). A frame without heights
+keeps the guess below.
+
 **(owner)** No 3D data; **(proposal)** derived once per compiled frame, cached with the compile
 (it depends only on the stored pixels):
 
@@ -159,6 +167,11 @@ falloff)`, plus an optional Blinn-Phong specular term `light_color * ks * max(0,
 (per-sprite setting in code); computed in linear light (sRGB decoded, then encoded), then clamped.
 
 ### 5.4 Glow (emissive parts), without a format change
+
+**(owner, 2026-11-24: reversed for light data)** the owner chose an optional per-frame `heights`
+grid and glow and shininess per glyph, sprite format version 2:
+[plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md). `set_emissive` stays, as
+the game's layer above the file's glow.
 
 **(owner)** No format change. **(proposal)** The game marks a sprite's glowing colors through the
 engine, per sprite file and class (glow belongs to the art, so every owl loaded from one file glows
@@ -205,10 +218,17 @@ lighting is a pure function of recorded state (sprite frames and light positions
 
 ### 5.8 The owl demo
 
-- **(owner)** The owls are re-exported unshaded from their generators. The generators live outside
-  the repository, in `~/Documents/lucid-circuit-mascots/characters/<owl>/` (one per owl, with
-  NOTES.md and MODEL.md); most are lit 3D-ish models whose albedo exports directly, and the round-1
-  owls (Nixie, Grimwire) are composed from colored parts, exporting each part's base ramp color; **(owner)** the current baked owl
+- **(owner)** The owls are re-exported unshaded from their generators. The generators are in the
+  repository, `src/demos/mascot-demo-art/src/mascot_demo_art/owls/<owl>/` (moved from
+  `~/Documents/lucid-circuit-mascots/characters/`, see sub-plan 3 below). Measured 2026-11-24
+  (`.ledger/triage-tools/owl-shading/report.md`): all 33 owls shade the same way, a fixed upper-left
+  light picking a step on a glyph ramp (18 through the shared `drawing/geometry.py: shade`), so the
+  re-export is a switch at the ramp pick: 6 owls ready, 22 a small change, 5 real work (Henry, Joule,
+  Retort, Qubit, Argent). The earlier note that the round-1 owls differ from the rest does not match
+  the code. **(owner, 2026-11-24)** The owls use the `dome` shape (the default bevel left flattened owls
+  flat; the dome gives them roundness from the light's own direction). Staging: one shared switch
+  at the ramp pick plus a flat-color build option, pilot Kelvin, Byte and Ogham, the rest most-
+  shaded first, the five real-work owls last with the owner's design calls; **(owner)** the current baked owl
   files are kept as a backup. **(proposal)** In `src/demos/mascot-demo/originals/` (committed,
   outside the package, so the wheel does not ship them, like `sheets/`).
 - **(owner)** The demo is where every mode is tried: "build me a scene and have light sources and
@@ -225,6 +245,31 @@ lighting is a pure function of recorded state (sprite frames and light positions
     shape setting (rounded to flat), and the owl (Tab, as today).
   - **Labels on screen** naming the active mode and every setting's value, in the engine's bundled
     font, so it is always clear what is being seen.
+
+### 5.8b Presentation and gameplay light are kept apart (the owner, 2026-11-24)
+
+**(owner)** "So that we have an extra performance knob - maybe the per-light ambient wouldn't
+actually increase the light value used for physics calculations, and thus be a truly aesthetic
+option that could be switched on or off for graphics fidelity vs performance tradeoffs? We'll need to
+carefully consider these things from now on."
+
+The rule from now on: every lighting feature is classified, in its design, as one of two kinds.
+- **Presentation:** changes only pixels (the per-sprite ambient and the forest's floor patch,
+  specular highlights, lit particles, later shadows or bloom). It never feeds a value
+  the game reads, so it can be switched off for performance or fidelity on any machine without
+  changing play, recordings or replays. Each gets an explicit option (both branches tested), and a
+  test that rects, visibility and the recording's comparison are identical with it on and off.
+- **Gameplay:** the light the game reacts to (the physics plan's integer light level per cell,
+  `plans/2026-11-24-physics-particles-and-fields.md`, step 7). Computed deterministically from light
+  sources only, the same on every machine, never from rendered pixels or presentation features,
+  and never switchable by a graphics option.
+
+**Art, not presentation** (the owner, 2026-11-24, "Let's make it art"): a feature painted into a
+sprite file that costs no lighting work, such as the firefly's halo (glowing pixels skip the light
+math), is part of the sprite's art. It needs no option, since switching it off would save nothing.
+
+A presentation option group (for example a `--lighting-quality` preset over the individual flags,
+for the Pi and the browser) is a later convenience once there are several flags to group.
 
 ### 5.9 Stages, parameters and steering them later (AI-ready, not AI yet)
 
@@ -304,6 +349,8 @@ the AI layer afterwards; nothing here waits for it.
    checks, with a test that each regenerates its committed sprite file exactly (as Zombies' rig
    test does).
 4. **Tuning:** shape settings for flat and sharp sprites, judged in the demo.
+4b. **Light data in sprite files** (the owner, 2026-11-24): heights, glow and shininess in the
+   format, version 2: [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 5. **Later (owner: after the demo proves it):** move this round's reworked sprites to unshaded
    storage (Zombies first: its rig already has the flat art), bringing each game's generator scripts
    from `~/Documents/sprite-rework/<game>/` into the workspace the same way (a `<member>-art`

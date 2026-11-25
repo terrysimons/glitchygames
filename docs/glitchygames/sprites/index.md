@@ -179,6 +179,11 @@ refused, naming the file: a version newer than the engine reads ("update glitchy
 that is not `"sprite"`, a `version` that is not an integer, or a `version` below 1.
 `glitchygames.file_header` reads the header for every format that has one.
 
+Version 2, planned and not built yet, adds light data: an optional `heights` grid under a frame's
+pixels, glow and shininess per glyph, and an unlit mode, so a sprite can say its own shape and
+materials instead of having them guessed, plus heat per glyph for the game's physics. See
+[Light data in sprite files](light-data.md).
+
 ### Glyphs: one character per color
 
 A sprite file writes each pixel as one character, a glyph, and its `[colors]` table says what each

@@ -113,7 +113,7 @@ here; sub-plan 0 checks it against the published talk before any code cites it.)
 ### 2.1 Approaches: where emergence comes from
 
 Four ways to get emergent behavior from composable parts, each tried on the plan's first
-example (Kelvin, at -40, in humid night air, beside the firefly):
+example (Kelvin, at -40, in humid night air, with a lantern nearby):
 
 - **A. Physical simulation.** Continuous fields (temperature, vapor, wind) on a grid, advanced by
   physical operators (diffusion, advection, buoyancy), with particles for the look. Kelvin cools
@@ -145,9 +145,11 @@ example (Kelvin, at -40, in humid night air, beside the firefly):
     cells shed embers), never the simulation itself.
 
   On Kelvin: his material is cold, so the temperature field near him drops; cells there holding
-  vapor pass the threshold and become fog cells by rule; fog cells shed drifting wisps. Bring the
-  firefly close and its warmth lifts the temperature, so fog cells there turn back into vapor:
-  a clear pocket around the firefly that nobody scripted.
+  vapor pass the threshold and become fog cells by rule; fog cells shed drifting wisps. Bring a
+  lantern (or a campfire, or a warm-blooded owl) close and its warmth lifts the temperature, so fog
+  cells there turn back into vapor: a clear pocket around the lantern that nobody scripted. The
+  firefly would not do it: its light is cold light (see 3.5), bright but giving off essentially no
+  heat, so the fog stays around it; the same rules give the right answer for both.
 
 **(owner, 2026-11-24)** D: "Yes, that's where the emergence should come from." The rest of this
 design is written as D: one integer cell grid holds the cells' states and the smooth quantities
@@ -223,10 +225,13 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
 - **One grid for the cells and the fields** (my call): 4 world pixels per cell at 1x (set per
   scene), covering a region (the scene's world, or later a window around the camera). The forest
   (320x180 native pixels) is 80x45 cells, 3,600 in all; Kelvin's 32-pixel figure covers 8x8 cells,
-  so the firefly's clear pocket is several cells across, not one. Not falling-sand fine: at 1-2
+  so a lantern's clear pocket is several cells across, not one. Not falling-sand fine: at 1-2
   pixels a cell the Pi could not afford the rules every step.
 - **Every quantity is an integer per cell** (my call, closing the platform gap the check found):
-  - temperature in hundredths of a degree (int32);
+  - temperature in hundredths of a kelvin (int32; absolute zero is 0, so no temperature is ever
+    negative), the scale the sprite format's named `Heat` levels map to (the owner, 2026-11-24: a
+    scale anchored at absolute zero lets the models grow more accurate later without changing any
+    file, since files hold only the names);
   - water vapor, fog, smoke and fuel as amounts 0-65,535 (uint16), so fog is a density, not an
     on/off state: it thickens and thins gradually and is drawn smoothly;
   - wind as small integer cell-to-cell flows per step.
@@ -255,12 +260,141 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
   dithered to the profile's palette and opacity steps. Fog reads as fog without a particle per
   wisp, and particles are added only where they help (wisps at the fog's edge).
 
+### 3.4b Air pressure and elevation
+
+**(owner, 2026-11-24)** "I guess we should have a barometric pressure situation, too? I'd say default
+is sea-level and we could quantize this on a topological map, or something, too? Just having the
+mechanics in the physics engine will open up possibilities."
+
+- **Pressure is a quantity per cell, in whole pascals** (int32), on the same grid. The default is
+  sea level, 101,325 Pa, so a scene that says nothing behaves as today.
+- **Elevation sets it:** a scene may declare an elevation map, a coarse grid of heights in meters
+  (a topographic map), quantized like the cell grid, so a mountain scene's cells sit at lower
+  pressure. The barometric formula (pressure falling with altitude, about 12% per kilometer near sea
+  level) is applied once through a lookup table generated and committed as data, as the dew point's
+  is, so it stays integer and identical on every machine. Weather can add a scene-wide offset (a
+  storm's low pressure) as a parameter.
+- **Not the sprite format's `heights`:** a sprite's height grid shapes its surface for lighting
+  (presentation, per pixel); the elevation map is the scene's terrain for physics (gameplay, per
+  cell). Two different things, never mixed.
+- **What it opens up**, through the existing rules rather than special cases:
+  - condensation and fog: saturation depends on pressure, so the dew-point table takes pressure as
+    a second input, and fog forms differently up a mountain;
+  - boiling: water boils at about 100 °C at sea level and about 70 °C on a high peak, so a pot boils
+    sooner at altitude;
+  - fire: thinner air burns weaker (oxygen scales with pressure);
+  - wind: air flows from high pressure to low, so a pressure difference between cells can drive the
+    wind flux as a conservative flux of its own, an option beside the prescribed breeze (no pressure
+    solve needed);
+  - creatures and gameplay: altitude sickness, a balloon rising until it matches the air, a sealed
+    room that holds its pressure.
+- **Named levels for files**, if a sprite ever declares pressure (a sealed tank): a StrEnum like
+  `Heat`, anchored at a physical zero (vacuum, 0 Pa) for the same reason the owner gave for absolute
+  zero: the models can grow more accurate without changing any file. Not needed for the first
+  sub-plans; recorded so the scale is chosen right from the start.
+- **Order:** with the cell grid (sub-plan 2), as one more integer quantity; the effects arrive with
+  the rules (sub-plan 3).
+
+### 3.4c Electric and magnetic fields, separate, interacting
+
+**(owner, 2026-11-24)** "How about quantized electro-magnetism or quantized electrical and quantized
+magnetic fields? I kind of like the idea of them being separate but figuring out how to make them
+interact in fun ways."
+
+Two more integer quantities on the same grid, kept separate, coupled only by a few stated laws
+(a simplified, game-sized version of how they really couple), so the fun comes from rules meeting:
+
+- **Electric:** charge per cell (whole units; a charged sprite writes it, like heat) and the
+  electric potential it makes, found by a fixed number of integer relaxation passes per substep
+  (a Poisson-style smoothing, the same count every step, so it is exact and the same on every
+  machine). Current is charge moving between neighboring conductive cells, from high potential to
+  low, as a conservative flux (charge is neither made nor lost by moving, the same conservation test
+  as heat).
+- **Magnetic:** in a 2D world seen from above, a magnetic field made by currents flowing in the
+  plane points straight out of it, so it is one signed whole number per cell (out of the screen or
+  into it), not a vector. Permanent magnets write it directly (a magnetized sprite, like heat);
+  currents add to it (a loop of current makes a field inside the loop).
+- **The couplings (the fun):**
+  - **Current makes magnetism:** a current through a coil of conductive cells makes a field inside it,
+    an electromagnet that switches off with the current.
+  - **Changing magnetism makes current:** a magnet moving past a conductive loop changes the field
+    through it and drives a current around it (induction), a generator, so a spinning magnet
+    lights a lamp.
+  - **Magnetism steers moving charge:** a charged particle crossing a field curves (sideways to its
+    motion, by the field's sign), so sparks spiral, and a beam bends past a magnet.
+  - **Magnetism pulls iron:** a magnetic material is pulled toward stronger field (BotW's Magnesis
+    from the bottom up), and a body (`PhysicsBody`) gets that force through the shared
+    force path.
+  - **With the chemistry:** water conducts and metal conducts (BotW's rules); a current through a
+    resistive material heats it (joins the heat field: a glowing filament, a fuse that blows); heat
+    above a material's Curie point removes its magnetism; lightning is a large discharge along the
+    best conductive path.
+- **Materials gain:** conductivity (insulator, conductor, superconductor), magnetic kind
+  (non-magnetic, iron-like that a magnet pulls, a permanent magnet with a strength and sign), and
+  charge. In sprite files, per glyph, like heat: `[physics.charge]` and `[physics.magnetism]` with
+  named levels anchored at a physical zero (no charge, no field), so the models can grow more
+  accurate without changing a file (the owner's absolute-zero reasoning).
+- **The cast already fits:** several owls are named for electrical units and parts (Farad,
+  Henry, Ohm, Watt, Joule, Diode, Relay, Fuse, Ferro, Hertz): Ferro's feathers
+  magnetic, Farad holding charge, Fuse blowing under current, Henry's coil an electromagnet; each a
+  first test scene for a coupling.
+- **Determinism and cost:** everything is integer, with a fixed number of relaxation passes; the
+  forest's 80x45 grid is 3,600 cells, so a few passes per substep is cheap; measured against the Pi 5
+  budget (3 ms) in its sub-plan.
+- **Presentation versus gameplay** (lighting 5.8b): the fields are gameplay; sparks, arcs and glows
+  drawn from them are presentation (cast light from a spark is switchable; the current is not).
+- **Order:** after heat and the rules (sub-plan 3), as their own sub-plan (proposal: "fields: electric
+  and magnetic"), electric first (charge, potential, current, heating), then magnetic (permanent
+  magnets, pull), then the couplings (electromagnets, induction, steering).
+
+### 3.4d Nuclear effects: decay, radiation, fusion and fission
+
+**(owner, 2026-11-24)** "We also need the strong and weak nuclear forces?" Decided: model their
+effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission: "Yes").
+
+- **Why not the forces:** the strong force acts across about a femtometer (10^-15 m) inside nuclei,
+  the weak force shorter still; at the scale of an owl or a lantern neither pushes anything visible.
+  What they produce at our scale is effects, which fit the rules-on-a-grid model as BotW's elements
+  do.
+- **Radioactive decay** (the weak force): a material with a half-life gives off radiation and slowly
+  becomes another material (transmutation, a fit for the alchemist owls, Athanor and Retort). Decay is
+  random in nature, and derives from the game's seed (the owner, 2026-11-24: "this should derive back
+  to the game seed - open to flexibility for clever solutions though"). **(proposal)** Counter-based
+  randomness: whether cell (x, y) decays at substep n is a hash of (the game seed, the stream's name,
+  x, y, n) compared with the material's decay chance per substep. Same seed, same cell, same moment,
+  same answer: independent of the order cells are visited (vectorized with numpy, identical results),
+  local (a new stone elsewhere changes nothing here), stateless (a replay can compute any moment
+  directly), and still changed by `--random-seed`. The same per-cell randomness can serve other
+  rules later (flicker, ignition, gusts). The hash is integer-only and fixed in the code, with a test
+  pinning known outputs so it never changes silently.
+- **Radiation:** a new integer quantity per cell, falling off with distance and blocked by dense
+  materials (a shielding property). It warms what absorbs it (joins the heat field), ionizes air so
+  it conducts (joins the electric field, 3.4c: a spark jumps more easily near a radioactive stone),
+  and makes some materials glow (self-glow, art; any light that glow casts is presentation).
+- **Fusion and fission** (the strong force's binding energy): reactions as rules. Enough heat and
+  pressure (3.4b) fuse light material; a chain reaction splits heavy material; each releases a great
+  deal of heat and radiation.
+- **Materials gain:** half-life and what the material decays into; radiation shielding; fissile and
+  fusible kinds. In sprite files, per glyph, like heat (`[physics.radiation]` with named levels
+  anchored at a physical zero, none), if a sprite needs one.
+- **Determinism, presentation:** integer quantities, named streams; radiation and its heat are
+  gameplay; a radioactive glow is self-glow (art); its cast light is presentation (switchable).
+- **Order:** after electric and magnetic fields (3.4c), from the same blocks.
+
 ### 3.5 Materials, elements and rules (the chemistry layer)
 
-- **Materials** are declared in code per sprite class or file, like glow (no sprite format
-  change): temperature, heat capacity, conductivity, ignition temperature, fuel, wetness, whether
+- **Materials** are declared in code per sprite class or file, like glow (the owner reversed "no
+  sprite format change" on 2026-11-24: heat by glyph is in sprite files, `[physics.heat]`,
+  `plans/2026-11-24-sprite-light-data.md`; other properties stay code-side until a plan moves them): temperature, heat capacity, conductivity, ignition temperature, fuel, wetness, whether
   it conducts electricity, freezing point. A sprite with a material exchanges heat with the
   temperature field under it.
+- **Light and heat are separate properties** (the owner's question, 2026-11-24: "Do fireflies put off
+  heat in reality?"). A firefly makes cold light: bioluminescence (luciferase oxidizing luciferin)
+  turns the reaction's energy straight into visible light, about 41% of reactions giving a photon
+  (Ando et al., *Nature Photonics*, 2008) with almost no heat or infrared, where an incandescent bulb
+  turns about 90% into heat. So a material declares its light (if any) and its heat (if any)
+  independently: a firefly is bright and cold, a candle bright and warm, a stove dark and hot. A test
+  pins it: a cold light source in fog leaves the fog in place; a warm one clears a pocket.
 - **Elements** are states a material or a field cell can be in: burning, wet, frozen, charged,
   windy. The three rules from the influence (1) are the design's own:
   1. elements change materials (fire sets wood burning, cold freezes water);
@@ -382,7 +516,7 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
   relights every lit sprite. This needs the lighting plan's lights attached to sprites
   (master plan 5.4).
 - **A drawn fog field** darkens and scatters light: lit from the light grid, it glows near the
-  firefly.
+  firefly (light, which a firefly gives; it does not clear the fog, which takes heat).
 
 ### 3.11 World scale
 
@@ -447,6 +581,10 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
 5. **The catalog,** batch by batch by family.
 6. **Gameplay effects:** the events that record chemistry's outcomes, when the first game wants
    chemistry that changes play (the simulation is integer already).
+7. **Light as a gameplay quantity** (never including presentation-only lighting features such as the per-sprite
+   ambient or the floor patch; lighting master plan 5.8b) (the owner, 2026-11-24, `plans/future-work.md`, "Light as a true
+   physics source"): an integer light level per cell, written by the same light sources the
+   lighting draws, read by rules and agents (creatures drawn to light, stealth, plants, melting).
 
 ## 6. Tests (behaviors and invariants)
 

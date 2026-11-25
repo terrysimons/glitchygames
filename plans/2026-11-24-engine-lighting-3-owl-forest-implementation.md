@@ -23,6 +23,9 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
 - Every game object is a sprite. Only `AnimatedSprite`s are lit, so every forest piece that may be
   lit is an `AnimatedSprite` (one frame where it has no animation).
 - No sprite format change. Glow is declared in code (`glitchygames.lighting.materials.set_emissive`).
+  **(owner, 2026-11-24: reversed for light data)** the owner chose an optional per-frame `heights`
+  grid and glow and shininess per glyph, sprite format version 2:
+  [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 - Sprite files use the transparency key glyph `█` for magenta (255, 0, 255); new sprite files pass
   the repository's sprite checks (`tests/test_workspace_sprite_files.py`, the process-state guard)
   and are written through the engine's sprite writing, as the owls' are.

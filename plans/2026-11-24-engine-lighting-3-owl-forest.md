@@ -80,7 +80,9 @@ and the place to judge, by eye and by frame time, how much lighting each platfor
   committed sprite file exactly, as the owls have.
 - Sprite files use the transparency key glyph `█` for magenta (255, 0, 255).
 - Colors are talked about by profile and hardware ("8-bit+ (the NES's 64-color master palette)").
-- No sprite format change for lighting or glow (owner).
+- No sprite format change for lighting or glow (owner). **(owner, 2026-11-24: reversed for light
+  data)** the owner chose an optional per-frame `heights` grid and glow and shininess per glyph,
+  sprite format version 2: [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 - American spelling; full names; pydantic models for data.
 
 ## 4. Approaches
@@ -299,6 +301,15 @@ eight-direction walk. Section 6, question 2.)
    part ("Ok").
 4. **The order:** the two fixes in flight land, then this part, then the lighting core's Task 9
    and Task 10 ("Ok").
+
+## 6a. Decisions after the first lit screenshots (the owner, 2026-11-24)
+
+The design's first light (height 24, intensity 0.45-1.0, ambient 0.08) faded with the cube of
+distance at that height: the throb was invisible past about 60 native pixels. The owner took the
+recommended values: height 48 native pixels, intensity 0.75 to 1.6875 (bands 24/32 to 54/32, 8
+levels), ambient 0.0625; a halo around the firefly (a ring of dimmer glow, emissive); and a lit
+floor patch, the backdrop's own floor pixels around the firefly as a lit sprite, so the ground shows
+the firefly's pool of light (the backdrop itself stays unlit).
 
 ## 6b. Recorded for the later part (a larger forest and a moving camera)
 

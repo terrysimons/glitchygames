@@ -62,7 +62,10 @@ nav:
     - glitchygames.pixels: "glitchygames/pixels/index.md"
     - glitchygames.replay: "glitchygames/replay/index.md"
     - glitchygames.scenes: "glitchygames/scenes/index.md"
-    - glitchygames.sprites: "glitchygames/sprites/index.md"
+    - glitchygames.sprites:
+      - "glitchygames/sprites/index.md"
+      # Sprite format version 2, planned (plans/2026-11-24-sprite-light-data.md)
+      - Light Data in Sprite Files: "glitchygames/sprites/light-data.md"
     - glitchygames.state: "glitchygames/state/index.md"
     - glitchygames.templates: "glitchygames/templates/index.md"
     - glitchygames.tools: "glitchygames/tools/index.md"

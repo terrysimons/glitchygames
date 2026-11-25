@@ -24,7 +24,10 @@ and 5.9. The held-to-profile output (5.5) is sub-plan 2; the owl demo (5.8) is s
 
 ## Global constraints
 
-- Branch `feature/mascot-demo`; no format changes to sprite files (owner).
+- Branch `feature/mascot-demo`; no format changes to sprite files (owner). **(owner, 2026-11-24:
+  reversed for light data)** the owner chose an optional per-frame `heights` grid and glow and
+  shininess per glyph, sprite format version 2:
+  [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 - No scipy or any new dependency: numpy (already an engine dependency) and pygame only; every stage
   must run in Pyodide (Python 3.14).
 - New data classes are pydantic `BaseModel`, `frozen=True`, `extra='forbid'` (CLAUDE.md).
