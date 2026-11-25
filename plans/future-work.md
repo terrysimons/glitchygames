@@ -1024,6 +1024,14 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Arcade (sub-plan 4 follow-ups, 2026-11-13; plans/2026-11-13-arcade-4-sound.md)
 
+- **The leaked-live-voice check sees only the test's own context** (found 2026-11-24 with
+  bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md). `tests/harness.py` reads the
+  current engine context's live-stream registry (`audio/live.py`, `LIVE_STREAMS_SLOT`), so a
+  stream an inner game's context leaves holding chunks is named only by the unheld-queue check
+  (the dangerous case, still caught) or by its finalizer's report, not by its own "never released"
+  line. The cheapest fix is test-only: an autouse harness fixture keeping a weak set of every
+  `EngineContext` made during the test and checking each one's registry; no engine surface. Do it
+  if inner-context leaks show up in practice.
 - **The owner's listening check: clicks when the heard game changes.** Switching a heard tile
   silent stops its plain `Sound.play()` sounds and mutes its live chunks at once
   (`voices.stop_plain_plays_and_mute_the_live_pool`), and a finished tile's live pool is
@@ -2204,6 +2212,30 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     changes no golden; a test checks the drawn pixels instead.
   - **First home:** the Mascot demo's lit scene (sub-plan 3 of the lighting plan): an owl walking
     and flying over a puddle under a moving light.
+- **Kelvin's fog as an environmental effect, not part of his sprite** (the owner, 2026-11-24:
+  "Kelvin's fog is clipping outside of the sprite area - perhaps that should be an environmental
+  physics affect that gets applied to the sprite, similar to how we are looking to handle lighting
+  with the firefly demo? So the Kelvin sprite wouldn't contain the fog, the fog gets added as a
+  physics emergent property due to how absolutely frigid Kelvin compared to the air around him").
+  - **Today:** the fog is drawn into Kelvin's frames by his generator
+    (`mascot_demo_art/owls/kelvin/owl.py`, `fog_plume` and `fog_noise`; the idle and emote frames
+    age it per frame), so it is bounded by his frame and clips where the plume reaches past it.
+  - **The idea:** Kelvin's art keeps only the owl. The fog comes from the environment: Kelvin has a
+    temperature far below the air's, and the difference makes fog around him (condensing on the
+    cold side, drifting, thinning with distance), the way the firefly's light comes from the scene
+    and not from the lit sprite's file. It is then unbounded by his frame, follows him as he moves,
+    trails behind him, and would react to the scene (wind, warmth near a light, a puddle freezing).
+  - **What it would build on, and needs:** a per-sprite property the engine reads (a temperature,
+    or a general "environment emitter" description beside the glow declarations, so no sprite
+    format change); a particle or field effect drawn as sprites (every game object is a sprite),
+    driven by served time (`dt`) and a named random stream so replays draw it the same; ordered in
+    the frame like the lighting step (after movement, before the repaint), and lit by the scene's
+    lights. The physics module (`src/glitchygames/physics/`) has bodies and behaviors but no fields
+    or particles yet: the effect is the first user of either.
+  - **Order:** after the forest and firefly part of lighting sub-plan 3
+    (`plans/2026-11-24-engine-lighting-3-owl-forest.md`), whose per-frame environment pass (the
+    firefly's light built from its position) is the same shape. Removing the fog from Kelvin's
+    generator then changes his committed sprite file (its regeneration test is updated with it).
 
 ## Refresh-aware rendering and fixed simulation (the owner, 2026-11-17)
 
