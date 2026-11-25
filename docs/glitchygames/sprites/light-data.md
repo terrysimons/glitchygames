@@ -300,7 +300,7 @@ A glowing, hot part can say three separate things, and each is declared on its o
 | | Where | What it does | A firefly | Nixie's eyes |
 |---|---|---|---|---|
 | **Self-glow** | `[lighting.glow]` in the file | the part shows its own color, even in the dark | `blazing` | `bright` |
-| **Cast light** | a light the game attaches to the part, in code (planned) | lights the sprites around it; a graphics setting can switch it off | a warm-green glow around it | none |
+| **Cast light** | the frame's `light` grid (planned, below) | lights the sprites around it; a graphics setting can switch it off | its lantern's lit pixels | none, or dim |
 | **Heat** | `[physics.heat]` in the file | warms or cools the world around it, for gameplay | `ambient`: cold light, almost no heat | `scorching` |
 
 A firefly is cold light: bright, but it barely warms anything. A stove can be dark and hot.
@@ -413,13 +413,36 @@ rules:
   levels above;
 - an unlit sprite carries no depth, glow or shininess.
 
+## Cast light: a grid per frame (decided in part)
+
+The light a sprite throws on its neighbors will be a grid in each frame, the same size as the frame,
+beside `pixels` and `depth`: a brightness `0`-`F` per pixel, or `█` for a pixel that casts nothing.
+
+```toml
+light = """
+█████
+██4██
+█4D4█
+██4██
+█████
+"""
+```
+
+A frame can reuse another frame's grid with `light_from`, and the grids may instead live in a
+companion file beside the sprite. The engine works out the lights from the lit pixels, so a light
+moves and animates with its sprite; nothing places a light by coordinates. The rest is still being
+decided with the owner, one question at a time: how glow and cast light relate, the companion
+file's form, how the grid becomes lights, their reach and type, the scene's settings, gameplay light
+from the grid, animation, caching, authoring, the version, lights attached in code, and whether `0`
+and `█` differ in a grid.
+
 ## Other tables in a sprite file
 
 Hitboxes (`[sprite.hitbox]`, `[animation.frame.hitbox]`), animation transitions (`[[transition]]`)
 and a game's own tables (Drawing Fire's `[swatches]`, for example) are kept exactly as written. The
 old `[alpha]` table, which nothing reads, is dropped when an older file is saved, and the save says
-so. Version 2 reserves a few top-level names for the engine (`lighting`, `physics`, `lights`,
-`palettes`, `swatches`, `ramps`), so a game should not name its own tables with them.
+so. Version 2 reserves a few top-level names for the engine (`lighting`, `physics`, `palettes`,
+`swatches`, `ramps`), so a game should not name its own tables with them.
 
 ## Versions
 

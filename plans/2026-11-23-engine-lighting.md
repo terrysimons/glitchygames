@@ -207,12 +207,19 @@ and that heat is gameplay: integer, on the simulation tick (physics plan 3.7). T
 fluorescent's color is a color temperature, a presentation conversion (kelvin to sRGB), never a
 value on the physics plan's heat scale: a fluorescent tube does not chill a room.
 
+**Where the lights come from in files** (the owner, 2026-11-25): a sprite's per-frame `light`
+grid, never a coordinate-placed light (6b change 4; the sprite light-data plan, 2.9). How the
+engine turns a grid into the sources this falloff shapes, and where a light's radius and type are
+named, are open questions in that plan (its 10b, questions 3 and 4), decided with the owner one at
+a time.
+
 **Quantization.** The falloff and the profile join the light's quantized key (`LightSteps`): the
 radius bands like distance does, and flicker phase is a quantized level like the firefly's throb
 (`THROB_LEVELS`), so a flickering light reuses lit frames. Brightness is a glyph level, `0`-`F`
 (tracked change 4 in 6b); flicker steps between glyph levels.
 
-**Presentation curve, gameplay table** (the config-format audit, 2026-11-25, I2). The bell curve
+**Presentation curve, gameplay table** (the config-format audit, 2026-11-25, I2; for gameplay
+light, a candidate answer to the light-data plan's open question 6 in its 10b, not decided). The bell curve
 above is presentation: computed in floats with `exp`, which may differ in the last bit between
 machines, and that only moves pixels. Gameplay light (the `plans/future-work.md` to-do "light as a
 true physics source") reads the same brightness glyph but never this curve: it uses an integer
@@ -240,8 +247,11 @@ the game's layer above the file's glow.
 engine, per sprite file and class (glow belongs to the art, so every owl loaded from one file glows
 alike and shares its lit frames), for example `lighting.set_emissive(sprite_class_or_file,
 colors=(...))`; a light attached to one sprite instance is per instance: those
-pixels keep their stored color (lighting never darkens them), and a sprite may carry a `PointLight`
-that moves with it, lighting its neighbors (Kelvin's breath is not emissive; an owl's eyes, Nixie's
+pixels keep their stored color (lighting never darkens them). **A sprite's cast light comes from its
+per-frame `light` grid** (the owner, 2026-11-25; the light-data plan's decision 32 and 2.9; this
+section first said a sprite may carry a `PointLight` in code that moves with it, lighting its
+neighbors; whether such code-attached lights remain beside the grid is open, that plan's 10b
+question 11) (Kelvin's breath is not emissive; an owl's eyes, Nixie's
 filaments, Cinder's embers, Glamour's sheen highlights may be). Because it is code, not the file,
 the QuickLook preview cannot know a color glows; it lights everything (noted on the backlog item).
 
@@ -428,8 +438,10 @@ scaled integers on whole simulation ticks for gameplay). Tracked here in rank or
 in the plan named, with the goldens and traces measured first.
 
 1. **Integer animation timing:** frame durations in whole microseconds, a multi-frame advance
-   loop, no dropped leftover. Home: the sprite light-data plan's Task 0b; then whole ticks
-   (physics plan 3.7).
+   loop, no dropped leftover. Home: the sprite light-data plan's Task 0b. Frames stay in integer
+   microseconds (not rounded to ticks); gameplay reads the frame showing at each tick's start
+   (physics plan 3.7). (Wording corrected 2026-11-25 to match the owner's C1 decision; "then whole
+   ticks" read as rounding durations to ticks, which C1 rejected.)
 2. **No transcendental math in recorded positions:** camera smoothing, easing that moves sprites,
    and the WORLD shake if gameplay. Home: physics plan 3.7 (the simulation tick) and
    `plans/future-work.md`, "World shake: presentation or gameplay".
@@ -439,8 +451,8 @@ in the plan named, with the goldens and traces measured first.
 4. **Light brightness as a glyph, like depth** (the owner, 2026-11-25: "the brightness should be a
    glyph that maps to a quantized value that gets converted to a float internally just like the
    other clicks"). A light's `brightness` is written `0`-`F` (`0` off, `F` brightest); the engine
-   maps it once, at load, to level / 15 × `brightness_scale` (per light set; the headroom above
-   plain white, proposal 2.0). `brightness_levels = 16` is declared and the only value allowed for
+   maps it once, at load, to level / 15 × `brightness_scale` (the headroom above plain white,
+   proposal 2.0; where the scale lives is open, the light-data plan's 10b question 5). `brightness_levels = 16` is declared and the only value allowed for
    now, as `depth_levels` is. The glyph scale is the brightness grid, so
    `LightSteps.intensity_steps_per_unit` goes and no value can sit between levels or be rounded
    silently; a throbbing light steps between glyph levels. This replaces hand-written values
@@ -451,20 +463,27 @@ in the plan named, with the goldens and traces measured first.
    depth's path if needed. Home: this plan, a follow-up to sub-plan 1; with 5.3b's `radius` and
    light types.
 
+   **Where the brightness glyphs live (the owner, 2026-11-25): "It's supposed to be a grid that
+   matches the size of the frame."** A sprite's cast light is a per-frame `light` grid, the frame's
+   size, beside `pixels` and `depth`: each pixel a brightness glyph `0`-`F` (this change's scale) or
+   `█` for casts nothing; `light_from` reuses another frame's grid; the grids sit in the frame or in
+   a companion file holding the same grids frame for frame (its name, pairing and frame
+   correspondence are open, the light-data plan's 10b question 2). **No light is placed by coordinates in a
+   file**: the engine derives light sources from the lit pixels, so a light moves and animates with
+   its sprite. An earlier draft of this change showed coordinate-placed `[[lighting.points]]`; it is
+   withdrawn. The format and every open part (how a grid becomes sources, falloff and type per
+   sprite, the scene's ambient and `brightness_scale`, caching, authoring, versioning) are the
+   sprite light-data plan's, section 2.9 and its open questions:
+   [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
+
    ```toml
-   [lighting]
-   brightness_scale = 2.0
-
-   [lighting.ambient]
-   color = [40, 40, 70]
-   brightness = "1"
-
-   [[lighting.points]]
-   type = "firefly"
-   color = [200, 255, 120]
-   brightness = "D"
-   radius = 48
-   height = 48
+   light = """
+   █████
+   ██4██
+   █4D4█
+   ██4██
+   █████
+   """
    ```
 5. **Named shininess and glow converted once at load, and one relief control** (`depth_scale`
    replacing the normals `strength` as what a file sets). Home: the sprite light-data plan.

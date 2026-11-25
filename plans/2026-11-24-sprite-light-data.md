@@ -107,8 +107,13 @@ Decisions made while this plan was written (the owner, 2026-11-24, through the c
     | Declaration | Where | Kind (master plan 5.8b) | What it does | A firefly | Nixie's eyes |
     |---|---|---|---|---|---|
     | **Self-glow** | `[lighting.glow]` in the file | art | the pixel shows its own color whatever the light | `blazing` | `bright` |
-    | **Cast light** | a light attached at the part, in code (the later lights-follow-sprites feature, master plan 5.4) | presentation, switchable | lights the sprite's neighbors | a warm-green point light | none, or a dim one |
+    | **Cast light** | the per-frame `light` grid (decision 32, 2.9; the rest open, 10b) | presentation, switchable | lights the sprite's neighbors | its lantern's lit pixels in the grid | none, or dim glyphs |
     | **Heat** | `[physics.heat]` in the file | gameplay | the part is a heat source (or sink) on the physics grid | `ambient` (cold light: light, almost no heat) | `scorching` |
+
+    (The Cast light row first said "a light attached at the part, in code"; the owner's decision 32,
+    2026-11-25, made it the per-frame `light` grid; this rewrite is the round 6 ruling R6-I1, agreed
+    by the owner. Whether code-attached sprite lights remain beside
+    the grid is open, 10b question 11.)
 
     The naming, **(controller)** recommended, pending the owner's final word: "self-glow" (art),
     "cast light" (presentation, switchable), "gameplay light" (physics: the light level per cell),
@@ -235,6 +240,14 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
       `strength`), 0.5 half as pronounced, 2.0 twice (4.1). It replaces today's normals `strength` setting as what the
       file controls, with a default equal to today's 1.0, so no golden changes. It is in the
       layering table and the tests.
+32. **(owner) A sprite's cast light is a per-frame grid** (2026-11-25): "It's supposed to be a grid
+    that matches the size of the frame." Confirmed so far, and nothing more (the owner: "Let's
+    actually address each thing in turn deeply"): the per-frame `light` grid, the frame's size;
+    brightness glyphs `0`-`F` (the lighting master plan's 6b change 4), `█` for casts nothing;
+    `light_from` reusing another frame's grid; the grids co-adjacent, in the frame or in a companion
+    file; the engine derives light sources from the lit pixels; no light is placed by coordinates in
+    a file. Section 2.9; every other part is an open question in section 10b, decided with the owner
+    one at a time.
 
 What this plan decides beyond those, each marked **(proposal)** where it appears and gathered in
 section 10 as questions: the depth scale (one level is one pixel), the glow formula (a blend that
@@ -832,13 +845,15 @@ I7) listed every table sprite files hold today. What version 2 does with each:
 | Any other top-level table | a game's own | **preserved** at load and written back as is by `write_sprite_toml` and `AnimatedSprite.to_text` (as in version 1); **dropped** by `split_sprite_text`, deliberately (a one-frame split carries the sprite, not the game's data), with a test; the static `BitmappySprite` writer keeps it (6.2, Task 2's test) |
 
 **Reserved top-level names** (I5, the controller's ruling): version 2 reserves `lighting`,
-`physics`, `lights`, `palettes`, `swatches` and `ramps` for the engine. `[lighting]` and
-`[physics]` are read now; `lights` (scene lights), `palettes` (Task 10) and `ramps` (the color
-profiles' later key) are reserved and refused in a version 2 file until the version that defines
+`physics`, `palettes`, `swatches` and `ramps` for the engine. `[lighting]` and `[physics]` are read
+now; `palettes` (Task 10) and `ramps` (the color profiles' later key) are reserved and refused in a version 2 file until the version that defines
 them; `[swatches]` stays the game-owned table it is today, kept verbatim, until the engine's palette
 swaps take it over (Task 10). The version 1 to 2 upgrade refuses a game's own table under a
 reserved name other than `swatches`, naming it (as it already does for `[lighting]` and
-`[physics]`).
+`[physics]`). `lights` was reserved first, for coordinate-placed scene lights in sprite files; the
+owner's grid model (decision 32: no light placed by coordinates in a file) removes that reason, so
+it is removed (audit round 5, R5-m5). Where the ambient and `brightness_scale` live is open (10b
+question 5).
 
 **Unknown top-level tables, by version:** version 0 and 1 keep them at load and write them back;
 version 2 does the same for every unreserved name, and refuses a reserved one it does not yet read
@@ -853,6 +868,46 @@ same files in the same words ("update glitchygames"), but a bump is the rule the
 states (`sprite_toml.py:25-27`: bump when an older reader cannot read a file), it makes the header
 say what a file needs, and it keeps one mechanism, the version check, rather than a second,
 per-key one. So version 2's `[physics]` holds `heat` only, and refuses any other key.
+
+### 2.9 Cast light: the per-frame `light` grid (decision 32; only what is confirmed)
+
+A sprite's cast light, the light it throws on its neighbors, is a grid in each frame, the same size
+as the frame, beside `pixels` and `depth`, one character per pixel: a brightness glyph `0`-`F` (the
+lighting master plan's 6b change 4: level / 15 × the scale it names), or `█` for a pixel that casts
+nothing. A firefly's lantern, brightest at its center:
+
+```toml title="a firefly, one frame"
+[[animation.frame]]
+namespace = "flicker"
+frame_index = 0
+pixels = """
+█████
+██y██
+█yYy█
+██y██
+█████
+"""
+light = """
+█████
+██4██
+█4D4█
+██4██
+█████
+"""
+```
+
+- **`light_from = "<animation>:<frame>"`** reuses another frame's grid, as `depth_from` does (2.3).
+- **Co-adjacent:** the grids sit in the frame, or (the owner's option) in a companion file holding
+  the same grids frame for frame (a name such as `ember.lighting.toml` beside `ember.toml` is an
+  example only: the companion's name, pairing and frame correspondence are open, 10b question 2).
+- **Sources come from the lit pixels:** the engine derives the light sources from the grid, so a
+  light moves with its sprite and animates with it (a throbbing frame has a different grid).
+- **No coordinate-placed lights in files:** nothing in a file places a point light by position. An
+  earlier draft of the lighting master plan (6b change 4) showed `[[lighting.points]]`; it is
+  withdrawn there.
+
+Everything else about cast light is open (section 10b): it is not designed in this plan until the
+owner decides it.
 
 ---
 
@@ -1333,7 +1388,7 @@ total = albedo * (ambient + sum over lights of color * intensity * diffuse(n . l
    | A guessed shape (no grid) with a file `depth_scale` | the guess's normals scaled by `depth_scale` | the scale is per sprite, whatever made the depth |
    | `set_ambient` for the sprite | the sprite's ambient | the only statement (no file twin) |
    | `[physics.heat]` with any lighting switch | unchanged | heat is gameplay and reads no lighting switch (4.7) |
-   | A sprite with `[physics.heat]` and a light (any type) attached in code | the file's heat, unchanged | light types carry no heat (the lighting plan); nothing infers heat from a light; decision 10's declarations stay independent |
+   | A sprite with `[physics.heat]` and a `light` grid (decision 32) | the file's heat, unchanged | cast light carries no heat (light types carry none either, the lighting plan); decision 10's declarations stay independent; the grid's other combination rows wait for 10b's answers (questions 1, 4, 5 and 11) |
 
    A test walks the table row by row (`test_the_layering_table`), one stand-in sprite per row.
 
@@ -1350,8 +1405,8 @@ total = albedo * (ambient + sum over lights of color * intensity * diffuse(n . l
    and so glow never adds light on top of a full reflection. Below `blazing` a glowing pixel *can*
    be lit past its own color: the blend is `albedo * (g + (1 - g) * k)` for a reflected factor k,
    above the albedo whenever k > 1, as under the firefly at 1.6875 (audit M2); only `blazing`
-   guarantees the stored color. Question 2 in section 10. Glow does not light neighbors: a sprite
-   that casts light carries a `PointLight` in code (master plan 5.4); a file's glow is how the pixel
+   guarantees the stored color. Question 2 in section 10. Glow does not light neighbors: a sprite's
+   cast light comes from its per-frame `light` grid (decision 32, 2.9; the rest open, 10b); a file's glow is how the pixel
    looks, not a light source.
 8. **Back to sRGB, and clipping.** The total is clipped to 0-1 (a pixel cannot be brighter than
    white; a channel past 1 is cut, which can shift a hue toward yellow or white under a strong
@@ -1366,9 +1421,10 @@ a fresh computation:
 
 - **Lights** (`lights.py:22-58`). Before lighting, each light is snapped to its band's
   representative: direction from the sprite's center in 64 angle steps, distance and height in 4
-  bands per doubling (`2 ** (n / 4)`), color channels in steps of 8, intensity in steps of 1/32.
-  (The light intensity steps and the 0.15 ambient default, which renders as 5/32, are the lighting
-  master plan's to decide; this plan uses only the explicit values of its examples.)
+  bands per doubling (`2 ** (n / 4)`), color channels in steps of 8, intensity in steps of 1/32
+  (today's; replaced by the brightness glyph `0`-`F`, the lighting master plan's 6b item 4, which
+  retires `intensity_steps_per_unit` and moves the 0.15 ambient default to the nearest glyph; this
+  plan's worked numbers use today's explicit values, R5-m2).
   The cache key is the band numbers (`SpriteSpaceLights.key()`, `lights.py:438`), and the model
   always lights from the representatives (`quantized()`, `lights.py:447`; `model.py:31-33`), so
   every light set with one key lights byte for byte alike. A cache hit is then exactly what a
@@ -1625,8 +1681,8 @@ written in section 2.1:
 
 Heat is not built by this plan's lighting tasks: the physics grid it feeds is the physics plan's
 (`plans/2026-11-24-physics-particles-and-fields.md`: one integer cell grid whose cell size is
-configurable down to sub-pixel, `PHYSICS_CELL_SIZE` per scene in units of 1/256 of a world pixel,
-`--physics-cell-size`, an engine default of 4 world pixels, recorded with the run, platform-tuned
+configurable down to sub-pixel, `PHYSICS_CELL_SIZE` per scene in world pixels like the option
+(converted once, internally, to 1/256 units; R5-m1), `--physics-cell-size`, an engine default of 4 world pixels, recorded with the run, platform-tuned
 or pinned (its 3.4; the owner's decision 27); temperature an integer per cell in hundredths of a
 kelvin, operators in flux form,
 "sources and sinks (Kelvin draws heat; a fire gives heat and smoke)"). This plan puts the data in
@@ -1698,36 +1754,74 @@ the sprites registered with `scene.environment`), not every sprite in the scene 
      place, never jump.
    - **Durations in integers, once.** Every frame interval is converted once, at load, to integer
      microseconds (half to even), the quantity inventory's row 4; the walk compares integers only.
-   - **An origin per sprite.** `AnimationAnchor(animation, start_frame, start_microseconds)`, on
-     the sprite's own count: `play`, `stop`, `set_frame` and `set_animation` (today each resets the
-     timer to 0.0, `animated.py:1396, 1412, 1436, 1458`) reset it; an edit of a frame's interval
-     mid-animation (Bitmappy) re-anchors at the start of the current frame, so the frame showing
-     stays and the new interval applies from it.
+   - **An origin per sprite, on a tick start.** `AnimationAnchor(animation, start_frame,
+     start_microseconds)`: `play`, `stop`, `set_frame` and `set_animation` (today each resets the
+     timer to 0.0: `AnimatedSprite.play`, `.stop`, `.set_frame`, `.set_animation`; R6-m2) set it at
+     the **start of the tick in which the call happens** (tick n with start ≤ the call's served
+     time < the next start; physics plan 3.7's integer starts), so the result depends only on which
+     tick the call falls in, never on the frame rate (the controller's ruling on R6-I3, agreed by
+     the owner, 2026-11-25). This is
+     exact today for calls that land in the same tick at different rates; calls made by
+     frame-granular game logic can land in different ticks at different rates (a condition true
+     from 10,000 µs is first seen at 16,667 µs at 60 frames a second, tick 1, and at 33,333 µs at
+     30, tick 2), and that difference goes away once game logic runs on ticks (physics plan 3.7's
+     game-loop follow-up). An edit of a frame's interval mid-animation (Bitmappy) re-anchors at the
+     start of the current frame, so the frame showing stays and the new interval applies from it.
    - **One shared function**, `frame_showing_at(*, animation, anchor, elapsed_microseconds) -> int`,
      a pure function of the animation's integer intervals: it walks from the anchor's frame as far
      as the elapsed time reaches (a loop, not one advance per call), modulo the cycle for a looping
      animation, clamped at the last frame for a one-shot. `update` calls it, so a `dt` spike
      advances as many frames as elapsed, every frame passed in order, its per-frame side effects
      firing once each.
-   - **Heat follows whole ticks** (the controller's ruling on R4-I1; physics plan 3.7: "A sprite's
-     heat sources: follow the animation's ticks"; lighting plan 6b item 1: "Home: Task 0b; then
-     whole ticks"). A sprite's heat sources for a physics tick are those of the frame shown at the
-     **start** of that tick, `frame_showing_at` at the sprite's count as it stands when the tick
-     begins, never at a sub-tick offset. So the same served time gives the same sources at every
-     frame rate (a render-phase sprite and a `dt_tick`-driven one alike, since both read the count
-     at the tick boundary, not mid-frame), and a sprite the game freezes (its `update` not called)
-     keeps both its drawn frame and its heat where they are. The first draft's "count plus the
-     substep's offset" landed half a tick apart at 60 and 120 frames a second and moved a frozen
-     sprite's heat; it is withdrawn.
+   - **Gameplay reads tick-tagged frames, recorded by the sprite's own `update`** (the controller's
+     rulings on R4-I1, R5-I1 and R6-I2, the last agreed by the owner, 2026-11-25; physics plan 3.7: frames in integer microseconds, gameplay
+     reads the frame showing at each tick's start). Nothing is extrapolated. When a sprite's
+     `update` advances its count, it records, for each tick boundary the served time crosses during
+     that update, the frame showing at that boundary on its own clock (`frame_showing_at` at the
+     count the update passes through at that tick's start, never beyond the update's own end). Heat
+     sources (and any other gameplay reading, hitboxes included) for tick n are those of the frame
+     recorded for tick n, else the last one recorded. So:
+     - **A skipped `update` crosses nothing, so it changes nothing:** a game that skips a stunned
+       enemy's `update` holds both its drawn frame and its heat, and it resumes in place (the rule
+       above, "a sprite not updated does not advance", holds for gameplay too). The same for
+       today's explicit freeze: `AnimatedSprite.pause()` sets `is_playing` false and `update`
+       returns early, so nothing is recorded; `stop()` likewise.
+     - **Gameplay values come only from sprites updated in the logic phase** (`dt_tick`, before the
+       environment step, as the pose rule already asks): their records cover every tick the step
+       runs that frame. A sprite animated in the render phase (`Scene.update`, after the step) is
+       presentation only: its frame changes reach the screen but give no gameplay change (its heat
+       sources stay as last recorded by a logic-phase update, or none).
+     - A frame that runs two ticks reads each tick's own record.
+     - **Frame skipping when behind** (the owner, 2026-11-25: "it should frame skip if needed,
+       too"). A sprite that falls behind (a long served `dt`, a slow machine, several ticks in one
+       frame) catches up by **skipping** animation frames, never by slowing down: its `update`
+       crosses every tick boundary in the elapsed time and records each tick's frame (possibly a
+       different frame per tick), and the drawn frame is the latest one; frames in between are
+       never drawn. The multi-frame advance loop (`frame_showing_at`'s walk, Task 0b) is what does
+       this. The result is the same frame sequence per tick at any frame rate.
+
+     The earlier readings ("count plus the substep's offset", "the count when the step runs", and
+     round 5's "the count moved to the tick's start", which extrapolated a skipped-update sprite
+     forward) depended on the update's phase, the frame rate or whether the sprite was updated; all
+     are withdrawn.
    - **Measure first.** Before landing, every golden replay and golden trace is run with the fix;
      any divergence goes to the owner, with which goldens and frames, before anything is
      re-recorded.
 
-   The tests: the same served time at 30, 60 and 120 frames a second gives the same frame index,
-   and so the same `heat_pixels`, on every tick, now by construction (sources read at tick starts,
-   time by the one `clock.py` rule), for a render-phase sprite and a `dt_tick`-driven one; a gated
-   sprite's heat stays with its shown frame; a gated `update` resumes in place; a scene-less sprite
-   animates. **"The same on every machine" holds for replays and for games that pin the cell
+   The tests: at 30, 60 and 120 frames a second, for a `dt_tick`-driven sprite, the same tick index
+   gives the same recorded frame and the same `heat_pixels`, including a frame that runs two ticks
+   (each its own record); frame skipping: a 100 ms served `dt` across a sequence of 25 ms frames
+   records the right frame at each of the 6 ticks and draws only the last one, and the same served
+   time in small steps gives identical tick records; a skipped-update sprite's heat stays with its shown frame and resumes in
+   place; a paused sprite (`pause()`) records nothing; a render-phase sprite in the physics world
+   gives no gameplay change; a one-shot restarted (`play`) at 30, 60 and 120 frames a second: calls
+   landing in the same tick give identical records, and the audit's worked example (the call first
+   seen in tick 1 at 60 and tick 2 at 30) is a test marked as the known limit until game logic runs
+   on ticks; a scene-less sprite animates. **What invariant 9 now guarantees:** for a sprite animated
+   in `dt_tick`, each tick's gameplay frame is a pure function of the tick's start (an exact
+   integer), the sprite's anchor (itself on a tick start) and the `dt`s it was given, so it is the
+   same at every frame rate whenever the anchors fall in the same tick; across rates, an anchor set
+   by frame-granular game logic can fall one tick apart, until logic runs on ticks. **"The same on every machine" holds for replays and for games that pin the cell
    size**: the physics plan's 3.4 lets each platform tune the cell size unless
    `PHYSICS_CELL_SIZE_PINNED`, so live heat can differ slightly between machines (audit round 3,
    R3-m8); each recording carries its cell size, so replays match exactly.
@@ -2396,15 +2490,17 @@ physics never meets the dropping timer.
 - **Files:** `src/glitchygames/sprites/animated.py`: each sprite's cumulative served time (the sum
   of the `dt`s passed to its `update`, read as integer microseconds by rounding the cumulative value
   half to even); every frame interval converted once at load to integer microseconds;
-  `AnimationAnchor` (animation, start frame, start microseconds on the sprite's own count), reset
-  by `play`, `stop`, `set_frame` and `set_animation` and re-anchored by an interval edit;
+  `AnimationAnchor` (animation, start frame, start microseconds), set by `play`, `stop`,
+  `set_frame` and `set_animation` at the start of the tick the call falls in (R6-I3) and
+  re-anchored by an interval edit; the tick-tagged frame records each `update` writes for the tick
+  boundaries it crosses (R6-I2);
   `frame_showing_at(*, animation, anchor, elapsed_microseconds) -> int`, a pure function walking the
   integer intervals as far as the elapsed time reaches (looping animations modulo the cycle,
   one-shots clamped at the last frame), which `update` calls, so a spike passes every frame in
   order; `src/glitchygames/clock.py`'s one served-time rule (`served_microseconds`), used here and
   by the physics tick (physics plan 3.7); its tests. The physics plan's environment step, when it is
-  built, reads each sprite's heat sources from the frame shown at the start of each tick (4.7 item
-  4), never a sub-tick offset.
+  built, reads each `dt_tick`-animated sprite's heat sources from its record for each tick (4.7
+  item 4), never by extrapolating.
 - **Measure first:** every golden replay and golden trace (`glitchygames verify`,
   `tests/world/test_golden_traces.py`) run with the fix before it lands; any divergence goes to the
   owner, with which goldens and which frames, before anything is re-recorded.
@@ -2413,7 +2509,14 @@ physics never meets the dropping timer.
   a 0.2 s frame served as 0.15 + 0.15 is past its boundary at 0.30 with 0.10 into the next frame; a
   1.0 s `dt` spike over 0.2 s frames passes five frames in order, each frame's side effects firing
   once; `play`, `stop`, `set_frame` and `set_animation` reset the origin; a sprite whose `update` is
-  not called for a while (a game gating it) resumes in place, never jumping; a sprite with no scene
+  not called for a while (a game gating it) resumes in place, never jumping, and records nothing
+  meanwhile; the tick records (4.7 item 4) give the same frame at 30, 60 and 120 frames a second for
+  a `dt_tick`-driven sprite, including a frame that runs two ticks; frame skipping (the owner): a
+  100 ms served `dt` across 25 ms frames records the right frame at each of the 6 ticks and draws
+  only the last, identical to the same time in small steps; a paused sprite records nothing;
+  a render-phase sprite records no gameplay change; a one-shot restarted at 30, 60 and 120 frames a
+  second (the audit's worked example, marked as the known limit where the call lands in different
+  ticks); a sprite with no scene
   (Bitmappy's preview) animates; an interval edit keeps the frame showing; frame intervals are
   integers after load; `frame_showing_at` agrees with `update` over a long random sequence of `dt`
   values (a property test, a fresh seed plus every saved failing seed); loops and one-shot
@@ -2455,8 +2558,11 @@ import and AI writers stamp the current header over an old-style palette, `toml_
    `alpha = 0`, always, from the declared key, never the internal form) and resolves every pixel by
    exact RGBA; Bitmappy's PNG import (`toml_processing.generate_toml_content`), its AI writers
    (`ai_manager._construct_toml_with_preserved_formatting`, `:1124`, `alpha.py`) routed through the
-   shared writer; the AI path (prompt, corrections, repair). Each writer's output is tested to load
-   as version 2, while the constant still says 1.
+   shared writer; the AI path (prompt, corrections, repair). The writers take an explicit target
+   version, defaulting to `CURRENT_SPRITE_FORMAT_VERSION`: in production they still write version 1
+   (its header, and the key as version 1 writes it, alpha-less), and the tests ask for version 2
+   explicitly and load the result as version 2. No production file is written at version 2 before
+   step 1c (R5-m3).
 3. **Step 1c, the flip:** `CURRENT_SPRITE_FORMAT_VERSION = 2`, every actual sprite rewritten at
    version 2 and every generated file regenerated, in one commit, with the conservation test
    against Task 0c's baseline. From this commit on every writer writes version 2, and version 2 is
@@ -2798,10 +2904,13 @@ every cache key.
    frame's colors within its palette, every actual sprite in the current format; over every sprite
    file but the listed legacy fixtures (Task 0's checks), and in memory before lighting, physics and
    every save.
-9. **The frame showing depends only on served time** (Task 0b): the same served time at any frame
-   rate gives the same frame index; `frame_showing_at` and `update` agree; served time is converted
-   by the one `clock.py` rule; heat sources are read at tick starts, so they agree at every rate by
-   construction (R4-I1).
+9. **Each tick's gameplay frame depends only on the tick, the anchor and the `dt`s given**
+   (Task 0b; R4-I1, R5-I1, R6-I2, R6-I3): for a sprite animated in `dt_tick`, the frame recorded
+   for each tick is the frame at that tick's start on the sprite's own clock; anchors sit on tick
+   starts; served time is converted by the one `clock.py` rule. It is therefore the same at every
+   frame rate whenever the anchors fall in the same tick, and a skipped or paused update changes
+   nothing. Not guaranteed today: an anchor set by frame-granular game logic can fall one tick apart
+   between rates (the known-limit test), until game logic runs on ticks (physics plan 3.7).
 10. **One answer per combination** (round 2 N8): `test_the_layering_table` walks every row of 4.3's
     table; a new switch or value level must add its rows (the table is data the test reads).
 11. **Caches follow content, not reads** (round 2 N3): a frame's content fingerprint changes exactly
@@ -2874,6 +2983,50 @@ of every actual sprite (21), QuickLook's panels (24), gradient maps (25), heat d
     the alternative, transparent (today's repair), hides what the model drew.
 
 ---
+
+### 10b. Open questions on cast light (decision 32), to be decided with the owner one at a time
+
+The owner (2026-11-25): "Let's actually address each thing in turn deeply." None of these is
+designed yet; each is decided on its own, in this order unless the owner picks another. The
+controller's first defaults are listed as questions too, marked so.
+
+1. **Glow versus the grid.** Does `[lighting.glow]` (how bright a pixel looks, per palette entry)
+   stay separate from the `light` grid (what a pixel casts)? (The controller's default: separate,
+   per decision 10's independent declarations.)
+2. **The companion file's form.** Its header kind, how it pairs with its sprite (name, path, a key
+   in either file), what happens when frames are added, removed or renamed, and whether a sprite
+   may have both an in-frame grid and a companion.
+3. **How a grid becomes sources.** One emitter per connected lit region at its brightness-weighted
+   center, one per pixel with a budget, or another way; and how that joins the quantized light key.
+4. **Falloff and type.** Where the cast light's falloff (5.3b's bell-curve `radius`) and light type
+   (types carry no heat) are named, and by whom (a sprite, its frames, the scene, code). (The
+   controller's default: per-sprite `[lighting]` keys.) It overlaps question 7 on throbbing: a type's
+   flicker that steps between glyph levels (lighting 5.3b, 6b item 4) against a throbbing frame
+   with its own grid (2.9) (R6-m5).
+5. **Scene settings and ambient.** Where the scene's ambient, a sprite's own ambient and
+   `brightness_scale` live. Today's engine has a per-sprite ambient, `set_ambient` (presentation,
+   `src/glitchygames/lighting/ambient.py`), beside the scene's; the lighting plan's 6b item 4 says
+   "per light set" for the scale, whose home this question decides. (The controller's default: the
+   scene ambient and the scale as scene settings, not sprite files.)
+6. **Gameplay light from the grid.** How the future gameplay light (the `plans/future-work.md`
+   to-do) reads the same glyph levels as integers on the tick, never rendered pixels. A candidate
+   answer: the lighting plan's 5.3b "presentation curve, gameplay table" (an integer falloff table
+   per cell, the glyph level times a precomputed integer bell), to be confirmed here.
+7. **Animation.** How a grid follows the frame showing (read at each tick's start, 4.7 item 4),
+   mirrored sprites, frames of different sizes, and throbbing (question 4's overlap).
+8. **Caching.** How derived sources and lit frames are keyed and reused as a sprite moves and its
+   grid changes.
+9. **Authoring.** Bitmappy (painting a light grid, a preview) and QuickLook (a light panel).
+10. **Versioning.** Whether `light` and `light_from` join version 2 or a later version, the reserved
+    names, the layering truth table, and the tests (grid size equals frame size, `light_from`
+    resolves, a moving sprite's light moves with it, identical recordings with cast light off).
+11. **Code-attached lights alongside the grid?** Today the forest's firefly light is built in the
+    scene, in code (a `PointLight` placed at the firefly's body); the lighting plan's 5.4 planned
+    lights attached to sprites in code. Do code-attached sprite lights remain beside the grid, and if
+    so how the two combine (R6-I1; not decided).
+12. **`0` versus `█` in a grid.** As written, `0` is "off" (6b item 4) and `█` "casts nothing"
+    (2.9): two glyphs for one meaning, unless they differ (for example `█` not a source, `0` a
+    source at zero brightness that a throb could raise) (R6-m4).
 
 ## 11. The audits: what was done with each finding
 
@@ -3023,8 +3176,46 @@ its findings for this plan, applied in revision 4:
 | # | Finding | Done |
 |---|---|---|
 | I3 | `.level` meant four things across the enums | each number named for what it is: `Glow.emission`, `Shininess.specular_strength` and `.exponent` (the values the model uses), `Heat.centikelvin`, `DepthLevel.level` (the file's index; `normalized_depth` the working form) (section 3, decisions 2 and 9 annotated) |
-| I5 | No reserved names; `[swatches]` unaccounted for | version 2 reserves `lighting`, `physics`, `lights`, `palettes`, `swatches`, `ramps`; unknown tables per version; `[swatches]` preserved verbatim and cited by Task 10 as its predecessor (2.8, Task 10) |
+| I5 | No reserved names; `[swatches]` unaccounted for | version 2 reserves `lighting`, `physics`, `palettes`, `swatches`, `ramps` (`lights` removed in round 5, R5-m5); unknown tables per version; `[swatches]` preserved verbatim and cited by Task 10 as its predecessor (2.8, Task 10) |
 | 2a | `[alpha]`, hitbox tables, `[[transition]]` | `[alpha]` dropped at the upgrade with a report, fixture and test; hitbox tables and transitions preserved; transitions' floats left to the physics plan's 3.7 follow-up (2.8, Task 1) |
 | I7 | New `[physics.*]` tables and the version | each is a format version bump (batched when several land), justified in 2.8 |
 | Heat and light types | — | light types carry no heat (the lighting plan); nothing here infers heat from a light; decision 10 stands (the layering table) |
 | Flame | `flame.toml`'s `.` was a stand-in for the key | converted to `█` by the controller (the owner, 2026-11-25); the per-pixel alpha rule kept, tested on a constructed fixture (2.7, Task 1) |
+
+### 11e. Audit round 5 (2026-11-25)
+
+The audit is `.ledger/triage-tools/sprite-light-data/audit-round-5.txt`: R4-I1 (and through it N7,
+C3) still PARTLY; new findings 0 Critical, 2 Important, 5 Minor. The controller's rulings are
+applied; this table says where.
+
+| # | Finding | Done |
+|---|---|---|
+| R4-I1, N7, C3 | Heat read at tick start still depended on the update's phase | R5-I1 below |
+| R5-I1 | "The count at the tick's start" read the count when the step ran: different frames at 30, 60 and 120 | the read is a function of the tick's start time on the sprite's own clock: each sprite keeps the served time of its last update and its count; the count is moved to the tick's start if the sprite runs, unchanged if the game froze it (an explicit pause); tests at 30, 60 and 120 for render-phase and `dt_tick` sprites, a frame running two ticks, a frozen sprite; invariant 9 holds by construction, said how (4.7 item 4, Task 0b, invariant 9) |
+| R5-I2 | "Whole ticks" against the C1 decision | lighting plan 6b item 1 and physics 3.7's list item and owner-reviewed table rows reworded ("integer microseconds, read at each tick's start"), marked as a wording correction to match C1, not a new decision; this plan's 4.7 bullet renamed "Heat is read at tick starts" |
+| R5-m1 | `PHYSICS_CELL_SIZE` in 1/256 units | in world pixels like the option, converted once internally (4.7) |
+| R5-m2 | 4.4 left the 1/32 steps undecided | today's; replaced by the brightness glyph (lighting 6b item 4) (4.4) |
+| R5-m3 | Which header step 1b's writers write | an explicit target version, defaulting to the constant: production writes version 1 until step 1c, tests ask for version 2 (Task 1) |
+| R5-m4 | Which ticks a frame runs | every tick whose start is at or before the served time at the step, not yet run (physics plan 3.7) |
+| R5-m5 | `lights` lost its reason | removed: the owner's grid model places no light by coordinates in a file, and scene settings belong to scenes (2.8, page) |
+| The 2.9 pointer | lighting 6b item 4 points to section 2.9 | 2.9 exists: the per-frame `light` grid, only what is confirmed (decision 32); its open parts are 10b's questions |
+
+### 11f. Audit round 6 (2026-11-25)
+
+The audit is `.ledger/triage-tools/sprite-light-data/audit-round-6.txt`: 0 Critical, 4 Important,
+6 Minor. The owner agreed all four Important rulings (2026-11-25) and added frame skipping to
+R6-I2; this table says where each is applied.
+
+| # | Finding | Done |
+|---|---|---|
+| R6-I1 | Two answers for where cast light comes from (code, and the grid) | the per-frame `light` grid everywhere: decision 10's table (with a dated note), 4.3 item 7, the layering row (other grid rows wait for 10b), the docs page's table, the lighting plan's 5.4; code-attached lights alongside the grid is new open question 11 |
+| R6-I2 | The tick-start read ran a skipped-update sprite forward | no extrapolation: each `update` records tick-tagged frames for the boundaries it crosses; a skipped update records nothing; gameplay values come only from `dt_tick`-animated sprites, render-phase animation is presentation; `pause()`/`is_playing` named; frame skipping when behind (the owner: "it should frame skip if needed, too"), done by the multi-frame loop; tests for a skipped update, a render-phase sprite, and a 100 ms `dt` over 25 ms frames (4.7 item 4, Task 0b) |
+| R6-I3 | Anchors at frame-granular times broke invariant 9 | `play`, `stop`, `set_frame` and `set_animation` anchor at the start of the tick the call falls in; exact today for calls in the same tick, rate-independent once logic runs on ticks; the one-shot restart test with the audit's worked example as the known limit; invariant 9 says plainly what it guarantees (4.7 item 4, Task 0b, section 9) |
+| R6-I4 | Pre-answers to 10b's questions outside 10b | removed and pointed to 10b: 2.8's `lights` reason; 2.9's companion name "example only"; lighting 5.3b ("where" radius and type are named; its gameplay table a candidate answer to question 6) and 6b ("where the scale lives is open"; the companion's pairing open); question 5 names today's `set_ambient`; question 7 drops "whole ticks" |
+| R6-m1 | 2.9 before 2.8 | moved after 2.8 (heading, length and table counts checked equal before and after) |
+| R6-m2 | Stale `animated.py` line numbers | cited by function name (`AnimatedSprite.play`, `.stop`, `.set_frame`, `.set_animation`) |
+| R6-m3 | Tick 0's boundary; "one tick ahead" against "never ahead" | physics 3.7: tick n covers [start of n, start of n + 1), runs once complete, tick 0 included, the count equals the ticks run, the simulation never ahead; the particle interpolation's alpha stated (one tick of lag) |
+| R6-m4 | `0` versus `█` in a light grid | open question 12 |
+| R6-m5 | Two throb mechanisms | named as the overlap of questions 4 and 7 |
+| R6-m6 | The page's open list incomplete | lists all twelve open parts |
+| Owner, 2026-11-25 | The tick as a gear ratio; one accumulator for any rate | physics 3.7: the gear-ratio table (30, 60, 120, 240, 144 Hz), game time always 60 ticks a second, missed ticks caught up in the next frame (cross-referenced to 4.7's frame skipping), today a fixed 1:1 gear; one shared integer accumulator in `clock.py` for every rate, `host.py`'s pacing accumulator generalized onto it (proposal), with its tests |

@@ -496,15 +496,49 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   tick drifts, and 0.1 s is not a whole number of rounded ticks). The tick count is computed in
   integers as `elapsed_microseconds * 60 // 1_000_000`, and tick n starts at
   `ceil(n * 1_000_000 / 60)` microseconds, so 30, 60 and 120 frames a second give exactly the same
-  count for the same served time. Animation keeps frame durations in integer microseconds (the
+  count for the same served time. **Which ticks a frame runs** (the light-data audits, round 5
+  R5-m4 and round 6 R6-m3): tick n covers the interval [start of n, start of n + 1), tick 0 starting
+  at 0 µs; a tick runs once it is complete, when the served time at the step has reached the start
+  of the next tick and it has not run yet. So the count above is exactly the number of ticks run,
+  tick 0 runs (when served time reaches the start of tick 1), a frame runs 0, 1 or several ticks,
+  and the simulation is never ahead of served time.
+
+  **The tick's relation to frames: a gear ratio** (the owner, 2026-11-25: "the physics tick still
+  needs to be bound to the frame, but it's more like a gear ratio - it was being treated as a 1:1
+  gear, but in 60/120 it's a 2:1 gear ratio"). Game time is always 60 ticks a second; the display's
+  rate sets how many frames each tick spans:
+
+  | Display | Frames per tick | What happens |
+  |---|---|---|
+  | 30 Hz | 1:2 | two ticks run each frame |
+  | 60 Hz | 1:1 | one tick per frame, as today |
+  | 120 Hz | 2:1 | a tick every other frame; the frame between is drawn interpolated |
+  | 240 Hz | 4:1 | a tick every fourth frame |
+  | 144 Hz | 2.4:1 | a fixed repeating pattern (ticks after 2, 2, 3, 2, 3 frames), from the integer tick count; `host.py`'s pacing accumulator is the precedent |
+
+  A late or dropped frame catches up by running the missed ticks in the next frame (the frame skip
+  the owner asked for; animation skips frames the same way, the sprite light-data plan's 4.7 item 4,
+  "frame skipping when behind"). Today's engine is a fixed 1:1 gear: one update per frame, whatever
+  the display.
+
+  **One accumulator for every rate** (the owner, 2026-11-25: "that accumulator needs to be
+  generalized to any frame rate"). One integer accumulator, served microseconds to tick count
+  (`elapsed_microseconds * 60 // 1_000_000`, served time converted by the shared `clock.py` rule),
+  serves every refresh rate (30, 60, 75, 120, 144, 165, 240, variable refresh, a dropped frame) with
+  no per-rate special case: a rate's frames-per-tick pattern falls out of it. **(proposal)** It is
+  one shared code path in `clock.py`, and `host.py`'s pacing accumulator is generalized onto it
+  (the host keeps pacing, the counting is the shared function), rather than two accumulators kept in
+  step. Tests: for a list of rates, the tick count after N seconds of served time is exactly 60·N;
+  and each rate's frames-per-tick pattern repeats as predicted (144 Hz: 2, 2, 3, 2, 3). Animation keeps frame durations in integer microseconds (the
   light-data plan's Task 0b; 574 of the owls' 1,301 frame intervals are not whole sixtieths); what
   gameplay reads at a tick is the frame showing at that tick's start, so frames need not be whole
   ticks. This is the first concrete user of the fixed-simulation plan's
   idea; sub-plan 1 builds only what the environment needs and leaves the game loop as it is.
 - **One simulation tick for every gameplay quantity over time** (the owner, 2026-11-24: "all of
   these mapped values should probably use the physics tick"). The fixed substep is not only the
-  environment's: every value that changes gameplay over time advances by whole ticks, not by the
-  frame's `dt`. Known users, from the quantity inventory
+  environment's: every value that changes gameplay over time advances on the tick, not by the
+  frame's `dt` (animation frames excepted: their durations stay in integer microseconds, and
+  gameplay reads the frame showing at each tick's start). Known users, from the quantity inventory
   (`.ledger/triage-tools/quantity-inventory/inventory.md`) and the friction fix:
   - `PhysicsBody` and its behaviors. Friction becomes one multiply by `(1 - coefficient)` per tick
     again, with no `pow` and no `dt`; the interim fix (`bugs/2026-11-24-friction-ignores-dt.md`:
@@ -535,14 +569,14 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   | Positions and movement speeds (`Speed`, walking, flying) | frame `dt`, float | px per tick |
   | `PhysicsBody`: gravity, acceleration, constraints | frame `dt`, float | per tick |
   | Friction | frame `dt`, scaled with `pow` (interim fix) | one multiply per tick, no `pow` |
-  | Animation frames (decide hitboxes) | float timer summing `dt`, drops the leftover | whole ticks |
+  | Animation frames (decide hitboxes) | float timer summing `dt`, drops the leftover | integer microseconds, read at each tick's start (a wording correction, 2026-11-25, to match the owner's later C1 decision, not a new decision) |
   | Animation state machines (poses) | frame `dt` | per tick |
   | Camera follow and smoothing | frame `dt`, with `pow` | per tick, no `pow` |
   | Tweens that move sprites (clockwork-keep's elevator) | frame `dt`, `sin`/`pow` | per tick, no transcendental math |
   | Frame-counted cooldowns (PaddleSlap's ball) | frames | ticks |
   | Game speed constants (brave-adventurer, clockwork-keep, mr-muncher, zombies, mascot) | px/s × `dt` | per tick |
   | Environment: heat, fog, wind, fields, agents, simulated particle positions | planned | tick |
-  | A sprite's heat sources | planned, switched at frame changes | follow the animation's ticks |
+  | A sprite's heat sources | planned, switched at frame changes | the frame showing at each tick's start, on the sprite's own clock (the light-data plan's 4.7) |
   | The frame-time cap (`MAX_FRAME_SECONDS`) | caps one frame's `dt` | caps the ticks run per frame |
   | World shake | frame `dt`, `exp`/`cos`, moves recorded rects | undecided: its own plan (tick if gameplay, view only if presentation) |
   | A voice's played time (`is_playing`) | sum of `dt` | undecided: tick if a game branches on it, else the audio clock |
@@ -551,8 +585,9 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   | Audio synthesis, glides, smoothing | audio sample clock | audio sample clock |
 - **Drawn between substeps:** at 120 frames a second a 1/60 s substep runs every other frame, so
   particles would move at 60 Hz and judder. Particles are drawn interpolated between the last two
-  substeps (one substep of lag, never ahead), which is drawing only and changes no simulated
-  state.
+  completed ticks' states, at alpha = (served time - start of the latest state's tick) / one tick
+  (one tick of lag, never ahead, matching "which ticks a frame runs" above; R6-m3), which is drawing
+  only and changes no simulated state.
 - **Budgets by configured level, not by measured load** (my call, from CLAUDE.md's rule that
   measured time never affects what is drawn): a particle cap per effect and per scene, a cell
   cap, and a detail level set per platform (an option, defaulted per platform, as the resolution
