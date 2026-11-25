@@ -188,25 +188,36 @@ Inverse square stays available as a profile for scenes that want it.
 
 **Light types are transforms on the bell curve:** a named profile sets several things at once.
 
-| Type | Color | Shape | Flicker | Heat (gameplay) |
-|---|---|---|---|---|
-| Incandescent | warm, about 2700 K | round, soft | none (slight warm-up) | warm |
-| Fluorescent | cool, about 4000-6500 K | wide and flat, stretched along the tube | fast hum; a stutter when failing | cool |
-| Candle or fire | orange | round, small | irregular flicker | hot |
-| Firefly (bioluminescent) | green-yellow | small | slow throb | ambient (cold light) |
-| LED | neutral | round, crisp | none | ambient |
-| Screen glow (the Zombies TVs, `plans/future-work.md`) | the picture's colors | wide, facing out | follows the picture; dark when burnt out | warm (tube TVs) |
+| Type | Color | Shape | Flicker |
+|---|---|---|---|
+| Incandescent | warm, about 2700 K | round, soft | none (slight warm-up) |
+| Fluorescent | cool, about 4000-6500 K | wide and flat, stretched along the tube | fast hum; a stutter when failing |
+| Candle or fire | orange | round, small | irregular flicker |
+| Firefly (bioluminescent) | green-yellow | small | slow throb |
+| LED | neutral | round, crisp | none |
+| Screen glow (the Zombies TVs, `plans/future-work.md`) | the picture's colors | wide, facing out | follows the picture; dark when burnt out |
 
-Color, shape and flicker are **presentation** (5.8b): switchable, never read by gameplay, the
-identical-recordings test applies. A type's **heat** is gameplay: integer, on the simulation tick
-(physics plan 3.7), from sources only, matching the cold versus warm light split. Kelvin values
-for color are a presentation conversion (color temperature to sRGB), separate from the physics
-plan's heat scale.
+A light type is **presentation only** (5.8b): color, shape and flicker, switchable, never read by
+gameplay, the identical-recordings test applies. **A type carries no heat** (the config-format
+audit, 2026-11-25, I1): the light-data plan's decision 10 keeps glow, cast light and heat as three
+independent declarations, never inferred from each other, so a light type never implies a heat.
+An object that is both a light and a heat source (a candle, a tube TV) declares its heat
+separately, on the physics side (`[physics.heat]` on its sprite, or the physics plan's source),
+and that heat is gameplay: integer, on the simulation tick (physics plan 3.7). The "cool" in a
+fluorescent's color is a color temperature, a presentation conversion (kelvin to sRGB), never a
+value on the physics plan's heat scale: a fluorescent tube does not chill a room.
 
 **Quantization.** The falloff and the profile join the light's quantized key (`LightSteps`): the
 radius bands like distance does, and flicker phase is a quantized level like the firefly's throb
-(`THROB_LEVELS`), so a flickering light reuses lit frames. Brightness keeps its 1/32 steps
-(tracked change 4 in 6b).
+(`THROB_LEVELS`), so a flickering light reuses lit frames. Brightness is a glyph level, `0`-`F`
+(tracked change 4 in 6b); flicker steps between glyph levels.
+
+**Presentation curve, gameplay table** (the config-format audit, 2026-11-25, I2). The bell curve
+above is presentation: computed in floats with `exp`, which may differ in the last bit between
+machines, and that only moves pixels. Gameplay light (the `plans/future-work.md` to-do "light as a
+true physics source") reads the same brightness glyph but never this curve: it uses an integer
+falloff table per cell (the glyph level times a precomputed integer bell, no `exp` at run time),
+on the simulation tick, so it is identical on every machine.
 
 **Tests (behaviors):** brightness at 0, 1, 2 and 3 radii matches the curve; a sprite beyond three
 radii keeps its light key when the light moves; each profile's flicker is a function of the
@@ -425,12 +436,36 @@ in the plan named, with the goldens and traces measured first.
 3. **Fixed-point positions and physics at 1/256 pixel,** games' speeds as whole numbers per tick.
    Home: the physics plan (sub-plan 1's design), with its own detailed plan; the largest change,
    every golden explained rather than re-recorded.
-4. **Light intensity in whole 1/32 steps or named levels,** replacing hand-written values
-   (`1.6875 = 54/32`) and putting `AmbientLight`'s default on the grid (0.15 renders as 5/32 on
-   the default grid, and as 2/16 on a scene with `intensity_steps_per_unit = 16`). Not patched
-   alone (recommended 2026-11-25, awaiting the owner): writing 5/32 is exact only on the default grid, so the default
-   is fixed by authoring intensity in steps, which holds on any `LightSteps`. Home: this plan, a
-   follow-up to sub-plan 1.
+4. **Light brightness as a glyph, like depth** (the owner, 2026-11-25: "the brightness should be a
+   glyph that maps to a quantized value that gets converted to a float internally just like the
+   other clicks"). A light's `brightness` is written `0`-`F` (`0` off, `F` brightest); the engine
+   maps it once, at load, to level / 15 × `brightness_scale` (per light set; the headroom above
+   plain white, proposal 2.0). `brightness_levels = 16` is declared and the only value allowed for
+   now, as `depth_levels` is. The glyph scale is the brightness grid, so
+   `LightSteps.intensity_steps_per_unit` goes and no value can sit between levels or be rounded
+   silently; a throbbing light steps between glyph levels. This replaces hand-written values
+   (`1.6875 = 54/32`) and the off-grid `AmbientLight` default (0.15, rendered as 5/32): today's
+   values move to the nearest glyph (firefly 1.6875 → `D` 1.733 or `C` 1.600; night ambient
+   0.15625 → `1` 0.133), so the forest is re-judged by the owner, goldens measured first. Steps of
+   2/15 are coarser than today's 1/32 (fewer relights, fewer throb levels); finer levels follow
+   depth's path if needed. Home: this plan, a follow-up to sub-plan 1; with 5.3b's `radius` and
+   light types.
+
+   ```toml
+   [lighting]
+   brightness_scale = 2.0
+
+   [lighting.ambient]
+   color = [40, 40, 70]
+   brightness = "1"
+
+   [[lighting.points]]
+   type = "firefly"
+   color = [200, 255, 120]
+   brightness = "D"
+   radius = 48
+   height = 48
+   ```
 5. **Named shininess and glow converted once at load, and one relief control** (`depth_scale`
    replacing the normals `strength` as what a file sets). Home: the sprite light-data plan.
 
@@ -438,7 +473,9 @@ in the plan named, with the goldens and traces measured first.
 
 - A flat-colored disc lit from the upper left is lighter on its upper-left rim than its lower right
   (shape from art works); a sprite with no lights in the scene draws byte-identical to today.
-- Doubling a point light's distance quarters its contribution (inverse square); two lights add.
+- Today (sub-plan 1): doubling a point light's distance quarters its contribution (inverse
+  square); two lights add. Once 5.3b lands, this holds for the inverse-square profile only, and
+  the default bell curve has its own test (5.3b's tests).
 - A glowing color is unchanged under any light; a sprite's own light brightens a neighbor.
 - Held-to-profile output never exceeds the sprite's profile budget; free output may.
 - The same sprite, frame and light set give the same lit bytes twice and on every CI platform

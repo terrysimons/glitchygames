@@ -35,9 +35,25 @@ and optional properties (glow, shininess, heat). Three rules make it work:
   names the color and where it first appears. An entry whose color no frame uses is fine: it does
   nothing.
 - **The transparency key is always declared.** Every palette has `[colors."█"]`, exactly
-  (255, 0, 255) at alpha 0, even if no pixel is transparent; saving always writes it. Every
-  transparent pixel belongs to it, it can carry no glow, shine or heat, and no other glyph may be
-  magenta at any alpha (see below for why).
+  (255, 0, 255) at alpha 0, even if no pixel is transparent; saving always writes it. It can carry
+  no glow, shine or heat, and no other glyph may be magenta at any alpha (see below for why). A
+  see-through color of your own is a different thing, described next.
+
+### The key versus per-pixel alpha
+
+Colors of any alpha, from 0 (fully see-through) to 255 (solid), are a normal part of the format for
+sprites that need per-pixel alpha. A sprite may have, say, `.` = (0, 0, 0) at alpha 0 beside
+half-transparent glass, and keeps both exactly. Such a color is not the key:
+
+- **The key `█`** is reserved: it is always exactly (255, 0, 255) at alpha 0, it means "nothing
+  here", and inside the engine it keeps its old form, so collisions treat a sprite exactly as they
+  always have.
+- **A see-through color** is ordinary per-pixel alpha: saved with its own glyph and exact color,
+  drawn invisible at alpha 0 (or half-visible in between), and left out of the sprite's visible
+  outline as today.
+
+Saving matches every pixel by its exact color, so only the key is ever written `█`, and your own
+see-through colors come back exactly as you drew them.
 
 Properties belong to the palette entry, never to single pixels: everything drawn in that color has
 them.
@@ -297,7 +313,8 @@ A firefly is cold light: bright, but it barely warms anything. A stove can be da
   surface rising toward you on the right faces left. At the default `depth_scale`, a step of one level across two
   pixels tilts a tile about 27 degrees; two levels, 45.
 - **Distance.** A small light (a firefly, a torch) spreads its light over a growing sphere, so
-  twice as far away gets a quarter of the light.
+  today twice as far away gets a quarter of the light. A softer bell-shaped fall-off with a set
+  reach is planned as the default, with today's kept as an option.
 - **Highlights.** A shiny tile also reflects a bright spot toward you where it faces halfway
   between you and the light. Shininess sets how big and bright that spot is. Shininess is what the
   surface is; whether highlights are drawn is a graphics setting a player can switch off, which
@@ -395,6 +412,14 @@ rules:
   `[colors]` and is not transparent (not `█`, nor a color with alpha 0); every name is one of the
   levels above;
 - an unlit sprite carries no depth, glow or shininess.
+
+## Other tables in a sprite file
+
+Hitboxes (`[sprite.hitbox]`, `[animation.frame.hitbox]`), animation transitions (`[[transition]]`)
+and a game's own tables (Drawing Fire's `[swatches]`, for example) are kept exactly as written. The
+old `[alpha]` table, which nothing reads, is dropped when an older file is saved, and the save says
+so. Version 2 reserves a few top-level names for the engine (`lighting`, `physics`, `lights`,
+`palettes`, `swatches`, `ramps`), so a game should not name its own tables with them.
 
 ## Versions
 

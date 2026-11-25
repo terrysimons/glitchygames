@@ -235,7 +235,9 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
     (whole numbers, so the same on every machine), converted from a sprite's world position by one
     shared, tested rounding rule;
   - **the cell size is configurable** (the owner: "But allow it to be configured"): a scene declares
-    its default (`PHYSICS_CELL_SIZE`, in those units), and an explicit option overrides it
+    its default (`PHYSICS_CELL_SIZE`, in world pixels like the option, fractions allowed; one unit
+    for both, converted once to 1/256-pixel units internally: the config-format audit, 2026-11-25,
+    I4), and an explicit option overrides it
     (`--physics-cell-size`, in world pixels, fractions allowed, for example `0.5`), documented with
     the engine's options; any size: 4 pixels (1,024 units), 1 pixel
     (256), or below a pixel (128 is half a pixel). **The engine's default is 4 world pixels per cell** (the
@@ -488,10 +490,16 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   only writer of a world sprite's rect). The lighting step (`Scene.light_sprites`, inside the
   render) comes later, unchanged. **(proposal)** An engine step, `Scene.simulate_environment()`,
   run by the SceneManager; a scene with no effects returns at once.
-- **Fixed substeps, counted in integers:** served time is accumulated in integer microseconds and
-  the step advances in fixed substeps (proposal: 1/60 s, 16,667 microseconds), so 30, 60 and 120
-  frames a second give exactly the same substep count for the same served time (summing float
-  fractions could be one off). This is the first concrete user of the fixed-simulation plan's
+- **Fixed substeps, counted in integers:** served time is accumulated in integer microseconds
+  (one shared conversion in `clock.py`, also used by animation timing) and the tick is an EXACT
+  1/60 s, never a rounded 16,667 microseconds (the config-format audit, 2026-11-25, C1: a rounded
+  tick drifts, and 0.1 s is not a whole number of rounded ticks). The tick count is computed in
+  integers as `elapsed_microseconds * 60 // 1_000_000`, and tick n starts at
+  `ceil(n * 1_000_000 / 60)` microseconds, so 30, 60 and 120 frames a second give exactly the same
+  count for the same served time. Animation keeps frame durations in integer microseconds (the
+  light-data plan's Task 0b; 574 of the owls' 1,301 frame intervals are not whole sixtieths); what
+  gameplay reads at a tick is the frame showing at that tick's start, so frames need not be whole
+  ticks. This is the first concrete user of the fixed-simulation plan's
   idea; sub-plan 1 builds only what the environment needs and leaves the game loop as it is.
 - **One simulation tick for every gameplay quantity over time** (the owner, 2026-11-24: "all of
   these mapped values should probably use the physics tick"). The fixed substep is not only the
@@ -504,9 +512,12 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
     came with it then holds exactly, not within a tolerance. Gravity and acceleration likewise.
   - Cooldowns and counters that count frames today (PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES`)
     count ticks.
-  - Gameplay animation: frames that decide hitboxes advance by ticks (the sprite light-data plan's
-    Task 0b counts integer microseconds from served time; once the tick exists, served time is whole
-    ticks, so the two agree).
+  - Gameplay animation: frame durations stay in integer microseconds (the sprite light-data plan's
+    Task 0b), and gameplay (hitboxes, heat sources) reads the frame showing at each tick's start,
+    so it changes only on tick boundaries and is the same at every frame rate.
+  - Sprite state-machine conditions (`[[transition]] when = "timer > 0.3"`,
+    `"velocity_y > 10.0"` in brave-adventurer's sprites; the config-format audit I6): gameplay
+    floats in sprite files; they move to integer microseconds and per-tick units with the tick.
   - The camera's smoothing (`camera.REFERENCE_FPS`) and easing that moves recorded rects, and the
     WORLD shake if it is gameplay (`plans/future-work.md`, "World shake: presentation or
     gameplay"): per-tick constants, without transcendental math on the recorded path.
