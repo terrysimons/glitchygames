@@ -2498,8 +2498,22 @@ standard library's `tomllib`. In order:
    edge cases included), load and save speed measured against today's. Then QuickLook's
    `player` and `soldier` goldens leave the writer round-trip known-failure list (their comments,
    restored by hand in 588c87fb4, survive a save).
-2. **Then sound** (`replay/tools/sound_tools.py`) **and saved state** (`state/serializers.py`), so
-   `tomli_w` leaves the dependencies.
+2. **Then every other TOML the project writes** (surveyed 2026-11-25), so `tomli_w` leaves the
+   dependencies and every write keeps comments:
+   - **sound files:** `replay/tools/sound_tools.py:230` (`tomli_w`, the version 1 migration);
+   - **saved state:** `state/serializers.py:115` (`tomli_w`);
+   - **text-editing scripts:** `scripts/audit_hitboxes.py:386` (`insert_hitbox_into_toml`, string
+     insertion into sprite files): an edit through tomlkit instead;
+   - **the browser bundle's config:** `scripts/build_browser_bundle.py:877` (`pyscript.toml`,
+     generated text);
+   - **sprite text passed through as written:** Bitmappy's AI temp files and saves
+     (`bitmappy/ai_manager.py:1021`, `bitmappy/file_io.py:382`), the AI console's generated sprites
+     (`ai_console.py:1100`), the API's sprite requests (`api/client.py:486`,
+     `api/sprite_requests.py:178`). These write text produced elsewhere (the writer or a model);
+     they follow once that text comes from the one writer, and model text is normalized through it
+     before it is saved;
+   - **the generators** (`mascot_demo_art/owl_sprite.py:481`, Zombies' `art/build.py:96`) already
+     call `write_sprite_toml`, so they follow step 1 automatically.
 
 ## Code quality
 
