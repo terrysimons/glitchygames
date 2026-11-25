@@ -2,7 +2,8 @@
 
 ``pieces`` (what each piece is, ``FOREST_PIECES``, the canvas a piece is drawn on), ``backdrop``
 (the night clearing seen from above at an angle, its shading painted in), ``ground`` (the
-clearing floor's pieces seen from above, drawn flat for the light), ``noise`` (deterministic
+clearing floor's pieces seen from above, drawn flat for the light), ``outline`` (a lit piece's
+outline color, by rule from the NES palette), ``noise`` (deterministic
 noise for their irregular shapes) and ``build`` (each piece's sprite file, and the command line:
 ``uv run python -m mascot_demo_art.forest.build``). Design: plans/2026-11-24-engine-lighting-3-
 owl-forest.md.

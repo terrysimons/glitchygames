@@ -79,7 +79,8 @@ def piece_file_text(*, piece: ForestPiece, art: PieceArt) -> str:
         The file's text, in the engine's canonical saved form.
 
     Raises:
-        ForestSpriteError: If the art is not the piece's size, uses a glyph with no color, or
+        ForestSpriteError: If the art is not the piece's size, gives a glyph two colors (the key
+            among them: the writer adds it), uses a glyph with no color, or
             holds more colors than the 8-bit+ profile allows (the key, which every file holds,
             counted).
 
@@ -87,8 +88,13 @@ def piece_file_text(*, piece: ForestPiece, art: PieceArt) -> str:
     if len(art.rows) != piece.height or any(len(row) != piece.width for row in art.rows):
         message = f'{piece.name}: not {piece.width}x{piece.height}'
         raise ForestSpriteError(message)
-    palette = {TRANSPARENCY_KEY: KEY_COLOR, **dict(art.palette)}
-    unknown = set(''.join(art.rows)) - set(palette)
+    palette = ((TRANSPARENCY_KEY, KEY_COLOR), *art.palette)
+    glyphs = [glyph for glyph, _color in palette]
+    repeated = sorted({glyph for glyph in glyphs if glyphs.count(glyph) > 1})
+    if repeated:
+        message = f'{piece.name}: glyphs given more than one color: {repeated}'
+        raise ForestSpriteError(message)
+    unknown = set(''.join(art.rows)) - set(glyphs)
     if unknown:
         message = f'{piece.name}: glyphs with no color: {sorted(unknown)}'
         raise ForestSpriteError(message)
@@ -103,7 +109,7 @@ def piece_file_text(*, piece: ForestPiece, art: PieceArt) -> str:
             'pixels': pixel_text(rows=list(art.rows)),
         },
         'colors': {
-            glyph: color_table(color=(*palette[glyph], OPAQUE_ALPHA)) for glyph in sorted(palette)
+            glyph: color_table(color=(*color, OPAQUE_ALPHA)) for glyph, color in sorted(palette)
         },
     }
     return checked_sprite_text(document=document, source_name=f'{piece.name}.toml')

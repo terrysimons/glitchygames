@@ -24,8 +24,14 @@ from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
 from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from mascot_demo_art import demo_files
 from mascot_demo_art.forest import build
-from mascot_demo_art.forest.backdrop import tree_line_row
+from mascot_demo_art.forest.backdrop import BLACK_GLYPH, tree_line_row
 from mascot_demo_art.forest.build import ForestSpriteError, piece_sprite_text
+from mascot_demo_art.forest.outline import (
+    color_distance,
+    lab_color,
+    nes_palette_colors,
+    outline_color,
+)
 from mascot_demo_art.forest.pieces import (
     FOREST_PIECES,
     ForestLayer,
@@ -50,6 +56,15 @@ FLAT_PIECE_MAXIMUM_COLORS = 4
 TREE_LINE_MEAN_ROWS = (36, 54)
 TREE_LINE_HIGHEST_ROW = 10
 FLOOR_LEAST_SHARE = 0.70
+# In the front third of the floor, black is at most this share of the pixels, in clusters of at
+# most this many (4-connected) pixels: larger black clusters read as holes punched through the
+# floor at 6x. The review's first bound, 12%, passed the round-1 floor (7.9% black, clusters up to
+# 60 pixels) that showed the holes, so the share is tighter and the cluster size is pinned too
+FRONT_FLOOR_BLACK_MOST_SHARE = 0.03
+FRONT_FLOOR_BLACK_LARGEST_CLUSTER = 6
+# A lit piece's outline is close to its base: within this CIELAB distance (the stones' gray step,
+# 24.2, is the longest the palette forces; the round-0 roots' 43 was too far)
+OUTLINE_MOST_DISTANCE = 26.0
 # The four directions a rim pixel can face: (step, its opposite)
 OPPOSITE_STEPS = (((0, -1), (0, 1)), ((-1, 0), (1, 0)))
 MAGENTA = (255, 0, 255)
@@ -185,6 +200,98 @@ def test_the_backdrop_is_a_clearing_seen_from_above_at_an_angle():
     assert floor_pixels / (NATIVE_WIDTH * NATIVE_HEIGHT) >= FLOOR_LEAST_SHARE
 
 
+def largest_cluster(*, cells: set[tuple[int, int]]) -> int:
+    """Return the size of the largest 4-connected group among some pixels.
+
+    Returns:
+        Its pixel count (0 for none).
+
+    """
+    unvisited = set(cells)
+    largest = 0
+    while unvisited:
+        stack = [unvisited.pop()]
+        size = 0
+        while stack:
+            x, y = stack.pop()
+            size += 1
+            for step_x, step_y in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                neighbor = (x + step_x, y + step_y)
+                if neighbor in unvisited:
+                    unvisited.remove(neighbor)
+                    stack.append(neighbor)
+        largest = max(largest, size)
+    return largest
+
+
+def test_the_front_of_the_floor_is_not_punched_with_black():
+    """In the front third of the floor (per column, below its tree line), black is rare and small.
+
+    At most 3% of the pixels, in no cluster larger than 6 pixels.
+    """
+    rows = piece_rows(piece=named_piece(name='backdrop'))
+    front = {
+        (x, y)
+        for x in range(NATIVE_WIDTH)
+        for y in range(NATIVE_HEIGHT - (NATIVE_HEIGHT - tree_line_row(x=x)) // 3, NATIVE_HEIGHT)
+    }
+    black = {(x, y) for x, y in front if rows[y][x] == BLACK_GLYPH}
+
+    assert len(black) / len(front) <= FRONT_FLOOR_BLACK_MOST_SHARE
+    assert largest_cluster(cells=black) <= FRONT_FLOOR_BLACK_LARGEST_CLUSTER
+
+
+def lit_piece_base_and_outline(*, piece: ForestPiece) -> tuple[tuple, tuple]:
+    """Return a lit piece's two colors from its file: (base, outline), the outline the darker.
+
+    Returns:
+        The two (red, green, blue) colors.
+
+    """
+    colors = [
+        (color['red'], color['green'], color['blue'])
+        for glyph, color in piece_document(piece=piece)['colors'].items()
+        if glyph != TRANSPARENCY_KEY_GLYPH
+    ]
+    assert len(colors) == 2, colors
+    outline, base = sorted(colors, key=lambda color: lab_color(color=color)[0])
+    return base, outline
+
+
+@pytest.mark.parametrize(
+    'piece', [piece for piece in FOREST_PIECES if piece.lit_in_mode_a], ids=lambda piece: piece.name
+)
+def test_a_lit_pieces_outline_is_the_darker_nes_color_nearest_its_base(piece):
+    """No NES color darker than the base is nearer to it than the outline, and that is close."""
+    base, outline = lit_piece_base_and_outline(piece=piece)
+    distance = color_distance(first=base, second=outline)
+    base_lightness = lab_color(color=base)[0]
+
+    assert lab_color(color=outline)[0] < base_lightness
+    assert all(
+        color_distance(first=base, second=color) >= distance
+        for color in nes_palette_colors()
+        if lab_color(color=color)[0] < base_lightness
+    )
+    assert distance <= OUTLINE_MOST_DISTANCE
+
+
+@pytest.mark.parametrize(
+    ('color', 'lightness'),
+    [((255, 255, 255), 100.0), ((0, 0, 0), 0.0), ((119, 119, 119), 50.0), ((0, 0, 255), 32.3)],
+)
+def test_lab_lightness_matches_the_cielab_reference_values(color, lightness):
+    """L* of white, black, mid gray (119: L* 50) and sRGB blue (L* 32.3), to 0.1."""
+    assert lab_color(color=color)[0] == pytest.approx(lightness, abs=0.1)
+
+
+def test_the_outline_rule_picks_the_next_green_and_refuses_black():
+    """(0, 168, 0)'s outline is the NES's next green down; black has nothing darker."""
+    assert outline_color(base=(0, 168, 0)) == (0, 120, 0)
+    with pytest.raises(ValueError, match='no NES color is darker'):
+        outline_color(base=(0, 0, 0))
+
+
 @pytest.mark.parametrize('piece', FOREST_PIECES, ids=PIECE_NAMES)
 def test_every_piece_uses_only_the_nes_palette_and_the_key(piece):
     """Every color but the magenta key is one the engine's NES palette lists."""
@@ -267,6 +374,21 @@ def test_art_of_the_wrong_size_or_with_unknown_glyphs_is_refused():
         build.piece_file_text(piece=piece, art=wrong_size)
     with pytest.raises(ForestSpriteError, match=r"stones: glyphs with no color: \['z'\]"):
         build.piece_file_text(piece=piece, art=unknown_glyph)
+
+
+def test_art_giving_a_glyph_two_colors_is_refused():
+    """A glyph listed twice, or the key the writer adds, is refused rather than one dropped."""
+    piece = named_piece(name='stones')
+    rows = tuple('a' * piece.width for _ in range(piece.height))
+    twice = PieceArt(rows=rows, palette=(('a', (0, 0, 0)), ('a', (124, 124, 124))))
+    keyed = PieceArt(rows=rows, palette=(('a', (0, 0, 0)), (TRANSPARENCY_KEY_GLYPH, MAGENTA)))
+
+    with pytest.raises(
+        ForestSpriteError, match=r"stones: glyphs given more than one color: \['a'\]"
+    ):
+        build.piece_file_text(piece=piece, art=twice)
+    with pytest.raises(ForestSpriteError, match='more than one color'):
+        build.piece_file_text(piece=piece, art=keyed)
 
 
 def test_art_with_more_colors_than_the_profile_allows_is_refused():

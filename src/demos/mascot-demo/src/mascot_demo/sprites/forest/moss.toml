@@ -23,12 +23,12 @@ pixels = """
 [colors]
 [colors."a"]
 red = 0
-green = 168
+green = 184
 blue = 0
 
 [colors."d"]
 red = 0
-green = 120
+green = 168
 blue = 0
 
 [colors."█"]

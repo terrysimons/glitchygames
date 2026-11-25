@@ -21,8 +21,9 @@ src/mascot_demo_art/
                        pieces.py (each piece, FOREST_PIECES, the canvas a piece is drawn on),
                        backdrop.py (the night clearing in three-quarter view, shading painted
                        in), ground.py (moss, roots and stones seen from above, drawn flat for
-                       the light), noise.py (deterministic hash and value noise) and build.py
-                       (their files)
+                       the light), outline.py (a lit piece's outline: the darker NES color
+                       nearest its base by CIELAB distance), noise.py (deterministic hash and
+                       value noise) and build.py (their files)
   owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
                        OwlFrame, each owl's frame; its writer (checked_sprite_text) writes the
                        forest's files too
@@ -113,7 +114,8 @@ the test's own process, so coverage sees it:
   shipped one, and keeps the pieces' rules: the backdrop fills the 320x180 forest, opaque, a
   clearing seen from above at an angle (a high tree line, the floor at least 70% of it); each lit
   piece holds at most four colors with the key, its edges the same on opposite sides (no baked
-  light direction); every color is the NES palette's.
+  light direction), its outline the darker NES color nearest its base; the floor's front has no
+  black holes; every color is the NES palette's.
 - `test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools and the clipping
   measurement, every owl measured and every pose preview drawn.
 - `test_mascot_demo_art_entry_points.py` runs each tool once as `python -m`, in a child process,

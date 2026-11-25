@@ -127,12 +127,14 @@ MOONLIGHT_LIFT: Final = 0.12
 # blending into coarse noise (cells FLOOR_COARSE_CELL_SIZE across) toward the bottom, so specks
 # at the back and larger clusters at the front; a pixel is texture where the noise is above
 # FLOOR_CLUSTER_THRESHOLD (lowered by FLOOR_CLUSTER_DENSER toward the front). In the dark green
-# front, FLOOR_GREEN_SPECKS of the texture is green, the rest black
+# front, FLOOR_GREEN_SPECKS of the texture is green; elsewhere past the back's fade, texture is
+# deep teal, but FLOOR_BLACK_SPECKS of it black (more black reads as holes punched in the floor)
 FLOOR_FINE_CELL_SIZE: Final = 1.5
-FLOOR_COARSE_CELL_SIZE: Final = 5.0
+FLOOR_COARSE_CELL_SIZE: Final = 2.5
 FLOOR_CLUSTER_THRESHOLD: Final = 0.8
 FLOOR_CLUSTER_DENSER: Final = 0.08
 FLOOR_GREEN_SPECKS: Final = 0.5
+FLOOR_BLACK_SPECKS: Final = 0.1
 
 
 def dither_shows(*, x: int, y: int, fraction: float) -> bool:
@@ -197,11 +199,10 @@ def floor_glyph(*, x: int, y: int, line: int, height: int) -> str:
         teal = dither_shows(x=x, y=y, fraction=fraction) and not textured
         return DEEP_TEAL_GLYPH if teal else BLACK_GLYPH
     if textured:
-        speck_is_green = (
-            level >= FLOOR_DARK_GREEN_LEVEL
-            and hash_unit(x=x, y=y, seed=FLOOR_SPECK_SEED) < FLOOR_GREEN_SPECKS
-        )
-        return GREEN_GLYPH if speck_is_green else BLACK_GLYPH
+        speck = hash_unit(x=x, y=y, seed=FLOOR_SPECK_SEED)
+        if level >= FLOOR_DARK_GREEN_LEVEL and speck < FLOOR_GREEN_SPECKS:
+            return GREEN_GLYPH
+        return BLACK_GLYPH if speck > 1 - FLOOR_BLACK_SPECKS else DEEP_TEAL_GLYPH
     if level < FLOOR_DARK_GREEN_LEVEL:
         fraction = (level - FLOOR_DEEP_TEAL_LEVEL) / (
             FLOOR_DARK_GREEN_LEVEL - FLOOR_DEEP_TEAL_LEVEL

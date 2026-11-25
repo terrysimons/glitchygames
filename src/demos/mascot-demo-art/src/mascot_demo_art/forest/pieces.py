@@ -32,12 +32,9 @@ BLACK: Final[RGB] = (0, 0, 0)  # 11
 DEEP_TEAL: Final[RGB] = (0, 64, 88)  # 27
 DARK_GREEN: Final[RGB] = (0, 88, 0)  # 43
 GREEN: Final[RGB] = (0, 104, 0)  # 8
-FOREST_GREEN: Final[RGB] = (0, 120, 0)  # 51
-MOSS_GREEN: Final[RGB] = (0, 168, 0)  # 16
+MOSS_GREEN: Final[RGB] = (0, 184, 0)  # 35
 TEAL: Final[RGB] = (0, 136, 136)  # 17
-DARK_BROWN: Final[RGB] = (80, 48, 0)  # 6
-OCHRE: Final[RGB] = (172, 124, 0)  # 0
-GRAY: Final[RGB] = (124, 124, 124)  # 1
+TAN: Final[RGB] = (252, 160, 68)  # 30
 LIGHT_GRAY: Final[RGB] = (188, 188, 188)  # 31
 
 

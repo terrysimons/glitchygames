@@ -18,13 +18,13 @@ ddddddddddd█dd██████████
 
 [colors]
 [colors."a"]
-red = 172
-green = 124
-blue = 0
+red = 252
+green = 160
+blue = 68
 
 [colors."d"]
-red = 80
-green = 48
+red = 172
+green = 124
 blue = 0
 
 [colors."█"]
