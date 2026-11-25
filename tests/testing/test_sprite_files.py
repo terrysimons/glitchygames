@@ -15,6 +15,7 @@ import pytest
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing import sprite_files
+from tests.ledger_repositories import git
 
 DISPLAY_SIZE = (96, 64)
 
@@ -600,3 +601,632 @@ class TestAnimatedSpriteFiles:
     def test_no_directories_give_no_files(self):
         """Nothing in, nothing out."""
         assert sprite_files.animated_sprite_files(directories=[]) == []
+
+
+# The repository discovery and the checks the sprite audit found missing
+# (plans/2026-11-25-sprite-cleanup.md, Tasks 1 and 2)
+
+# A sprite in the current format that passes every check below, in the writer's own layout
+CLEAN_SPRITE = '''[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "clean"
+profile = "8-bit"
+
+[sprite.hitbox]
+offset_x = 0
+offset_y = 0
+width = 2
+height = 2
+
+[[animation]]
+namespace = "idle"
+frame_interval = 0.5
+loop = true
+
+[[animation.frame]]
+namespace = "idle"
+frame_index = 0
+pixels = """
+█a
+a█
+"""
+
+[[animation.frame]]
+namespace = "idle"
+frame_index = 1
+pixels = """
+a█
+█a
+"""
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 10
+green = 20
+blue = 30
+
+'''
+# A color entry added after the clean sprite's, with its own glyph
+EXTRA_COLOR = '\n[colors."{glyph}"]\nred = {red}\ngreen = {green}\nblue = {blue}\n'
+
+
+def line_of(*, text: str, line_text: str, occurrence: int = 1) -> int:
+    """Return the line number (from 1) of the n-th line equal to ``line_text``.
+
+    Returns:
+        int: The line.
+
+    """
+    numbers = [
+        number for number, line in enumerate(text.splitlines(), start=1) if line == line_text
+    ]
+    return numbers[occurrence - 1]
+
+
+def clean_sprite_with(*, old: str = '', new: str = '', extra: str = '') -> str:
+    """Return the clean sprite with one replacement and text appended.
+
+    Returns:
+        str: The sprite file's text.
+
+    """
+    text = CLEAN_SPRITE.replace(old, new, 1) if old else CLEAN_SPRITE
+    return text + extra
+
+
+class TestIsSpriteDocument:
+    """is_sprite_document: a sprite by content."""
+
+    @pytest.mark.parametrize(
+        'document',
+        [
+            {'sprite': {'name': 'a'}},
+            {'glitchygames': {'kind': 'sprite', 'version': 1}},
+            {'animation': [{'namespace': 'idle', 'frame': [{'pixels': 'a'}]}]},
+        ],
+        ids=['a sprite table', 'a sprite header', 'animation frames'],
+    )
+    def test_a_sprite_is_recognized(self, document):
+        assert sprite_files.is_sprite_document(document=document)
+
+    @pytest.mark.parametrize(
+        'document',
+        [
+            {'project': {'name': 'glitchygames'}},
+            {'glitchygames': {'kind': 'sound', 'version': 1}},
+            {'glitchygames': 3},
+            {'animation': [{'namespace': 'idle'}]},
+            {'animation': 'not a list'},
+        ],
+        ids=['pyproject', 'a sound header', 'a header not a table', 'no frames', 'a string'],
+    )
+    def test_anything_else_is_not(self, document):
+        assert not sprite_files.is_sprite_document(document=document)
+
+    def test_broken_toml_is_read_for_the_marks(self):
+        """A sprite file that is not valid TOML is still a sprite file (it fails the schema)."""
+        assert sprite_files.is_sprite_text(text='[sprite]\nname = \n')
+        assert sprite_files.is_sprite_text(text='[[animation]]\nframe = = 1\n')
+        assert sprite_files.is_sprite_text(text='kind = "sprite"\nbroken = \n')
+        assert not sprite_files.is_sprite_text(text='[speed]\nmaximum = \n')
+
+
+class TestSpriteFilesByContent:
+    """sprite_files_by_content and the repository listing it reads."""
+
+    def test_only_toml_files_holding_a_sprite_are_returned_sorted(self, tmp_path):
+        frames = write_sprite(
+            directory=tmp_path, name='b.toml', text='[[animation]]\n[[animation.frame]]\n'
+        )
+        static = write_sprite(directory=tmp_path, name='a.toml', text=STATIC_SPRITE)
+        notes = write_sprite(directory=tmp_path, name='notes.txt', text=STATIC_SPRITE)
+        settings = write_sprite(directory=tmp_path, name='c.toml', text='[speed]\nmaximum = 3\n')
+
+        assert sprite_files.sprite_files_by_content(
+            candidate_files=[frames, notes, settings, tmp_path / 'gone.toml', static]
+        ) == [static, frames]
+
+    def test_a_folder_git_does_not_know_fails_rather_than_listing_nothing(self, tmp_path):
+        folder = tmp_path / 'not-a-repository'
+        folder.mkdir()
+
+        with pytest.raises(RuntimeError, match=r'git ls-files failed in .*not-a-repository'):
+            sprite_files.tracked_files(repository_root=folder)
+
+    def test_tracked_files_ignore_a_git_hooks_variables(self, mocker, tmp_path):
+        """A GIT_DIR inherited from a hook would list another repository: it is dropped."""
+        git(repository=tmp_path, arguments=['init', '--quiet'])
+        sprite_file = write_sprite(directory=tmp_path, name='rock.toml', text=STATIC_SPRITE)
+        git(repository=tmp_path, arguments=['add', 'rock.toml'])
+        mocker.patch.dict(
+            'os.environ', {'GIT_DIR': str(Path(sprite_files.__file__).resolve().parent)}
+        )
+
+        assert sprite_files.repository_sprite_files(repository_root=tmp_path) == [sprite_file]
+
+
+class TestSpriteFileLines:
+    """sprite_file_lines: where each table is, for the messages."""
+
+    def test_every_table_is_found_and_pixel_rows_are_never_tables(self):
+        text = clean_sprite_with(
+            old='a█\n█a\n"""\n',
+            new='[█\n█a\n"""\n\n[animation.frame.hitbox]\nwidth = 1\n',
+            extra=(
+                '\n[[transition]]\nfrom = "idle"\nto = "idle"\n\n[swatches.livery]\nhelmet = "a"\n'
+            ),
+        )
+
+        lines = sprite_files.sprite_file_lines(text=text)
+
+        assert lines.header == 1
+        assert lines.sprite == line_of(text=text, line_text='[sprite]')
+        assert lines.sprite_hitbox == line_of(text=text, line_text='[sprite.hitbox]')
+        assert lines.colors == line_of(text=text, line_text='[colors]')
+        assert lines.color_line(glyph='█') == line_of(text=text, line_text='[colors."█"]')
+        assert lines.color_line(glyph='a') == line_of(text=text, line_text='[colors."a"]')
+        assert lines.animations == [line_of(text=text, line_text='[[animation]]')]
+        assert lines.frames == [
+            [
+                line_of(text=text, line_text='[[animation.frame]]'),
+                line_of(text=text, line_text='[[animation.frame]]', occurrence=2),
+            ]
+        ]
+        assert lines.frame_hitboxes == [
+            [None, line_of(text=text, line_text='[animation.frame.hitbox]')]
+        ]
+        assert lines.transitions == [line_of(text=text, line_text='[[transition]]')]
+
+    def test_a_bare_glyph_an_inline_palette_and_no_palette_have_lines(self):
+        bare = sprite_files.sprite_file_lines(text='[sprite]\n\n[colors.a]\nred = 1\n')
+        inline = sprite_files.sprite_file_lines(text='[sprite]\n\n[colors]\na = {red = 1}\n')
+        none = sprite_files.sprite_file_lines(text='[sprite]\nname = "x"\n')
+
+        assert bare.color_line(glyph='a') == 3
+        assert inline.color_line(glyph='a') == 3
+        assert none.color_line(glyph='a') == 1
+
+
+class TestHeaderHasTheCurrentVersion:
+    """check_header_has_the_current_version."""
+
+    def test_the_current_header_passes(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+        sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
+
+    def test_no_header_fails_naming_the_file_and_line_1(self, tmp_path):
+        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 1\n\n', '')
+        sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
+
+        with pytest.raises(AssertionError, match=r'old\.toml:1: no \[glitchygames\] header'):
+            sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
+
+    def test_another_version_fails_naming_the_headers_line(self, tmp_path):
+        text = '# a comment\n' + CLEAN_SPRITE.replace('version = 1', 'version = 7')
+        sprite_file = write_sprite(directory=tmp_path, name='future.toml', text=text)
+
+        with pytest.raises(AssertionError, match=r"future\.toml:2: header kind = 'sprite', ver"):
+            sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
+
+    def test_a_header_that_is_not_a_table_fails(self, tmp_path):
+        text = 'glitchygames = 3\n' + STATIC_SPRITE
+        sprite_file = write_sprite(directory=tmp_path, name='odd.toml', text=text)
+
+        with pytest.raises(AssertionError, match=r'odd\.toml:None: header kind = None'):
+            sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
+
+
+class TestTransparencyKeyEntryIsPresent:
+    """check_transparency_key_entry_is_present."""
+
+    def test_the_key_entry_passes(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+        sprite_files.check_transparency_key_entry_is_present(sprite_file=sprite_file)
+
+    def test_a_missing_key_fails_naming_the_file_line_and_glyph(self, tmp_path):
+        """The old '.' key instead of the block: the message names both."""
+        text = CLEAN_SPRITE.replace('[colors."█"]', '[colors."."]').replace('█', '.')
+        sprite_file = write_sprite(directory=tmp_path, name='dotted.toml', text=text)
+        colors_line = line_of(text=text, line_text='[colors]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"dotted\.toml:{colors_line}: no \[colors\.\"█\"\] entry .* glyph '█' "
+            r"\(magenta glyphs instead: \['\.'\]\)",
+        ):
+            sprite_files.check_transparency_key_entry_is_present(sprite_file=sprite_file)
+
+    def test_a_key_of_another_color_fails_naming_its_line(self, tmp_path):
+        text = CLEAN_SPRITE.replace(
+            'red = 255\ngreen = 0\nblue = 255', 'red = 1\ngreen = 0\nblue = 1'
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='odd.toml', text=text)
+        key_line = line_of(text=text, line_text='[colors."█"]')
+
+        with pytest.raises(
+            AssertionError, match=rf"odd\.toml:{key_line}: glyph '█' is \(1, 0, 1, 255\)"
+        ):
+            sprite_files.check_transparency_key_entry_is_present(sprite_file=sprite_file)
+
+
+class TestNoKeyStandIn:
+    """check_no_key_stand_in: opaque magenta on another glyph, used as the key."""
+
+    def test_the_block_key_and_translucent_magenta_pass(self, tmp_path):
+        """Magenta's RGB is no longer reserved: only an opaque stand-in for the key fails."""
+        text = clean_sprite_with(
+            old='a█\n█a\n"""',
+            new='p█\n█a\n"""',
+            extra=EXTRA_COLOR.format(glyph='p', red=255, green=0, blue=255).replace(
+                'blue = 255\n', 'blue = 255\nalpha = 128\n'
+            ),
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=text)
+
+        sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
+
+    def test_a_glyph_drawn_only_as_whole_frames_of_magenta_is_visible_magenta(self, tmp_path):
+        """colors.toml frame 4: a frame all of B, a color demo the owner wants drawn."""
+        text = clean_sprite_with(
+            old='a█\n█a\n"""',
+            new='BB\nBB\n"""',
+            extra=EXTRA_COLOR.format(glyph='B', red=255, green=0, blue=255),
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='colors.toml', text=text)
+
+        sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
+
+    def test_a_magenta_background_around_art_fails_naming_glyph_line_and_frame(self, tmp_path):
+        text = clean_sprite_with(
+            old='a█\n█a\n"""',
+            new='a@\n@a\n"""',
+            extra=EXTRA_COLOR.format(glyph='@', red=255, green=0, blue=255),
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='door.toml', text=text)
+        glyph_line = line_of(text=text, line_text='[colors."@"]')
+        frame_line = line_of(text=text, line_text='[[animation.frame]]', occurrence=2)
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"door\.toml: line {glyph_line}: glyph '@' is opaque magenta and stands in "
+            rf"for the key: it is the transparent area around the art of animation 'idle' "
+            rf'frame 1 \(line {frame_line}\)',
+        ):
+            sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
+
+    def test_the_old_dot_key_and_an_unused_magenta_glyph_fail(self, tmp_path):
+        extra = EXTRA_COLOR.format(glyph='.', red=255, green=0, blue=255) + EXTRA_COLOR.format(
+            glyph='z', red=255, green=0, blue=255
+        )
+        text = clean_sprite_with(old='a█\n█a\n"""', new='a.\n.a\n"""', extra=extra)
+        sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
+        dot_line = line_of(text=text, line_text='[colors."."]')
+        z_line = line_of(text=text, line_text='[colors."z"]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"old\.toml: line {dot_line}: glyph '\.' .* the old transparency key; "
+            rf"line {z_line}: glyph 'z' .* never drawn",
+        ):
+            sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
+
+
+class TestNoFullyTransparentColorStandsInForTheKey:
+    """check_no_fully_transparent_color_stands_in_for_the_key."""
+
+    def test_interior_alpha_zero_and_an_empty_frame_pass(self, tmp_path):
+        """Per-pixel alpha inside the art is allowed; a frame with no rows has no border."""
+        extra = EXTRA_COLOR.format(glyph='t', red=1, green=2, blue=3).replace(
+            'blue = 3\n', 'blue = 3\nalpha = 0\n'
+        )
+        text = clean_sprite_with(
+            old='a█\n█a\n"""',
+            new='aaa\nata\naaa\n"""\n\n[[animation.frame]]\npixels = ""',
+            extra=extra,
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='glass.toml', text=text)
+
+        sprite_files.check_no_fully_transparent_color_stands_in_for_the_key(sprite_file=sprite_file)
+
+    @pytest.mark.parametrize(
+        'pixels', ['tttt', 'tt\ntt', 'ttt\ntat\nttt'], ids=['one row', 'two rows', 'three rows']
+    )
+    def test_an_alpha_zero_background_fails_naming_glyph_line_and_frame(self, tmp_path, pixels):
+        extra = EXTRA_COLOR.format(glyph='t', red=1, green=2, blue=3).replace(
+            'blue = 3\n', 'blue = 3\nalpha = 0\n'
+        )
+        text = clean_sprite_with(old='a█\n█a\n"""', new=f'{pixels}\n"""', extra=extra)
+        sprite_file = write_sprite(directory=tmp_path, name='ghost.toml', text=text)
+        glyph_line = line_of(text=text, line_text='[colors."t"]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"ghost\.toml: line {glyph_line}: glyph 't' \(1, 2, 3, 0\) covers \d+% of "
+            r"the border of animation 'idle' frame 1",
+        ):
+            sprite_files.check_no_fully_transparent_color_stands_in_for_the_key(
+                sprite_file=sprite_file
+            )
+
+
+class TestWriterRoundTripKeepsTheText:
+    """check_writer_round_trip_keeps_the_text."""
+
+    def test_the_writers_own_text_passes(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+        sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+    def test_a_layout_difference_fails_naming_the_line_and_both_versions(self, tmp_path):
+        text = CLEAN_SPRITE.replace('loop = true\n', 'loop = true\n\n', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='spaced.toml', text=text)
+        line = line_of(text=text, line_text='loop = true') + 2
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"spaced\.toml:{line}: the writer writes '\[\[animation\.frame\]\]' where "
+            r"the file has ''",
+        ):
+            sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+    def test_a_missing_final_newline_fails_at_the_end_of_the_file(self, tmp_path):
+        sprite_file = write_sprite(
+            directory=tmp_path, name='short.toml', text=CLEAN_SPRITE.removesuffix('\n')
+        )
+
+        with pytest.raises(AssertionError, match=r"where the file has '<end of file>'"):
+            sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+
+class TestHitboxesAreInsideTheirFrames:
+    """check_hitboxes_are_inside_their_frames."""
+
+    def test_hitboxes_inside_their_frames_pass(self, tmp_path):
+        """The clean sprite's, a frame's own and a static sprite's."""
+        animated = write_sprite(
+            directory=tmp_path,
+            name='clean.toml',
+            text=clean_sprite_with(
+                old='a█\n█a\n"""\n',
+                new=(
+                    'a█\n█a\n"""\n\n[animation.frame.hitbox]\noffset_x = 1\nwidth = 1\nheight = 2\n'
+                ),
+            ),
+        )
+        static = write_sprite(directory=tmp_path, name='rock.toml', text=STATIC_SPRITE)
+        without_hitbox = write_sprite(
+            directory=tmp_path,
+            name='frames.toml',
+            text='[[animation]]\n[[animation.frame]]\nframe_index = 0\n',
+        )
+
+        sprite_files.check_hitboxes_are_inside_their_frames(sprite_file=animated)
+        sprite_files.check_hitboxes_are_inside_their_frames(sprite_file=static)
+        sprite_files.check_hitboxes_are_inside_their_frames(sprite_file=without_hitbox)
+
+    def test_a_sprite_hitbox_reaching_outside_fails_naming_its_line(self, tmp_path):
+        text = CLEAN_SPRITE.replace('width = 2', 'width = 3', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='wide.toml', text=text)
+        line = line_of(text=text, line_text='[sprite.hitbox]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf'wide\.toml: line {line}: \[sprite\.hitbox\] \(0, 0, 3x2\) reaches outside '
+            r"animation 'idle' frame 0 \(2x2",
+        ):
+            sprite_files.check_hitboxes_are_inside_their_frames(sprite_file=sprite_file)
+
+    def test_an_empty_frame_hitbox_fails_naming_its_line(self, tmp_path):
+        text = clean_sprite_with(
+            old='a█\n█a\n"""\n',
+            new='a█\n█a\n"""\n\n[animation.frame.hitbox]\nwidth = 0\nheight = 2\n',
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='flat.toml', text=text)
+        line = line_of(text=text, line_text='[animation.frame.hitbox]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"flat\.toml: line {line}: the hitbox of animation 'idle' frame 1 is 0x2",
+        ):
+            sprite_files.check_hitboxes_are_inside_their_frames(sprite_file=sprite_file)
+
+
+class TestEveryPaletteEntryIsDrawn:
+    """check_every_palette_entry_is_drawn."""
+
+    def test_every_entry_drawn_and_an_unused_key_pass(self, tmp_path):
+        text = CLEAN_SPRITE.replace('█a\na█', 'aa\naa').replace('a█\n█a', 'aa\naa')
+        sprite_file = write_sprite(directory=tmp_path, name='solid.toml', text=text)
+
+        sprite_files.check_every_palette_entry_is_drawn(sprite_file=sprite_file)
+
+    def test_an_unused_entry_fails_naming_glyph_and_line(self, tmp_path):
+        text = clean_sprite_with(extra=EXTRA_COLOR.format(glyph='4', red=1, green=2, blue=3))
+        sprite_file = write_sprite(directory=tmp_path, name='girl.toml', text=text)
+        line = line_of(text=text, line_text='[colors."4"]')
+
+        with pytest.raises(
+            AssertionError, match=rf"girl\.toml: line {line}: glyph '4' \(1, 2, 3, 255\) is never"
+        ):
+            sprite_files.check_every_palette_entry_is_drawn(sprite_file=sprite_file)
+
+
+class TestProfileIsDeclared:
+    """check_profile_is_declared."""
+
+    def test_a_profile_passes(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+        sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+
+    def test_no_profile_fails_naming_the_sprite_line(self, tmp_path):
+        text = CLEAN_SPRITE.replace('profile = "8-bit"\n', '')
+        sprite_file = write_sprite(directory=tmp_path, name='plain.toml', text=text)
+        line = line_of(text=text, line_text='[sprite]')
+
+        with pytest.raises(AssertionError, match=rf'plain\.toml:{line}: no profile in \[sprite\]'):
+            sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+
+    def test_a_frame_only_file_fails_at_line_1(self, tmp_path):
+        sprite_file = write_sprite(
+            directory=tmp_path, name='frames.toml', text='[[animation]]\n[[animation.frame]]\n'
+        )
+
+        with pytest.raises(AssertionError, match=r'frames\.toml:1: no profile'):
+            sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+
+
+class TestStemsStayApartUnderTheGgSeparator:
+    """check_stems_stay_apart_under_the_gg_separator: the .gg. separator's pin."""
+
+    @pytest.mark.parametrize(
+        ('stem', 'other'),
+        [
+            ('brick_wall', 'brick_wall_grey'),
+            ('brick_wall', 'brick_wall_outline'),
+            ('slime-jump', 'slime-jump-n-jiggle'),
+            ('slime-jump', 'slime-jump-alpha'),
+        ],
+    )
+    def test_the_audits_prefix_pairs_stay_apart(self, tmp_path, stem, other):
+        """A discovery by prefix would pair them; the .gg. separator does not."""
+        sprite_files.check_stems_stay_apart_under_the_gg_separator(
+            sprite_files=[tmp_path / f'{stem}.toml', tmp_path / f'{other}.toml']
+        )
+
+    def test_renamed_files_keep_their_stems(self, tmp_path):
+        assert sprite_files.sprite_file_stem(sprite_file=tmp_path / 'ember.gg.toml') == 'ember'
+        assert sprite_files.sprite_file_stem(sprite_file=tmp_path / 'ember.toml') == 'ember'
+
+    def test_a_stem_holding_gg_fails_and_its_companion_reading_is_named(self, tmp_path):
+        with pytest.raises(
+            AssertionError,
+            match=r"ember\.gg\.lighting\.toml:1: the stem 'ember\.gg\.lighting' holds '\.gg'; "
+            r'.*ember\.gg\.lighting\.toml:1: renamed ember\.gg\.lighting\.gg\.toml, it reads as '
+            r"a companion of 'ember'",
+        ):
+            sprite_files.check_stems_stay_apart_under_the_gg_separator(
+                sprite_files=[tmp_path / 'ember.toml', tmp_path / 'ember.gg.lighting.toml']
+            )
+
+    def test_the_same_stem_in_two_folders_is_no_pair(self, tmp_path):
+        sprite_files.check_stems_stay_apart_under_the_gg_separator(
+            sprite_files=[tmp_path / 'a' / 'ember.toml', tmp_path / 'b' / 'ember_glow.toml']
+        )
+
+
+class TestNoByteIdenticalCopies:
+    """check_no_byte_identical_copies."""
+
+    def test_different_files_pass(self, tmp_path):
+        first = write_sprite(directory=tmp_path, name='a.toml', text=CLEAN_SPRITE)
+        second = write_sprite(directory=tmp_path, name='b.toml', text=STATIC_SPRITE)
+
+        sprite_files.check_no_byte_identical_copies(sprite_files=[first, second])
+
+    def test_a_copy_fails_naming_both_files(self, tmp_path):
+        first = write_sprite(directory=tmp_path, name='slime-jump.toml', text=CLEAN_SPRITE)
+        second = write_sprite(directory=tmp_path, name='slime_jump.toml', text=CLEAN_SPRITE)
+        third = write_sprite(directory=tmp_path, name='rock.toml', text=STATIC_SPRITE)
+
+        with pytest.raises(
+            AssertionError,
+            match=r'identical sprite files: .*slime-jump\.toml:1 = .*slime_jump\.toml:1 \(',
+        ):
+            sprite_files.check_no_byte_identical_copies(sprite_files=[first, second, third])
+
+
+class TestSpriteNameMatchesTheFileStem:
+    """check_sprite_name_matches_the_file_stem (an owner decision, open)."""
+
+    @pytest.mark.parametrize('name', ['clean.toml', 'clean.gg.toml'])
+    def test_the_stem_as_name_passes(self, tmp_path, name):
+        sprite_file = write_sprite(directory=tmp_path, name=name, text=CLEAN_SPRITE)
+
+        sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
+
+    def test_another_name_fails_naming_line_name_and_stem(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='berry_bush.toml', text=CLEAN_SPRITE)
+        line = line_of(text=CLEAN_SPRITE, line_text='[sprite]')
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"berry_bush\.toml:{line}: \[sprite\] name 'clean' is not the file stem "
+            r"'berry_bush'",
+        ):
+            sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
+
+    def test_no_name_fails(self, tmp_path):
+        sprite_file = write_sprite(
+            directory=tmp_path, name='frames.toml', text='[[animation]]\n[[animation.frame]]\n'
+        )
+
+        with pytest.raises(AssertionError, match=r'frames\.toml:1: \[sprite\] name None'):
+            sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
+
+
+class TestFrameIntervalsAreWholeSixtieths:
+    """check_frame_intervals_are_whole_sixtieths (later: the physics plan's tick)."""
+
+    def test_whole_sixtieths_pass(self, tmp_path):
+        text = clean_sprite_with(
+            old='frame_index = 1\n', new='frame_index = 1\nframe_interval = 0.05\n'
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=text)
+
+        sprite_files.check_frame_intervals_are_whole_sixtieths(sprite_file=sprite_file)
+
+    def test_off_the_grid_intervals_fail_naming_each_line(self, tmp_path):
+        text = CLEAN_SPRITE.replace('frame_interval = 0.5', 'frame_interval = 0.12').replace(
+            'frame_index = 1\n', 'frame_index = 1\nframe_interval = 0.09\n'
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='bomb.toml', text=text)
+        animation_line = line_of(text=text, line_text='[[animation]]')
+        frame_line = line_of(text=text, line_text='[[animation.frame]]', occurrence=2)
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"bomb\.toml: line {animation_line}: animation 'idle' frame_interval 0\.12 is "
+            rf"7\.2/60 s; line {frame_line}: animation 'idle' frame 1 frame_interval 0\.09 is "
+            r'5\.4/60 s',
+        ):
+            sprite_files.check_frame_intervals_are_whole_sixtieths(sprite_file=sprite_file)
+
+
+class TestTransitionConditionsHaveNoFloatLiterals:
+    """check_transition_conditions_have_no_float_literals (later: the physics plan's tick)."""
+
+    def test_whole_numbers_and_dotted_names_pass(self, tmp_path):
+        extra = '\n[[transition]]\nfrom = "v1.2"\nto = "idle"\nwhen = "timer > 3"\n'
+        sprite_file = write_sprite(
+            directory=tmp_path, name='clean.toml', text=clean_sprite_with(extra=extra)
+        )
+
+        sprite_files.check_transition_conditions_have_no_float_literals(sprite_file=sprite_file)
+
+    def test_a_float_condition_or_value_fails_naming_its_line(self, tmp_path):
+        extra = (
+            '\n[[transition]]\nfrom = "idle"\nto = "strike"\nwhen = "timer > 0.3"\n'
+            '\n[[transition]]\nfrom = "strike"\nto = "idle"\ndelay = 0.5\n'
+        )
+        text = clean_sprite_with(extra=extra)
+        sprite_file = write_sprite(directory=tmp_path, name='cobra.toml', text=text)
+        first = line_of(text=text, line_text='[[transition]]')
+        second = line_of(text=text, line_text='[[transition]]', occurrence=2)
+
+        with pytest.raises(
+            AssertionError,
+            match=rf"cobra\.toml: line {first}: idle -> strike: when = 'timer > 0\.3'; "
+            rf'line {second}: strike -> idle: delay = 0\.5',
+        ):
+            sprite_files.check_transition_conditions_have_no_float_literals(sprite_file=sprite_file)
