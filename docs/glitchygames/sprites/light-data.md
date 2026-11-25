@@ -114,7 +114,9 @@ Why:
     light sources a game declares, never from these files.
 
     Heat is the opposite on purpose: it is gameplay. The game's physics reads where each hot or
-    cold color is drawn in the frame showing, straight from the file, the same at every frame rate,
+    cold color is drawn in the frame shown at each game tick (the engine notes the frame for every
+    tick, 60 a second, and moves a sprite with hot or cold colors on the game's own clock rather than
+    the drawing's), straight from the file, the same at every frame rate,
     and the same on every machine when replaying (live, a game may let each machine pick its own
     physics detail). So redrawing a hot part changes how the game plays.
 
@@ -224,7 +226,9 @@ E = "scorching"
 ```
 
 The heat comes from exactly where that color's pixels are in each frame: when Nixie blinks and the
-eye color is gone, there is no heat that frame; when she turns her head, the warm spot moves. A
+eye color is gone, there is no heat for the ticks that frame shows; when she turns her head, the
+warm spot moves. A sprite that is paused, or that the game stops updating, keeps its heat where it
+was. A
 glyph not listed is `ambient`: the air's temperature, so it neither warms nor cools anything. The
 other steps are fixed temperatures, so a `warm` part warms cool air but cools air hotter than a body.
 
@@ -429,12 +433,53 @@ light = """
 ```
 
 A frame can reuse another frame's grid with `light_from`, and the grids may instead live in a
-companion file beside the sprite. The engine works out the lights from the lit pixels, so a light
-moves and animates with its sprite; nothing places a light by coordinates. The rest is still being
-decided with the owner, one question at a time: how glow and cast light relate, the companion
-file's form, how the grid becomes lights, their reach and type, the scene's settings, gameplay light
-from the grid, animation, caching, authoring, the version, lights attached in code, and whether `0`
+companion file beside the sprite (below). The engine works out the lights from the lit pixels, so a light
+moves and animates with its sprite; nothing places a light by coordinates. Each patch of touching
+lit pixels becomes one light, as bright as its brightest pixel, at its bright center (decided: it
+looked best in the forest; one light per pixel, or a patch at its average brightness, stay as
+options). Glow and cast light stay separate (decided): glow is how bright a pixel looks itself, the
+grid is what it casts, so a firefly's body can glow without lighting anything and a lamp's bulb can
+light a room without glowing. A light's type and reach are set per palette color, as glow is
+(decided):
+
+```toml
+[lighting.light_type]
+y = "incandescent"
+
+[lighting.light_radius]
+y = 48
+```
+
+A type (incandescent, fluorescent, candle, firefly, LED, screen glow) sets the light's color, shape
+and flicker only; it never makes anything hot. A light can throb two ways (decided): by painting a
+different grid in each frame (or, later, key frames that the engine fills in between), or by a pulse
+effect the game asks the engine for. The file holds a sprite's starting light; a game can change one
+sprite's light while playing (breaking one lamp never darkens the others from the same file), and
+can add effects such as the pulse. The game's own light (later) follows the file and the game's
+changes, never the effects, which are graphics only. Previews show the file as written. The scene's ambient light and overall brightness are set in the game's code for now, and
+will move into level files when the engine has them. The rest is still being decided with the owner,
+one question at a time: the companion file's form, gameplay light from the grid, caching, authoring, the version, lights attached in code, and whether `0`
 and `█` differ in a grid.
+
+## Sprite file names and companion files (planned, the layout still being shaped)
+
+Sprite files will be named `<name>.gg.toml`, for example `ember.gg.toml`; files named plain
+`ember.toml` keep loading. Parts of a sprite can live in companion files beside it, found by name, so
+nothing has to list them:
+
+| File | Holds |
+|---|---|
+| `ember.gg.toml` | the sprite: its colors, frames and timing |
+| `ember.gg.lighting.toml` | light grids, light type and reach, glow, shine, depth |
+| `ember.gg.physics.toml` | heat (later other physics) |
+| `ember.gg.hitbox.toml` | hitboxes |
+| `ember.gg.states.toml` | animation transitions |
+| `ember.gg.swatches.toml` | swatch sets |
+
+Each file starts with its own `[glitchygames]` header saying what it is and which sprite it belongs
+to. Colors and frames are defined only in the main file; a companion refers to them (frames by their
+animation name and frame number). Each section lives in one file only. The details are still being
+decided with the owner.
 
 ## Other tables in a sprite file
 

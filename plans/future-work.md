@@ -2256,6 +2256,15 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
   - the invariant: `glitchygames verify` (or a shared check) replays every golden and bundled demo
     with each presentation option at each value and requires no divergence, so a gameplay option
     mislabeled as presentation is caught.
+- **Light key frames in sprite files** (the owner, 2026-11-25: designed, built "eventually"): the sprite
+  light-data plan's 2.9d: `[animation.frame.lighting]` glyph = level per key frame, frames between
+  computed once at load, `keyframe_blend` (`linear`, `hold`) and `keyframe_rounding` (`nearest`, `up`,
+  `down`, `earlier`, `later`); the file's key frames sit below game logic's `set_level` (its 2.9c).
+- **A level's lighting in its scene or map file** (the owner, 2026-11-25, the sprite light-data
+  plan's 10b question 5: "Agree"). The scene's ambient and `brightness_scale` live in the scene's code
+  (`LightSet`) for now; when the engine gets map or scene files (the tilemap plan's map file kind), they
+  move there (for example a `[lighting.ambient]` table), so a level's lighting ships with its map.
+  Per-sprite `set_ambient` stays in code.
 - **Light as a true physics source that can affect gameplay** (the owner, 2026-11-24: "a TODO that
   makes light a true physics source that can affect gameplay").
   - **Today:** lighting (`src/glitchygames/lighting/`) only draws: it changes a sprite's pixels just
