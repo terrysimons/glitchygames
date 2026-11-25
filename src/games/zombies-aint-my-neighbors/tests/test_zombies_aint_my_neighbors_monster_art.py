@@ -29,7 +29,11 @@ from zombies_aint_my_neighbors.art import (
     weapon_rig,
     zombie_rig,
 )
-from zombies_aint_my_neighbors.art.palettes import CLOTHES_RAMP
+from zombies_aint_my_neighbors.art.palettes import (
+    CLOTHES_RAMP,
+    OLD_TRANSPARENCY_KEY_GLYPH,
+    TRANSPARENT,
+)
 
 SPRITES_DIRECTORY = Path(build.__file__).resolve().parents[1] / 'sprites'
 FACINGS = ('down', 'up', 'left')
@@ -63,8 +67,8 @@ BOM_TV_TRANSITIONS = frozenset({
     ('smashed-spawn', 'smashed-static', 'animation_complete'),
 })
 BOM_TV_HITBOX = {'offset_x': 4, 'offset_y': 12, 'width': 40, 'height': 32}
-# The intact TV's frames as feature plan 5 drew them (sha256 of their rows): damage stages are
-# added beside them, never drawn over them
+# The intact TV's frames as feature plan 5 drew them (sha256 of their rows, written with the old
+# '.' key): damage stages are added beside them, never drawn over them
 INTACT_TV_FINGERPRINT = '2674e988412580cf7231e6aadc92d8f1f73999c6dbab7ec8c9d761e0db7d62e7'
 # Props BOM, the Channel Changer: one frame per drawn facing, its whole canvas as its hitbox
 BOM_CHANNEL_CHANGER = {f'held_{facing}': (1, 0.08, True) for facing in FACINGS}
@@ -231,7 +235,7 @@ def test_a_neighbor_has_one_facing(name):
 def test_the_saved_figure_leaves_from_the_feet_up():
     """Each frame of saved draws fewer cells in the bottom half than the one before."""
     frames = neighbor_rig.saved_frames()['saved']
-    lower = [sum(row.count('.') for row in grid[24:]) for grid in frames]
+    lower = [sum(row.count(TRANSPARENT) for row in grid[24:]) for grid in frames]
 
     assert all(later >= earlier for earlier, later in itertools.pairwise(lower))
 
@@ -257,7 +261,7 @@ def test_the_laser_pointers_tip_is_its_red_cell(facing):
 def test_the_laser_pointer_is_centred_on_the_hand():
     """The grip is the canvas's centre on every facing: drawn there."""
     for name, (grid,) in weapon_rig.laser_pointer_frames().items():
-        assert grid[6][6] != '.', name
+        assert grid[6][6] != TRANSPARENT, name
 
 
 def test_the_dot_has_no_outline_and_flickers():
@@ -287,8 +291,9 @@ def test_the_intact_tv_is_drawn_as_before():
     """Adding damage stages leaves the intact TV's frames as feature plan 5 drew them."""
     frames = tv_rig.tv_frames()
     rows = '\n'.join(row for name in ('static', 'spawn') for grid in frames[name] for row in grid)
+    rows_with_the_old_key = rows.replace(TRANSPARENT, OLD_TRANSPARENCY_KEY_GLYPH)
 
-    assert hashlib.sha256(rows.encode()).hexdigest() == INTACT_TV_FINGERPRINT
+    assert hashlib.sha256(rows_with_the_old_key.encode()).hexdigest() == INTACT_TV_FINGERPRINT
 
 
 def test_each_damage_stage_looks_different_from_the_one_before():
@@ -314,7 +319,7 @@ def test_the_remote_tip_is_its_led(facing):
 def test_the_remote_is_centred_on_the_hand():
     """The hand point is the canvas's centre on every facing: the grip's cells are drawn there."""
     for name, (grid,) in weapon_rig.channel_changer_frames().items():
-        assert grid[6][6] != '.', name
+        assert grid[6][6] != TRANSPARENT, name
 
 
 @pytest.mark.parametrize('name', SPRITES)

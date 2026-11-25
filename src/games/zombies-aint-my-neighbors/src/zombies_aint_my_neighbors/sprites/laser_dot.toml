@@ -24,32 +24,32 @@ loop = true
 namespace = "glow"
 frame_index = 0
 pixels = """
-........
-..aAAA..
-.aABbbA.
-.ABCBcb.
-.AbBccb.
-.Abccbb.
-..Abbb..
-........
+████████
+██aAAA██
+█aABbbA█
+█ABCBcb█
+█AbBccb█
+█Abccbb█
+██Abbb██
+████████
 """
 
 [[animation.frame]]
 namespace = "glow"
 frame_index = 1
 pixels = """
-..aAAA..
-.aAAAAA.
+██aAAA██
+█aAAAAA█
 aAbBBbAA
 AABCBBAA
 AABBBBbA
 AAbBBbbA
-.AAAbbb.
-..AAAA..
+█AAAbbb█
+██AAAA██
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

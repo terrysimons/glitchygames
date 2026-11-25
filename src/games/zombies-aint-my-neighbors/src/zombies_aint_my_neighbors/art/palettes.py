@@ -14,10 +14,16 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
+
 type Colour = tuple[int, int, int]
 
-# The rig's palette characters, the same for every kid
-TRANSPARENT: Final = '.'
+# The rig's palette characters, the same for every kid; transparency is the engine's key glyph,
+# ``█`` (plans/2026-11-25-sprite-cleanup.md, Task 4)
+TRANSPARENT: Final = TRANSPARENCY_KEY_GLYPH
+# The glyph the key used before it moved to ``█``: no shaded color is ever given it, so no file
+# reads it as the old key (and the colors keep the glyphs they had before the move)
+OLD_TRANSPARENCY_KEY_GLYPH: Final = '.'
 OUTLINE: Final = 'O'
 SKIN_LIGHT: Final = 'a'
 SKIN: Final = 'b'

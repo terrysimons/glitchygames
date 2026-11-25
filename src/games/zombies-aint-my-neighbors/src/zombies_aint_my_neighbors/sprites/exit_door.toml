@@ -24,25 +24,25 @@ loop = true
 namespace = "closed"
 frame_index = 0
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
-hhhHIiiIjllkq......................rllkhhhIiiijj
-hhhHiiiIjllkq......................rllkhhhiiiijj
-hhhhiiiIjllkq......................rllkhhhiiiijj
-hhhhiiiIjllkn..N..N..N..N..N..N..N.rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
+hhhHIiiIjllkq██████████████████████rllkhhhIiiijj
+hhhHiiiIjllkq██████████████████████rllkhhhiiiijj
+hhhhiiiIjllkq██████████████████████rllkhhhiiiijj
+hhhhiiiIjllkn██N██N██N██N██N██N██N█rllkhhhiiiijj
 hhhhiIiIjllkaNNaNNaNNaNNaNNaNNaNNaNQllkhhhiIiijj
-hhhhiiiIjllknn.Nn.Nn.Nn.Nn.Nn.Nn.NnQllkhhhiiiijj
+hhhhiiiIjllknn█Nn█Nn█Nn█Nn█Nn█Nn█NnQllkhhhiiiijj
 hhhhiiiIjllkabNabNabNabNabNabNabNabnllkhhhiiiijj
 hhhHiiiIjllkabnabnabnabnabnabnabnabnllkhhhiiiijj
 hhhiiiiIjllkabnabnabnabnabnabnabnabnllkhhiiiiIjj
@@ -68,10 +68,10 @@ hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
 hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
 hhiiiIjjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiIjjjj
 hhiiiijjjllkbcnbcnbcnbcnbcnbcnbcnbcnllkhHiiijjjj
-hhiiiijjjllknn.Nn.Nn.Nn.Nn.Nn.Nn.NnQllkhHiiijjjj
-hhiIiijjjllkq......................rllkhHIiijjjj
-hhiiiijjjllkq......................rllkhHiiijjJj
-PhHiiijjjQlq........................rlphHiiijjjp
+hhiiiijjjllknn█Nn█Nn█Nn█Nn█Nn█Nn█NnQllkhHiiijjjj
+hhiIiijjjllkq██████████████████████rllkhHIiijjjj
+hhiiiijjjllkq██████████████████████rllkhHiiijjJj
+PhHiiijjjQlq████████████████████████rlphHiiijjjp
 """
 
 [[animation]]
@@ -83,19 +83,19 @@ loop = false
 namespace = "opening"
 frame_index = 0
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
 hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
 hhhHiiiIjllkoFgggggggggggggggggggggollkhhhiiiijj
 hhhhiiiIjllkFgggggggggggggggggggggggllkhhhiiiijj
@@ -130,26 +130,26 @@ hhiiiijjjllkbcgbcgbcFFggggggbcgbcgbcllkhHiiijjjj
 hhiiiijjjllkgFggFggFFggggggggFggFgggllkhHiiijjjj
 hhiIiijjjllkggggggggggggggggggggggggllkhHIiijjjj
 hhiiiijjjllkoggggggggggggggggggggggollkhHiiijjJj
-PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
+PhHiiijjjQlq█Oooooooooooooooooooooo█rlphHiiijjjp
 """
 
 [[animation.frame]]
 namespace = "opening"
 frame_index = 1
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
 hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
 hhhHiiiIjllkoEffffffffEeeeeeeeeeEffollkhhhiiiijj
 hhhhiiiIjllkEffffffffEEeeeeeeeeeffffllkhhhiiiijj
@@ -184,26 +184,26 @@ hhiiiijjjllkbcfbEeeeeeeeeeffffffbcfbllkhHiiijjjj
 hhiiiijjjllkfEfEeeeeeeeeeEfffffffEffllkhHiiijjjj
 hhiIiijjjllkffffEeeeeeeeEfffffffffffllkhHIiijjjj
 hhiiiijjjllkofffEeeeeeeeEffffffffffollkhHiiijjJj
-PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
+PhHiiijjjQlq█Oooooooooooooooooooooo█rlphHiiijjjp
 """
 
 [[animation.frame]]
 namespace = "opening"
 frame_index = 2
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
 hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
 hhhHiiiIjllkoDeeeeeeeeDdddddddddDeeollkhhhiiiijj
 hhhhiiiIjllkDeeeeeeeeDDdddddddddDeeellkhhhiiiijj
@@ -238,7 +238,7 @@ hhiiiijjjllkeeeeedddddddddeeeeeeeeeellkhHiiijjjj
 hhiiiijjjllkeeeeDddddddddDeeeeeeeeeellkhHiiijjjj
 hhiIiijjjllkeeeeDdddddddDeeeeeeeeeeellkhHIiijjjj
 hhiiiijjjllkoeeeDdddddddDeeeeeeeeeeollkhHiiijjJj
-PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
+PhHiiijjjQlq█Oooooooooooooooooooooo█rlphHiiijjjp
 """
 
 [[animation]]
@@ -250,19 +250,19 @@ loop = true
 namespace = "open"
 frame_index = 0
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
 hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
 hhhHiiiIjllkoDeeeeeeeeDdddddddddDeeollkhhhiiiijj
 hhhhiiiIjllkDeeeeeeeeDDdddddddddDeeellkhhhiiiijj
@@ -297,26 +297,26 @@ hhiiiijjjllkeeeeedddddddddeeeeeeeeeellkhHiiijjjj
 hhiiiijjjllkeeeeDddddddddDeeeeeeeeeellkhHiiijjjj
 hhiIiijjjllkeeeeDdddddddDeeeeeeeeeeellkhHIiijjjj
 hhiiiijjjllkoeeeDdddddddDeeeeeeeeeeollkhHiiijjJj
-PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
+PhHiiijjjQlq█Oooooooooooooooooooooo█rlphHiiijjjp
 """
 
 [[animation.frame]]
 namespace = "open"
 frame_index = 1
 pixels = """
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-................................................
-........NNNNN......................NNNNN........
-.PPPPPPNcccccN....................NcccccNPPPPPP.
-PGhhHiiijQlnn......................NQlnhhhHiiiIP
-GGhhHiiijKlkq......................rKlkhhhHiiiIj
-GhhhiiiIjllkq......................rllkhhhiiiijj
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████████████████████████████████████████████
+████████NNNNN██████████████████████NNNNN████████
+█PPPPPPNcccccN████████████████████NcccccNPPPPPP█
+PGhhHiiijQlnn██████████████████████NQlnhhhHiiiIP
+GGhhHiiijKlkq██████████████████████rKlkhhhHiiiIj
+GhhhiiiIjllkq██████████████████████rllkhhhiiiijj
 hhhHIiiIjllkqOOOOOOOOOOOOOOOOOOOOOOQllkhhhIiiijj
 hhhHiiiIjllkoEffffffffEeeeeeeeeeEffollkhhhiiiijj
 hhhhiiiIjllkEffffffffEEeeeeeeeeeEfffllkhhhiiiijj
@@ -351,11 +351,11 @@ hhiiiijjjllkfffffeeeeeeeeeffffffffffllkhHiiijjjj
 hhiiiijjjllkffffEeeeeeeeeEffffffffffllkhHiiijjjj
 hhiIiijjjllkffffEeeeeeeeEfffffffffffllkhHIiijjjj
 hhiiiijjjllkofffEeeeeeeeEffffffffffollkhHiiijjJj
-PhHiiijjjQlq.Oooooooooooooooooooooo.rlphHiiijjjp
+PhHiiijjjQlq█Oooooooooooooooooooooo█rlphHiiijjjp
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

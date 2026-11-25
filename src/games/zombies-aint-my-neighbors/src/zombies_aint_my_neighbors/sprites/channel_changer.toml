@@ -24,18 +24,18 @@ loop = true
 namespace = "held_down"
 frame_index = 0
 pixels = """
-....FFFF....
-...FAABBF...
-..FAAeeBcF..
-..FAbbBcCf..
-..FAEbBECf..
-..FAABBcCf..
-..FAEbcECf..
-..FAABBcCf..
-..FAEBcECf..
-..FbbBccCf..
-...FBDDCf...
-....Fggf....
+████FFFF████
+███FAABBF███
+██FAAeeBcF██
+██FAbbBcCf██
+██FAEbBECf██
+██FAABBcCf██
+██FAEbcECf██
+██FAABBcCf██
+██FAEBcECf██
+██FbbBccCf██
+███FBDDCf███
+████Fggf████
 """
 
 [[animation]]
@@ -47,18 +47,18 @@ loop = true
 namespace = "held_up"
 frame_index = 0
 pixels = """
-....FGGF....
-...FADDBF...
-..FaAbbBcF..
-..FAbbBcCf..
-..FAEbBECf..
-..FAABBcCf..
-..FAEbcECf..
-..FAABBcCf..
-..FAEBcECf..
-..FbbBcCCf..
-...FBcCCf...
-....Ffff....
+████FGGF████
+███FADDBF███
+██FaAbbBcF██
+██FAbbBcCf██
+██FAEbBECf██
+██FAABBcCf██
+██FAEbcECf██
+██FAABBcCf██
+██FAEBcECf██
+██FbbBcCCf██
+███FBcCCf███
+████Ffff████
 """
 
 [[animation]]
@@ -70,22 +70,22 @@ loop = true
 namespace = "held_left"
 frame_index = 0
 pixels = """
-............
-............
-............
-...FFFFhhF..
-.GFaAABeecF.
+████████████
+████████████
+████████████
+███FFFFhhF██
+█GFaAABeecF█
 GdaAbbBBcCCF
 GDAAEBEBECCf
-.FAAbBBccCCf
-..FbBBBCCCf.
-...Fffffff..
-............
-............
+█FAAbBBccCCf
+██FbBBBCCCf█
+███Fffffff██
+████████████
+████████████
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255

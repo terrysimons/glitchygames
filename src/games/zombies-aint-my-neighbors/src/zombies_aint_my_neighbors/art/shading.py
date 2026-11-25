@@ -32,6 +32,7 @@ from zombies_aint_my_neighbors.art.palettes import (
     HAIR,
     HEADSET,
     MAGENTA,
+    OLD_TRANSPARENCY_KEY_GLYPH,
     OUTLINE,
     PANTS_RAMP,
     SHOES,
@@ -393,7 +394,11 @@ def shade_frames(
         {key for grids in keyed.values() for rows in grids for row in rows for key in row if key},
         key=_key_order,
     )
-    glyphs = iter(character for character in CORE_SPRITE_GLYPHS if character != TRANSPARENT)
+    glyphs = iter(
+        character
+        for character in CORE_SPRITE_GLYPHS
+        if character not in {TRANSPARENT, OLD_TRANSPARENCY_KEY_GLYPH}
+    )
     glyph_of_color: dict[Color, str] = {}
     glyph_of_key: dict[ToneKey, str] = {}
     for key in used:

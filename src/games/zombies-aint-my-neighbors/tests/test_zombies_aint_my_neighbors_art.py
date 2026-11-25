@@ -477,8 +477,8 @@ def test_a_still_must_name_its_animation_after_its_sprite():
             description='A still',
             tags=('prop',),
             hitbox={'offset_x': 0, 'offset_y': 0, 'width': 1, 'height': 1},
-            palette={'.': (255, 0, 255)},
-            frames={'still': (('.',),)},
+            palette={palettes.TRANSPARENT: (255, 0, 255)},
+            frames={'still': ((palettes.TRANSPARENT,),)},
             specs=(),
         )
 
@@ -567,19 +567,23 @@ def test_shading_keeps_every_frames_silhouette_and_its_size(look):
 
     shaded, palette = shading.shade_frames(frames=chosen, palette=look.palette)
 
-    assert palette['.'] == MAGENTA
+    key = palettes.TRANSPARENT
+    assert palette[key] == MAGENTA
     assert len(palette) <= EIGHT_BIT_PLUS_COLORS + 1
     for name, grids in chosen.items():
         for original, lit in zip(grids, shaded[name], strict=True):
-            assert [''.join('.' if c == '.' else 'x' for c in row) for row in lit] == [
-                ''.join('.' if c == '.' else 'x' for c in row) for row in original
+            assert [''.join(key if c == key else 'x' for c in row) for row in lit] == [
+                ''.join(key if c == key else 'x' for c in row) for row in original
             ]
 
 
 def test_shading_lights_from_the_upper_left():
     """On a flat disc of one color the upper-left rim comes out lighter than the lower right."""
     disc = tuple(
-        ''.join('h' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else '.' for x in range(12))
+        ''.join(
+            'h' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else palettes.TRANSPARENT
+            for x in range(12)
+        )
         for y in range(12)
     )
     palette = {**palettes.DEX.palette}
@@ -596,7 +600,8 @@ def test_shading_lights_from_the_upper_left():
 
 def test_shading_tints_the_outline_by_the_material_it_borders():
     """An outline pixel takes a tone of its neighbouring material; a lone one stays the outline."""
-    grid = ('.....', '.OOO.', '.ObO.', '.OOO.', '.....', 'O....')
+    drawn = ('.....', '.OOO.', '.ObO.', '.OOO.', '.....', 'O....')
+    grid = tuple(row.replace('.', palettes.TRANSPARENT) for row in drawn)
     palette = {**palettes.DEX.palette}
 
     shaded, colors = shading.shade_frames(frames={'x': [grid]}, palette=palette)
@@ -609,7 +614,10 @@ def test_shading_tints_the_outline_by_the_material_it_borders():
 def test_a_glow_is_never_shaded_darker_than_its_own_tone():
     """A glowing character keeps its tone on the shaded rim."""
     disc = tuple(
-        ''.join('w' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else '.' for x in range(12))
+        ''.join(
+            'w' if (x - 5.5) ** 2 + (y - 5.5) ** 2 <= 20 else palettes.TRANSPARENT
+            for x in range(12)
+        )
         for y in range(12)
     )
     palette = {**palettes.DEX.palette}
@@ -618,7 +626,7 @@ def test_a_glow_is_never_shaded_darker_than_its_own_tone():
     shaded, colors = shading.shade_frames(frames={'d': [disc]}, palette=palette, style=style)
 
     assert (
-        min(colors[c][0] for row in shaded['d'][0] for c in row if c != '.')
+        min(colors[c][0] for row in shaded['d'][0] for c in row if c != palettes.TRANSPARENT)
         >= (palettes.WHITE_COLOUR[0])
     )
 

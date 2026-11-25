@@ -24,54 +24,54 @@ loop = true
 namespace = "fly"
 frame_index = 0
 pixels = """
-.....gg.....
-...ggBAgg...
-..gcbBbcbg..
-.gaABbBACBg.
-.gBBFFFFbBF.
+█████gg█████
+███ggBAgg███
+██gcbBbcbg██
+█gaABbBACBg█
+█gBBFFFFbBF█
 gCcBFeeFAcbg
 gcccFeeFBccF
-.gABFFFFaAF.
-.gcACCBaAAF.
-..gAcccAAF..
-...gFcBFF...
-.....gF.....
+█gABFFFFaAF█
+█gcACCBaAAF█
+██gAcccAAF██
+███gFcBFF███
+█████gF█████
 """
 
 [[animation.frame]]
 namespace = "fly"
 frame_index = 1
 pixels = """
-.....gg.....
-...ggAbgg...
-..gCcBAbAg..
-.gcBdccAbCg.
-.gcCFFFFAcF.
+█████gg█████
+███ggAbgg███
+██gCcBAbAg██
+█gcBdccAbCg█
+█gcCFFFFAcF█
 gbBBFEfFaAbg
 gCCBFffFAbbF
-.gBCFFFFabF.
-.gABCBcAcbF.
-..gbccCBCF..
-...gFCbFF...
-.....gF.....
+█gBCFFFFabF█
+█gABCBcAcbF█
+██gbccCBCF██
+███gFCbFF███
+█████gF█████
 """
 
 [[animation.frame]]
 namespace = "fly"
 frame_index = 2
 pixels = """
-.....gg.....
-...ggAAgg...
-..gbbbBcBg..
-.gBcbAcccCg.
-.gACFFFFCBF.
+█████gg█████
+███ggAAgg███
+██gbbbBcBg██
+█gBcbAcccCg█
+█gACFFFFCBF█
 gABbFDDFbbbg
 gAbAFDDFaAAF
-.gbbFFFFABF.
-.gbBcAAbBcF.
-..gBcCCbBF..
-...gFdCFF...
-.....gF.....
+█gbbFFFFABF█
+█gbBcAAbBcF█
+██gBcCCbBF██
+███gFdCFF███
+█████gF█████
 """
 
 [[animation]]
@@ -83,40 +83,40 @@ loop = false
 namespace = "fizzle"
 frame_index = 0
 pixels = """
-......i.....
-...h.ifi....
-..hehfHGg...
-...h.iGeag..
-..h....hF...
-.heh........
-..h.........
-.......h....
-......heh...
-.......h....
-............
-............
+██████i█████
+███h█ifi████
+██hehfHGg███
+███h█iGeag██
+██h████hF███
+█heh████████
+██h█████████
+███████h████
+██████heh███
+███████h████
+████████████
+████████████
 """
 
 [[animation.frame]]
 namespace = "fizzle"
 frame_index = 1
 pixels = """
-............
-............
-............
-............
-............
-.........i..
-........ifi.
-.........i..
-....i.......
-...ifi......
-....ifi.....
-.....i......
+████████████
+████████████
+████████████
+████████████
+████████████
+█████████i██
+████████ifi█
+█████████i██
+████i███████
+███ifi██████
+████ifi█████
+█████i██████
 """
 
 [colors]
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
 blue = 255
