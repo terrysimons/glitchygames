@@ -146,9 +146,15 @@ WINDOW_HEIGHT_PER_SCALE_STEP: Final = 160
 # at scale 1, cut off, measured 2026-11-24; the owner chose this fix)
 DEFAULT_WINDOW_SIZE: Final = FitScreen(aspect=(16, 9))
 
-# Pixels per second
-WALK_SPEED: Final = 140.0
-FLY_SPEED: Final = 260.0
+# Every distance and speed is in native pixels, the forest's pixels at 1x, multiplied by the
+# owl's scale (the forest is placed by the same rule: mascot_demo.forest), so the owl moves by
+# the same share of itself, the forest and the window at every window size. In screen pixels,
+# 140 and 260 per second, the owl was 6 times faster at 1x than at 6x, relative to itself
+# (the owner, 2026-11-24: "Nixie walks a lot faster in 320x200 vs 1920x1080").
+# Native pixels per second: 140 / 6 and 260 / 6 exactly, so at 6x the owl moves as it did, 140
+# and 260 screen pixels per second
+WALK_SPEED_NATIVE: Final = 70 / 3
+FLY_SPEED_NATIVE: Final = 130 / 3
 
 # Text: its point size follows the owl's scale, this many points per step (24 at 6x, 12 at 3x, the
 # names' size at the demo's first 800x480 window), so the text keeps its proportion to the owl
@@ -158,8 +164,12 @@ FONT_POINTS_PER_SCALE_STEP: Final = 4
 # The smallest point size the demo draws text at, however small the window and whatever
 # --font-size says (applied after --font-size's scaling)
 MINIMUM_FONT_SIZE: Final = 10
-MARGIN: Final = 8
-LINE_SPACING: Final = 4
+# The help text's offset from the window's corner and the space between its lines, in native
+# pixels (times the owl's scale: 6 screen pixels each at 6x, where they were 8 and 4; whole
+# native pixels, so each is the same share of the window at every scale step). The text's size
+# keeps its own rule (FONT_POINTS_PER_SCALE_STEP)
+MARGIN_NATIVE: Final = 1
+LINE_SPACING_NATIVE: Final = 1
 # Screen pixels between the owl's figure and its name per step of the owl's scale: two of the
 # owl's own pixels at any scale (6 at 3x, as the fixed gap was; 12 at 6x). A fixed 6 pixels let
 # the 24-point names at 6x cover the pixels some frames draw below the figure (2026-11-24)
@@ -353,10 +363,15 @@ class Game(Scene):
             )
             for line_number, line in enumerate(LEGEND_LINES)
         ]
+        margin = MARGIN_NATIVE * self.owl_scale
+        line_spacing = LINE_SPACING_NATIVE * self.owl_scale
         for line_number, legend_line in enumerate(self.legend_lines):
             self.all_sprites.change_layer(legend_line, TEXT_LAYER)
             legend_line.place(
-                topleft=(MARGIN, MARGIN + line_number * (self.font.get_linesize() + LINE_SPACING))
+                topleft=(
+                    margin,
+                    margin + line_number * (self.font.get_linesize() + line_spacing),
+                )
             )
         self.show_active_owl(restart=True)
 
@@ -502,7 +517,7 @@ class Game(Scene):
             self.move(
                 horizontal=horizontal,
                 vertical=vertical,
-                speed=FLY_SPEED if flying else WALK_SPEED,
+                native_speed=FLY_SPEED_NATIVE if flying else WALK_SPEED_NATIVE,
                 dt=dt,
             )
         elif flying:
@@ -515,7 +530,7 @@ class Game(Scene):
             self.emote_name = None
         self.show_active_owl(restart=False)
 
-    def move(self: Self, *, horizontal: int, vertical: int, speed: float, dt: float) -> None:
+    def move(self: Self, *, horizontal: int, vertical: int, native_speed: float, dt: float) -> None:
         """Move the owl toward a direction, keeping any owl's frame and name on the screen.
 
         A diagonal is as fast as a straight line (the direction is normalized). The limits are
@@ -526,11 +541,12 @@ class Game(Scene):
         Args:
             horizontal: -1, 0 or 1 (right is positive).
             vertical: -1, 0 or 1 (down is positive).
-            speed: Pixels per second.
+            native_speed: Native pixels per second (times the owl's scale on screen).
             dt: The frame's seconds.
 
         """
         length = math.hypot(horizontal, vertical)
+        speed = native_speed * self.owl_scale
         largest_width, largest_height = self.largest_frame
         half_width = max(largest_width * self.owl_scale, self.widest_name) / 2
         half_height = largest_height * self.owl_scale / 2

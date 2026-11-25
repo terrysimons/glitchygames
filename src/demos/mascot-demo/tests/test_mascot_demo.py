@@ -45,6 +45,13 @@ if TYPE_CHECKING:
 DEMO_DISPLAY_SIZE = (1728, 972)
 SMALL_DISPLAY_SIZE = (800, 480)
 FRAME_SECONDS = 0.1
+# Windows at exactly 1x, 3x and 6x the forest's 320 by 180 native pixels (one scale step per 160
+# pixels of window height): a distance in native pixels is the same fraction of each
+SCALE_STEP_WINDOWS = ((320, 180), (960, 540), (1920, 1080))
+# The owl's speeds in the 1920 by 1080 window (6x), screen pixels per second, as they were before
+# speeds were given in native pixels: every scale moves the owl by the same share of the window
+SIX_TIMES_WALK_SPEED = 140
+SIX_TIMES_FLY_SPEED = 260
 # Flying diagonally from one edge of the 1728 by 972 window to the other takes under 200 frames
 EDGE_TO_EDGE_FRAMES = 200
 # Playing an animation out steps finer than any frame's duration, so none is skipped over
@@ -514,7 +521,9 @@ def test_walking_moves_the_owl_by_speed_times_dt(scene: mascot_demo.Game) -> Non
 
     frame(scene, seconds=0.1)
 
-    assert scene.position_x - start[0] == pytest.approx(mascot_demo.game.WALK_SPEED * 0.1)
+    assert scene.position_x - start[0] == pytest.approx(
+        SIX_TIMES_WALK_SPEED / 6 * scene.owl_scale * 0.1
+    )
     assert scene.position_y == start[1]
     assert scene.active_owl.rect.centerx == round(scene.position_x)
 
@@ -527,7 +536,68 @@ def test_a_diagonal_is_as_fast_as_a_straight_line(scene: mascot_demo.Game) -> No
     frame(scene, seconds=0.1)
 
     travelled = math.hypot(scene.position_x - start[0], scene.position_y - start[1])
-    assert travelled == pytest.approx(mascot_demo.game.WALK_SPEED * 0.1)
+    assert travelled == pytest.approx(SIX_TIMES_WALK_SPEED / 6 * scene.owl_scale * 0.1)
+
+
+def scene_on_window(size: tuple[int, int]) -> mascot_demo.Game:
+    """Return the demo's scene on a new window of that size (the canvas shown), nothing held.
+
+    Returns:
+        The scene.
+
+    """
+    show_canvas_on_new_display(size=size)
+    hold()
+    return mascot_demo.Game(options={})
+
+
+@pytest.mark.parametrize(
+    ('fly', 'six_times_speed'),
+    [(False, SIX_TIMES_WALK_SPEED), (True, SIX_TIMES_FLY_SPEED)],
+    ids=['walking', 'flying'],
+)
+def test_the_owl_crosses_the_same_share_of_the_window_at_every_scale(
+    *, fly: bool, six_times_speed: int
+) -> None:
+    """In the same served time the owl crosses the same fraction of the window's width.
+
+    At 1x, 3x and 6x: speeds are native pixels per second times the owl's scale, so the owl
+    moves as fast relative to itself, the forest and the window at 1x as at 6x (before, a speed
+    in screen pixels made it 6 times faster at 1x than at 6x).
+    """
+    shares = []
+    for size in SCALE_STEP_WINDOWS:
+        scene = scene_on_window(size)
+        start_x = scene.position_x
+        hold(pygame.KSCAN_RIGHT, fly=fly)
+        for _ in range(10):
+            frame(scene, seconds=0.1)
+        shares.append((scene.position_x - start_x) / scene.screen_width)
+
+    # One second at 6x covers the speed's pixels of 1920; every scale covers the same share
+    assert shares == pytest.approx([six_times_speed / 1920] * len(SCALE_STEP_WINDOWS))
+
+
+def test_the_help_text_margin_is_the_same_share_of_the_window_at_every_scale() -> None:
+    """The legend's offset from the corner and its line spacing are the same share of the window.
+
+    At 1x, 3x and 6x, measured on the legend as drawn: its first line's left and top, and the
+    space between its first two lines beyond the font's line height.
+    """
+    measured = []
+    for size in SCALE_STEP_WINDOWS:
+        scene = scene_on_window(size)
+        first_line, second_line = scene.legend_lines[:2]
+        spacing = second_line.rect.top - first_line.rect.top - scene.font.get_linesize()
+        width, height = size
+        measured.append((
+            first_line.rect.left / width,
+            first_line.rect.top / height,
+            spacing / height,
+        ))
+
+    assert all(margins == pytest.approx(measured[0]) for margins in measured)
+    assert all(share > 0 for share in measured[0])
 
 
 def test_flying_is_faster_than_walking(scene: mascot_demo.Game) -> None:
