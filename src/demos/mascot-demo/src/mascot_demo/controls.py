@@ -106,6 +106,9 @@ EMOTE_SCANCODES: Final[tuple[int, ...]] = (
 # Read-only: process state no code may change (tests/test_process_state_guard.py)
 EMOTE_OF_SCANCODE: Final = MappingProxyType(dict(zip(EMOTE_SCANCODES, EMOTE_NAMES, strict=True)))
 SWITCH_SCANCODE: Final = pygame.KSCAN_TAB
+# The floor light's switch (graphics only; F is bound by no other control and by nothing in the
+# engine, whose own keys are Esc, Q, the backtick and F3 and F4)
+FLOOR_LIGHT_SCANCODE: Final = pygame.KSCAN_F
 
 # The fly key: held with a direction the owl flies that way, held alone it hovers in place
 FLY_SCANCODE: Final = pygame.KSCAN_SPACE

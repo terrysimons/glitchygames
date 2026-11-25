@@ -25,9 +25,10 @@ holds today, with that still camera, and only with it:
 All three wait for the part that makes the owl a world sprite and moves the camera (the larger
 forest of the design's 5.1).
 
-Layers, back to front (``LayeredDirty`` layers, ``FIXED_LAYERS`` then ``MIDDLE_FIRST_LAYER``):
-the backdrop; the far trunks; the clearing floor; then one depth-sorted layer holding the owl,
-the firefly (placed by the next part, with its light) and the near trunk, stump, ferns and leaf
+Layers, back to front (``LayeredDirty`` layers, ``FIXED_LAYER_OF`` then ``MIDDLE_FIRST_LAYER``):
+the backdrop; the floor light cut from it around the firefly (``FLOOR_LIGHT_LAYER``,
+``mascot_demo.floor_light``); the far trunks; the clearing floor; then one depth-sorted layer
+holding the owl, the firefly (``mascot_demo.firefly``) and the near trunk, stump, ferns and leaf
 cluster. ``depth_sort`` gives each sprite of that layer a layer of its own by the y of its base,
 lowest base farthest back, run each frame after movement: the owl is drawn in front of a trunk
 when its feet are below the trunk's foot, behind it when above. The engine has no depth sort;
@@ -44,6 +45,7 @@ import enum
 import math
 import operator
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Self
 
 from pydantic import BaseModel, ConfigDict
@@ -113,14 +115,17 @@ FOREST_PIECES: Final[tuple[ForestPiece, ...]] = (
     ForestPiece(name='firefly', layer=ForestLayer.MIDDLE, lit_in_mode_a=True),
 )
 
-# The group layers of the fixed forest layers, back to front: a piece's layer is its index here
-FIXED_LAYERS: Final[tuple[ForestLayer, ...]] = (
-    ForestLayer.BACKDROP,
-    ForestLayer.FAR,
-    ForestLayer.FLOOR,
-)
+# The group layers, back to front: the backdrop, the floor light cut from it (between the
+# backdrop and everything standing on it), the far trunks and the floor pieces. Read-only:
+# process state no code may change (tests/test_process_state_guard.py)
+FLOOR_LIGHT_LAYER: Final = 1
+FIXED_LAYER_OF: Final = MappingProxyType({
+    ForestLayer.BACKDROP: 0,
+    ForestLayer.FAR: 2,
+    ForestLayer.FLOOR: 3,
+})
 # The depth-sorted layer's sprites take the group layers from this one up, one each, by base y
-MIDDLE_FIRST_LAYER: Final = len(FIXED_LAYERS)
+MIDDLE_FIRST_LAYER: Final = 4
 # The text (the owl's name, the legend) is drawn over everything: far above any middle layer
 # (the middle layer takes one group layer per sprite, a dozen today)
 TEXT_LAYER: Final = 1000
@@ -305,6 +310,28 @@ def mirrored_index(*, index: int, length: int) -> int:
     return folded if folded < length else 2 * length - 1 - folded
 
 
+def pixel_block(*, text: str) -> tuple[list[str], int, int]:
+    """Find a static sprite file's pixel rows, laid out as the engine's writer lays them out.
+
+    Args:
+        text: The sprite file's text (static: its pixels in ``[sprite]``).
+
+    Returns:
+        The text's lines, the index of the first pixel row and the index just past the last.
+
+    Raises:
+        BackdropTextError: If the text has no pixels block laid out as the engine's writer
+            lays it out (an opening line ``pixels = \"\"\"`` and a closing line of quotes).
+
+    """
+    lines = text.split('\n')
+    if PIXELS_OPENING not in lines or PIXELS_CLOSING not in lines:
+        message = 'backdrop: no pixels block laid out as the engine writes it'
+        raise BackdropTextError(message)
+    first_row = lines.index(PIXELS_OPENING) + 1
+    return lines, first_row, lines.index(PIXELS_CLOSING, first_row)
+
+
 def mirrored_backdrop_text(*, text: str, columns: int, rows: int) -> str:
     """Return the backdrop's sprite file text grown by mirror images of its own edges.
 
@@ -321,19 +348,11 @@ def mirrored_backdrop_text(*, text: str, columns: int, rows: int) -> str:
         rows: Rows to add on each side (any number).
 
     Returns:
-        The grown text (the same text when both are 0).
-
-    Raises:
-        BackdropTextError: If the text has no pixels block laid out as the engine's writer
-            lays it out (an opening line ``pixels = \"\"\"`` and a closing line of quotes).
+        The grown text (the same text when both are 0); ``pixel_block`` refuses text with no
+        pixels block laid out as the engine's writer lays it out (``BackdropTextError``).
 
     """
-    lines = text.split('\n')
-    if PIXELS_OPENING not in lines or PIXELS_CLOSING not in lines:
-        message = 'backdrop: no pixels block laid out as the engine writes it'
-        raise BackdropTextError(message)
-    first_row = lines.index(PIXELS_OPENING) + 1
-    end_row = lines.index(PIXELS_CLOSING, first_row)
+    lines, first_row, end_row = pixel_block(text=text)
     pixel_rows = lines[first_row:end_row]
     width = len(pixel_rows[0])
     pixel_rows = [
@@ -368,6 +387,25 @@ def forest_piece_named(*, name: str) -> ForestPiece:
     raise UnknownForestPieceError(message)
 
 
+def backdrop_text(*, scale: int, window_size: tuple[int, int]) -> str:
+    """Return the backdrop's sprite file text grown by its mirrored margins for the window.
+
+    The one source of the backdrop's pixels in the scene: the backdrop is loaded from it, and
+    the floor light is cut from it (``mascot_demo.floor_light``).
+
+    Args:
+        scale: The owl's scale.
+        window_size: The window's (width, height).
+
+    Returns:
+        The text (the committed file's when the scaled forest covers the window).
+
+    """
+    columns, rows = backdrop_margins(scale=scale, window_size=window_size)
+    text = (FOREST_DIRECTORY / 'backdrop.toml').read_text(encoding='utf-8')
+    return mirrored_backdrop_text(text=text, columns=columns, rows=rows)
+
+
 def load_forest(*, scale: int, window_size: tuple[int, int]) -> list[ForestPieceSprite]:
     """Load every piece of ``FOREST_LAYOUT`` as a world sprite at the owl's scale, placed.
 
@@ -385,17 +423,18 @@ def load_forest(*, scale: int, window_size: tuple[int, int]) -> list[ForestPiece
         ``forest_piece``, and the caller puts it on its layer (``group_layer_of``).
 
     """
-    margin_columns, margin_rows = backdrop_margins(scale=scale, window_size=window_size)
+    _, margin_rows = backdrop_margins(scale=scale, window_size=window_size)
     pieces: list[ForestPieceSprite] = []
     for placed in FOREST_LAYOUT:
         forest_piece = forest_piece_named(name=placed.piece_name)
         path = FOREST_DIRECTORY / f'{forest_piece.name}.toml'
-        text = path.read_text(encoding='utf-8')
         below_base = 0
         if forest_piece.layer is ForestLayer.BACKDROP:
-            text = mirrored_backdrop_text(text=text, columns=margin_columns, rows=margin_rows)
+            text = backdrop_text(scale=scale, window_size=window_size)
             # The bottom margin hangs below the backdrop's base
             below_base = margin_rows * scale
+        else:
+            text = path.read_text(encoding='utf-8')
         sprite = ForestPieceSprite(forest_piece=forest_piece)
         sprite.load_text(text=text, source_name=path.name, require_sprite_content=True)
         sprite.scale = scale
@@ -419,12 +458,12 @@ def group_layer_of(*, forest_piece: ForestPiece) -> int:
     own.
 
     Returns:
-        The layer: its index in ``FIXED_LAYERS``, or ``MIDDLE_FIRST_LAYER``.
+        The layer: its fixed layer's (``FIXED_LAYER_OF``), or ``MIDDLE_FIRST_LAYER``.
 
     """
     if forest_piece.layer is ForestLayer.MIDDLE:
         return MIDDLE_FIRST_LAYER
-    return FIXED_LAYERS.index(forest_piece.layer)
+    return FIXED_LAYER_OF[forest_piece.layer]
 
 
 def depth_sort(

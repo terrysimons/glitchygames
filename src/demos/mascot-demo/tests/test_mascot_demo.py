@@ -318,9 +318,9 @@ def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_de
 
 
 def test_the_legend_lists_every_control(scene: mascot_demo.Game) -> None:
-    """The legend sprites name the movement keys, Space, Tab, Shift+Tab, Esc and every emote."""
+    """The legend names the movement keys, Space, Tab, Shift+Tab, F, Esc and every emote."""
     text = ' '.join(line.text for line in scene.legend_lines)
-    for expected in ('Arrows', 'WASD', 'keypad', 'Space', 'Tab', 'Shift+Tab', 'Esc'):
+    for expected in ('Arrows', 'WASD', 'keypad', 'Space', 'Tab', 'Shift+Tab', 'F: floor', 'Esc'):
         assert expected in text
     for emote in ('happy', 'laugh', 'love', 'surprised', 'confused', 'sad'):
         assert emote in text

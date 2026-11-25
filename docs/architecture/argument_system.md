@@ -444,6 +444,7 @@ The other games add their own options the same way:
 | Paddle Slap | `src/games/paddleslap/src/paddleslap/__init__.py` | `-v, --version`, `-b, --balls` (int, default 1), `--ball-spawn-mode` (choice, default `paddle_only`) |
 | DT Demo | `src/demos/dt-demo/src/dt_demo/__init__.py` | `-v, --version` |
 | Sound Board Demo | `src/demos/sound-board-demo/src/sound_board_demo/__init__.py` | `-v, --version` |
+| Mascot Demo | `src/demos/mascot-demo/src/mascot_demo/game.py` | `-v, --version`, `--forest-floor-light {on,off}` (default `on`: the lit floor around the firefly; graphics only, never the game; the F key switches it while playing) |
 | Clockwork Keep | `src/games/clockwork-keep/src/clockwork_keep/game.py` | `--floor` (int, one of 0, 1, 2; default 0) |
 | Brave Adventurer (both editions) | `src/games/brave-adventurer/src/brave_adventurer_core/scene.py` | `-v, --version` |
 | Brave Adventurer's title screen | `src/games/brave-adventurer/src/brave_adventurer_modes/title.py` (`add_game_argument`; the launcher, `launcher.py`, reads `--game` before the engine's parser, which never sees it, and `TitleScene.args()` lists it in `-h`) | `--game {classic,papyrus}`, `-v, --version` |
