@@ -37,6 +37,7 @@ from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
     FONT_SYSTEM_THREE_VALUE_MEANING,
 )
+from glitchygames.input.action_map import DEFAULT_DEADZONE, ActionMap
 from glitchygames.input.devices import JOYSTICK_KIND, DeviceDescriptor
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_module_name, logical_name
@@ -140,6 +141,7 @@ from glitchygames.tracing import (
 )
 from tests.display_canvas import display_looks_entirely_black, real_display_surface
 from tests.harness import TEST_WINDOWS_HIDDEN, imported_engine_is_the_checkouts
+from tests.input.stand_in_devices import STAND_IN_STICK
 from tests.replay.replay_helpers import (
     failing_the_test,
     replay_through_engine,
@@ -167,6 +169,8 @@ from tests.world.test_gameplay_recording import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+
+    from glitchygames.events.base import JoyAxisEvent
 
 # Part 1's replay: stops at the first divergence or the last frame (a watched replay pauses)
 HEADLESS_REPLAY_OPTIONS = ReplayOptions(headless=True)
@@ -2311,6 +2315,165 @@ def record_on_a_window_of_another_size(*, mocker, path: Path) -> None:
         )
     finally:
         mocker.stop(window_manager)
+
+
+# The stick-drift session: the stand-in stick's axis 0 rests at STICK_DRIFT, a drift inside a
+# wide deadzone and outside the default one, from frame STICK_DRIFT_FRAME of
+# STICK_DRIFT_SESSION_FRAMES
+STICK_DRIFT_SESSION_FRAMES = 12
+STICK_DRIFT_FRAME = 4
+STICK_DRIFT = 0.2
+# The drift action's threshold: any position past the deadzone holds it
+STICK_DRIFT_THRESHOLD = 0.1
+# A deadzone that swallows STICK_DRIFT (the default, DEFAULT_DEADZONE 0.15, does not)
+WIDE_AXIS_DEADZONE = 0.3
+# Where the drift marker stands, and how far right it steps while the drift action is held
+STICK_DRIFT_MARKER_X = 20
+STICK_DRIFT_MARKER_STEP = 10
+
+
+class StickDriftScene(Scene):
+    """A stand-in game whose ``ActionMap`` follows ``--axis-deadzone``, as every game's should.
+
+    It builds its map with ``ActionMap.from_engine_options`` and feeds it the stand-in stick's
+    axis events; its marker steps right while ``drift_right`` (axis 0 past
+    ``STICK_DRIFT_THRESHOLD``, after the deadzone) is held, so a replay compares what the
+    deadzone decided.
+    """
+
+    NAME = 'Stick Drift'
+    VERSION = '1.0'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Build the action map from the run's options and add the marker."""
+        super().__init__(options=options, groups=groups)
+        self.actions = ActionMap.from_engine_options(self.options)
+        self.actions.bind('drift_right', controller_axis=(0, STICK_DRIFT_THRESHOLD))
+        self.marker = Marker(x=STICK_DRIFT_MARKER_X)
+        self.all_sprites.add(self.marker)
+
+    @override
+    def dt_tick(self, dt: float) -> None:
+        """Place the marker by whether the drift action is held."""
+        super().dt_tick(dt)
+        held = self.actions.is_held('drift_right')
+        self.marker.rect.x = STICK_DRIFT_MARKER_X + (STICK_DRIFT_MARKER_STEP if held else 0)
+        self.marker.dirty = 1
+        self.actions.begin_frame()
+
+    @override
+    def on_joy_axis_motion_event(self, event: JoyAxisEvent) -> None:
+        """Feed the stick's motion to the action map."""
+        self.actions.handle_event(event)
+
+
+def record_stick_drift(*, mocker, path: Path) -> None:
+    """Record the stick-drift session under the default deadzone, on the stand-in stick."""
+    # GameEngine._shutdown quits pygame; later tests on this worker still need it
+    mocker.patch('pygame.quit')
+    mocker.patch('pygame.display.quit')
+    script = InputScript()
+    script.at(
+        STICK_DRIFT_FRAME,
+        pygame.event.Event(
+            pygame.JOYAXISMOTION,
+            instance_id=STAND_IN_STICK.instance_id,
+            axis=0,
+            value=STICK_DRIFT,
+        ),
+    )
+    record_scripted_session(
+        scene_class=StickDriftScene,
+        script=script,
+        frame_count=STICK_DRIFT_SESSION_FRAMES,
+        path=path,
+        stand_in_devices=[STAND_IN_STICK],
+        random_seed=RANDOM_SEED,
+    )
+
+
+class TestRecordedAxisDeadzone:
+    """``--axis-deadzone`` decides gameplay, so a replay plays the recording's, never its own.
+
+    The recording holds the stick's raw position (a JOYAXISMOTION's value), not the action the
+    deadzone resolved it to: the deadzone is applied again on replay. It is a recorded option
+    (not in ``REPLAY_LOCAL_OPTIONS``), so the replay restores it (``apply_recorded_options``).
+    The 2026-11-24 quantity inventory (row 51) could not tell which, by grep.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_the_recording_holds_the_raw_stick_position_and_the_deadzone(self, mocker, tmp_path):
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+
+        trace = read_trace_result(path=recording_path).trace
+        recorded_axis_values = [
+            record['attributes']['value']
+            for frame in trace['frames']
+            for batch in frame.get('event_batches', [])
+            for record in batch
+            if record['type'] == pygame.JOYAXISMOTION
+        ]
+        assert recorded_axis_values == [STICK_DRIFT]
+        assert trace['options']['axis_deadzone'] == DEFAULT_DEADZONE
+        assert 'axis_deadzone' not in REPLAY_LOCAL_OPTIONS
+        # Under the default deadzone the drift held the action: the marker stepped right
+        marker_x_values = {
+            sprite['rect'][0] for frame in trace['frames'] for sprite in frame['sprites']
+        }
+        assert marker_x_values == {
+            STICK_DRIFT_MARKER_X,
+            STICK_DRIFT_MARKER_X + STICK_DRIFT_MARKER_STEP,
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_a_replay_given_another_deadzone_plays_the_recorded_one(self, mocker, tmp_path):
+        """Replayed with a deadzone that would swallow the drift, it still matches every frame."""
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=StickDriftScene,
+            path=recording_path,
+            extra_arguments=('--axis-deadzone', str(WIDE_AXIS_DEADZONE)),
+        )
+
+        assert replay.exit_status == ExitCode.SUCCESS, replay.result.divergence
+        assert replay.result.frames_replayed == STICK_DRIFT_SESSION_FRAMES
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='the session runs the real frame loop: each frame moves by its measured frame time'
+    )
+    def test_without_the_recorded_deadzone_another_one_diverges(self, mocker, tmp_path):
+        """The control: the deadzone really changes gameplay, so the header field is what holds it.
+
+        With ``axis_deadzone`` taken out of the header, the replay's own wide deadzone swallows the
+        drift and the marker never steps: a sprite divergence.
+        """
+        recording_path = tmp_path / 'stick-drift.jsonl.gz'
+        record_stick_drift(mocker=mocker, path=recording_path)
+        rewrite_recording(
+            recording_path=recording_path,
+            change=lambda trace: trace['options'].pop('axis_deadzone'),
+        )
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=StickDriftScene,
+            path=recording_path,
+            extra_arguments=('--axis-deadzone', str(WIDE_AXIS_DEADZONE)),
+        )
+
+        assert replay.result.divergence is not None
+        assert replay.result.divergence.kind == SPRITE_DIVERGENCE
 
 
 class TestRecordedDisplaySize:

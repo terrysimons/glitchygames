@@ -1,5 +1,6 @@
 """Tests for PhysicsBody, behaviors, constraints, and protocols."""
 
+import inspect
 from typing import cast
 
 import pytest
@@ -15,6 +16,8 @@ from glitchygames.physics import (
     HasVelocity,
     PhysicsBody,
 )
+from glitchygames.physics import behaviors as physics_behaviors
+from glitchygames.physics.behaviors import REFERENCE_FRAMES_PER_SECOND
 
 # --- PhysicsBody core ---
 
@@ -176,6 +179,63 @@ class TestFrictionBehavior:
 
         body.tick(dt=0.016)
         assert body.velocity_x == pytest.approx(100.0, abs=0.01)
+
+    def test_one_second_of_slide_ends_at_the_same_speed_at_any_frame_rate(self):
+        """Gap: friction was only tested at one dt, so its per-update damping went unseen.
+
+        It multiplied velocity by (1 - coefficient) once per update, ignoring dt: one second
+        from 100 px/s with coefficient 0.1 ended at 4.2 px/s at 30 Hz, 0.18 at 60 Hz and
+        0.0003 at 120 Hz. The same simulated time must end at the same speed, within float
+        rounding (a relative 1e-9).
+        """
+        speeds_after_one_second = {}
+        for frames_per_second in (30, 60, 120):
+            body = PhysicsBody()
+            body.velocity_x = 100.0
+            body.velocity_y = -100.0
+            body.add_behavior(FrictionBehavior(coefficient=0.1))
+            for _ in range(frames_per_second):
+                body.tick(dt=1.0 / frames_per_second)
+            speeds_after_one_second[frames_per_second] = (body.velocity_x, body.velocity_y)
+
+        reference_x, reference_y = speeds_after_one_second[60]
+        for speed_x, speed_y in speeds_after_one_second.values():
+            assert speed_x == pytest.approx(reference_x, rel=1e-9)
+            assert speed_y == pytest.approx(reference_y, rel=1e-9)
+
+    def test_at_the_reference_rate_one_update_damps_by_the_coefficient(self):
+        """At 60 Hz the coefficient keeps today's meaning: one update multiplies by (1 - c).
+
+        So a game tuned at 60 Hz keeps its feel.
+        """
+        body = PhysicsBody()
+        body.velocity_x = 100.0
+        body.velocity_y = -40.0
+        body.add_behavior(FrictionBehavior(coefficient=0.1))
+
+        body.tick(dt=1.0 / REFERENCE_FRAMES_PER_SECOND)
+
+        assert body.velocity_x == 100.0 * (1.0 - 0.1)
+        assert body.velocity_y == -40.0 * (1.0 - 0.1)
+
+    @pytest.mark.parametrize('coefficient', [-0.1, 1.5], ids=['negative', 'above-one'])
+    def test_a_coefficient_outside_zero_to_one_is_refused(self, coefficient):
+        """Above 1, 1 - coefficient is negative and its power for a fractional dt is complex."""
+        with pytest.raises(ValueError, match=r'between 0\.0 and 1\.0'):
+            FrictionBehavior(coefficient=coefficient)
+
+    @pytest.mark.parametrize('coefficient', [0.1, 1.0], ids=['partial', 'instant-stop'])
+    def test_a_zero_dt_changes_nothing(self, coefficient):
+        """No time passed, so no friction applied, even for a coefficient of 1 (instant stop)."""
+        body = PhysicsBody()
+        body.velocity_x = 100.0
+        body.velocity_y = -40.0
+        body.add_behavior(FrictionBehavior(coefficient=coefficient))
+
+        body.tick(dt=0.0)
+
+        assert body.velocity_x == 100.0
+        assert body.velocity_y == -40.0
 
 
 # --- BoundsConstraint ---
@@ -476,3 +536,71 @@ class TestComposability:
 
         body.remove_behavior(gravity)
         assert len(body.behaviors) == 0
+
+
+# --- Frame-rate independence (every behavior) ---
+
+
+def every_physics_behavior_class() -> list[type]:
+    """Return every behavior class glitchygames.physics.behaviors defines (not the protocol).
+
+    Found by inspection, so a behavior added later joins the frame-rate check below unasked.
+
+    Returns:
+        The classes, by name.
+
+    """
+    return sorted(
+        (
+            member
+            for _, member in inspect.getmembers(physics_behaviors, inspect.isclass)
+            if member.__module__ == physics_behaviors.__name__
+            and member is not physics_behaviors.PhysicsBehavior
+            and callable(getattr(member, 'compute_force', None))
+        ),
+        key=lambda behavior_class: behavior_class.__name__,
+    )
+
+
+class TestEveryBehaviorIsFrameRateIndependent:
+    """The defect class: a behavior that changes velocity per update rather than per second.
+
+    Every behavior, built with its defaults, runs the same simulated half second at 30, 60 and
+    120 Hz from the same start; the velocity it leaves must be the same at every rate. Position is
+    not compared: explicit integration differs by rate whatever the behaviors do.
+    """
+
+    SIMULATED_SECONDS = 0.5
+    FRAME_RATES = (30, 60, 120)
+
+    def test_every_known_behavior_is_found(self):
+        """The check below inspects the module, so prove it finds the behaviors there today."""
+        assert {behavior_class.__name__ for behavior_class in every_physics_behavior_class()} >= {
+            'AccelerationBehavior',
+            'FrictionBehavior',
+            'GravityBehavior',
+        }
+
+    @pytest.mark.parametrize(
+        'behavior_class',
+        every_physics_behavior_class(),
+        ids=lambda behavior_class: behavior_class.__name__,
+    )
+    def test_the_same_simulated_time_leaves_the_same_velocity_at_any_frame_rate(
+        self, behavior_class
+    ):
+        velocities = {}
+        for frames_per_second in self.FRAME_RATES:
+            body = PhysicsBody()
+            # Moving fast enough that no default rate stops the body inside the half second
+            body.velocity_x = 1000.0
+            body.velocity_y = -50.0
+            body.add_behavior(behavior_class())
+            for _ in range(round(self.SIMULATED_SECONDS * frames_per_second)):
+                body.tick(dt=1.0 / frames_per_second)
+            velocities[frames_per_second] = (body.velocity_x, body.velocity_y)
+
+        reference_x, reference_y = velocities[60]
+        for velocity_x, velocity_y in velocities.values():
+            assert velocity_x == pytest.approx(reference_x, rel=1e-9, abs=1e-9)
+            assert velocity_y == pytest.approx(reference_y, rel=1e-9, abs=1e-9)
