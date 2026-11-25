@@ -35,6 +35,7 @@ from glitchygames.world import position_world_sprites
 from mascot_demo import floor_light
 from mascot_demo.floor_light import FloorLightPatch
 from mascot_demo.forest import FLOOR_LIGHT_LAYER, ForestLayer, ForestPieceSprite
+from mascot_demo.lighting_modes import ForestLighting
 from tests.demo_runs import (
     DEMO_RUN_ARGUMENTS,
     DemoRunEngine,
@@ -403,11 +404,13 @@ def test_the_floor_light_is_lit_under_either_policy(scene: mascot_demo.Game) -> 
     """Included in the lighting, so the opt-in policy (mode A) lights it too; no lights, none."""
     patch = the_patch(scene)
 
-    scene.apply_lighting(policy=LitPolicy.OPT_IN, lights_on=True)
+    scene.set_lighting_mode(mode=ForestLighting.A)
+    assert scene.lighting.policy is LitPolicy.OPT_IN
     assert scene.lighting.is_lit(sprite=patch)
-    scene.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=True)
+    scene.set_lighting_mode(mode=ForestLighting.B)
+    assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
     assert scene.lighting.is_lit(sprite=patch)
-    scene.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=False)
+    scene.set_lighting_mode(mode=ForestLighting.OFF)
     assert not scene.lighting.is_lit(sprite=patch)
 
 

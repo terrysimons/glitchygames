@@ -35,6 +35,7 @@ at every window size.
 | Tab | switch to the next owl (in `OWL_FILES` order; after the last, the first again), keeping position, facing and state |
 | Shift+Tab | switch to the previous owl |
 | F | light the floor light or leave it unlit (graphics only) |
+| L | switch the forest's lighting mode: Off, A, B, then Off again (graphics only) |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to
@@ -82,10 +83,27 @@ one light, a point light 48 native pixels above the ground (it renders at 45.25,
 quantized step) in a warm yellow-green over a low night ambient (2/32), throbbing between
 intensity 0.75 and 1.6875 over 1.6 seconds in 8 levels, so the lighting caches see 8 light keys
 and no more. Its body and the dimmer green halo around its lantern glow (declared emissive), so
-it stays bright whatever the light. Every animated sprite but the backdrop is lit by it; the
-owls are stored with their shading baked in, so they look shaded twice until their unshaded
-re-export. The demo also keeps its own copy of the glow colors, which the art member's tests
-check.
+it stays bright whatever the light. The owls are stored with their shading baked in, so they
+look shaded twice until their unshaded re-export. The demo also keeps its own copy of the glow
+colors, which the art member's tests check.
+
+How much of the forest the firefly lights is the lighting mode (`mascot_demo/lighting_modes.py`),
+named by a label in the window's bottom right corner:
+
+| Mode | The backdrop | The forest pieces | The owl and firefly |
+| --- | --- | --- | --- |
+| Off | painted | night-tinted | drawn as stored (no lights at all) |
+| A | painted, never lit | the near pieces lit; the far trunks night-tinted | lit |
+| B | painted, never lit | every piece lit, no tint | lit |
+
+`--forest-lighting {off,a,b}` (default `a`) chooses the starting mode and the L key cycles Off, A,
+B. A uses the engine's opt-in policy (`LitPolicy.OPT_IN`: the owl, the firefly and the pieces
+marked `lit_in_mode_a` are lit), B the all-animated one (`LitPolicy.ALL_ANIMATED`). The pieces are
+stored flat and bright, for lighting, so a piece the mode leaves unlit carries one dark blue night
+tint (`NIGHT_TINT`, the engine's per-sprite `tint`); the backdrop, the floor light, the owl and
+the firefly never take it. Graphics only: a mode changes pixels, never a sprite's rect,
+visibility or draw order, so recordings never depend on it (a replay shows the mode the
+recording's option says). Tab keeps the mode, and the new owl is lit on its first frame.
 
 The ground under the firefly shows its pool of light through the floor light
 (`mascot_demo/floor_light.py`): a circle of the backdrop, 100 native pixels around the firefly,
@@ -97,6 +115,8 @@ whether it is lit at start and the F key switches it while playing. Off means no
 absent: the patch stays in the scene, unlit, showing exactly the backdrop beneath it, so the
 scene's sprites and recorded frames never depend on the option (a replay shows the floor light
 as it was recorded, on or off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
+The two settings combine: modes A and B light the floor light when it is on, Off (no lights)
+never does, and switching modes never changes the floor light's own setting.
 
 `sheets/<owl>-sheet.png` (one per owl) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.

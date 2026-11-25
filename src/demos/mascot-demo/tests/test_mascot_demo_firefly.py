@@ -39,6 +39,7 @@ from mascot_demo.firefly import (
     throb_level,
 )
 from mascot_demo.forest import ForestPieceSprite
+from mascot_demo.lighting_modes import ForestLighting
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -339,10 +340,11 @@ def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
 ) -> None:
     """Each frame's light set is the firefly's at the throb level of the frame clock.
 
-    Every animated sprite is lit (``LitPolicy.ALL_ANIMATED``) but the backdrop, never lit; the
-    set changes only when the level does.
+    In lighting mode B every animated sprite is lit (``LitPolicy.ALL_ANIMATED``) but the
+    backdrop, never lit; the set changes only when the level does.
     """
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
+    scene.set_lighting_mode(mode=ForestLighting.B)
     scene.dt_tick(FRAME_SECONDS)
     at_start = scene.lighting.lights
 
@@ -368,15 +370,22 @@ def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
 
 
 def test_apply_lighting_turns_the_lights_off_and_back_on(scene: mascot_demo.Game) -> None:
-    """The one place the policy and the light set are chosen (the next part's modes use it)."""
-    scene.apply_lighting(policy=LitPolicy.OPT_IN, lights_on=False)
+    """The one place the mode's policy and light set are put on the scene: Off, then B.
+
+    Off has no lights, frame after frame; B has the firefly's set at once, before any frame,
+    and the label names each mode.
+    """
+    scene.set_lighting_mode(mode=ForestLighting.OFF)
     scene.dt_tick(FRAME_SECONDS)
 
     assert scene.lighting.lights is None
     assert scene.lighting.policy is LitPolicy.OPT_IN
 
-    scene.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=True)
+    assert scene.lighting_label.text == 'lighting: off'
 
+    scene.set_lighting_mode(mode=ForestLighting.B)
+
+    assert scene.lighting_label.text == 'lighting: B, the whole forest lit'
     assert scene.lighting.lights is scene.firefly.light_set(level=firefly.throb_level_now())
     assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
 
@@ -490,14 +499,19 @@ def run_throb_cycles(
     return entries_after_cycle, frames_lit
 
 
-def test_many_cycles_add_no_lit_frames(scene: mascot_demo.Game, mocker: MockerFixture) -> None:
+@pytest.mark.parametrize('mode', [ForestLighting.A, ForestLighting.B], ids=['a', 'b'])
+def test_many_cycles_add_no_lit_frames(
+    scene: mascot_demo.Game, mocker: MockerFixture, mode: ForestLighting
+) -> None:
     """With nothing moving, the lit-frame cache holds as many entries after 10 cycles as after 2.
 
-    Review Focus 4: the forest's pieces and the firefly (its flicker included) are lit at each
-    of the 8 levels during the first cycles; after that every level is a cache hit, so a long
-    run adds nothing. The owl is left out of the lighting here: its idle animation moves, out of
-    step with the throb (the next test).
+    Review Focus 4, in modes A and B (B lights more: the far trunks too): the forest's pieces
+    and the firefly (its flicker included) are lit at each of the 8 levels during the first
+    cycles; after that every level is a cache hit, so a long run adds nothing. The owl is left
+    out of the lighting here: its idle animation moves, out of step with the throb (the next
+    test).
     """
+    scene.set_lighting_mode(mode=mode)
     scene.lighting.exclude(sprite=scene.active_owl)
 
     entries_after_cycle, frames_lit = run_throb_cycles(scene, mocker)

@@ -109,6 +109,9 @@ SWITCH_SCANCODE: Final = pygame.KSCAN_TAB
 # The floor light's switch (graphics only; F is bound by no other control and by nothing in the
 # engine, whose own keys are Esc, Q, the backtick and F3 and F4)
 FLOOR_LIGHT_SCANCODE: Final = pygame.KSCAN_F
+# The lighting modes' switch, Off, A, B and Off again (graphics only; L, like F, is bound by no
+# other control and by nothing in the engine)
+LIGHTING_MODE_SCANCODE: Final = pygame.KSCAN_L
 
 # The fly key: held with a direction the owl flies that way, held alone it hovers in place
 FLY_SCANCODE: Final = pygame.KSCAN_SPACE

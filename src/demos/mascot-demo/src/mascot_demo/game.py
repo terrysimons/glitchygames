@@ -15,6 +15,8 @@ Controls:
   direction key or Space is held does nothing, so a held key never flickers an emote for one
   frame.
 * F lights the floor light or leaves it unlit (graphics only: how the floor looks and the cost).
+* L switches the forest's lighting mode: Off, A, B, then Off again (graphics only), and the label
+  in the bottom right corner names it.
 * Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
   the previous one. The new owl takes over the position, facing and state (walking, flying,
   standing or the emote, which restarts).
@@ -25,14 +27,21 @@ owl's scale, centered in the window, the backdrop, far trunks and floor behind, 
 trunk, stump, ferns and leaves sharing one depth-sorted layer with the owl, so the owl walks in
 front of a trunk below its foot and behind it above. A firefly hovers near the owl's starting
 place (``mascot_demo.firefly``), its body and halo glowing, its light throbbing over 1.6 seconds
-in 8 levels: the forest's one light, over a low night ambient. Every animated sprite but the
-backdrop is lit by it (``LitPolicy.ALL_ANIMATED``); the owls are stored with their shading baked
-in, so they look shaded twice until their unshaded re-export (the design's section 6, decision 2).
-``Game.apply_lighting`` is the one place the policy and the lights are chosen. The ground under
-the firefly shows its pool of light through the floor light (``mascot_demo.floor_light``), a lit
-circle cut from the backdrop, always in the scene; ``--forest-floor-light {on,off}`` (default
-on) and the F key light it or leave it unlit, drawn as the backdrop beneath it. Graphics only:
-turning it off changes how the floor looks and the cost, never the game.
+in 8 levels: the forest's one light, over a low night ambient. How much of the forest it lights
+is the lighting mode (``mascot_demo.lighting_modes``): Off (no lights; every forest piece
+night-tinted), A (the owl, the firefly and the near pieces lit, the far trunks night-tinted:
+``LitPolicy.OPT_IN``) or B (every animated sprite but the backdrop lit, no tint:
+``LitPolicy.ALL_ANIMATED``). ``--forest-lighting {off,a,b}`` (default a) chooses the starting mode
+and L cycles it; a label in the bottom right corner names it. Graphics only: a mode changes
+pixels, never a sprite's rect, visibility or place, so recordings never depend on it.
+``Game.apply_lighting`` is the one place the mode is put on the scene. The owls are stored with
+their shading baked in, so they look shaded twice until their unshaded re-export (the design's
+section 6, decision 2). The ground under the firefly shows its pool of light through the floor
+light (``mascot_demo.floor_light``), a lit circle cut from the backdrop, always in the scene;
+``--forest-floor-light {on,off}`` (default on) and the F key light it or leave it unlit, drawn as
+the backdrop beneath it. Graphics only: turning it off changes how the floor looks and the cost,
+never the game. The two settings combine: A and B light the floor light when it is on, Off never
+does, and neither changes the other's setting.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
@@ -68,7 +77,6 @@ from glitchygames.fonts.font_manager import bundled_font, relative_font_size
 from glitchygames.input.state import current_input
 from glitchygames.lighting.ambient import set_ambient
 from glitchygames.lighting.materials import set_emissive
-from glitchygames.lighting.scene import LitPolicy
 from glitchygames.scenes import Scene
 from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import SpriteFactory
@@ -79,6 +87,7 @@ from mascot_demo.controls import (
     EMOTE_OF_SCANCODE,
     FACING_OF_DIRECTION,
     FLOOR_LIGHT_SCANCODE,
+    LIGHTING_MODE_SCANCODE,
     SHIFT_MODIFIERS,
     SWITCH_SCANCODE,
     fly_is_held,
@@ -110,6 +119,14 @@ from mascot_demo.forest import (
     depth_sort,
     group_layer_of,
     load_forest,
+)
+from mascot_demo.lighting_modes import (
+    FOREST_LIGHTING_DEFAULT,
+    LONGEST_LABEL,
+    ForestLighting,
+    apply_mode,
+    mode_label,
+    mode_lights,
 )
 
 if TYPE_CHECKING:
@@ -206,7 +223,7 @@ LINE_SPACING_NATIVE: Final = 1
 NAME_GAP_PER_SCALE_STEP: Final = 2
 LEGEND_LINES: Final[tuple[str, ...]] = (
     'Arrows / WASD / keypad: move     Space: fly (alone: hover)     Esc: quit',
-    'Tab: next owl     Shift+Tab: previous owl     F: floor light',
+    'Tab: next owl     Shift+Tab: previous owl     F: floor light     L: lighting',
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
 )
@@ -299,6 +316,15 @@ def owl_summary(*, path: Path) -> OwlSummary:
     return OwlSummary(name=name, width=len(rows[0]), height=len(rows))
 
 
+class LightingLabel(TextLine):
+    """The line naming the lighting mode: one size for every mode's label (the longest's).
+
+    So its rect, which a recording compares, never changes with the mode.
+    """
+
+    WIDEST_TEXT: ClassVar[str | None] = LONGEST_LABEL
+
+
 class Pose(enum.Enum):
     """What the owl is doing, which names the animation it plays."""
 
@@ -366,8 +392,11 @@ class Game(Scene):
         for piece in self.forest_pieces:
             if piece.forest_piece.layer is ForestLayer.BACKDROP:
                 self.lighting.exclude(sprite=piece)
-        self.firefly_light_on = True
-        self.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=True)
+        # The lighting mode (graphics only), put on the scene once every sprite is in it, at the
+        # end of loading, and again whenever it changes or a sprite joins (apply_lighting)
+        self.lighting_mode = ForestLighting(
+            str(self.options.get('forest_lighting', FOREST_LIGHTING_DEFAULT))
+        )
         # The floor light (graphics only): the backdrop's art is already its night look, so the
         # patch cut from it is lit over an ambient of its own, the light only adding. It is
         # always in the scene, on or off, so the sprites and their records never depend on it
@@ -441,7 +470,23 @@ class Game(Scene):
                     margin + line_number * (self.font.get_linesize() + line_spacing),
                 )
             )
+        # The lighting mode's label, in the bottom right corner (the help lines are top left)
+        self.lighting_label = LightingLabel(
+            font=self.font,
+            text=mode_label(mode=self.lighting_mode),
+            color=WHITE,
+            name='Lighting label',
+            groups=self.all_sprites,
+        )
+        self.all_sprites.change_layer(self.lighting_label, TEXT_LAYER)
+        self.lighting_label.place(
+            topleft=(
+                round(self.screen_width - margin - self.lighting_label.rect.width),
+                round(self.screen_height - margin - self.lighting_label.rect.height),
+            )
+        )
         self.show_active_owl(restart=True)
+        self.apply_lighting()
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:
@@ -468,6 +513,18 @@ class Game(Scene):
                 'changes how the floor looks and the cost, never the game (default: %(default)s)'
             ),
         )
+        parser.add_argument(
+            '--forest-lighting',
+            choices=[mode.value for mode in ForestLighting],
+            default=FOREST_LIGHTING_DEFAULT.value,
+            help=(
+                'how much of the forest the firefly lights: off (no lights, every piece '
+                'night-tinted), a (the owl, the firefly and the near pieces lit) or b (the whole '
+                'forest lit but the backdrop); the L key cycles them while playing. Graphics only: '
+                'a mode changes how the forest looks and the cost, never the game '
+                '(default: %(default)s)'
+            ),
+        )
 
     def set_floor_light(self: Self, *, on: bool) -> None:
         """Light the floor light (on) or leave it unlit, drawn as the backdrop beneath it (off).
@@ -475,9 +532,9 @@ class Game(Scene):
         Graphics only: the floor's look and the lighting's cost change, nothing the game reads.
         The patch stays in the scene either way, so no sprite, id or recorded frame depends on
         it (a replay shows it as the recording's option says). On, it is
-        included in the lighting (``LitPolicy.OPT_IN`` lights it too), so ``apply_lighting``'s
-        modes light it whenever the firefly's light is on; off, it is excluded, so it costs no
-        lighting and shows its stored pixels, the backdrop's own.
+        included in the lighting (``LitPolicy.OPT_IN`` lights it too), so lighting modes A and B
+        light it (Off has no lights); off, it is excluded, so it costs no lighting and shows its
+        stored pixels, the backdrop's own. The lighting modes never change this setting.
 
         Args:
             on: Whether the floor light is lit.
@@ -510,30 +567,40 @@ class Game(Scene):
         self.all_sprites.add(owl, layer=MIDDLE_FIRST_LAYER)
         return owl
 
-    def apply_lighting(self: Self, *, policy: LitPolicy, lights_on: bool) -> None:
-        """Choose which sprites are lit and whether the firefly's light is on: the one place.
-
-        The lighting modes (Off, A, B: the next part) choose through here. With the light on,
-        each frame's ``dt_tick`` hands the scene the firefly's light set at the throb's level
-        (``update_lighting``); off, the scene has no lights and every sprite draws as stored.
+    def set_lighting_mode(self: Self, *, mode: ForestLighting) -> None:
+        """Switch the forest's lighting mode (graphics only) and name it on the label.
 
         Args:
-            policy: Which sprites are lit (``LitPolicy``).
-            lights_on: Whether the firefly's light lights the scene.
+            mode: The mode (``ForestLighting``).
 
         """
-        self.lighting.policy = policy
-        self.firefly_light_on = lights_on
-        self.update_lighting()
+        self.lighting_mode = mode
+        self.lighting_label.text = mode_label(mode=mode)
+        self.apply_lighting()
+
+    def apply_lighting(self: Self) -> None:
+        """Put the lighting mode on the scene: the lights, the policy, who is lit, the tints.
+
+        The one place (``mascot_demo.lighting_modes.apply_mode``), run at the end of loading,
+        when the mode changes (L) and when Tab brings an owl, so every sprite takes the mode at
+        once; the frame's lighting step then relights each lit sprite and restores each unlit
+        one. Each frame's ``dt_tick`` then hands the scene the firefly's light set at the
+        throb's level (``update_lighting``).
+        """
+        apply_mode(
+            mode=self.lighting_mode,
+            scene=self,
+            light_set=self.firefly.light_set(level=throb_level_now()),
+        )
 
     def update_lighting(self: Self) -> None:
-        """Give the scene this frame's lights: the firefly's at the throb's level, or none.
+        """Give the scene this frame's lights: the firefly's at the throb's level, none in Off.
 
         The firefly keeps one light set per level (``Firefly.light_set``), so while the level
         holds the scene keeps the same set, and the lighting step finds every binding current.
         """
-        self.lighting.lights = (
-            self.firefly.light_set(level=throb_level_now()) if self.firefly_light_on else None
+        self.lighting.lights = mode_lights(
+            mode=self.lighting_mode, light_set=self.firefly.light_set(level=throb_level_now())
         )
 
     def name_room(self: Self) -> int:
@@ -697,7 +764,7 @@ class Game(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Play an emote (1 to 9, 0), switch owls (Tab, Shift+Tab), the floor light (F), or pass.
+        """Play an emote (1 to 9, 0), switch owls (Tab), the floor light (F), lighting (L), or pass.
 
         Args:
             event (KeyEvent): The event to handle.
@@ -709,6 +776,8 @@ class Game(Scene):
             self.switch_owl(step=-1 if event.mod & SHIFT_MODIFIERS else 1)
         elif event.scancode == FLOOR_LIGHT_SCANCODE:
             self.set_floor_light(on=not self.floor_light_on)
+        elif event.scancode == LIGHTING_MODE_SCANCODE:
+            self.set_lighting_mode(mode=self.lighting_mode.next())
         else:
             super().on_key_down_event(event)
 
@@ -729,7 +798,8 @@ class Game(Scene):
     def switch_owl(self: Self, *, step: int) -> None:
         """Show the next owl (or the previous), with the position, facing and state of this one.
 
-        The owl leaving is taken out of the scene and dropped; the next is loaded in its place.
+        The owl leaving is taken out of the scene and dropped; the next is loaded in its place
+        and takes the lighting mode at once (``apply_lighting``), so it is lit on its first frame.
 
         Args:
             step: 1 for the next owl in ``OWL_FILES``, -1 for the previous; it wraps around.
@@ -739,6 +809,7 @@ class Game(Scene):
         self.active_index = (self.active_index + step) % len(OWL_FILES)
         self.active_owl = self._load_owl(index=self.active_index)
         self.show_active_owl(restart=True)
+        self.apply_lighting()
 
 
 def main() -> None:
