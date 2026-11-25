@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from mascot_demo_art.forest.flat import ellipse_distance
 from mascot_demo_art.forest.noise import hash_unit, value_noise
 from mascot_demo_art.forest.pieces import (
     BACKDROP,
@@ -188,6 +189,8 @@ def floor_glyph(*, x: int, y: int, line: int, height: int) -> str:
     depth = (y - line) / (height - line)
     center_x, center_y = MOONLIGHT_CENTER
     radius_x, radius_y = MOONLIGHT_RADII
+    # A falloff, not an edge: the glow fades smoothly with this squared distance, and no pixel is
+    # in or out of it, so it keeps its own measure rather than flat.ellipse_distance's edge test
     moon_distance = ((x - center_x) / radius_x) ** 2 + ((y - center_y) / radius_y) ** 2
     level = depth + MOONLIGHT_LIFT * max(0.0, 1 - moon_distance)
     fine = value_noise(x=x, y=y, cell_size=FLOOR_FINE_CELL_SIZE, seed=FLOOR_CLUSTER_SEED)
@@ -280,7 +283,10 @@ def paint_crown(*, canvas: PieceCanvas, center: tuple[int, int], radius: int) ->
     height = round(2 * radius_y)
     for y in range(top, top + height + 1):
         for x in range(center_x - radius_x, center_x + radius_x + 1):
-            distance = ((x - center_x) / radius_x) ** 2 + ((y - center_y) / radius_y) ** 2
+            # The crown is centered on its center pixel, so the ellipse's center is that pixel's
+            distance = ellipse_distance(
+                x=x, y=y, center=(center_x + 0.5, center_y + 0.5), radii=(radius_x, radius_y)
+            )
             ragged = value_noise(x=x, y=y, cell_size=CROWN_EDGE_CELL_SIZE, seed=CROWN_EDGE_SEED)
             if distance <= 1 - CROWN_RAGGEDNESS * ragged:
                 canvas.paint(x=x, y=y, glyph=crown_glyph(x=x, y=y, top=top, height=height))

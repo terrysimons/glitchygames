@@ -84,7 +84,10 @@ STUMP_SEED: Final = 23
 # The fern: a frond leaves the heart (the piece's middle column, FERN_HEART_ROW down) for each of
 # FERN_FRONDS, at its angle (degrees: 0 right, -90 up the piece) and its length in pixels (the
 # back fronds longest, the front ones short), shortened by up to FERN_LENGTH_VARIATION of that by
-# noise. The rosette lies on the ground seen at an angle,
+# noise. The two back fronds lean either side of straight up, so their arches show rather than
+# folding back over one column (a frond straight up arches along its own line). Each midrib
+# starts FERN_HEART_OPENING pixels out from the heart, so the center stays open and the fronds
+# read as fronds rather than meeting in a knot. The rosette lies on the ground seen at an angle,
 # so a frond's run down the piece is squashed by FERN_GROUND_SQUASH. Each frond arches: its midrib
 # rises FERN_ARCH of its length at its height and bends down toward its tip, over
 # FERN_ARCH_SPAN of a half sine. A leaflet leaves the midrib every FERN_LEAFLET_SPACING pixels,
@@ -93,23 +96,23 @@ STUMP_SEED: Final = 23
 # tip, FERN_LEAFLET_LENGTH pixels long at the heart, shortening by FERN_LEAFLET_TAPER toward the tip
 FERN_HEART_ROW: Final = 12.5
 FERN_FRONDS: Final = (
-    (-90.0, 13.0),
-    (-45.0, 12.0),
-    (-135.0, 12.0),
-    (-10.0, 11.0),
-    (-170.0, 11.0),
-    (55.0, 7.0),
-    (125.0, 7.0),
+    (-74.0, 13.0),
+    (-106.0, 13.0),
+    (-28.0, 12.0),
+    (-152.0, 12.0),
+    (45.0, 8.0),
+    (135.0, 8.0),
 )
 FERN_LENGTH_VARIATION: Final = 0.15
 FERN_GROUND_SQUASH: Final = 0.6
-FERN_ARCH: Final = 0.35
+FERN_ARCH: Final = 0.2
 FERN_ARCH_SPAN: Final = 1.0
-FERN_LEAFLET_SPACING: Final = 1.5
-FERN_LEAFLET_START: Final = 0.2
-FERN_LEAFLET_REACH: Final = 0.9
-FERN_LEAFLET_SLANT: Final = 0.7
-FERN_LEAFLET_LENGTH: Final = 2.0
+FERN_LEAFLET_SPACING: Final = 1.0
+FERN_LEAFLET_START: Final = 0.3
+FERN_HEART_OPENING: Final = 2.0
+FERN_LEAFLET_REACH: Final = 0.85
+FERN_LEAFLET_SLANT: Final = 0.2
+FERN_LEAFLET_LENGTH: Final = 2.4
 FERN_LEAFLET_TAPER: Final = 0.6
 FERN_SEED: Final = 26
 # How finely a frond's curve is sampled: this many points a pixel of its length
@@ -128,7 +131,7 @@ class Frond(BaseModel):
     """One fern frond, in the piece's pixels: its midrib and its leaflets.
 
     Attributes:
-        midrib: The midrib's pixels, from the heart to the tip, each next to the one before.
+        midrib: The midrib's pixels, from near the heart to the tip, each next to the one before.
         leaflets: Each leaflet's pixels, from beside the midrib outward.
 
     """
@@ -298,17 +301,17 @@ class FrondCurve(BaseModel):
         return ((after[0] - before[0]) / distance, (after[1] - before[1]) / distance)
 
     def midrib(self) -> tuple[Cell, ...]:
-        """Return the midrib's pixels, from the heart to the tip, no pixel twice in a row.
+        """Return the midrib's pixels, from ``FERN_HEART_OPENING`` out from the heart to the tip.
 
         Returns:
-            The pixels, each next to the one before (a frond whose tip bends back over its own
-            line, as the back frond's does, visits those pixels again).
+            The pixels, each next to the one before, no pixel twice in a row.
 
         """
+        opening = FERN_HEART_OPENING / self.length
         samples = math.ceil(self.length * FERN_SAMPLES_PER_PIXEL)
         cells: list[Cell] = []
         for sample in range(samples + 1):
-            cell = cell_of(point=self.point(along=sample / samples))
+            cell = cell_of(point=self.point(along=opening + (1 - opening) * sample / samples))
             if not cells or cells[-1] != cell:
                 cells.append(cell)
         return tuple(cells)

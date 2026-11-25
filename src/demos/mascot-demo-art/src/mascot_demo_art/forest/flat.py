@@ -7,10 +7,14 @@ baked in. Every flat piece is drawn through this module, so one rule decides wha
 - ``BASE_GLYPH`` and ``OUTLINE_GLYPH``, a flat piece's two glyphs;
 - ``outline_edges`` recolors every solid pixel on a shape's rim, the same on every side;
 - ``two_color_art`` gives the canvas as art in the base and its outline color, and ``flat_art``
-  outlines the rim first;
+  outlines the rim first. Every flat piece takes ``flat_art`` but one: the fern
+  (``trees.draw_fern``) takes ``two_color_art`` alone, unrimmed, because its leaflets are a pixel
+  wide and a rim would turn the whole fern the outline color; its midribs carry the outline color
+  instead (the tests name it in ``UNRIMMED_PIECES``);
 - ``ellipse_distance`` is the one ellipse test (a pixel's center, 1 on the edge), and
   ``paint_ragged_oval_with_clumps`` the one ragged oval with darker clumps inside: the moss
-  patch, the leaf cluster and (smooth, with no clumps) the stone.
+  patch, the leaf cluster and (smooth, with no clumps) the stone. The backdrop's crowns use the
+  same ellipse test.
 """
 
 from __future__ import annotations

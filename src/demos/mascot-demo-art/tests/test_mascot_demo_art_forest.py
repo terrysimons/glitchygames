@@ -16,6 +16,7 @@ run as ``python -m``, is tested in test_mascot_demo_art_entry_points.py.
 
 from __future__ import annotations
 
+import itertools
 import math
 from pathlib import Path
 
@@ -47,7 +48,7 @@ from mascot_demo_art.forest.pieces import (
     PieceArt,
     PieceCanvas,
 )
-from mascot_demo_art.forest.trees import fern_fronds
+from mascot_demo_art.forest.trees import FrondCurve, fern_fronds
 
 # src/demos/mascot-demo-art/tests/ -> the repository and the demo's forest sprites
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
@@ -78,6 +79,12 @@ PIECE_NAMES = [piece.name for piece in FOREST_PIECES]
 # The pieces stored flat: every piece some mode lights (A, or only B: the far trunk), so every one
 # but the backdrop (never lit, its shading painted in) and the firefly (it glows; its body is
 # declared emissive in the demo, so the light never shades it)
+# The flat pieces not rim-outlined: the fern's leaflets are a pixel wide, so a rim would turn the
+# whole fern the outline color; its midribs carry the outline color instead, its leaflets the base
+UNRIMMED_PIECES = frozenset({'fern'})
+# A frond's arch: its midrib bows at least this many pixels off the chord from its first pixel to
+# its tip
+FROND_LEAST_ARCH = 1.0
 FLAT_PIECES = [
     piece
     for piece in FOREST_PIECES
@@ -446,11 +453,113 @@ def frond_side(*, midrib: tuple[tuple[int, int], ...], cell: tuple[int, int]) ->
     return (cross > 0) - (cross < 0)
 
 
-def test_each_fern_frond_is_pinnate_and_arched():
-    """Each frond has leaflets on both sides of its midrib, and its tip bends down from its peak.
+def midrib_arch(*, midrib: tuple[tuple[int, int], ...]) -> float:
+    """Return how far a midrib's pixels bow off the chord from its first pixel to its last.
 
-    The fronds' lengths vary, and the midribs and leaflets are what the file holds: midribs in
-    the outline color, leaflets in the base.
+    Each pixel is counted once, so a midrib that doubles back over itself gains nothing.
+
+    Returns:
+        The largest perpendicular distance from the chord, in pixels.
+
+    """
+    cells = list(dict.fromkeys(midrib))
+    (start_x, start_y), (end_x, end_y) = cells[0], cells[-1]
+    chord = math.hypot(end_x - start_x, end_y - start_y)
+    return max(
+        abs((end_x - start_x) * (start_y - y) - (start_x - x) * (end_y - start_y)) / chord
+        for x, y in cells
+    )
+
+
+def test_a_frond_curve_rises_off_its_chord_then_falls_back_to_it():
+    """Along a frond, the curve leaves the heart-to-tip chord upward, peaks, and returns to it."""
+    curve = FrondCurve(heart=(0.0, 0.0), run=(10.0, 0.0), length=10.0)
+    heights = [-curve.point(along=step / 10)[1] for step in range(11)]
+    peak = heights.index(max(heights))
+
+    assert heights[0] == pytest.approx(0.0)
+    assert heights[-1] == pytest.approx(0.0, abs=1e-9)
+    assert 0 < peak < 10
+    assert all(earlier < later for earlier, later in itertools.pairwise(heights[: peak + 1]))
+    assert all(earlier > later for earlier, later in itertools.pairwise(heights[peak:]))
+
+
+def rim_cells(*, rows: list[str]) -> set[tuple[int, int]]:
+    """Return a piece's rim: its solid pixels with the key (or the piece's edge) beside them.
+
+    Returns:
+        The rim's pixels.
+
+    """
+    key = TRANSPARENCY_KEY_GLYPH
+
+    def glyph_at(x: int, y: int) -> str:
+        inside = 0 <= y < len(rows) and 0 <= x < len(rows[y])
+        return rows[y][x] if inside else key
+
+    return {
+        (x, y)
+        for y, row in enumerate(rows)
+        for x, glyph in enumerate(row)
+        if glyph != key
+        and any(
+            glyph_at(x + step_x, y + step_y) == key
+            for step_x, step_y in ((1, 0), (-1, 0), (0, 1), (0, -1))
+        )
+    }
+
+
+@pytest.mark.parametrize(
+    'piece',
+    [piece for piece in FLAT_PIECES if piece.name not in UNRIMMED_PIECES],
+    ids=lambda piece: piece.name,
+)
+def test_a_flat_pieces_rim_is_its_outline_color(piece):
+    """Every rim pixel of a rimmed flat piece is its outline (darker) color."""
+    rows = piece_rows(piece=piece)
+    outline_glyph = rows_glyph_of_color(piece=piece, lightest=False)
+
+    assert {rows[y][x] for x, y in rim_cells(rows=rows)} == {outline_glyph}
+
+
+def test_the_unrimmed_fern_draws_midribs_in_its_outline_and_leaflets_in_its_base():
+    """The fern's exception to the rim: midrib pixels are the outline color, leaflets the base.
+
+    Its edges still carry no light direction (``test_lit_pieces_carry_no_light_direction_in_their_
+    edges`` covers it with every flat piece).
+    """
+    piece = named_piece(name='fern')
+    rows = piece_rows(piece=piece)
+    fronds = fern_fronds(piece=piece)
+    outline_glyph = rows_glyph_of_color(piece=piece, lightest=False)
+    base_glyph = rows_glyph_of_color(piece=piece, lightest=True)
+
+    def inside(cell: tuple[int, int]) -> bool:
+        return 0 <= cell[0] < piece.width and 0 <= cell[1] < piece.height
+
+    midribs = {cell for frond in fronds for cell in frond.midrib if inside(cell)}
+    leaflets = {
+        cell
+        for frond in fronds
+        for leaflet in frond.leaflets
+        for cell in leaflet
+        if inside(cell) and cell not in midribs
+    }
+
+    assert 'fern' in UNRIMMED_PIECES
+    assert {rows[y][x] for x, y in midribs} == {outline_glyph}
+    assert {rows[y][x] for x, y in leaflets} == {base_glyph}
+    assert {
+        (x, y) for y, row in enumerate(rows) for x, glyph in enumerate(row) if glyph != '█'
+    } == midribs | leaflets
+
+
+def test_each_fern_frond_is_pinnate_and_arched():
+    """Each frond has leaflets on both sides of its midrib, and its midrib visibly arches.
+
+    The arch is measured on the pixels: the midrib, each pixel once, bows at least a pixel off the
+    chord from its first pixel to its tip (a straight frond, or one bending back over its own
+    line, does not). The fronds' lengths vary, and the leaflets are in the file.
     """
     piece = named_piece(name='fern')
     fronds = fern_fronds(piece=piece)
@@ -463,9 +572,8 @@ def test_each_fern_frond_is_pinnate_and_arched():
             for leaflet in frond.leaflets
             for cell in leaflet
         }
-        peak = min(y for _x, y in frond.midrib)
         assert {1, -1} <= sides, frond
-        assert frond.midrib[-1][1] > peak, frond
+        assert midrib_arch(midrib=frond.midrib) >= FROND_LEAST_ARCH, frond
     assert len({len(frond.midrib) for frond in fronds}) > 1
     leaflet_cells = {
         (x, y)
