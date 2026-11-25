@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     )
 
 import pygame
-import tomli_w
+import tomlkit
 
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.engine_context import ContextSlot, current_context
@@ -466,7 +466,7 @@ class BitmappySprite(Sprite):
         self.log.debug('About to write TOML')
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=Path(filename), text=tomli_w.dumps(config))
+        write_text_whole(destination=Path(filename), text=tomlkit.dumps(config))
         self.log.debug('TOML write complete')
 
         self.log.debug('Successfully saved to %s', filename)

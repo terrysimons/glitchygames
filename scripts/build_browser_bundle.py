@@ -22,7 +22,7 @@ It writes, into the output directory:
                       and Bitmappy unless the build is Bitmappy itself); unpacked by PyScript
                       into Python's working directory
   wheels/             the pygame-ce wheel
-  pyscript.toml       packages (our wheel, numpy, pydantic, tomli-w) and the engine archive
+  pyscript.toml       packages (our wheel, numpy, pydantic, tomlkit) and the engine archive
 
 The wheel is reused when ``dist-pyodide/build-info.json`` in the submodule says it was built
 from the submodule's current commit with no uncommitted changes; otherwise it is built with the
@@ -80,8 +80,8 @@ WHEEL_OUTPUT_DIRECTORY_NAME = 'dist-pyodide'
 
 # The PyScript release whose pinned Pyodide (314.0.3) our wheel is built for: change both together
 PYSCRIPT_RELEASE = '2026.7.3'
-# Pyodide packages the engine imports (numpy for surfarray and the synth, pydantic, tomli-w)
-PYODIDE_PACKAGES = ('numpy', 'pydantic', 'tomli-w')
+# Pyodide packages the engine imports (numpy for surfarray and the synth, pydantic, tomlkit)
+PYODIDE_PACKAGES = ('numpy', 'pydantic', 'tomlkit')
 
 # The game argument that builds every game into one site
 ALL_GAMES = 'all'

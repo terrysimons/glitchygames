@@ -255,7 +255,7 @@ class TestGeneratedFiles:
     def test_pyscript_config_loads_our_wheel_and_the_engine(self):
         config = tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))
 
-        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomli-w']
+        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomlkit']
         assert config['files']['./glitchygames.zip'] == './*'
         assert config['files']['./boot_config.json'] == './boot_config.json'
         for module in ('browser_storage.py', 'browser_clipboard.py', 'browser_user_files.py'):

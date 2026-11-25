@@ -23,7 +23,7 @@ classifiers = [
 ]
 keywords = ["pygame", "game-engine", "pixel-art", "sprite-editor"]
 dependencies = [
-  "tomli-w",
+  "tomlkit",
   "pygame-ce",
   "pyperclip",
   "numpy",

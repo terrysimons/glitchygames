@@ -509,7 +509,7 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
 
 
 def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
-    """The static writer (tomli_w) starts the file with the version 1 header."""
+    """The static writer (tomlkit) starts the file with the version 1 header."""
     sprite = BitmappySprite(width=2, height=1, name='pair')
     sprite.pixels = [(255, 0, 0), (0, 0, 255)]
     saved_path = tmp_path / 'test.toml'

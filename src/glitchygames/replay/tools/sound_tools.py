@@ -10,7 +10,7 @@ Both run no game (registry.py's ``TOOLS``):
   refused here (UNUSABLE_INPUT).
 - **sound-migrate** (``mygame --sound-migrate FILE [--migrated-output PATH]``, or
   ``glitchygames sound-migrate ...``): rewrites a version 0 recipe file (``[recipes.<name>]``) as
-  a version 1 sound file (feature spec 9.1; impl spec 10.4), written with ``tomli_w`` beside it as
+  a version 1 sound file (feature spec 9.1; impl spec 10.4), written with ``tomlkit`` beside it as
   ``<stem>.v1.toml`` (or at PATH; never over FILE). Each recipe becomes an instrument and a sound
   of the same name: each tone a source (``tone_1``...: its wave or white noise, its start pitch,
   its pitch curve, its filter and its volume as the source's level), the tones' shared envelope
@@ -44,7 +44,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-import tomli_w
+import tomlkit
 
 from glitchygames.audio.accounting import AudioAccountant
 from glitchygames.audio.assets import (
@@ -227,7 +227,7 @@ def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: igno
     if refusal is not None:
         sys.stderr.write(f'{refusal}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
-    text = tomli_w.dumps(migrated_document(sound_file))
+    text = tomlkit.dumps(migrated_document(sound_file))
 
     def write_checked(aside: Path) -> None:
         aside.write_text(text, encoding='utf-8')
