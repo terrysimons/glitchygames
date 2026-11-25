@@ -6,15 +6,18 @@ the art as stored, the firefly's light added), on a layer just above the backdro
 far trunks and the floor pieces, out to where the light still shows (about 100 native pixels).
 Its edge does not show: at the dimmest and the brightest level its border is within 4 levels of
 the backdrop beside it. Its center is visibly brighter at the brightest level. It is behind the
-option ``--forest-floor-light {on,off}`` (default on) and the F key; off, no such sprite exists
-and the floor is the backdrop as before. Graphics only: on and off, the same served frames give
-every other sprite the same rect, visibility and draw order; only pixels differ.
+option ``--forest-floor-light {on,off}`` (default on) and the F key; off means not lit, not
+absent: the patch stays in the scene, unlit, its pixels the backdrop's beneath it. Graphics only:
+on and off, the same served frames give every sprite, the patch included, the same rect,
+visibility and draw order (only pixels differ), so a recording made either way replays the
+other way.
 """
 
 from __future__ import annotations
 
 import argparse
 import math
+import sys
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -24,15 +27,26 @@ import pytest
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
+from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.scene import LitPolicy
-from glitchygames.tracing import StableSpriteIds, sample_scene_frame
+from glitchygames.tracing import StableSpriteIds, read_trace_result, sample_scene_frame
 from glitchygames.world import position_world_sprites
 from mascot_demo import floor_light
 from mascot_demo.floor_light import FloorLightPatch
 from mascot_demo.forest import FLOOR_LIGHT_LAYER, ForestLayer, ForestPieceSprite
+from tests.demo_runs import (
+    DEMO_RUN_ARGUMENTS,
+    DemoRunEngine,
+    ScriptedInput,
+    engine_run_environment,
+)
+from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
 
 DEMO_DISPLAY_SIZE = (1728, 972)
@@ -50,6 +64,8 @@ CENTER_GAIN = 30
 MAGENTA = (255, 0, 255)
 # Frames run in the on-and-off comparison, walking and flying
 COMPARED_FRAMES = 40
+# The window a recorded run opens (3x)
+RECORDED_RESOLUTION = '800x480'
 
 
 def hold(*scancodes: int) -> None:
@@ -320,39 +336,63 @@ def test_on_the_floor_light_is_drawn_over_the_backdrop_below_what_stands_on_it(
 
 
 @pytest.mark.draws_frames
-def test_off_there_is_no_floor_light_and_the_floor_is_the_backdrop(mocker: MockerFixture) -> None:
-    """``--forest-floor-light off``: no patch sprite, and the floor is drawn as the backdrop."""
+def test_off_the_floor_light_is_there_unlit_and_shows_the_backdrop(mocker: MockerFixture) -> None:
+    """``--forest-floor-light off``: the patch is in the scene, unlit, showing the backdrop.
+
+    Its drawn pixels are its stored ones, exactly the backdrop's beneath it, and the screen
+    beside the firefly is the backdrop's pixel, even at the brightest level.
+    """
     scene = scene_on(DEMO_DISPLAY_SIZE, floor_light_option='off')
     light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
     backdrop = the_backdrop(scene)
+    patch = the_patch(scene)
+    scale = patch.scale
 
-    assert scene.floor_light is None
-    assert not any(isinstance(sprite, FloorLightPatch) for sprite in scene.all_sprites)
+    assert patch in scene.all_sprites
+    assert scene.all_sprites.get_layer_of_sprite(patch) == FLOOR_LIGHT_LAYER
+    assert patch.lighting is None
+    assert not scene.lighting.is_lit(sprite=patch)
+    drawn = native_rgb(patch.image, scale=scale)
+    offset_x = round((patch.world_x - backdrop.world_x) / scale)
+    offset_y = round((patch.world_y - backdrop.world_y) / scale)
+    width, height = drawn.shape[:2]
+    beneath = native_rgb(backdrop.image, scale=scale)[
+        offset_x : offset_x + width, offset_y : offset_y + height
+    ]
+    inside, _ = circle_masks(patch, scene)
+    assert np.array_equal(drawn[inside], beneath[inside])
     screen = render(scene)
     point = open_floor_point(scene)
     backdrop_pixel = backdrop.image.get_at((point[0] - backdrop.rect.x, point[1] - backdrop.rect.y))
     assert screen.get_at(point)[:3] == backdrop_pixel[:3]
-    assert backdrop.lighting is None
 
 
-def test_the_f_key_turns_the_floor_light_off_and_on(scene: mascot_demo.Game) -> None:
-    """F takes the patch out of the scene, F again cuts a new one and puts it back, lit."""
+def test_the_f_key_turns_the_floor_light_off_and_on(
+    scene: mascot_demo.Game, mocker: MockerFixture
+) -> None:
+    """F leaves the patch in place but unlit (its stored pixels), F again lights it again."""
     event = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
-    first = the_patch(scene)
+    patch = the_patch(scene)
+    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+    assert patch.lighting is not None
 
     scene.on_key_down_event(event)
+    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
 
-    assert scene.floor_light is None
     assert scene.floor_light_on is False
-    assert first not in scene.all_sprites
+    assert scene.floor_light is patch
+    assert patch in scene.all_sprites
+    assert patch.lighting is None
+    assert not scene.lighting.is_lit(sprite=patch)
 
     scene.on_key_down_event(event)
+    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
 
-    second = the_patch(scene)
     assert scene.floor_light_on is True
-    assert second in scene.all_sprites
-    assert scene.all_sprites.get_layer_of_sprite(second) == FLOOR_LIGHT_LAYER
-    assert scene.lighting.is_lit(sprite=second)
+    assert scene.floor_light is patch
+    assert scene.all_sprites.get_layer_of_sprite(patch) == FLOOR_LIGHT_LAYER
+    assert scene.lighting.is_lit(sprite=patch)
+    assert patch.lighting is not None
 
 
 def test_the_floor_light_is_lit_under_either_policy(scene: mascot_demo.Game) -> None:
@@ -384,11 +424,11 @@ def test_the_option_takes_on_or_off_defaults_to_on_and_says_graphics_only() -> N
 
 @pytest.mark.draws_frames
 def test_the_floor_light_changes_only_pixels(mocker: MockerFixture) -> None:
-    """The same served frames, on and off: every other sprite's record is the same; pixels differ.
+    """The same served frames, on and off: every sprite's record is the same; pixels differ.
 
-    The recording's frame sample (rect, visibility, draw order) of each sprite but the patch is
-    identical frame for frame, walking, flying and through the throb; the on run's only extra
-    record is the patch's own, which never moves.
+    The recording's frame sample (rect, visibility, draw order) of every sprite, the patch
+    included, is identical frame for frame, walking, flying and through the throb; only the
+    screens differ.
     """
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
     records = {}
@@ -413,19 +453,11 @@ def test_the_floor_light_changes_only_pixels(mocker: MockerFixture) -> None:
         records[option] = frames
         screens[option] = pygame.surfarray.array3d(render(scene)).copy()
 
-    def without_the_patch(frame: dict) -> list[dict]:
-        return [sprite for sprite in frame['sprites'] if not sprite['id'].startswith('Floor')]
-
-    for on_frame, off_frame in zip(records['on'], records['off'], strict=True):
-        assert without_the_patch(on_frame) == off_frame['sprites']
-        (patch_record,) = [
-            sprite for sprite in on_frame['sprites'] if sprite['id'].startswith('Floor')
-        ]
-        assert patch_record == {
-            'id': 'FloorLightPatch#0',
-            'rect': records['on'][0]['sprites'][1]['rect'],
-            'visible': True,
-        }
+    assert records['on'] == records['off']
+    assert any(
+        sprite['id'] == 'FloorLightPatch#0' and sprite['visible']
+        for sprite in records['off'][0]['sprites']
+    )
     assert not np.array_equal(screens['on'], screens['off'])
 
 
@@ -439,3 +471,89 @@ def test_a_floor_light_cut_keeps_the_circle_and_keys_the_rest() -> None:
 
     assert (left, top) == (0, 0)
     assert cut == 'header\npixels = """\n█b█\nfgh\n█l█\n"""\nfooter'
+
+
+@pytest.fixture
+def engine_run(mocker: MockerFixture) -> Generator[None]:
+    """Let the test start real engines (see demo_runs.engine_run_environment).
+
+    Yields:
+        None, while the environment is in place.
+
+    """
+    yield from engine_run_environment(mocker)
+
+
+def key_down_event(*, key: int, scancode: int, unicode: str = '') -> pygame.event.Event:
+    """Return a key press as the engine's queue holds it.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(
+        pygame.KEYDOWN, key=key, mod=0, unicode=unicode, scancode=scancode, window=None
+    )
+
+
+def record_a_run(*, mocker: MockerFixture, path: Path, option: str) -> None:
+    """Record a short real engine run with the floor light on or off.
+
+    An emote, the floor light's own key twice (off, then on again, or the other way) and Tab,
+    then the quit: the floor light's lit state changes mid-run, its sprite does not.
+    """
+    script = ScriptedInput(
+        events_by_frame={
+            0: [key_down_event(key=pygame.K_3, scancode=pygame.KSCAN_3, unicode='3')],
+            2: [key_down_event(key=pygame.K_f, scancode=pygame.KSCAN_F, unicode='f')],
+            4: [key_down_event(key=pygame.K_TAB, scancode=pygame.KSCAN_TAB, unicode='\t')],
+            6: [key_down_event(key=pygame.K_f, scancode=pygame.KSCAN_F, unicode='f')],
+        }
+    )
+    mocker.patch.object(DemoRunEngine, 'SCRIPT', script)
+    mocker.patch.object(mascot_demo.game, 'GameEngine', DemoRunEngine)
+    mocker.patch.object(
+        sys,
+        'argv',
+        [
+            mascot_demo.game.__name__,
+            '--resolution',
+            RECORDED_RESOLUTION,
+            *DEMO_RUN_ARGUMENTS,
+            '--forest-floor-light',
+            option,
+            '--record-trace',
+            str(path),
+        ],
+    )
+    mascot_demo.main()
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run')
+@pytest.mark.parametrize(
+    ('recorded', 'replayed'), [('on', 'off'), ('off', 'on')], ids=['on-to-off', 'off-to-on']
+)
+def test_a_recording_made_either_way_replays_the_other_way(
+    mocker: MockerFixture, tmp_path: Path, recorded: str, replayed: str
+) -> None:
+    """A run recorded with the floor light on replays with it off without a divergence, and back.
+
+    The replay applies the recording's options, so the recording's own option is changed to the
+    other value before it is replayed: the same inputs then run with the floor light the other
+    way, and every recorded frame (each sprite's rect, visibility and draw order) still matches.
+    """
+    path = tmp_path / f'floor-light-{recorded}.jsonl.gz'
+    record_a_run(mocker=mocker, path=path, option=recorded)
+    assert read_trace_result(path=path).trace['options']['forest_floor_light'] == recorded
+
+    def replay_the_other_way(trace: dict) -> None:
+        trace['options']['forest_floor_light'] = replayed
+
+    rewrite_recording(recording_path=path, change=replay_the_other_way)
+    replay = replay_through_engine(mocker=mocker, scene_class=mascot_demo.Game, path=path)
+
+    assert replay.result.divergence is None
+    assert replay.result.frames_replayed == replay.result.frames_recorded
+    assert replay.result.frames_replayed > 0
+    assert replay.exit_status == ExitCode.SUCCESS

@@ -1,7 +1,11 @@
 """The floor light: the backdrop's floor around the firefly, lit, so the ground shows its pool.
 
 Graphics only: turning it off (``--forest-floor-light off``, or the F key) changes how the floor
-looks and what lighting costs, never the game. Nothing the game reads comes from it.
+looks and what lighting costs, never the game. Nothing the game reads comes from it. Off means
+not lit, not absent: the patch stays in the scene, excluded from the lighting, so it draws its
+stored pixels, exactly the backdrop's beneath it. The scene's sprites, their ids and every
+recorded frame are therefore the same on and off, and a recording made either way replays the
+other way without a divergence.
 
 The backdrop is never lit (the design's 5.3: one large image, the costliest to light), so on its
 own the ground never shows the firefly's light. The floor light is a circle cut from the backdrop

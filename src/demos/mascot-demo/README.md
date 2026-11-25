@@ -34,7 +34,7 @@ at every window size.
 | `1`-`9`, `0` | play an emote: happy, laugh, love, surprised, confused, sad, angry, sleepy, thinking, idea |
 | Tab | switch to the next owl (in `OWL_FILES` order; after the last, the first again), keeping position, facing and state |
 | Shift+Tab | switch to the previous owl |
-| F | turn the floor light on or off (graphics only) |
+| F | light the floor light or leave it unlit (graphics only) |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to
@@ -92,9 +92,11 @@ The ground under the firefly shows its pool of light through the floor light
 cut at load from the same backdrop text the scene draws, drawn over the backdrop below
 everything standing on it, and lit over an ambient of its own (the engine's per-sprite ambient,
 `glitchygames.lighting.ambient`: the art as painted, the firefly's light added), so its edge
-matches the unlit backdrop beside it. `--forest-floor-light {on,off}` (default `on`) chooses it
-at start and the F key switches it while playing. Graphics only: turning it off changes how the
-floor looks and the cost, never the game.
+matches the unlit backdrop beside it. `--forest-floor-light {on,off}` (default `on`) chooses
+whether it is lit at start and the F key switches it while playing. Off means not lit, not
+absent: the patch stays in the scene, unlit, showing exactly the backdrop beneath it, so the
+scene's sprites and recordings are the same either way (a recording made with it on replays with
+it off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
 
 `sheets/<owl>-sheet.png` (one per owl) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.

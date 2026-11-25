@@ -14,7 +14,7 @@ Controls:
   ``idle_<direction>``. Moving or Space cancels an emote, and an emote key pressed while a
   direction key or Space is held does nothing, so a held key never flickers an emote for one
   frame.
-* F turns the floor light on and off (graphics only: how the floor looks and the cost).
+* F lights the floor light or leaves it unlit (graphics only: how the floor looks and the cost).
 * Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
   the previous one. The new owl takes over the position, facing and state (walking, flying,
   standing or the emote, which restarts).
@@ -30,9 +30,9 @@ backdrop is lit by it (``LitPolicy.ALL_ANIMATED``); the owls are stored with the
 in, so they look shaded twice until their unshaded re-export (the design's section 6, decision 2).
 ``Game.apply_lighting`` is the one place the policy and the lights are chosen. The ground under
 the firefly shows its pool of light through the floor light (``mascot_demo.floor_light``), a lit
-circle cut from the backdrop; ``--forest-floor-light {on,off}`` (default on) and the F key turn
-it on and off. Graphics only: turning it off changes how the floor looks and the cost, never the
-game.
+circle cut from the backdrop, always in the scene; ``--forest-floor-light {on,off}`` (default
+on) and the F key light it or leave it unlit, drawn as the backdrop beneath it. Graphics only:
+turning it off changes how the floor looks and the cost, never the game.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
@@ -369,13 +369,26 @@ class Game(Scene):
         self.firefly_light_on = True
         self.apply_lighting(policy=LitPolicy.ALL_ANIMATED, lights_on=True)
         # The floor light (graphics only): the backdrop's art is already its night look, so the
-        # patch cut from it is lit over an ambient of its own, the light only adding
+        # patch cut from it is lit over an ambient of its own, the light only adding. It is
+        # always in the scene, on or off, so the sprites and their records never depend on it
         set_ambient(
             sprite_class=FloorLightPatch,
             source_name=FLOOR_LIGHT_SOURCE_NAME,
             ambient=FLOOR_LIGHT_AMBIENT,
         )
-        self.floor_light: FloorLightPatch | None = None
+        (backdrop,) = (
+            piece
+            for piece in self.forest_pieces
+            if piece.forest_piece.layer is ForestLayer.BACKDROP
+        )
+        self.floor_light = load_floor_light(
+            backdrop=backdrop,
+            backdrop_text=backdrop_text(
+                scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
+            ),
+            firefly=self.firefly,
+        )
+        self.all_sprites.add(self.floor_light, layer=FLOOR_LIGHT_LAYER)
         self.set_floor_light(on=self.options.get('forest_floor_light', FLOOR_LIGHT_DEFAULT) == 'on')
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start
@@ -450,42 +463,31 @@ class Game(Scene):
             choices=FLOOR_LIGHT_CHOICES,
             default=FLOOR_LIGHT_DEFAULT,
             help=(
-                "light the clearing's floor around the firefly (on) or leave it as painted "
+                "light the clearing's floor around the firefly (on) or leave it unlit, as painted "
                 '(off); the F key switches it while playing. Graphics only: turning it off '
                 'changes how the floor looks and the cost, never the game (default: %(default)s)'
             ),
         )
 
     def set_floor_light(self: Self, *, on: bool) -> None:
-        """Turn the floor light on (cut and lit around the firefly) or off (no such sprite).
+        """Light the floor light (on) or leave it unlit, drawn as the backdrop beneath it (off).
 
         Graphics only: the floor's look and the lighting's cost change, nothing the game reads.
-        On, the patch is included in the lighting (``LitPolicy.OPT_IN`` lights it too), so
-        ``apply_lighting``'s modes light it whenever the firefly's light is on.
+        The patch stays in the scene either way, so every sprite, id and recorded frame is the
+        same on and off, and a recording made either way replays the other way. On, it is
+        included in the lighting (``LitPolicy.OPT_IN`` lights it too), so ``apply_lighting``'s
+        modes light it whenever the firefly's light is on; off, it is excluded, so it costs no
+        lighting and shows its stored pixels, the backdrop's own.
 
         Args:
-            on: Whether the floor light is shown.
+            on: Whether the floor light is lit.
 
         """
         self.floor_light_on = on
-        if on and self.floor_light is None:
-            (backdrop,) = (
-                piece
-                for piece in self.forest_pieces
-                if piece.forest_piece.layer is ForestLayer.BACKDROP
-            )
-            self.floor_light = load_floor_light(
-                backdrop=backdrop,
-                backdrop_text=backdrop_text(
-                    scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
-                ),
-                firefly=self.firefly,
-            )
-            self.all_sprites.add(self.floor_light, layer=FLOOR_LIGHT_LAYER)
+        if on:
             self.lighting.include(sprite=self.floor_light)
-        elif not on and self.floor_light is not None:
-            self.floor_light.kill()
-            self.floor_light = None
+        else:
+            self.lighting.exclude(sprite=self.floor_light)
 
     def _load_owl(self: Self, *, index: int) -> AnimatedSprite:
         """Load one owl from its sprite file and add it to the scene at the demo's scale.

@@ -311,6 +311,11 @@ Found by the Task 3 review (2026-11-24), not defects today:
   making it a world sprite removes both.
 - The owl's name is drawn on the text layer, so it shows over a near trunk even when the owl is
   behind it (a label, likely right; the owner may say otherwise).
+- The floor light (Task 4's lit floor patch, `mascot_demo.floor_light`) is cut once, at load,
+  around the firefly's home. A firefly that flies needs the cut moved with it (or re-cut, or a
+  larger cut with the light's reach), and a moving camera needs it cut from the camera's backdrop
+  cover, not the window's. Its circle also lights the painted tree line and canopy within its
+  radius slightly; accepted (2026-11-24).
 
 ## 7. Left to the builder
 
