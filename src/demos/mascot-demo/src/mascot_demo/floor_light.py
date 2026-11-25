@@ -4,8 +4,8 @@ Graphics only: turning it off (``--forest-floor-light off``, or the F key) chang
 looks and what lighting costs, never the game. Nothing the game reads comes from it. Off means
 not lit, not absent: the patch stays in the scene, excluded from the lighting, so it draws its
 stored pixels, exactly the backdrop's beneath it. The scene's sprites, their ids and every
-recorded frame are therefore the same on and off, and a recording made either way replays the
-other way without a divergence.
+recorded frame therefore never depend on the option; a replay shows the floor light as the
+recording's option says (a replay applies the recorded options).
 
 The backdrop is never lit (the design's 5.3: one large image, the costliest to light), so on its
 own the ground never shows the firefly's light. The floor light is a circle cut from the backdrop
@@ -119,6 +119,9 @@ def load_floor_light(
         center_row=(firefly.body.world_y - backdrop.world_y) / scale,
         radius=FLOOR_LIGHT_RADIUS_NATIVE,
     )
+    # The backdrop's piece, as its pixels are: a loop picking the backdrop by its forest_piece
+    # (its name or layer) over all_sprites would catch the patch too, so look the backdrop up
+    # in Game.forest_pieces, which the patch is not in
     patch = FloorLightPatch(forest_piece=forest_piece_named(name='backdrop'))
     patch.load_text(text=text, source_name=FLOOR_LIGHT_SOURCE_NAME, require_sprite_content=True)
     patch.scale = scale

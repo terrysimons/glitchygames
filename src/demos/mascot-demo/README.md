@@ -95,8 +95,8 @@ everything standing on it, and lit over an ambient of its own (the engine's per-
 matches the unlit backdrop beside it. `--forest-floor-light {on,off}` (default `on`) chooses
 whether it is lit at start and the F key switches it while playing. Off means not lit, not
 absent: the patch stays in the scene, unlit, showing exactly the backdrop beneath it, so the
-scene's sprites and recordings are the same either way (a recording made with it on replays with
-it off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
+scene's sprites and recorded frames never depend on the option (a replay shows the floor light
+as it was recorded, on or off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
 
 `sheets/<owl>-sheet.png` (one per owl) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.

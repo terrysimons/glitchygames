@@ -473,8 +473,8 @@ class Game(Scene):
         """Light the floor light (on) or leave it unlit, drawn as the backdrop beneath it (off).
 
         Graphics only: the floor's look and the lighting's cost change, nothing the game reads.
-        The patch stays in the scene either way, so every sprite, id and recorded frame is the
-        same on and off, and a recording made either way replays the other way. On, it is
+        The patch stays in the scene either way, so no sprite, id or recorded frame depends on
+        it (a replay shows it as the recording's option says). On, it is
         included in the lighting (``LitPolicy.OPT_IN`` lights it too), so ``apply_lighting``'s
         modes light it whenever the firefly's light is on; off, it is excluded, so it costs no
         lighting and shows its stored pixels, the backdrop's own.

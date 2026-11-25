@@ -274,9 +274,13 @@ def test_the_floor_light_is_cut_from_the_backdrop_the_scene_draws(
 
 @pytest.mark.parametrize('level', [DIMMEST_LEVEL, BRIGHTEST_LEVEL], ids=['dimmest', 'brightest'])
 def test_the_floor_light_has_no_seam(
-    scene: mascot_demo.Game, mocker: MockerFixture, level: int
+    scene_on_each_window: mascot_demo.Game, mocker: MockerFixture, level: int
 ) -> None:
-    """Lit, its border is within 4 levels of the unlit backdrop beside it, at both ends."""
+    """Lit, its border is within 4 levels of the unlit backdrop beside it, at both ends.
+
+    At every window size (1728x972, 1366x768 with its mirrored margins, 800x480).
+    """
+    scene = scene_on_each_window
     light_at_level(scene, mocker, level=level)
     patch = the_patch(scene)
     lit = native_rgb(patch.image, scale=patch.scale)
