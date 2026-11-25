@@ -52,12 +52,12 @@ it is drawn that frame.
 
 Per-frame cost. The step keeps each sprite's binding and builds a new one only when what it is
 made of changed: the light set or settings object, the glow or ambient declarations, the
-sprite's position or scale. A sprite whose binding, frame, look and image are those it was last
-lit with does no work at all, so a still scene does no lighting work on later frames. A new
-binding relights only when its quantized light key changed (`SpriteLighting.change_key`), so a
-sprite moving within its light's bands keeps its lit frame. Lighting never writes `rect` or
-`visible`: it draws pixels, not state, so recordings (which compare sprite ids, rects and
-visibility) are unchanged.
+sprite's position or scale, or its pool settings. A sprite whose binding, frame, look and image
+are those it was last lit with does no work at all, so a still scene does no lighting work on
+later frames. A new binding relights only when its quantized light key changed
+(`SpriteLighting.change_key`), so a sprite moving within its light's bands keeps its lit frame.
+Lighting never writes `rect` or `visible`: it draws pixels, not state, so recordings (which
+compare sprite ids, rects and visibility) are unchanged.
 
 A `mirrored` sprite (the engine draws it mirrored, `AnimatedSprite.mirrored`) is lit with its
 lights mirrored about the frame's vertical center line, which is exactly lighting the mirrored
@@ -75,14 +75,23 @@ the look instead, or exclude the sprite from lighting (`exclude`). A game that m
 colors in its own logic reads unlit colors (`unlit_frame_with_look()`); `lit_frame_with_look()`
 gives the lit ones, as the step will show them.
 
+Lit from light pools (`glitchygames.lighting.pools`; `SceneLighting.light_with_pools`): a game
+may have a sprite lit from pools instead of by its quantized light key, for a large sprite under a
+moving light (the Mascot demo's floor light). Its binding then carries the pool settings; its
+change key is the pooled key (each point light's identity and the pixel corner its pool is placed
+on), so it is relit whenever a light moves to another corner, each relight costing the pools'
+composition rather than the light model's whole pass, and its lit frames are never put in
+`LIT_FRAME_CACHE`. Presentation only: rects and visibility are never written, either way.
+
 What the step reports (for the debug overlay's Lighting panel, and the benchmarks): each step
 leaves a `LightingStepReport` in `SceneLighting.last_step_report`, read by the panel after the
 frame is drawn: the step's time (two readings of `clock.measured_seconds()`, diagnostics only:
 it never changes what is lit, drawn or recorded), the sprites lit, the relights (images
 rebuilt), and the hits and misses of each cache during the step (`SHAPE_CACHE`,
-`LIT_FRAME_CACHE` and the lit sprites' own stores of frames as drawn). The newest
-`STEP_HISTORY_LENGTH` step times are kept for the panel's mean and maximum. A step with no lights
-and nothing to unbind reports nothing (None), forgets the step times, and costs no clock reading.
+`LIT_FRAME_CACHE`, `LIGHT_POOL_CACHE` and the lit sprites' own stores of frames as drawn). The
+newest `STEP_HISTORY_LENGTH` step times are kept for the panel's mean and maximum. A step with no
+lights and nothing to unbind reports nothing (None), forgets the step times, and costs no clock
+reading.
 """
 
 from __future__ import annotations
@@ -122,6 +131,12 @@ from glitchygames.lighting.pipeline import (
     LightingStages,
     light_frame,
     light_frame_with_stages,
+)
+from glitchygames.lighting.pools import (
+    LIGHT_POOL_CACHE,
+    LightPoolSettings,
+    pool_lit_surface,
+    pooled_lights_key,
 )
 from glitchygames.lighting.revalidating_model import RevalidatingModel
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
@@ -206,8 +221,9 @@ class SpriteLighting(RevalidatingModel):
     """One sprite's lighting for now: what the scene's lighting step hands it (`set_lighting`).
 
     Holds the scene's lights in the world, the world top-left and scale of the sprite, its own
-    ambient (None: the scene's) and its settings (glow included). The lights relative to a frame
-    are worked out on first use per frame size and flip, and kept with the binding.
+    ambient (None: the scene's), its settings (glow included) and, for a sprite lit from light
+    pools, the pool settings (None: lit by its quantized light key). The lights relative to a
+    frame are worked out on first use per frame size and flip, and kept with the binding.
     """
 
     model_config = pydantic.ConfigDict(frozen=True, extra='forbid')
@@ -218,6 +234,7 @@ class SpriteLighting(RevalidatingModel):
     scale: Annotated[int, pydantic.Field(ge=1)]
     settings: LightingSettings
     ambient: AmbientLight | None = None
+    pools: LightPoolSettings | None = None
 
     @functools.cached_property
     def _lights_by_frame(self) -> dict[tuple[tuple[int, int], bool], SpriteSpaceLights]:
@@ -260,20 +277,37 @@ class SpriteLighting(RevalidatingModel):
             self._lights_by_frame[sprite_size, flipped] = lights
         return lights
 
+    def _lights_key(self, *, lights: SpriteSpaceLights) -> tuple[object, ...]:
+        """Return the lights' part of the keys: the quantized light key, or the pooled key.
+
+        Returns:
+            tuple[object, ...]: `lights.key()`, or `pools.pooled_lights_key` for a pool-lit
+                sprite.
+
+        """
+        if self.pools is None:
+            return lights.key()
+        return pooled_lights_key(lights=lights, settings=self.pools)
+
     def change_key(self, *, sprite_size: tuple[int, int]) -> tuple[object, ...]:
         """Return what decides how a frame of this size is lit: its light key and settings.
 
-        The mirror is not in it: setting `AnimatedSprite.mirrored` rebuilds `image` itself.
+        The light key is the pooled key for a sprite lit from pools. The mirror is not in it:
+        setting `AnimatedSprite.mirrored` rebuilds `image` itself.
 
         Args:
             sprite_size (tuple[int, int]): The frame's native width and height.
 
         Returns:
-            tuple[object, ...]: The quantized light key and the settings' key parts.
+            tuple[object, ...]: The light key and the settings' key parts.
 
         """
         lights = self.lights_for(sprite_size=sprite_size, flipped=False)
-        return (lights.key(), *self.settings.shape_key_part, *self.settings.lit_key_part)
+        return (
+            self._lights_key(lights=lights),
+            *self.settings.shape_key_part,
+            *self.settings.lit_key_part,
+        )
 
     def draw_key(self, *, sprite_size: tuple[int, int], flipped: bool) -> tuple[object, ...]:
         """Return what decides a frame's lit surface, the flip included (the sprite's cache key).
@@ -289,7 +323,7 @@ class SpriteLighting(RevalidatingModel):
         lights = self.lights_for(sprite_size=sprite_size, flipped=flipped)
         return (
             flipped,
-            lights.key(),
+            self._lights_key(lights=lights),
             *self.settings.shape_key_part,
             *self.settings.lit_key_part,
         )
@@ -298,6 +332,9 @@ class SpriteLighting(RevalidatingModel):
         self, *, frame_surface: pygame.Surface, frame_fingerprint: str, flipped: bool
     ) -> pygame.Surface:
         """Light a frame at its native size (`light_frame`), from the caches when lit before.
+
+        A sprite lit from pools is lit by `pools.pool_lit_surface` instead: from the cached pools,
+        each placed at its light, never kept in `LIT_FRAME_CACHE`.
 
         Args:
             frame_surface (pygame.Surface): The frame at native size, 24 or 32 bits per pixel.
@@ -309,6 +346,14 @@ class SpriteLighting(RevalidatingModel):
 
         """
         lights = self.lights_for(sprite_size=frame_surface.get_size(), flipped=flipped)
+        if self.pools is not None:
+            return pool_lit_surface(
+                frame_surface=frame_surface,
+                frame_fingerprint=frame_fingerprint,
+                lights=lights,
+                settings=self.settings,
+                pools=self.pools,
+            )
         return light_frame(
             frame_surface=frame_surface,
             frame_fingerprint=frame_fingerprint,
@@ -320,6 +365,10 @@ class SpriteLighting(RevalidatingModel):
         self, *, frame_surface: pygame.Surface, frame_fingerprint: str, flipped: bool
     ) -> LightingStages:
         """Light a frame as `lit_surface` does, with every stage map (`light_frame_with_stages`).
+
+        For a sprite lit from pools these are the keyed lighting's stages (pools keep no stage
+        maps): the same albedo, regions, height, normals and materials, with each light's share
+        and the lit frame from its lights at their bands, not placed exactly.
 
         Args:
             frame_surface (pygame.Surface): The frame at native size, 24 or 32 bits per pixel.
@@ -348,6 +397,7 @@ class LightingStepReport(pydantic.BaseModel):
         relight_count (int): The lit sprites whose image the step rebuilt.
         shape_cache (CacheTraffic): `SHAPE_CACHE`'s hits and misses during the step.
         lit_frame_cache (CacheTraffic): `LIT_FRAME_CACHE`'s hits and misses during the step.
+        light_pool_cache (CacheTraffic): `LIGHT_POOL_CACHE`'s hits and misses during the step.
         scaled_store (CacheTraffic): The lit sprites' stores of frames as drawn, summed.
 
     """
@@ -359,6 +409,7 @@ class LightingStepReport(pydantic.BaseModel):
     relight_count: int
     shape_cache: CacheTraffic
     lit_frame_cache: CacheTraffic
+    light_pool_cache: CacheTraffic
     scaled_store: CacheTraffic
 
 
@@ -369,6 +420,46 @@ class _Binding(NamedTuple):
     scene_settings: LightingSettings
     declarations: tuple[GlowDeclaration, ...]
     ambient_declarations: tuple[AmbientDeclaration, ...]
+
+
+def _process_cache_traffic() -> tuple[CacheTraffic, CacheTraffic, CacheTraffic]:
+    """Read the process caches' traffic so far, as the lighting step does before and after itself.
+
+    Returns:
+        tuple[CacheTraffic, CacheTraffic, CacheTraffic]: `SHAPE_CACHE`'s, `LIT_FRAME_CACHE`'s and
+            `LIGHT_POOL_CACHE`'s.
+
+    """
+    return (SHAPE_CACHE.traffic(), LIT_FRAME_CACHE.traffic(), LIGHT_POOL_CACHE.traffic())
+
+
+def _step_report(
+    *,
+    step_seconds: float,
+    lit_sprite_count: int,
+    relight_count: int,
+    cache_traffic_before: tuple[CacheTraffic, CacheTraffic, CacheTraffic],
+    scaled_store: CacheTraffic,
+) -> LightingStepReport:
+    """Return a step's report, each process cache's traffic since the step's first reading.
+
+    Returns:
+        LightingStepReport: The report.
+
+    """
+    shape_cache, lit_frame_cache, light_pool_cache = (
+        after - before
+        for after, before in zip(_process_cache_traffic(), cache_traffic_before, strict=True)
+    )
+    return LightingStepReport(
+        step_seconds=step_seconds,
+        lit_sprite_count=lit_sprite_count,
+        relight_count=relight_count,
+        shape_cache=shape_cache,
+        lit_frame_cache=lit_frame_cache,
+        light_pool_cache=light_pool_cache,
+        scaled_store=scaled_store,
+    )
 
 
 def sprite_world_top_left(*, sprite: AnimatedSprite) -> tuple[float, float]:
@@ -423,6 +514,10 @@ class SceneLighting:
         # the game drops is not kept for the scene's life
         self._excluded: weakref.WeakSet[AnimatedSprite] = weakref.WeakSet()
         self._included: weakref.WeakSet[AnimatedSprite] = weakref.WeakSet()
+        # The sprites lit from light pools, with their pool settings (light_with_pools); weak too
+        self._pooled: weakref.WeakKeyDictionary[AnimatedSprite, LightPoolSettings] = (
+            weakref.WeakKeyDictionary()
+        )
         # Each sprite this scene lit at its last lighting step, with what its binding came from
         self._bindings: dict[AnimatedSprite, _Binding] = {}
         # What the last step did, and the newest steps' times (the debug panel's)
@@ -476,6 +571,37 @@ class SceneLighting:
         self._included.add(sprite)
         self._excluded.discard(sprite)
 
+    def light_with_pools(
+        self, *, sprite: AnimatedSprite, settings: LightPoolSettings | None
+    ) -> None:
+        """Light this sprite from light pools (settings), or by its quantized light key (None).
+
+        Only how a lit sprite is lit: whether it is lit stays the policy's, `include` and
+        `exclude`. Presentation only (see the module docstring).
+
+        Args:
+            sprite (AnimatedSprite): The sprite.
+            settings (LightPoolSettings | None): Where its pools end; None lights it by its light
+                key again.
+
+        """
+        if settings is None:
+            self._pooled.pop(sprite, None)
+        else:
+            self._pooled[sprite] = settings
+
+    def pools_for(self, *, sprite: AnimatedSprite) -> LightPoolSettings | None:
+        """Return the pool settings a sprite is lit from pools with, or None (by its light key).
+
+        Args:
+            sprite (AnimatedSprite): The sprite.
+
+        Returns:
+            LightPoolSettings | None: The settings given to `light_with_pools`, or None.
+
+        """
+        return self._pooled.get(sprite)
+
     def step_seconds_history(self) -> tuple[float, ...]:
         """Return the newest lighting steps' times (at most `STEP_HISTORY_LENGTH`), oldest first.
 
@@ -521,8 +647,7 @@ class SceneLighting:
             self._step_seconds.clear()
             return
         started = clock.measured_seconds()
-        shape_traffic = SHAPE_CACHE.traffic()
-        lit_frame_traffic = LIT_FRAME_CACHE.traffic()
+        cache_traffic_before = _process_cache_traffic()
         store_hits = store_misses = relight_count = 0
         bindings: dict[AnimatedSprite, _Binding] = {}
         if light_set is not None:
@@ -557,12 +682,11 @@ class SceneLighting:
         self._bindings = bindings
         step_seconds = clock.measured_seconds() - started
         self._step_seconds.append(step_seconds)
-        self.last_step_report = LightingStepReport(
+        self.last_step_report = _step_report(
             step_seconds=step_seconds,
             lit_sprite_count=len(bindings),
             relight_count=relight_count,
-            shape_cache=SHAPE_CACHE.traffic() - shape_traffic,
-            lit_frame_cache=LIT_FRAME_CACHE.traffic() - lit_frame_traffic,
+            cache_traffic_before=cache_traffic_before,
             scaled_store=CacheTraffic(hits=store_hits, misses=store_misses),
         )
 
@@ -581,6 +705,7 @@ class SceneLighting:
 
         """
         world_x, world_y = sprite_world_top_left(sprite=sprite)
+        pools = self._pooled.get(sprite)
         last = self._bindings.get(sprite)
         if (
             last is not None
@@ -593,6 +718,7 @@ class SceneLighting:
                 last.lighting.light_set is light_set
                 and placement == (world_x, world_y)
                 and last.lighting.scale == sprite.scale
+                and last.lighting.pools is pools
             ):
                 return last
             settings = last.lighting.settings
@@ -605,6 +731,7 @@ class SceneLighting:
             scale=sprite.scale,
             settings=settings,
             ambient=ambient_for(sprite=sprite),
+            pools=pools,
         )
         return _Binding(
             lighting=lighting,

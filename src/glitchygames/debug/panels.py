@@ -20,6 +20,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.lighting.parameters import ParameterLayer
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
+from glitchygames.lighting.pools import LIGHT_POOL_CACHE
 from glitchygames.lighting.scene import SceneLighting
 from glitchygames.sprites.animated import AnimatedSprite
 
@@ -148,7 +149,7 @@ AUDIO_LEGEND_ENTRY_WIDTH = 50
 # the mode line, then the shown sprite and its light key, a fixed number of lines so the stage
 # strip below them has a fixed top; then the strip, each picture's label under it; then the shown
 # sprite's parameters
-LIGHTING_SUMMARY_LINE_COUNT = 8
+LIGHTING_SUMMARY_LINE_COUNT = 9
 LIGHTING_STRIP_TOP = (
     AUDIO_PANEL_TOP + LIGHTING_SUMMARY_LINE_COUNT * HUD_LINE_HEIGHT + 2 * (AUDIO_SECTION_GAP)
 )
@@ -1306,6 +1307,13 @@ def _lighting_summary_lines(
             entry_count=len(LIT_FRAME_CACHE),
             bytes_held=LIT_FRAME_CACHE.bytes_held,
             limit_bytes=LIT_FRAME_CACHE.limit_bytes,
+        ),
+        _cache_line(
+            name='light pool cache',
+            traffic=None if report is None else report.light_pool_cache,
+            entry_count=len(LIGHT_POOL_CACHE),
+            bytes_held=LIGHT_POOL_CACHE.bytes_held,
+            limit_bytes=LIGHT_POOL_CACHE.limit_bytes,
         ),
         (
             f'scaled store: {store_traffic}   {store_entries} entries   '

@@ -81,7 +81,7 @@ import numpy as np
 import pydantic
 import pygame
 
-from glitchygames.lighting.color import linear_to_srgb
+from glitchygames.lighting.color import RgbChannel, linear_to_srgb
 from glitchygames.lighting.maps import AlbedoMap, StageMap, albedo_from_surface
 from glitchygames.lighting.materials import MaterialMaps, MaterialParameters, material_maps
 from glitchygames.lighting.model import LightContributions, LightingInputs, light_contributions
@@ -479,10 +479,18 @@ def _shape_stages(*, frame_surface: pygame.Surface, settings: LightingSettings) 
     return ShapeStages(albedo=albedo, regions=regions, height=height, normals=normals)
 
 
-def _free_output(
+def free_output(
     *, frame_surface: pygame.Surface, albedo: AlbedoMap, total: np.ndarray
 ) -> pygame.Surface:
     """Write the lit colors of the sprite's pixels into a copy of the frame (see the docstring).
+
+    The free output both ways of lighting a frame share: the keyed lit frames here and the light
+    pools' (`glitchygames.lighting.pools`).
+
+    Args:
+        frame_surface (pygame.Surface): The frame.
+        albedo (AlbedoMap): The frame's albedo (its opaque mask says which pixels are written).
+        total (np.ndarray): The linear total per pixel, (H, W, 3).
 
     Returns:
         pygame.Surface: The copy, the frame's size and format.
@@ -492,12 +500,20 @@ def _free_output(
     lit = np.rint(encoded).astype(np.uint8)
     colorkey = frame_surface.get_colorkey()
     if colorkey is not None:
-        is_key = np.all(lit == np.array(colorkey[:3], dtype=np.uint8), axis=2)
-        lit[:, :, 2] ^= is_key.astype(np.uint8)
+        # Channel by channel: a seventh of np.all over the color axis on a 320x180 frame (0.05 ms
+        # against 0.36, measured 2026-11-25)
+        red, green, blue = RgbChannel.RED, RgbChannel.GREEN, RgbChannel.BLUE
+        is_key = (
+            (lit[:, :, red] == colorkey[red])
+            & (lit[:, :, green] == colorkey[green])
+            & (lit[:, :, blue] == colorkey[blue])
+        )
+        lit[:, :, blue] ^= is_key.astype(np.uint8)
     output = frame_surface.copy()
     pixels = pygame.surfarray.pixels3d(output)
-    sprite = albedo.opaque.T
-    pixels[sprite] = lit.transpose(1, 0, 2)[sprite]
+    # Copied in place where the sprite is, never gathered into a copy first: half the time on a
+    # 320x180 frame (1.5 ms against 2.9, measured 2026-11-25)
+    np.copyto(pixels, lit.transpose(1, 0, 2), where=albedo.opaque.T[:, :, None])
     del pixels  # unlock the surface
     return output
 
@@ -528,21 +544,15 @@ class _LightingKeys(NamedTuple):
     lit: LitFrameKey
 
 
-def _lighting_keys(
-    *,
-    frame_surface: pygame.Surface,
-    frame_fingerprint: str,
-    lights: SpriteSpaceLights,
-    settings: LightingSettings,
-) -> _LightingKeys:
-    """Check the call and work out its cache keys.
+def check_frame(*, frame_surface: pygame.Surface, lights: SpriteSpaceLights) -> None:
+    """Refuse a frame the lights are not for, or one the pipeline cannot read.
 
-    The frame's format is in both keys, so frames of equal pixels but different formats (which
-    read as different albedo, or copy out differently) never share an entry, whatever the
-    caller's fingerprint covers.
+    Both ways of lighting a frame check it so: the keyed lit frames here and the light pools'
+    (`glitchygames.lighting.pools`).
 
-    Returns:
-        _LightingKeys: The shape-side and lit-frame keys.
+    Args:
+        frame_surface (pygame.Surface): The frame.
+        lights (SpriteSpaceLights): The lights relative to it.
 
     Raises:
         ValueError: If the lights are for another size, or the frame has under 24 bits per pixel.
@@ -558,13 +568,87 @@ def _lighting_keys(
     if frame_surface.get_bytesize() < _RGB_BYTES_PER_PIXEL:
         message = f'the frame must have 24 or 32 bits per pixel, not {frame_surface.get_bitsize()}'
         raise ValueError(message)
-    shape: ShapeKey = (
-        frame_fingerprint,
-        _surface_format(surface=frame_surface),
-        *settings.shape_key_part,
+
+
+def _shape_key(
+    *, frame_surface: pygame.Surface, frame_fingerprint: str, settings: LightingSettings
+) -> ShapeKey:
+    """Return a frame's shape-side key: its fingerprint, its format and the shape strategies.
+
+    The frame's format is in the key (and so in the lit-frame key, which holds it), so frames of
+    equal pixels but different formats (which read as different albedo, or copy out differently)
+    never share an entry, whatever the caller's fingerprint covers.
+
+    Returns:
+        ShapeKey: The key.
+
+    """
+    return (frame_fingerprint, _surface_format(surface=frame_surface), *settings.shape_key_part)
+
+
+def _lighting_keys(
+    *,
+    frame_surface: pygame.Surface,
+    frame_fingerprint: str,
+    lights: SpriteSpaceLights,
+    settings: LightingSettings,
+) -> _LightingKeys:
+    """Check the call and work out its cache keys (`check_frame`, `_shape_key`).
+
+    Returns:
+        _LightingKeys: The shape-side and lit-frame keys.
+
+    """
+    check_frame(frame_surface=frame_surface, lights=lights)
+    shape = _shape_key(
+        frame_surface=frame_surface, frame_fingerprint=frame_fingerprint, settings=settings
     )
     # lights.key() is cached on the light set, as is the quantized set light_contributions uses.
     return _LightingKeys(shape=shape, lit=(lights.key(), *settings.lit_key_part, shape))
+
+
+def _kept_shape_stages(
+    *, frame_surface: pygame.Surface, key: ShapeKey, settings: LightingSettings
+) -> ShapeStages:
+    """Return a frame's maps before lighting from `SHAPE_CACHE`, computing and keeping them first.
+
+    Returns:
+        ShapeStages: The kept maps (the first kept, when another call kept them meanwhile).
+
+    """
+    stages = SHAPE_CACHE.kept(key=key)
+    if stages is None:
+        stages = SHAPE_CACHE.keep(
+            key=key, value=_shape_stages(frame_surface=frame_surface, settings=settings)
+        )
+    return stages
+
+
+def shape_stages(
+    *, frame_surface: pygame.Surface, frame_fingerprint: str, settings: LightingSettings
+) -> ShapeStages:
+    """Return a frame's maps before lighting (albedo, regions, height, normals), cached.
+
+    One lookup in `SHAPE_CACHE`, as the keyed lighting makes on a lit-frame miss; the light pools
+    (`glitchygames.lighting.pools`) light from the same maps.
+
+    Args:
+        frame_surface (pygame.Surface): The frame, 24 or 32 bits per pixel.
+        frame_fingerprint (str): A digest standing for the frame's pixels (its format is added to
+            the key here).
+        settings (LightingSettings): The strategies and their parameters.
+
+    Returns:
+        ShapeStages: The maps, read-only: shared through the cache.
+
+    """
+    return _kept_shape_stages(
+        frame_surface=frame_surface,
+        key=_shape_key(
+            frame_surface=frame_surface, frame_fingerprint=frame_fingerprint, settings=settings
+        ),
+        settings=settings,
+    )
 
 
 def _stages_and_lit_frame(
@@ -590,12 +674,7 @@ def _stages_and_lit_frame(
         LightingStages: The lit frame (the one kept, when another call kept one first) and maps.
 
     """
-    stages = SHAPE_CACHE.kept(key=keys.shape)
-    if stages is None:
-        stages = SHAPE_CACHE.keep(
-            key=keys.shape,
-            value=_shape_stages(frame_surface=frame_surface, settings=settings),
-        )
+    stages = _kept_shape_stages(frame_surface=frame_surface, key=keys.shape, settings=settings)
     materials = material_maps(regions=stages.regions, parameters=settings.materials.resolve())
     contributions = light_contributions(
         inputs=LightingInputs(
@@ -606,7 +685,7 @@ def _stages_and_lit_frame(
     )
     lit = None if lit_frame_missed else LIT_FRAME_CACHE.kept(key=keys.lit)
     if lit is None:
-        surface = _free_output(
+        surface = free_output(
             frame_surface=frame_surface, albedo=stages.albedo, total=contributions.total
         )
         lit = LIT_FRAME_CACHE.keep(key=keys.lit, value=LitFrame(surface=surface))

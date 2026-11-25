@@ -15,6 +15,7 @@ Both read neighbors past the border as copies of the border pixel (edge replicat
 
 from __future__ import annotations
 
+import enum
 import functools
 from typing import TYPE_CHECKING, Protocol
 
@@ -32,6 +33,14 @@ _BYTE_MAXIMUM = 255.0
 _NORMAL_CHANNELS = 3
 _UNIT_LENGTH_TOLERANCE = 1e-9
 DEFAULT_NORMAL_STRATEGY = 'central-differences'
+
+
+class VectorComponent(enum.IntEnum):
+    """A vector's component index on an array's last axis: x right, y down, z toward the viewer."""
+
+    X = 0
+    Y = 1
+    Z = 2
 
 
 class NormalMap(StageMap):

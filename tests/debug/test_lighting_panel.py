@@ -306,13 +306,13 @@ def test_without_the_mouse_on_a_lit_sprite_the_panel_shows_the_first(mocker) -> 
         return pygame.image.tobytes(surface.subsurface(below_the_figures), 'RGB')
 
     off_the_lamps = strip_and_parameters(mouse_position=(600, 20))
-    assert rendered[6].startswith('sprite: AnimatedSprite (first lit)')
+    assert rendered[7].startswith('sprite: AnimatedSprite (first lit)')
     rendered.clear()
     no_mouse = strip_and_parameters(mouse_position=None)
-    assert rendered[6].startswith('sprite: AnimatedSprite (first lit)')
+    assert rendered[7].startswith('sprite: AnimatedSprite (first lit)')
     rendered.clear()
     on_the_first = strip_and_parameters(mouse_position=(first.rect.left + 1, first.rect.top + 1))
-    assert rendered[6].startswith('sprite: AnimatedSprite (under the mouse)')
+    assert rendered[7].startswith('sprite: AnimatedSprite (under the mouse)')
     on_the_second = strip_and_parameters(mouse_position=(second.rect.left + 1, second.rect.top + 1))
 
     assert off_the_lamps == no_mouse == on_the_first
@@ -338,7 +338,7 @@ def test_a_hidden_sprite_under_the_mouse_is_not_shown(mocker) -> None:
             scene=scene,
             screen_offset=(0, 0),
         )
-        return rendered[6]
+        return rendered[7]
 
     assert sprite_line() == 'sprite: AnimatedSprite (first lit)   frame: lamp 0'
     first.visible = 0
@@ -396,7 +396,7 @@ def test_the_panel_shows_what_the_lighting_step_did(mocker) -> None:
         screen_offset=(0, 0),
     )
 
-    summary = rendered[:8]
+    summary = rendered[:9]
     assert (
         summary[0] == 'lights: 2 (ambient, 0 directional, 1 point)   policy: all-animated   lit: 2'
     )
@@ -407,11 +407,13 @@ def test_the_panel_shows_what_the_lighting_step_did(mocker) -> None:
     assert summary[3].endswith(' / 64 MiB')
     assert summary[4].startswith('lit frame cache: 0 hits, 2 misses   2 entries   ')
     assert summary[4].endswith(' / 128 MiB')
-    assert summary[5].startswith('scaled store: 0 hits, 2 misses   2 entries   ')
-    assert summary[6] == 'sprite: AnimatedSprite (first lit)   frame: lamp 0'
+    # Neither lamp is lit from pools
+    assert summary[5] == 'light pool cache: 0 hits, 0 misses   0 entries   0.00 / 32 MiB'
+    assert summary[6].startswith('scaled store: 0 hits, 2 misses   2 entries   ')
+    assert summary[7] == 'sprite: AnimatedSprite (first lit)   frame: lamp 0'
     # The light key without its size and steps: the ambient's bands, then the point's
-    assert summary[7].startswith("light key: (('ambient', ")
-    assert "('point', " in summary[7]
+    assert summary[8].startswith("light key: (('ambient', ")
+    assert "('point', " in summary[8]
 
 
 def test_a_long_light_key_is_cut_to_the_panels_line_length(mocker) -> None:
@@ -436,7 +438,7 @@ def test_a_long_light_key_is_cut_to_the_panels_line_length(mocker) -> None:
         screen_offset=(0, 0),
     )
 
-    key_line = rendered[7]
+    key_line = rendered[8]
     assert len(key_line) == LIGHTING_TEXT_MAXIMUM_CHARACTERS
     assert key_line.endswith('...')
 
@@ -461,7 +463,7 @@ def test_a_lit_sprite_whose_frame_cannot_be_lit_has_no_stages(mocker) -> None:
         screen_offset=(0, 0),
     )
 
-    assert rendered[6:] == [
+    assert rendered[7:] == [
         'sprite: AnimatedSprite (first lit)   frame: still 0',
         'no stages: the frame has under 24 bits per pixel, so it draws unlit',
     ]

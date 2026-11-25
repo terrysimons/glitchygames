@@ -1,8 +1,19 @@
-"""The standard piecewise sRGB transfer curve, shared by every lighting stage."""
+"""The standard piecewise sRGB transfer curve, shared by every lighting stage, and the channels."""
 
 from __future__ import annotations
 
+import enum
+
 import numpy as np
+
+
+class RgbChannel(enum.IntEnum):
+    """A color channel's index on an array's last axis: red, green, blue."""
+
+    RED = 0
+    GREEN = 1
+    BLUE = 2
+
 
 # Constants of the sRGB standard (IEC 61966-2-1).
 _SRGB_LINEAR_THRESHOLD = 0.04045

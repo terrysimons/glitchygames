@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import math
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import numpy as np
 import pygame
@@ -29,8 +29,12 @@ import mascot_demo
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.lighting.lights import point_identity
+from glitchygames.lighting.pipeline import LIT_FRAME_CACHE
+from glitchygames.lighting.pools import LIGHT_POOL_CACHE, light_pool_reach, linear_light_color
 from glitchygames.lighting.scene import LitPolicy
 from glitchygames.randomness import reset_streams
+from glitchygames.replay.tools.registry import add_game_flags, tool_flags
 from glitchygames.tracing import StableSpriteIds, read_trace_result, sample_scene_frame
 from glitchygames.world import position_world_sprites
 from mascot_demo import floor_light
@@ -38,7 +42,11 @@ from mascot_demo.flight import FlightArea
 from mascot_demo.floor_light import FloorLightPatch
 from mascot_demo.forest import FLOOR_LIGHT_LAYER, ForestLayer, ForestPieceSprite
 from mascot_demo.light_combine import LightCombine
-from mascot_demo.lighting_modes import ForestLighting
+from mascot_demo.lighting_modes import (
+    FOREST_LIGHT_POOL_SETTINGS,
+    ForestLighting,
+    ForestLightPools,
+)
 from tests.demo_runs import (
     DEMO_RUN_ARGUMENTS,
     DemoRunEngine,
@@ -99,6 +107,7 @@ def scene_on(
     floor_light_option: str | None = None,
     fireflies: int | None = 1,
     flight: bool | None = True,
+    light_pools: str | None = None,
 ) -> mascot_demo.Game:
     """Return the demo's scene on a window, with the options given (None: left to its default).
 
@@ -120,6 +129,8 @@ def scene_on(
         options['fireflies'] = fireflies
     if flight is not None:
         options['firefly_flight'] = flight
+    if light_pools is not None:
+        options['forest_light_pools'] = light_pools
     return mascot_demo.Game(options=options)
 
 
@@ -715,3 +726,257 @@ def test_a_recording_made_either_way_replays_the_other_way(
     assert replay.result.frames_replayed == replay.result.frames_recorded
     assert replay.result.frames_replayed > 0
     assert replay.exit_status == ExitCode.SUCCESS
+
+
+# Beyond this many native pixels from a lamp's light, its own pool adds nothing to the floor (the
+# brightest lamp light here, per-patch, reaches about 30)
+LAMP_POOL_CLEARANCE_NATIVE = 40
+# The most a pool's border may add: it fades to nothing there, where a pool cut off hard at its
+# reach would add the cutoff's light, about 2 levels on this floor
+POOL_BORDER_TOLERANCE = 1
+
+
+def test_the_light_pools_option_is_floor_or_off_defaults_to_floor_and_says_graphics_only() -> None:
+    """``--forest-light-pools {floor,off}``, floor by default, graphics only, no tool's flag."""
+    parser = argparse.ArgumentParser()
+    mascot_demo.Game.args(parser)
+
+    assert parser.parse_args([]).forest_light_pools == 'floor'
+    assert parser.parse_args(['--forest-light-pools', 'off']).forest_light_pools == 'off'
+    with pytest.raises(SystemExit):
+        parser.parse_args(['--forest-light-pools', 'all'])
+    help_text = ' '.join(parser.format_help().split())
+    assert '--forest-light-pools {floor,off}' in help_text
+    assert (
+        'Graphics only: it changes how the forest looks and the cost, never the game' in help_text
+    )
+    assert '--forest-light-pools' not in tool_flags()
+    add_game_flags(parser=parser)
+
+
+@pytest.mark.parametrize(
+    ('option', 'pooled'),
+    [(None, True), ('floor', True), ('off', False)],
+    ids=['default', 'floor', 'off'],
+)
+def test_floor_pools_only_the_floor_light_through_modes_and_tab(
+    option: str | None, *, pooled: bool
+) -> None:
+    """Floor (the default) lights the floor light from pools and nothing else; off, nothing.
+
+    The choice holds through the lighting modes and Tab, whose new owl is lit by its key.
+    """
+    scene = scene_on(DEMO_DISPLAY_SIZE, light_pools=option)
+
+    def pooled_sprites() -> list[object]:
+        return [
+            sprite
+            for sprite in scene.all_sprites
+            if scene.lighting.pools_for(sprite=sprite) is not None
+        ]
+
+    expected = [scene.floor_light] if pooled else []
+    assert scene.light_pools is (ForestLightPools.FLOOR if pooled else ForestLightPools.OFF)
+    assert pooled_sprites() == expected
+    for mode in (ForestLighting.OFF, ForestLighting.A, ForestLighting.B):
+        scene.set_lighting_mode(mode=mode)
+        assert pooled_sprites() == expected
+    scene.switch_owl(step=1)
+    assert pooled_sprites() == expected
+    if pooled:
+        assert scene.lighting.pools_for(sprite=scene.floor_light) is FOREST_LIGHT_POOL_SETTINGS
+
+
+def test_a_flying_firefly_never_misses_the_pool_cache_once_each_level_is_pooled(
+    mocker: MockerFixture,
+) -> None:
+    """After a throb cycle has met every level, a second cycle of flight only hits.
+
+    The floor light is relit as the firefly moves (each relight a hit per light), and it never
+    puts a lit frame in the lit-frame cache: the root cause of the flying jitter (a miss there of
+    about 17 ms at 1920x1080 for each relight) is gone.
+    """
+    frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
+    scene = scene_on(DEMO_DISPLAY_SIZE)
+    patch = the_patch(scene)
+    frame_seconds = 1 / 60
+    frames_per_cycle = round(THROB_CYCLE_SECONDS / frame_seconds)
+    now = 0.0
+
+    def fly(frames: int) -> tuple[int, int, int]:
+        nonlocal now
+        hits = misses = relights = 0
+        for _ in range(frames):
+            now += frame_seconds
+            frame_clock.return_value = now
+            image = patch.image
+            scene.dt_tick(frame_seconds)
+            scene.update()
+            scene.light_sprites()
+            report = scene.lighting.last_step_report
+            assert report is not None
+            hits += report.light_pool_cache.hits
+            misses += report.light_pool_cache.misses
+            relights += patch.image is not image
+        return hits, misses, relights
+
+    _, first_misses, _ = fly(frames_per_cycle)
+    hits, misses, relights = fly(frames_per_cycle)
+
+    # One pool per throb level for the firefly, and the lamps' own
+    assert first_misses >= THROB_LEVELS
+    assert misses == 0
+    assert relights > THROB_LEVELS
+    assert hits >= relights
+    assert patch.lighting is not None
+    assert patch.lighting.pools is FOREST_LIGHT_POOL_SETTINGS
+    # No lit frame of the patch's size was ever put in the lit-frame cache (each key begins with
+    # the lights' key, which begins with the frame's size)
+    patch_size = ('size', *patch.get_current_frame().read_only_image.get_size())
+    assert len(LIT_FRAME_CACHE) > 0
+    lights_keys = [cast('tuple[object, ...]', key[0]) for key in LIT_FRAME_CACHE._values]
+    assert all(lights_key[0] != patch_size for lights_key in lights_keys)
+
+
+def firefly_pool_reach(scene: mascot_demo.Game) -> float:
+    """Return the first firefly's pool reach now, in native pixels, by the engine's rule.
+
+    Where its light on a pixel facing the viewer falls to the cutoff
+    (``glitchygames.lighting.pools.light_pool_reach``), from its light's bands.
+
+    Returns:
+        The reach.
+
+    """
+    patch = the_patch(scene)
+    assert patch.lighting is not None
+    lights = patch.lighting.lights_for(
+        sprite_size=patch.get_current_frame().read_only_image.get_size(), flipped=False
+    )
+    light = lights.points[0]
+    identity = point_identity(light=light, steps=lights.steps)
+    return light_pool_reach(
+        height=identity.height,
+        minimum_distance=light.minimum_distance,
+        peak=float(linear_light_color(color=identity.color, intensity=identity.intensity).max()),
+        cutoff_irradiance=FOREST_LIGHT_POOL_SETTINGS.cutoff_irradiance,
+    )
+
+
+def clear_of_the_lamps(scene: mascot_demo.Game, *, inside: np.ndarray) -> np.ndarray:
+    """Return the patch's pixels farther than the lamps' own pools reach from every lamp light.
+
+    Returns:
+        The pixels, (width, height) booleans.
+
+    """
+    patch = the_patch(scene)
+    assert scene.lighting.lights is not None
+    columns, rows = native_centers(inside)
+    clear = inside.copy()
+    for lamp_light in scene.lighting.lights.points[1:]:
+        clear &= (
+            np.hypot(
+                columns - (lamp_light.world_x - patch.world_x) / patch.scale,
+                rows - (lamp_light.world_y - patch.world_y) / patch.scale,
+            )
+            > LAMP_POOL_CLEARANCE_NATIVE
+        )
+    return clear
+
+
+def native_centers(pixels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Return each native pixel's center, column and row, for a (width, height) array.
+
+    Returns:
+        The columns and the rows.
+
+    """
+    return np.meshgrid(
+        np.arange(pixels.shape[0]) + 0.5, np.arange(pixels.shape[1]) + 0.5, indexing='ij'
+    )
+
+
+@pytest.mark.parametrize('level', [DIMMEST_LEVEL, BRIGHTEST_LEVEL], ids=['dimmest', 'brightest'])
+def test_a_firefly_pool_ends_without_a_seam_anywhere_it_flies(
+    mocker: MockerFixture, level: int
+) -> None:
+    """Across its flight area, the pool's border gains at most a level and beyond it, nothing.
+
+    The firefly at each corner of its flight area and its middle, flying (the patch is the whole
+    backdrop but its far corner), at both ends of the throb. Its pool ends at its reach (165
+    native pixels at the brightest), fading over the outer third, so the floor in the pool's
+    outermost native pixel and a half gains at most a level, and none beyond: a pool
+    moving with the firefly shows no ring. The lamps' own small pools are left out.
+    """
+    scene = scene_on(BETWEEN_STEPS_DISPLAY_SIZE)
+    hold_fireflies_still(scene)
+    patch = the_patch(scene)
+    unlit = native_rgb(patch.unlit_frame_surface(), scale=patch.scale)
+    inside, _ = reach_masks(patch, scene)
+    columns, rows = native_centers(inside)
+    light_at_level(scene, mocker, level=level)
+    clear = clear_of_the_lamps(scene, inside=inside)
+    area = scene.firefly.flight_area
+    beyond_seen = False
+
+    for world_x, world_y in (
+        (area.left, area.top),
+        (area.right, area.top),
+        (area.left, area.bottom),
+        (area.right, area.bottom),
+        ((area.left + area.right) / 2, (area.top + area.bottom) / 2),
+    ):
+        scene.firefly.body.world_x, scene.firefly.body.world_y = world_x, world_y
+        light_at_level(scene, mocker, level=level)
+        reach = firefly_pool_reach(scene)
+        gain = (native_rgb(patch.image, scale=patch.scale) - unlit).max(axis=2)
+        distance = np.hypot(
+            columns - (world_x - patch.world_x) / patch.scale,
+            rows - (world_y - patch.world_y) / patch.scale,
+        )
+        border = clear & (distance > reach - 1.5) & (distance < reach)
+        beyond = clear & (distance >= reach + 1)
+        beyond_seen |= bool(beyond.any())
+
+        assert border.any()
+        assert gain[border].max() <= POOL_BORDER_TOLERANCE, (world_x, world_y)
+        assert (gain[beyond] == 0).all(), (world_x, world_y)
+    assert beyond_seen
+    assert (level == BRIGHTEST_LEVEL) == (164 < reach < 166)
+
+
+@pytest.mark.draws_frames
+def test_light_pools_change_only_pixels(mocker: MockerFixture) -> None:
+    """The same served frames with the floor light pooled and keyed: every record is the same.
+
+    The recording's frame sample (rect, visibility, draw order) of every sprite is identical
+    frame for frame, walking, flying and through the throb, with the six fireflies flying (their
+    streams reset to one seed for each scene); only the screens differ.
+    """
+    frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
+    records = {}
+    screens = {}
+    for option in ('floor', 'off'):
+        scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, light_pools=option)
+        ids = StableSpriteIds()
+        frames = []
+        for frame_number in range(COMPARED_FRAMES):
+            frame_clock.return_value = frame_number * FRAME_SECONDS
+            hold(pygame.KSCAN_LEFT, *([pygame.KSCAN_SPACE] if frame_number % 2 else []))
+            scene.dt_tick(FRAME_SECONDS)
+            scene.update()
+            scene.light_sprites()
+            assert scene.screen is not None
+            position_world_sprites(
+                sprites=scene.all_sprites, camera=scene.camera, screen_size=scene.screen.get_size()
+            )
+            frames.append(
+                sample_scene_frame(frame_number=frame_number, scene=scene, sprite_ids=ids)
+            )
+        records[option] = frames
+        screens[option] = pygame.surfarray.array3d(render(scene)).copy()
+
+    assert records['floor'] == records['off']
+    assert not np.array_equal(screens['floor'], screens['off'])
+    assert len(LIGHT_POOL_CACHE) > 0

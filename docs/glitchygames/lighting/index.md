@@ -121,11 +121,21 @@ crossing a band edge steps the lighting. The bands make lit frames reusable:
 |---|---|---|
 | `SHAPE_CACHE` | each frame's maps before lighting (albedo, regions, height, normals) | 64 MiB |
 | `LIT_FRAME_CACHE` | lit frames at native size, by quantized light key and settings | 128 MiB |
+| `LIGHT_POOL_CACHE` | light pools: a point light's geometry around it, by what the light is (never where) | 32 MiB |
 | each sprite's scaled store | its lit frames as drawn (at its scale), for its current light key | none |
 
 Both process caches drop the least recently used entries past their budget. A light that moved to
 a new band misses the lit frame but hits the shape side, so it costs a fraction of a first light.
 Measured costs are in `glitchygames.lighting.pipeline`'s docstring.
+
+A light that moves never comes back to its key, so a large sprite under a moving light misses
+the lit-frame cache at every relight. Such a sprite can be lit from light pools instead
+(`scene.lighting.light_with_pools(sprite=..., settings=LightPoolSettings(...))`,
+`glitchygames.lighting.pools`): each point light's pool is cached by its quantized height, color,
+intensity and minimum distance, placed at the pixel corner nearest the light, and dotted with the
+sprite's own normals, so it lights the frame as the pipeline would for a light standing there.
+Pools draw Lambert light without highlights, and each ends where its light on a surface facing
+the viewer falls to a cutoff, fading smoothly. The Mascot demo's floor light uses them.
 
 ## The debug overlay's Lighting panel
 
@@ -191,6 +201,11 @@ frame only, never in screenshots or recordings.
       show_submodules: false
 
 ::: glitchygames.lighting.pipeline
+    options:
+      heading_level: 2
+      show_submodules: false
+
+::: glitchygames.lighting.pools
     options:
       heading_level: 2
       show_submodules: false

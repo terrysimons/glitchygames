@@ -2217,6 +2217,25 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
 
 ## Engine lighting follow-ups (plans/2026-11-23-engine-lighting.md)
 
+- **What is left of the flying-firefly jitter after the light pools** (the light pool cache,
+  2026-11-25; its report in the lighting core's records). The floor light is lit from light pools
+  (`glitchygames.lighting.pools`, `--forest-light-pools floor`): with one flying firefly at
+  1920x1080, frames over budget fell from 21% to 2.6%, each over by about 2.5 ms. The rest is the
+  other lit sprites missing the lit-frame cache at each throb level while a firefly flies (about
+  1,000 misses in 288 frames), coinciding with a floor relight. Options, ranked:
+  - **Pool every lit sprite, with a reach measured on a surface facing the light.** Measured with
+    the floor's settings: no frame over budget (0.0%, as standing), and the owl's lit side follows
+    the firefly exactly instead of stepping up to 36 screen pixels. But the floor's reach is where
+    the light on a surface facing the viewer falls to the cutoff, and an upright sprite facing the
+    light takes several times that there: up to 66 levels darker than keyed lighting where a pool
+    fades. A reach on a surface facing the light (the inverse square, not its cube) is about twice
+    as far (329 native pixels for the brightest firefly), so a pool four times the size (about
+    10 MB each in float64; float32 halves it): the byte budget and the cost need measuring first.
+  - **The bell-curve falloff's cutoff** (5.3b): sprites beyond three radii keep their key while
+    the light moves; about a third of the non-floor relights.
+  - **Finer position steps for the owl's key** (`LightSteps`: 256 angle steps and 16 bands per
+    doubling make its stepping about a quarter, near 9 screen pixels) at about four times the
+    owl's relights while a firefly flies, each about 0.9 ms.
 - **A water puddle that mirrors whatever walks over it** (the owner, 2026-11-24: "With our physics
   and work there build a puddle of water that can show a mirror of whatever is walking over top of
   it"). A puddle is a game object (a sprite, per the every-object-is-a-sprite rule) whose surface

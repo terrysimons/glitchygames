@@ -27,6 +27,7 @@ from glitchygames.lighting.model import LightingInputs, LightingParameters, ligh
 from glitchygames.lighting.normals import NormalParameters, flipped
 from glitchygames.lighting.parameters import LayeredParameters, ParameterLayer
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, CacheTraffic, light_frame_with_stages
+from glitchygames.lighting.pools import LIGHT_POOL_CACHE, LightPoolSettings
 from glitchygames.lighting.scene import (
     STEP_HISTORY_LENGTH,
     LightingStepReport,
@@ -1219,6 +1220,7 @@ def test_the_lighting_step_reports_its_work_for_the_debug_panel(mocker) -> None:
         relight_count=2,
         shape_cache=CacheTraffic(hits=0, misses=1),
         lit_frame_cache=CacheTraffic(hits=1, misses=1),
+        light_pool_cache=CacheTraffic(hits=0, misses=0),
         scaled_store=CacheTraffic(hits=0, misses=2),
     )
     assert second == LightingStepReport(
@@ -1227,6 +1229,7 @@ def test_the_lighting_step_reports_its_work_for_the_debug_panel(mocker) -> None:
         relight_count=0,
         shape_cache=CacheTraffic(hits=0, misses=0),
         lit_frame_cache=CacheTraffic(hits=0, misses=0),
+        light_pool_cache=CacheTraffic(hits=0, misses=0),
         scaled_store=CacheTraffic(hits=0, misses=0),
     )
     assert scene.lighting.step_seconds_history() == (0.5, 0.0)
@@ -1300,3 +1303,93 @@ def test_the_scaled_store_reports_its_entries_and_bytes() -> None:
     assert byte_count == sprite.image.get_width() * sprite.image.get_height() * (
         sprite.image.get_bytesize()
     )
+
+
+# Pools reaching past the lamp, as the floor light's do past its patch
+LAMP_POOLS = LightPoolSettings(cutoff_irradiance=1e-3, fade_fraction=0.25)
+
+
+def test_a_sprite_lit_from_pools_follows_its_light_and_never_misses_while_it_moves() -> None:
+    """Pooled, a moving light hits its one pool; the sprite is relit at each new pixel corner.
+
+    Its lit frames are never put in the lit-frame cache, the step reports the pool cache's
+    traffic, and its rect never changes. Taken back to keyed lighting it misses the lit-frame
+    cache again, and its change key is a keyed one.
+    """
+    scene = lit_scene(lights=POINT_ON_THE_LEFT)
+    sprite = lamp(scene=scene, position=(10, 10))
+    scene.lighting.light_with_pools(sprite=sprite, settings=LAMP_POOLS)
+    rect = sprite.rect.copy()
+    images = []
+    for step in range(6):
+        scene.lighting.lights = POINT_ON_THE_LEFT.model_copy(
+            update={
+                'points': (
+                    POINT_ON_THE_LEFT.points[0].model_copy(update={'world_x': -20.0 + 7 * step}),
+                )
+            }
+        )
+        update_and_light(scene=scene)
+        report = scene.lighting.last_step_report
+        assert report is not None
+        assert report.relight_count == 1
+        assert report.lit_frame_cache == CacheTraffic(hits=0, misses=0)
+        assert report.light_pool_cache == CacheTraffic(hits=int(step > 0), misses=int(step == 0))
+        images.append(pygame.image.tobytes(sprite.image, 'RGBA'))
+
+    assert scene.lighting.pools_for(sprite=sprite) is LAMP_POOLS
+    assert sprite.lighting is not None
+    assert sprite.lighting.pools is LAMP_POOLS
+    assert len(LIT_FRAME_CACHE) == 0
+    assert len(LIGHT_POOL_CACHE) == 1
+    assert len(set(images)) == len(images)
+    assert sprite.rect == rect
+
+    scene.lighting.light_with_pools(sprite=sprite, settings=None)
+    update_and_light(scene=scene)
+    report = scene.lighting.last_step_report
+    assert report is not None
+    assert scene.lighting.pools_for(sprite=sprite) is None
+    assert sprite.lighting is not None
+    assert sprite.lighting.pools is None
+    assert report.relight_count == 1
+    assert report.lit_frame_cache.misses == 1
+    assert report.light_pool_cache == CacheTraffic(hits=0, misses=0)
+    assert sprite.rect == rect
+
+
+def test_a_pooled_sprite_within_one_pixel_corner_is_not_relit() -> None:
+    """A light moving less than to the next corner keeps the pooled key, so the image stays."""
+    scene = lit_scene(lights=POINT_ON_THE_LEFT)
+    sprite = lamp(scene=scene, position=(10, 10))
+    scene.lighting.light_with_pools(sprite=sprite, settings=LAMP_POOLS)
+    update_and_light(scene=scene)
+    image = sprite.image
+    nudged = POINT_ON_THE_LEFT.points[0].model_copy(update={'world_x': -19.8})
+
+    scene.lighting.lights = POINT_ON_THE_LEFT.model_copy(update={'points': (nudged,)})
+    update_and_light(scene=scene)
+
+    report = scene.lighting.last_step_report
+    assert report is not None
+    assert report.relight_count == 0
+    assert sprite.image is image
+
+
+def test_a_mirrored_pooled_sprite_is_lit_as_its_mirror_with_the_light_mirrored() -> None:
+    """Pools mirror as keyed lighting does: the light's x mirrored about the frame's center."""
+    left_scene = lit_scene(lights=POINT_ON_THE_LEFT)
+    plain = lamp(scene=left_scene, position=(0, 0))
+    left_scene.lighting.light_with_pools(sprite=plain, settings=LAMP_POOLS)
+    right_scene = lit_scene(
+        lights=mirrored_about(lights=POINT_ON_THE_LEFT, center_x=LAMP_SIZE[0] / 2)
+    )
+    mirrored = lamp(scene=right_scene, position=(0, 0))
+    mirrored.mirrored = True
+    right_scene.lighting.light_with_pools(sprite=mirrored, settings=LAMP_POOLS)
+
+    update_and_light(scene=left_scene)
+    update_and_light(scene=right_scene)
+
+    flipped_back = pygame.transform.flip(mirrored.image, flip_x=True, flip_y=False)
+    assert pygame.image.tobytes(flipped_back, 'RGBA') == pygame.image.tobytes(plain.image, 'RGBA')

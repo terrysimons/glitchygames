@@ -33,6 +33,20 @@ in every mode, and a recording made in one replays in another (a replay applies 
 The floor light keeps its own setting (``--forest-floor-light``, the F key): it is included in
 the lighting when on and excluded when off, which this module never changes. So A and B light it
 exactly when it is on, Off (no lights) never does, and switching modes back restores it as it was.
+
+**Light pools** (``--forest-light-pools {floor,off}``, ``ForestLightPools``; the light pool
+cache, 2026-11-25): which lit sprites are lit from light pools (``glitchygames.lighting.pools``:
+each light's pool cached by what the light is, drawn at the pixel corner nearest where it is)
+rather than by their quantized light key. ``floor`` (the default) pools the floor light, the fix
+for the flying fireflies' jitter: lit by key, the patch missed the lit-frame cache at each relight
+while a firefly flew, about 17 ms at 1920x1080. ``off`` lights everything by key, as before. Like
+a mode, it changes pixels only (``apply_light_pools``).
+
+Not offered (measured 2026-11-25, the light pool cache report): pooling every lit sprite. It
+brought frames over budget to none with one firefly flying, but the pools end where the light on
+a surface facing the viewer (the floor) falls to the cutoff, and an upright sprite facing the
+light takes several times that there, so it showed up to 66 levels darker than keyed lighting
+where a pool fades. It needs a reach measured on a surface facing the light first.
 """
 
 from __future__ import annotations
@@ -41,6 +55,7 @@ import enum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, Self, cast
 
+from glitchygames.lighting.pools import LightPoolSettings
 from glitchygames.lighting.scene import LitPolicy
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.sprites.tint import Tint
@@ -96,6 +111,53 @@ LABEL_OF_MODE: Final = MappingProxyType({
 # The longest label, B's, which sizes the label's line once for every mode (the demo's tests check
 # that every label fits in it)
 LONGEST_LABEL: Final = LABEL_OF_MODE[ForestLighting.B]
+
+
+class ForestLightPools(enum.StrEnum):
+    """Which lit sprites are lit from light pools: the floor light, or none.
+
+    Each value is the ``--forest-light-pools`` choice (see the module docstring).
+    """
+
+    FLOOR = 'floor'
+    OFF = 'off'
+
+
+# The option's default: the floor light from pools, the flying fireflies' jitter fix (the owner,
+# 2026-11-25: "we could probably do this as a caching layer")
+FOREST_LIGHT_POOLS_DEFAULT: Final = ForestLightPools.FLOOR
+# Where the floor light's pools end: a light is treated as off where its irradiance on a pixel
+# facing the viewer falls to 1/32 (a firefly at its brightest throb: 165 native pixels out, where
+# a floor pixel as painted gains about a level), fading smoothly over the outer third of that, so
+# a moving pool shows no ring. At the brightest throb the fade begins beyond the floor light's
+# 100-pixel reach (floor_light.FLOOR_LIGHT_RADIUS_NATIVE), at the dimmest at 81 pixels; ending the
+# pools changes the floor by at most 4 levels anywhere, the seam tolerance (measured 2026-11-25:
+# the light pool cache report)
+FOREST_LIGHT_POOL_SETTINGS: Final = LightPoolSettings(cutoff_irradiance=1 / 32, fade_fraction=1 / 3)
+
+
+def apply_light_pools(
+    *, pools: ForestLightPools, scene: Scene, floor_light: AnimatedSprite
+) -> None:
+    """Light the chosen sprites from light pools and every other one by its light key.
+
+    Run with ``apply_mode`` (at load, on L, C and Tab, whose new owl takes it at once) and when
+    the choice changes. Only how a lit sprite is lit: whether it is lit stays the mode's and the
+    floor light's own setting, and no sprite's rect, visibility or place changes.
+
+    Args:
+        pools: The choice.
+        scene: The scene (its ``all_sprites`` and ``lighting``).
+        floor_light: The floor light, pooled under ``floor``.
+
+    """
+    for sprite in scene.all_sprites:
+        if not isinstance(sprite, AnimatedSprite):
+            continue
+        pooled = pools is ForestLightPools.FLOOR and sprite is floor_light
+        scene.lighting.light_with_pools(
+            sprite=sprite, settings=FOREST_LIGHT_POOL_SETTINGS if pooled else None
+        )
 
 
 def mode_label(*, mode: ForestLighting) -> str:

@@ -800,8 +800,9 @@ def run_throb_cycles(
     """Run 10 throb cycles of lit frames at 60 frames a second, nothing held.
 
     Returns:
-        The lit-frame cache's entry count after each cycle (1 to 10), and every frame lit during
-        the run: (the sprite's id, its animation, its frame index).
+        The lit-frame cache's entry count after each cycle (1 to 10), and every frame lit by its
+        light key during the run: (the sprite's id, its animation, its frame index). A sprite lit
+        from light pools (the floor light) keeps no lit frames, so it is left out.
 
     """
     now = 0.0
@@ -817,7 +818,9 @@ def run_throb_cycles(
         frames_lit |= {
             (id(sprite), sprite.current_animation, sprite.current_frame)
             for sprite in scene.all_sprites
-            if isinstance(sprite, AnimatedSprite) and sprite.lighting is not None
+            if isinstance(sprite, AnimatedSprite)
+            and sprite.lighting is not None
+            and sprite.lighting.pools is None
         }
     return entries_after_cycle, frames_lit
 

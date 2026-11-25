@@ -50,9 +50,14 @@ floor light (``mascot_demo.floor_light``), cut once from the backdrop as far as 
 reaches from the clearing, always in the scene;
 ``--forest-floor-light {on,off}`` (default on) and the F key light it or leave it unlit, drawn as
 the backdrop beneath it. Graphics only: turning it off changes how the floor looks and the cost,
-never the game. The two settings combine: A and B light the floor light when it is on, Off never
-does, and neither changes the other's setting. Three lamps stand on the floor below the owl
-(``mascot_demo.lamps``: a candle, a lamp and an ember), each lit by its own cast-light grid;
+never the game. ``--forest-light-pools {floor,off}`` (default floor) lights the floor light from
+light pools, each light's pool cached by what the light is and drawn where it is
+(``glitchygames.lighting.pools``), or, off, by its quantized light key like every other sprite;
+graphics only too (``mascot_demo.lighting_modes``). The floor light's settings combine with the
+mode: A and B light the floor light when it is on, Off never does, and neither changes the
+other's setting.
+Three lamps stand on the floor below the owl (``mascot_demo.lamps``: a candle, a lamp and an
+ember), each lit by its own cast-light grid;
 ``--light-combine {per-pixel,per-patch,patch-average}`` (default per-patch) and the C key choose
 how each grid's lit pixels become lights (``mascot_demo.light_combine``). Graphics only, like the
 lighting mode: their lights join the fireflies' in A and B, and Off has none.
@@ -160,9 +165,12 @@ from mascot_demo.light_combine import (
     combine_label,
 )
 from mascot_demo.lighting_modes import (
+    FOREST_LIGHT_POOLS_DEFAULT,
     FOREST_LIGHTING_DEFAULT,
     LONGEST_LABEL,
     ForestLighting,
+    ForestLightPools,
+    apply_light_pools,
     apply_mode,
     mode_label,
     mode_lights,
@@ -451,11 +459,7 @@ class Game(Scene):
         for piece in self.forest_pieces:
             if piece.forest_piece.layer is ForestLayer.BACKDROP:
                 self.lighting.exclude(sprite=piece)
-        # The lighting mode (graphics only), put on the scene once every sprite is in it, at the
-        # end of loading, and again whenever it changes or a sprite joins (apply_lighting)
-        self.lighting_mode = ForestLighting(
-            str(self.options.get('forest_lighting', FOREST_LIGHTING_DEFAULT))
-        )
+        self._take_lighting_options()
         # The floor light (graphics only): the backdrop's art is already its night look, so the
         # patch cut from it is lit over an ambient of its own, the light only adding. It is
         # always in the scene, on or off, so the sprites and their records never depend on it
@@ -551,6 +555,20 @@ class Game(Scene):
         self._add_firefly_flight_label(line_spacing=line_spacing)
         self.show_active_owl(restart=True)
         self.apply_lighting()
+
+    def _take_lighting_options(self: Self) -> None:
+        """Take the lighting mode and the light pools choice from the options (graphics only).
+
+        Both are put on the scene once every sprite is in it, at the end of loading, and again
+        whenever one changes or a sprite joins (``apply_lighting``).
+        """
+        self.lighting_mode = ForestLighting(
+            str(self.options.get('forest_lighting', FOREST_LIGHTING_DEFAULT))
+        )
+        # Which lit sprites are lit from light pools, and which by their light key
+        self.light_pools = ForestLightPools(
+            str(self.options.get('forest_light_pools', FOREST_LIGHT_POOLS_DEFAULT))
+        )
 
     def _add_fireflies(self: Self) -> None:
         """Add the fireflies (``--fireflies``) to the middle layer, their glow declared.
@@ -723,6 +741,18 @@ class Game(Scene):
             ),
         )
         parser.add_argument(
+            '--forest-light-pools',
+            choices=[pools.value for pools in ForestLightPools],
+            default=FOREST_LIGHT_POOLS_DEFAULT.value,
+            help=(
+                'which lit sprites are lit from light pools, each light drawn exactly where it '
+                'is and cached by what it is, so a flying firefly costs no relight of the whole '
+                'light model: the floor light (floor) or none (off: every sprite relit by its '
+                'quantized light key, slower while the fireflies fly). Graphics only: it changes '
+                'how the forest looks and the cost, never the game (default: %(default)s)'
+            ),
+        )
+        parser.add_argument(
             '--forest-lighting',
             choices=[mode.value for mode in ForestLighting],
             default=FOREST_LIGHTING_DEFAULT.value,
@@ -860,19 +890,21 @@ class Game(Scene):
         return light_set
 
     def apply_lighting(self: Self) -> None:
-        """Put the lighting mode on the scene: the lights, the policy, who is lit, the tints.
+        """Put the lighting mode on the scene: the lights, the policy, who is lit, the tints, pools.
 
-        The one place (``mascot_demo.lighting_modes.apply_mode``), run at the end of loading,
-        when the mode changes (L) and when Tab brings an owl, so every sprite takes the mode at
-        once; the frame's lighting step then relights each lit sprite and restores each unlit
-        one. Each frame's ``dt_tick`` then hands the scene the fireflies' lights at their
-        throb levels and the lamps' lights (``update_lighting``).
+        The one place (``mascot_demo.lighting_modes.apply_mode``, then ``apply_light_pools`` for
+        ``light_pools``, ``--forest-light-pools``: which lit sprites are lit from light pools),
+        run at the end of loading, when the mode changes (L) and when Tab brings an owl, so every
+        sprite takes the mode at once; the frame's lighting step then relights each lit sprite
+        and restores each unlit one. Each frame's ``dt_tick`` then hands the scene the
+        fireflies' lights at their throb levels and the lamps' lights (``update_lighting``).
         """
         apply_mode(
             mode=self.lighting_mode,
             scene=self,
             light_set=self.scene_light_set(levels=throb_levels_now(fireflies=self.fireflies)),
         )
+        apply_light_pools(pools=self.light_pools, scene=self, floor_light=self.floor_light)
 
     def update_lighting(self: Self) -> None:
         """Give the scene this frame's lights: the fireflies' and the lamps', none in Off.

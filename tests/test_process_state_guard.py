@@ -1181,6 +1181,16 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'steps run one after another on one thread (sub-plan 1 Task 10).'
         ),
     },
+    'lighting/pools.py': {
+        'LIGHT_POOL_CACHE': (
+            "R17: read-only light pools (a light's geometry around it: frozen arrays, so an entry "
+            'never changes; its changed_entries check reads stored fingerprints) by what the light '
+            'is (its quantized height, color, intensity and minimum distance) and the pool '
+            'settings, never where it is, one cache per process like LIT_FRAME_CACHE (the light '
+            'pool cache, 2026-11-25). Its hit and miss counts are process-wide, correct per '
+            "lighting step only because inner games' steps run one after another on one thread."
+        ),
+    },
     'audio/pitch.py': {
         '_warned_hertz_values': (
             'S20: not yet per context: the out-of-range frequencies already warned about, so a '

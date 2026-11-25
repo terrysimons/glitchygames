@@ -107,14 +107,18 @@ between intensity 0.75 and 1.6875 over 1.6 seconds in 8 levels, each firefly at 
 own (its index times the golden ratio's fraction of a cycle). Its body and the dimmer green halo
 around its lantern glow (declared emissive), so it stays bright whatever the light.
 
-Flight is costly, and it makes the demo jitter: a moving light gives the lit sprites light keys
-they have not had before, so their relights miss the lit-frame cache, and a miss on the floor
-light (the backdrop lit, the size of the window) takes about 17 ms. Measured at 1920 by 1080 in
-lighting mode B: with one flying firefly, 17.5% of frames ran over the 16.7 ms budget (39 ms on
-average), each followed by a short catch-up frame, so everything that moves by the frame's time
-(the owl too) moves in uneven steps; standing, or flying with `--forest-floor-light off`, 0.2%,
-as before flight. Six flying fireflies take the lighting step about 52 ms on average. The
-firefly flight report in the lighting work's records has the measurements and the options. The owls are stored with their shading baked in, so they
+Flight is costly: a moving light gives the lit sprites light keys they have not had before, so
+their relights miss the lit-frame cache. A miss on the floor light (the backdrop lit, the size of
+the window) took about 17 ms, and with one flying firefly at 1920 by 1080 in lighting mode B
+17.5% of frames ran over the 16.7 ms budget, each followed by a short catch-up frame, so
+everything that moves by the frame's time (the owl too) moved in uneven steps. The floor light is
+now lit from light pools (`--forest-light-pools`, below): each light's pool is cached by what the
+light is, never where, so a flying firefly never misses, and a relight of the floor costs about
+3 ms. Measured the same way (2026-11-25): 2.6% of frames over budget, by about 2.5 ms, against
+21% with the pools off; standing, none. What is left is the other lit sprites missing their
+lit-frame cache at each throb level while a firefly flies. Six flying fireflies are still costly.
+The firefly flight report and the light pool cache report in the lighting work's records have the
+measurements. The owls are stored with their shading baked in, so they
 look shaded twice until their unshaded re-export. The demo also keeps its own copy of the glow
 colors, which the art member's tests check.
 
@@ -151,8 +155,21 @@ them. `--forest-floor-light {on,off}` (default `on`) chooses
 whether it is lit at start and the F key switches it while playing. Off means not lit, not
 absent: the patch stays in the scene, unlit, showing exactly the backdrop beneath it, so the
 scene's sprites and recorded frames never depend on the option (a replay shows the floor light
-as it was recorded, on or off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
-The two settings combine: modes A and B light the floor light when it is on, Off (no lights)
+as it was recorded, on or off). Graphics only: turning it off changes how the floor looks and the
+cost, never the game.
+
+`--forest-light-pools {floor,off}` (default `floor`) lights the floor light from light pools
+(`glitchygames.lighting.pools`): each light's pool (the light's falloff and direction around it,
+within its reach) is worked out once per light, by what the light is (its quantized height,
+color, brightness and throb level), and drawn at the pixel corner nearest where the light is, so
+the floor's pool follows a firefly to within half a native pixel instead of stepping by up to 6
+(36 screen pixels) at each light-key change, and moving costs no cache miss. Each pool ends where
+its light on the floor falls to 1/32, fading over the outer third (165 native pixels out for a
+firefly at its brightest), so a moving pool shows no ring. `off` relights the floor by its light
+key like every other sprite, as before. Graphics only: it changes how the floor looks and the
+cost, never the game.
+
+The floor light's settings combine with the mode: modes A and B light the floor light when it is on, Off (no lights)
 never does, and switching modes never changes the floor light's own setting.
 
 Three lamps stand on the floor below the owl's starting place (`mascot_demo/lamps.py`), to show

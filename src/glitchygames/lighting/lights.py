@@ -58,7 +58,7 @@ from __future__ import annotations
 
 import functools
 import math
-from typing import Annotated
+from typing import Annotated, NamedTuple
 
 import pydantic
 
@@ -335,6 +335,54 @@ def _quantized_position(
     )
 
 
+class PointIdentity(NamedTuple):
+    """What a point light is, quantized, leaving out where it is: its key and representative values.
+
+    A NamedTuple, not a pydantic model: worked out for every light of a pool-lit sprite each
+    frame (`glitchygames.lighting.pools`).
+
+    Attributes:
+        key (tuple[object, ...]): ('point identity', height band, color bands, intensity band,
+            minimum distance): equal for lights in the same bands, wherever they are.
+        height (float): The height band's representative.
+        color (SrgbColor): The representative color.
+        intensity (float): The representative intensity.
+
+    """
+
+    key: tuple[object, ...]
+    height: float
+    color: SrgbColor
+    intensity: float
+
+
+def point_identity(*, light: SpriteSpacePointLight, steps: LightSteps) -> PointIdentity:
+    """Quantize a point light's height, color and intensity, as its key does (position left out).
+
+    The one place a point light's bands other than its position are worked out: the light key
+    (`SpriteSpaceLights.key`) and the light pools (`glitchygames.lighting.pools`) both use it, so
+    a pool is keyed and lit by exactly the bands the keyed lighting uses. The minimum distance is
+    kept exactly, as in the key.
+
+    Args:
+        light (SpriteSpacePointLight): The light, relative to a sprite.
+        steps (LightSteps): How coarsely to quantize.
+
+    Returns:
+        PointIdentity: The key and the representative height, color and intensity.
+
+    """
+    height_band = _length_band(length=light.height, steps=steps)
+    color_bands, color = _quantized_color(color=light.color, steps=steps)
+    intensity_band, intensity = _quantized_intensity(intensity=light.intensity, steps=steps)
+    return PointIdentity(
+        key=('point identity', height_band, color_bands, intensity_band, light.minimum_distance),
+        height=_length_of_band(band=height_band, steps=steps),
+        color=color,
+        intensity=intensity,
+    )
+
+
 def _quantized_point(
     *, light: SpriteSpacePointLight, center: tuple[float, float], steps: LightSteps
 ) -> tuple[tuple[object, ...], SpriteSpacePointLight]:
@@ -345,24 +393,15 @@ def _quantized_point(
 
     """
     angle_band, distance_band, x, y = _quantized_position(light=light, center=center, steps=steps)
-    height_band = _length_band(length=light.height, steps=steps)
-    color_bands, color = _quantized_color(color=light.color, steps=steps)
-    intensity_band, intensity = _quantized_intensity(intensity=light.intensity, steps=steps)
-    key = (
-        'point',
-        angle_band,
-        distance_band,
-        height_band,
-        color_bands,
-        intensity_band,
-        light.minimum_distance,
-    )
+    identity = point_identity(light=light, steps=steps)
+    # The identity's bands after its name: height, color, intensity, minimum distance
+    key = ('point', angle_band, distance_band, *identity.key[1:])
     representative = SpriteSpacePointLight(
         x=x,
         y=y,
-        height=_length_of_band(band=height_band, steps=steps),
-        color=color,
-        intensity=intensity,
+        height=identity.height,
+        color=identity.color,
+        intensity=identity.intensity,
         minimum_distance=light.minimum_distance,
     )
     return key, representative
@@ -443,6 +482,20 @@ class SpriteSpaceLights(RevalidatingModel):
 
         """
         return self._quantization[0]
+
+    def uniform_key(self) -> tuple[object, ...]:
+        """Return the key without the point lights: the size, the steps, the ambient and the suns.
+
+        What lights every pixel alike, the part of the key a pool-lit sprite keeps
+        (`glitchygames.lighting.pools.pooled_lights_key`), which keys its point lights by what
+        they are and where they are placed instead.
+
+        Returns:
+            tuple[object, ...]: The key's leading parts, before the first point light's.
+
+        """
+        # key(): the size, the steps and the ambient, then one part per sun, then the points
+        return self._quantization[0][: 3 + len(self.directionals)]
 
     def quantized(self) -> SpriteSpaceLights:
         """Return these lights rebuilt at their bands' representatives; the light model's input.

@@ -49,6 +49,17 @@ over its own ambient, drawn over the unlit one. Standing, it is cut around the p
 fireflies stand: for one, the pre-flight circle exactly. The jitter triage of 2026-11-25 (the
 firefly flight report) found this patch's relights, each a lit-frame cache miss of about 17 ms
 while a firefly flies, the cause of the frames over budget.
+
+**Lit from light pools** (the light pool cache, 2026-11-25; ``--forest-light-pools``,
+``mascot_demo.lighting_modes``): the patch is still one lit sprite in the lighting step, but by
+default it is lit from light pools (``glitchygames.lighting.pools``) instead of by its quantized
+light key. Each light's pool is cached by what the light is, never where it is, and placed at the
+pixel corner nearest the light, so a flying firefly hits on every relight (one pool per throb
+level), a relight costs about 3 ms instead of 17, and the pool follows the firefly within half a
+native pixel instead of stepping up to 6 at each light-key change. Why it was relit by key before
+(7474af831, "the floor light around the firefly"): the patch was one more lit sprite, its single
+frame lit once per throb level and then hit in the lit-frame cache (8 entries) while the firefly
+stood still. That reason holds for still lights only: a flying firefly never repeats a key.
 """
 
 from __future__ import annotations

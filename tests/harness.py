@@ -63,6 +63,7 @@ from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
+from glitchygames.lighting.pools import LIGHT_POOL_CACHE
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT
 from glitchygames.recording import reset_internal_post_tracking
 from glitchygames.scenes import Scene, SceneManager
@@ -627,7 +628,8 @@ def empty_lighting_caches():
     """Start and end each test with empty process caches of lighting stages.
 
     A frame's shape-side maps and its lit frames are kept once per process
-    (glitchygames.lighting.pipeline ``SHAPE_CACHE`` and ``LIT_FRAME_CACHE``): without this,
+    (glitchygames.lighting.pipeline ``SHAPE_CACHE`` and ``LIT_FRAME_CACHE``), and so are light
+    pools (glitchygames.lighting.pools ``LIGHT_POOL_CACHE``): without this,
     whether a test's light computes would depend on which test ran before it on the worker. A
     test that leaves a cached value changed fails: a lit surface is shared by every caller that
     lights the same frame under the same key, so a change is a caller drawing on it. The check
@@ -636,10 +638,16 @@ def empty_lighting_caches():
     """
     SHAPE_CACHE.clear()
     LIT_FRAME_CACHE.clear()
+    LIGHT_POOL_CACHE.clear()
     yield
-    changed = [*SHAPE_CACHE.changed_entries(), *LIT_FRAME_CACHE.changed_entries()]
+    changed = [
+        *SHAPE_CACHE.changed_entries(),
+        *LIT_FRAME_CACHE.changed_entries(),
+        *LIGHT_POOL_CACHE.changed_entries(),
+    ]
     SHAPE_CACHE.clear()
     LIT_FRAME_CACHE.clear()
+    LIGHT_POOL_CACHE.clear()
     if changed:
         pytest.fail(
             'A cached lighting stage was written into (a LitFrame.surface is shared through '
