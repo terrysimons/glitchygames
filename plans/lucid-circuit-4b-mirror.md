@@ -94,6 +94,9 @@ a reference the tests check the model's mechanics against, catching invented rul
 
 ## No real stimulus (the owner, 2026-11-24)
 
+The doors this needs for the clipboard, files and the sound cache are planned in
+[a replay touches nothing real](2026-11-24-replays-touch-nothing-real.md).
+
 **"The mirror, as a reflection, does not get the real stimulus."** It receives what the live game
 received, and touches no real source or sink itself: no device, sound, file of the player's, clipboard,
 network, AI service or child process. The owner's decisions:
@@ -356,7 +359,7 @@ still touches the real world. The AI's disposable copies use the same mode.
 
 ## Exit evidence
 
-- The live game's frame times with the clone running, against `--no-ai`, on a real display.
+- The live game's frame times with the clone running, against `--no-lucid-circuit`, on a real display.
 - The clone keeps under 5 seconds behind on the games measured, or the limit is stated for those that don't.
 - `/inspect` shows every sprite in Mr. Muncher's scene, including the player.
 - One event goes clone to live and back, and a recording of that run replays exactly with no AI.

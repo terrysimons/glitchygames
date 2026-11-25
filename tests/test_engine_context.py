@@ -64,6 +64,7 @@ from glitchygames.engine_context import (
 )
 from glitchygames.events import HashableEvent, ResourceManager, unhandled_event
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
+from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
 from glitchygames.game_frames import game_frame_clock
@@ -173,6 +174,7 @@ PROCESS_STATE_AUTOUSE_FIXTURES = {
     'restore_gil_switch_interval': 'the GIL switch interval is one per process',
     'ensure_pygame_graceful_quit': 'pygame, the display and the mixer are one per process',
     'inner_runs_keep_their_order': 'PYTEST_ADDOPTS is the process environment, read by inner runs',
+    'faulthandler_stays_on': 'faulthandler is one per process',
     'no_child_process_left_running': 'child processes belong to the process, never a context',
 }
 
@@ -1312,6 +1314,20 @@ def check_ambient_declarations(*, first: EngineContext, second: EngineContext) -
     assert ambient_declarations() == ()
 
 
+def check_flag_options(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context answers as its own engine was asked; the default context was asked nothing."""
+    with first.active():
+        take_flag_options(options={'lucid_circuit': False})
+    with second.active():
+        take_flag_options(options={'lucid_circuit': True})
+
+    with first.active():
+        assert not flag_state(name='lucid-circuit').on
+    with second.active():
+        assert flag_state(name='lucid-circuit').on
+    assert default_context().value(slot=FLAG_OPTIONS_SLOT).asked == {}
+
+
 def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
     """Each context's registry names only the live streams made in it, the default none."""
     import pygame
@@ -1367,6 +1383,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.audio.voices.inner_channels': check_inner_channels,
     'glitchygames.lighting.materials.glow_declarations': check_glow_declarations,
     'glitchygames.lighting.ambient.ambient_declarations': check_ambient_declarations,
+    'glitchygames.feature_flags.options': check_flag_options,
     'glitchygames.audio.live.live_streams': check_live_streams,
 }
 

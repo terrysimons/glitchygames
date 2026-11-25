@@ -81,6 +81,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.audio.voices.inner_channels'` | `src/glitchygames/audio/voices.py` | `inner_context_partition`, `take_heard_set`, `give_back_heard_set`, `heard_set_start`, `release_inner_context_channels`, `plain_plays_followed`, `plain_play_channel_indices`, `stop_plain_plays_and_mute_the_live_pool`, `current_inner_context_channel_indices` (an inner context's channels: its partition, live pool, heard set while heard, and the plain plays it started while heard) |
     | `'glitchygames.lighting.materials.glow_declarations'` | `src/glitchygames/lighting/materials.py` | `set_emissive`, `glow_declarations`, `material_parameters_for` (the glow a game declares per sprite file and class) |
     | `'glitchygames.lighting.ambient.ambient_declarations'` | `src/glitchygames/lighting/ambient.py` | `set_ambient`, `ambient_declarations`, `ambient_for` (the ambient a game declares per sprite file and class in place of the scene's; presentation only) |
+    | `'glitchygames.feature_flags.options'` | `src/glitchygames/feature_flags.py` | `flag_state`, `flag_state_lines`, `take_flag_options` (what the context's latest engine was asked of each feature flag) |
 
 `tests/test_engine_context.py` proves, for every slot, that two contexts in one process never
 see each other's values; a slot added without such a check fails the suite.
@@ -329,7 +330,8 @@ machine's one-minute load 3.2 to 3.7): ten `DemoPlayer`s of the real bundled dem
   for a log line even at `--log-level error`). That join waits up to
   `AI_WORKER_JOIN_TIMEOUT_SECONDS` (2 s) and then 1 s more after terminating, so a slow worker
   start costs about 3 s: the likely reading of the 3.1 s build the plan's first measurement saw
-  (neither that 3.1 s nor its 73 to 180 ms readings is reproduced here).
+  (neither that 3.1 s nor its 73 to 180 ms readings is reproduced here). Since 2026-11-24 a tile's
+  Bitmappy starts no worker (its AI is off in a replay); its builds were not measured again.
 - **The ten posters' fast-forward** (seed 5, the 11 ms budget shared each Arcade frame): about
   2.6 s in total (three rounds, 2.60 to 2.68 s), 180 Arcade frames (3 s at 60 Hz) before every
   tile stands at its poster.
