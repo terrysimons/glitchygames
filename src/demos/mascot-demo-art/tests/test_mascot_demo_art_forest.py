@@ -16,6 +16,7 @@ run as ``python -m``, is tested in test_mascot_demo_art_entry_points.py.
 
 from __future__ import annotations
 
+import ast
 import itertools
 import math
 from pathlib import Path
@@ -55,6 +56,8 @@ REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 FOREST_SPRITES_DIRECTORY = (
     REPOSITORY_ROOT / 'src' / 'demos' / 'mascot-demo' / 'src' / 'mascot_demo' / 'sprites' / 'forest'
 )
+# The demo's own copy of the pieces' descriptions (it never imports the art)
+DEMO_FOREST_MODULE = FOREST_SPRITES_DIRECTORY.parents[1] / 'forest.py'
 # The forest's native size (the design, 5.1): the backdrop fills it
 NATIVE_WIDTH = 320
 NATIVE_HEIGHT = 180
@@ -823,3 +826,44 @@ def test_the_build_outside_the_repository_is_refused(tmp_path, monkeypatch, run_
 
     assert exit_code == ExitCode.MISSING_INPUT
     assert 'run the art tools from inside the glitchygames repository' in output
+
+
+def demo_forest_pieces() -> list[tuple[str, str, bool]]:
+    """Return the demo's ``ForestPiece(...)`` descriptions: (name, layer member name, lit in A).
+
+    Read from the demo's source, as the art never imports the demo (nor the demo the art).
+
+    Returns:
+        One tuple per ``ForestPiece(...)`` call in ``mascot_demo/forest.py``, in source order.
+
+    """
+    source = DEMO_FOREST_MODULE.read_text(encoding='utf-8')
+    descriptions = []
+    for node in ast.walk(ast.parse(source)):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id == 'ForestPiece'
+        ):
+            continue
+        keywords = {keyword.arg: keyword.value for keyword in node.keywords}
+        layer = keywords['layer']
+        assert isinstance(layer, ast.Attribute)
+        descriptions.append((
+            ast.literal_eval(keywords['name']),
+            layer.attr,
+            ast.literal_eval(keywords['lit_in_mode_a']),
+        ))
+    return descriptions
+
+
+def test_the_demo_copy_of_the_forest_pieces_matches():
+    """The demo's description of each piece (name, layer, lit in mode A) is the art's, in order.
+
+    The demo places the pieces and sorts the middle layer by its own copy, and the lighting
+    modes will read its ``lit_in_mode_a``: a piece renamed, moved to another layer or lit
+    otherwise here must change there too.
+    """
+    expected = [(piece.name, piece.layer.name, piece.lit_in_mode_a) for piece in FOREST_PIECES]
+
+    assert demo_forest_pieces() == expected

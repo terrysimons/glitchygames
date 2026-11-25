@@ -19,6 +19,12 @@ Controls:
   standing or the emote, which restarts).
 * Esc (or Q) quits, as in every demo: the engine's own quit, not this scene's.
 
+The owl stands in a forest clearing (``mascot_demo.forest``): 320x180 native pixels drawn at the
+owl's scale, centered in the window, the backdrop, far trunks and floor behind, and the near
+trunk, stump, ferns and leaves sharing one depth-sorted layer with the owl, so the owl walks in
+front of a trunk below its foot and behind it above. The forest is lit by nothing yet: every
+piece draws as stored.
+
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
 size follows the owl's scale (``FONT_POINTS_PER_SCALE_STEP``), never rendered at one size and
@@ -64,6 +70,16 @@ from mascot_demo.controls import (
     SWITCH_SCANCODE,
     fly_is_held,
     held_direction,
+)
+from mascot_demo.forest import (
+    MIDDLE_FIRST_LAYER,
+    PIXELS_CLOSING,
+    PIXELS_OPENING,
+    TEXT_LAYER,
+    ForestLayer,
+    depth_sort,
+    group_layer_of,
+    load_forest,
 )
 
 if TYPE_CHECKING:
@@ -111,8 +127,8 @@ OWL_FILES: Final[tuple[str, ...]] = (
     'ogham.toml',
 )
 
-# The screen behind the owl: a gunmetal blue, dark enough for the owls' glow to read and light
-# enough that dark-bodied owls do not vanish into it
+# The screen behind the forest (which covers the window at every size): a gunmetal blue, dark
+# enough for the owls' glow to read and light enough that dark-bodied owls do not vanish into it
 BACKGROUND_COLOR: Final = (38, 54, 80)
 
 # Every owl's figure is drawn in a square this many pixels a side, at the center of its frame (an
@@ -171,12 +187,6 @@ class OwlSummary(BaseModel):
     name: str
     width: int
     height: int
-
-
-# The line that opens a frame's pixels in a sprite file, and the one that closes them, as the
-# engine's writer puts them
-PIXELS_OPENING: Final = 'pixels = """'
-PIXELS_CLOSING: Final = '"""'
 
 
 class SpriteFileStartError(ValueError):
@@ -291,6 +301,17 @@ class Game(Scene):
         )
         self.font = bundled_font(bold=False, size=self.font_size, relative=False)
         self.name_gap = NAME_GAP_PER_SCALE_STEP * self.owl_scale
+        # The forest, behind and around the owl: world sprites at the owl's scale, centered in
+        # the window (mascot_demo.forest). Loaded before the owl, so the owl's first placement
+        # sorts it among the middle pieces
+        self.forest_pieces = load_forest(
+            scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
+        )
+        for piece in self.forest_pieces:
+            self.all_sprites.add(piece, layer=group_layer_of(forest_piece=piece.forest_piece))
+        self.middle_pieces = [
+            piece for piece in self.forest_pieces if piece.forest_piece.layer is ForestLayer.MIDDLE
+        ]
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start
         # and memory for each owl added. Tab swaps the sprite for the next owl's
@@ -309,6 +330,7 @@ class Game(Scene):
             name='Owl name',
             groups=self.all_sprites,
         )
+        self.all_sprites.change_layer(self.name_line, TEXT_LAYER)
         # The edge limits are every owl's, so they never change with the owl on screen: the
         # largest frame of all (unscaled) and the tallest and widest names
         summaries = [owl_summary(path=SPRITE_DIRECTORY / file_name) for file_name in OWL_FILES]
@@ -332,6 +354,7 @@ class Game(Scene):
             for line_number, line in enumerate(LEGEND_LINES)
         ]
         for line_number, legend_line in enumerate(self.legend_lines):
+            self.all_sprites.change_layer(legend_line, TEXT_LAYER)
             legend_line.place(
                 topleft=(MARGIN, MARGIN + line_number * (self.font.get_linesize() + LINE_SPACING))
             )
@@ -370,7 +393,8 @@ class Game(Scene):
         owl.scale = self.owl_scale
         # Always redrawn: the owl moves by setting its rect, which marks nothing dirty itself
         owl.dirty = 2
-        self.all_sprites.add(owl)
+        # On the forest's middle layer; place_active_owl then sorts it among the middle pieces
+        self.all_sprites.add(owl, layer=MIDDLE_FIRST_LAYER)
         return owl
 
     def name_room(self: Self) -> int:
@@ -413,12 +437,41 @@ class Game(Scene):
         self.name_line.text = owl.name
         self.place_active_owl()
 
+    def owl_feet_world_y(self: Self) -> float:
+        """Return the world y of the owl's feet: its figure's bottom, the demo's ground line.
+
+        The owl is a screen sprite, the forest's pieces world sprites. The screen y of its feet
+        (the figure, centered in the frame, ends half a figure below the frame's center) plus
+        the camera's world y is its world y; the demo's camera stays at the origin, so the two
+        are equal today, and the sum keeps the comparison right should the camera move.
+
+        Returns:
+            The y, comparable with a forest piece's ``base_world_y``.
+
+        """
+        return self.active_owl.rect.centery + self.figure_size // 2 + self.camera.world_y
+
+    def sort_middle_layer(self: Self) -> None:
+        """Draw the owl and the middle pieces back to front by the y of their bases.
+
+        The owl is given last, so feet exactly on a piece's foot line draw in front of it.
+        """
+        depth_sort(
+            group=self.all_sprites,
+            sprites_and_base_y=[
+                *((piece, piece.base_world_y) for piece in self.middle_pieces),
+                (self.active_owl, self.owl_feet_world_y()),
+            ],
+        )
+
     def place_active_owl(self: Self) -> None:
-        """Put the owl's center at the demo's position, and its name below its figure.
+        """Put the owl's center at the demo's position, its name below its figure, and sort it.
 
         The figure is at the center of the owl's frame, so every owl's figure lands in the same
         place; the name sits below the figure, not the frame, so it stays put when Tab switches
-        to an owl of another size.
+        to an owl of another size. Every placement (each frame after movement, an emote, Tab)
+        ends with the middle layer's depth sort, so the owl is drawn in front of a trunk when
+        its feet are below the trunk's foot and behind it when above.
         """
         owl = self.active_owl
         owl.rect.center = (round(self.position_x), round(self.position_y))
@@ -428,6 +481,7 @@ class Game(Scene):
                 round(self.position_y) + self.figure_size // 2 + self.name_gap,
             )
         )
+        self.sort_middle_layer()
 
     @override
     def dt_tick(self: Self, dt: float) -> None:

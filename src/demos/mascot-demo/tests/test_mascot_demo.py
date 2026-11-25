@@ -29,6 +29,7 @@ from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing.full_repaint import differing_area, full_repaint
+from mascot_demo.forest import ForestPieceSprite
 from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -226,13 +227,17 @@ def key_down(scancode: int, *, shift: bool = False) -> HashableEvent:
 
 
 def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:
-    """Return the owl sprites in the scene's group.
+    """Return the owl sprites in the scene's group: its animated sprites but the forest's pieces.
 
     Returns:
         The owls.
 
     """
-    return [sprite for sprite in scene.all_sprites if isinstance(sprite, AnimatedSprite)]
+    return [
+        sprite
+        for sprite in scene.all_sprites
+        if isinstance(sprite, AnimatedSprite) and not isinstance(sprite, ForestPieceSprite)
+    ]
 
 
 def frame(scene: mascot_demo.Game, *, seconds: float = FRAME_SECONDS) -> None:
@@ -938,15 +943,14 @@ def test_a_walking_owl_equals_a_full_repaint_on_every_frame(scene: mascot_demo.G
     assert moves > 60
 
 
-@pytest.mark.draws_frames
-def test_the_background_is_gunmetal_blue(scene: mascot_demo.Game) -> None:
-    """Away from the owl and the text, the screen is gunmetal blue."""
-    assert scene.screen is not None
-    scene.update()
-    scene.render(scene.screen)
+def test_the_background_behind_the_forest_is_gunmetal_blue(scene: mascot_demo.Game) -> None:
+    """The scene's background, behind the forest, is gunmetal blue.
 
-    width, height = scene.screen.get_size()
-    assert tuple(scene.screen.get_at((width - 2, height - 2)))[:3] == GUNMETAL_BLUE
+    The forest covers the window at every size since the forest came in (2026-11-24,
+    test_mascot_demo_forest.py checks that no edge shows the background), so the color is read
+    from the scene, not from the screen.
+    """
+    assert tuple(scene.background_color)[:3] == GUNMETAL_BLUE
 
 
 @pytest.mark.draws_frames
