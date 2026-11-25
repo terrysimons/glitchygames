@@ -8,8 +8,6 @@ directory itself.
 
 from __future__ import annotations
 
-import contextlib
-import io
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -35,33 +33,36 @@ def in_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(REPOSITORY_ROOT)
 
 
-def run_tool_in_process(main: ToolMain, *arguments: str) -> tuple[int, str]:
-    """Run a tool's ``main`` with these arguments, as its command line would.
-
-    Its standard output and error are captured together; argparse's refusal (``SystemExit``)
-    becomes its exit code, as the command line's would.
-
-    Returns:
-        The exit code and the output.
-
-    """
-    output = io.StringIO()
-    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-        try:
-            exit_code = main(list(arguments))
-        except SystemExit as stopped:
-            exit_code = int(stopped.code or 0)
-    return int(exit_code), output.getvalue()
-
-
 @pytest.fixture
-def run_art_tool() -> ToolRunner:
-    """Return ``run_tool_in_process``: ``run_art_tool(build.main, 'hertz', '--output', path)``.
+def run_art_tool(capsys: pytest.CaptureFixture[str]) -> ToolRunner:
+    """Return a runner: ``run_art_tool(build.main, 'hertz', '--output', path)``.
+
+    The runner calls a tool's ``main`` with these arguments, as its command line would, and
+    returns the exit code and the output (standard output then standard error). argparse's
+    refusal (``SystemExit``) becomes its exit code, as the command line's would.
+
+    The output is collected with pytest's ``capsys``, not ``contextlib.redirect_stdout``: the
+    repository runs pytest with live logging (``--log-cli-level``), whose handler suspends and
+    resumes global capture on each log line, which puts pytest's own file back on ``sys.stderr``
+    over a redirect and loses the tool's message. ``capsys`` is what the live-log handler leaves
+    in place.
+
+    Args:
+        capsys: Pytest's capture of the standard streams.
 
     Returns:
         The runner.
 
     """
+
+    def run_tool_in_process(main: ToolMain, *arguments: str) -> tuple[int, str]:
+        try:
+            exit_code = main(list(arguments))
+        except SystemExit as stopped:
+            exit_code = int(stopped.code or 0)
+        captured = capsys.readouterr()
+        return int(exit_code), captured.out + captured.err
+
     return run_tool_in_process
 
 
