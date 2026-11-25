@@ -25,7 +25,7 @@ keep loading.
 ## The palette: one color, one entry
 
 A sprite's `[colors]` table is its **palette**: a list of entries, each a glyph, exactly one color,
-and optional properties (glow, shininess, heat). Two rules make it work:
+and optional properties (glow, shininess, heat). Three rules make it work:
 
 - **Every color in a palette is unique.** So a glyph and its color name each other, and every
   pixel's properties follow from its color, even after you paint, fill or paste. For a gradient,
@@ -52,7 +52,7 @@ them.
 | Painting in Bitmappy | cannot happen: painting a color already in the palette paints that entry, and a new color adds a new entry |
 | A sprite the AI made | the same nudge as saving an older file, reported |
 | An older file's opaque magenta under another glyph (`.`, `@`) | it is the transparency key, and becomes `█` when loaded |
-| An older file's half-transparent magenta | it loads as it always did, and is nudged one shade off magenta when saved |
+| An older file's half-transparent magenta | it shows half pink when loaded, and is nudged one shade off magenta when saved, so it is kept |
 
 A shade one step apart, (67, 178, 104) and (67, 178, 105), looks the same to the eye, so the nudge
 changes nothing you can see.
@@ -80,10 +80,15 @@ Why:
 - **Saving used to lose a color.** Any magenta pixel was saved as the key, so a half-transparent
   magenta pixel that showed pink when loaded disappeared after a save. Matching the key on all four
   numbers ends that.
-- **Why magenta is still reserved at every alpha.** The engine hides key pixels by their red, green
-  and blue, whatever their alpha, and animated frames keep key pixels as opaque magenta (hitboxes
-  rely on it). Any other magenta color would still vanish on screen, so it is reserved. Making every
-  sprite use alpha alone for transparency is a bigger engine change, possible later.
+- **Why magenta is still reserved at every alpha.** In every frame the engine treats opaque
+  magenta as see-through, so another opaque magenta color would vanish on screen (half-transparent
+  magenta does show, as half pink); saving used to turn any magenta into the key, so a
+  half-transparent magenta vanished at the next save; and one plain rule, "magenta means the key",
+  is easier to read and check than "magenta is the key when opaque and a color otherwise". Making
+  every sprite use alpha alone for transparency is a bigger engine change, possible later.
+- **The file states transparency; the engine keeps its own form, so hitboxes don't move.** Inside
+  the engine the key is still kept as opaque magenta, exactly as today, so drawing, collisions and
+  every recorded game stay the same.
 
 !!! note "Light data is for looks; heat is for play"
 
@@ -93,12 +98,14 @@ Why:
     light sources a game declares, never from these files.
 
     Heat is the opposite on purpose: it is gameplay. The game's physics reads where each hot or
-    cold color is drawn in the frame showing, straight from the file, the same on every machine and
-    at every frame rate. So redrawing a hot part changes how the game plays.
+    cold color is drawn in the frame showing, straight from the file, the same at every frame rate,
+    and the same on every machine when replaying (live, a game may let each machine pick its own
+    physics detail). So redrawing a hot part changes how the game plays.
 
 ## The format
 
-Version 2 adds two frame keys and one section. The examples are Byte, one of the Mascot demo's
+Version 2 adds two frame keys (`depth`, `depth_from`), two sections (`[lighting]`, `[physics]`)
+and the declared transparency key. The examples are Byte, one of the Mascot demo's
 owls.
 
 ### Depth: one character per pixel
@@ -155,7 +162,8 @@ A one-frame (static) sprite puts `depth` under its `pixels` in `[sprite]`.
 
 ### How pronounced the depth looks: `depth_scale`
 
-Full depth (1.0) reads as 15 pixels deep, one pixel per level, unless the sprite says otherwise:
+`depth_scale` multiplies how pronounced the relief looks: 1.0 is the normal look (the `0`-`F`
+range spans 15 pixels of relief), 0.5 half as pronounced, 2.0 twice:
 
 ```toml
 [lighting]
@@ -169,8 +177,8 @@ belly the default.
 
 The grid has 16 levels (`depth_levels = 16`, the default and, for now, the only value allowed).
 More levels would only add precision, never cost: the engine turns depth into surface directions
-once per frame of art and keeps the result, so the speed of lighting depends on the lights, the
-number of pixels and the physics grid, not on how finely depth is written.
+once per frame of art and keeps the result, so the speed of lighting depends on the lights and the
+number of pixels, not on how finely depth is written.
 
 ### Glow and shininess: the `[lighting]` section
 
@@ -263,7 +271,7 @@ heat is unaffected: a sprite that is never lit can still be hot.
     |---|---|
     | `█` | none: the pixel is transparent |
     | `0` | the back of the sprite, its flat plane |
-    | `1` to `9`, `A` to `F` | 1 to 15 pixels out toward you |
+    | `1` to `9`, `A` to `F` | 1 to 15 pixels out toward you, at the default `depth_scale` |
 
 Defaults are never written: leave a glyph out rather than writing `"none"`, `"matte"` or
 `"ambient"`, and leave `mode` out for a lit sprite. A file that writes one still loads (the engine

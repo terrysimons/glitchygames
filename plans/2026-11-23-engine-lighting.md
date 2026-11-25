@@ -166,6 +166,58 @@ Per pixel: `albedo * (ambient + sum over lights of light_color * intensity * max
 falloff)`, plus an optional Blinn-Phong specular term `light_color * ks * max(0, n · h)^shininess`
 (per-sprite setting in code); computed in linear light (sRGB decoded, then encoded), then clamped.
 
+### 5.3b Bell-curve falloff by default, light types as named profiles (the owner, 2026-11-25)
+
+Not built; a design item, scheduled after the forest benchmarks (the owl-forest implementation
+plan's Task 6) so the relight saving is measured against today's numbers.
+
+**The problem, with the firefly.** Point lights fall off by the inverse square today
+(`lighting/model.py:27`: `max(height, minimum_distance) ** 2 / max(distance, minimum_distance) ** 2`).
+That gives a hot spot beside the light and a tail that never reaches zero: an owl 10 px away is
+lit strongly, at 40 px it gets 1/16 of that, at 200 px still a trace. Every sprite in the scene is
+in range of every point light, so every sprite's light key changes when the firefly moves, and
+`minimum_distance` must be tuned against `intensity` to get a pleasant pool.
+
+**The decision.** A point light's default falloff is a bell curve (a Gaussian) with one setting,
+`radius`: brightness 1.0 at the light, 0.61 at one radius, 0.14 at two, about 0.01 at three, where
+it is treated as off. In the owner's words: "a uniform bell curve unless we want to apply
+transforms that make it look like different types of light". It reads as a soft, even pool with a
+clear edge (right for pixel art), it is one plain setting ("this light reaches about 48 px"), and a
+sprite beyond three radii is out of the light, so its key does not change and it is not relit.
+Inverse square stays available as a profile for scenes that want it.
+
+**Light types are transforms on the bell curve:** a named profile sets several things at once.
+
+| Type | Color | Shape | Flicker | Heat (gameplay) |
+|---|---|---|---|---|
+| Incandescent | warm, about 2700 K | round, soft | none (slight warm-up) | warm |
+| Fluorescent | cool, about 4000-6500 K | wide and flat, stretched along the tube | fast hum; a stutter when failing | cool |
+| Candle or fire | orange | round, small | irregular flicker | hot |
+| Firefly (bioluminescent) | green-yellow | small | slow throb | ambient (cold light) |
+| LED | neutral | round, crisp | none | ambient |
+| Screen glow (the Zombies TVs, `plans/future-work.md`) | the picture's colors | wide, facing out | follows the picture; dark when burnt out | warm (tube TVs) |
+
+Color, shape and flicker are **presentation** (5.8b): switchable, never read by gameplay, the
+identical-recordings test applies. A type's **heat** is gameplay: integer, on the simulation tick
+(physics plan 3.7), from sources only, matching the cold versus warm light split. Kelvin values
+for color are a presentation conversion (color temperature to sRGB), separate from the physics
+plan's heat scale.
+
+**Quantization.** The falloff and the profile join the light's quantized key (`LightSteps`): the
+radius bands like distance does, and flicker phase is a quantized level like the firefly's throb
+(`THROB_LEVELS`), so a flickering light reuses lit frames. Brightness keeps its 1/32 steps
+(tracked change 4 in 6b).
+
+**Tests (behaviors):** brightness at 0, 1, 2 and 3 radii matches the curve; a sprite beyond three
+radii keeps its light key when the light moves; each profile's flicker is a function of the
+quantized phase only (deterministic, no measured time); a profile's presentation parts switched
+off leaves recordings identical; the inverse-square profile reproduces today's pixels exactly (so
+existing scenes can opt to keep their look).
+
+**Costs.** The forest changes look (a rounder pool, a softer edge): the lighting goldens and the
+forest are re-judged by the owner, goldens measured first. Lights' authoring units follow 6b's
+rule: `radius` in pixels, type by name.
+
 ### 5.4 Glow (emissive parts), without a format change
 
 **(owner, 2026-11-24: reversed for light data)** the owner chose an optional per-frame `heights`
@@ -349,12 +401,38 @@ the AI layer afterwards; nothing here waits for it.
    checks, with a test that each regenerates its committed sprite file exactly (as Zombies' rig
    test does).
 4. **Tuning:** shape settings for flat and sharp sprites, judged in the demo.
-4b. **Light data in sprite files** (the owner, 2026-11-24): heights, glow and shininess in the
+4b. **Light data in sprite files** (the owner, 2026-11-24): depth, glow and shininess in the
    format, version 2: [plans/2026-11-24-sprite-light-data.md](2026-11-24-sprite-light-data.md).
 5. **Later (owner: after the demo proves it):** move this round's reworked sprites to unshaded
    storage (Zombies first: its rig already has the flat art), bringing each game's generator scripts
    from `~/Documents/sprite-rework/<game>/` into the workspace the same way (a `<member>-art`
    member of its own, cleaned, with a regeneration test); the QuickLook lit view.
+
+### 6b. Engine quantities: tracked changes (the owner, 2026-11-24)
+
+The quantity inventory (`.ledger/triage-tools/quantity-inventory/inventory.md`) ranked five
+changes under one rule: files and APIs speak in authoring units (named levels, whole steps,
+familiar units), converted once at load to a working form (floats 0.0-1.0 for presentation,
+scaled integers on whole simulation ticks for gameplay). Tracked here in rank order; each is built
+in the plan named, with the goldens and traces measured first.
+
+1. **Integer animation timing:** frame durations in whole microseconds, a multi-frame advance
+   loop, no dropped leftover. Home: the sprite light-data plan's Task 0b; then whole ticks
+   (physics plan 3.7).
+2. **No transcendental math in recorded positions:** camera smoothing, easing that moves sprites,
+   and the WORLD shake if gameplay. Home: physics plan 3.7 (the simulation tick) and
+   `plans/future-work.md`, "World shake: presentation or gameplay".
+3. **Fixed-point positions and physics at 1/256 pixel,** games' speeds as whole numbers per tick.
+   Home: the physics plan (sub-plan 1's design), with its own detailed plan; the largest change,
+   every golden explained rather than re-recorded.
+4. **Light intensity in whole 1/32 steps or named levels,** replacing hand-written values
+   (`1.6875 = 54/32`) and putting `AmbientLight`'s default on the grid (0.15 renders as 5/32 on
+   the default grid, and as 2/16 on a scene with `intensity_steps_per_unit = 16`). Not patched
+   alone (recommended 2026-11-25, awaiting the owner): writing 5/32 is exact only on the default grid, so the default
+   is fixed by authoring intensity in steps, which holds on any `LightSteps`. Home: this plan, a
+   follow-up to sub-plan 1.
+5. **Named shininess and glow converted once at load, and one relief control** (`depth_scale`
+   replacing the normals `strength` as what a file sets). Home: the sprite light-data plan.
 
 ## 7. Tests (behaviors)
 

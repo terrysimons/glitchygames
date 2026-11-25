@@ -2391,6 +2391,56 @@ discussing it found and decided:
   for `frame` and `idle`, in `plans/2026-11-17-sprite-color-profiles.md`, "Follow-ups"; built with
   this pacer work.
 
+## World shake: presentation or gameplay (the owner, 2026-11-24)
+
+A to-do: write a proper plan for the world shake. Found by the quantity inventory
+(`.ledger/triage-tools/quantity-inventory/inventory.md`): the WORLD shake's intensity is
+documented as a player setting, yet its offset moves recorded rects (`effects/shake.py:121,150,193`,
+snapped into rects at `world.py:111-116`), and it is computed with `pow`/`exp`/`sin`/`cos`, whose
+last bits can differ between macOS, Linux, Windows and the browser build. Under the owner's rule
+(presentation versus gameplay, `plans/2026-11-23-engine-lighting.md` 5.8b) it must be one or the
+other:
+
+- **Presentation:** the shake moves only the view (the camera's draw offset), never a world
+  sprite's rect; a player setting may scale or switch it off; recordings and replays identical
+  with it on or off (the identical-recordings test).
+- **Gameplay:** the shake is part of the world (hitboxes move with it); deterministic integer math
+  (fixed point, no transcendental functions on the recorded path); no player switch, or a switch
+  saved with the recording.
+
+The plan answers which (possibly both: a gameplay quake and a presentation camera shake as two
+effects), measures today's goldens and the camera-follow traces first, checks the SCREEN shake
+and rumble against the same rule, and covers the follow-ups already listed in this file (the
+misuse ordering above, traces holding the shake offset). The camera smoothing (`camera.py:459`)
+and clockwork-keep's elevator easing share the transcendental-math risk and are planned with it
+or beside it.
+
+## Input and timing follow-ups from the friction fix (2026-11-24)
+
+From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
+replays correctly: recordings save it and it is not replay-local; a test guards that):
+
+- **Transitions filter sticks with the default deadzone:** `scene.py:178` discards stick motion
+  during transitions using `DEFAULT_DEADZONE`, not `--axis-deadzone`.
+- **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
+  them).
+- **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the
+  cooldown is shorter at 120 Hz. Moves to ticks with the simulation tick (physics plan 3.7).
+- **Two 60 Hz constants:** `camera.REFERENCE_FPS` and `physics/behaviors.py`'s
+  `REFERENCE_FRAMES_PER_SECOND`; both go when the simulation tick lands (physics plan 3.7).
+
+## The pre-push gate runs pytest with stdout/stderr capture on (the owner, 2026-11-25)
+
+The owner's shell exports `PYTEST_ADDOPTS` with `-s` (capture off), and pytest runs launched from
+it inherit that, so a test that only passes without capture looks green locally and fails in CI
+(which captures). Seven mascot-demo-art tests did exactly that: their helper redirected
+`sys.stderr` and pytest's live logging overwrote the redirect (fixed with `capsys`; the class is
+guarded by `tests/test_stream_redirect_source_guard.py`). To-do: the pre-push gate (and any nox
+session the gate runs) clears `-s`/`--capture=no` from the inherited `PYTEST_ADDOPTS`, or sets
+`--capture=fd` explicitly, so it always tests the way CI does; document it beside the gate, and
+prove it with a planted capture-dependent test that fails the gate. Memory:
+`local-pytest-addopts-turns-capture-off`.
+
 ## Code quality
 
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,

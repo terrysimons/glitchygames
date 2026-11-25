@@ -493,6 +493,51 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   frames a second give exactly the same substep count for the same served time (summing float
   fractions could be one off). This is the first concrete user of the fixed-simulation plan's
   idea; sub-plan 1 builds only what the environment needs and leaves the game loop as it is.
+- **One simulation tick for every gameplay quantity over time** (the owner, 2026-11-24: "all of
+  these mapped values should probably use the physics tick"). The fixed substep is not only the
+  environment's: every value that changes gameplay over time advances by whole ticks, not by the
+  frame's `dt`. Known users, from the quantity inventory
+  (`.ledger/triage-tools/quantity-inventory/inventory.md`) and the friction fix:
+  - `PhysicsBody` and its behaviors. Friction becomes one multiply by `(1 - coefficient)` per tick
+    again, with no `pow` and no `dt`; the interim fix (`bugs/2026-11-24-friction-ignores-dt.md`:
+    `(1 - c) ** (dt * REFERENCE_FRAMES_PER_SECOND)`) goes, and the 30/60/120 Hz invariant test that
+    came with it then holds exactly, not within a tolerance. Gravity and acceleration likewise.
+  - Cooldowns and counters that count frames today (PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES`)
+    count ticks.
+  - Gameplay animation: frames that decide hitboxes advance by ticks (the sprite light-data plan's
+    Task 0b counts integer microseconds from served time; once the tick exists, served time is whole
+    ticks, so the two agree).
+  - The camera's smoothing (`camera.REFERENCE_FPS`) and easing that moves recorded rects, and the
+    WORLD shake if it is gameplay (`plans/future-work.md`, "World shake: presentation or
+    gameplay"): per-tick constants, without transcendental math on the recorded path.
+
+  Presentation (the text cursor blink, a light's throb, particles' drawn position) may use frame
+  time or interpolate between ticks; it never feeds the tick. This makes the environment's
+  substep and the fixed-simulation plan's step (`plans/future-work.md`, "Refresh-aware rendering
+  and fixed simulation": steps are the recorded unit) one tick, defined once; reconciling the two
+  plans is part of sub-plan 1's design.
+
+  Every time-based piece and its clock (the owner reviewed this table, 2026-11-24):
+
+  | Piece | Today | With the tick |
+  |---|---|---|
+  | Positions and movement speeds (`Speed`, walking, flying) | frame `dt`, float | px per tick |
+  | `PhysicsBody`: gravity, acceleration, constraints | frame `dt`, float | per tick |
+  | Friction | frame `dt`, scaled with `pow` (interim fix) | one multiply per tick, no `pow` |
+  | Animation frames (decide hitboxes) | float timer summing `dt`, drops the leftover | whole ticks |
+  | Animation state machines (poses) | frame `dt` | per tick |
+  | Camera follow and smoothing | frame `dt`, with `pow` | per tick, no `pow` |
+  | Tweens that move sprites (clockwork-keep's elevator) | frame `dt`, `sin`/`pow` | per tick, no transcendental math |
+  | Frame-counted cooldowns (PaddleSlap's ball) | frames | ticks |
+  | Game speed constants (brave-adventurer, clockwork-keep, mr-muncher, zombies, mascot) | px/s × `dt` | per tick |
+  | Environment: heat, fog, wind, fields, agents, simulated particle positions | planned | tick |
+  | A sprite's heat sources | planned, switched at frame changes | follow the animation's ticks |
+  | The frame-time cap (`MAX_FRAME_SECONDS`) | caps one frame's `dt` | caps the ticks run per frame |
+  | World shake | frame `dt`, `exp`/`cos`, moves recorded rects | undecided: its own plan (tick if gameplay, view only if presentation) |
+  | A voice's played time (`is_playing`) | sum of `dt` | undecided: tick if a game branches on it, else the audio clock |
+  | Firefly throb, screen shake, rumble, cursor blink | frame time | frame time (presentation) |
+  | Particles' drawn positions, lighting relights | each drawn frame | interpolated between ticks / each drawn frame (presentation) |
+  | Audio synthesis, glides, smoothing | audio sample clock | audio sample clock |
 - **Drawn between substeps:** at 120 frames a second a 1/60 s substep runs every other frame, so
   particles would move at 60 Hz and judder. Particles are drawn interpolated between the last two
   substeps (one substep of lag, never ahead), which is drawing only and changes no simulated

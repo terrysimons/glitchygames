@@ -1,7 +1,9 @@
 # Light and heat data in sprite files: depth, glow, shininess and heat (sprite format version 2)
 
 - **Date:** 2026-11-24
-- **Status:** Draft for the owner's review, top to bottom. Nothing built.
+- **Status:** Draft for the owner's review, top to bottom (revision 3, 2026-11-25). Built so far:
+  Task 0's duplicate-color part (commit 477bc9dbf: the unique-color check, the five sprites fixed,
+  the legacy fixtures listed in `tests/legacy_sprite_fixtures.py`); everything else is unbuilt.
 - **Branch:** `feature/mascot-demo` (the owner: everything in this round stays on this branch).
 - **Master plan:** [Engine lighting](2026-11-23-engine-lighting.md) (5.2 shape from the art, 5.3
   the light model, 5.4 glow, 5.6 caching, 5.8b presentation and gameplay). This plan reverses the
@@ -223,10 +225,12 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     - `depth_levels` is declared in `[lighting]`, and only 16 is allowed for now: the default,
       never written. A later format version may add 256, two hex characters per pixel (future
       work, not a task). The level count is precision, not performance: depth becomes normals once
-      per art frame and is cached, so more levels cost no per-frame work; the speed settings are
-      `LightSteps`, the pixel count and the physics cell size;
-    - a per-sprite `depth_scale` in `[lighting]`: how pronounced the relief looks (how many pixels
-      deep the full 1.0 reads as, 4.1). It replaces today's normals `strength` setting as what the
+      per art frame and is cached, so more levels cost no per-frame work; lighting's speed
+      settings are `LightSteps` and the pixel count (the physics cell size is the physics' own
+      cost, not lighting's);
+    - a per-sprite `depth_scale` in `[lighting]`, a multiplier on how pronounced the relief looks:
+      1.0 is today's look (the `0`-`F` range spans 15 pixels of relief, today's normals
+      `strength`), 0.5 half as pronounced, 2.0 twice (4.1). It replaces today's normals `strength` setting as what the
       file controls, with a default equal to today's 1.0, so no golden changes. It is in the
       layering table and the tests.
 
@@ -239,8 +243,9 @@ holds its own grid), the heat scale's temperatures, and the version-aware palett
 is judged by the version it declares: audit round 2, N1).
 
 **Found, not this plan's (audit round 2, B1):** today's engine changes a translucent magenta pixel
-on save. Load keeps (255, 0, 255, 128) and draws it visible (`is_color_transparent` treats magenta
-as transparent only at alpha 255 or 0, `pixel_utils.py:347-366`); the save maps every magenta pixel
+on save: measured 2026-11-24 (the controller's probe, static and animated sprites), it is visible at
+load and erased on save. A sprite with any translucent color is stored with per-pixel alpha and no
+color key, so a (255, 0, 255, 128) entry draws half pink, (128, 0, 128) over black; the save maps every magenta pixel
 to the opaque key (`normalize_pixel_for_color_map`, `pixel_utils.py:274-277`), so after a save it is
 transparent. It is to be fixed and recorded separately in `bugs/`, with a regression test seen
 failing first. This plan closes the ambiguity for version 2 files: the key matches on all four
@@ -384,10 +389,10 @@ Two `[lighting]` keys, each with a default that is never written:
 depth_scale = 0.5
 ```
 
-- `depth_scale` (a number above 0, default 1.0): how pronounced the relief looks. The engine reads
-  each cell as normalized depth, `level / (depth_levels - 1)` (`0` is 0.0, `F` is 1.0), and the full
-  1.0 reads as 15 × `depth_scale` pixels deep (4.1). At the default, one level is one pixel, as
-  today; 0.5 halves every tilt, 2.0 doubles it.
+- `depth_scale` (a number above 0, default 1.0): a multiplier on how pronounced the relief looks.
+  The engine reads each cell as normalized depth, `level / (depth_levels - 1)` (`0` is 0.0, `F` is
+  1.0). 1.0 is today's look: the `0`-`F` range spans 15 pixels of relief, one level per pixel,
+  today's normals `strength`; 0.5 is half as pronounced, 2.0 twice (4.1).
 - `depth_levels` (default 16, the only value version 2 allows): the grid's precision. A later
   format may allow 256, written as two hex characters per pixel (future work, not a task).
 
@@ -616,12 +621,34 @@ Why:
 - **Saving was ambiguous.** The writer turned any (255, 0, 255) pixel into the key, so a
   half-transparent magenta pixel, drawn pink at load, was erased by a save (bug B1, section 1;
   fixed separately, with its record in `bugs/`). Matching the key on all four values closes that.
-- **Why the RGB stays reserved at every alpha.** Drawing works by RGB: the engine makes key pixels
-  invisible through pygame's color key on (255, 0, 255), whatever the alpha, and inside animated
-  frames key pixels are stored as opaque magenta (which the hitboxes depend on). So any other
-  magenta entry would still vanish on screen. Reserving the RGB keeps drawing, hitboxes and every
-  golden unchanged. The alternative, alpha-based transparency for every sprite, is a larger engine
-  change, recorded as a possible later step (not this plan).
+- **Why the RGB stays reserved at every alpha** (measured 2026-11-24 and checked against the code
+  in audit round 3: the drawn surface is built per **frame**, `_create_surface_from_toml_pixels`,
+  `animated.py` around 3540-3584: a frame with no translucent pixel is an opaque surface with the
+  color key, a frame with one is per-pixel alpha; in both, every pixel `is_color_transparent` calls
+  transparent, opaque magenta or alpha 0, is written transparent, `pixel_utils.py:347-366`):
+  - (a) in every frame, keyed or per-pixel alpha, the engine treats opaque magenta as transparent
+    (through `is_color_transparent`), so an opaque magenta entry other than the key would vanish
+    on screen; translucent magenta draws (half pink), because its own alpha makes its frame
+    per-pixel alpha;
+  - (b) saving turns any magenta into the key (B1), so a translucent magenta entry vanishes at the
+    next save;
+  - (c) one plain rule, "magenta means the key", is easier to read and to check than a conditional
+    one ("magenta is the key at alpha 255 and a color below it").
+
+- **The file states transparency; the engine keeps its internal key form, so hitboxes don't move**
+  (the controller's ruling on audit round 3, R3-C1, keeping the owner's decision 28). The loader
+  maps the declared key, (255, 0, 255, 0), to exactly today's internal form: key pixels stored as
+  opaque magenta in each frame's own image and in its stored pixels, hidden by the color key and
+  `is_color_transparent` as today. Today a frame's own image keeps the key opaque, and the default
+  hitbox is that image's visible bounds (`_native_frame_hitbox` → `frame.opaque_bounds`,
+  `frame.py:333-351`), so an animated sprite without a TOML hitbox collides as its whole frame;
+  storing the key at alpha 0 would shrink the default hitbox of 45 shipped animated sprites
+  (paddleslap's ball and paddles, Clockwork Keep's tinker, the owls) and move the goldens (measured
+  by the audit: a 4x3 frame's `opaque_bounds` went from `Rect(0, 0, 4, 3)` to `Rect(1, 1, 2, 1)`).
+  So drawing, hitboxes and every golden stay unchanged. Alpha-based transparency in frame images
+  (untagged sprites colliding as their visible pixels) is a gameplay change, recorded as a later,
+  separately measured step, not part of this plan; so is dropping the color key for every
+  sprite.
 
 ### 2.7 The rules, and what is refused
 
@@ -669,24 +696,36 @@ shipped-file check `check_light_data_has_no_written_defaults` refuses them in co
 
 In version 2 the out-of-sync pixel is an error. Version 0 and 1 files load as they always did
 (decision 5), following decision 29's table: a glyph missing from `[colors]` becomes transparent,
-reported; a magenta glyph other than `█` is treated as the key and converted to `█` on load; a
-palette without `[colors."█"]` gets it added at the upgrade (decision 28); and duplicate colors load
+reported; the upgrade maps **every key the old style wrote** to the declared key (255, 0, 255, 0)
+(audit round 3, R3-I1; the controller's ruling): an existing opaque `█` (the form every version 1
+file has, Task 0's conversion included), the old `.`, and any glyph whose RGB is magenta at alpha
+255 or with no alpha, each converted to `█`; a palette without `[colors."█"]` gets it added
+(decision 28); an old file's **translucent magenta** entry (alpha 1-254) stays its own color at
+load, drawn as today (half pink), because the `Palette`'s validation is version-aware and allows it
+for declared versions 0 and 1, and it is nudged off magenta only when the file is saved forward as
+version 2 (to (255, 0, 254, 128), the nearest unused shade), with a report; and duplicate colors load
 with a logged warning naming the pair (`slime-jump.toml: version 1 palette has duplicate colors:
 'u' and 'v' are (34, 121, 84, 137); 'v' will be saved as (34, 121, 85, 137)`). Nothing is merged:
 the second glyph of each pair, in file order, takes the nearest unused shade (one step on one
 channel), chosen at load and applied to the loaded pixels so the two stay apart through any edit
-(**proposal**, decision 29's note), and written by the next save, which reports the change. So a
-legacy sprite always has a valid `Palette`. That legacy path is tested only through the listed legacy fixtures (decision 21):
+(**proposal**, decision 29's note), and written by the next save, which reports the change. (The
+repository's own five duplicates were fixed by hand in commit 477bc9dbf, nudging the glyph with
+fewer pixels; that was a one-off review choice. Every automatic path, a forward save and the AI
+repair, nudges the second glyph in file order, decision 29; Bitmappy cannot create a duplicate.)
+So a legacy sprite always has a valid `Palette` (5f). That legacy path is tested only through the listed legacy fixtures (decision 21):
 every actual sprite in the repository is in the current format. An entry whose color appears in no
 frame is fine: it has no effect and raises nothing (decision 15).
 
 **Normalized colors** (audit round 2, N3 and M3). Colors are compared as RGBA, a color written
 without alpha (or with `alpha = 255`) being alpha 255, so an opaque frame's RGB pixels and an RGBA
-entry compare alike. The one exception is the key (2.6b): a **stored pixel** with the RGB
-(255, 0, 255), at any alpha, is the key's entry (animated frames store key pixels as opaque
-magenta, `pixel_utils.create_alpha_surface`), and so is any pixel at alpha 0. In an old file, a
-translucent magenta entry (allowed there, drawn pink, B1) is nudged off magenta one shade when the
-file is saved forward, for example to (255, 0, 254, 128), and the save reports it.
+entry compare alike. The one exception is the key (2.6b): a **stored pixel** of opaque magenta
+(255, 0, 255, 255), the internal form the loader gives the declared key (animated frames store key
+pixels as opaque magenta, `pixel_utils.create_alpha_surface`), is the key's entry, and so is any
+pixel at alpha 0; one rule with `transparent_glyphs` and `is_color_transparent`. A stored pixel of
+translucent magenta (only an old file can have one) is its own entry, a color, as it is drawn. In
+an old file that entry (drawn half pink at load and, today, erased on save, B1) is nudged off
+magenta one shade when the file is saved forward, for example to (255, 0, 254, 128), and the save
+reports it.
 
 **Depth (`[sprite] depth` or a frame's `depth`):**
 
@@ -698,7 +737,7 @@ file is saved forward, for example to (255, 0, 254, 128), and the save reports i
 | Each row as many cells as the pixel row | `animation[0].frame[2].depth: row 5 has 31 cells; pixels row 5 has 32` |
 | Each cell `0`-`9`, `A`-`F` or `█` | `animation[0].frame[2].depth: row 5, column 7 is 'g'; a depth is 0-9 or A-F, or █ on a transparent pixel` |
 | Capitals only | `animation[0].frame[2].depth: row 5, column 7 is 'a'; depth levels are written in capitals: 'A'` |
-| `█` exactly on transparent pixels, as `material_data.transparent_glyphs` decides them (section 3: any glyph whose color is the magenta key or has alpha 0, a space, padding) | `animation[0].frame[2].depth: row 5, column 7 is █ but the pixel is not transparent; give it a height 0-F` |
+| `█` exactly on transparent pixels, as `material_data.transparent_glyphs` decides them (section 3: `█`, any glyph at alpha 0, an old file's opaque magenta glyph, a space, padding; never translucent magenta) | `animation[0].frame[2].depth: row 5, column 7 is █ but the pixel is not transparent; give it a depth 0-F` |
 | A level only on pixels that are not transparent (partial alpha counts: a shadow at alpha 80 takes a level) | `animation[0].frame[2].depth: row 5, column 7 is '3' but the pixel is transparent; write █ there` |
 | Not with `depth_from` | `animation[0].frame[2]: depth and depth_from together; keep one` |
 | A frame whose `pixels` needed a row repair (ragged rows, blank lines between rows) may not carry depth: the repair would move cells under the grid. A palette key repair (`palette_key_problems`: a key that is not one code point, dropped) moves no cell and does not count (audit M14) | `animation[0].frame[2].depth: the pixels needed a repair (row 4 is short); repair the pixels first` |
@@ -877,15 +916,19 @@ class PaletteEntry(BaseModel):          # frozen, extra='forbid'
 class Palette(BaseModel):               # frozen, extra='forbid'
     entries: tuple[PaletteEntry, ...]   # in [colors] order; always holds the key entry
 
+    declared_version: int               # the file's declared version (2.7); 2 for a palette built in code
+
     # Built once: the validator requires the key entry ('█', exactly (255, 0, 255, 0), no
-    # properties: decision 28), no other entry with the RGB (255, 0, 255) at any alpha, and unique
-    # colors, so a Palette that exists is valid
+    # properties: decision 28) and unique colors; for declared version 2 also no other entry with
+    # the RGB (255, 0, 255) at any alpha, while declared versions 0 and 1 allow a translucent
+    # magenta entry (alpha 1-254), nudged at a forward save (R3-I1). A Palette that exists is valid
     def key_entry(self) -> PaletteEntry: ...
     def entry_for_color(self, *, color: tuple[int, int, int, int]) -> PaletteEntry | None: ...
-    #   a stored pixel with the RGB (255, 0, 255) at any alpha, or any alpha 0, returns the key entry
+    #   a stored pixel of opaque magenta (the key's internal form) or any alpha 0 returns the key entry
     def entry_for_index(self, *, index: str) -> PaletteEntry | None: ...
     def colors(self) -> frozenset[tuple[int, int, int, int]]: ...   # the key included
     def lighting_fingerprint(self) -> str: ...   # colors, glow, shininess (the lit-frame keys)
+    #   the sprite's lighting key part adds depth_scale and mode (5c; R3-I3)
     def physics_fingerprint(self) -> str: ...    # colors, heat (the heat caches)
 ```
 
@@ -915,9 +958,12 @@ never reads heat" scan honest.
   from two different images.
 - **The content fingerprint** (N3): `SpriteFrame` keeps a digest of its stored pixels, computed
   once per write, never per read. Every pixel-writing path goes through one setter,
-  `SpriteFrame.write_pixels(*, changes)` (or `set_pixel_data` for a whole list), which updates the
-  pixels, marks the drawn surface stale and refreshes the digest; Bitmappy's in-place writers are
-  routed through it (5d). The digest is a SHA-256 of the pixel bytes; measured cost to state in the
+  `SpriteFrame.write_pixels(*, changes)` (or `set_pixel_data` for a whole list), which copies a
+  compile-shared frame's pixels before its first write (as the frame's copy-on-first-read does
+  today), updates them and refreshes the digest; Bitmappy's in-place writers are routed through it
+  (5d). The drawn surface is cached on the sprite, in `AnimatedSprite._surface_cache` under
+  `'<animation>_<frame>'` (`animated.py:747-752`), not on the frame, so that cache's key gains the
+  frame's content fingerprint (audit round 3, R3-m10): an edited frame misses and is drawn again. The digest is a SHA-256 of the pixel bytes; measured cost to state in the
   task (the plan's estimate: one 32x32 frame's 4,096 bytes hash in a few microseconds, and only on a
   write, so a still sprite or a playing one pays nothing per frame).
 - **A frame with no stored pixels** (a frame built in code from a surface, `animated.py` around
@@ -940,7 +986,9 @@ check, Bitmappy and the shipped-file checks, so there is one code path):
   and, in an old file, a glyph whose color is opaque magenta (the legacy key, converted to `█` on
   load), plus the space and the padding glyph. An old file's translucent magenta glyph is drawn as
   a color today (`is_color_transparent`, `pixel_utils.py:347-366`) and is nudged off magenta when
-  saved forward; a version 2 file cannot have one. It matches the engine's drawn surface (a frame's own RGBA image keeps magenta opaque; the drawn
+  saved forward; a version 2 file cannot have one. The rule agrees with `entry_for_color` (opaque
+  magenta and alpha 0 are the key; translucent magenta is a color) and with `is_color_transparent`.
+  It matches the engine's drawn surface (a frame's own RGBA image keeps magenta opaque; the drawn
   surface gives it alpha 0, which is what lighting reads); the invariant test compares it with
   `albedo_from_surface(drawn surface).opaque` over every shipped file **and over planted fixtures**
   (translucent magenta, an alpha-0 non-magenta color, opaque magenta), since no shipped file has
@@ -1054,9 +1102,9 @@ the viewer, and the engine works out the tilt from how the depth changes between
    rising toward the viewer on the right leans the normal left, toward the low side; a flat surface
    faces the viewer, (0, 0, 1). `strength` (`NormalParameters`, default 1.0, `normals.py:103-108`)
    is the one knob for how steep the slopes read, and the file's `depth_scale` sets it for its
-   sprite (decision 31; the layering table, 4.3): `depth_scale` 0.5 is `strength` 0.5, so "how many
-   pixels deep 1.0 is" (15 × `depth_scale`) and "how steep the slopes read" are one setting.
-4. **The rim.** Depth outside the sprite are zero, so a pixel at the silhouette's edge leans
+   sprite (decision 31; the layering table, 4.3): `depth_scale` is a multiplier, 1.0 today's look,
+   0.5 half as pronounced, 2.0 twice; `depth_scale` 0.5 is `strength` 0.5.
+4. **The rim.** Depth outside the sprite is zero, so a pixel at the silhouette's edge leans
    outward: "that is what makes the rim catch light" (`normals.py:201-203`). Pixels outside the
    sprite face the viewer whatever their neighbors (`normals.py:226`).
 
@@ -1084,8 +1132,11 @@ pixel (63.4°) at the default, 1.0 (45°) at `depth_scale` 0.5, 0.5 (26.6°) at 
 
 **Precision, not performance.** More levels would make gentler slopes possible without bands, and
 would cost nothing per frame: depth becomes normals once per art frame and is cached
-(`SHAPE_CACHE`, 5c). What costs per frame is set elsewhere: the light quantization (`LightSteps`),
-the pixel count, and the physics cell size. So a later 256-level format is a precision choice only. Sixteen levels hold a dome over a sprite up to about 31 pixels across exactly (the dome's
+(`SHAPE_CACHE`, 5c). What costs per frame in lighting is set elsewhere: the light quantization
+(`LightSteps`) and the pixel count (the physics cell size is the physics' cost, not lighting's).
+So a later 256-level format is a precision choice only.
+
+Sixteen levels hold a dome over a sprite up to about 31 pixels across exactly (the dome's
 peak is its smaller half-extent, `shape.py:342`); larger figures (the owls reach 50x48) are written
 scaled to fit by their generators. Question 1 in section 10.
 
@@ -1240,6 +1291,8 @@ a fresh computation:
 - **Lights** (`lights.py:22-58`). Before lighting, each light is snapped to its band's
   representative: direction from the sprite's center in 64 angle steps, distance and height in 4
   bands per doubling (`2 ** (n / 4)`), color channels in steps of 8, intensity in steps of 1/32.
+  (The light intensity steps and the 0.15 ambient default, which renders as 5/32, are the lighting
+  master plan's to decide; this plan uses only the explicit values of its examples.)
   The cache key is the band numbers (`SpriteSpaceLights.key()`, `lights.py:438`), and the model
   always lights from the representatives (`quantized()`, `lights.py:447`; `model.py:31-33`), so
   every light set with one key lights byte for byte alike. A cache hit is then exactly what a
@@ -1538,42 +1591,55 @@ the sprites registered with `scene.environment`), not every sprite in the scene 
    exchange heat with the world, so the grid's conservation test counts them as boundary fluxes:
    the grid's total heat changes by exactly the sources' integer fluxes (audit M7). The exchange
    rate per material (the physics plan's heat capacity and conductivity) is the physics plan's; the
-   file gives only the temperature.
-4. **Determinism, and the frame rate** (audit C3; **the owner agreed, decision 22**). Every
-   input but one is integer file or gameplay data (the colors, the palette, the snapped position,
-   the scale), the same on every machine and in every replay, untouched by any graphics option. The
-   one that is not: *which frame is showing*. Today `AnimatedSprite.update(dt)` adds the served
-   `dt` to `_frame_timer` and resets it to 0.0 on an advance, dropping the remainder (it never
-   reads `clock.frame_clock_seconds()`, which the first draft wrongly cited), and it runs in the
-   render phase, after the physics plan's environment step (which runs right after `dt_tick`,
-   physics plan 3.7). So a blinking hot sprite's frames drift with the frame rate: replays match
-   (the `dt` is served), but live play at 30 and at 120 frames a second heats differently, against
-   the physics plan's "the same substep count for the same served time" (3.7) and "identical on
-   every platform" (3.8). **The fix (Task 0b; refined by audit round 2, N7):**
-   - **Integer time without drift.** Time is read from one cumulative served clock, the scene's
-     gameplay clock (`Scene.game_time`, which replays serve), converted once per read to integer
-     microseconds (`round_half_even(game_time * 1_000_000)`), never by summing rounded `dt`s: 1/60 s
-     rounds to 16667 µs, so sixty summed frames make 1,000,020 µs while thirty of 33,333 make
-     999,990, and the two rates would show different frames near a boundary. Rounding the
-     cumulative value bounds the error by half a microsecond whatever the frame rate. If the
-     physics plan's environment keeps its own integer microsecond clock, both read that instead.
-   - **An anchor per sprite.** `AnimationAnchor(animation, start_frame, start_microseconds,
-     paused_at)`: `play`, `stop`, `set_frame` and `set_animation` (today each resets the timer to
-     0.0, `animated.py:1396, 1412, 1436, 1458`) set it; a pause freezes it; an edit of a frame's
-     interval mid-animation (Bitmappy) re-anchors at the start of the current frame, so the frame
-     showing stays and the new interval applies from it.
-   - **One shared function**, `frame_showing_at(*, animation, anchor, now_microseconds) -> int`, a
-     pure function of the animation's frame intervals: it walks the intervals from the anchor's frame
-     as far as the elapsed time reaches (a loop, not one advance per call), modulo the cycle for a
-     looping animation, clamped at the last frame for a one-shot. `AnimatedSprite.update` calls it
-     (so a `dt` spike advances as many frames as elapsed, and every frame passed is passed in order,
-     its per-frame side effects firing once each), and the physics calls it for each substep's time.
+   file gives only the temperature. The source operator's independence from the frame rate is the
+   physics plan's too, with its friction fix (`(1 - c) ** (dt * 60)`, its 3.x) as the precedent; this
+   plan does not absorb it.
+4. **Determinism, and the frame rate** (audit C3; **the owner agreed, decision 22**; refined by
+   audit rounds 2 and 3, N7 and R3-I2). Every input but one is integer file or gameplay data (the
+   colors, the palette, the world position converted to 1/256 units by the physics plan's rule, the
+   scale), untouched by any graphics option. The one that is not: *which frame is showing*. Today
+   `AnimatedSprite.update(dt)` adds the given `dt` to `_frame_timer` and resets it to 0.0 on an
+   advance, dropping the remainder (it never reads `clock.frame_clock_seconds()`, which the first
+   draft wrongly cited); it runs in the render phase (`Scene.update`, `scenes/scene.py:3641-3650`),
+   or in the logic phase when a game calls it from `dt_tick` (the pose rule: Zombies' `kid.py:456`,
+   Brave Adventurer's `player.py:216`), and Bitmappy drives it with its own `dt`. So a blinking hot
+   sprite's frames drift with the frame rate: replays match (the `dt` is served), but live play at
+   30 and at 120 frames a second heats differently, against the physics plan's "the same substep
+   count for the same served time" (3.7). **The fix (Task 0b):**
+   - **Each sprite counts its own time, in integers, from the `dt` it is given** (the controller's
+     ruling on R3-I2). `AnimatedSprite` keeps the cumulative sum of the `dt`s passed to its
+     `update` and reads it as integer microseconds by rounding the cumulative value
+     (`round_half_even(total_seconds * 1_000_000)`), never by summing rounded `dt`s: 1/60 s rounds to
+     16667 µs, so sixty summed frames make 1,000,020 µs while thirty of 33,333 make 999,990, and the
+     two rates would show different frames near a boundary; rounding the cumulative value bounds the
+     error by half a microsecond at any rate. It needs no scene and no `Scene.game_time`, so
+     Bitmappy's preview and a sprite outside the active scene animate as today, and **a sprite not
+     updated does not advance**: a game that skips a stunned enemy's `update` sees it resume in
+     place, never jump.
+   - **Durations in integers, once.** Every frame interval is converted once, at load, to integer
+     microseconds (half to even), the quantity inventory's row 4; the walk compares integers only.
+   - **An origin per sprite.** `AnimationAnchor(animation, start_frame, start_microseconds)`, on
+     the sprite's own count: `play`, `stop`, `set_frame` and `set_animation` (today each resets the
+     timer to 0.0, `animated.py:1396, 1412, 1436, 1458`) reset it; an edit of a frame's interval
+     mid-animation (Bitmappy) re-anchors at the start of the current frame, so the frame showing
+     stays and the new interval applies from it.
+   - **One shared function**, `frame_showing_at(*, animation, anchor, elapsed_microseconds) -> int`,
+     a pure function of the animation's integer intervals: it walks from the anchor's frame as far
+     as the elapsed time reaches (a loop, not one advance per call), modulo the cycle for a looping
+     animation, clamped at the last frame for a one-shot. `update` calls it, so a `dt` spike
+     advances as many frames as elapsed, every frame passed in order, its per-frame side effects
+     firing once each. The physics calls it with the sprite's count at the step's start plus the
+     substep's offset.
    - **Measure first.** Before landing, every golden replay and golden trace is run with the fix;
      any divergence goes to the owner, with which goldens and frames, before anything is
      re-recorded.
 
-   The test: the same served time at 30, 60 and 120 frames a second gives the same frame index, and
-   so the same `heat_pixels`, on every substep.
+   The tests: the same served time at 30, 60 and 120 frames a second gives the same frame index,
+   and so the same `heat_pixels`, on every substep; a gated `update` resumes in place; a scene-less
+   sprite animates. **"The same on every machine" holds for replays and for games that pin the cell
+   size**: the physics plan's 3.4 lets each platform tune the cell size unless
+   `PHYSICS_CELL_SIZE_PINNED`, so live heat can differ slightly between machines (audit round 3,
+   R3-m8); each recording carries its cell size, so replays match exactly.
 5. **The trade-off (owner, decision 8).** The art drives the physics: redrawing a heat glyph, or
    retiming an animation that holds one, changes the heat and so the game, and golden replays that
    reach that sprite diverge. Such an art change is a gameplay change: it is reviewed as one, and
@@ -1759,8 +1825,8 @@ What each key holds after this change (new parts in **bold**):
 
 | Key | Parts |
 |---|---|
-| Shape key (`SHAPE_CACHE`) | the frame's content fingerprint (its stored pixels' digest, section 3); the surface format; **the shape source: `('file-depth', grid digest)` or `('guessed', strategy name, parameters fingerprint)`**; the normal strategy and its parameters' fingerprint |
-| Lit key (`LIT_FRAME_CACHE`) | `lights.key()` (the quantized lights); the light model and its parameters' fingerprint; the sprite's material parameters' fingerprint (code glow, `materials.py:352`); **the palette's lighting fingerprint (every entry's color, glow and shininess; not heat)**; the output mode; the shape key (whose content fingerprint, with the palette, fixes each pixel's entry) |
+| Shape key (`SHAPE_CACHE`) | the frame's content fingerprint (its stored pixels' digest, section 3); the surface format; **the shape source: `('file-depth', grid digest)` or `('guessed', strategy name, parameters fingerprint)`**; the normal strategy and **the fingerprint of its effective parameters, after the file's `depth_scale` (audit round 3, R3-I3)** |
+| Lit key (`LIT_FRAME_CACHE`) | `lights.key()` (the quantized lights); the light model and its parameters' fingerprint; the sprite's material parameters' fingerprint (code glow, `materials.py:352`); **the palette's lighting fingerprint (every entry's color, glow and shininess, and the sprite's per-sprite lighting values: `depth_scale` and `mode`; not heat)**; the output mode; the shape key (whose content fingerprint, with the palette, fixes each pixel's entry) |
 | The sprite's own store (`_lit_surface_cache`) | the draw key (`scene.py:258-275`: flip, light key, settings parts) **plus the frame's content fingerprint, its grid digest and the palette's lighting fingerprint**; holds the scaled lit frames for one light key |
 
 - **Cold to Bound**: `_lighting_keys` (`pipeline.py:484-520`) works the keys out once per call.
@@ -1778,8 +1844,11 @@ What each key holds after this change (new parts in **bold**):
   `AnimatedSprite.apply_lighting` (`animated.py` around 1133-1166) returns early while
   `frame_and_look` (animation, frame, mirrored, tint, alpha) and the binding are unchanged, and an
   edit to the current frame's data changes neither. So `frame_and_look` gains the current frame's
-  content fingerprint, its grid digest and the palette's lighting fingerprint; a test edits the showing frame's
-  depth, then one palette entry's glow, and sees the image change at the next lighting step.
+  content fingerprint, its grid digest, the palette's lighting fingerprint and the sprite's
+  `depth_scale` (every per-sprite value that changes normals or materials, R3-I3); a test edits the
+  showing frame's depth, then one palette entry's glow, then `depth_scale`, and sees the image
+  change at the next lighting step each time; another gives two sprites identical pixels and
+  different `depth_scale` and finds different normals (no shared shape-cache entry).
 - **Evicted**: a sprite's next draw recomputes from **Cold**; nothing else notices.
 
 ### 5d. Editing a frame's depth in Bitmappy
@@ -1925,6 +1994,54 @@ stateDiagram-v2
 - **Hidden sprites** (`hidden = True`): **(proposal)** they keep their heat while in the physics
   world (a hidden stove is still hot); question 10 in section 10.
 
+### 5f. A palette at load, by declared version (audit round 3, R3-I1)
+
+What the loader does with a file's `[colors]`, depending on the version the file declares, and the
+internal form every key ends in (R3-C1).
+
+```mermaid
+stateDiagram-v2
+    direction TB
+    [*] --> Declared
+    state Declared <<choice>>
+    Declared --> Version2: declares version 2
+    Declared --> Old: declares version 0 or 1 (or no header)
+    state Version2 <<choice>>
+    Version2 --> Refused: no key entry, a key not exactly 255 0 255 0, another magenta at any alpha, or a duplicate
+    Version2 --> KeyMapped: valid
+    state Old {
+        direction TB
+        [*] --> OldKeys
+        OldKeys: an opaque █, a dot, or any glyph magenta at alpha 255 or none
+        OldKeys --> ToKey: converted to █, declared 255 0 255 0
+        [*] --> MissingKey
+        MissingKey: no key entry
+        MissingKey --> ToKey: added
+        [*] --> Translucent
+        Translucent: a magenta entry at alpha 1 to 254
+        Translucent --> KeptColor: stays its own color, drawn half pink
+        [*] --> Duplicates
+        Duplicates: two glyphs of one color
+        Duplicates --> Nudged: second glyph nudged one shade at load, warning
+    }
+    Old --> KeyMapped
+    KeyMapped: the declared key loaded as opaque magenta inside<br/>frame images and stored pixels as today
+    KeyMapped --> Loaded
+    Loaded: a valid Palette, hitboxes unchanged
+    Loaded --> SavedForward: saved, always as version 2
+    SavedForward: key written 255 0 255 0<br/>a kept translucent magenta nudged to 255 0 254 128, reported<br/>nudged duplicates written, reported
+    Refused: the load fails, naming the glyphs and the fix
+```
+
+- **Version2** files are judged by version 2's rules (2.7); a valid one's key is loaded as opaque
+  magenta, today's internal form, so frame images, stored pixels and default hitboxes do not change
+  (2.6b, R3-C1).
+- **Old** files load as they always did: every old key form becomes the declared key; a translucent
+  magenta entry stays a color (the `Palette`'s validation allows it for declared versions 0 and 1)
+  until a forward save nudges it; duplicates are nudged apart at load with a warning (decision 29).
+- **SavedForward**: a save always writes version 2, so the nudges and the key's alpha appear in the
+  file then, each reported.
+
 ---
 
 ## 6. Every change, grouped as the surface map groups them
@@ -1940,7 +2057,7 @@ Line numbers are the map's (2026-11-24).
 | `sprite_toml.py:28 CURRENT_SPRITE_FORMAT_VERSION = 1` | change | `2`; the comment at :23-27 gains "version 2: palettes with unique colors and an explicit `[colors."█"]` key; light data (`depth`, `depth_from`, `[lighting]`) and heat (`[physics]`); the planned `enhance` key and `[ramps]` table become version 3, or join 2 if they land first" (round 2 M10) |
 | `sprite_toml.py:297-313 _version_zero_to_one`, `SPRITE_FORMAT_MIGRATIONS` | change | `upgrade_sprite_document` returns the declared version beside the document (round 2 N1); register `_version_one_to_two`: converts other magenta glyphs to `█`, adds a missing `[colors."█"]`, reports duplicate colors (decision 29), and refuses a game's own top-level `[lighting]` or `[physics]` table, naming it (2.7; audit M1); before the chain, a file at version 1 using a version 2 key is refused |
 | `sprite_toml.py:316-357 upgrade_sprite_document`, `:274 parse_sprite_toml`, `:360 sprite_header_text`; `src/glitchygames/file_header.py` | check only | they follow the constant; a version 3 header is refused with "update glitchygames" (test) |
-| `sprite_toml.py:45-60 SPRITE_KEYS`, `FRAME_KEYS`, `COLOR_KEYS` | change | `SPRITE_KEYS` + `depth`; `FRAME_KEYS` + `depth`, `depth_from`; `COLOR_KEYS` unchanged (the owner chose `[lighting]`, not color fields); `DOCUMENT_KEYS` + `lighting`; new `LIGHTING_KEYS = {mode, glow, shininess}` |
+| `sprite_toml.py:45-60 SPRITE_KEYS`, `FRAME_KEYS`, `COLOR_KEYS` | change | `SPRITE_KEYS` + `depth`; `FRAME_KEYS` + `depth`, `depth_from`; `COLOR_KEYS` unchanged (the owner chose `[lighting]`, not color fields); `DOCUMENT_KEYS` + `lighting`; new `LIGHTING_KEYS = {mode, glow, shininess, depth_levels, depth_scale}` (R3-m2) |
 | `sprite_toml.py:64-86` value-kind tables | change | `depth` a `'string'` in the sprite and frame tables, `depth_from` in the frame table; `[lighting]` checked by its own `_check_lighting`, as `_check_hitbox` (:780) checks hitboxes |
 | `sprite_toml.py:630-731 _document_problems`, `_check_animations` | change | call `material_data.palette_problems`, the same function `validate_sprite_file` calls (2.7), so the writer refuses what the loader refuses, in the same words |
 | `sprite_file_schema.py:60 Header.version` | check only | follows the constant (`le=CURRENT_SPRITE_FORMAT_VERSION`) |
@@ -1967,7 +2084,7 @@ Line numbers are the map's (2026-11-24).
 | Bitmappy `toml_processing.py:946 generate_toml_content`; `ai_manager.py:713 _construct_toml_with_preserved_formatting` (colors :755-767), `:1124`; `alpha.py:106 _convert_colors_to_rgba` | change | each either routes through the shared writer or carries `depth`, `depth_from`, `[lighting]` and `[physics]`; each gets a round-trip conservation test |
 | Bitmappy `toml_processing.py:179 _parse_toml_with_regex` (the fallback of `parse_toml_robustly`, used by `ai_manager.py:666`) | check only | rebuilds known keys only; listed so a later change to it carries the new keys (audit I5) |
 | Art: `owl_sprite.py:397`, `forest/build.py:132` (`'version': 1`) | change | drop the ignored `'version': 1` (the writer writes the constant); regenerated at the bump in Task 1; `owl_sprite.py:434 color_table`, `:467 checked_sprite_text` carry depth and properties (Task 6) |
-| Zombies `art/build.py:78 canonical_text` | change | regenerated at the bump in Task 1 (the header line and the key entry only); Zombies' depth wait for its unshaded move (master plan sub-plan 5) |
+| Zombies `art/build.py:78 canonical_text` | change | regenerated at the bump in Task 1 (the header line and the key entry only); Zombies' depth waits for its unshaded move (master plan sub-plan 5) |
 | `forest.py:66-68,313,335` (the mirrored backdrop) | change | mirroring a frame's text mirrors its grid too (each row reversed); normals follow from the mirrored depth |
 | `floor_light.py:63 floor_light_text` | change | the cut takes the grid's cells with the pixels |
 | `game.py:283-292 owl_summary` | check only | reads up to the first frame's closing `"""`; `depth` follows `pixels` and `[lighting]` follows `[colors]`, so the name it reads is unaffected (test with a version 2 owl) |
@@ -1977,7 +2094,7 @@ Line numbers are the map's (2026-11-24).
 
 | Map entry | Verdict | What |
 |---|---|---|
-| `animated.py:2063 _load_text_uncached`, `:2288 build_color_map`, `:2384 _create_toml_frame` | change | read and resolve depth (5b), build the sprite's `Palette` (unique colors checked), and each frame's grid |
+| `animated.py:2063 _load_text_uncached`, `:2288 build_color_map`, `:2384 _create_toml_frame` | change | read and resolve depth (5b), build the sprite's `Palette` (validated by declared version), and each frame's grid; **`build_color_map` maps the declared key entry (255, 0, 255, 0) to today's internal form, opaque magenta (255, 0, 255, 255), so each frame's own image and stored pixels keep the key opaque and default hitboxes, compile digests and Bitmappy's canvas are unchanged** (2.6b; R3-C1; today `build_color_map` keeps an explicit alpha 0-254 as RGBA, `animated.py:2391-2396`, which would store the key at alpha 0); the same mapping in `BitmappySprite`'s static loader |
 | `frame.py:157-192 SpriteFrame.__init__` | change | a `depth` slot (the resolved grid, read-only, copy on write; None for a frame without one) |
 | `frame.py:196 sharing` | change | shares the grid object, never copies it |
 | `frame.py:416 set_pixel_data` | check only | colors only, as today; the grid is reconciled lazily (5d), and a new color is caught by the in-sync check |
@@ -2017,7 +2134,7 @@ Line numbers are the map's (2026-11-24).
 | `tests/test_workspace_sprite_files.py`, `tests/workspace_sprite_files.py`, `tests/test_repository_sprite_files.py`, `tests/sprites/test_engine_sprite_files.py`, `tests/sprites/test_sprite_file_schema.py` | change | the new check joins their lists; the schema tests gain the new models' cases |
 | Version-1 assertions: `tests/sprites/test_sprite_toml.py:683,689`; `test_sprite_text.py:1023`; `test_sprite_bitmappy.py:520`; `test_sprite_catalog.py:80`; `tests/ai/test_sprite_generator.py:1197,1207`; `tests/services/test_sprite_generation_service.py:120`; `src/apps/bitmappy/tests/test_bitmappy.py:405`, `test_bitmappy_toml_processing.py:547`; `src/games/clockwork-keep/tests/test_clockwork_keep_package_data.py:31`; `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_package_data.py:20`; and the ones the audit found (I9): `src/apps/bitmappy/tests/test_bitmappy_additional.py:1481`; `test_bitmappy_ai_manager.py:1162,1498,1756`; `test_bitmappy_robust_toml_parser.py:520,525,535`; `src/demos/mascot-demo-art/tests/test_mascot_demo_art_forest.py:375`; `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_art.py:556`; `tests/sprites/test_sprite_file_schema.py:250` | change | each asserts "the current version": compare with `CURRENT_SPRITE_FORMAT_VERSION`, never the literal `2`, so the next bump touches none of them; a test that is about version 1 itself keeps its version 1 input and asserts the upgrade |
 | Byte-for-byte regenerations: `src/demos/mascot-demo-art/tests/test_mascot_demo_art.py:102`; `test_mascot_demo_art_forest.py:143,908`; Zombies `test_..._art.py:226,487,505`, `test_..._monster_art.py:381` | change | regenerated in Task 1 with the bump (the header line and the key entry only), so no test is red between tasks (audit I1); regenerated again in Task 6 when the owl and forest generators write grids and properties; the owl duplicates are nudged in Task 0 |
-| The 157 shipped files at `version = 1`, 12 without a header | change | every actual sprite converted (Task 0) and rewritten at version 2 with the bump (Task 1), through the engine's writer or its generator; old-style reading kept, tested by the listed legacy fixtures only (decision 21) |
+| The 157 shipped files at `version = 1`, 12 without a header | change | every actual sprite converted (Task 0) and rewritten at version 2 with the bump (Task 1), hand-made ones by Task 0's text conversion, generated ones through their generators; old-style reading kept, tested by the listed legacy fixtures only (decision 21) |
 
 ### 6.6 Other consumers
 
@@ -2059,7 +2176,7 @@ Line numbers are the map's (2026-11-24).
 | 6.3 Loading | heat in the `Palette` (carried by the compile); each frame's `heat_pixels` derived lazily from its colors |
 | 6.4 Lighting | none: lighting never reads `[physics]` |
 | 6.5 Checks | the conservation test and `check_save_keeps_the_parsed_document` fixtures carry `[physics.heat]` |
-| 6.6 Consumers | Bitmappy's palette shows and edits a glyph's heat beside its glow and shininess (Task 5); the AI prompt does not ask for it yet; QuickLook ignores it |
+| 6.6 Consumers | Bitmappy's palette shows and edits a glyph's heat beside its glow and shininess (Task 5); the AI prompt does not ask for it yet; QuickLook shows it as a heat panel aggregated into cells (decision 24, Task 9; R3-m3) |
 | The physics plan | its materials are "declared in code per sprite class or file, like glow (no sprite format change)" (its 3.5): this reverses that for heat, by the owner's decision 8; code-declared materials stay, as the layer above the file, as `set_emissive` is above the file's glow |
 
 ### 6.8 Version history
@@ -2112,21 +2229,28 @@ make a fixtured sprite in the old style to test with, but we should convert all 
 the new format" (decisions 20, 21). Independent of the version 2 format: the version 2 rules later
 only formalize it.
 
-- **The checks, first, seen failing**, in `src/glitchygames/testing/sprite_files.py`, run by
-  `tests/test_workspace_sprite_files.py` over every member (and the engine's and Bitmappy's sprite
-  lists), over **every sprite file except the listed legacy fixtures**:
-  - `check_palette_colors_are_unique`: names the file, the glyph pair and the color (normalized
-    RGBA), and that `[colors."█"]` is declared as the key and no other glyph is magenta;
-  - `check_sprite_files_are_in_the_current_format`: the `[glitchygames]` header, and the
-    transparency key written `█` (no other glyph for magenta).
+**Done** (commit 477bc9dbf, 2026-11-24): `check_palette_colors_are_unique` (RGBA, the key counted
+like any color, naming the file, the glyphs and the color) runs over every real sprite file; the
+five files it found were fixed (argent, relay and tempest in their generators and rebuilt, both
+slime-jump files saved through the engine's writer; each nudge one step of blue on the glyph with
+fewer pixels); and the legacy fixtures are listed in `tests/legacy_sprite_fixtures.py`
+(repository-only paths: a version 0 and a version 1 file with duplicate colors, and one with the old
+`.` key beside the block), each tested to load with the colors its file says. **What remains is
+below.**
+
+- **The remaining check, first, seen failing**, in `src/glitchygames/testing/sprite_files.py`, run
+  by `tests/test_workspace_sprite_files.py` over every sprite file except the fixtures listed in
+  `tests/legacy_sprite_fixtures.py`: `check_sprite_files_are_in_the_current_format`: the
+  `[glitchygames]` header, `[colors."█"]` declared as the key, and the key written `█` (no other
+  glyph for magenta).
 - **What they find** (a survey of `git ls-files '*.toml'`, 2026-11-24; the surface map counted 12
   headerless files, this survey of every TOML file with `[colors]` and sprite content counts 23;
   the audit's survey agrees: 101 files with a non-`█` transparent glyph, 70 of them `.`):
 
   | Finding | Files | Verdict (Task 0 reads each file's tests to confirm) |
   |---|---|---|
-  | Duplicate colors | `src/apps/bitmappy/src/bitmappy/resources/sprites/slime-jump.toml` and `slime_jump.toml` (`u`/`v` (34, 121, 84, 137), `x`/`y` (67, 178, 104, 137); hand-made); `src/demos/mascot-demo/src/mascot_demo/sprites/argent.toml` (`G`/`Q` (255, 255, 255), `O`/`c` (79, 227, 255)), `relay.toml` (`O`/`c`), `tempest.toml` (`L`/`S` (190, 214, 255), `l`/`s` (100, 150, 255)), generated | convert: nudge one of each pair a shade |
-  | Old-style input by design (the controller's ruling, round 2 N6) | the QuickLook row-rule fixtures in `src/quicklook/Tests/SpriteCoreTests/Golden/` and `src/quicklook/tools/fixtures/`: `crlf-animated`, `crlf-static` (CRLF line ends), `ragged-animated`, `ragged-static` (ragged rows, no magenta entry), `rows-edge-cases`, `rows-static-pyramid` (row rules, comments), and `slime-jump-alpha` (two key glyphs) | listed legacy fixtures, moved into `legacy/` folders, **not converted**: converting would remove what they test |
+  | Duplicate colors (done, 477bc9dbf) | slime-jump (both files), argent, relay, tempest | fixed |
+  | Old-style input by design (the controller's ruling, round 2 N6) | the QuickLook row-rule fixtures in `src/quicklook/Tests/SpriteCoreTests/Golden/` and `src/quicklook/tools/fixtures/`: `crlf-animated`, `crlf-static` (CRLF line ends), `ragged-animated`, `ragged-static` (ragged rows, no magenta entry), `rows-edge-cases`, `rows-static-pyramid` (row rules, comments), and `slime-jump-alpha` (two key glyphs) | added to the list in `tests/legacy_sprite_fixtures.py` (with its predicates), **not converted**: converting would remove what they test |
   | No header | `scripts/animated.toml`, `scripts/animation.toml` (the animation demo scripts' sprites, with comments) | convert by text (below), comments kept |
   | No header | `tests/fixtures/sprites/colors.toml`, `foo2.toml`, `girl.toml`, `static.toml` (engine test fixtures) | convert, unless a test is about the old style; then move to `tests/fixtures/sprites/legacy/` and list it |
   | No header | QuickLook's other goldens: `player`, `slime-jump`, `small_heart`, `soldier` | convert by text, comments kept, their golden images regenerated by QuickLook's own tool (only if a pixel changed; none should) |
@@ -2142,52 +2266,51 @@ only formalize it.
   diff: the command (proposal: `uv run python -m scripts.convert_sprites_to_current_format
   PATH...`, parsing with the engine's `parse_sprite_toml` to find the blocks) adds the header line,
   replaces the magenta glyph with `█` inside the pixel blocks and in its `[colors]` key, adds
-  `[colors."█"]` where the palette has no key entry, nudges the second glyph of a duplicate pair
-  one shade on one channel in `[colors]` (decision 29), and nudges a translucent magenta entry off
+  `[colors."█"]` where the palette has no key entry, and nudges a translucent magenta entry off
   magenta (2.6b). Before the bump the key is written as version 1 writes it, (255, 0, 255) with no
-  alpha; the bump (Task 1) rewrites it as (255, 0, 255, 0), and the loader maps that entry to the
-  same stored pixels as before (opaque magenta in animated frames), so neither step changes a stored
-  pixel or a hitbox; it then **proves itself**: it loads the file before and
+  alpha; the bump (Task 1) rewrites it as (255, 0, 255, 0), and Task 1's key mapping loads that
+  entry as the same stored pixels as before (opaque magenta in frame images and stored pixels), so
+  neither step changes a stored pixel or a hitbox (2.6b; R3-C1); it then **proves itself**: it loads the file before and
   after through `SpriteFactory.load_sprite` and requires every frame's stored pixels equal (but the
   nudged colors, each one shade apart), refusing to write otherwise. No file uses `█` for a
   non-magenta color (the survey), so the replacement cannot collide.
-- **Generated sprites at their generators:** the owls' `mascot_demo_art/owls/argent`, `relay`,
-  `tempest` (each duplicate nudged one shade on one channel, invisible to the eye, colliding with no
-  other color of that palette), the Zombies art build and the owl and forest builds writing `█` and
-  the header, regenerated with the byte-for-byte tests passing.
-- **The legacy fixtures:** one explicit list, `LEGACY_SPRITE_FIXTURES` in
-  `glitchygames.testing.sprite_files` (each path with the old-style case it tests: no header, the
-  `.` key, two key glyphs, CRLF, ragged rows, a version 1 file with duplicate colors, a version 0
-  file with a glyph missing from `[colors]`), every file in a `legacy/` folder; a test fails if a
-  listed file is missing, a file in a `legacy/` folder is unlisted, or a listed fixture no longer
-  exhibits its case (each entry names a predicate, checked). The engine's legacy behavior is tested
-  only through them.
+- **Generated sprites at their generators:** the Zombies art build and the owl and forest builds
+  writing `█`, the key entry and the header, regenerated with the byte-for-byte tests passing.
+- **The legacy fixtures:** the existing list, `tests/legacy_sprite_fixtures.py`, gains the QuickLook
+  row-rule fixtures and the cases still missing (no header, CRLF, ragged rows, a version 0 file with
+  a glyph missing from `[colors]`, an opaque `█` without alpha, a translucent magenta entry), each
+  path with a predicate for the old-style case it exhibits; a test fails if a listed file is missing
+  or no longer exhibits its case. The engine's legacy behavior is tested only through them.
 - **What changes visibly** (round 2 M11, so a reviewer knows what to expect): no pixel, hitbox or
-  sprite id changes (the conversion proves equal pixels; replay frame digests are of rendered
-  frames, `replay/audit.py`), except the nudged colors, one shade each. What does change: text
+  sprite id changes in Task 0 (the conversion proves equal stored pixels; the key stays
+  (255, 0, 255) until the bump; replay frame digests are of rendered frames, `replay/audit.py`),
+  except a nudged translucent magenta, one shade. Task 1's key mapping keeps that true at the bump
+  (invariant 2 now compares hitboxes too). What does change: text
   digests (the compile cache's keys) and the AI's examples, since Bitmappy's library feeds the AI
   training examples (`training_library.py`; `utils.py:11`): the prompt's examples now show `█` and a
   header.
-- **Tests:** the checks fail on the files above before the fixes and pass after; the conversion
-  command refuses a file whose pixels would change; the nudge helper picks a free shade (never a
-  color already in the palette, never the key); the legacy list test, with its predicates.
-- **Acceptance:** both checks pass over every sprite file but the listed legacy fixtures, and stay
-  as the invariant.
+- **Tests:** the check fails on the files above before the conversion and passes after; the
+  conversion command refuses a file whose stored pixels would change; the legacy list test, with
+  its predicates.
+- **Acceptance:** both checks (the done one and this one) pass over every sprite file but the listed
+  legacy fixtures, and stay as the invariant.
 
-### Task 0b: the frame showing at game time t (audit C3; before anything reads heat by frame)
+### Task 0b: the frame showing at a sprite's elapsed time (audit C3; before anything reads heat by frame)
 
-The owner agreed (decision 22); refined by audit round 2 (N7). Independent of the format; early,
-so the physics never meets the dropping timer.
+The owner agreed (decision 22); refined by audit rounds 2 and 3 (N7, R3-I2: the sprite counts its
+own time from the `dt` it is given, so no scene is needed). Independent of the format; early, so the
+physics never meets the dropping timer.
 
-- **Files:** `src/glitchygames/sprites/animated.py`: `AnimationAnchor` (animation, start frame,
-  start time in integer microseconds, paused time), set by `play`, `stop`, `set_frame` and
-  `set_animation` and re-anchored by an interval edit; `frame_showing_at(*, animation, anchor,
-  now_microseconds) -> int`, a pure function walking the intervals as far as the elapsed time
-  reaches (looping animations modulo the cycle, one-shots clamped at the last frame); `update`
-  reading the scene's served clock (`Scene.game_time`, converted once per read with
-  `round_half_even(seconds * 1_000_000)`, never summing rounded `dt`s) and calling it, so a spike
-  passes every frame in order; its tests. The physics plan's environment step calls the same
-  function with its substep's time (when it is built).
+- **Files:** `src/glitchygames/sprites/animated.py`: each sprite's cumulative served time (the sum
+  of the `dt`s passed to its `update`, read as integer microseconds by rounding the cumulative value
+  half to even); every frame interval converted once at load to integer microseconds;
+  `AnimationAnchor` (animation, start frame, start microseconds on the sprite's own count), reset
+  by `play`, `stop`, `set_frame` and `set_animation` and re-anchored by an interval edit;
+  `frame_showing_at(*, animation, anchor, elapsed_microseconds) -> int`, a pure function walking the
+  integer intervals as far as the elapsed time reaches (looping animations modulo the cycle,
+  one-shots clamped at the last frame), which `update` calls, so a spike passes every frame in
+  order; its tests. The physics plan's environment step calls the same function with the sprite's
+  count at the step's start plus the substep's offset (when it is built).
 - **Measure first:** every golden replay and golden trace (`glitchygames verify`,
   `tests/world/test_golden_traces.py`) run with the fix before it lands; any divergence goes to the
   owner, with which goldens and which frames, before anything is re-recorded.
@@ -2195,10 +2318,12 @@ so the physics never meets the dropping timer.
   (including just before and after a frame boundary, where summed rounded `dt`s would disagree);
   a 0.2 s frame served as 0.15 + 0.15 is past its boundary at 0.30 with 0.10 into the next frame; a
   1.0 s `dt` spike over 0.2 s frames passes five frames in order, each frame's side effects firing
-  once; `play`, `stop`, `set_frame`, `set_animation` and a pause reset or freeze the anchor; an
-  interval edit keeps the frame showing; `frame_showing_at` agrees with `update` over a long random
-  sequence of `dt` values (a property test, a fresh seed plus every saved failing seed); loops and
-  one-shot animations end where they did.
+  once; `play`, `stop`, `set_frame` and `set_animation` reset the origin; a sprite whose `update` is
+  not called for a while (a game gating it) resumes in place, never jumping; a sprite with no scene
+  (Bitmappy's preview) animates; an interval edit keeps the frame showing; frame intervals are
+  integers after load; `frame_showing_at` agrees with `update` over a long random sequence of `dt`
+  values (a property test, a fresh seed plus every saved failing seed); loops and one-shot
+  animations end where they did.
 - **Acceptance:** every golden replay and trace matches, or each difference is explained and the
   owner has decided it.
 
@@ -2209,13 +2334,24 @@ so the physics never meets the dropping timer.
   through the conversion command, generated ones through their generators;
   `src/glitchygames/sprites/material_data.py` (new: the enums, `Palette`,
   `palette_problems`, `transparent_glyphs`, the grid and reference rules), `constants.py` (the moved
-  glyph), `animated.py` (import), `sprite_toml.py` (version 2, the migration, the keys),
+  glyph), `animated.py` (import; **the key mapping: `build_color_map` loads the declared key
+  (255, 0, 255, 0) as today's internal opaque magenta**, and `BitmappySprite`'s static loader the
+  same; R3-C1), `sprite_toml.py` (version 2, the migration, the keys),
   `sprite_file_schema.py` (string-typed fields; `validate_sprite_file` calls `palette_problems`);
   the version assertions of 6.5 (the map's 13 and the audit's 10); `sprite_generator.py`'s prompt,
   `validate_ai_response` and the last-attempt fallback (the AI path, below);
   **every generated sprite file regenerated in the bump's commit** (owls, forest, Zombies: the
   header line and the key entry only; audit I1); tests `tests/sprites/test_sprite_material_data.py` (new: a distinct
   subject), `test_sprite_toml.py`, `test_sprite_file_schema.py`.
+- **The key mapping's tests** (R3-C1, the controller's ruling): a unit test where a 4x3 frame with a
+  2x1 figure, its key declared (255, 0, 255, 0), keeps `opaque_bounds` `Rect(0, 0, 4, 3)` (as with
+  the key at alpha 255, today) and stores the key pixel as (255, 0, 255, 255); the conservation
+  invariant over every real sprite file: each frame's own image, stored pixels and default hitbox
+  are identical at its version 1 form and its version 2 rewrite (invariant 2).
+- **The upgrade's key tests** (R3-I1): a legacy fixture with an opaque `█` (no alpha) and one with
+  `.` both load with the key mapped; a legacy fixture with a translucent magenta entry loads with
+  that color drawn half pink (the `Palette` allowing it for its declared version), and a forward
+  save writes (255, 0, 254, 128) and reports it.
 - **Tests (behaviors):** each enum converts to its string and back and to its level and back
   (`from_level` picks the nearest, refuses out of range; `Heat.from_level` never returns `ambient`,
   and `Heat.ABSOLUTE_ZERO.level == 0`); a `Palette` with duplicate colors cannot be built, and no
@@ -2289,11 +2425,16 @@ so the physics never meets the dropping timer.
   (per-pixel maps through the color-to-entry lookup; glow as a fraction; unlisted entries take the
   resolved parameters; merge with `set_emissive`), `model.py` (the glow blend; shininess under
   `specular_enabled`), `scene.py` (the file's `mode`, `include` as an explicit yes,
-  `follow_policy`), `animated.py` (`frame_and_look` with the fingerprints), the docstrings of
-  `materials.py` and `ambient.py`; `tests/lighting/` in the existing files.
+  `follow_policy`), `animated.py` (`frame_and_look` with the fingerprints and `depth_scale`; the
+  surface cache keyed by content fingerprint), the docstrings of `materials.py` and `ambient.py`;
+  **the `--lighting-highlights` option** (R3-m9): its registration with the engine's options,
+  `replay/driver.py`'s `REPLAY_LOCAL_OPTIONS`, and its entry in
+  `docs/architecture/argument_system.md` (the new-options rule); `tests/lighting/` in the existing
+  files.
 - **Tests:** a frame with a grid lights from it (a grid tilted left lights brighter from the left
-  than its guessed shape would); editing only the showing frame's depth, or one entry's glow,
-  relights it at the next step (I6); `blazing` gives today's emissive bytes and `none`/`matte`
+  than its guessed shape would); editing only the showing frame's depth, one entry's glow, or the
+  sprite's `depth_scale`, relights it at the next step (I6, R3-I3); two sprites with identical pixels
+  and different `depth_scale` get different normals (no shared shape-cache entry); `blazing` gives today's emissive bytes and `none`/`matte`
   today's plain bytes; a `glossy` entry shows a highlight where n · h is near 1 and a `matte`
   neighbor does not, and none with `specular_enabled` off; an entry without shininess keeps a
   game's own specular layer (I7); each glow step lies between `none` and `blazing` and never below
@@ -2407,7 +2548,7 @@ so the physics never meets the dropping timer.
   depth view; the physics plan's grid panels when built); its tests. Section 4.8.
 - **Tests:** every quantity maps to its ramp and legend; heat is aggregated per cell by the same
   fixed-point, area-weighted function as the physics (4.7 item 2), at the scene's cell size or the
-  engine default; depth show 16 levels per pixel; the maps are drawn only in the overlay, never in
+  engine default; depth shows 16 levels per pixel; the maps are drawn only in the overlay, never in
   a recorded frame.
 - **Acceptance:** the debug overlay shows Byte's depth and Nixie's heat as legends and cells that
   match the engine's quantization.
@@ -2462,10 +2603,14 @@ every cache key.
 2. **Old files byte-identical in behavior.** Every actual sprite, at its version 1 form (read from
    a pinned commit, the last before Task 1, by `git show`, since after Task 1 the version 1 forms
    exist only in history; round 2 M8; where history is not available, a dozen representative version
-   1 files kept as listed legacy fixtures stand in) and its version 2 rewrite: the same frames, the same unlit images, and, lit under the forest's light at
-   every throb level, byte-identical lit frames. The property: **no data means today's lighting**.
-3. **The cache key covers depth and palette properties.** For a frame: changing only its grid,
-   only one entry's glow or only one entry's shininess changes its lit frame, its key and its
+   1 files kept as listed legacy fixtures stand in) and its version 2 rewrite: the same frames, the
+   same stored pixels, **each frame's own image and default hitbox** (audit round 3, R3-C1 and
+   R3-m12: the gap that hid the key's alpha), the same unlit images, and, lit under the forest's
+   light at every throb level, byte-identical lit frames. The property: **no data means today's
+   lighting and today's collisions**.
+3. **The cache key covers depth, palette properties and per-sprite lighting values.** For a frame:
+   changing only its grid, only one entry's glow, only one entry's shininess, or only the sprite's
+   `depth_scale` (R3-I3) changes its lit frame, its key and its
    `frame_and_look` (so the showing sprite relights); restoring it restores all three. The property:
    **equal keys, equal pixels; different data, different keys**. The invariant over the class: a
    test that builds each lighting input field by field and checks the key changes with each (a new
@@ -2647,3 +2792,40 @@ controller's rulings and the owner's decisions 24-29 are applied in the body; th
 | M10 | The version comment's content | lists unique colors, the explicit key and `[physics]` (6.1) |
 | M11 | Task 0's visible effects | stated: no pixel, hitbox or sprite id changes; text digests and the AI's examples do (Task 0) |
 | B1 | Translucent magenta saved as the key (today's engine) | recorded in section 1 as found, to be fixed and recorded separately in `bugs/`, not this plan's task; version 2 closes the ambiguity (the key matched on four values, magenta reserved: 2.6b) |
+
+### 11c. Audit round 3 (2026-11-25)
+
+The audit is `.ledger/triage-tools/sprite-light-data/audit-round-3.txt`: round 2's N1, N7 and M11
+and round 1's C3, I2 and I10 still PARTLY; new findings 1 Critical, 3 Important, 12 Minor. The
+controller's rulings are applied in the body; this table says where.
+
+**Earlier items still PARTLY:**
+
+| # | Round 3 said | Done |
+|---|---|---|
+| N1, I2 | an existing opaque `█` was never moved to the declared key; legacy translucent magenta could not form a Palette | R3-I1 below |
+| N7, C3 | the clock was bound to `Scene.game_time`, which `AnimatedSprite` cannot reach | R3-I2 below |
+| M11 | "no pixel or hitbox changes" was false of Task 1 | R3-C1 below; Task 0's statement now says what Task 1's key mapping keeps |
+| I10 | two "transparent" rules again (translucent magenta) | one rule: opaque magenta and alpha 0 are the key, translucent magenta a color, in `entry_for_color`, `transparent_glyphs` and the normalized colors (2.7, section 3) |
+
+**New findings:**
+
+| # | Finding | Done |
+|---|---|---|
+| R3-C1 | The key at alpha 0 would shrink 45 sprites' default hitboxes and move goldens | the file declares meaning, not storage: the loader maps the declared key to today's internal opaque magenta (2.6b, 6.3's `build_color_map` row, Task 1's key mapping with the `Rect(0, 0, 4, 3)` unit test and the all-files conservation test); invariant 2 compares frame images and default hitboxes; alpha-based frame images recorded as a later, separately measured gameplay change |
+| R3-I1 | Old files could not form a Palette | the upgrade maps an opaque `█`, `.` and any magenta at alpha 255 or none to the key; translucent magenta stays a color at load (the Palette version-aware) and is nudged only at a forward save, reported (2.7, section 3, 5f, Task 1's tests) |
+| R3-I2 | Task 0b's clock | each sprite counts its own integer microseconds from the `dt` its `update` is given (no scene); durations converted once at load; the multi-frame loop, the origin reset and measure-goldens-first kept; the phase corrected (4.7 item 4, Task 0b) |
+| R3-I3 | `depth_scale` in no cache key nor `frame_and_look` | the shape key holds the effective normal parameters after `depth_scale`; the lighting key part holds `depth_scale` and `mode`; `frame_and_look` holds `depth_scale`; the two-sprites test (5c, Task 4, invariant 3) |
+| R3-m1 | Reason (a) per sprite and through the color key | per frame, through `is_color_transparent`, both branches; (c)'s conditional reworded (2.6b, page) |
+| R3-m2 | `LIGHTING_KEYS` lacked the depth keys | added (6.1) |
+| R3-m3 | "QuickLook ignores [physics]" | QuickLook shows a heat panel (6.8b) |
+| R3-m4 | 6.5 still said "through the engine's writer" | by Task 0's text conversion (6.5) |
+| R3-m5 | The status and Task 0 stale against 477bc9dbf | the status names what is built; Task 0 rewritten as what remains, the legacy list in `tests/legacy_sprite_fixtures.py`; which nudge rule each path uses (2.7) |
+| R3-m6 | Rename leftovers | fixed ("a depth 0-F", "is zero", "waits", "shows"; the page's depth tab says "at the default `depth_scale`") |
+| R3-m7 | The physics cell size listed as a lighting speed setting | lighting's speed settings are `LightSteps` and the pixel count; the cell size is the physics' cost (decision 31, 4.1, page) |
+| R3-m8 | "the snapped position"; "the same on every machine" | the world position converted to 1/256 units; the claim limited to replays and pinned cell sizes (4.7 item 4, page) |
+| R3-m9 | Task 4's files omitted the option's places | registration, `REPLAY_LOCAL_OPTIONS`, `argument_system.md` (Task 4) |
+| R3-m10 | `write_pixels` "marks the drawn surface stale" | the sprite's `_surface_cache` key gains the content fingerprint; a shared frame copies before its first write (section 3) |
+| R3-m11 | The page: "two rules" above three; "two frame keys and one section" | reworded (page) |
+| R3-m12 | Invariant 2 left out hitboxes and frame images | named (section 9) |
+| Part 4 | Friction, light intensity steps, the 0.15 ambient | referenced in one line each, not absorbed (4.7 item 3, 4.4); the frame interval's integer conversion absorbed into Task 0b |
