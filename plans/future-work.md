@@ -2296,8 +2296,10 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
   B), 21 lit sprites held 24 entries, 7.46 MiB, already more than the two process caches together
   (2.85 and 0.21 MiB). It is emptied on every new light key, so it does not grow without limit,
   but it grows with the scale squared and the sprite count. The forest's Task 6 measures it per
-  mode on the Mac and the Pi 5; decide then whether it needs a budget, or sharing across sprites
-  of one compile at one scale.
+  mode on the Mac and the Pi 5 (`plans/2026-11-24-engine-lighting-3-owl-forest-implementation.md`,
+  Task 6 Step 3), and its Task 7 (keeping 8 light keys per sprite) would make it about 8 times as
+  large, roughly 60 MiB in today's forest; decide then whether it needs a budget, or sharing
+  across sprites of one compile at one scale.
 - **Kelvin's fog as an environmental effect, not part of his sprite** (the owner, 2026-11-24:
   "Kelvin's fog is clipping outside of the sprite area - perhaps that should be an environmental
   physics affect that gets applied to the sprite, similar to how we are looking to handle lighting

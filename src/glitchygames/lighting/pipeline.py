@@ -21,7 +21,9 @@ a lock held only for a lookup or a store, the least recently used dropped past `
 Each cache counts its lookups (`traffic()`: hits and misses since it was last cleared), one per
 lookup: `light_frame` looks the lit frame up once, and the shape side only on a lit-frame miss.
 The scene's lighting step reads the counts before and after itself, so the debug overlay's
-Lighting panel shows each frame's hits and misses (`CacheTraffic` subtracts).
+Lighting panel shows each frame's hits and misses (`CacheTraffic` subtracts). The counts are
+process-wide, like the caches: a step's figures are its own only because the games of one process
+(the Arcade's inner games) step one after another on one thread.
 
 The frame's size and format (bits per pixel, masks, per-pixel alpha, colorkey and surface alpha)
 are put in the keys here, so frames of equal pixel bytes but different sizes or formats never share

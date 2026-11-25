@@ -8,6 +8,9 @@ number, the parameters it is lit with and the layer that set each, and the light
 
 from __future__ import annotations
 
+import itertools
+from typing import TYPE_CHECKING
+
 import pygame
 import pytest
 
@@ -29,6 +32,9 @@ from glitchygames.lighting.scene import LitPolicy
 from glitchygames.scenes import Scene
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 # An asymmetric sprite, so a light on one side is told from the other
 LAMP_TEXT = """\
@@ -68,6 +74,8 @@ BETWEEN_THE_LAMPS = LightSet(
 )
 FIRST_LAMP_POSITION = (20, 300)
 SECOND_LAMP_POSITION = (90, 300)
+# Frames run in each of the two runs of the drawn-output test
+LIT_FRAME_COUNT = 6
 
 
 def lamp(*, scene: Scene, position: tuple[int, int]) -> AnimatedSprite:
@@ -159,7 +167,9 @@ def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse() -> 
     """The strip is the stage pictures of the lamp under the mouse, each scaled by a whole number.
 
     In order: albedo, regions, height, normals, each light's share (the ambient, then the point),
-    and the lit frame, side by side from the left margin, each on the picture background. The
+    and the lit frame, side by side from the left margin, each on the picture background; the
+    height, normals and shares with the sprite's alpha, so the magenta key around the sprite,
+    lit, does not read as light. The
     second lamp is lit from its left and the first from its right, so their strips differ: the
     strip is the hovered lamp's.
     """
@@ -173,12 +183,20 @@ def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse() -> 
 
     stages = second.lighting_stages()
     assert stages is not None
+    # The maps opaque everywhere take the sprite's alpha, so nothing outside it reads as light
+    alpha = stages.albedo.alpha.T
+
+    def masked(picture: pygame.Surface) -> pygame.Surface:
+        masked_picture = picture.copy()
+        pygame.surfarray.pixels_alpha(masked_picture)[:] = alpha
+        return masked_picture
+
     pictures = [
         stages.albedo.as_surface(),
         stages.regions.as_surface(),
-        stages.height.as_surface(),
-        stages.normals.as_surface(),
-        *(stages.contributions.as_surface(index) for index in range(2)),
+        masked(stages.height.as_surface()),
+        masked(stages.normals.as_surface()),
+        *(masked(stages.contributions.as_surface(index)) for index in range(2)),
         stages.lit.surface,
     ]
     assert stages.contributions.labels == ('ambient', 'point 0')
@@ -195,6 +213,74 @@ def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse() -> 
         drawn = display.subsurface(pygame.Rect((left, LIGHTING_STRIP_TOP), scaled_size))
         assert pygame.image.tobytes(drawn, 'RGB') == pygame.image.tobytes(expected, 'RGB')
         left += scaled_size[0] + LIGHTING_STRIP_GAP
+
+
+def run_lit_frames(
+    mocker, *, measured_seconds: Iterator[float], draw_the_panel: bool
+) -> list[tuple[bytes, ...]]:
+    """Run frames of a lit scene, as SceneManager does, with the diagnostic clock given.
+
+    Each frame moves the second lamp (so its light key changes and it relights), mirrors the
+    first from the third frame on, runs the lighting step and renders the scene. With
+    draw_the_panel, the Lighting panel is then drawn on a copy of the frame, as `_present_frame`
+    draws the overlay on the presented frame and puts the clean one back.
+
+    Returns:
+        Per frame: the rendered frame's bytes, then each lamp's image bytes.
+
+    """
+    mocker.patch(
+        'glitchygames.lighting.scene.clock.measured_seconds',
+        side_effect=lambda: next(measured_seconds),
+    )
+    scene = Scene()
+    scene.lighting.lights = BETWEEN_THE_LAMPS
+    first = lamp(scene=scene, position=FIRST_LAMP_POSITION)
+    second = lamp(scene=scene, position=SECOND_LAMP_POSITION)
+    frame_surface = pygame.Surface((640, 480))
+    overlay = DebugOverlay(visible=True)
+    frames: list[tuple[bytes, ...]] = []
+    for frame_index in range(LIT_FRAME_COUNT):
+        second.rect.x += 7
+        first.mirrored = frame_index >= 2
+        scene.update()
+        scene.light_sprites()
+        scene.render(frame_surface)
+        frames.append((
+            pygame.image.tobytes(frame_surface, 'RGB'),
+            pygame.image.tobytes(first.image, 'RGBA'),
+            pygame.image.tobytes(second.image, 'RGBA'),
+        ))
+        if draw_the_panel:
+            draw_lighting_panel(
+                surface=frame_surface.copy(),
+                overlay=overlay,
+                info=frame_info(mouse_position=(second.rect.left + 1, second.rect.top + 1)),
+                scene=scene,
+                screen_offset=(0, 0),
+            )
+    return frames
+
+
+def test_the_measured_step_time_never_reaches_what_is_drawn(mocker) -> None:
+    """Gap: nothing pinned that the step's diagnostic time is debug output only (5.8b).
+
+    Two runs of one lit scene, the diagnostic clock wildly different (jumping by powers of ten in
+    one, standing still in the other), the panel drawn every frame in one and never in the
+    other: every frame the scene renders, and every sprite's image, is the same in both.
+    """
+    jumping = (float(10 ** (index % 9)) for index in itertools.count())
+    still = itertools.repeat(0.0)
+
+    with_the_panel = run_lit_frames(mocker, measured_seconds=jumping, draw_the_panel=True)
+    without_the_panel = run_lit_frames(mocker, measured_seconds=still, draw_the_panel=False)
+
+    # The run really relights: the moving lamp's image changes from frame to frame
+    assert len({frame[2] for frame in with_the_panel}) > 1
+    for frame_index, (drawn, plain) in enumerate(
+        zip(with_the_panel, without_the_panel, strict=True)
+    ):
+        assert drawn == plain, f'frame {frame_index} differs'
 
 
 def test_without_the_mouse_on_a_lit_sprite_the_panel_shows_the_first(mocker) -> None:
@@ -231,6 +317,32 @@ def test_without_the_mouse_on_a_lit_sprite_the_panel_shows_the_first(mocker) -> 
 
     assert off_the_lamps == no_mouse == on_the_first
     assert on_the_second != on_the_first
+
+
+def test_a_hidden_sprite_under_the_mouse_is_not_shown(mocker) -> None:
+    """A hidden (or culled) lit sprite keeps its last rect: the mouse there does not pick it.
+
+    Hiding the first lamp too makes the fallback the first of all lit sprites.
+    """
+    scene, first, second = lit_scene_with_two_lamps()
+    second.visible = 0
+    overlay = DebugOverlay(visible=True)
+    rendered = rendered_text(mocker, overlay=overlay)
+
+    def sprite_line() -> str:
+        rendered.clear()
+        draw_lighting_panel(
+            surface=pygame.Surface((640, 480)),
+            overlay=overlay,
+            info=frame_info(mouse_position=(second.rect.left + 1, second.rect.top + 1)),
+            scene=scene,
+            screen_offset=(0, 0),
+        )
+        return rendered[6]
+
+    assert sprite_line() == 'sprite: AnimatedSprite (first lit)   frame: lamp 0'
+    first.visible = 0
+    assert sprite_line() == 'sprite: AnimatedSprite (first lit)   frame: lamp 0'
 
 
 def test_the_panel_names_each_parameters_source(mocker) -> None:
@@ -421,6 +533,7 @@ def test_before_the_first_lighting_step_the_panel_says_the_step_has_not_run(mock
         screen_offset=(0, 0),
     )
 
+    assert rendered[0].endswith('lit: n/a')
     assert rendered[1] == 'step: not run yet'
     assert rendered[2] == 'relights: n/a'
 

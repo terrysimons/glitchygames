@@ -1245,7 +1245,8 @@ def test_the_step_time_history_keeps_the_newest_steps() -> None:
 def test_a_scene_without_lights_reports_no_lighting_step() -> None:
     """No lights and nothing to unbind: the step returns at once and reports nothing.
 
-    Taking the lights away clears the last report, so the panel never shows a stale one.
+    Taking the lights away clears the last report and the step times, so the panel never shows
+    stale ones.
     """
     scene = Scene()
     lamp(scene=scene)
@@ -1260,6 +1261,8 @@ def test_a_scene_without_lights_reports_no_lighting_step() -> None:
     update_and_light(scene=scene)  # unbinds the lamp
     update_and_light(scene=scene)  # nothing left to unbind
     assert scene.lighting.last_step_report is None
+    # The history goes with the report: a mean of steps from before would be stale
+    assert scene.lighting.step_seconds_history() == ()
 
 
 def test_a_lit_sprite_gives_the_stages_it_is_lit_with() -> None:

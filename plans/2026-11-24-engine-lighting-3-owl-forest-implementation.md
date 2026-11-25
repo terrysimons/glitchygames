@@ -269,7 +269,12 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
   1920x1080 and at its default 800x480, labeled.
 - [ ] **Step 3:** Record the numbers in the design's new "Measured" section, with the machine,
   load, and command; and whether mode A's per-sprite rescale and repaint exceeds 2 ms a frame on
-  the Pi 5.
+  the Pi 5. Record also, per mode, the lit sprites' scaled stores (entries and MiB, summed over
+  the lit sprites: `AnimatedSprite.lit_surface_store_size`, the Lighting debug panel's
+  "scaled store" line) beside `SHAPE_CACHE` and `LIT_FRAME_CACHE` (entries and MiB against their
+  budgets). The stores have no budget: see "A budget for the lit sprites' scaled stores" in
+  `plans/future-work.md` (Task 10 of the core measured 24 entries, 7.46 MiB, in mode B at
+  1728x972, already more than both process caches together).
 - [ ] **Step 4:** Commit.
 
 ### Task 7 (only if Task 6 measured more than 2 ms): the per-sprite lit store keeps one throb
@@ -283,6 +288,10 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
 - Produces: the per-sprite store keyed by the lighting change key as well, holding at most
   `LIT_KEYS_PER_SPRITE: Final = 8` keys (least recently used dropped), counted against the sprite
   byte budget like the shared frames.
+- Memory: keeping 8 keys is about 8 times today's store, roughly 60 MiB in today's forest (7.46 MiB
+  for one key in mode B at 1728x972, Task 6's figures to confirm), with no budget of its own; weigh
+  it with "A budget for the lit sprites' scaled stores" in `plans/future-work.md` before choosing
+  this over a smaller store or a shared one.
 
 - [ ] **Step 1:** Write `test_a_sprite_keeps_its_scaled_lit_frames_for_eight_keys` (cycling 8 keys
   twice scales nothing the second time) and `test_a_ninth_key_drops_the_least_recent` and

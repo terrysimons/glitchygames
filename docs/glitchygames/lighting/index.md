@@ -135,16 +135,20 @@ shows:
   the policy and the sprites lit; the step's time, with the mean and maximum over the newest 120
   steps; the relights (sprites whose image the step rebuilt); and, for each cache, the step's hits
   and misses, its entries and its memory against its budget.
-- **The sprite shown**: the lit sprite under the mouse (the topmost drawn), or the first lit sprite
-  when the mouse is on none, outlined in yellow; its class, animation and frame, and its current
-  quantized light key (without the frame size and steps, which rarely change).
+- **The sprite shown**: the lit sprite under the mouse (the topmost drawn; a hidden or culled
+  sprite is never picked), or the first lit sprite when the mouse is on none, outlined in yellow;
+  its class, animation and frame, and its current quantized light key (without the frame size and steps, which rarely change).
 - **Its stages**, side by side, scaled up by a whole number: albedo, regions, height, normals, each
-  light's share (the ambient, then the suns, then the point lights) and the lit frame.
+  light's share (the ambient, then the suns, then the point lights) and the lit frame. Pixels
+  outside the sprite are left empty in every picture, so the key color around it never reads as
+  lit art.
 - **Its parameters**: each stage's strategy and every value it is lit with, with the layer that set
   it (`ENGINE`, `GAME` or `AI`).
 
 The step's time comes from the diagnostic clock (`clock.measured_seconds()`): it is debug output,
-never drawn into the scene or recorded. Like every overlay panel, it is drawn on the presented
+never drawn into the scene or recorded (a test runs a lit scene twice, the clock wildly different
+and the panel drawn in one run only, and every frame and image is the same). The cache counts are
+process-wide, like the caches themselves. Like every overlay panel, it is drawn on the presented
 frame only, never in screenshots or recordings.
 
 ## Not built yet

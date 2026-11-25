@@ -26,6 +26,7 @@ from glitchygames.sprites.animated import AnimatedSprite
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
+    import numpy as np
     import pydantic
 
     from glitchygames.audio.engine import AudioDiagnosticsSnapshot
@@ -600,6 +601,37 @@ def _draw_text_lines(
     return line_top
 
 
+def _draw_text_block(*, surface: pygame.Surface, font: TextFont, lines: list[str], top: int) -> int:
+    """Draw lines of HUD text one under another on one backing behind the whole block.
+
+    One backing, rather than one per line, keeps a block readable where it overlaps a game's own
+    text (the Lighting panel).
+
+    Returns:
+        int: The y coordinate just below the last line.
+
+    """
+    text_surfaces = [
+        font.render(line, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR) for line in lines
+    ]
+    block_width = max(text_surface.get_width() for text_surface in text_surfaces)
+    block_height = (len(text_surfaces) - 1) * HUD_LINE_HEIGHT + text_surfaces[-1].get_height()
+    _blit_backing(
+        surface=surface,
+        rect=pygame.Rect(
+            HUD_MARGIN - TEXT_BACKING_PADDING,
+            top - TEXT_BACKING_PADDING,
+            block_width + 2 * TEXT_BACKING_PADDING,
+            block_height + 2 * TEXT_BACKING_PADDING,
+        ),
+    )
+    line_top = top
+    for text_surface in text_surfaces:
+        surface.blit(text_surface, (HUD_MARGIN, line_top))
+        line_top += HUD_LINE_HEIGHT
+    return line_top
+
+
 def _blit_backing(*, surface: pygame.Surface, rect: pygame.Rect) -> None:
     """Dim a rect with the translucent debug backing so its extent is visible."""
     surface.blit(_backing_surface(rect.size), rect.topleft)
@@ -1163,6 +1195,10 @@ def _lit_sprite_to_show(
 ) -> tuple[AnimatedSprite | None, bool]:
     """Find the lit sprite under the mouse, the topmost drawn; else the first lit sprite.
 
+    Only a drawn sprite (``visible``) is found under the mouse: a hidden or culled one keeps the
+    rect it was last drawn at. The first lit sprite shown when the mouse is on none is the first
+    visible one, else the first of all.
+
     Returns:
         tuple[AnimatedSprite | None, bool]: The sprite (None when nothing is lit), and whether
             it is the one under the mouse.
@@ -1173,12 +1209,14 @@ def _lit_sprite_to_show(
         for sprite in sprites
         if isinstance(sprite, AnimatedSprite) and sprite.lighting is not None
     ]
+    visible_sprites = [sprite for sprite in lit_sprites if sprite.visible]
     if mouse_position is not None:
         point = (mouse_position[0] - screen_offset[0], mouse_position[1] - screen_offset[1])
-        for sprite in reversed(lit_sprites):
+        for sprite in reversed(visible_sprites):
             if sprite.rect.collidepoint(point):
                 return sprite, True
-    return (lit_sprites[0], False) if lit_sprites else (None, False)
+    first = (visible_sprites or lit_sprites or [None])[0]
+    return first, False
 
 
 def _cut_line(text: str) -> str:
@@ -1228,7 +1266,7 @@ def _lighting_summary_lines(
         (
             f'lights: {1 + directional_count + point_count} (ambient, {directional_count} '
             f'directional, {point_count} point)   policy: {lighting.policy.value}   '
-            f'lit: {len(lit_sprites)}'
+            f'lit: {"n/a" if report is None else report.lit_sprite_count}'
         ),
     ]
     history = lighting.step_seconds_history()
@@ -1309,17 +1347,37 @@ def _stage_pictures(*, stages: LightingStages) -> list[tuple[str, pygame.Surface
 
     """
     contributions = stages.contributions
+    alpha = stages.albedo.alpha
     return [
         ('albedo', stages.albedo.as_surface()),
         ('regions', stages.regions.as_surface()),
-        ('height', stages.height.as_surface()),
-        ('normals', stages.normals.as_surface()),
+        ('height', masked_to_the_sprite(picture=stages.height.as_surface(), alpha=alpha)),
+        ('normals', masked_to_the_sprite(picture=stages.normals.as_surface(), alpha=alpha)),
         *(
-            (label, contributions.as_surface(index))
+            (label, masked_to_the_sprite(picture=contributions.as_surface(index), alpha=alpha))
             for index, label in enumerate(contributions.labels)
         ),
         ('lit', stages.lit.surface),
     ]
+
+
+def masked_to_the_sprite(*, picture: pygame.Surface, alpha: np.ndarray) -> pygame.Surface:
+    """Give a stage picture the sprite's alpha, so pixels outside the sprite show as empty.
+
+    The height, normal and light-share pictures are opaque everywhere: outside the sprite they
+    would show the flat normal, or the magenta key lit as if it were art, and read as light.
+
+    Args:
+        picture (pygame.Surface): A per-pixel-alpha stage picture of the frame's size.
+        alpha (np.ndarray): The albedo's alpha (H, W, uint8).
+
+    Returns:
+        pygame.Surface: A copy with that alpha.
+
+    """
+    masked = picture.copy()
+    pygame.surfarray.pixels_alpha(masked)[:] = alpha.T
+    return masked
 
 
 def _draw_stage_strip(*, surface: pygame.Surface, font: TextFont, stages: LightingStages) -> int:
@@ -1376,8 +1434,11 @@ def draw_lighting_panel(
 
     Debug output only: the step's figures were measured by the step itself
     (``SceneLighting.last_step_report``), and the stages are read through the caches, so drawing
-    the panel changes nothing a game, a recording or a replay sees (a cold sprite's stages may
-    add one entry to each process cache).
+    the panel changes nothing a game, a recording or a replay sees, except the caches' recency
+    and later steps' traffic figures (a cold sprite's stages may also add one entry to each
+    process cache). The text is drawn in blocks, each on one backing. Pictures of maps that are
+    opaque everywhere (height, normals, each light's share) take the sprite's alpha
+    (``masked_to_the_sprite``).
 
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
@@ -1390,7 +1451,7 @@ def draw_lighting_panel(
     font = overlay.font
     lighting = getattr(scene, 'lighting', None)
     if not isinstance(lighting, SceneLighting) or lighting.lights is None:
-        _draw_text_lines(
+        _draw_text_block(
             surface=surface,
             font=font,
             lines=['lighting: nothing lit (the scene has no lights)'],
@@ -1413,7 +1474,7 @@ def draw_lighting_panel(
         lines.append(
             f'lighting: nothing lit (no sprite matches the {lighting.policy.value} policy)'
         )
-        _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+        _draw_text_block(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
         return
     binding = shown.lighting
     frame_manager = shown.frame_manager
@@ -1424,17 +1485,17 @@ def draw_lighting_panel(
     stages = shown.lighting_stages()
     if stages is None:
         lines.append('no stages: the frame has under 24 bits per pixel, so it draws unlit')
-        _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+        _draw_text_block(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
         return
     height, width = stages.albedo.alpha.shape
     light_key = binding.lights_for(sprite_size=(width, height), flipped=shown.mirrored).key()
     # The key's first two parts, the frame's size and the quantization steps, rarely change
     lines.append(_cut_line(f'light key: {light_key[2:]!r}'))
-    _draw_text_lines(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
+    _draw_text_block(surface=surface, font=font, lines=lines, top=AUDIO_PANEL_TOP)
     pygame.draw.rect(surface, LIGHTING_HIGHLIGHT_COLOR, shown.rect.move(screen_offset), width=1)
     parameters_top = _draw_stage_strip(surface=surface, font=font, stages=stages)
     settings = binding.settings
-    _draw_text_lines(
+    _draw_text_block(
         surface=surface,
         font=font,
         lines=[

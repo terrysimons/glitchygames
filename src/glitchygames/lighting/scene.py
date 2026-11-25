@@ -82,7 +82,7 @@ it never changes what is lit, drawn or recorded), the sprites lit, the relights 
 rebuilt), and the hits and misses of each cache during the step (`SHAPE_CACHE`,
 `LIT_FRAME_CACHE` and the lit sprites' own stores of frames as drawn). The newest
 `STEP_HISTORY_LENGTH` step times are kept for the panel's mean and maximum. A step with no lights
-and nothing to unbind reports nothing (None), and costs no clock reading.
+and nothing to unbind reports nothing (None), forgets the step times, and costs no clock reading.
 """
 
 from __future__ import annotations
@@ -518,6 +518,7 @@ class SceneLighting:
         light_set = self.lights
         if light_set is None and not self._bindings:
             self.last_step_report = None
+            self._step_seconds.clear()
             return
         started = clock.measured_seconds()
         shape_traffic = SHAPE_CACHE.traffic()

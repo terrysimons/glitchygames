@@ -1168,12 +1168,17 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'non-writeable, which is what keeps an entry from changing: its changed_entries check '
             'reads stored fingerprints), by frame fingerprint, size and format and the shape and '
             'normal strategies, one cache per process like ENGINE_SPRITE_CACHE (lighting plan '
-            '5.6; sub-plan 1 Task 7).'
+            '5.6; sub-plan 1 Task 7). Its hit and miss counts (traffic(), for the Lighting debug '
+            "panel) are process-wide too: a scene's lighting step reads them before and after "
+            'itself, so its figures are its own only because inner games step one after another '
+            'on one thread (sub-plan 1 Task 10).'
         ),
         'LIT_FRAME_CACHE': (
             'R17: read-only lit frames (frozen maps and a surface no caller changes, checked by '
             'the harness) by frame fingerprint, quantized lights and settings, one cache per '
-            'process like ENGINE_SPRITE_CACHE (lighting plan 5.6; sub-plan 1 Task 7).'
+            'process like ENGINE_SPRITE_CACHE (lighting plan 5.6; sub-plan 1 Task 7). Its hit and '
+            "miss counts are process-wide, correct per lighting step only because inner games' "
+            'steps run one after another on one thread (sub-plan 1 Task 10).'
         ),
     },
     'audio/pitch.py': {
