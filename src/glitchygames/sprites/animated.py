@@ -15,7 +15,7 @@ from collections import Counter
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Any, NamedTuple, NoReturn, Self, cast, override
+from typing import IO, TYPE_CHECKING, Any, NamedTuple, Self, cast, override
 
 import pygame
 
@@ -29,6 +29,7 @@ from glitchygames.color import (
 )
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.output_files import write_text_whole
+from glitchygames.removed_names import RemovedName
 
 from . import sprite_toml
 from .animated_interface import AnimatedSpriteInterface
@@ -981,46 +982,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """Set the mirror, rebuilding image once when it changes (checked by set_look)."""
         self.set_look(mirrored=value, tint=self._tint, alpha=self._alpha)
 
-    @property
-    def hitbox_flip_x(self: Self) -> bool:
-        """Renamed ``mirrored``: the engine now draws the mirror itself.
-
-        Raises:
-            AttributeError: Always, naming ``mirrored``.
-
-        """
-        raise AttributeError(_HITBOX_FLIP_X_RENAMED)
-
-    @hitbox_flip_x.setter
-    def hitbox_flip_x(self: Self, value: bool) -> None:
-        """Refuse the old name loudly, so a game setting it never silently draws unmirrored.
-
-        Raises:
-            AttributeError: Always, naming ``mirrored`` and the value given.
-
-        """
-        message = f'{_HITBOX_FLIP_X_RENAMED} (it was set to {value!r})'
-        raise AttributeError(message)
-
-    @property
-    def drawn_frame_surface(self: Self) -> NoReturn:
-        """Renamed ``unlit_frame_surface``: the frame is always unlit (lighting is a later step).
-
-        Raises:
-            AttributeError: Always, naming ``unlit_frame_surface`` and ``lit_frame_surface``.
-
-        """
-        raise AttributeError(_DRAWN_FRAME_SURFACE_RENAMED)
-
-    @property
-    def drawn_frame_with_look(self: Self) -> NoReturn:
-        """Renamed ``unlit_frame_with_look``: image during frame logic, always unlit.
-
-        Raises:
-            AttributeError: Always, naming ``unlit_frame_with_look`` and ``lit_frame_with_look``.
-
-        """
-        raise AttributeError(_DRAWN_FRAME_WITH_LOOK_RENAMED)
+    # Removed names, each a signpost raising on read and write with the new name; a signpost is
+    # not state, so the AI's introspection leaves them out (glitchygames.removed_names). Setting
+    # hitbox_flip_x is refused loudly, so a game setting it never silently draws unmirrored
+    hitbox_flip_x = RemovedName(new_name='mirrored', message=_HITBOX_FLIP_X_RENAMED)
+    # The frame is always unlit now (lighting is a later step)
+    drawn_frame_surface = RemovedName(
+        new_name='unlit_frame_surface', message=_DRAWN_FRAME_SURFACE_RENAMED
+    )
+    # image during frame logic, always unlit
+    drawn_frame_with_look = RemovedName(
+        new_name='unlit_frame_with_look', message=_DRAWN_FRAME_WITH_LOOK_RENAMED
+    )
 
     @property
     def alpha(self: Self) -> int | None:

@@ -7,7 +7,8 @@ this, in the mirror's clone and its copies. The rules:
    ``__dict__`` and the values in its ``__slots__``. A property is code, which could do anything, so
    it runs only with ``ReadOptions.include_properties``, which is for the AI's copies of the game
    (the clone and its copies), never the live game (the owner, 2026-11-07). A property that raises
-   reads as ``<raised ErrorName>``. No method is ever called. A game needs nothing to be read.
+   reads as ``<raised ErrorName>``. No method is ever called. A game needs nothing to be read. A
+   removed name's signpost (``glitchygames.removed_names.RemovedName``) is not state: never read.
 2. Plumbing is left out unless asked for (``include_engine``): what the engine's sprites and scenes
    set up for drawing, dispatch and running (``ENGINE_PLUMBING``, found on real games' objects), and
    the fonts and sounds a game keeps. What's left is the game's state, which keeps prompts small.
@@ -24,6 +25,17 @@ this, in the mirror's clone and its copies. The rules:
    names, from its own storage; a class is its name. Functions and methods are behaviour, left out.
 5. Names starting with ``_`` are the object's own business: left out unless asked for. Dunders and
    name-mangled attributes (``__secret``, stored as ``_Class__secret``) never appear.
+6. A path naming the user's folders reaches the AI one way (``private_path_replacement``): under
+   a folder imports come from (a ``sys.path`` entry), relative to the deepest one, so a sprite's
+   file reads as ``glitchygames/assets/raspberry.toml``; under only the home folder, by its file
+   name. Every ``PurePath`` is rewritten so (by its file name outside both); a string or
+   dictionary key only when it is such a path, so ``/api/v1/sprites`` or ``/usr/bin`` reach the
+   AI as written. Strings are normalized as text, never resolved; the known folders are found
+   once (``known_folders``). Dictionary keys that would meet are kept apart (``unique_key``). A
+   game's own description (``Scene.describe_for_ai``) goes through the same rule
+   (``with_paths_for_the_ai``). A value another name already sends is sent once
+   (``SENT_ONCE_AS``: a sprite's ``source_name``, the file as its load spelled it, when its
+   ``source_path`` names the file).
 """
 
 from __future__ import annotations
@@ -31,15 +43,20 @@ from __future__ import annotations
 import enum
 import functools
 import inspect
+import os
+import sys
+from pathlib import Path, PurePath
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.removed_names import RemovedName
 from glitchygames.sprites.frame import SpriteFrame
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Container, Iterable
 
     from glitchygames.tracing import StableSpriteIds
 
@@ -83,6 +100,10 @@ ENGINE_PLUMBING = frozenset({
 NEVER_READ = frozenset({'screenshot'})
 # Values a game keeps that mean nothing to the AI
 PLUMBING_VALUE_TYPES: tuple[type, ...] = (pygame.font.Font, pygame.mixer.Sound)
+# A name left out when the name it duplicates holds a value: an AnimatedSprite's source_name is
+# the file as its load spelled it, the same file as its source_path (the name stays for a sprite
+# loaded from text, which has no source_path: the console's label, say)
+SENT_ONCE_AS = MappingProxyType({'source_name': 'source_path'})
 
 
 class ReadOptions(BaseModel):
@@ -101,6 +122,214 @@ class ReadOptions(BaseModel):
 DEFAULT_OPTIONS = ReadOptions()
 
 
+class KnownFolders(BaseModel):
+    """The folders the path rule knows: where imports come from, and the user's home.
+
+    Each is kept as given (normalized as text) and resolved, so a path spelled through either
+    matches without the rule ever resolving the path itself; each as text in the platform's case
+    rule (``os.path.normcase``) ending in a separator, so a path is matched by a prefix test.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    # Every sys.path folder, the deepest first, so a member's src wins over the workspace's;
+    # never a filesystem root or the home folder itself, under which nothing would be hidden
+    resource_roots: tuple[str, ...]
+    # The home folder, or none when the system has none
+    home_folders: tuple[str, ...]
+
+
+@functools.cache
+def known_folders(
+    *, search_path: tuple[str, ...], current_folder: str, home: str | None
+) -> KnownFolders:
+    """Find the folders the path rule knows, once per import path, current folder and home.
+
+    The only step of the rule that touches the file system (each folder's ``is_dir`` and
+    ``resolve``), and only for these folders, never for a value being read.
+
+    Args:
+        search_path: ``sys.path`` (an empty entry is the current folder).
+        current_folder: The current folder, for relative entries.
+        home: The home folder, or None when there is none.
+
+    Returns:
+        The folders.
+
+    """
+
+    def spellings(folder: Path) -> set[Path]:
+        return {Path(os.path.normpath(folder)), folder.resolve()}
+
+    def prefix(folder: Path) -> str:
+        return os.path.normcase(folder) + os.sep
+
+    homes: set[Path] = spellings(Path(home)) if home is not None else set()
+    roots: set[Path] = set()
+    for entry in search_path:
+        folder = Path(current_folder, entry)
+        if folder.is_dir():
+            roots |= spellings(folder)
+    return KnownFolders(
+        resource_roots=tuple(
+            prefix(root)
+            for root in sorted(roots, key=lambda root: len(root.parts), reverse=True)
+            if root not in homes and root != Path(root.anchor)
+        ),
+        home_folders=tuple(
+            prefix(home_folder) for home_folder in homes if home_folder != Path(home_folder.anchor)
+        ),
+    )
+
+
+def current_known_folders() -> KnownFolders:
+    """Return the folders the path rule knows now (``known_folders``, cached).
+
+    Returns:
+        The folders, for this ``sys.path``, current folder and home.
+
+    """
+    try:
+        current_folder = str(Path.cwd())
+    except OSError:
+        # The current folder was removed: relative import entries name nothing
+        current_folder = ''
+    try:
+        home: str | None = str(Path.home())
+    except RuntimeError:
+        home = None
+    return known_folders(search_path=tuple(sys.path), current_folder=current_folder, home=home)
+
+
+def private_path_replacement(*, text: str) -> str | None:
+    """Name an absolute path under a known folder as the AI is sent it; None for anything else.
+
+    Normalized as text (``os.path.normpath``): never resolved, so a game's string never follows
+    a symlink or touches the file system (``/net/host/x`` could mount a share).
+
+    Args:
+        text: The string.
+
+    Returns:
+        Under an import folder, the path below the deepest one, in forward slashes
+        (``glitchygames/assets/raspberry.toml``); under only the home folder, its file name;
+        None when the text is not an absolute path under either (``/api/v1/sprites``).
+
+    """
+    normalized = os.path.normpath(text)
+    if not PurePath(normalized).is_absolute():
+        return None
+    # With a separator, so a known folder itself matches its own prefix
+    compared = os.path.normcase(normalized) + os.sep
+    folders = current_known_folders()
+    for root in folders.resource_roots:
+        if compared.startswith(root):
+            return PurePath(normalized[len(root) :]).as_posix()
+    if any(compared.startswith(home_folder) for home_folder in folders.home_folders):
+        return PurePath(normalized).name
+    return None
+
+
+def text_for_the_ai(*, text: str) -> str:
+    """Send a string by the path rule: a path under a known folder rewritten, else as it is.
+
+    Args:
+        text: The string.
+
+    Returns:
+        ``private_path_replacement``'s form, or the text itself.
+
+    """
+    try:
+        replacement = private_path_replacement(text=text)
+    except ValueError:
+        # Text no path can be (the platform refused it): sent as the game wrote it
+        return text
+    return text if replacement is None else replacement
+
+
+def path_for_the_ai(*, path: PurePath) -> str:
+    """Send a path object by the path rule: always rewritten, as it is a path.
+
+    Args:
+        path: The path; a relative one is taken from the current folder.
+
+    Returns:
+        ``private_path_replacement``'s form, or the file name when no known folder holds it.
+
+    """
+    try:
+        replacement = private_path_replacement(text=str(Path(path).absolute()))
+    except ValueError, OSError:
+        # No current folder for a relative path, or text no path can be: its name alone
+        return path.name
+    return path.name if replacement is None else replacement
+
+
+def with_paths_for_the_ai(*, value: object) -> object:
+    """Apply the path rule through a JSON-ready value a game hands the AI (``describe_for_ai``).
+
+    Args:
+        value: Dictionaries, lists, tuples, strings, paths, numbers, None.
+
+    Returns:
+        The same shape, every string, path and dictionary key by the path rule; keys that would
+        meet are kept apart (``unique_key``).
+
+    """
+    if isinstance(value, str):
+        return text_for_the_ai(text=value)
+    if isinstance(value, PurePath):
+        return path_for_the_ai(path=value)
+    if isinstance(value, dict):
+        mapped: dict[str, object] = {}
+        for key, item in cast('dict[object, object]', value).items():
+            mapped[unique_key(text=key_text(key=key), taken=mapped)] = with_paths_for_the_ai(
+                value=item
+            )
+        return mapped
+    if isinstance(value, (list, tuple)):
+        return [with_paths_for_the_ai(value=item) for item in cast('Iterable[object]', value)]
+    return value
+
+
+def key_text(*, key: object) -> str:
+    """Name a dictionary key as the AI is sent it: a path key follows the path rule too.
+
+    Args:
+        key: The key.
+
+    Returns:
+        Its text.
+
+    """
+    if isinstance(key, PurePath):
+        return path_for_the_ai(path=key)
+    return text_for_the_ai(text=str(key))
+
+
+def unique_key(*, text: str, taken: Container[str]) -> str:
+    """Keep a key apart from the keys already sent, marking a clash rather than losing a value.
+
+    Two paths can rewrite to one name (two homes' ``save.json``), and ``1`` and ``'1'`` are one
+    text.
+
+    Args:
+        text: The key's text.
+        taken: The keys already sent.
+
+    Returns:
+        The text, or ``text (2)``, ``text (3)``... when it is taken.
+
+    """
+    unique = text
+    number = 2
+    while unique in taken:
+        unique = f'{text} ({number})'
+        number += 1
+    return unique
+
+
 def _rect_value(value: pygame.Rect | pygame.FRect) -> JsonValue:
     return [value.x, value.y, value.width, value.height]
 
@@ -114,7 +343,10 @@ def _sprite_frame_value(value: SpriteFrame) -> JsonValue:
 # types, as an IntEnum is an int too
 SCALAR_CONVERSIONS: tuple[tuple[type | tuple[type, ...], Callable[[Any], JsonValue]], ...] = (
     (enum.Enum, lambda value: value.name),
-    ((bool, int, float, str, type(None)), lambda value: value),
+    # Before the plain types: a str Enum is an Enum, and a string may be a path
+    (str, lambda value: text_for_the_ai(text=value)),
+    (PurePath, lambda value: path_for_the_ai(path=value)),
+    ((bool, int, float, type(None)), lambda value: value),
     (type, lambda value: f'<class {value.__qualname__}>'),
     ((pygame.Rect, pygame.FRect), _rect_value),
     (pygame.Color, list),
@@ -219,7 +451,9 @@ def property_values(*, value: object, options: ReadOptions) -> dict[str, object]
     for cls in type(value).__mro__:
         for name, member in vars(cls).items():
             if (
-                not isinstance(member, property)
+                # A removed name's signpost is not state
+                isinstance(member, RemovedName)
+                or not isinstance(member, property)
                 or name in found
                 or name in NEVER_READ
                 or is_left_out(name=name, owner=type(value), options=options)
@@ -284,7 +518,9 @@ def plain_value(
         return converted
     if isinstance(value, dict):
         pairs = list(cast('dict[object, object]', value).items())
-        mapped = {str(key): convert(value=item) for key, item in pairs[:MAXIMUM_ITEMS]}
+        mapped: dict[str, JsonValue] = {}
+        for key, item in pairs[:MAXIMUM_ITEMS]:
+            mapped[unique_key(text=key_text(key=key), taken=mapped)] = convert(value=item)
         if len(pairs) > MAXIMUM_ITEMS:
             mapped['...'] = f'{len(pairs) - MAXIMUM_ITEMS} more'
         return mapped
@@ -325,6 +561,9 @@ def read_object(
     if options.include_properties:
         state |= property_values(value=value, options=options)
     for name, item in state.items():
+        duplicated_by = SENT_ONCE_AS.get(name)
+        if duplicated_by is not None and state.get(duplicated_by) is not None:
+            continue
         if inspect.isroutine(item) or isinstance(item, functools.partial):
             continue
         if isinstance(item, PLUMBING_VALUE_TYPES) and not options.include_engine:

@@ -27,6 +27,7 @@ from glitchygames.events import HashableEvent, KeyboardEvents, MouseEvents
 from glitchygames.lighting import scene as scene_lighting_module
 from glitchygames.lighting.lights import DirectionalLight, LightSet
 from glitchygames.lighting.scene import SpriteLighting, default_lighting_settings
+from glitchygames.removed_names import RemovedName
 from glitchygames.sprites import (
     AnimatedSpriteInterface,
     BitmappySprite,
@@ -5693,15 +5694,6 @@ class TestLook:
         with pytest.raises(TypeError, match='mirrored must be a bool'):
             AnimatedSprite(groups=None).mirrored = value
 
-    def test_the_old_hitbox_flip_x_name_fails_loudly(self):
-        """Reading or setting hitbox_flip_x names mirrored, never silently drawing unmirrored."""
-        sprite = AnimatedSprite(groups=None)
-
-        with pytest.raises(AttributeError, match=r'now AnimatedSprite\.mirrored'):
-            sprite.hitbox_flip_x = True
-        with pytest.raises(AttributeError, match=r'now AnimatedSprite\.mirrored'):
-            _ = sprite.hitbox_flip_x
-
     def test_a_sprite_without_frames_keeps_its_image_when_its_look_changes(self):
         """Nothing to draw: the default image stays."""
         sprite = AnimatedSprite(groups=None)
@@ -5835,6 +5827,55 @@ class TestLookAtOnceAndTintedFrames:
         """The renamed surfaces changed meaning (always unlit): the old names name both kinds."""
         with pytest.raises(AttributeError, match=rf'now {new_name} \(always unlit\)'):
             getattr(self._walker(), old_name)
+
+    @pytest.mark.parametrize(
+        ('old_name', 'new_name'),
+        [
+            ('hitbox_flip_x', 'mirrored'),
+            ('drawn_frame_surface', 'unlit_frame_surface'),
+            ('drawn_frame_with_look', 'unlit_frame_with_look'),
+        ],
+    )
+    def test_every_removed_name_is_a_signpost_raising_on_read_and_write(self, old_name, new_name):
+        """One marker for all: it names the new name, and reading or setting it fails saying so.
+
+        The marker is what the AI's introspection recognizes and leaves out, so a removed name
+        never reads as state (an AnimatedSprite read three ``<raised AttributeError>`` entries).
+        """
+        signpost = vars(AnimatedSprite)[old_name]
+        sprite = self._walker()
+
+        assert isinstance(signpost, RemovedName)
+        assert signpost.new_name == new_name
+        assert hasattr(AnimatedSprite, new_name)
+        with pytest.raises(AttributeError, match=rf'now (AnimatedSprite\.)?{new_name}\b'):
+            getattr(sprite, old_name)
+        with pytest.raises(AttributeError, match=rf'now (AnimatedSprite\.)?{new_name}\b.*True'):
+            setattr(sprite, old_name, True)
+        assert old_name not in vars(sprite)
+
+    def test_every_signpost_on_the_engines_sprite_classes_names_a_real_new_name(self):
+        """A signpost pointing at a name that does not exist sends the caller nowhere."""
+        sprite_classes: set[type] = set()
+        unvisited: list[type] = [RootSprite]
+        while unvisited:
+            sprite_class = unvisited.pop()
+            sprite_classes.add(sprite_class)
+            unvisited.extend(set(sprite_class.__subclasses__()) - sprite_classes)
+
+        signposts = {
+            (sprite_class, name): member.new_name
+            for sprite_class in sprite_classes
+            for name, member in vars(sprite_class).items()
+            if isinstance(member, RemovedName)
+        }
+
+        assert len(signposts) >= 3
+        assert not [
+            (sprite_class.__qualname__, old_name)
+            for (sprite_class, old_name), new_name in signposts.items()
+            if not hasattr(sprite_class, new_name)
+        ]
 
     def test_set_look_changes_several_parts_with_one_rebuild(self, mocker):
         """A flash ending as a fade starts, in one call: image is rebuilt once."""

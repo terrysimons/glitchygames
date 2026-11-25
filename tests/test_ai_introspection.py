@@ -2,18 +2,42 @@
 
 from __future__ import annotations
 
+import ast
 import enum
 import functools
+import importlib
 import json
-from typing import Any
+import types
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import pygame
 import pytest
 
+import glitchygames
+from glitchygames import ai_introspection
 from glitchygames.ai_introspection import MAXIMUM_ITEMS, ReadOptions, plain_value, read_object
+from glitchygames.camera import ParallaxLayer
+from glitchygames.fonts import FontManager
+from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
 from glitchygames.game_objects.ball import BallSprite
+from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
+from glitchygames.movement import Horizontal
+from glitchygames.removed_names import RemovedName
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseOverlay
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.bitmappy_sprite import BitmappySprite
+from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.spawned import SpawnedSprite
+from glitchygames.testing import ai_reads
 from glitchygames.tracing import StableSpriteIds
+from glitchygames.ui.inputs import ConfirmDialog
+from glitchygames.ui.sliders import ColorWellSprite
+from glitchygames.ui.text_widgets import TextLine
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def as_json(value: object) -> Any:
@@ -333,6 +357,54 @@ def keys_anywhere(value: Any) -> set[str]:
     return set()
 
 
+# What an AnimatedSprite's reading holds as the tools read it (properties on): every key is sent
+# with every sprite in every prompt, so a new one is added here on purpose (the read once grew past
+# its bound unnoticed: three removed names' signposts and the source path twice, absolute)
+ANIMATED_SPRITE_READ_KEYS = frozenset({
+    'alpha',
+    'animation_count',
+    'animation_names',
+    'animation_order',
+    'animations',
+    'class',
+    'color_space',
+    'current_animation',
+    'current_animation_frame_count',
+    'current_animation_total_duration',
+    'current_frame',
+    'default_hitbox',
+    'description',
+    'draw_offset',
+    'frame_anchor',
+    'frame_count',
+    'frame_interval',
+    'frame_manager',
+    'frames',
+    'has_own_animation_order',
+    'hitbox',
+    'id',
+    'image',
+    'is_looping',
+    'is_playing',
+    'layer',
+    'lighting',
+    'loop',
+    'mirrored',
+    'name',
+    'next_animation',
+    'pixel_row_repairs',
+    'profile',
+    'rect',
+    'scale',
+    'source_path',
+    'state_machine',
+    'tags',
+    'tint',
+    'transition_data',
+    'visible',
+})
+
+
 def test_an_animated_sprite_reads_its_frames_as_summaries_never_their_pixels():
     """A frame is the sprite's artwork: its size and duration, not every pixel.
 
@@ -359,5 +431,420 @@ def test_an_animated_sprite_reads_its_frames_as_summaries_never_their_pixels():
             animation: [{'sprite_frame': [16, 16], 'duration': frame.duration}]
             for animation in sprite.animation_data
         }
-    # Compact, as the tools send it: 1,035 bytes, against 2,124 with its one frame's pixels
-    assert len(json.dumps(description, separators=(',', ':'))) < 1200
+    # Each failure names the keys: one the read gained, or one it lost
+    assert set(description) - ANIMATED_SPRITE_READ_KEYS == set()
+    assert ANIMATED_SPRITE_READ_KEYS - set(description) == set()
+
+
+EVERY_PART = ReadOptions(include_properties=True, include_private=True, include_engine=True)
+
+
+class Signposted:
+    """Renamed old_score to score, keeping a signpost at the old name."""
+
+    old_score = RemovedName(new_name='score', message='Signposted.old_score is now score')
+
+    def __init__(self) -> None:
+        """Keep a score."""
+        self.score = 3
+
+
+def test_a_removed_names_signpost_is_never_read():
+    """A signpost is not state: never listed, even with properties and private names read."""
+    description = as_json(read_object(value=Signposted(), options=EVERY_PART))
+
+    assert description == {'class': 'Signposted', 'score': 3}
+
+
+ENGINE_PACKAGE = Path(glitchygames.__file__).parent
+ENGINE_ASSETS = ENGINE_PACKAGE / 'assets'
+STATIC_SPRITE_TEXT = """\
+[sprite]
+name = "bar"
+pixels = \"\"\"
+##
+\"\"\"
+
+[colors."#"]
+red = 0
+green = 0
+blue = 255
+"""
+
+
+def _base_name(base: ast.expr) -> str | None:
+    """Name a class base as the engine spells its own classes, or None for any other.
+
+    Returns:
+        ``Sprite`` for ``Sprite`` or ``BasePaddle[Horizontal]``'s ``BasePaddle``; None for
+        pygame's classes (``pygame.sprite.Sprite``), which are not the engine's.
+
+    """
+    if isinstance(base, ast.Subscript):
+        return _base_name(base.value)
+    if isinstance(base, ast.Name):
+        return base.id
+    if isinstance(base, ast.Attribute) and not ast.unparse(base).startswith('pygame.'):
+        return base.attr
+    return None
+
+
+def engine_sprite_classes_in_source() -> set[str]:
+    """Find every engine class standing on RootSprite, from the engine's source alone.
+
+    Returns:
+        Each class as ``module.ClassName``.
+
+    """
+    classes: dict[str, tuple[str, set[str]]] = {}
+    for path in sorted(ENGINE_PACKAGE.rglob('*.py')):
+        module = '.'.join(['glitchygames', *path.relative_to(ENGINE_PACKAGE).with_suffix('').parts])
+        module = module.removesuffix('.__init__')
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'), filename=str(path))):
+            if isinstance(node, ast.ClassDef):
+                bases = {name for base in node.bases if (name := _base_name(base)) is not None}
+                classes[f'{module}.{node.name}'] = (node.name, bases)
+    sprite_names = {'RootSprite'}
+    while True:
+        grown = sprite_names | {name for name, bases in classes.values() if bases & sprite_names}
+        if grown == sprite_names:
+            break
+        sprite_names = grown
+    # By its bases, not its name: sprite_file_schema's Sprite is a pydantic model, not a sprite
+    return {
+        qualified
+        for qualified, (_name, bases) in classes.items()
+        if bases & sprite_names or qualified == 'glitchygames.sprites.root_sprite.RootSprite'
+    }
+
+
+def engine_sprite_classes() -> list[type]:
+    """Import every engine module defining a sprite class; return each such class, by walk.
+
+    Returns:
+        RootSprite and every engine subclass of it, by ``__subclasses__``.
+
+    """
+    for qualified in engine_sprite_classes_in_source():
+        importlib.import_module(qualified.rsplit('.', 1)[0])
+    found: set[type] = set()
+    unvisited: list[type] = [RootSprite]
+    while unvisited:
+        sprite_class = unvisited.pop()
+        found.add(sprite_class)
+        unvisited.extend(set(sprite_class.__subclasses__()) - found)
+    return sorted(
+        (
+            sprite_class
+            for sprite_class in found
+            if sprite_class.__module__.startswith('glitchygames.')
+        ),
+        key=qualified_name,
+    )
+
+
+def qualified_name(sprite_class: type) -> str:
+    """Return a class's ``module.ClassName``.
+
+    Returns:
+        The name.
+
+    """
+    return f'{sprite_class.__module__}.{sprite_class.__qualname__}'
+
+
+def _text_font() -> pygame.font.Font:
+    return FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': 14})
+
+
+# Engine sprite classes built neither with no arguments nor with a dialog-sized rect's (x, y,
+# width, height)
+SPRITE_FACTORIES: dict[str, Callable[[], object]] = {
+    'glitchygames.camera.ParallaxLayer': lambda: ParallaxLayer(
+        scroll_factor=0.5,
+        draw_function=lambda surface, offset_x, offset_y: None,
+        layer_depth=0,
+        groups=pygame.sprite.LayeredDirty(),
+        screen_width=16,
+        screen_height=16,
+    ),
+    'glitchygames.game_objects.paddle.BasePaddle': lambda: BasePaddle(
+        axis=Horizontal, speed=5, name='paddle', color=(255, 0, 0), x=0, y=0, width=16, height=4
+    ),
+    'glitchygames.game_objects.paddle.HorizontalPaddle': lambda: HorizontalPaddle(
+        'paddle', (16, 4), (0, 0), (255, 255, 255), 5
+    ),
+    'glitchygames.game_objects.paddle.VerticalPaddle': lambda: VerticalPaddle(
+        'paddle', (4, 16), (0, 0), (255, 255, 255), 5
+    ),
+    'glitchygames.scenes.builtin_scenes.game_over_scene.CenteredLineSprite': lambda: (
+        CenteredLineSprite('GAME OVER', (16, 16))
+    ),
+    'glitchygames.scenes.builtin_scenes.pause_scene.PauseOverlay': lambda: PauseOverlay(
+        types.SimpleNamespace(screen_width=16, screen_height=16), pygame.Surface((16, 16))
+    ),
+    'glitchygames.ui.inputs.ConfirmDialog': lambda: ConfirmDialog(
+        text='Sure?', confirm_callback=None, cancel_callback=None
+    ),
+    'glitchygames.ui.sliders.ColorWellSprite': lambda: ColorWellSprite(
+        x=0, y=0, width=16, height=16, name='well'
+    ),
+    'glitchygames.ui.text_widgets.TextLine': lambda: TextLine(
+        font=_text_font(), text='Hi', name='line', groups=pygame.sprite.LayeredDirty()
+    ),
+}
+
+
+def build_sprite(sprite_class: type) -> object:
+    """Build a fresh sprite of an engine class: its listed factory, else the plain ways.
+
+    Returns:
+        The sprite.
+
+    """
+    factory = SPRITE_FACTORIES.get(qualified_name(sprite_class))
+    if factory is not None:
+        return factory()
+    try:
+        return sprite_class()
+    except TypeError:
+        pass
+    try:
+        return sprite_class(x=0, y=0, width=320, height=160)
+    except TypeError as error:
+        pytest.fail(
+            f'{qualified_name(sprite_class)}: no way to build one ({error}); add its factory to '
+            'SPRITE_FACTORIES'
+        )
+
+
+def test_the_class_walk_finds_every_engine_sprite_class_in_the_source():
+    """The invariants below cover what the source defines, not what tests happened to import."""
+    assert {qualified_name(cls) for cls in engine_sprite_classes()} == (
+        engine_sprite_classes_in_source()
+    )
+
+
+def test_every_listed_factory_names_an_engine_sprite_class():
+    """A factory for a class that is gone or renamed covers nothing."""
+    assert set(SPRITE_FACTORIES) - {qualified_name(cls) for cls in engine_sprite_classes()} == set()
+
+
+def test_a_class_with_no_way_to_build_it_fails_naming_itself():
+    """A new sprite class that needs arguments is not silently skipped."""
+
+    class NeedsArguments(RootSprite):
+        def __init__(self, *, colour: str) -> None:
+            super().__init__()
+            self.colour = colour
+
+    with pytest.raises(pytest.fail.Exception, match=r'NeedsArguments: no way to build one'):
+        build_sprite(NeedsArguments)
+
+
+# Loaded sprites besides a fresh one of each class: the ways a game gets a sprite from a file
+LOADED_SPRITES: dict[str, Callable[[], object]] = {
+    'AnimatedSprite, the default file': SpriteFactory.load_sprite,
+    'AnimatedSprite, an engine file': lambda: SpriteFactory.load_sprite(
+        filename=str(ENGINE_ASSETS / 'eraser.toml')
+    ),
+    'AnimatedSprite, from text': lambda: SpriteFactory.load_sprite_from_text(
+        text=STATIC_SPRITE_TEXT, source_name='console'
+    ),
+    'SpawnedSprite, from text': lambda: SpawnedSprite.from_text(
+        text=STATIC_SPRITE_TEXT, source_name='#1', center_x=10.0, center_y=10.0
+    ),
+    'BitmappySprite, from a file': lambda: BitmappySprite(
+        x=0, y=0, filename=str(ENGINE_ASSETS / 'eraser.toml')
+    ),
+}
+
+
+def every_engine_sprite_setup() -> list[Any]:
+    """Every engine sprite class built fresh, and every way of loading one from a file.
+
+    Returns:
+        pytest params, each a function building the sprite, by name.
+
+    """
+    fresh = [
+        pytest.param(functools.partial(build_sprite, sprite_class), id=qualified_name(sprite_class))
+        for sprite_class in engine_sprite_classes()
+    ]
+    loaded = [pytest.param(build, id=made_as) for made_as, build in LOADED_SPRITES.items()]
+    return [*fresh, *loaded]
+
+
+@pytest.mark.parametrize('build', every_engine_sprite_setup())
+def test_the_ai_reads_no_private_path_and_no_raised_property_of_any_engine_sprite(request, build):
+    """Read with every part the AI's copies may read: no user's folder, no property that raised.
+
+    A removed name's signpost is a ``RemovedName`` and is left out; anything else reading as
+    ``<raised ...>`` is a property broken for a sprite the AI can see.
+    """
+    description = as_json(
+        read_object(value=build(), depth=3, sprite_ids=StableSpriteIds(), options=EVERY_PART)
+    )
+
+    ai_reads.check_ai_read_names_no_private_path(description=description, subject=request.node.name)
+    ai_reads.check_ai_read_has_no_raised_property(
+        description=description, subject=request.node.name
+    )
+
+
+def test_a_sprite_from_a_file_names_its_source_once_relative_to_its_package():
+    """One path, relative to the package root, however the load spelled it."""
+    description = as_json(
+        read_object(value=SpriteFactory.load_sprite(), options=ReadOptions(include_properties=True))
+    )
+
+    assert description['source_path'] == 'glitchygames/assets/raspberry.toml'
+    # source_name is the same file as the load spelled it: sent once, as source_path
+    assert 'source_name' not in description
+
+
+def test_a_sprite_from_text_names_where_the_text_came_from():
+    """No file: source_path is None and source_name, the console's label, is the source."""
+    description = as_json(
+        read_object(
+            value=SpriteFactory.load_sprite_from_text(
+                text=STATIC_SPRITE_TEXT, source_name='console'
+            ),
+            options=ReadOptions(include_properties=True),
+        )
+    )
+
+    assert description['source_path'] is None
+    assert description['source_name'] == 'console'
+
+
+def test_a_file_under_the_home_folder_and_no_root_is_named_by_its_file_name(tmp_path, mocker):
+    """A sprite in a user's folder gives the AI its name only, never the folders."""
+    mocker.patch.object(Path, 'home', return_value=tmp_path)
+    sprite_file = tmp_path / 'Documents' / 'mine.toml'
+    sprite_file.parent.mkdir()
+    sprite_file.write_text(STATIC_SPRITE_TEXT, encoding='utf-8')
+
+    description = as_json(
+        read_object(
+            value=SpriteFactory.load_sprite(filename=str(sprite_file)),
+            options=ReadOptions(include_properties=True),
+        )
+    )
+
+    assert description['source_path'] == 'mine.toml'
+
+
+@pytest.mark.parametrize(
+    'value',
+    [
+        # Absolute, but in no resource root and not the user's: sent exactly as they are
+        '/api/v1/sprites',
+        '/usr/bin',
+        '/a/../../etc/passwd',
+        # A console command, a relative path, nothing
+        '/sprite',
+        'glitchygames/assets/raspberry.toml',
+        '',
+    ],
+)
+def test_a_string_outside_every_resource_root_and_the_home_folder_is_sent_as_it_is(value):
+    """Only paths naming the user's folders are rewritten: an API route is not a path."""
+    assert plain_value(value=value, depth=1, sprite_ids=None) == value
+
+
+def test_a_string_is_normalized_as_text_never_followed_as_a_symlink(tmp_path):
+    """A link into the engine's folder is not followed: the string names where it says it is."""
+    link = tmp_path / 'link'
+    link.symlink_to(ENGINE_ASSETS, target_is_directory=True)
+    through_link = str(link / 'raspberry.toml')
+
+    assert not str(plain_value(value=through_link, depth=1, sprite_ids=None)).startswith(
+        'glitchygames/'
+    )
+
+
+def test_a_string_with_dot_dot_under_a_root_is_normalized_by_text():
+    """``sprites/../assets`` is the assets folder: normalized, as the load spelled it."""
+    spelled = str(ENGINE_PACKAGE / 'sprites' / '..' / 'assets' / 'raspberry.toml')
+
+    assert plain_value(value=spelled, depth=1, sprite_ids=None) == (
+        'glitchygames/assets/raspberry.toml'
+    )
+
+
+def test_text_that_cannot_be_a_path_is_sent_as_it_is():
+    """A NUL or a lone surrogate under a root is no file name: the read never fails on it."""
+    for odd in (f'{ENGINE_PACKAGE}/a\x00b/c', f'{ENGINE_PACKAGE}/\ud800/b'):
+        read = plain_value(value=odd, depth=1, sprite_ids=None)
+
+        # Sent as it is or relative, never with the folders above the package
+        assert isinstance(read, str)
+        assert read in {odd, odd.removeprefix(f'{ENGINE_PACKAGE.parent}/')}
+
+
+def test_no_home_folder_still_reads(mocker):
+    """A system with no home folder (``Path.home`` raises) still reads, its roots still apply."""
+    mocker.patch.object(Path, 'home', side_effect=RuntimeError('no home'))
+
+    assert plain_value(value=str(ENGINE_ASSETS / 'raspberry.toml'), depth=1, sprite_ids=None) == (
+        'glitchygames/assets/raspberry.toml'
+    )
+
+
+def test_a_path_object_and_a_dictionary_key_follow_the_path_rule():
+    """Every spelling of a path reaching the AI goes through the one rule."""
+    absolute = ENGINE_ASSETS / 'raspberry.toml'
+
+    assert plain_value(value=absolute, depth=1, sprite_ids=None) == (
+        'glitchygames/assets/raspberry.toml'
+    )
+    assert plain_value(value={str(absolute): 1}, depth=1, sprite_ids=None) == {
+        'glitchygames/assets/raspberry.toml': 1
+    }
+    assert plain_value(value={absolute: 1}, depth=1, sprite_ids=None) == {
+        'glitchygames/assets/raspberry.toml': 1
+    }
+
+
+def test_dictionary_keys_never_collide():
+    """Keys that are not paths stay apart, and two rewritten to one name keep both values."""
+    routes = {'/api/v1/x': 1, '/api/v2/x': 2}
+    same_file_name = {
+        str(ENGINE_PACKAGE / 'sprites' / 'x.toml'): 1,
+        str(ENGINE_PACKAGE / 'assets' / 'x.toml'): 2,
+        1: 3,
+        '1': 4,
+    }
+
+    assert plain_value(value=routes, depth=1, sprite_ids=None) == routes
+    read = plain_value(value=same_file_name, depth=1, sprite_ids=None)
+    assert isinstance(read, dict)
+    assert sorted(read.values()) == [1, 2, 3, 4]
+
+
+def test_a_removed_current_folder_still_reads(mocker):
+    """No current folder (it was deleted): the absolute import folders still apply."""
+    mocker.patch.object(Path, 'cwd', side_effect=FileNotFoundError('gone'))
+
+    assert plain_value(value=str(ENGINE_ASSETS / 'raspberry.toml'), depth=1, sprite_ids=None) == (
+        'glitchygames/assets/raspberry.toml'
+    )
+
+
+def test_text_the_platform_refuses_as_a_path_is_sent_as_written(mocker):
+    """A string the path step fails on is sent as the game wrote it; a path object by its name."""
+    mocker.patch.object(
+        ai_introspection, 'private_path_replacement', side_effect=ValueError('not a path')
+    )
+    absolute = ENGINE_ASSETS / 'raspberry.toml'
+
+    assert plain_value(value=str(absolute), depth=1, sprite_ids=None) == str(absolute)
+    assert plain_value(value=absolute, depth=1, sprite_ids=None) == 'raspberry.toml'
+
+
+def test_a_path_object_outside_every_known_folder_is_named_by_its_file_name():
+    """A path object is a path: outside the known folders, its name alone."""
+    assert plain_value(value=Path('/api/v1/sprites.json'), depth=1, sprite_ids=None) == (
+        'sprites.json'
+    )

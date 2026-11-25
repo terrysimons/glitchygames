@@ -1005,6 +1005,11 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'R16: a tuple of (types, lambda or function) pairs; immutable, but it calls '
             'type(None), which the rules do not list.'
         ),
+        'known_folders': (
+            "R17: the AI path rule's folders (frozen KnownFolders), keyed by sys.path, the "
+            'current folder and the home folder, so a change to any of them is a new entry; '
+            'every game in the process imports from the same folders.'
+        ),
     },
     'api/dependencies.py': {
         'get_config': API_SERVER,

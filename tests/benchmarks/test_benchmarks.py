@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pygame
 
+from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
 from glitchygames.game_objects.ball import (
     BallSprite,
@@ -39,6 +40,7 @@ from glitchygames.lighting.pipeline import (
 )
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
+from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
@@ -394,3 +396,30 @@ def test_benchmark_light_frame_with_stages_from_warm_caches(benchmark):
         )
 
     assert benchmark(light_with_stages).lit is lit
+
+
+def test_benchmark_the_ai_reading_an_animated_sprite(benchmark):
+    """What the AI's tools pay per sprite: a loaded sprite read with properties on.
+
+    The path rule runs on every string read; its roots are found once per import path
+    (``ai_introspection.resource_roots``), so a read never walks the file system.
+    """
+    sprite = SpriteFactory.load_sprite()
+    options = ReadOptions(include_properties=True)
+
+    description = benchmark(read_object, value=sprite, depth=3, options=options)
+
+    assert description['source_path'] == 'glitchygames/assets/raspberry.toml'
+
+
+def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
+    """A game's text, API routes and paths outside every root: each sent as it is."""
+    strings = [f'/api/v{number}/sprites' for number in range(500)] + [
+        f'score {number}' for number in range(500)
+    ]
+
+    def send_each():
+        # One by one: a list is cut to its first MAXIMUM_ITEMS
+        return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
+
+    assert benchmark(send_each) == strings

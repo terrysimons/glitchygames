@@ -1,5 +1,6 @@
 """Brave Adventurer: Papyrus Edition: what only its TOML sprites do."""
 
+import json
 import re
 import tomllib
 import types
@@ -30,11 +31,13 @@ from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.player import PapyrusPlayer
 from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from brave_adventurer_papyrus.terrain import PapyrusGoldScarab
+from glitchygames.ai_introspection import ReadOptions, read_object
 from glitchygames.animation.state_machine import AnimationStateMachine
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode, snap_to_pixel
 from glitchygames.sprites import AnimatedSprite, FrameAnchor
+from glitchygames.testing import ai_reads
 from glitchygames.world import CoordinateSpace, position_world_sprites, screen_position_for
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -599,6 +602,39 @@ def test_on_screen_size_is_what_it_was_before_the_8_bit_plus_rework(make_sprite,
     assert sprite.rect.height == on_screen_height
     assert PAPYRUS_PLAYER_HEIGHT == 54
     assert (PAPYRUS_COBRA_HEIGHT, PAPYRUS_SCARAB_HEIGHT, PAPYRUS_SCORPION_HEIGHT) == (32, 16, 20)
+
+
+@pytest.mark.parametrize(
+    ('make_sprite', 'sprite_file'),
+    [
+        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 'player'),
+        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 'cobra'),
+        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 'scarab'),
+        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 'scorpion'),
+        (
+            lambda groups: PapyrusGoldScarab(world_x=100.0, world_y=100.0, groups=groups),
+            'gold_scarab',
+        ),
+    ],
+    ids=['player', 'cobra', 'scarab', 'scorpion', 'gold_scarab'],
+)
+def test_the_ais_read_of_a_papyrus_sprite_has_no_absolute_path_and_no_raised_property(
+    make_sprite, sprite_file
+):
+    """A game's sprite reaches the AI as the engine's do: its file relative to its package.
+
+    Read with every part the AI's copies may read; a removed name's signpost is left out, and no
+    path names the user's folders.
+    """
+    _start_display()
+    sprite = make_sprite(pygame.sprite.LayeredDirty())
+    every_part = ReadOptions(include_properties=True, include_private=True, include_engine=True)
+
+    description = json.loads(json.dumps(read_object(value=sprite, depth=3, options=every_part)))
+
+    assert description['source_path'] == f'brave_adventurer_papyrus/sprites/{sprite_file}.toml'
+    ai_reads.check_ai_read_names_no_private_path(description=description, subject=sprite_file)
+    ai_reads.check_ai_read_has_no_raised_property(description=description, subject=sprite_file)
 
 
 # A player running right that has just left the ground and started to fall

@@ -48,6 +48,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
+from glitchygames.ai_introspection import with_paths_for_the_ai
 from glitchygames.ai_link import LinkState
 from glitchygames.checks import required
 from glitchygames.clipboard import ClipboardUnavailableError, system_clipboard
@@ -208,13 +209,15 @@ def describe_scene(*, scene: Scene | None) -> dict[str, Any]:
 
     Returns:
         JSON-ready facts. A pause screen describes the game it paused, as the debug overlay does.
+        Every path in them follows the AI's path rule (``ai_introspection``, rule 6): the game's
+        own description (``describe_for_ai``) and the sprites' names may name files.
 
     """
     if scene is None:
         return {'scene': None}
     subject = scene.debug_subject
     sprites = list(subject.all_sprites)
-    return {
+    described: dict[str, Any] = {
         'scene': subject.NAME,
         'class': type(subject).__name__,
         'paused': subject is not scene,
@@ -226,6 +229,7 @@ def describe_scene(*, scene: Scene | None) -> dict[str, Any]:
             describe_sprite(sprite=sprite) for sprite in sprites[:MAXIMUM_DESCRIBED_SPRITES]
         ],
     }
+    return {key: with_paths_for_the_ai(value=item) for key, item in described.items()}
 
 
 def wrapped_lines(*, text: str, font: TextFont, width: int) -> list[str]:

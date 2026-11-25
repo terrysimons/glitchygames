@@ -13,6 +13,7 @@ from typing import Any, ClassVar
 import pygame
 import pytest
 
+import glitchygames
 from glitchygames import ai_console, clock
 from glitchygames.ai.local_service import DEFAULT_BASE_URL, LocalAIClient
 from glitchygames.ai_console import (
@@ -42,6 +43,7 @@ from glitchygames.scenes import Scene
 from glitchygames.services import SpriteGenerationService
 from glitchygames.services.config import ServiceConfig
 from glitchygames.sprites.spawned import SpawnedSprite
+from glitchygames.testing import ai_reads
 from glitchygames.testing.keys import qwerty_scancode
 from tests.ai_service_stand_in import install
 from tests.services.stand_in_ai_client import FakeAIClient
@@ -796,6 +798,43 @@ def test_describing_a_scene_changes_nothing_and_is_bounded(scene):
     assert description['paused'] is False
     assert description['game'] == {}
     assert [sprite.rect for sprite in scene.all_sprites] == rects
+
+
+def test_what_a_game_describes_reaches_the_ai_with_the_introspections_path_rule(scene, mocker):
+    """describe_for_ai is the game's own channel to the AI: its paths follow the same rule.
+
+    A save file in the user's folder is named by its file name and an engine file relative to its
+    package; an API route is not a path and stays as it is. A sprite named by its file follows the
+    rule too.
+    """
+    engine_file = Path(glitchygames.__file__).parent / 'assets' / 'raspberry.toml'
+    save_file = Path.home() / 'Library' / 'saves' / 'slot1.json'
+    mocker.patch.object(
+        scene,
+        'describe_for_ai',
+        return_value={
+            'save': str(save_file),
+            'level': engine_file,
+            'route': '/api/v1/sprites',
+            'by_file': {str(engine_file): 1},
+            'recent': [str(save_file)],
+        },
+    )
+    scene.all_sprites.add(Watched(str(engine_file)))
+
+    description = json.loads(json.dumps(describe_scene(scene=scene)))
+
+    assert description['game'] == {
+        'save': 'slot1.json',
+        'level': 'glitchygames/assets/raspberry.toml',
+        'route': '/api/v1/sprites',
+        'by_file': {'glitchygames/assets/raspberry.toml': 1},
+        'recent': ['slot1.json'],
+    }
+    assert 'glitchygames/assets/raspberry.toml' in [
+        sprite['name'] for sprite in description['sprites']
+    ]
+    ai_reads.check_ai_read_names_no_private_path(description=description, subject='describe_scene')
 
 
 def test_a_sprite_with_no_name_or_rect_is_still_described(scene):
