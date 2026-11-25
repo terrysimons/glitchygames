@@ -18,7 +18,11 @@ from glitchygames.sprites.sprite_text import (
     sprite_to_text,
     surface_rgba_pixels,
 )
-from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
+from glitchygames.sprites.sprite_toml import (
+    SaveOverRefusedError,
+    parse_sprite_toml,
+    write_sprite_toml,
+)
 from glitchygames.testing.sprite_files import check_text_and_file_loads_agree
 
 # A static sprite whose second row is shorter than its first: the loader repairs it and says so
@@ -1109,3 +1113,18 @@ def test_a_text_with_a_header_the_engine_cannot_read_is_refused_naming_its_sourc
             text=f'[glitchygames]\n{header}\n\n{SHORT_ROW_TEXT}',
             source_name='hero from the console',
         )
+
+
+def test_a_save_over_a_file_it_cannot_edit_is_refused_and_leaves_the_file(tmp_path):
+    """A dotted key in the file: the save names the file, and the file keeps every byte."""
+    sprite_file = tmp_path / 'blink.toml'
+    dotted = commented_engine_text().replace(
+        'name = "blink"', 'name = "blink"\nextra.note = "hand-written"', 1
+    )
+    sprite_file.write_text(dotted, encoding='utf-8')
+    sprite = sprite_from_text(text=ANIMATED_TEXT, source_name='animated')
+
+    with pytest.raises(SaveOverRefusedError, match=r'blink\.toml holds a dotted key'):
+        sprite.save(str(sprite_file), 'toml')
+
+    assert sprite_file.read_text(encoding='utf-8') == dotted

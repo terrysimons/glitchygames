@@ -1136,21 +1136,58 @@ def test_a_file_with_no_keys_keeps_its_comments_above_the_new_file_text():
 
 
 @pytest.mark.parametrize(
-    'original_text',
+    ('original_text', 'construct'),
     [
         pytest.param(
             '[sprite]\nname = "x"\n\n[colors."a"]\nred = 1\n\n[sprite.hitbox]\nwidth = 1\n',
+            r'a table split across the file \(sprite\)',
             id='a table split across the file',
         ),
-        pytest.param('# kept?\n[sprite]\nname = "x"\nhitbox.width = 1\n', id='a dotted key'),
+        pytest.param(
+            '# kept?\n[sprite]\nname = "x"\nhitbox.width = 1\n',
+            r'a dotted key \(sprite\.hitbox\)',
+            id='a dotted key',
+        ),
     ],
 )
-def test_a_file_the_edit_cannot_follow_is_written_as_a_new_file(original_text):
-    """Out-of-order tables and dotted keys: the save is the new-file text, still parsing back."""
+def test_a_file_the_edit_cannot_follow_is_refused_naming_the_file_and_what_it_holds(
+    original_text, construct
+):
+    """Out-of-order tables and dotted keys: the save over them is refused, never comments lost."""
     document = parse_sprite_toml(text=original_text, source_name='test')
     document['sprite']['name'] = 'y'
-    saved = write_sprite_toml(data=document, original_text=original_text)
-    assert saved == write_sprite_toml(data=document)
+    with pytest.raises(
+        sprite_toml.SaveOverRefusedError, match=rf'^hand\.toml holds {construct}, which a save'
+    ):
+        write_sprite_toml(data=document, original_text=original_text, original_name='hand.toml')
+
+
+def test_an_edit_that_would_not_parse_back_is_refused(mocker):
+    """The last check: edited text that does not read back as the document is never written."""
+    document = parse_sprite_toml(text=COMMENTED_SPRITE_TEXT, source_name='test')
+    document['sprite']['name'] = 'runner'
+    # An injected writer bug: the edit returns the file unchanged, so the name never changes
+    mocker.patch.object(sprite_toml, '_edited_text', return_value=COMMENTED_SPRITE_TEXT)
+    with pytest.raises(
+        sprite_toml.SaveOverRefusedError,
+        match=r'^walker\.toml: the edited text does not parse back to the sprite document',
+    ):
+        write_sprite_toml(
+            data=document, original_text=COMMENTED_SPRITE_TEXT, original_name='walker.toml'
+        )
+
+
+def test_a_nan_in_a_games_table_survives_an_edit_elsewhere():
+    """TOML's nan reads back as a float nan, never equal to itself: the save still goes through."""
+    text = COMMENTED_SPRITE_TEXT + '\n[game]\nspeed = nan  # unset\n'
+
+    def rename(document: dict[str, Any]) -> None:
+        document['sprite']['name'] = 'runner'
+
+    document = parse_sprite_toml(text=text, source_name='test')
+    rename(document)
+    saved = write_sprite_toml(data=document, original_text=text)
+    assert saved == text.replace('name = "walker"', 'name = "runner"', 1)
 
 
 def test_colors_without_their_own_header_are_edited_in_place():

@@ -470,7 +470,11 @@ class BitmappySprite(Sprite):
         # over the file it replaces, so the file's comments survive
         self.log.debug('About to write TOML')
         destination = Path(filename)
-        text = write_sprite_toml(data=config, original_text=text_to_save_over(path=destination))
+        text = write_sprite_toml(
+            data=config,
+            original_text=text_to_save_over(path=destination),
+            original_name=filename,
+        )
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
         write_text_whole(destination=destination, text=text)

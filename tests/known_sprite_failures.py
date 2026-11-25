@@ -122,6 +122,25 @@ WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
     }),
 )
 
+# OWNER DECISION: not in the writer's new-file layout. QuickLook's player and soldier goldens
+# carry hand-written comments (restored in 588c87fb4), which a save over them keeps but a new file
+# never has: whether a commented file must also be in the new-file layout is the owner's call.
+# colors.toml has no [glitchygames] header (Task 5 adds it)
+TEXT_IS_IN_THE_WRITERS_LAYOUT = KnownSpriteFailures(
+    check='text_is_in_the_writers_layout',
+    status='OWNER DECISION',
+    reason=(
+        "not in the writer's new-file layout: hand-written comments (the two QuickLook goldens) "
+        'or no [glitchygames] header (colors.toml)'
+    ),
+    removed_by='the owner (the goldens); Task 5 (colors.toml)',
+    paths=frozenset({
+        'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
+        'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
+        'tests/fixtures/sprites/colors.toml',
+    }),
+)
+
 # TO FIX: a save adds namespace to every frame (Task 5)
 SAVE_KEEPS_THE_PARSED_DOCUMENT = KnownSpriteFailures(
     check='save_keeps_the_parsed_document',
@@ -402,6 +421,7 @@ KNOWN_SPRITE_FAILURES: tuple[KnownSpriteFailures, ...] = (
     TRANSPARENCY_KEY_ENTRY_IS_PRESENT,
     NO_KEY_STAND_IN,
     WRITER_ROUND_TRIP_KEEPS_THE_TEXT,
+    TEXT_IS_IN_THE_WRITERS_LAYOUT,
     SAVE_KEEPS_THE_PARSED_DOCUMENT,
     EVERY_PALETTE_ENTRY_IS_DRAWN,
     PROFILE_IS_DECLARED,

@@ -22,6 +22,7 @@ import datetime as dt
 import difflib
 import math
 import tomllib
+from collections.abc import Mapping
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, cast
 
@@ -33,7 +34,7 @@ from tomlkit.toml_document import TOMLDocument
 from glitchygames.file_header import HEADER_TABLE, make_header, read_file_header
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 # The format version a sprite file is written in, and the version of a file with no header
@@ -452,7 +453,12 @@ def is_one_sprite(content: Mapping[str, bool]) -> bool:
     return not (content['has_sprite_pixels'] and animated)
 
 
-def write_sprite_toml(*, data: Mapping[str, Any], original_text: str | None = None) -> str:
+def write_sprite_toml(
+    *,
+    data: Mapping[str, Any],
+    original_text: str | None = None,
+    original_name: str = 'the original sprite text',
+) -> str:
     """Write a sprite document as TOML text: a new file, or a save over an existing file's text.
 
     **A new file** (no ``original_text``) is written in the engine's layout. The static layout
@@ -491,12 +497,15 @@ def write_sprite_toml(*, data: Mapping[str, Any], original_text: str | None = No
       frame's text, and the comments above it, as they were; a changed one is edited in place.
       The comments above an array's first table stay with the array.
 
-    The saved text always parses back to the document: a file the edit cannot follow (a table
-    split across the file, dotted keys) is written as a new file instead, without its comments.
+    A save never drops a comment silently. A file the edit cannot follow (a table split across
+    the file, a dotted key) is refused with SaveOverRefusedError naming the file and what it
+    holds, so the person can fix the file or save to a new one; an edit whose text would not
+    parse back to the document (a writer bug) is refused the same way. Nothing is written then.
 
     Args:
         data: The sprite document (as ``parse_sprite_toml`` returns).
         original_text: The text of the file the document is saved over, or None for a new file.
+        original_name: The file ``original_text`` came from, named in a refusal.
 
     Returns:
         The TOML text.
@@ -506,7 +515,9 @@ def write_sprite_toml(*, data: Mapping[str, Any], original_text: str | None = No
             the wrong shape; one error names every problem by its path
             (``sprite.name``, ``colors.a.red``, ``animation[0].frame[1].pixels``). A value no
             parse returns (an object) in a game's own table raises TypeError instead. An
-            ``original_text`` that is not valid TOML is a ValueError too.
+            ``original_text`` that is not valid TOML is a ValueError too, and so is
+            SaveOverRefusedError, raised when the save over ``original_text`` would lose its
+            comments (the file holds what the edit cannot follow, or the edit went wrong).
 
     """
     # Writers always write the current version: an older or header-less document is converted
@@ -519,7 +530,12 @@ def write_sprite_toml(*, data: Mapping[str, Any], original_text: str | None = No
     new_file_text = _new_file_text(data=data)
     if original_text is None:
         return new_file_text
-    return _saved_over_text(data=data, new_file_text=new_file_text, original_text=original_text)
+    return _saved_over_text(
+        data=data,
+        new_file_text=new_file_text,
+        original_text=original_text,
+        original_name=original_name,
+    )
 
 
 def _new_file_text(*, data: Mapping[str, Any]) -> str:
@@ -585,21 +601,27 @@ type _Entry = tuple[Key | None, Item]
 type _Slot = tuple[list[_Entry], Key, Item]
 
 
-def _saved_over_text(*, data: Mapping[str, Any], new_file_text: str, original_text: str) -> str:
+class SaveOverRefusedError(ValueError):
+    """A save over a file's text was refused because it would lose the file's comments."""
+
+
+def _saved_over_text(
+    *, data: Mapping[str, Any], new_file_text: str, original_text: str, original_name: str
+) -> str:
     """Save a checked, current-version document over a file's text (write_sprite_toml's rules).
 
     Returns:
-        The file's text changed only where the document differs from it, or the new-file text
-        for a file the edit cannot follow.
+        The file's text changed only where the document differs from it.
 
     Raises:
         ValueError: If the original text is not valid TOML.
+        SaveOverRefusedError: If the save would lose the file's comments.
 
     """
     try:
         original_document = tomllib.loads(original_text)
     except tomllib.TOMLDecodeError as error:
-        msg = f'the original sprite text is not valid TOML: {error}'
+        msg = f'{original_name} is not valid TOML: {error}'
         raise ValueError(msg) from error
     # Nothing changed, the header included (a version 0 file gains it): the text, byte for byte
     if original_document == data:
@@ -610,14 +632,27 @@ def _saved_over_text(*, data: Mapping[str, Any], new_file_text: str, original_te
         if kept_text and not kept_text.endswith('\n'):
             kept_text += '\n'
         return kept_text + new_file_text
-    edited_text = _edited_text(data=data, new_file_text=new_file_text, original_text=original_text)
-    # The saved text must parse back to the document, whatever the file's shape
-    if edited_text is None or tomllib.loads(edited_text) != data:
-        return new_file_text
+    original = tomlkit.parse(original_text)
+    construct = _construct_the_edit_cannot_follow(container=original, path=())
+    if construct is not None:
+        msg = (
+            f'{original_name} holds {construct}, which a save over it cannot edit without losing '
+            'its comments: nothing was saved. Write that table in one place (no dotted keys) or '
+            'save to a new file'
+        )
+        raise SaveOverRefusedError(msg)
+    edited_text = _edited_text(original=original, data=data, new_file_text=new_file_text)
+    # The saved text must parse back to the document (a float's nan equals itself here)
+    if not _same_value(first=tomllib.loads(edited_text), second=data):
+        msg = (
+            f'{original_name}: the edited text does not parse back to the sprite document (a '
+            'writer bug): nothing was saved, so its comments are kept'
+        )
+        raise SaveOverRefusedError(msg)
     return edited_text
 
 
-def _edited_text(*, data: Mapping[str, Any], new_file_text: str, original_text: str) -> str | None:
+def _edited_text(*, original: TOMLDocument, data: Mapping[str, Any], new_file_text: str) -> str:
     """Edit the file's text, as a tomlkit document, into the document's text.
 
     Both texts are normalized first (_normalized_entries): the comments and blank lines tomlkit
@@ -625,12 +660,9 @@ def _edited_text(*, data: Mapping[str, Any], new_file_text: str, original_text: 
     The new-file text supplies each new piece in the engine's layout.
 
     Returns:
-        The edited text, or None for a file the edit cannot follow (_follows_the_edit).
+        The edited text.
 
     """
-    original = tomlkit.parse(original_text)
-    if not _follows_the_edit(container=original):
-        return None
     original_entries, original_tail = _normalized_entries(container=original)
     layout_entries, _layout_tail = _normalized_entries(container=tomlkit.parse(new_file_text))
     edited = TOMLDocument(parsed=True)
@@ -642,27 +674,35 @@ def _edited_text(*, data: Mapping[str, Any], new_file_text: str, original_text: 
     return edited.as_string()
 
 
-def _follows_the_edit(*, container: Container) -> bool:
-    """Return whether the edit can follow a container: no dotted key and no table split in two.
+def _construct_the_edit_cannot_follow(*, container: Container, path: tuple[str, ...]) -> str | None:
+    """Name the first dotted key or table split in two in a container, or None when there is none.
 
     A dotted key (``a.b = 1``) and a table split across the file (``[sprite]``, another table,
     then ``[sprite.hitbox]``) put one key's content in several places of tomlkit's document.
 
     Returns:
-        True when every key of the container and its tables appears once and is not dotted.
+        What the file holds, with the path to its key (``a dotted key (sprite.hitbox)`` for
+        ``hitbox.width = 1`` in ``[sprite]``), or None.
 
     """
     names: set[str] = set()
     for key, item in container.body:
         if key is None:
             continue
-        if key.is_dotted() or key.key in names:
-            return False
+        key_path = '.'.join((*path, key.as_string().strip()))
+        if key.is_dotted():
+            return f'a dotted key ({key_path})'
+        if key.key in names:
+            return f'a table split across the file ({key_path})'
         names.add(key.key)
         tables = item.body if isinstance(item, AoT) else [item] if isinstance(item, Table) else []
-        if not all(_follows_the_edit(container=table.value) for table in tables):
-            return False
-    return True
+        for table in tables:
+            construct = _construct_the_edit_cannot_follow(
+                container=table.value, path=(*path, key.key)
+            )
+            if construct is not None:
+                return construct
+    return None
 
 
 def _normalized_entries(*, container: Container) -> tuple[list[_Entry], list[_Entry]]:
@@ -972,20 +1012,23 @@ def _without_leading_blank_lines(*, text: str) -> str:
 def _same_value(*, first: object, second: object) -> bool:
     """Return whether two plain values are the same TOML value (a bool is no integer, 1.0 no 1).
 
-    Tables compare by their keys and values, in any order: a file's order is kept.
+    Tables compare by their keys and values, in any order: a file's order is kept. A float nan
+    is the same as a nan (TOML's ``nan`` reads back as one).
 
     Returns:
         True when they are the same.
 
     """
-    if type(first) is not type(second):
-        return False
-    if isinstance(first, dict):
-        first_table = cast('dict[str, object]', first)
-        second_table = cast('dict[str, object]', second)
+    # Taken before isinstance narrows them: a bool is no int, a float no int
+    same_type = type(first) is type(second)
+    if isinstance(first, Mapping) and isinstance(second, Mapping):
+        first_table = cast('Mapping[str, object]', first)
+        second_table = cast('Mapping[str, object]', second)
         return first_table.keys() == second_table.keys() and all(
             _same_value(first=value, second=second_table[key]) for key, value in first_table.items()
         )
+    if not same_type:
+        return False
     if isinstance(first, list):
         first_items = cast('list[object]', first)
         second_items = cast('list[object]', second)
@@ -993,6 +1036,8 @@ def _same_value(*, first: object, second: object) -> bool:
             _same_value(first=one, second=other)
             for one, other in zip(first_items, second_items, strict=True)
         )
+    if isinstance(first, float) and math.isnan(first):
+        return math.isnan(cast('float', second))
     return first == second
 
 

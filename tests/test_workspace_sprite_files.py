@@ -50,6 +50,7 @@ from tests.known_sprite_failures import (
     PROFILE_IS_DECLARED,
     SAVE_KEEPS_THE_PARSED_DOCUMENT,
     SPRITE_NAME_MATCHES_THE_FILE_STEM,
+    TEXT_IS_IN_THE_WRITERS_LAYOUT,
     TRANSITION_CONDITIONS_HAVE_NO_FLOAT_LITERALS,
     TRANSPARENCY_KEY_ENTRY_IS_PRESENT,
     WRITER_ROUND_TRIP_KEEPS_THE_TEXT,
@@ -449,28 +450,21 @@ def test_writer_round_trip_keeps_the_text(sprite_file):
     )
 
 
-# QuickLook's two goldens carrying hand-written comments (restored in 588c87fb4): a save over
-# their text keeps them (test_writer_round_trip_keeps_the_text), but a new file has no comments
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_text_is_in_the_writers_layout(sprite_file):
+    """The writer's conservation invariant: an actual file is its document's new-file text."""
+    check_against_known_failures(
+        known_failures=TEXT_IS_IN_THE_WRITERS_LAYOUT,
+        name=repository_sprite_file_id(sprite_file),
+        run_check=lambda: sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file),
+    )
+
+
+# QuickLook's two goldens carrying hand-written comments (restored in 588c87fb4)
 FILES_WITH_HAND_WRITTEN_COMMENTS = frozenset({
     'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
     'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
 })
-# The writer's conservation invariant covers every actual sprite file but these: the new-file
-# layout has no comments, and the files a save does not keep (their own known-failure list)
-NEW_FILE_LAYOUT_SPRITE_FILES = [
-    sprite_file
-    for sprite_file in ACTUAL_SPRITE_FILES
-    if repository_sprite_file_id(sprite_file)
-    not in FILES_WITH_HAND_WRITTEN_COMMENTS | WRITER_ROUND_TRIP_KEEPS_THE_TEXT.paths
-]
-
-
-@pytest.mark.parametrize('sprite_file', NEW_FILE_LAYOUT_SPRITE_FILES, ids=repository_sprite_file_id)
-def test_a_new_file_written_from_the_parsed_document_is_the_files_text(sprite_file):
-    """The writer's new-file layout (no original text) gives back every such file exactly."""
-    text = sprite_file.read_text(encoding='utf-8')
-    document = parse_sprite_toml(text=text, source_name=str(sprite_file))
-    assert write_sprite_toml(data=document) == text
 
 
 def test_the_quicklook_goldens_keep_their_comments_through_an_unchanged_save():

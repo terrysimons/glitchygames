@@ -1273,10 +1273,47 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
     """Check that parsing a sprite file and saving it over its text gives its text, exactly.
 
     ``parse_sprite_toml`` then ``write_sprite_toml(data=..., original_text=text)``, the save a
-    loaded sprite makes: so a later conversion's diff shows only what it changes, comments kept.
-    A file without the current header fails (a save adds it). The text is read in text mode, so
-    line ends do not count (the repository checks out text in each platform's line ends:
-    ``.gitattributes``); everything else does.
+    loaded sprite makes over its file: comments, blank lines and order are kept, so the check
+    fails only on what a save changes by itself (a file without the current header gains it).
+    Whether the file is in the writer's new-file layout is check_text_is_in_the_writers_layout.
+    The text is read in text mode, so line ends do not count (the repository checks out text in
+    each platform's line ends: ``.gitattributes``); everything else does.
+
+    Args:
+        sprite_file: The sprite file to check.
+
+    Raises:
+        AssertionError: The saved text differs; the message names the file, the first
+            differing line and both versions of it.
+
+    """
+    text = sprite_file.read_text(encoding='utf-8')
+    written = write_sprite_toml(
+        data=parse_sprite_toml(text=text, source_name=str(sprite_file)),
+        original_text=text,
+        original_name=str(sprite_file),
+    )
+    message = _first_different_line_message(
+        sprite_file=sprite_file,
+        text=text,
+        written=written,
+        writer='a save writes',
+        rule=(
+            'every actual sprite file survives a save over its text unchanged: '
+            'parse_sprite_toml then write_sprite_toml with the text gives it back'
+        ),
+    )
+    if message is not None:
+        raise AssertionError(message)
+
+
+def check_text_is_in_the_writers_layout(*, sprite_file: Path) -> None:
+    """Check that a sprite file's parsed document, written as a new file, is its text, exactly.
+
+    ``parse_sprite_toml`` then ``write_sprite_toml(data=...)`` (no original text): the file is
+    in the layout the writer gives a new file, character for character, so a file made by hand
+    or by a tool reads like one the engine wrote. A comment, an extra blank line or a missing
+    final newline fails. Read in text mode, so line ends do not count; everything else does.
 
     Args:
         sprite_file: The sprite file to check.
@@ -1287,11 +1324,40 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
 
     """
     text = sprite_file.read_text(encoding='utf-8')
-    written = write_sprite_toml(
-        data=parse_sprite_toml(text=text, source_name=str(sprite_file)), original_text=text
+    written = write_sprite_toml(data=parse_sprite_toml(text=text, source_name=str(sprite_file)))
+    message = _first_different_line_message(
+        sprite_file=sprite_file,
+        text=text,
+        written=written,
+        writer='the writer writes',
+        rule=(
+            "every actual sprite file is in the writer's new-file layout: parse_sprite_toml then "
+            'write_sprite_toml gives back its text'
+        ),
     )
+    if message is not None:
+        raise AssertionError(message)
+
+
+def _first_different_line_message(
+    *, sprite_file: Path, text: str, written: str, writer: str, rule: str
+) -> str | None:
+    """Name the first line where the written text differs from the file's.
+
+    Args:
+        sprite_file: The sprite file checked.
+        text: The file's text.
+        written: The text the writer gave.
+        writer: Who wrote it, as the message says it (``the writer writes``).
+        rule: The rule the check holds, closing the message.
+
+    Returns:
+        The message naming the file, the line and both versions of it, or None when the
+        texts are the same.
+
+    """
     if written == text:
-        return
+        return None
     original_lines = text.split('\n')
     written_lines = written.split('\n')
     line_number = next(
@@ -1308,12 +1374,10 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
     def line_at(lines: list[str]) -> str:
         return lines[line_number - 1] if line_number <= len(lines) else '<end of file>'
 
-    message = (
-        f'{sprite_file}:{line_number}: a save writes {line_at(written_lines)!r} where the '
-        f'file has {line_at(original_lines)!r} (every actual sprite file survives a save over '
-        'its text unchanged: parse_sprite_toml then write_sprite_toml with the text gives it back)'
+    return (
+        f'{sprite_file}:{line_number}: {writer} {line_at(written_lines)!r} where the '
+        f'file has {line_at(original_lines)!r} ({rule})'
     )
-    raise AssertionError(message)
 
 
 def _hitbox_problems(

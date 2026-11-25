@@ -2644,6 +2644,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         4. Update tests
         See LOADER_README.md for detailed implementation guide.
 
+        An existing file is saved over (its comments, blank lines and order kept); one the save
+        cannot edit without losing comments is refused with ``sprite_toml.SaveOverRefusedError``
+        (a ValueError) naming it, and left as it was.
+
         Raises:
             ValueError: If the file format is not supported.
 
@@ -2655,7 +2659,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # A save over an existing file edits its text, so its comments survive (the owner,
         # 2026-11-25: "We should retain comments in our writes")
         destination = Path(filename)
-        text = self.to_text(original_text=sprite_toml.text_to_save_over(path=destination))
+        text = self.to_text(
+            original_text=sprite_toml.text_to_save_over(path=destination),
+            original_name=filename,
+        )
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
         write_text_whole(destination=destination, text=text)
@@ -2722,7 +2729,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             'height': effective_hitbox.height,
         }
 
-    def to_text(self: Self, *, original_text: str | None = None) -> str:
+    def to_text(
+        self: Self,
+        *,
+        original_text: str | None = None,
+        original_name: str = 'the original sprite text',
+    ) -> str:
         """Write the sprite as the text of a sprite file.
 
         The one path a sprite is written by, as ``load_text`` is the one it loads by: ``save``
@@ -2736,6 +2748,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             original_text: The text of the file this text replaces (``save`` passes the file's
                 when it exists): the sprite is saved over it, keeping its comments, blank lines
                 and order (``sprite_toml.write_sprite_toml``). None writes a new file.
+            original_name: The file ``original_text`` came from, named if the save over it is
+                refused (``sprite_toml.SaveOverRefusedError``: it would lose its comments).
 
         Returns:
             The sprite file's TOML text.
@@ -2751,7 +2765,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.transition_data:
             data['transition'] = self.transition_data
         data.update(self._game_tables)
-        return write_sprite_toml(data=data, original_text=original_text)
+        return write_sprite_toml(
+            data=data, original_text=original_text, original_name=original_name
+        )
 
     def _static_document(
         self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]

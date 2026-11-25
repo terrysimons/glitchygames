@@ -960,12 +960,40 @@ class TestNoFullyTransparentColorStandsInForTheKey:
 
 
 class TestWriterRoundTripKeepsTheText:
-    """check_writer_round_trip_keeps_the_text."""
+    """check_writer_round_trip_keeps_the_text: a save over the file's text gives it back."""
 
     def test_the_writers_own_text_passes(self, tmp_path):
         sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
 
         sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+    def test_comments_and_a_layout_of_its_own_pass(self, tmp_path):
+        """A save over the text keeps what the new-file layout would not: comments, blank lines."""
+        commented = CLEAN_SPRITE.replace('loop = true\n', 'loop = true  # forever\n\n', 1)
+        text = f'# A note\n{commented}'
+        sprite_file = write_sprite(directory=tmp_path, name='noted.toml', text=text)
+
+        sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+    def test_a_file_without_the_header_fails_naming_the_line(self, tmp_path):
+        """A save writes the current version, so a header-less file is not kept as it is."""
+        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 1\n\n', '', 1)
+        assert text != CLEAN_SPRITE
+        sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
+
+        with pytest.raises(
+            AssertionError, match=r"old\.toml:1: a save writes '\[glitchygames\]' where the file"
+        ):
+            sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+
+
+class TestTextIsInTheWritersLayout:
+    """check_text_is_in_the_writers_layout: the document written as a new file is the text."""
+
+    def test_the_writers_own_text_passes(self, tmp_path):
+        sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+        sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
 
     def test_a_layout_difference_fails_naming_the_line_and_both_versions(self, tmp_path):
         text = CLEAN_SPRITE.replace('loop = true\n', 'loop = true\n\n', 1)
@@ -977,7 +1005,7 @@ class TestWriterRoundTripKeepsTheText:
             match=rf"spaced\.toml:{line}: the writer writes '\[\[animation\.frame\]\]' where "
             r"the file has ''",
         ):
-            sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+            sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
 
     def test_a_missing_final_newline_fails_at_the_end_of_the_file(self, tmp_path):
         sprite_file = write_sprite(
@@ -985,7 +1013,7 @@ class TestWriterRoundTripKeepsTheText:
         )
 
         with pytest.raises(AssertionError, match=r"where the file has '<end of file>'"):
-            sprite_files.check_writer_round_trip_keeps_the_text(sprite_file=sprite_file)
+            sprite_files.check_text_is_in_the_writers_layout(sprite_file=sprite_file)
 
 
 class TestHitboxesAreInsideTheirFrames:
