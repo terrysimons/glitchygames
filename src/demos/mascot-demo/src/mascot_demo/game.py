@@ -20,7 +20,10 @@ Controls:
 * Esc (or Q) quits, as in every demo: the engine's own quit, not this scene's.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
-``sprites/`` and drawn at an integer scale) and the lines of text.
+``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
+size follows the owl's scale (``FONT_POINTS_PER_SCALE_STEP``), never rendered at one size and
+scaled. The default window is the largest 16:9 window that fits the screen (``FitScreen``), so
+the whole window is on screen.
 
 The owls' frames differ in size: each holds everything its owl draws in every frame (Byte's is
 32x32, Wyrd's 50x48), with the owl's figure, its ``FIGURE_SIZE`` square, at the frame's center
@@ -46,9 +49,10 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.color import WHITE, YELLOW
 from glitchygames.engine import GameEngine
-from glitchygames.fonts.font_manager import bundled_font
+from glitchygames.fonts.font_manager import bundled_font, relative_font_size
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from glitchygames.ui import TextLine
@@ -115,23 +119,35 @@ BACKGROUND_COLOR: Final = (38, 54, 80)
 # even number of pixels each way, at least this, so the center is a whole pixel at any scale)
 FIGURE_SIZE: Final = 32
 # The owl is drawn at the largest whole scale that keeps its figure under about a fifth of the
-# window's height: one scale step per this many pixels of window height (1080 high, the demo's
-# default window: 6x, a figure of 192 pixels; 480 high, with --resolution 800x480: 3x). It was 80
-# (two fifths: 6x at 480 high) until the owner halved it on 2026-11-24, with the larger window.
+# window's height: one scale step per this many pixels of window height (972 high, the demo's
+# default window on a 1728x1117 screen and on the dummy driver: 6x, a figure of 192 pixels; 480
+# high, with --resolution 800x480: 3x). It was 80 (two fifths: 6x at 480 high) until the owner
+# halved it on 2026-11-24, with the larger window.
 WINDOW_HEIGHT_PER_SCALE_STEP: Final = 160
-# The demo's default window, which --resolution replaces
-DEFAULT_WINDOW_SIZE: Final = (1920, 1080)
+# The demo's default window, which --resolution replaces: the largest 16:9 window that fits the
+# screen (glitchygames.screen_fit). A fixed 1920x1080 was larger than the owner's 1728x1117-point
+# screen, so the window ran off its edge (pygame's SCALED scales only by whole factors: it opened
+# at scale 1, cut off, measured 2026-11-24; the owner chose this fix)
+DEFAULT_WINDOW_SIZE: Final = FitScreen(aspect=(16, 9))
 
 # Pixels per second
 WALK_SPEED: Final = 140.0
 FLY_SPEED: Final = 260.0
 
-# Text
-FONT_SIZE: Final = 12
+# Text: its point size follows the owl's scale, this many points per step (24 at 6x, 12 at 3x, the
+# names' size at the demo's first 800x480 window), so the text keeps its proportion to the owl
+# and the window, and is drawn at that size by the font, never rendered small and scaled with
+# the image (the owner, 2026-11-24: "it should be drawn in a scaled font call")
+FONT_POINTS_PER_SCALE_STEP: Final = 4
+# The smallest point size the demo draws text at, however small the window and whatever
+# --font-size says (applied after --font-size's scaling)
+MINIMUM_FONT_SIZE: Final = 10
 MARGIN: Final = 8
 LINE_SPACING: Final = 4
-# Pixels between the owl's feet and its name
-NAME_GAP: Final = 6
+# Screen pixels between the owl's figure and its name per step of the owl's scale: two of the
+# owl's own pixels at any scale (6 at 3x, as the fixed gap was; 12 at 6x). A fixed 6 pixels let
+# the 24-point names at 6x cover the pixels some frames draw below the figure (2026-11-24)
+NAME_GAP_PER_SCALE_STEP: Final = 2
 LEGEND_LINES: Final[tuple[str, ...]] = (
     'Arrows / WASD / keypad: move     Space: fly (alone: hover)     Esc: quit',
     'Tab: next owl     Shift+Tab: previous owl',
@@ -247,7 +263,7 @@ class Game(Scene):
 
     NAME = 'Mascot Demo'
     VERSION = '1.0'
-    DEFAULT_RESOLUTION: ClassVar[tuple[int, int] | None] = DEFAULT_WINDOW_SIZE
+    DEFAULT_RESOLUTION: ClassVar[tuple[int, int] | FitScreen | None] = DEFAULT_WINDOW_SIZE
 
     def __init__(
         self: Self,
@@ -266,8 +282,15 @@ class Game(Scene):
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
         self.background_color = BACKGROUND_COLOR
-        self.font = bundled_font(bold=False, size=FONT_SIZE, relative=True)
         self.owl_scale = max(1, self.screen_height // WINDOW_HEIGHT_PER_SCALE_STEP)
+        # Scaled by --font-size (in proportion to 14), then held to the minimum, so no
+        # --font-size takes the text under it; the font is then asked for that size as it is
+        self.font_size = max(
+            MINIMUM_FONT_SIZE,
+            relative_font_size(size=FONT_POINTS_PER_SCALE_STEP * self.owl_scale),
+        )
+        self.font = bundled_font(bold=False, size=self.font_size, relative=False)
+        self.name_gap = NAME_GAP_PER_SCALE_STEP * self.owl_scale
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start
         # and memory for each owl added. Tab swaps the sprite for the next owl's
@@ -354,14 +377,15 @@ class Game(Scene):
         """Return the height below the owl's figure kept free for any owl's name.
 
         The tallest name's own height, not the font's line: a name with a descender can be taller
-        ("Byte" is 15 pixels in the 14-pixel line of the demo's font, and before 2026-11-24 its
-        last row went off the bottom of the window). Every owl's, so it never changes on Tab.
+        ("Byte" is 15 pixels in the 14-pixel line of the demo's 12-point font, and before
+        2026-11-24 its last row went off the bottom of the window). Measured with the demo's font
+        at its size for the owl's scale. Every owl's, so it never changes on Tab.
 
         Returns:
             Pixels: the name's gap and the tallest name's height.
 
         """
-        return NAME_GAP + self.tallest_name_height
+        return self.name_gap + self.tallest_name_height
 
     @property
     def animation_name(self: Self) -> str:
@@ -401,7 +425,7 @@ class Game(Scene):
         self.name_line.place(
             topleft=(
                 round(self.position_x - self.name_line.rect.width / 2),
-                round(self.position_y) + self.figure_size // 2 + NAME_GAP,
+                round(self.position_y) + self.figure_size // 2 + self.name_gap,
             )
         )
 

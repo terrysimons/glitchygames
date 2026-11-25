@@ -150,11 +150,60 @@ class MyGame(Scene):
 ```
 
 `GameEngine.initialize_arguments` makes it `--resolution`'s default for that game, so an explicit
-`-r/--resolution` still wins and a game that declares nothing keeps 800x480. A value that is not a
-pair of integers raises `TypeError`, and a side that is not positive raises `ValueError`. The
-resolution a run used is what a recording's header stores (`options['resolution']`), and a replay
-opens its window at the recorded `screen_size` whatever the game's default now is, so recordings
-made at any default replay at their own size.
+`-r/--resolution` still wins and a game that declares nothing keeps 800x480. A value that is
+neither a pair of integers nor a `FitScreen` raises `TypeError`, and a side that is not positive
+raises `ValueError`. The resolution a run used is what a recording's header stores
+(`options['resolution']`), and a replay opens its window at the recorded `screen_size` whatever the
+game's default now is, so recordings made at any default replay at their own size.
+
+#### A default that fits the screen
+
+A fixed size larger than the player's screen opens a window larger than the screen, which runs
+off its edge. pygame's windowed `SCALED` scales only by whole factors, with nearest filtering
+(`SDL_RenderSetIntegerScale`), so nothing is resampled: the Mascot demo's old 1920x1080 opened at
+scale 1 on a 1728x1117-point screen, 1920 points wide, cut off (measured on the cocoa driver,
+2026-11-24; 800x480 opened at 2x, 1600x960, and a resize adds bars, never a fractional stretch). A
+game can instead declare the largest window of an aspect ratio that fits:
+
+```py
+from glitchygames.screen_fit import FitScreen
+
+
+class MyGame(Scene):
+    DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9))  # a frozen pydantic model
+```
+
+- `--help` says `(default: fits the screen at 16:9)`; an explicit `--resolution` still wins.
+- The engine resolves it once, right after `pygame.init()` and before the window opens
+  (`GameEngine._resolve_a_fitted_resolution`), and from then on `options['resolution']` holds the
+  size like any other `--resolution`: the startup options block and a recording's header show it.
+- The fit is display 0's desktop (`pygame.display.get_desktop_sizes()[0]`, where pygame opens the
+  window) less a stated margin. pygame-ce 2.5.8 reports neither the desktop's usable area
+  (`SDL_GetDisplayUsableBounds`) nor the title bar's height (`SDL_GetWindowBordersSize`): neither
+  `pygame.display`, `pygame._sdl2` nor `pygame.Window` has them, and reaching them would take
+  ctypes against pygame's bundled SDL, which the engine does not do. So 96 pixels of height are
+  kept free for a menu bar or taskbar and the title bar (`SCREEN_FIT_VERTICAL_MARGIN`; a 14-inch
+  MacBook Pro's usable area is 1728x1084 points and its title bar about 28), none of the width.
+  The size is the largest exact multiple of the aspect inside that area with both sides even.
+- SDL's dummy and offscreen drivers (`--headless`, the tests) have no real desktop: there the fit is
+  that of a 1920x1080 reference desktop (`REFERENCE_DESKTOP_SIZE`), so tests and recordings are the
+  same on every machine but one kind: see the 32-bit ARM rule below.
+- A replay never fits again: the recorded options hold the size, and the window opens at the
+  recording's `screen_size` as for any recording.
+- On 32-bit ARM Linux (`armv7l`: the Raspberry Pi rule in `GameEngine.suggested_resolution`) every
+  window opens at 800x480 whatever the default, fitted or not, or an explicit `--resolution`, in
+  every mode, the dummy driver included. So a fitted game's headless run there is 800x480, not
+  1728x972, and a 1728x972 recording made elsewhere is refused on replay there (the window did not
+  open at the recorded size). 64-bit Pi OS reports `aarch64`, which the rule does not match.
+
+| Desktop (display 0) | 16:9 fit |
+|---------------------|----------|
+| 1728x1117 (a 14-inch MacBook Pro, in points) | 1728x972 |
+| 1920x1080 (and the dummy driver) | 1728x972 |
+| 2560x1440 | 2368x1332 |
+| 800x480 | 672x378 |
+
+The module docstring of `src/glitchygames/screen_fit.py` is the contract.
 
 ## OPTIONS Dictionary Flow
 
@@ -170,7 +219,7 @@ flowchart TD
     PARSE["parser.parse_args()"] --> VARS["vars(args)\nNamespace -> dict"]
     VARS --> OPT["engine.options (the engine's own)"]
 
-    OPT --> RES["options['resolution'] defaulted\n(--resolution, else the game's DEFAULT_RESOLUTION, else 800x480)"]
+    OPT --> RES["options['resolution'] defaulted\n(--resolution, else the game's DEFAULT_RESOLUTION, else 800x480;\na FitScreen resolved after pygame.init())"]
     RES --> FPS["options['target_fps'] resolved\n(--target-fps, else the game's TARGET_FPS, else 60.01)"]
     FPS --> SM_OPT["manager.engine_options = engine.options\n(the game_engine setter)"]
     SM_OPT --> SCENE_INIT["Scene.__init__(options=engine.options)"]
@@ -233,7 +282,7 @@ Added by `GameEngine.args()` in `src/glitchygames/engine/game_engine.py`.
 - `--fps-log-interval-ms FPS_LOG_INTERVAL_MS` (`float`): how often to log the FPS counter in ms (default: 1000)
 - `-w, --windowed, --no-windowed` (`bool`): run in a window; --no-windowed runs fullscreen (default: windowed)
 - `--ai, --no-ai` (`bool`): connect to the local AI service if it is installed, starting its models as the game loads; --no-ai never touches it (default: on, but never with --headless or in a replay)
-- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480, or the game's DEFAULT_RESOLUTION, shown as its own in that game's `--help`)
+- `-r, --resolution RESOLUTION` (`str`): the resolution to use (default: 800x480, or the game's DEFAULT_RESOLUTION, shown as its own in that game's `--help`: a size, or "fits the screen at 16:9" for a [`FitScreen`](#a-default-that-fits-the-screen))
 - `--use-gfxdraw` (`store_true`, default `False`): not used yet: stored, but nothing draws with pygame.gfxdraw because of it
 - `--update-type {update,flip}` (`choice`): update or flip (default: update)
 - `--timer-backend {auto,fast,pygame}` (`choice`): timer backend for draw loop pacing (default: auto, the fast backend with this machine's sleep delay measured, so each sleep wakes in time; fast assumes sleeps wake on time; pygame is the legacy backend)

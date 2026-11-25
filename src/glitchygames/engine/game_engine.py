@@ -178,6 +178,7 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.screen_fit import FitScreen, fitted_resolution
 from glitchygames.sources import (
     active_sources,
     install_sources,
@@ -1085,7 +1086,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             -f, --target-fps (default: the game's TARGET_FPS, else 60.01; 0 = uncapped)
             --fps-log-interval-ms
             -w, --windowed, --no-windowed (default: windowed)
-            -r, --resolution (default: 800x480, or the game's DEFAULT_RESOLUTION)
+            -r, --resolution (default: 800x480, or the game's DEFAULT_RESOLUTION, a size
+                or a FitScreen resolved as the engine starts)
             --use-gfxdraw
             --update-type
             --video-driver
@@ -1433,17 +1435,21 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         return float(game_target_fps)
 
     @staticmethod
-    def declared_default_resolution(*, game: type[Scene] | Scene) -> tuple[int, int] | None:
+    def declared_default_resolution(
+        *, game: type[Scene] | Scene
+    ) -> tuple[int, int] | FitScreen | None:
         """Return the game's DEFAULT_RESOLUTION, checked, or None when it declares none.
 
         Args:
             game: The game scene class or instance, which may declare DEFAULT_RESOLUTION.
 
         Returns:
-            tuple[int, int] | None: The (width, height) in pixels, or None for the engine's.
+            tuple[int, int] | FitScreen | None: The (width, height) in pixels, a fit the engine
+                resolves to pixels as it starts (``glitchygames.screen_fit``), or None for the
+                engine's.
 
         Raises:
-            TypeError: If it is neither None nor a pair of (non-bool) integers.
+            TypeError: If it is neither None, a FitScreen nor a pair of (non-bool) integers.
             ValueError: If a side is not positive.
 
         """
@@ -1451,6 +1457,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         declared: object = getattr(game, 'DEFAULT_RESOLUTION', None)
         if declared is None:
             return None
+        # A FitScreen checked its aspect when it was made (pydantic)
+        if isinstance(declared, FitScreen):
+            return declared
 
         scene_class = scene_class_of(game)
         sides = cast('tuple[object, ...]', declared) if isinstance(declared, tuple) else ()
@@ -1458,8 +1467,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             isinstance(side, int) and not isinstance(side, bool) for side in sides
         ):
             message = (
-                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be None or a (width, height) '
-                f'tuple of integers, got {declared!r}'
+                f'{scene_class.__name__}.DEFAULT_RESOLUTION must be None, a FitScreen or a '
+                f'(width, height) tuple of integers, got {declared!r}'
             )
             raise TypeError(message)
         if min(cast('tuple[int, int]', declared)) <= 0:
@@ -1496,9 +1505,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         # The game's own default resolution replaces the engine's as the option's default, so an
         # explicit --resolution still wins, the help shows the default this game has, and a
-        # recording stores the resolution the run really used (as it does for the engine's)
+        # recording stores the resolution the run really used (as it does for the engine's). A
+        # FitScreen stays the default as it is (--help shows "fits the screen at 16:9"): the
+        # desktop it fits can be read only once the display has started, where __init__
+        # resolves it (_resolve_a_fitted_resolution)
         declared_resolution = cls.declared_default_resolution(game=game)
-        if declared_resolution is not None:
+        if isinstance(declared_resolution, FitScreen):
+            parser.set_defaults(resolution=declared_resolution)
+        elif declared_resolution is not None:
             width, height = declared_resolution
             parser.set_defaults(resolution=f'{width}x{height}')
 
@@ -1544,6 +1558,24 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
 
         return options
+
+    def _resolve_a_fitted_resolution(self: Self) -> None:
+        """Turn a FitScreen default into the run's ``--resolution``, once, as the run starts.
+
+        Called right after ``pygame.init()``, before the window opens: the fit is display 0's
+        desktop less the stated margins, or the reference desktop's on a driver without one
+        (``glitchygames.screen_fit``). From here on the options hold the size as any other
+        ``--resolution``: the startup options block and a recording's header show it, and a
+        replay (whose recorded options are in place already, holding a size) never fits again.
+        An explicit ``--resolution`` is a string, never a fit, and is left alone.
+        """
+        resolution: object = self.options.get('resolution')
+        if not isinstance(resolution, FitScreen):
+            return
+        fitted = fitted_resolution(fit=resolution)
+        self.log.info('Default resolution: %s, %s', resolution, fitted)
+        self.options['resolution'] = fitted
+        self.desired_resolution = fitted
 
     def _warn_about_a_pygame_that_may_own_the_signals(self: Self) -> None:
         """Warn when pygame runs already, started without SDL's signal handlers turned off.
@@ -1733,6 +1765,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # Initialize all of the Pygame modules.
         self.init_pass, self.init_fail = pygame.init()
         self.print_game_info(game=game)
+        # The display has started, so a FitScreen default can read the desktop it fits
+        self._resolve_a_fitted_resolution()
 
         # Enable fast events for multithreaded applications on older
         # versions of pygame, or use the new event loop for newer

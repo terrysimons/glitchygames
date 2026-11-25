@@ -5,14 +5,21 @@ listed in Tab's order in `OWL_FILES` (`src/mascot_demo/game.py`), from Nixie and
 and Ogham, each a TOML animated sprite (`8-bit+` profile, the
 NES's whole 64-color master palette, partial alpha allowed) with 34 animations: `idle_`, `walk_` and `fly_` in each of the
 eight directions (`s`, `se`, `e`, `ne`, `n`, `nw`, `w`, `sw`) and ten emotes. One owl is on screen
-at a time, drawn at a whole-number scale that follows the window (6x in the default 1920 by 1080
-window, 3x with `--resolution 800x480`; one scale step per 160 pixels of window height), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second
+at a time, drawn at a whole-number scale that follows the window (6x in the default window on a
+1728 by 1117 screen, 1728 by 972, 3x with `--resolution 800x480`; one scale step per 160 pixels of window height), and only that owl is loaded: Tab drops it and loads the next (about a tenth of a second
 each), so start-up time and memory stay the same however many owls the demo offers. It is a member of the demos layer (distribution `mascot-demo`, import package
 `mascot_demo`, under `src/demos/mascot-demo/`), with its tests beside it. Demos get no browser
 build.
 
-The demo declares its own default window, 1920 by 1080 (`Game.DEFAULT_RESOLUTION`; the engine's
-other games keep 800 by 480); `--resolution WIDTHxHEIGHT` overrides it.
+The demo declares its own default window, the largest 16:9 window that fits the screen
+(`Game.DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9))`, `glitchygames.screen_fit`; the engine's
+other games keep 800 by 480): 1728 by 972 on a 1728 by 1117 screen and on SDL's dummy driver
+(`--headless`, the tests). `--resolution WIDTHxHEIGHT` overrides it. A fixed 1920 by 1080, larger
+than that screen, ran off its edge (pygame scales its window only by whole factors, so it opened
+at 1x, cut off; 2026-11-24). The text (the owl's name and the help lines) is drawn by a font
+whose size follows the owl's scale, 4 points per step (24 at 6x, 12 at 3x; `--font-size`
+still scales it, and the result is never under 10 points), never rendered at one size and scaled; the gap between the figure
+and its name is 2 pixels per step.
 
 | Key | Does |
 | --- | --- |

@@ -22,11 +22,15 @@ import pytest
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine import GameEngine
+from glitchygames.engine_context import current_context
 from glitchygames.events.base import HashableEvent
+from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT, FontManager, bundled_font
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing.full_repaint import differing_area, full_repaint
 from tests.demo_runs import engine_run_environment, run_demo_main
+from tests.display_canvas import show_canvas_on_new_display
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -35,10 +39,12 @@ if TYPE_CHECKING:
 
 # The demo's own default window (Game.DEFAULT_RESOLUTION), and the smaller one a player can ask for
 # with --resolution 800x480
-DEMO_DISPLAY_SIZE = (1920, 1080)
+# The demo's default window where SDL has no desktop (the dummy driver: the fit of the reference
+# 1920x1080 desktop), which is also what it fits on the owner's 1728x1117-point screen
+DEMO_DISPLAY_SIZE = (1728, 972)
 SMALL_DISPLAY_SIZE = (800, 480)
 FRAME_SECONDS = 0.1
-# Flying diagonally from one edge of the 1920 by 1080 window to the other takes under 200 frames
+# Flying diagonally from one edge of the 1728 by 972 window to the other takes under 200 frames
 EDGE_TO_EDGE_FRAMES = 200
 # Playing an animation out steps finer than any frame's duration, so none is skipped over
 PLAYBACK_STEP_SECONDS = 0.02
@@ -144,7 +150,7 @@ def engine_run(mocker: MockerFixture) -> Generator[None]:
 
 @pytest.fixture
 def scene() -> mascot_demo.Game:
-    """Return the demo's scene on its default 1920 by 1080 window, with nothing held.
+    """Return the demo's scene on its default 1728 by 972 window, with nothing held.
 
     Returns:
         The scene.
@@ -168,7 +174,7 @@ def small_scene() -> mascot_demo.Game:
     return mascot_demo.Game(options={})
 
 
-@pytest.fixture(params=[DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE], ids=['1920x1080', '800x480'])
+@pytest.fixture(params=[DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE], ids=['1728x972', '800x480'])
 def scene_on_any_window(request: pytest.FixtureRequest) -> mascot_demo.Game:
     """Return the demo's scene on its default window and on the smaller one, nothing held.
 
@@ -286,7 +292,7 @@ def test_only_nixie_is_loaded_and_shown_at_the_start(scene: mascot_demo.Game) ->
 def test_the_owl_is_drawn_at_a_whole_scale_that_fits_the_window(scene: mascot_demo.Game) -> None:
     """On the default window the owl is drawn 6 times as big (a 192-pixel figure), whole on screen.
 
-    1080 high is 6 steps of 160 pixels: the figure is 192 of the window's 1080 pixels, about a
+    972 high is 6 steps of 160 pixels: the figure is 192 of the window's 972 pixels, about a
     fifth of its height.
 
     Nixie's frame is 40 by 46 pixels (its figure's 32-pixel square at the center, and room for
@@ -716,7 +722,7 @@ def test_tab_in_a_corner_keeps_every_owl_on_screen_and_in_place(
     The limits are every owl's, not the active one's (the largest frame and the tallest name),
     so after Tab the next owl is whole on screen where the last one was, and a step further into
     the corner moves nothing (it would jump if the limits changed with the owl). On the default
-    1920 by 1080 window and on an explicit 800 by 480 one.
+    1728 by 972 window and on an explicit 800 by 480 one.
     """
     scene = scene_on_any_window
     window = pygame.Rect(0, 0, scene.screen_width, scene.screen_height)
@@ -752,7 +758,7 @@ def test_the_limits_are_the_largest_frame_and_the_tallest_name(scene: mascot_dem
 
     assert scene.largest_frame == (max(widths), max(heights)) == (50, 48)
     assert scene.tallest_name_height == max(name_heights)
-    assert scene.name_room() == mascot_demo.game.NAME_GAP + max(name_heights)
+    assert scene.name_room() == scene.name_gap + max(name_heights)
 
 
 @pytest.mark.parametrize('owl_name', ['Wyrd', 'Ferro', 'Byte'])
@@ -966,23 +972,32 @@ def test_the_owl_is_smaller_in_a_smaller_window(small_scene: mascot_demo.Game) -
     assert small_scene.active_owl.rect.size == (120, 138)
 
 
-def test_the_demo_help_names_its_default_window(
+def test_the_demo_help_says_its_default_window_fits_the_screen(
     mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """``--help`` shows the 1920x1080 the demo really opens at."""
+    """``--help`` says the default window is the largest 16:9 that fits the screen."""
     mocker.patch.object(sys, 'argv', ['mascot-demo', '--help'])
     with pytest.raises(SystemExit):
         GameEngine.initialize_arguments(mascot_demo.Game)
 
-    assert 'the resolution to use (default: 1920x1080)' in ' '.join(capsys.readouterr().out.split())
+    assert 'the resolution to use (default: fits the screen at 16:9)' in ' '.join(
+        capsys.readouterr().out.split()
+    )
 
 
-def test_the_demo_declares_a_1920_by_1080_default_window(mocker: MockerFixture) -> None:
-    """The engine opens the demo at 1920x1080 unless --resolution says otherwise."""
-    assert mascot_demo.Game.DEFAULT_RESOLUTION == (1920, 1080)
+def test_the_demo_declares_a_16_by_9_window_that_fits_the_screen(mocker: MockerFixture) -> None:
+    """The demo's default is the largest 16:9 window that fits; --resolution replaces it.
+
+    A fixed 1920x1080 was larger than the owner's 1728x1117-point screen, so the window ran off
+    its edge (pygame's SCALED scales only by whole factors: it opened at 1x, cut off; 2026-11-24).
+    """
+    declared = mascot_demo.Game.DEFAULT_RESOLUTION
+    assert declared == FitScreen(aspect=(16, 9))
 
     mocker.patch.object(sys, 'argv', ['mascot-demo'])
-    assert GameEngine.initialize_arguments(mascot_demo.Game)['resolution'] == '1920x1080'
+    assert GameEngine.initialize_arguments(mascot_demo.Game)['resolution'] == FitScreen(
+        aspect=(16, 9)
+    )
 
     mocker.patch.object(sys, 'argv', ['mascot-demo', '--resolution', '800x480'])
     assert GameEngine.initialize_arguments(mascot_demo.Game)['resolution'] == '800x480'
@@ -1005,6 +1020,136 @@ def test_a_scene_given_sprite_groups_keeps_them(
 
     assert game.all_sprites is group
     assert game.active_owl in group
+
+
+@pytest.mark.parametrize(
+    ('display_size', 'expected_points'),
+    [(DEMO_DISPLAY_SIZE, 24), (SMALL_DISPLAY_SIZE, 12)],
+    ids=['6x', '3x'],
+)
+def test_the_text_size_follows_the_owl_scale(
+    display_size: tuple[int, int], expected_points: int
+) -> None:
+    """Four points of text per step of the owl's scale: 24 at 6x, 12 at 3x (the owner, 2026-11-24).
+
+    The text keeps its proportion to the owl and the window, drawn at its size by the font.
+    """
+    show_canvas_on_new_display(size=display_size)
+    hold()
+    scene = mascot_demo.Game(options={})
+
+    assert scene.font_size == expected_points
+    assert scene.font.point_size == expected_points
+
+
+def test_the_text_size_never_goes_below_the_minimum() -> None:
+    """A window too small for 3x keeps text at 10 points, the smallest the demo draws."""
+    show_canvas_on_new_display(size=(320, 200))
+    hold()
+    scene = mascot_demo.Game(options={})
+
+    assert scene.owl_scale == 1
+    assert scene.font_size == 10
+
+
+@pytest.mark.parametrize(
+    ('display_size', 'expected_points'),
+    [(SMALL_DISPLAY_SIZE, 10), (DEMO_DISPLAY_SIZE, 14)],
+    ids=['3x', '6x'],
+)
+def test_the_minimum_holds_after_font_size_scaling(
+    display_size: tuple[int, int], expected_points: int
+) -> None:
+    """``--font-size 8`` never takes the text under 10 points: the minimum is applied last.
+
+    At 3x the 12 points scale to 7 (12 x 8 / 14), so the text is drawn at the minimum, 10; at 6x
+    the 24 points scale to 14, above it.
+    """
+    current_context().value(slot=FONT_OPTIONS_SLOT)['font_size'] = 8
+    show_canvas_on_new_display(size=display_size)
+    hold()
+    scene = mascot_demo.Game(options={})
+
+    assert scene.font_size == expected_points
+    assert scene.font.point_size == expected_points
+
+
+def test_font_size_still_scales_the_demo_text() -> None:
+    """``--font-size`` scales the demo's text, as every relative engine text size (14 is 1x)."""
+    current_context().value(slot=FONT_OPTIONS_SLOT)['font_size'] = 28
+    show_canvas_on_new_display(size=DEMO_DISPLAY_SIZE)
+    hold()
+    scene = mascot_demo.Game(options={})
+
+    assert scene.font.point_size == 48
+
+
+def test_the_name_and_legend_are_rendered_at_that_size(
+    scene_on_any_window: mascot_demo.Game,
+) -> None:
+    """The name and every legend line are drawn by a font of that size, never scaled after.
+
+    Each line's image is exactly the font's own render of its text at that size: its size is
+    the one the font's metrics give the text (``size``: a line may be a pixel taller than the
+    font's height, as with Vera's descenders), and its pixels are the render's (an image
+    rendered at another size and scaled would differ in both).
+    """
+    scene = scene_on_any_window
+    points = {6: 24, 3: 12}[scene.owl_scale]
+    font = bundled_font(bold=False, size=points, relative=True)
+
+    for line in (scene.name_line, *scene.legend_lines):
+        rendered = font.render(line.text, antialias=FontManager.antialias(), color=line.text_color)
+        assert line.image.get_size() == font.size(line.text), line.text
+        assert font.get_height() <= line.image.get_height() <= font.get_height() + 1, line.text
+        assert line.image.get_size() == rendered.get_size(), line.text
+        assert pygame.image.tobytes(line.image, 'RGBA') == pygame.image.tobytes(rendered, 'RGBA'), (
+            line.text
+        )
+
+
+def test_the_name_gap_follows_the_owl_scale(scene_on_any_window: mascot_demo.Game) -> None:
+    """Two screen pixels per step of scale between the figure and its name: 12 at 6x, 6 at 3x.
+
+    Two of the owl's own pixels either way, so the name keeps its place in proportion, as the
+    text's size does.
+    """
+    scene = scene_on_any_window
+
+    assert scene.name_gap == 2 * scene.owl_scale
+    assert scene.name_line.rect.top == (
+        round(scene.position_y) + scene.figure_size // 2 + scene.name_gap
+    )
+
+
+def test_no_name_covers_its_owl(scene_on_any_window: mascot_demo.Game) -> None:
+    """No owl's name is drawn over the owl's own opaque pixels, at either window size.
+
+    The name grows with the scale: with a gap that did not (6 pixels at 6x, one owl pixel), the
+    24-point names of Nixie, Wyrd and Ogham covered the pixels their frames draw below the figure
+    (2026-11-24).
+    """
+    scene = scene_on_any_window
+    for _ in OWL_NAMES:
+        owl = scene.active_owl
+        overlap = owl.rect.clip(scene.name_line.rect)
+        covered = [
+            (x_position, y_position)
+            for x_position in range(overlap.left, overlap.right)
+            for y_position in range(overlap.top, overlap.bottom)
+            if owl.image.get_at((x_position - owl.rect.x, y_position - owl.rect.y)).a == 255
+        ]
+        assert covered == [], owl.name
+        scene.on_key_down_event(key_down(pygame.KSCAN_TAB))
+
+
+def test_the_legend_fits_the_window_at_its_size(scene_on_any_window: mascot_demo.Game) -> None:
+    """Every legend line is whole on screen at the text size the owl's scale gives."""
+    scene = scene_on_any_window
+    window = pygame.Rect(0, 0, scene.screen_width, scene.screen_height)
+
+    for line in scene.legend_lines:
+        assert window.contains(line.rect), line.text
 
 
 @pytest.mark.draws_frames

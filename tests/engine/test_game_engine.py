@@ -59,6 +59,7 @@ if TYPE_CHECKING:
 
 
 from glitchygames import events
+from glitchygames import screen_fit as screen_fit_module
 from glitchygames.argument_types import non_negative_int, non_negative_percent, unit_interval
 from glitchygames.engine import GameEngine, NoRunningEngineError, current_engine
 from glitchygames.engine import game_engine as game_engine_module
@@ -82,6 +83,7 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.screen_fit import FitScreen
 from glitchygames.sources import (
     active_sources,
     advance_frame_clock,
@@ -89,6 +91,7 @@ from glitchygames.sources import (
     reset_sources,
 )
 from tests.display_canvas import CANVAS_PATTERN, show_canvas_on_new_display
+from tests.engine.test_screen_fit import skip_unless_on_a_driver_without_a_desktop
 from tests.input.stand_in_devices import (
     STAND_IN_PAD,
     STAND_IN_STICK,
@@ -129,6 +132,12 @@ class EngineTestGame(Scene):
         """
         parser.add_argument('--test-flag', action='store_true', help='a game option')
         return parser
+
+
+class FittedGame(EngineTestGame):
+    """A game whose default window is the largest 16:9 size that fits the screen."""
+
+    DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9))
 
 
 class RawEventGame(EngineTestGame):
@@ -3247,6 +3256,79 @@ class TestResolutionArgument:
         replay_options = dict(options)
         apply_recorded_screen_size(options=replay_options, screen_size=(800, 480))
         assert replay_options['resolution'] == '800x480'
+
+    def test_the_help_of_a_fitted_game_says_it_fits_the_screen(self, mocker, capsys):
+        """A FitScreen default is resolved as the engine starts: --help says what it does."""
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--help'])
+        with pytest.raises(SystemExit):
+            GameEngine.initialize_arguments(FittedGame)
+        help_text = ' '.join(capsys.readouterr().out.split())
+
+        assert 'the resolution to use (default: fits the screen at 16:9)' in help_text
+
+    def test_a_fitted_default_is_kept_until_the_display_starts(self, mocker):
+        """The parsed options hold the fit itself: the desktop can be read only after init."""
+        mocker.patch.object(sys, 'argv', ['test_game_engine'])
+
+        assert GameEngine.initialize_arguments(FittedGame)['resolution'] == FitScreen(
+            aspect=(16, 9)
+        )
+
+    def test_an_explicit_resolution_overrides_a_fitted_default(self, mocker):
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--resolution', '800x480'])
+
+        assert GameEngine.initialize_arguments(FittedGame)['resolution'] == '800x480'
+
+    def test_a_fitted_default_opens_the_reference_fit_on_the_dummy_driver(self, mocker):
+        """On the dummy driver the fit is the reference desktop's: 1728x972 for 16:9.
+
+        The options then hold the size, as a recording's header stores it.
+        """
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', 'info'])
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == '1728x972'
+        assert engine.desired_resolution == (1728, 972)
+        assert engine.screen.get_size() == (1728, 972)
+
+    @pytest.mark.parametrize(
+        ('desktop_size', 'expected'),
+        [
+            ((1728, 1117), (1728, 972)),
+            ((1920, 1080), (1728, 972)),
+            ((2560, 1440), (2368, 1332)),
+            ((800, 480), (672, 378)),
+        ],
+    )
+    def test_a_fitted_default_follows_the_desktop(self, mocker, desktop_size, expected):
+        """With a real desktop (only the fit's reads replaced) the fit is that desktop's.
+
+        The engine's other reads of the driver (the system info, the window) see the real one.
+        Skipped on a real driver: the window opens at the fitted size, up to 2368x1332.
+        """
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', 'info'])
+        mocker.patch.object(screen_fit_module, 'video_driver_name', return_value='cocoa')
+        mocker.patch.object(
+            screen_fit_module.pygame.display, 'get_desktop_sizes', return_value=[desktop_size]
+        )
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == f'{expected[0]}x{expected[1]}'
+        assert engine.desired_resolution == expected
+
+    def test_an_explicit_resolution_overrides_a_fitted_default_in_the_engine(self, mocker):
+        mocker.patch.object(
+            sys, 'argv', ['test_game_engine', '--log-level', 'info', '--resolution', '640x480']
+        )
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.options['resolution'] == '640x480'
+        assert engine.screen.get_size() == (640, 480)
+
+    def test_a_declared_fit_is_checked_and_returned(self):
+        assert GameEngine.declared_default_resolution(game=FittedGame) == FitScreen(aspect=(16, 9))
 
     @pytest.mark.parametrize(
         ('declared', 'error'),
