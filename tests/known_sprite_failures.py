@@ -83,8 +83,6 @@ HEADER_HAS_THE_CURRENT_VERSION = KnownSpriteFailures(
     reason='no [glitchygames] header (version 0)',
     removed_by='Task 5',
     paths=frozenset({
-        'scripts/animated.toml',
-        'scripts/animation.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
@@ -101,8 +99,6 @@ TRANSPARENCY_KEY_ENTRY_IS_PRESENT = KnownSpriteFailures(
     reason='no [colors."█"] entry',
     removed_by='Task 4',
     paths=frozenset({
-        'scripts/animated.toml',
-        'scripts/animation.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/bomb.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/brick_wall.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/brick_wall_grey.toml',
@@ -249,8 +245,6 @@ WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
     reason="not in the writer's layout (the header-less files)",
     removed_by='Task 5',
     paths=frozenset({
-        'scripts/animated.toml',
-        'scripts/animation.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump-alpha.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
