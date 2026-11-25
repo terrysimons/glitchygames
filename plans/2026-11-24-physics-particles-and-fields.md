@@ -227,6 +227,39 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
   (320x180 native pixels) is 80x45 cells, 3,600 in all; Kelvin's 32-pixel figure covers 8x8 cells,
   so a lantern's clear pocket is several cells across, not one. Not falling-sand fine: at 1-2
   pixels a cell the Pi could not afford the rules every step.
+- **The cell size goes down to sub-pixel, as movement does** (the owner, 2026-11-24: "Make the
+  quantization work down to sub-pixel operations like we do for movement"). Movement keeps float world
+  positions and snaps only when drawing (`glitchygames.pixel_snap`, `PixelSnapMode`); the grid follows
+  the same idea in fixed point:
+  - **world positions in fixed point** for the physics: sub-pixel units of 1/256 of a world pixel
+    (whole numbers, so the same on every machine), converted from a sprite's world position by one
+    shared, tested rounding rule;
+  - **the cell size is configurable** (the owner: "But allow it to be configured"): a scene declares
+    its default (`PHYSICS_CELL_SIZE`, in those units), and an explicit option overrides it
+    (`--physics-cell-size`, in world pixels, fractions allowed, for example `0.5`), documented with
+    the engine's options; any size: 4 pixels (1,024 units), 1 pixel
+    (256), or below a pixel (128 is half a pixel). **The engine's default is 4 world pixels per cell** (the
+    owner: "Defaulting to our 4-pixels-per-quant"), for every scene that declares nothing;
+  - **a source covering cells partly writes into each by its covered area**, as integer weights
+    that sum exactly to the source's total (the remainder given to cells by a fixed order), so
+    conservation stays exact at any cell size;
+  - **drawing a grid** (the debug panels, QuickLook) maps each cell to the screen through the scene's
+    pixel snap mode, as sprites are, so sub-pixel cells draw consistently with sub-pixel movement;
+  - **cost:** cells grow with the square of the resolution (the forest is 3,600 cells at 4 pixels,
+    57,600 at 1 pixel, 230,400 at half a pixel), so the cell size is part of the per-platform detail
+    level (a configured setting, never measured load, per 3.7): finer on the Mac, coarser on the
+    Pi 5, measured against the 3 ms budget; a gameplay grid must use the same cell size on every
+    machine a recording replays on, so the cell size is recorded with the run and a replay uses the
+    recorded size (unlike a presentation option, it changes gameplay: a finer grid spreads heat
+    differently, so it is never a graphics knob a viewer may switch).
+
+- **Platform-tuned or pinned** (the owner, 2026-11-24: "this will allow different levels of tuning on
+  different games and platforms"): a game either lets each platform's detail level choose the cell
+  size (the default) or pins it (`PHYSICS_CELL_SIZE_PINNED = True`), so its physics is the same on
+  every machine. Platform-tuned physics differs slightly between machines in live play (recordings
+  still replay exactly, since each carries its size); a game whose mechanics must match everywhere
+  (competitive or speedrun-sensitive) pins it.
+
 - **Every quantity is an integer per cell** (my call, closing the platform gap the check found):
   - temperature in hundredths of a kelvin (int32; absolute zero is 0, so no temperature is ever
     negative), the scale the sprite format's named `Heat` levels map to (the owner, 2026-11-24: a

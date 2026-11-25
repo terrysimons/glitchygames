@@ -11,8 +11,8 @@ light (see [Lit and unlit](index.md#lit-and-unlit-which-surface-when)). To do th
 needs to know the shape of each pixel's surface and what it is made of. Without help it guesses
 the shape from the silhouette. Light data lets the art say it instead:
 
-- **`heights`**, a grid under a frame's `pixels`: how high each pixel stands, so the engine knows
-  which way it faces;
+- **`depth`**, a depth map under a frame's `pixels`: how far each pixel stands out toward you, so
+  the engine knows which way it faces;
 - **glow** per palette color: how much of the color is the pixel's own light;
 - **shininess** per palette color: how strong and sharp a highlight it shows;
 - **`mode = "unlit"`**: this sprite is never lit (a HUD icon, a painted backdrop);
@@ -34,13 +34,60 @@ and optional properties (glow, shininess, heat). Two rules make it work:
 - **Every color in the sprite is in its palette.** A pixel whose color is missing is an error that
   names the color and where it first appears. An entry whose color no frame uses is fine: it does
   nothing.
+- **The transparency key is always declared.** Every palette has `[colors."█"]`, exactly
+  (255, 0, 255) at alpha 0, even if no pixel is transparent; saving always writes it. Every
+  transparent pixel belongs to it, it can carry no glow, shine or heat, and no other glyph may be
+  magenta at any alpha (see below for why).
 
 Properties belong to the palette entry, never to single pixels: everything drawn in that color has
 them.
 
+### Two glyphs with the same color
+
+| Where | What happens |
+|---|---|
+| A version 2 file | it does not load; the message names both glyphs, the color, and a free shade to use instead |
+| An older file | it loads, with a warning naming the pair |
+| Saving an older file | the second glyph of each pair gets the nearest unused shade, one step on one channel, and the save tells you; nothing is merged |
+| Painting in Bitmappy | cannot happen: painting a color already in the palette paints that entry, and a new color adds a new entry |
+| A sprite the AI made | the same nudge as saving an older file, reported |
+| An older file's opaque magenta under another glyph (`.`, `@`) | it is the transparency key, and becomes `█` when loaded |
+| An older file's half-transparent magenta | it loads as it always did, and is nudged one shade off magenta when saved |
+
+A shade one step apart, (67, 178, 104) and (67, 178, 105), looks the same to the eye, so the nudge
+changes nothing you can see.
+
+### The transparency key: why (255, 0, 255, 0), and why magenta is reserved
+
+The key is exactly red 255, green 0, blue 255 and **alpha 0**; all four numbers are its identity:
+
+```toml
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+```
+
+And the color (255, 0, 255) belongs to the key alone, at any alpha: no other glyph may be magenta,
+opaque or half-transparent. A version 2 file with one does not load; an older file's is nudged one
+shade, for example to (255, 0, 254, 128), when you save it, and the save tells you.
+
+Why:
+
+- **The file says what it means.** Alpha 0 means transparent. Older files wrote the key as opaque
+  magenta, and a hidden rule made it invisible: confusing for anyone reading the file.
+- **Saving used to lose a color.** Any magenta pixel was saved as the key, so a half-transparent
+  magenta pixel that showed pink when loaded disappeared after a save. Matching the key on all four
+  numbers ends that.
+- **Why magenta is still reserved at every alpha.** The engine hides key pixels by their red, green
+  and blue, whatever their alpha, and animated frames keep key pixels as opaque magenta (hitboxes
+  rely on it). Any other magenta color would still vanish on screen, so it is reserved. Making every
+  sprite use alpha alone for transparency is a bigger engine change, possible later.
+
 !!! note "Light data is for looks; heat is for play"
 
-    Heights, glow and shininess change how a sprite is drawn, never anything a game reads or
+    Depth, glow and shininess change how a sprite is drawn, never anything a game reads or
     reacts to. Collision, hitboxes, recordings and replays are the same with the data present or
     removed, and the light a game's logic uses (the light level in a cell, later) comes from the
     light sources a game declares, never from these files.
@@ -54,11 +101,19 @@ them.
 Version 2 adds two frame keys and one section. The examples are Byte, one of the Mascot demo's
 owls.
 
-### Heights: one character per pixel
+### Depth: one character per pixel
 
-`heights` sits under `pixels` in a frame, the same size, character for character: `0` to `9` and
+`depth` sits under `pixels` in a frame, the same size, character for character: `0` to `9` and
 `A` to `F` (levels 0 to 15) on every pixel you can see, and `█` on the transparent ones, so the
-grid shows the sprite's outline. One level is one pixel of height.
+grid shows the sprite's outline. The engine reads each level as a fraction of full depth: `0` is
+0.0 and `F` is 1.0, and that normalized value is what its lighting stage (its depth map,
+`DepthMap`) works with.
+
+`0` is the back of the sprite, its flat plane, and `F` is the part closest to you: Byte's belly
+stands out the most. That is the opposite of a 3D z-buffer, where a bigger number is farther away;
+here a bigger number means "this sticks out more", which is how you think while painting it.
+Depth is a sprite's surface relief, used only for lighting; it has nothing to do with the height of
+the ground in a scene, which the physics keeps separately.
 
 ```toml title="Byte, the first frame of idle_s (rows 10-13 of 32)"
 [[animation.frame]]
@@ -72,7 +127,7 @@ pixels = """
 ████████oo3333333333oo██████████
 ...
 """
-heights = """
+depth = """
 ...
 ██████████0012332100████████████
 ██████████1344554431████████████
@@ -82,7 +137,7 @@ heights = """
 """
 ```
 
-A frame drawn like another can reuse its grid: `heights_from = "idle_s:0"` names an animation and
+A frame drawn like another can reuse its grid: `depth_from = "idle_s:0"` names an animation and
 a frame in it, counted from 0. You never have to write it: saving a sprite writes each grid once
 and points every identical grid at it.
 
@@ -93,10 +148,29 @@ frame_index = 1
 pixels = """
 ...
 """
-heights_from = "idle_s:0"
+depth_from = "idle_s:0"
 ```
 
-A one-frame (static) sprite puts `heights` under its `pixels` in `[sprite]`.
+A one-frame (static) sprite puts `depth` under its `pixels` in `[sprite]`.
+
+### How pronounced the depth looks: `depth_scale`
+
+Full depth (1.0) reads as 15 pixels deep, one pixel per level, unless the sprite says otherwise:
+
+```toml
+[lighting]
+depth_scale = 0.5
+```
+
+`depth_scale` (default 1.0, never written) makes the relief stronger or flatter. Byte's belly, five
+pixels across, reads `2 4 6 8 A`. At the default its middle pixel tilts about 63 degrees; at
+`depth_scale = 0.5`, 45 degrees; at 0.25, about 27. A shield or a sign wants a small scale, a round
+belly the default.
+
+The grid has 16 levels (`depth_levels = 16`, the default and, for now, the only value allowed).
+More levels would only add precision, never cost: the engine turns depth into surface directions
+once per frame of art and keeps the result, so the speed of lighting depends on the lights, the
+number of pixels and the physics grid, not on how finely depth is written.
 
 ### Glow and shininess: the `[lighting]` section
 
@@ -183,13 +257,13 @@ heat is unaffected: a sprite that is never lit can still be hot.
     "Ambient" here means the air's temperature. It is not the lighting word "ambient light" (the
     soft light from everywhere): the two live in different sections and never affect each other.
 
-=== "Heights"
+=== "Depth"
 
-    | Character | Height |
+    | Character | Depth |
     |---|---|
     | `█` | none: the pixel is transparent |
-    | `0` | on the ground |
-    | `1` to `9`, `A` to `F` | 1 to 15 pixels up |
+    | `0` | the back of the sprite, its flat plane |
+    | `1` to `9`, `A` to `F` | 1 to 15 pixels out toward you |
 
 Defaults are never written: leave a glyph out rather than writing `"none"`, `"matte"` or
 `"ambient"`, and leave `mode` out for a lit sprite. A file that writes one still loads (the engine
@@ -211,15 +285,18 @@ A firefly is cold light: bright, but it barely warms anything. A stove can be da
 
 - **Facing the light.** Each pixel is treated as a tiny tile. A tile facing a light square-on
   catches the most light; tilted away it catches less, and facing away none at all. The engine
-  works out which way each tile faces from how the heights change between its neighbors: ground
-  rising to the right faces left. A step of one level across two pixels tilts a tile about 27
-  degrees; two levels, 45.
+  works out which way each tile faces from how the depth changes between its neighbors: a
+  surface rising toward you on the right faces left. At the default `depth_scale`, a step of one level across two
+  pixels tilts a tile about 27 degrees; two levels, 45.
 - **Distance.** A small light (a firefly, a torch) spreads its light over a growing sphere, so
   twice as far away gets a quarter of the light.
 - **Highlights.** A shiny tile also reflects a bright spot toward you where it faces halfway
   between you and the light. Shininess sets how big and bright that spot is. Shininess is what the
   surface is; whether highlights are drawn is a graphics setting a player can switch off, which
-  never changes play.
+  never changes play, and which a viewer can choose when watching a replay.
+- **Seeing quantities.** Depth and heat are shown as color maps with a legend, at the
+  resolution the engine actually uses: depth in its 16 levels, heat gathered into the physics
+  grid's cells (4 pixels across unless the game sets another size).
 - **Glow.** A glowing tile shows its own color whatever the lights do: dark rooms don't darken it.
   The levels between `none` and `blazing` mix its own color with the light it receives.
 - **Ambient light.** A little light from everywhere, so nothing is pure black.
@@ -271,8 +348,8 @@ stateDiagram-v2
     direction TB
     [*] --> Loading
     state Loading <<choice>>
-    Loading --> OwnGrid: the frame has heights
-    Loading --> Reference: the frame has heights_from
+    Loading --> OwnGrid: the frame has depth
+    Loading --> Reference: the frame has depth_from
     Loading --> NoGrid: neither
     Loading --> Refused: both, or a grid that does not fit the pixels
     state Reference <<choice>>
@@ -280,7 +357,7 @@ stateDiagram-v2
     Reference --> Refused: names nothing, itself, or another reference
     OwnGrid --> FromFile
     Resolved --> FromFile
-    FromFile: shape from the file's heights
+    FromFile: shape from the file's depth
     NoGrid --> Guessed
     Guessed: shape guessed from the outline
     FromFile --> Lit
@@ -292,24 +369,29 @@ stateDiagram-v2
 ## What is refused
 
 A sprite with a bad palette or bad light data does not load, and the error names the file and the place, for
-example `byte.toml: animation[0].frame[2].heights: row 5 has 31 cells; pixels row 5 has 32`. The
+example `byte.toml: animation[0].frame[2].depth: row 5 has 31 cells; pixels row 5 has 32`. The
 rules:
 
-- every color in `[colors]` is unique, and every glyph a frame draws is in `[colors]`;
+- `[colors."█"]` is declared as exactly (255, 0, 255, 0) and no other glyph is magenta at any
+  alpha; every color in `[colors]` is
+  unique; every glyph a frame draws is in `[colors]`;
 - a grid has the pixels' rows and columns exactly, levels in capitals (`A`, not `a`), `█` on every
   transparent pixel and only there (a half-transparent shadow takes a level);
-- a frame has `heights` or `heights_from`, not both; a reference names an animation that exists
+- a frame has `depth` or `depth_from`, not both; a reference names an animation that exists
   once, a frame that exists, is not the frame itself, and has a grid of its own of the same size
   and outline; a one-frame sprite takes no reference;
 - `[physics]` holds only `heat`, by the same rules as `[lighting]`'s tables, and is allowed beside
   `mode = "unlit"`;
-- `[lighting]` holds only `mode`, `glow` and `shininess`; every glyph in it has a color in
-  `[colors]` and is not the transparent one; every name is one of the levels above;
-- an unlit sprite carries no heights, glow or shininess.
+- `[lighting]` holds only `mode`, `glow`, `shininess`, `depth_levels` (16 only) and `depth_scale`
+  (a number above 0); every glyph in it has a color in
+  `[colors]` and is not transparent (not `█`, nor a color with alpha 0); every name is one of the
+  levels above;
+- an unlit sprite carries no depth, glow or shininess.
 
 ## Versions
 
 Light and heat data are sprite format version 2 (the `[glitchygames]` header's `version = 2`).
-Version 0 and 1 files still load: a `.` transparency key becomes `█`, and duplicate colors are
-reported (a version 2 save refuses them, so nudge one a shade). An engine that reads version 1
-refuses a version 2 file and asks you to update glitchygames. See [The format header and versions](index.md#the-format-header-and-versions).
+Version 0 and 1 files still load: a magenta glyph such as `.` becomes `█`, a missing
+`[colors."█"]` is added, and duplicate colors are handled as the table above says. An engine that
+reads version 1 refuses a version 2 file and asks you to update glitchygames; the macOS QuickLook
+preview shows a newer file as best it can, with a "made by a newer GlitchyGames" notice. See [The format header and versions](index.md#the-format-header-and-versions).
