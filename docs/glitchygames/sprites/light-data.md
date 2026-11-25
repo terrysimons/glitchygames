@@ -13,14 +13,30 @@ the shape from the silhouette. Light data lets the art say it instead:
 
 - **`heights`**, a grid under a frame's `pixels`: how high each pixel stands, so the engine knows
   which way it faces;
-- **glow** per glyph: how much of a color is the pixel's own light;
-- **shininess** per glyph: how strong and sharp a highlight it shows;
+- **glow** per palette color: how much of the color is the pixel's own light;
+- **shininess** per palette color: how strong and sharp a highlight it shows;
 - **`mode = "unlit"`**: this sprite is never lit (a HUD icon, a painted backdrop);
-- **heat** per glyph, in a `[physics]` section: how hot or cold a part is, for the game's physics
-  (fog, melting ice, creatures drawn to warmth).
+- **heat** per palette color, in a `[physics]` section: how hot or cold a part is, for the game's
+  physics (fog, melting ice, creatures drawn to warmth).
 
-All of it is optional. A file without light data looks exactly as it does today, and every
-existing file keeps loading.
+All of it is optional. A file without light data looks exactly as it does today, and older files
+keep loading.
+
+## The palette: one color, one entry
+
+A sprite's `[colors]` table is its **palette**: a list of entries, each a glyph, exactly one color,
+and optional properties (glow, shininess, heat). Two rules make it work:
+
+- **Every color in a palette is unique.** So a glyph and its color name each other, and every
+  pixel's properties follow from its color, even after you paint, fill or paste. For a gradient,
+  use shades one step apart, such as (200, 40, 40) and (200, 40, 41): to the eye they are the same,
+  to the palette they are two entries, each with its own properties.
+- **Every color in the sprite is in its palette.** A pixel whose color is missing is an error that
+  names the color and where it first appears. An entry whose color no frame uses is fine: it does
+  nothing.
+
+Properties belong to the palette entry, never to single pixels: everything drawn in that color has
+them.
 
 !!! note "Light data is for looks; heat is for play"
 
@@ -30,8 +46,8 @@ existing file keeps loading.
     light sources a game declares, never from these files.
 
     Heat is the opposite on purpose: it is gameplay. The game's physics reads where each hot or
-    cold glyph is drawn in the current frame, straight from the file, the same on every machine.
-    So redrawing a hot part changes how the game plays.
+    cold color is drawn in the frame showing, straight from the file, the same on every machine and
+    at every frame rate. So redrawing a hot part changes how the game plays.
 
 ## The format
 
@@ -84,8 +100,9 @@ A one-frame (static) sprite puts `heights` under its `pixels` in `[sprite]`.
 
 ### Glow and shininess: the `[lighting]` section
 
-Keyed by glyph, one glyph per line, after `[colors]`. A glyph not listed is not glowing and not
-shiny.
+Keyed by glyph, one glyph per line, after `[colors]`. A glyph not listed is not glowing, and has
+the sprite's ordinary shine (none, unless the game sets one). A glyph TOML cannot write bare
+(`.`, `#`, `"`) is quoted, as in `[colors]`: `"#" = "soft"`.
 
 ```toml
 [lighting.glow]
@@ -108,9 +125,10 @@ E = "bright"
 E = "scorching"
 ```
 
-The heat comes from exactly where that glyph's pixels are in each frame: when Nixie blinks and the
-eye glyph is gone, there is no heat that frame; when she turns her head, the warm spot moves. A
-glyph not listed is `ambient`: the air's temperature, so it neither warms nor cools anything.
+The heat comes from exactly where that color's pixels are in each frame: when Nixie blinks and the
+eye color is gone, there is no heat that frame; when she turns her head, the warm spot moves. A
+glyph not listed is `ambient`: the air's temperature, so it neither warms nor cools anything. The
+other steps are fixed temperatures, so a `warm` part warms cool air but cools air hotter than a body.
 
 ### An unlit sprite
 
@@ -174,8 +192,8 @@ heat is unaffected: a sprite that is never lit can still be hot.
     | `1` to `9`, `A` to `F` | 1 to 15 pixels up |
 
 Defaults are never written: leave a glyph out rather than writing `"none"`, `"matte"` or
-`"ambient"`, and leave `mode` out for a lit sprite. A file that writes a default is refused, so every file saves back
-exactly as it loaded.
+`"ambient"`, and leave `mode` out for a lit sprite. A file that writes one still loads (the engine
+notes it and drops it); the next save leaves it out.
 
 ## Three things a glowing part can do
 
@@ -199,7 +217,9 @@ A firefly is cold light: bright, but it barely warms anything. A stove can be da
 - **Distance.** A small light (a firefly, a torch) spreads its light over a growing sphere, so
   twice as far away gets a quarter of the light.
 - **Highlights.** A shiny tile also reflects a bright spot toward you where it faces halfway
-  between you and the light. Shininess sets how big and bright that spot is.
+  between you and the light. Shininess sets how big and bright that spot is. Shininess is what the
+  surface is; whether highlights are drawn is a graphics setting a player can switch off, which
+  never changes play.
 - **Glow.** A glowing tile shows its own color whatever the lights do: dark rooms don't darken it.
   The levels between `none` and `blazing` mix its own color with the light it receives.
 - **Ambient light.** A little light from everywhere, so nothing is pure black.
@@ -218,7 +238,11 @@ stateDiagram-v2
     [*] --> IsAnimated
     state IsAnimated <<choice>>
     IsAnimated --> NeverLit: not an animated sprite
-    IsAnimated --> SceneLights: animated sprite
+    IsAnimated --> HasFrame: animated sprite
+    state HasFrame <<choice>>
+    HasFrame --> Skipped: no current frame
+    HasFrame --> SceneLights: has a current frame
+    Skipped: left as it is
     state SceneLights <<choice>>
     SceneLights --> Unlit: the scene has no lights
     SceneLights --> GameSaid: the scene has lights
@@ -237,8 +261,8 @@ stateDiagram-v2
     NeverLit: drawn as stored
 ```
 
-The game's code has the last word: a sprite it includes is lit even if its file says unlit, and one
-it excludes is never lit.
+The game's code has the last word: a sprite it includes is lit even if its file says unlit, one it
+excludes is never lit, and the game can hand a sprite back to its file's say.
 
 ### Where a frame's shape comes from
 
@@ -267,10 +291,11 @@ stateDiagram-v2
 
 ## What is refused
 
-A sprite with bad light data does not load, and the error names the file and the place, for
+A sprite with a bad palette or bad light data does not load, and the error names the file and the place, for
 example `byte.toml: animation[0].frame[2].heights: row 5 has 31 cells; pixels row 5 has 32`. The
 rules:
 
+- every color in `[colors]` is unique, and every glyph a frame draws is in `[colors]`;
 - a grid has the pixels' rows and columns exactly, levels in capitals (`A`, not `a`), `█` on every
   transparent pixel and only there (a half-transparent shadow takes a level);
 - a frame has `heights` or `heights_from`, not both; a reference names an animation that exists
@@ -279,12 +304,12 @@ rules:
 - `[physics]` holds only `heat`, by the same rules as `[lighting]`'s tables, and is allowed beside
   `mode = "unlit"`;
 - `[lighting]` holds only `mode`, `glow` and `shininess`; every glyph in it has a color in
-  `[colors]` and is not the transparent one; every name is one of the levels above; no defaults,
-  no empty tables;
+  `[colors]` and is not the transparent one; every name is one of the levels above;
 - an unlit sprite carries no heights, glow or shininess.
 
 ## Versions
 
-Light and heat data are sprite format version 2 (the `[glitchygames]` header's `version = 2`). Version 0 and
-1 files load unchanged; an engine that reads version 1 refuses a version 2 file and asks you to
-update glitchygames. See [The format header and versions](index.md#the-format-header-and-versions).
+Light and heat data are sprite format version 2 (the `[glitchygames]` header's `version = 2`).
+Version 0 and 1 files still load: a `.` transparency key becomes `█`, and duplicate colors are
+reported (a version 2 save refuses them, so nudge one a shade). An engine that reads version 1
+refuses a version 2 file and asks you to update glitchygames. See [The format header and versions](index.md#the-format-header-and-versions).
