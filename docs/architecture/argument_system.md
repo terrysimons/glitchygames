@@ -187,14 +187,20 @@ class MyGame(Scene):
   The size is the largest exact multiple of the aspect inside that area with both sides even.
 - SDL's dummy and offscreen drivers (`--headless`, the tests) have no real desktop: there the fit is
   that of a 1920x1080 reference desktop (`REFERENCE_DESKTOP_SIZE`), so tests and recordings are the
-  same on every machine but one kind: see the 32-bit ARM rule below.
+  same on every machine.
 - A replay never fits again: the recorded options hold the size, and the window opens at the
   recording's `screen_size` as for any recording.
-- On 32-bit ARM Linux (`armv7l`: the Raspberry Pi rule in `GameEngine.suggested_resolution`) every
-  window opens at 800x480 whatever the default, fitted or not, or an explicit `--resolution`, in
-  every mode, the dummy driver included. So a fitted game's headless run there is 800x480, not
-  1728x972, and a 1728x972 recording made elsewhere is refused on replay there (the window did not
-  open at the recorded size). 64-bit Pi OS reports `aarch64`, which the rule does not match.
+- The window opens at the asked-for size on every platform. A 2019 rule that forced 800x480 on
+  32-bit ARM Linux (`armv7l`, for the Raspberry Pi touchscreen) was removed on 2026-11-24, to be
+  retested on modern OSes.
+- A window wider or taller than display 0's desktop runs off its edge, so the engine logs one
+  WARNING per distinct window size, as the window opens and on every resize event
+  (`WINDOWRESIZED`, `WINDOWSIZECHANGED`), naming the window's size, the desktop's and the remedy:
+  `--resolution WIDTHxHEIGHT` or a fitted default (`FitScreen`). Both sizes are in the same units
+  (points on macOS: `pygame.display.get_window_size()` and `get_desktop_sizes()`, measured with a
+  hidden cocoa window). It never warns on the dummy or offscreen driver nor in a headless run. A
+  window dragged to another display is still checked against display 0: pygame-ce 2.5.8 does not
+  say which display holds a window.
 
 | Desktop (display 0) | 16:9 fit |
 |---------------------|----------|

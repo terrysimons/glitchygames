@@ -178,7 +178,7 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.screen_fit import FitScreen, fitted_resolution
+from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitted_resolution
 from glitchygames.sources import (
     active_sources,
     install_sources,
@@ -1648,6 +1648,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # This engine's parsed command line (audit C8: its own; GameEngine.OPTIONS is a
         # read-only view of it), set before the engine is current below
         self.options: dict[str, Any] = options
+        # The window sizes already warned about as larger than the desktop, so each distinct
+        # size warns once, not on every resize event (see the warning's own method below)
+        self._window_sizes_warned_as_larger_than_the_desktop: set[tuple[int, int]] = set()
         # The current context's engine from here on (current_engine()): every piece of the
         # engine's own state is set above this line, so no view finds a half-made engine (if
         # the rest raises, _clear_a_half_made_engine clears it again)
@@ -1851,6 +1854,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         # Resolution initialization.
         # Convert our resolution to a tuple
+        # The window opens at that size on every platform (the owner, 2026-11-24, removed the
+        # 2019 Raspberry Pi rule that forced 800x480 on 32-bit ARM Linux, to retest on modern OSes)
         resolution_parts: list[str] = str(self.desired_resolution).split('x')
         desired_width: str = resolution_parts[0]
         desired_height: str = resolution_parts[1]
@@ -1866,10 +1871,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 pygame.FULLSCREEN | pygame.DOUBLEBUF | pygame.SCALED | pygame.RESIZABLE
             )
 
-        self.desired_resolution = self.suggested_resolution(
-            int(desired_width),
-            int(desired_height),
-        )
+        self.desired_resolution = (int(desired_width), int(desired_height))
 
         # window icon and system tray/dock icon
         self.initialize_system_icons()
@@ -1971,6 +1973,40 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # A scene manager made before this display (pygame started first) holds the surface
         # of the display it saw then, which a --headless restart closed: it draws on this one
         self.scene_manager.screen = self.screen
+        self._warn_when_the_window_is_larger_than_the_desktop()
+
+    def _warn_when_the_window_is_larger_than_the_desktop(self: Self) -> None:
+        """Warn, once per distinct size, when the window is wider or taller than the desktop.
+
+        A window larger than the desktop runs off its edge, and nothing else notices: a 1920x1080
+        default opened at full size on a 1728x1117-point screen (windowed SCALED scales only by
+        whole factors, glitchygames/screen_fit.py). Checked as the window opens and on every
+        resize event. Skipped in a headless run, on a render target (no window of its own) and
+        on drivers with no real desktop (dummy, offscreen). The window's size and the desktop's
+        are both points on macOS (``desktop_size_of_the_window``).
+        """
+        if self.options.get('headless') or render_target() is not None:
+            return
+        desktop_size = desktop_size_of_the_window()
+        if desktop_size is None:
+            return
+        window_width, window_height = pygame.display.get_window_size()
+        window_size = (int(window_width), int(window_height))
+        desktop_width, desktop_height = desktop_size
+        if window_size[0] <= desktop_width and window_size[1] <= desktop_height:
+            return
+        if window_size in self._window_sizes_warned_as_larger_than_the_desktop:
+            return
+        self._window_sizes_warned_as_larger_than_the_desktop.add(window_size)
+        self.log.warning(
+            'The window (%sx%s) is larger than the desktop (%sx%s) and runs off its edge: ask '
+            'for a size that fits with --resolution WIDTHxHEIGHT, or give the game a fitted '
+            'default (DEFAULT_RESOLUTION = FitScreen(aspect=(16, 9)), glitchygames.screen_fit).',
+            window_size[0],
+            window_size[1],
+            desktop_width,
+            desktop_height,
+        )
 
     def initialize_event_handlers(self: Self) -> None:
         """Initialize event handlers.
@@ -2169,36 +2205,6 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # (BUGS.md #178 item 27)
         self.log.info('Game Title: %s', game.NAME)
         self.log.info('Game Version: %s', game.VERSION)
-
-    def suggested_resolution(
-        self: Self,
-        desired_width: int = 0,
-        desired_height: int = 0,
-    ) -> tuple[int, int]:
-        """Suggest a resolution.
-
-        Args:
-            desired_width (int): The desired width.
-            desired_height (int): The desired height.
-
-        Returns:
-            tuple[int, int]: The suggested resolution.
-
-        """
-        # For Ubuntu 19.04, we can't reset the original res
-        # so let's just let the system figure it out.
-        if platform.system() == 'Linux':
-            if 'arm' not in platform.machine():
-                self.log.info('Ignoring full screen resolution change on Linux.')
-            else:
-                # RPi Hack
-                #
-                # The Raspberry Pi screen exposes
-                # 2 resolutions, but only one works properly
-                desired_width = 800
-                desired_height = 480
-
-        return (int(desired_width), int(desired_height))
 
     @classmethod
     def set_cursor(
@@ -5010,6 +5016,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             bool: True if the event was handled, False otherwise.
 
         """
+        # A resize, by the player or by the game, may take the window past the desktop's edge
+        if event.type in {pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED}:
+            self._warn_when_the_window_is_larger_than_the_desktop()
         dispatch: dict[int, Callable[..., Any]] = self._build_window_event_dispatch()
         handler = dispatch.get(event.type)
         if handler:

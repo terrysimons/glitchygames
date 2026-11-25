@@ -244,8 +244,9 @@ eight-direction walk. Section 6, question 2.)
 - **A benchmark** (`pytest --benchmark-only`) times one frame of each mode with the cache warm
   and cold, so the platforms can be compared by numbers as well as by eye; run on the Mac and on
   the Pi 5 at .161, results recorded in this plan. Every platform is benchmarked at the same
-  1920x1080 (the Pi defaults to 800x480; an explicit `--resolution` wins), so the numbers compare
-  the same pixel counts; the Pi's own 800x480 is measured as well, labeled.
+  1920x1080 (an explicit `--resolution`; no Pi rule forces 800x480 any more, removed by the owner
+  2026-11-24), so the numbers compare the same pixel counts; the Pi touchscreen's 800x480 is
+  measured as well, labeled.
 - **The bar:** every mode at the demo's 60 frames a second on the Mac; mode A at 60 on the Pi 5
   once the cache is warm. B on a Pi is expected to fall short; recording by how much is the point
   of the toggle.

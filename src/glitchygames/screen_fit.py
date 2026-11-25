@@ -32,14 +32,16 @@ How the fit is resolved, once, as the engine starts (``GameEngine.__init__``, af
 - SDL's dummy and offscreen drivers (``--headless``, the test harness) have no real desktop
   (dummy reports 1024x768 whatever the machine): there the fit is that of
   ``REFERENCE_DESKTOP_SIZE``, 1920x1080, so tests and recordings are the same on every machine
-  (16:9: 1728x972) but one: on 32-bit ARM Linux (``armv7l``) the engine's
-  ``GameEngine.suggested_resolution`` opens every window at 800x480 whatever was asked, in every
-  mode, dummy driver included; a 1728x972 recording made elsewhere is refused on replay there, as
-  any recording of another size is. A driver reporting no display at all uses the reference too.
+  (16:9: 1728x972). A driver reporting no display at all uses the reference too.
 
 What the fit resolves to is the run's ``--resolution`` from then on: a recording stores it, and a
 replay opens its window at the recording's ``screen_size`` as for any other size
 (``glitchygames.replay.driver.apply_recorded_screen_size``), never fitting again.
+
+A window that ends up larger than the desktop all the same (a fixed default or ``--resolution``
+too large, or a resize) logs one WARNING per distinct size, naming both sizes and the remedy
+(``GameEngine._warn_when_the_window_is_larger_than_the_desktop``, against
+``desktop_size_of_the_window``); never on the dummy or offscreen driver, nor in a headless run.
 """
 
 from __future__ import annotations
@@ -156,11 +158,31 @@ def desktop_size_for_fit() -> tuple[int, int]:
         The desktop's (width, height).
 
     """
-    if video_driver_name() in DRIVERS_WITHOUT_A_DESKTOP:
+    desktop_size = desktop_size_of_the_window()
+    if desktop_size is None:
         return REFERENCE_DESKTOP_SIZE
+    return desktop_size
+
+
+def desktop_size_of_the_window() -> tuple[int, int] | None:
+    """Return the desktop the engine's window opens on, to check that the window fits it.
+
+    Display 0's, where pygame opens the window (the fit's desktop above), in the same units as
+    ``pygame.display.get_window_size()``: points on macOS (measured on the cocoa driver with a
+    hidden window, 2026-11-24: desktop 1728x1117, an 800x480 SCALED window 1600x960). pygame-ce
+    2.5.8 cannot tell which display a window was moved to (SDL's ``SDL_GetWindowDisplayIndex`` is
+    not exposed), so a window dragged to another display is still checked against display 0.
+
+    Returns:
+        The desktop's (width, height), or None where the driver has no real desktop (dummy,
+        offscreen) or reports no display.
+
+    """
+    if video_driver_name() in DRIVERS_WITHOUT_A_DESKTOP:
+        return None
     desktop_sizes = pygame.display.get_desktop_sizes()
     if not desktop_sizes:
-        return REFERENCE_DESKTOP_SIZE
+        return None
     width, height = desktop_sizes[0]
     return (int(width), int(height))
 

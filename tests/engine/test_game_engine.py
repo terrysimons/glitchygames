@@ -5,7 +5,7 @@ and test_engine_deeper_coverage.py.
 
 Covers:
 - initialize_arguments method
-- suggested_resolution for different platforms
+- the window size on Linux machines (the removed Raspberry Pi rule)
 - initialize_system_icons method
 - _resolve_scene_name_for_error method
 - _shutdown method
@@ -388,33 +388,196 @@ class TestGameEngineInitializeArguments:
         assert result['debug_events'] is True
 
 
-class TestGameEngineSuggestedResolution:
-    """Test GameEngine.suggested_resolution for different platforms."""
+# Linux machines the window must open at the asked-for size on: 32-bit Pi OS (armv7l, which a
+# removed 2019 rule forced to 800x480), 64-bit Pi OS and a PC
+LINUX_MACHINES = ('armv7l', 'aarch64', 'x86_64')
 
-    def test_suggested_resolution_returns_tuple(self, mocker):
-        """Test suggested_resolution returns a tuple of ints."""
-        engine = _make_engine(mocker)
-        result = engine.suggested_resolution(1024, 768)
-        assert isinstance(result, tuple)
-        assert len(result) == 2
-        assert result == (1024, 768)
 
-    def test_suggested_resolution_elsewhere_keeps_the_desired_size(self, mocker):
-        """Off Linux the desired resolution is used as given."""
-        engine = _make_engine(mocker)
-        mocker.patch('platform.system', return_value='Darwin')
+class TestTheWindowOpensAtTheAskedForSizeOnLinux:
+    """On every Linux machine the window opens at the requested or fitted size.
 
-        assert engine.suggested_resolution(1024, 768) == (1024, 768)
+    The owner removed the Raspberry Pi 800x480 rule (2026-11-24), to retest on modern OSes.
+    """
 
-    def test_suggested_resolution_linux_arm(self, mocker):
-        """Test suggested_resolution on Linux ARM forces 800x480."""
-        engine = _make_engine(mocker)
-
+    @pytest.mark.parametrize('machine', LINUX_MACHINES)
+    @pytest.mark.parametrize('display_mode_argument', ['--windowed', '--no-windowed'])
+    def test_a_requested_resolution_opens_at_that_size(
+        self, mocker, machine, display_mode_argument
+    ):
+        """--resolution 1024x768 opens a 1024x768 window, windowed or fullscreen."""
         mocker.patch('platform.system', return_value='Linux')
-        mocker.patch('platform.machine', return_value='armv7l')
+        mocker.patch('platform.machine', return_value=machine)
 
-        result = engine.suggested_resolution(1024, 768)
-        assert result == (800, 480)
+        engine = _make_engine(mocker, '--resolution', '1024x768', display_mode_argument)
+
+        assert engine.screen.get_size() == (1024, 768)
+        assert pygame.display.get_window_size() == (1024, 768)
+        assert bool(engine.mode_flags & pygame.FULLSCREEN) is (
+            display_mode_argument == '--no-windowed'
+        )
+
+    @pytest.mark.parametrize('machine', LINUX_MACHINES)
+    @pytest.mark.parametrize('display_mode_argument', ['--windowed', '--no-windowed'])
+    def test_a_fitted_default_opens_at_the_fitted_size(
+        self, mocker, machine, display_mode_argument
+    ):
+        """A FitScreen default opens at its fit (the reference desktop's, on the dummy driver)."""
+        skip_unless_on_a_driver_without_a_desktop()
+        mocker.patch('platform.system', return_value='Linux')
+        mocker.patch('platform.machine', return_value=machine)
+        mocker.patch.object(
+            sys, 'argv', ['test_game_engine', '--log-level', 'info', display_mode_argument]
+        )
+
+        engine = PlainWindowEngine(game=FittedGame)
+
+        assert engine.screen.get_size() == (1728, 972)
+        assert pygame.display.get_window_size() == (1728, 972)
+
+
+# The warning's words that name it, to find it among the engine's log records
+WINDOW_LARGER_THAN_DESKTOP_WARNING = 'is larger than the desktop'
+
+
+def _window_larger_than_desktop_warnings(caplog) -> list[logging.LogRecord]:
+    """Return the WARNING records saying the window is larger than the desktop.
+
+    Returns:
+        The records, in the order logged.
+
+    """
+    return [
+        record
+        for record in caplog.records
+        if record.levelno == logging.WARNING
+        and WINDOW_LARGER_THAN_DESKTOP_WARNING in record.getMessage()
+    ]
+
+
+def _on_a_driver_with_a_desktop(mocker, *, desktop_size: tuple[int, int]) -> None:
+    """Make the window check see a real driver's desktop of this size (the window stays dummy's).
+
+    Only the two reads the check makes are replaced: the driver's name and the desktop query.
+    """
+    mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+    mocker.patch('pygame.display.get_desktop_sizes', return_value=[desktop_size])
+
+
+def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
+    """Resize the open window, then hand the engine the WINDOWSIZECHANGED event SDL sends."""
+    from glitchygames.backgrounds import paint_default_background
+    from glitchygames.events.window import WindowEventManager
+
+    # The resized display shows the default background, as a newly opened one does
+    paint_default_background(surface=pygame.display.set_mode(size, 0))
+    engine.scene_manager.active_scene = EngineTestGame(options={})
+    engine.window_manager = WindowEventManager(game=engine.scene_manager)
+    engine.process_window_event(
+        events.HashableEvent(pygame.WINDOWSIZECHANGED, x=size[0], y=size[1])
+    )
+
+
+class TestTheWindowLargerThanTheDesktopWarning:
+    """A window wider or taller than its desktop logs one WARNING per distinct size."""
+
+    def test_a_window_larger_than_the_desktop_warns_once(self, mocker, caplog):
+        """An 800x600 window on a 640x480 desktop warns, naming both sizes and the remedy."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        message = warnings[0].getMessage()
+        assert '800x600' in message
+        assert '640x480' in message
+        assert '--resolution' in message
+        assert 'FitScreen' in message
+
+    @pytest.mark.parametrize('desktop_size', [(800, 600), (1728, 1117)])
+    def test_a_window_that_fits_does_not_warn(self, mocker, caplog, desktop_size):
+        """An 800x600 window on a desktop as large or larger does not warn."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=desktop_size)
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker)
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    @pytest.mark.parametrize('too_large_size', [(1000, 600), (800, 1000)])
+    def test_a_resize_past_the_desktop_warns(self, mocker, caplog, too_large_size):
+        """A window that fit and is resized wider or taller than the desktop warns."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(900, 700))
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _resize_the_window(engine, size=too_large_size)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        assert f'{too_large_size[0]}x{too_large_size[1]}' in warnings[0].getMessage()
+
+    def test_the_same_size_twice_warns_once(self, mocker, caplog):
+        """Two resize events at the same too-large size warn once; a new size warns again."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(900, 700))
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _resize_the_window(engine, size=(1000, 600))
+            _resize_the_window(engine, size=(1000, 600))
+            assert len(_window_larger_than_desktop_warnings(caplog)) == 1
+            _resize_the_window(engine, size=(1100, 600))
+
+        assert len(_window_larger_than_desktop_warnings(caplog)) == 2
+
+    def test_the_dummy_driver_never_warns(self, mocker, caplog):
+        """On the dummy driver (no real desktop) no window warns, as it opens or resizes.
+
+        Even when the desktop query would report a smaller desktop.
+        """
+        mocker.patch('pygame.display.get_desktop_sizes', return_value=[(640, 480)])
+
+        with caplog.at_level(logging.WARNING):
+            engine = _make_engine(mocker)
+            _resize_the_window(engine, size=(1000, 900))
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    def test_a_headless_run_never_warns(self, mocker, caplog):
+        """A headless run has no window to see, whatever the driver reports."""
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+
+        with caplog.at_level(logging.WARNING):
+            _make_engine(mocker, '--headless')
+
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+    def test_a_render_target_never_warns(self, mocker, caplog):
+        """An engine drawing on a render target has no window of its own to check.
+
+        Not as it is built (initialize_display returns before the check), nor on a resize event
+        reaching it, which is where the check's own render-target skip is needed: the process's
+        window behind it is larger than the desktop.
+        """
+        from glitchygames.events.window import WindowEventManager
+        from glitchygames.render_target import set_render_target
+
+        _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
+        set_render_target(surface=pygame.Surface((10, 10)))
+        try:
+            with caplog.at_level(logging.WARNING):
+                engine = _make_engine(mocker)
+                engine.scene_manager.active_scene = EngineTestGame(options={})
+                engine.window_manager = WindowEventManager(game=engine.scene_manager)
+                engine.process_window_event(
+                    events.HashableEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
+                )
+        finally:
+            set_render_target(surface=None)
+
+        assert pygame.display.get_window_size()[0] > 640
+        assert _window_larger_than_desktop_warnings(caplog) == []
 
 
 class TestGameEngineResolveSceneName:
@@ -2709,20 +2872,6 @@ class TestGameEngineSetCursorDefault:
         assert len(result) == 24
         assert all(len(row) == 24 for row in result)
         _assert_active_cursor_is(result)
-
-
-class TestGameEngineSuggestedResolutionLinuxNonArm:
-    """Test suggested_resolution on Linux non-ARM returns desired resolution."""
-
-    def test_suggested_resolution_linux_non_arm(self, mocker):
-        """Test suggested_resolution on Linux non-ARM returns desired resolution."""
-        engine = _make_engine(mocker)
-
-        mocker.patch('platform.system', return_value='Linux')
-        mocker.patch('platform.machine', return_value='x86_64')
-
-        result = engine.suggested_resolution(1024, 768)
-        assert result == (1024, 768)
 
 
 class TestGameEngineQuitGame:
