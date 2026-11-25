@@ -9643,7 +9643,7 @@ blue = 255
 [colors."L"]
 red = 190
 green = 214
-blue = 255
+blue = 254
 
 [colors."N"]
 red = 255
@@ -9718,7 +9718,7 @@ blue = 235
 [colors."l"]
 red = 100
 green = 150
-blue = 255
+blue = 254
 
 [colors."n"]
 red = 225

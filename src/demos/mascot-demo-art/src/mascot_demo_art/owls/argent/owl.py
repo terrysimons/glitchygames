@@ -79,7 +79,9 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     'N': (132, 190, 244, 255),
     # specular and rim lights
     'g': (170, 208, 255, 255),
-    'G': (255, 255, 255, 255),
+    # One blue step below white: the white-hot iris Q is pure white, and every color in a
+    # palette is unique (plans/2026-11-24-sprite-light-data.md, Task 0)
+    'G': (255, 255, 254, 255),
     'h': (72, 168, 240, 255),
     # nickel (idea bulb base)
     'y': (176, 182, 202, 255),
@@ -92,8 +94,8 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     # cool-white halo
     'H': (190, 220, 255, 56),
     'I': (190, 220, 255, 24),
-    # Lucid cyan
-    'c': (79, 227, 255, 255),
+    # Lucid cyan, one blue step below the iris trace O, so every palette color is unique
+    'c': (79, 227, 254, 255),
     'C': (214, 252, 255, 255),
     'd': (24, 110, 140, 255),
     # beak and talons (warm brass, the one warm note)

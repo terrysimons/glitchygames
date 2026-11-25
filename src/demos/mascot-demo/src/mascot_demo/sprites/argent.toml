@@ -10987,7 +10987,7 @@ blue = 255
 [colors."G"]
 red = 255
 green = 255
-blue = 255
+blue = 254
 
 [colors."H"]
 red = 190
@@ -11085,7 +11085,7 @@ blue = 16
 [colors."c"]
 red = 79
 green = 227
-blue = 255
+blue = 254
 
 [colors."d"]
 red = 24

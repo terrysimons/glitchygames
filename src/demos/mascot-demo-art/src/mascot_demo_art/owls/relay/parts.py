@@ -103,8 +103,9 @@ PALETTE: Final[Mapping[str, tuple[int, int, int, int]]] = MappingProxyType({
     'S': (16, 60, 80, 255),  # unlit contact gap
     'H': (255, 90, 60, 60),  # speed glow near
     'I': (255, 90, 60, 28),  # speed glow far
-    # Lucid cyan
-    'c': (79, 227, 255, 255),
+    # Lucid cyan, one blue step below the lit contact O, so every palette color is unique
+    # (plans/2026-11-24-sprite-light-data.md, Task 0)
+    'c': (79, 227, 254, 255),
     'C': (214, 252, 255, 255),
     'd': (24, 110, 140, 255),
     # signal red (strap, tips, anger) and boots/beak

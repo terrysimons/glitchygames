@@ -27,6 +27,10 @@ from glitchygames.sprites.sprite_toml import (
     write_sprite_toml,
 )
 from glitchygames.testing import sprite_files
+from tests.legacy_sprite_fixtures import (
+    LEGACY_SPRITE_FIXTURES_DIRECTORY,
+    legacy_sprite_fixture_files,
+)
 from tests.workspace_sprite_files import (
     MEMBER_ANIMATED_SPRITE_FILES,
     MEMBER_SPRITE_FILES,
@@ -40,6 +44,32 @@ SHIPPED_SPRITE_FILES = [
     *MEMBER_SPRITE_FILES,
 ]
 BITMAPPY_LIBRARY_PREFIX = 'apps/bitmappy/src/bitmappy/resources/sprites/'
+# The engine's sprite test fixtures, every folder below tests/fixtures/sprites
+ENGINE_SPRITE_FIXTURES_DIRECTORY = LEGACY_SPRITE_FIXTURES_DIRECTORY.parent
+# Every actual sprite file: the shipped ones and the engine's test fixtures, all but the listed
+# legacy fixtures, which are deliberately old-style (tests/legacy_sprite_fixtures.py). The owner,
+# 2026-11-24: every actual sprite is in the current format; the old style only in fixtures
+LEGACY_FIXTURE_FILES = frozenset(legacy_sprite_fixture_files())
+ACTUAL_SPRITE_FILES = [
+    sprite_file
+    for sprite_file in [
+        *SHIPPED_SPRITE_FILES,
+        *sorted(ENGINE_SPRITE_FIXTURES_DIRECTORY.rglob(sprite_files.SPRITE_FILE_PATTERN)),
+    ]
+    if sprite_file not in LEGACY_FIXTURE_FILES
+]
+
+
+def actual_sprite_file_id(sprite_file: Path) -> str:
+    """Name an actual sprite file: a shipped one below src/, a test fixture below tests/.
+
+    Returns:
+        The path.
+
+    """
+    if sprite_file.is_relative_to(ENGINE_SPRITE_FIXTURES_DIRECTORY):
+        return sprite_file.relative_to(ENGINE_SPRITE_FIXTURES_DIRECTORY.parent.parent).as_posix()
+    return sprite_file_id(sprite_file)
 
 
 @pytest.fixture
@@ -107,6 +137,23 @@ def test_a_new_members_sprite_is_found_and_a_toml_without_a_sprite_is_not(tmp_pa
 def test_values_match_the_schema(sprite_file):
     """Every value in a member's sprite has the loaders' type and range."""
     sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
+
+
+def test_the_actual_sprite_files_cover_every_kind_and_leave_out_only_the_legacy_fixtures():
+    """The engine's, the members' and the test fixtures' sprites are checked; legacy ones not."""
+    checked = {actual_sprite_file_id(sprite_file) for sprite_file in ACTUAL_SPRITE_FILES}
+
+    assert 'glitchygames/assets/raspberry.toml' in checked
+    assert 'demos/mascot-demo/src/mascot_demo/sprites/argent.toml' in checked
+    assert 'fixtures/sprites/colors.toml' in checked
+    assert LEGACY_FIXTURE_FILES
+    assert LEGACY_FIXTURE_FILES.isdisjoint(ACTUAL_SPRITE_FILES)
+
+
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=actual_sprite_file_id)
+def test_palette_colors_are_unique(sprite_file):
+    """No two glyphs of an actual sprite's palette share a color, the transparency key included."""
+    sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
 
 
 @pytest.mark.parametrize('sprite_file', MEMBER_SPRITE_FILES, ids=sprite_file_id)

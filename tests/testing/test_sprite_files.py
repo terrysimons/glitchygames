@@ -210,6 +210,102 @@ class TestRowsHaveEqualLengths:
         sprite_files.check_rows_have_equal_lengths(sprite_file=sprite_file)
 
 
+def palette_sprite_text(*, colors: dict[str, tuple[int, ...]]) -> str:
+    """Return a one-row static sprite drawing every glyph of a palette once.
+
+    Returns:
+        str: The sprite file's text; an RGBA color is written with its alpha.
+
+    """
+    entries = []
+    for glyph, color in colors.items():
+        entry = f'[colors."{glyph}"]\nred = {color[0]}\ngreen = {color[1]}\nblue = {color[2]}\n'
+        if len(color) == sprite_files.RGBA_CHANNEL_COUNT:
+            entry += f'alpha = {color[3]}\n'
+        entries.append(entry)
+    return f'[sprite]\nname = "swatch"\npixels = """\n{"".join(colors)}\n"""\n\n' + '\n'.join(
+        entries
+    )
+
+
+class TestPaletteColorsAreUnique:
+    """check_palette_colors_are_unique: every color of a palette is unique, the key included."""
+
+    def test_a_palette_of_unique_colors_passes(self, tmp_path):
+        """Distinct colors, one of them the transparency key, pass."""
+        sprite_file = write_sprite(directory=tmp_path, name='good.toml', text=STATIC_SPRITE)
+
+        sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_a_sprite_without_colors_passes(self, tmp_path):
+        """A file with no [colors] table has nothing to compare."""
+        sprite_file = write_sprite(
+            directory=tmp_path, name='empty.toml', text='[sprite]\nname = "none"\n'
+        )
+
+        sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_two_glyphs_of_one_color_fail_naming_the_file_the_pair_and_the_color(self, tmp_path):
+        """slime-jump's case: u and v share a translucent green."""
+        text = palette_sprite_text(colors={'u': (34, 121, 84, 137), 'v': (34, 121, 84, 137)})
+        sprite_file = write_sprite(directory=tmp_path, name='slime.toml', text=text)
+
+        with pytest.raises(
+            AssertionError,
+            match=(
+                r"slime\.toml: colors: 'u' and 'v' are both \(34, 121, 84, 137\); "
+                r'every color in a palette is unique'
+            ),
+        ):
+            sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_an_explicit_opaque_alpha_is_the_same_color_as_no_alpha(self, tmp_path):
+        """An explicit alpha = 255 and no alpha are one color, so they collide."""
+        text = palette_sprite_text(colors={'G': (255, 255, 255), 'Q': (255, 255, 255, 255)})
+        sprite_file = write_sprite(directory=tmp_path, name='argent.toml', text=text)
+
+        with pytest.raises(AssertionError, match=r"'G' and 'Q' are both \(255, 255, 255, 255\)"):
+            sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_one_color_at_two_alphas_is_two_colors(self, tmp_path):
+        """A halo's two translucent shades of one color are distinct palette colors."""
+        text = palette_sprite_text(colors={'H': (190, 220, 255, 56), 'I': (190, 220, 255, 24)})
+        sprite_file = write_sprite(directory=tmp_path, name='halo.toml', text=text)
+
+        sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_two_magenta_glyphs_are_a_duplicate(self, tmp_path):
+        """The transparency key is one glyph: the old '.' beside '█' fails like any duplicate."""
+        text = palette_sprite_text(
+            colors={'.': (255, 0, 255), 'a': (20, 90, 160), '█': (255, 0, 255)}
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='keys.toml', text=text)
+
+        with pytest.raises(AssertionError, match=r"'\.' and '█' are both \(255, 0, 255, 255\)"):
+            sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+    def test_every_duplicate_is_named(self, tmp_path):
+        """Three glyphs of one color and a second shared color: every pair is in the message."""
+        text = palette_sprite_text(
+            colors={
+                'a': (1, 2, 3),
+                'b': (1, 2, 3),
+                'c': (1, 2, 3),
+                'd': (9, 9, 9),
+                'e': (9, 9, 9),
+            }
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='many.toml', text=text)
+
+        with pytest.raises(AssertionError) as raised:
+            sprite_files.check_palette_colors_are_unique(sprite_file=sprite_file)
+
+        message = str(raised.value)
+        assert "'a' and 'b' are both (1, 2, 3, 255)" in message
+        assert "'a' and 'c' are both (1, 2, 3, 255)" in message
+        assert "'d' and 'e' are both (9, 9, 9, 255)" in message
+
+
 class TestAnimationTimings:
     """check_animation_timings_survive_a_save_round_trip."""
 

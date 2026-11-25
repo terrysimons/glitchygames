@@ -29,8 +29,10 @@ PALETTE_EXTENSION: Final = {
     'G': (255, 172, 190),
     'k': (150, 120, 235),
     'K': (205, 190, 255),
-    'l': (100, 150, 255),
-    'L': (190, 214, 255),
+    # One blue step below emotes_b's s and S, so every color in the palette is unique
+    # (plans/2026-11-24-sprite-light-data.md, Task 0)
+    'l': (100, 150, 254),
+    'L': (190, 214, 254),
 }
 FRAMES: Final = 8
 # The happy sparkles twinkle: lit for this many frames of every period

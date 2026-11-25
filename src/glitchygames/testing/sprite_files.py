@@ -233,6 +233,50 @@ def check_rows_have_equal_lengths(*, sprite_file: Path) -> None:
             raise AssertionError(message) from error
 
 
+def _palette_color(*, entry: SpriteData) -> tuple[int, int, int, int]:
+    """Return a ``[colors]`` entry as RGBA, an absent alpha as opaque (255).
+
+    Returns:
+        tuple[int, int, int, int]: The entry's red, green, blue and alpha.
+
+    """
+    return (entry['red'], entry['green'], entry['blue'], entry.get('alpha', OPAQUE_ALPHA))
+
+
+def check_palette_colors_are_unique(*, sprite_file: Path) -> None:
+    """Check that no two glyphs in a sprite file's ``[colors]`` have the same color.
+
+    Under the palette model (plans/2026-11-24-sprite-light-data.md, decisions 12-17) a pixel's
+    palette entry is found from its color, so every color in a palette is unique. Colors compare
+    as RGBA, an absent alpha counting as 255 (``alpha = 255`` and no alpha are one color). The
+    transparency key counts like any other color: it is one glyph, ``█``, so two glyphs mapped to
+    magenta (the old ``.`` beside ``█``) are a duplicate too. The version 2 format will refuse
+    duplicates at load; this check holds every shipped file to it now. Only deliberately old-style
+    legacy fixtures may break it, and the caller leaves them out.
+
+    Args:
+        sprite_file: The sprite file to check.
+
+    Raises:
+        AssertionError: Two glyphs share a color; the message names the file, and each pair of
+            glyphs with their color (every later glyph paired with the first that has its color).
+
+    """
+    first_glyph_by_color: dict[tuple[int, int, int, int], str] = {}
+    duplicates: list[str] = []
+    for glyph, entry in _read_sprite_data(sprite_file=sprite_file).get('colors', {}).items():
+        color = _palette_color(entry=entry)
+        first_glyph = first_glyph_by_color.setdefault(color, glyph)
+        if first_glyph != glyph:
+            duplicates.append(f'{first_glyph!r} and {glyph!r} are both {color}')
+    if duplicates:
+        message = (
+            f'{sprite_file}: colors: {"; ".join(duplicates)}; every color in a palette is unique '
+            '(nudge one of each pair a shade on one channel, to a color the palette does not have)'
+        )
+        raise AssertionError(message)
+
+
 def check_animation_timings_survive_a_save_round_trip(
     *, sprite_file: Path, directory: Path
 ) -> None:
