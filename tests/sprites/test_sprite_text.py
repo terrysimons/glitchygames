@@ -455,6 +455,56 @@ def test_save_writes_the_text_and_refuses_other_formats(tmp_path):
         sprite.save(str(saved_file), 'png')
 
 
+def commented_engine_text():
+    """Return ANIMATED_TEXT as a save writes it, with a comment above its animation and inline.
+
+    Returns:
+        The text.
+
+    """
+    text = sprite_from_text(text=ANIMATED_TEXT, source_name='animated').to_text()
+    return text.replace('[[animation]]', '# Blink: two frames\n[[animation]]', 1).replace(
+        'name = "blink"', 'name = "blink"  # the game asks for it by name', 1
+    )
+
+
+def test_an_unchanged_save_over_its_file_keeps_the_file_byte_for_byte(tmp_path):
+    """Loading a commented file and saving it back changes nothing, comments included."""
+    sprite_file = tmp_path / 'blink.toml'
+    sprite_file.write_text(commented_engine_text(), encoding='utf-8')
+
+    SpriteFactory.load_sprite(filename=str(sprite_file)).save(str(sprite_file), 'toml')
+
+    assert sprite_file.read_text(encoding='utf-8') == commented_engine_text()
+
+
+def test_an_edited_save_over_its_file_changes_only_the_edited_line(tmp_path):
+    """A renamed sprite saved over its file changes the name line; every comment survives."""
+    sprite_file = tmp_path / 'blink.toml'
+    sprite_file.write_text(commented_engine_text(), encoding='utf-8')
+    sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
+    sprite.name = 'wink'
+
+    sprite.save(str(sprite_file), 'toml')
+
+    assert sprite_file.read_text(encoding='utf-8') == commented_engine_text().replace(
+        'name = "blink"', 'name = "wink"', 1
+    )
+
+
+def test_a_save_to_a_new_file_writes_the_new_file_layout(tmp_path):
+    """No file to keep: the save writes to_text(), the engine's layout without comments."""
+    sprite_file = tmp_path / 'blink.toml'
+    sprite_file.write_text(commented_engine_text(), encoding='utf-8')
+    sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
+    new_file = tmp_path / 'copy.toml'
+
+    sprite.save(str(new_file), 'toml')
+
+    assert new_file.read_text(encoding='utf-8') == sprite.to_text()
+    assert '#' not in sprite.to_text().replace('"#"', '').replace('\n#\n', '')
+
+
 def solid_surface(*, size, color):
     """Build a SRCALPHA surface of one color.
 

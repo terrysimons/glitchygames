@@ -12,6 +12,11 @@ from glitchygames.sprites import (
     Singleton,
     SingletonBitmappySprite,
 )
+from glitchygames.sprites.sprite_toml import (
+    parse_sprite_toml,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 from tests.interrupted_writes import cut_writes_short
 from tests.logged_messages import logged_message, logged_messages
 
@@ -509,7 +514,7 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
 
 
 def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
-    """The static writer (tomlkit) starts the file with the version 1 header."""
+    """The static save (the one sprite writer) starts the file with the version 1 header."""
     sprite = BitmappySprite(width=2, height=1, name='pair')
     sprite.pixels = [(255, 0, 0), (0, 0, 255)]
     saved_path = tmp_path / 'test.toml'
@@ -520,6 +525,39 @@ def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
         '[glitchygames]\nkind = "sprite"\nversion = 1\n'
     )
     assert BitmappySprite().inflate_from_file(str(saved_path))['name'] == 'pair'
+
+
+def test_a_static_save_is_the_one_sprite_writers_new_file_layout(tmp_path):
+    """No second layout: the static save writes what write_sprite_toml writes for its document."""
+    sprite = BitmappySprite(width=2, height=1, name='pair')
+    sprite.pixels = [(255, 0, 0), (0, 0, 255)]
+    saved_path = tmp_path / 'pair.toml'
+
+    sprite._save_static_only(str(saved_path))
+
+    assert saved_path.read_text(encoding='utf-8') == write_sprite_toml(data=sprite.deflate())
+
+
+def test_a_static_save_over_an_existing_file_keeps_its_comments(tmp_path):
+    """Saving over a commented file edits it: the comments survive, the pixels change."""
+    sprite = BitmappySprite(width=2, height=1, name='pair')
+    sprite.pixels = [(255, 0, 0), (0, 0, 255)]
+    saved_path = tmp_path / 'pair.toml'
+    sprite._save_static_only(str(saved_path))
+    commented = '# A pair of pixels\n' + saved_path.read_text(encoding='utf-8').replace(
+        '[colors]', '# Red, then blue\n[colors]', 1
+    )
+    saved_path.write_text(commented, encoding='utf-8')
+    sprite.pixels = [(0, 0, 255), (255, 0, 0)]
+
+    sprite._save_static_only(str(saved_path))
+
+    saved = saved_path.read_text(encoding='utf-8')
+    assert saved.startswith('# A pair of pixels\n[glitchygames]\n')
+    assert '# Red, then blue\n[colors]' in saved
+    assert parse_sprite_toml(text=saved, source_name='saved') == upgrade_sprite_document(
+        document=sprite.deflate(), source_name='deflated'
+    )
 
 
 def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_path):

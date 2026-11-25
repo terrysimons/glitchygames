@@ -2491,17 +2491,23 @@ kit for writing toml everywhere - one dependency." Every TOML the engine writes 
 dumping a dict (the owner: "We should retain comments in our writes"). Reading stays on the
 standard library's `tomllib`. In order:
 
-1. **Sprites first:** `tomlkit` replaces both sprite writers, the engine's hand-written
-   `write_sprite_toml` (`sprites/sprite_toml.py`) and `BitmappySprite`'s static save
-   (`sprites/bitmappy_sprite.py:469`, `tomli_w`), so there is one sprite writer and it keeps
-   comments. A prototype comes first: every sprite file round-trips byte for byte (the QuickLook
-   edge cases included), load and save speed measured against today's. Then QuickLook's
-   `player` and `soldier` goldens leave the writer round-trip known-failure list (their comments,
-   restored by hand in 588c87fb4, survive a save).
+1. **Sprites first (done, 2026-11-25):** one sprite writer, `write_sprite_toml(*, data,
+   original_text=None)` (`sprites/sprite_toml.py`, whose docstring holds the rules). A new file
+   (no `original_text`) is today's engine layout, byte for byte: every actual sprite file but the
+   commented goldens and the header-less `colors.toml` is its parsed document's new-file text
+   (`tests/test_workspace_sprite_files.py`). A save over an existing file edits that file's text
+   as a tomlkit document and changes only what changed, so comments, blank lines and order
+   survive and an unchanged document saves byte for byte; a one-line edit of every actual sprite
+   file changes that one line. `AnimatedSprite.save` and `BitmappySprite`'s static save (now the
+   one writer's layout, no second one) pass the replaced file's text
+   (`sprite_toml.text_to_save_over`); QuickLook's `player` and `soldier` goldens left the writer
+   round-trip known-failure list. Report:
+   `.superpowers/sdd/2026-11-23-engine-lighting-1-core/tomlkit-writer-report.md`.
 2. **Then every other TOML the project writes** (surveyed 2026-11-25), so `tomli_w` leaves the
    dependencies and every write keeps comments:
-   - **sound files:** `replay/tools/sound_tools.py:230` (`tomli_w`, the version 1 migration);
-   - **saved state:** `state/serializers.py:115` (`tomli_w`);
+   - **sound files:** `replay/tools/sound_tools.py:230` (the version 1 migration; now
+     `tomlkit.dumps` of a dict, so comments are not kept yet);
+   - **saved state:** `state/serializers.py:115` (now `tomlkit.dumps` of a dict);
    - **text-editing scripts:** `scripts/audit_hitboxes.py:386` (`insert_hitbox_into_toml`, string
      insertion into sprite files): an edit through tomlkit instead;
    - **the browser bundle's config:** `scripts/build_browser_bundle.py:877` (`pyscript.toml`,
@@ -2512,8 +2518,8 @@ standard library's `tomllib`. In order:
      `api/sprite_requests.py:178`). These write text produced elsewhere (the writer or a model);
      they follow once that text comes from the one writer, and model text is normalized through it
      before it is saved;
-   - **the generators** (`mascot_demo_art/owl_sprite.py:481`, Zombies' `art/build.py:96`) already
-     call `write_sprite_toml`, so they follow step 1 automatically.
+   - **the generators** (`mascot_demo_art/owl_sprite.py:481`, Zombies' `art/build.py:96`) call
+     `write_sprite_toml` for a new file, so they followed step 1 unchanged.
 
 ## Code quality
 

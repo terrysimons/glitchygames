@@ -24,6 +24,7 @@ The files are read from the source tree by path: nothing here imports a member.
 
 from __future__ import annotations
 
+import difflib
 import tomllib
 from pathlib import Path
 
@@ -438,7 +439,7 @@ def test_no_fully_transparent_color_stands_in_for_the_key(sprite_file):
 
 @pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
 def test_writer_round_trip_keeps_the_text(sprite_file):
-    """Parsing and writing an actual sprite file gives back its text (Task 5)."""
+    """Saving an actual sprite file's parsed document over its text gives back its text."""
     check_against_known_failures(
         known_failures=WRITER_ROUND_TRIP_KEEPS_THE_TEXT,
         name=repository_sprite_file_id(sprite_file),
@@ -446,6 +447,100 @@ def test_writer_round_trip_keeps_the_text(sprite_file):
             sprite_file=sprite_file
         ),
     )
+
+
+# QuickLook's two goldens carrying hand-written comments (restored in 588c87fb4): a save over
+# their text keeps them (test_writer_round_trip_keeps_the_text), but a new file has no comments
+FILES_WITH_HAND_WRITTEN_COMMENTS = frozenset({
+    'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
+    'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
+})
+# The writer's conservation invariant covers every actual sprite file but these: the new-file
+# layout has no comments, and the files a save does not keep (their own known-failure list)
+NEW_FILE_LAYOUT_SPRITE_FILES = [
+    sprite_file
+    for sprite_file in ACTUAL_SPRITE_FILES
+    if repository_sprite_file_id(sprite_file)
+    not in FILES_WITH_HAND_WRITTEN_COMMENTS | WRITER_ROUND_TRIP_KEEPS_THE_TEXT.paths
+]
+
+
+@pytest.mark.parametrize('sprite_file', NEW_FILE_LAYOUT_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_a_new_file_written_from_the_parsed_document_is_the_files_text(sprite_file):
+    """The writer's new-file layout (no original text) gives back every such file exactly."""
+    text = sprite_file.read_text(encoding='utf-8')
+    document = parse_sprite_toml(text=text, source_name=str(sprite_file))
+    assert write_sprite_toml(data=document) == text
+
+
+def test_the_quicklook_goldens_keep_their_comments_through_an_unchanged_save():
+    """Saving each golden's parsed document over its text gives the text, comments and all."""
+    for name in sorted(FILES_WITH_HAND_WRITTEN_COMMENTS):
+        text = (PROJECT_ROOT / name).read_text(encoding='utf-8')
+        assert text.count('\n#') >= 2, name
+        document = parse_sprite_toml(text=text, source_name=name)
+        assert write_sprite_toml(data=document, original_text=text) == text
+
+
+def _one_line_edit(document: dict) -> tuple[str, str]:
+    """Change one line's worth of a document in place: a pixel, else a color's red channel.
+
+    The pixel is the first glyph of the first row drawn in two glyphs or more, changed to
+    another glyph of its frame; a document with no such row (Bitmappy's colors.toml: one glyph
+    per frame) has its first color's red channel changed instead.
+
+    Returns:
+        The line before and after the change, as the file writes it.
+
+    """
+    sprite = document.get('sprite', {})
+    frames = [sprite] + [
+        frame for animation in document.get('animation', []) for frame in animation.get('frame', [])
+    ]
+    for frame in frames:
+        pixels = frame.get('pixels', '')
+        rows = pixels.split('\n')
+        for row_number, row in enumerate(rows):
+            other_glyphs = sorted(set(pixels) - {'\n', row[:1]})
+            if row and other_glyphs:
+                rows[row_number] = other_glyphs[0] + row[1:]
+                frame['pixels'] = '\n'.join(rows)
+                return row, rows[row_number]
+    color = next(iter(document['colors'].values()))
+    red = color['red']
+    color['red'] = red ^ 1
+    return f'red = {red}', f'red = {color["red"]}'
+
+
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_a_one_line_edit_saved_over_a_file_changes_only_that_line(sprite_file):
+    """Every actual file: one glyph (or channel) changed, the save changes that line alone.
+
+    A file without the header (version 0) also gains the header, as every save writes the
+    current version.
+    """
+    text = sprite_file.read_text(encoding='utf-8')
+    document = parse_sprite_toml(text=text, source_name=str(sprite_file))
+    old_line, new_line = _one_line_edit(document)
+    saved = write_sprite_toml(data=document, original_text=text)
+    assert parse_sprite_toml(text=saved, source_name='saved') == document
+    original_lines = text.split('\n')
+    saved_lines = saved.split('\n')
+    removed: list[str] = []
+    added: list[str] = []
+    # autojunk off: a large file's repeated pixel rows would otherwise be skipped as junk
+    matcher = difflib.SequenceMatcher(a=original_lines, b=saved_lines, autojunk=False)
+    for operation, original_start, original_end, saved_start, saved_end in matcher.get_opcodes():
+        if operation != 'equal':
+            removed.extend(original_lines[original_start:original_end])
+            added.extend(saved_lines[saved_start:saved_end])
+    header_lines = (
+        []
+        if sprite_toml.HEADER_TABLE in tomllib.loads(text)
+        else sprite_toml.sprite_header_text().split('\n')[:-1]
+    )
+    assert removed == [old_line]
+    assert sorted(added) == sorted([*header_lines, new_line])
 
 
 @pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)

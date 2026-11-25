@@ -1,23 +1,40 @@
 """A sprite file's text as data: parsed from TOML text and written back as TOML text.
 
-This module imports only the standard library (no pygame, no engine module) so it can be lifted
-into a pygame-free package unchanged. A sprite file is a TOML document; ``parse_sprite_toml``
-turns text into that document and ``write_sprite_toml`` turns a document into text in the
-layout the engine writes: a round trip keeps the same parsed sprite, not the same bytes.
+This module imports only the standard library and tomlkit (no pygame, no engine module) so it can
+be lifted into a pygame-free package unchanged. A sprite file is a TOML document;
+``parse_sprite_toml`` turns text into that document with the standard library's ``tomllib``, and
+``write_sprite_toml`` turns a document into text. The writer has two cases:
+
+- a new file (no ``original_text``): the document in the layout the engine writes, so parsing
+  a file in that layout and writing it gives back its text, byte for byte;
+- a save over an existing file (``original_text``, the file's text): the file's own text as a
+  tomlkit document, changed only where the document differs from it (the owner, 2026-11-25: "We
+  should retain comments in our writes"), so comments, blank lines and the file's order survive,
+  and an unchanged document saves byte for byte. New pieces (a frame, a color, a key) are
+  written in the engine's layout.
+
+tomlkit's own types stay inside the writer: everything parsed or returned is plain Python.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import difflib
 import math
 import tomllib
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, cast
 
+import tomlkit
+from tomlkit.container import Container
+from tomlkit.items import AoT, Item, Key, Table, Trivia, Whitespace
+from tomlkit.toml_document import TOMLDocument
+
 from glitchygames.file_header import HEADER_TABLE, make_header, read_file_header
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
 
 # The format version a sprite file is written in, and the version of a file with no header
 # (every sprite file written before versioning). Same names and rules as the sound format
@@ -435,12 +452,13 @@ def is_one_sprite(content: Mapping[str, bool]) -> bool:
     return not (content['has_sprite_pixels'] and animated)
 
 
-def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
-    """Write a sprite document as TOML text in the engine's layout.
+def write_sprite_toml(*, data: Mapping[str, Any], original_text: str | None = None) -> str:
+    """Write a sprite document as TOML text: a new file, or a save over an existing file's text.
 
-    The static layout is a ``[sprite]`` table with ``pixels``; an animated sprite is ``[sprite]``,
-    then each ``[[animation]]`` with its ``[[animation.frame]]`` tables. Then come ``[colors]`` in
-    the document's order, each ``[[transition]]`` and any other top-level table (a game's own),
+    **A new file** (no ``original_text``) is written in the engine's layout. The static layout
+    is a ``[sprite]`` table with ``pixels``; an animated sprite is ``[sprite]``, then each
+    ``[[animation]]`` with its ``[[animation.frame]]`` tables. Then come ``[colors]`` in the
+    document's order, each ``[[transition]]`` and any other top-level table (a game's own),
     written as it is. A key the document has is written, one it lacks is left out, so parsing the
     text gives the document back. A key the writer does not know inside the engine's own tables
     (it would be dropped) is refused with a ValueError naming each by its path
@@ -453,8 +471,32 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
     ``[[animation]]`` and ``[[transition]]`` must be arrays of tables. Dates, datetimes and times
     anywhere are written as TOML literals.
 
+    **A save over an existing file** (``original_text``: the text the sprite was loaded from)
+    starts from that text, read by tomlkit, and changes only what the document changes, so the
+    file's comments, blank lines and order survive (the owner, 2026-11-25: "We should retain
+    comments in our writes"):
+
+    - an unchanged document gives ``original_text`` back, byte for byte; a file without the
+      header (version 0) gains it, as every save writes the current version;
+    - a changed value is written in the engine's layout on its line, keeping the key's spelling
+      and its inline comment;
+    - a removed key or table goes with the comments above it; the comments above whatever
+      follows it stay there;
+    - a new key goes after the key the document puts before it, in the engine's layout (a
+      value of a table before its sub-tables, as TOML needs). A new key where a removed one was
+      (a renamed glyph in ``[colors]``) takes the removed key's place and the comments above it;
+    - tables stay where the file put them, whatever order the document has;
+    - the tables of an array (``[[animation]]``, ``[[animation.frame]]``, ``[[transition]]``)
+      are matched to the document's by content, so an added or removed frame leaves every other
+      frame's text, and the comments above it, as they were; a changed one is edited in place.
+      The comments above an array's first table stay with the array.
+
+    The saved text always parses back to the document: a file the edit cannot follow (a table
+    split across the file, dotted keys) is written as a new file instead, without its comments.
+
     Args:
         data: The sprite document (as ``parse_sprite_toml`` returns).
+        original_text: The text of the file the document is saved over, or None for a new file.
 
     Returns:
         The TOML text.
@@ -463,7 +505,8 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
         ValueError: If the engine's own tables hold an unknown key, a value of the wrong type or
             the wrong shape; one error names every problem by its path
             (``sprite.name``, ``colors.a.red``, ``animation[0].frame[1].pixels``). A value no
-            parse returns (an object) in a game's own table raises TypeError instead.
+            parse returns (an object) in a game's own table raises TypeError instead. An
+            ``original_text`` that is not valid TOML is a ValueError too.
 
     """
     # Writers always write the current version: an older or header-less document is converted
@@ -473,6 +516,19 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
     if problems:
         msg = 'Cannot write the sprite document: ' + '; '.join(problems)
         raise ValueError(msg)
+    new_file_text = _new_file_text(data=data)
+    if original_text is None:
+        return new_file_text
+    return _saved_over_text(data=data, new_file_text=new_file_text, original_text=original_text)
+
+
+def _new_file_text(*, data: Mapping[str, Any]) -> str:
+    """Write a checked, current-version sprite document in the engine's layout (a new file).
+
+    Returns:
+        The TOML text.
+
+    """
     # A value of the document's root must come before any table header, or it joins that table
     lines: list[str] = [
         f'{toml_key(key)} = {_inline_value(value)}\n'
@@ -499,6 +555,535 @@ def write_sprite_toml(*, data: Mapping[str, Any]) -> str:
         if key not in DOCUMENT_KEYS and isinstance(table, dict)
     )
     return ''.join(lines)
+
+
+def text_to_save_over(*, path: Path) -> str | None:
+    """Return the text of the file a save is about to replace, for ``write_sprite_toml``.
+
+    A save over an existing sprite file passes this as ``original_text``, so the file keeps its
+    comments, blank lines and order. Read in text mode, as the loader reads (any line ends).
+
+    Args:
+        path: The file the save writes.
+
+    Returns:
+        The file's text, or None when there is nothing to keep: no such file, or one that is
+        not UTF-8 TOML (it is replaced by a new file, as before).
+
+    """
+    try:
+        text = path.read_text(encoding='utf-8')
+        tomllib.loads(text)
+    except FileNotFoundError, IsADirectoryError, UnicodeDecodeError, tomllib.TOMLDecodeError:
+        return None
+    return text
+
+
+# One entry of a tomlkit container's body: a key and its item, or None and a comment or blank line
+type _Entry = tuple[Key | None, Item]
+# One key of a container with the comments and blank lines above it: (leading entries, key, item)
+type _Slot = tuple[list[_Entry], Key, Item]
+
+
+def _saved_over_text(*, data: Mapping[str, Any], new_file_text: str, original_text: str) -> str:
+    """Save a checked, current-version document over a file's text (write_sprite_toml's rules).
+
+    Returns:
+        The file's text changed only where the document differs from it, or the new-file text
+        for a file the edit cannot follow.
+
+    Raises:
+        ValueError: If the original text is not valid TOML.
+
+    """
+    try:
+        original_document = tomllib.loads(original_text)
+    except tomllib.TOMLDecodeError as error:
+        msg = f'the original sprite text is not valid TOML: {error}'
+        raise ValueError(msg) from error
+    # Nothing changed, the header included (a version 0 file gains it): the text, byte for byte
+    if original_document == data:
+        return original_text
+    # A file with no keys (empty, or only comments) keeps its comments above a new file's text
+    if not original_document:
+        kept_text = original_text if original_text.strip() else ''
+        if kept_text and not kept_text.endswith('\n'):
+            kept_text += '\n'
+        return kept_text + new_file_text
+    edited_text = _edited_text(data=data, new_file_text=new_file_text, original_text=original_text)
+    # The saved text must parse back to the document, whatever the file's shape
+    if edited_text is None or tomllib.loads(edited_text) != data:
+        return new_file_text
+    return edited_text
+
+
+def _edited_text(*, data: Mapping[str, Any], new_file_text: str, original_text: str) -> str | None:
+    """Edit the file's text, as a tomlkit document, into the document's text.
+
+    Both texts are normalized first (_normalized_entries): the comments and blank lines tomlkit
+    keeps at the end of a table belong to whatever follows it, so they move out of the table.
+    The new-file text supplies each new piece in the engine's layout.
+
+    Returns:
+        The edited text, or None for a file the edit cannot follow (_follows_the_edit).
+
+    """
+    original = tomlkit.parse(original_text)
+    if not _follows_the_edit(container=original):
+        return None
+    original_entries, original_tail = _normalized_entries(container=original)
+    layout_entries, _layout_tail = _normalized_entries(container=tomlkit.parse(new_file_text))
+    edited = TOMLDocument(parsed=True)
+    for key, item in [
+        *_merged_entries(original=original_entries, target=data, layout=layout_entries),
+        *original_tail,
+    ]:
+        edited.append(key, item)
+    return edited.as_string()
+
+
+def _follows_the_edit(*, container: Container) -> bool:
+    """Return whether the edit can follow a container: no dotted key and no table split in two.
+
+    A dotted key (``a.b = 1``) and a table split across the file (``[sprite]``, another table,
+    then ``[sprite.hitbox]``) put one key's content in several places of tomlkit's document.
+
+    Returns:
+        True when every key of the container and its tables appears once and is not dotted.
+
+    """
+    names: set[str] = set()
+    for key, item in container.body:
+        if key is None:
+            continue
+        if key.is_dotted() or key.key in names:
+            return False
+        names.add(key.key)
+        tables = item.body if isinstance(item, AoT) else [item] if isinstance(item, Table) else []
+        if not all(_follows_the_edit(container=table.value) for table in tables):
+            return False
+    return True
+
+
+def _normalized_entries(*, container: Container) -> tuple[list[_Entry], list[_Entry]]:
+    """Return a container's entries, each table's trailing comments and blank lines moved out.
+
+    tomlkit keeps the comments and blank lines between two tables at the end of the first; they
+    head the second. Each table's trailing run moves to just after the table, where it renders
+    the same text; after an array's table it moves into the next table's indent (an array holds
+    only tables). So every comment is above the key it heads, and a container's own trailing run
+    is returned apart (the document's end, or what follows a table).
+
+    Returns:
+        The entries without the trailing run, and the trailing run.
+
+    """
+    entries: list[_Entry] = []
+    for key, item in container.body:
+        if isinstance(item, Table):
+            table, tail = _normalized_table(table=item, indent=item.trivia.indent)
+            entries.append((key, table))
+            entries.extend(tail)
+        elif isinstance(item, AoT):
+            array, tail = _normalized_array(array=item)
+            entries.append((key, array))
+            entries.extend(tail)
+        else:
+            entries.append((key, item))
+    tail_start = len(entries)
+    while tail_start > 0 and entries[tail_start - 1][0] is None:
+        tail_start -= 1
+    return entries[:tail_start], entries[tail_start:]
+
+
+def _normalized_table(*, table: Table, indent: str) -> tuple[Table, list[_Entry]]:
+    """Return a table normalized (_normalized_entries), with the given indent, and its tail.
+
+    Returns:
+        The new table and the comments and blank lines that ended it.
+
+    """
+    entries, tail = _normalized_entries(container=table.value)
+    return _table_like(table=table, entries=entries, indent=indent), tail
+
+
+def _normalized_array(*, array: AoT) -> tuple[AoT, list[_Entry]]:
+    """Return an array of tables normalized, each table's tail in the next table's indent.
+
+    Returns:
+        The new array and the last table's tail.
+
+    """
+    tables: list[Table] = []
+    carried: list[_Entry] = []
+    for table in array.body:
+        normalized, carried_next = _normalized_table(
+            table=table, indent=_entries_text(entries=carried) + table.trivia.indent
+        )
+        tables.append(normalized)
+        carried = carried_next
+    return AoT(tables, name=array.name, parsed=True), carried
+
+
+def _entries_text(*, entries: Sequence[_Entry]) -> str:
+    """Return the text of comments and blank lines, as tomlkit renders them."""
+    return ''.join(item.as_string() for _key, item in entries)
+
+
+def _table_like(*, table: Table, entries: Sequence[_Entry], indent: str) -> Table:
+    """Return a new table like the given one (header, kind, comment) with these entries.
+
+    Returns:
+        The new table.
+
+    """
+    container = Container(parsed=True)
+    for key, item in entries:
+        container.append(key, item)
+    trivia = Trivia(
+        indent=indent,
+        comment_ws=table.trivia.comment_ws,
+        comment=table.trivia.comment,
+        trail=table.trivia.trail,
+    )
+    return Table(
+        container,
+        trivia,
+        is_aot_element=table.is_aot_element(),
+        is_super_table=table.is_super_table(),
+        name=table.name,
+        display_name=table.display_name,
+    )
+
+
+def _slots(*, entries: Sequence[_Entry]) -> list[_Slot]:
+    """Group a normalized container's entries by key, each with the entries above it.
+
+    Returns:
+        The slots, in order.
+
+    """
+    slots: list[_Slot] = []
+    leading: list[_Entry] = []
+    for key, item in entries:
+        if key is None:
+            leading.append((key, item))
+        else:
+            slots.append((leading, key, item))
+            leading = []
+    return slots
+
+
+def _is_table_or_array(item: Item) -> bool:
+    """Return whether an item is written under a header ([table] or [[array]]), not as a value."""
+    return isinstance(item, Table | AoT)
+
+
+def _merged_entries(
+    *, original: Sequence[_Entry], target: Mapping[str, Any], layout: Sequence[_Entry]
+) -> list[_Entry]:
+    """Edit a normalized container's entries into the target's (write_sprite_toml's rules).
+
+    Args:
+        original: The file's entries.
+        target: The document's table.
+        layout: The new-file layout's entries for the same table.
+
+    Returns:
+        The edited entries.
+
+    """
+    original_slots = _slots(entries=original)
+    layout_slots = _slots(entries=layout)
+    original_by_name = {slot[1].key: slot for slot in original_slots}
+    layout_by_name = {slot[1].key: slot for slot in layout_slots}
+    merged: list[_Slot] = []
+    # The new keys that took a removed key's place, with the comments above it
+    inherited: set[str] = set()
+    new_in_run: list[_Slot] = []
+    removed_in_run: list[_Slot] = []
+    for name in _merged_order(original_slots=original_slots, target=target):
+        if name not in target:
+            removed_in_run.append(original_by_name[name])
+        elif name not in original_by_name:
+            new_in_run.append(layout_by_name[name])
+        else:
+            merged.extend(
+                _slots_of_a_run(new=new_in_run, removed=removed_in_run, inherited=inherited)
+            )
+            new_in_run, removed_in_run = [], []
+            merged.append(
+                _merged_slot(
+                    original=original_by_name[name],
+                    target=target[name],
+                    layout=layout_by_name[name],
+                )
+            )
+    merged.extend(_slots_of_a_run(new=new_in_run, removed=removed_in_run, inherited=inherited))
+    # A table's values come before its sub-tables, or they would join the last sub-table
+    merged = [slot for slot in merged if not _is_table_or_array(slot[2])] + [
+        slot for slot in merged if _is_table_or_array(slot[2])
+    ]
+    merged = _first_slot_settled(
+        merged=merged,
+        original_slots=original_slots,
+        layout_slots=layout_slots,
+        inherited=inherited,
+    )
+    return [entry for leading, key, item in merged for entry in (*leading, (key, item))]
+
+
+def _merged_order(*, original_slots: Sequence[_Slot], target: Mapping[str, Any]) -> list[str]:
+    """Return the keys of an edited container in order, the removed ones still in their places.
+
+    Every original key keeps the file's order; each new key goes after the nearest key the target
+    puts before it (first when there is none).
+
+    Returns:
+        The key names.
+
+    """
+    order = [key.key for _leading, key, _item in original_slots]
+    target_names = list(target)
+    for position, name in enumerate(target_names):
+        if name not in order:
+            earlier = set(target_names[:position])
+            order.insert(
+                max(
+                    (index + 1 for index, placed in enumerate(order) if placed in earlier),
+                    default=0,
+                ),
+                name,
+            )
+    return order
+
+
+def _slots_of_a_run(
+    *, new: Sequence[_Slot], removed: Sequence[_Slot], inherited: set[str]
+) -> list[_Slot]:
+    """Return the new keys of a run of new and removed keys between two kept ones.
+
+    The n-th new key takes the n-th removed key's place and the comments above it (a renamed
+    glyph), and is added to ``inherited``; the other new keys keep the layout's lines above them.
+
+    Returns:
+        The new keys' slots.
+
+    """
+    slots: list[_Slot] = []
+    for index, (layout_leading, key, item) in enumerate(new):
+        leading = layout_leading
+        if index < len(removed):
+            leading = removed[index][0]
+            inherited.add(key.key)
+        slots.append((leading, key, item))
+    return slots
+
+
+def _merged_slot(*, original: _Slot, target: object, layout: _Slot) -> _Slot:
+    """Edit a kept key's slot: its item edited (_merged_item), the lines above it kept.
+
+    Returns:
+        The slot: the file's spelling of the key and the lines above it, unless the value became
+        a table or the other way round; it then moves (values come first), keyed and spaced as
+        the layout does (a table's key has no ' = ').
+
+    """
+    leading, key, item = original
+    layout_leading, layout_key, layout_item = layout
+    merged_item = _merged_item(original=item, target=target, layout=layout_item)
+    if _is_table_or_array(merged_item) != _is_table_or_array(item):
+        return layout_leading, layout_key, merged_item
+    return leading, key, merged_item
+
+
+def _first_slot_settled(
+    *,
+    merged: list[_Slot],
+    original_slots: Sequence[_Slot],
+    layout_slots: Sequence[_Slot],
+    inherited: set[str],
+) -> list[_Slot]:
+    """Keep a container's opening comments first when its first key is new or was removed.
+
+    A new first key goes below the comments that opened the container (a version 0 file's
+    first comment stays above the header it gains), with the layout's gap after it. A key that
+    becomes first because the keys above it were removed drops the blank lines that separated
+    it from them, taking the original first key's.
+
+    Returns:
+        The slots, the first two settled.
+
+    """
+    if not merged or not original_slots:
+        return merged
+    first_leading, first_key, first_item = merged[0]
+    original_first = original_slots[0]
+    original_names = {key.key for _leading, key, _item in original_slots}
+    if first_key.key not in original_names:
+        rest = merged[1:]
+        if first_key.key in inherited or not rest or rest[0][1] is not original_first[1]:
+            return merged
+        layout_names = [key.key for _leading, key, _item in layout_slots]
+        following = layout_slots[layout_names.index(first_key.key) + 1 :]
+        gap = following[0][0] if following else []
+        _second_leading, second_key, second_item = rest[0]
+        return [
+            ([*original_first[0], *first_leading], first_key, first_item),
+            (list(gap), second_key, second_item),
+            *rest[1:],
+        ]
+    if first_key is original_first[1]:
+        return merged
+    kept_leading = _without_leading_blank_entries(entries=first_leading)
+    opening_blank = original_first[0][
+        : len(original_first[0]) - len(_without_leading_blank_entries(entries=original_first[0]))
+    ]
+    return [([*opening_blank, *kept_leading], first_key, first_item), *merged[1:]]
+
+
+def _without_leading_blank_entries(*, entries: Sequence[_Entry]) -> list[_Entry]:
+    """Return the entries after the blank lines that start them.
+
+    Returns:
+        The entries from the first comment on.
+
+    """
+    start = 0
+    while start < len(entries) and isinstance(entries[start][1], Whitespace):
+        start += 1
+    return list(entries[start:])
+
+
+def _without_leading_blank_lines(*, text: str) -> str:
+    """Return an indent's text after the blank lines that start it.
+
+    Returns:
+        The text from the first line that is not blank.
+
+    """
+    lines = text.splitlines(keepends=True)
+    start = 0
+    while start < len(lines) and lines[start].endswith('\n') and not lines[start].strip():
+        start += 1
+    return ''.join(lines[start:])
+
+
+def _same_value(*, first: object, second: object) -> bool:
+    """Return whether two plain values are the same TOML value (a bool is no integer, 1.0 no 1).
+
+    Tables compare by their keys and values, in any order: a file's order is kept.
+
+    Returns:
+        True when they are the same.
+
+    """
+    if type(first) is not type(second):
+        return False
+    if isinstance(first, dict):
+        first_table = cast('dict[str, object]', first)
+        second_table = cast('dict[str, object]', second)
+        return first_table.keys() == second_table.keys() and all(
+            _same_value(first=value, second=second_table[key]) for key, value in first_table.items()
+        )
+    if isinstance(first, list):
+        first_items = cast('list[object]', first)
+        second_items = cast('list[object]', second)
+        return len(first_items) == len(second_items) and all(
+            _same_value(first=one, second=other)
+            for one, other in zip(first_items, second_items, strict=True)
+        )
+    return first == second
+
+
+def _merged_item(*, original: Item, target: object, layout: Item) -> Item:
+    """Edit one item into the target value: kept when the same, edited inside, or replaced.
+
+    Returns:
+        The original item when unchanged, a table or array edited in place, or else the
+        layout's item with the original's inline comment.
+
+    """
+    if _same_value(first=original.unwrap(), second=target):
+        return original
+    if isinstance(original, Table) and isinstance(layout, Table):
+        return _merged_table(
+            original=original, target=cast('Mapping[str, Any]', target), layout=layout
+        )
+    if isinstance(original, AoT) and isinstance(layout, AoT):
+        return _merged_array(
+            original=original, target=cast('list[Mapping[str, Any]]', target), layout=layout
+        )
+    if not _is_table_or_array(original) and not _is_table_or_array(layout):
+        # The key's inline comment stays on its line (layout is this save's own parse)
+        layout.trivia.comment_ws = original.trivia.comment_ws
+        layout.trivia.comment = original.trivia.comment
+    return layout
+
+
+def _merged_table(*, original: Table, target: Mapping[str, Any], layout: Table) -> Table:
+    """Edit a normalized table into the target table, keeping its header and indent.
+
+    Returns:
+        The edited table.
+
+    """
+    entries = _merged_entries(original=original.value.body, target=target, layout=layout.value.body)
+    return _table_like(table=original, entries=entries, indent=original.trivia.indent)
+
+
+def _merged_array(*, original: AoT, target: list[Mapping[str, Any]], layout: AoT) -> AoT:
+    """Edit an array of tables into the target's tables, matching them by content.
+
+    Unchanged tables are kept, changed ones edited in place, removed ones dropped (with the
+    comments above them) and new ones written in the layout. A table that becomes first takes
+    the original first table's indent; a new first table puts the layout's gap after it.
+
+    Returns:
+        The edited array.
+
+    """
+    original_tables = list(original.body)
+    layout_tables = list(layout.body)
+    matcher = difflib.SequenceMatcher(
+        a=[repr(table.unwrap()) for table in original_tables],
+        b=[repr(table) for table in target],
+        autojunk=False,
+    )
+    tables: list[Table] = []
+    from_original: list[bool] = []
+    for operation, original_start, original_end, target_start, target_end in matcher.get_opcodes():
+        if operation == 'equal':
+            tables.extend(original_tables[original_start:original_end])
+            from_original.extend([True] * (original_end - original_start))
+            continue
+        paired = min(original_end - original_start, target_end - target_start)
+        for offset in range(paired):
+            tables.append(
+                _merged_table(
+                    original=original_tables[original_start + offset],
+                    target=target[target_start + offset],
+                    layout=layout_tables[target_start + offset],
+                )
+            )
+            from_original.append(True)
+        new_tables = layout_tables[target_start + paired : target_end]
+        tables.extend(new_tables)
+        from_original.extend([False] * len(new_tables))
+    first_indent = original_tables[0].trivia.indent
+    if from_original[0] and tables[0].trivia.indent != first_indent:
+        # A table that becomes first: its own comments, after the first table's indent
+        tables[0] = _table_like(
+            table=tables[0],
+            entries=tables[0].value.body,
+            indent=first_indent + _without_leading_blank_lines(text=tables[0].trivia.indent),
+        )
+    elif not from_original[0] and len(tables) > 1 and from_original[1]:
+        gap = layout_tables[1].trivia.indent if len(layout_tables) > 1 else ''
+        tables[1] = _table_like(
+            table=tables[1], entries=tables[1].value.body, indent=gap + tables[1].trivia.indent
+        )
+    return AoT(tables, name=original.name, parsed=True)
 
 
 def split_sprite_text(*, text: str) -> list[str]:

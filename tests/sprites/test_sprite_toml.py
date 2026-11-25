@@ -1,10 +1,12 @@
 """Tests for sprite_toml: a sprite file's text as data, parsed and written."""
 
 import ast
+import difflib
 import re
 import sys
 from pathlib import Path
 from types import MappingProxyType
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -19,6 +21,9 @@ from glitchygames.sprites.sprite_toml import (
     upgrade_sprite_document,
     write_sprite_toml,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 # The header every parsed or written sprite document carries
 CURRENT_HEADER = {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
@@ -212,12 +217,13 @@ def test_a_document_without_colors_or_transitions_writes_neither():
     }
 
 
-def test_the_module_imports_only_the_standard_library():
-    """The module may be lifted into a pygame-free package: standard library only."""
+def test_the_module_imports_only_the_standard_library_and_tomlkit():
+    """The module may be lifted into a pygame-free package: standard library and tomlkit only."""
     module = ast.parse(Path(sprite_toml.__file__).read_text(encoding='utf-8'))
     imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
-    # glitchygames.file_header is the one other module it may import: it is standard library only
-    assert imported <= set(sys.stdlib_module_names) | {'__future__', 'glitchygames'}
+    # glitchygames.file_header is the one other module it may import: it is standard library
+    # only. tomlkit, pure Python, is the one TOML writer (the owner, 2026-11-25)
+    assert imported <= set(sys.stdlib_module_names) | {'__future__', 'glitchygames', 'tomlkit'}
     glitchygames_imports = {
         node.module
         for node in ast.walk(module)
@@ -816,3 +822,453 @@ def test_a_split_frame_carries_the_header():
     """The single-image texts split_sprite_text writes are sprite files too."""
     (only,) = split_sprite_text(text=VERSION_ZERO_TEXT)
     assert only.startswith(HEADER_TEXT)
+
+
+# A sprite file in the writer's layout with comments everywhere a person puts them: above the
+# file, inline, above an animation, a frame, a color and the transitions, and at the end
+COMMENTED_SPRITE_TEXT = '''\
+# A walker: two animations (this comment heads the file)
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "walker"  # the name the game asks for
+description = """walks"""
+
+[sprite.hitbox]
+offset_x = 0
+offset_y = 0
+width = 2
+height = 2
+
+# Idle: two frames
+[[animation]]
+namespace = "idle"
+frame_interval = 0.5
+loop = true
+
+[[animation.frame]]
+namespace = "idle"
+frame_index = 0
+pixels = """
+ab
+ba
+"""
+
+# The second idle frame blinks
+[[animation.frame]]
+namespace = "idle"
+frame_index = 1
+pixels = """
+ba
+ab
+"""
+
+# Run: one frame
+[[animation]]
+namespace = "run"
+frame_interval = 0.1
+loop = false
+
+[[animation.frame]]
+namespace = "run"
+frame_index = 0
+pixels = """
+aa
+bb
+"""
+
+[colors]
+# White first
+[colors."a"]
+red = 255
+green = 255
+blue = 255
+
+[colors."b"]
+red = 0
+green = 0
+blue = 0
+
+
+# Transitions follow the colors
+[[transition]]
+from = "idle"
+to = "run"
+# The end of the file
+'''
+
+
+def comment_lines(text: str) -> list[str]:
+    """Return the lines of a text holding a comment (the test texts use no '#' glyph)."""
+    return [line for line in text.split('\n') if '#' in line]
+
+
+def changed_lines(before: str, after: str) -> tuple[list[str], list[str]]:
+    """Return the lines a save removed and the lines it added, each in order."""
+    differences = list(difflib.ndiff(before.split('\n'), after.split('\n')))
+    removed = [line[2:] for line in differences if line.startswith('- ')]
+    added = [line[2:] for line in differences if line.startswith('+ ')]
+    return removed, added
+
+
+def saved_over(*, edit: Callable[[dict[str, Any]], None], text: str = COMMENTED_SPRITE_TEXT) -> str:
+    """Parse the text, apply the edit to the document, save it over the text and check it.
+
+    Returns:
+        The saved text, which parses back to the edited document.
+
+    """
+    document = parse_sprite_toml(text=text, source_name='test')
+    edit(document)
+    saved = write_sprite_toml(data=document, original_text=text)
+    assert type(saved) is str
+    assert parse_sprite_toml(text=saved, source_name='saved') == document
+    return saved
+
+
+def test_saving_an_unchanged_document_over_its_text_keeps_every_byte():
+    """No edit, no change: comments, blank lines and order all survive byte for byte."""
+    assert saved_over(edit=lambda _document: None) == COMMENTED_SPRITE_TEXT
+
+
+def test_a_changed_value_changes_only_its_line_and_keeps_its_inline_comment():
+    """The new name replaces the old on its line; the inline comment stays on it."""
+
+    def rename(document: dict[str, Any]) -> None:
+        document['sprite']['name'] = 'runner'
+
+    saved = saved_over(edit=rename)
+    assert changed_lines(COMMENTED_SPRITE_TEXT, saved) == (
+        ['name = "walker"  # the name the game asks for'],
+        ['name = "runner"  # the name the game asks for'],
+    )
+
+
+def test_a_removed_key_removes_only_its_line():
+    """Dropping the description removes its one line and nothing else."""
+
+    def drop_description(document: dict[str, Any]) -> None:
+        del document['sprite']['description']
+
+    saved = saved_over(edit=drop_description)
+    assert changed_lines(COMMENTED_SPRITE_TEXT, saved) == (['description = """walks"""'], [])
+
+
+def test_a_removed_table_removes_its_lines_and_keeps_the_comment_below_it():
+    """Dropping the sprite's hitbox removes its table; the animation's comment stays above it."""
+
+    def drop_hitbox(document: dict[str, Any]) -> None:
+        del document['sprite']['hitbox']
+
+    saved = saved_over(edit=drop_hitbox)
+    hitbox_table = '[sprite.hitbox]\noffset_x = 0\noffset_y = 0\nwidth = 2\nheight = 2\n\n'
+    assert saved == COMMENTED_SPRITE_TEXT.replace(hitbox_table, '')
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+
+
+def test_an_added_frame_is_written_in_the_layout_and_every_comment_survives():
+    """A new run frame lands after the last run frame, in the layout; nothing else moves."""
+
+    def add_frame(document: dict[str, Any]) -> None:
+        document['animation'][1]['frame'].append({
+            'namespace': 'run',
+            'frame_index': 1,
+            'pixels': 'bb\naa\n',
+        })
+
+    saved = saved_over(edit=add_frame)
+    new_frame = (
+        '[[animation.frame]]\nnamespace = "run"\nframe_index = 1\npixels = """\nbb\naa\n"""\n\n'
+    )
+    assert saved == COMMENTED_SPRITE_TEXT.replace(
+        'aa\nbb\n"""\n\n[colors]', f'aa\nbb\n"""\n\n{new_frame}[colors]'
+    )
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+
+
+def test_a_removed_first_frame_keeps_the_next_frames_comment():
+    """Dropping idle's first frame removes its lines; the blinking frame keeps its comment."""
+
+    def drop_first_frame(document: dict[str, Any]) -> None:
+        del document['animation'][0]['frame'][0]
+
+    saved = saved_over(edit=drop_first_frame)
+    first_frame = (
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\npixels = """\nab\nba\n"""\n\n'
+    )
+    assert saved == COMMENTED_SPRITE_TEXT.replace(first_frame, '')
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+
+
+def test_a_removed_frame_takes_its_own_comment_and_keeps_the_next_animations():
+    """A frame's comment above it goes with the frame; the comment heading run stays."""
+
+    def drop_second_frame(document: dict[str, Any]) -> None:
+        del document['animation'][0]['frame'][1]
+
+    saved = saved_over(edit=drop_second_frame)
+    removed, added = changed_lines(COMMENTED_SPRITE_TEXT, saved)
+    assert '# The second idle frame blinks' in removed
+    assert added == []
+    assert comment_lines(saved) == [
+        line
+        for line in comment_lines(COMMENTED_SPRITE_TEXT)
+        if line != '# The second idle frame blinks'
+    ]
+    assert 'ab\nba\n"""\n\n# Run: one frame\n[[animation]]' in saved
+
+
+def test_a_renamed_key_glyph_changes_its_color_header_and_pixel_rows_only():
+    """Renaming a to █ in [colors] and the pixels changes those lines, in place."""
+
+    def rename_glyph(document: dict[str, Any]) -> None:
+        colors = document['colors']
+        document['colors'] = {
+            ('█' if glyph == 'a' else glyph): color for glyph, color in colors.items()
+        }
+        for animation in document['animation']:
+            for frame in animation['frame']:
+                frame['pixels'] = frame['pixels'].replace('a', '█')
+
+    saved = saved_over(edit=rename_glyph)
+    removed, added = changed_lines(COMMENTED_SPRITE_TEXT, saved)
+    assert removed == ['ab', 'ba', 'ba', 'ab', 'aa', '[colors."a"]']
+    assert added == ['█b', 'b█', 'b█', '█b', '██', '[colors."█"]']
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+    assert '[colors]\n# White first\n[colors."█"]\n' in saved
+
+
+def test_a_table_where_the_file_put_it_stays_there():
+    """A file with [colors] above [sprite] keeps that order; the edit changes only its line."""
+    sprite_part, colors_part = COMMENTED_SPRITE_TEXT.split('[colors]\n')
+    colors_block, transitions_block = colors_part.split('\n\n\n')
+    header_part, sprite_rest = sprite_part.split('[sprite]\n')
+    colors_first = (
+        f'{header_part}[colors]\n{colors_block}\n\n[sprite]\n{sprite_rest}\n{transitions_block}'
+    )
+
+    def recolor(document: dict[str, Any]) -> None:
+        document['colors']['b']['red'] = 9
+
+    saved = saved_over(edit=recolor, text=colors_first)
+    assert changed_lines(colors_first, saved) == (['red = 0'], ['red = 9'])
+    assert saved.index('[colors]') < saved.index('[sprite]')
+
+
+def test_a_version_zero_file_gains_the_header_and_keeps_its_comments():
+    """A save writes the current version: the header is added, nothing else changes."""
+    version_zero = COMMENTED_SPRITE_TEXT.replace(
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n', ''
+    )
+    saved = saved_over(edit=lambda _document: None, text=version_zero)
+    removed, added = changed_lines(version_zero, saved)
+    assert removed == []
+    assert added == ['[glitchygames]', 'kind = "sprite"', 'version = 1', '']
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+
+
+def test_a_static_sprite_made_animated_keeps_its_comments():
+    """Pixels leave [sprite] and an animation arrives; every comment survives."""
+    static_text = (
+        '# A dot\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "dot"  # one pixel\npixels = """\na\n"""\n\n'
+        '# The only color\n[colors]\n[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n\n'
+    )
+
+    def animate(document: dict[str, Any]) -> None:
+        pixels = document['sprite'].pop('pixels')
+        document['animation'] = [{'namespace': 'idle', 'frame': [{'pixels': pixels}]}]
+        document['colors'] = document.pop('colors')
+
+    saved = saved_over(edit=animate, text=static_text)
+    assert comment_lines(saved) == comment_lines(static_text)
+    assert saved.index('[[animation]]') < saved.index('# The only color')
+
+
+def test_a_root_value_added_to_a_file_goes_above_every_table():
+    """A value of the document's root must come before the first table, or it joins it."""
+
+    def add_setting(document: dict[str, Any]) -> None:
+        document['game_setting'] = 3
+
+    saved = saved_over(edit=add_setting)
+    assert saved.startswith('# A walker: two animations (this comment heads the file)\n')
+    assert saved.index('game_setting = 3') < saved.index('[glitchygames]')
+
+
+def test_an_array_emptied_is_written_as_an_empty_array():
+    """No frames left: the array has no tables to write, so it is an empty array value."""
+
+    def drop_run_frames(document: dict[str, Any]) -> None:
+        document['animation'][1]['frame'] = []
+
+    saved = saved_over(edit=drop_run_frames)
+    assert 'frame = []' in saved
+    assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
+
+
+def test_original_text_that_is_not_toml_is_refused():
+    """The text a save starts from must be TOML; the error names it."""
+    with pytest.raises(ValueError, match='the original sprite text is not valid TOML'):
+        write_sprite_toml(data={'sprite': {'name': 'x'}}, original_text='[sprite\n')
+
+
+def test_a_document_the_writer_refuses_is_refused_over_original_text_too():
+    """Saving over a file checks the document exactly as a new file does."""
+    with pytest.raises(ValueError, match=r'unknown key sprite\.extra'):
+        write_sprite_toml(
+            data={'sprite': {'name': 'x', 'extra': 1}}, original_text=COMMENTED_SPRITE_TEXT
+        )
+
+
+def test_a_file_with_no_keys_keeps_its_comments_above_the_new_file_text():
+    """An empty file gives the new-file text; a comments-only file keeps them above it."""
+    document = parse_sprite_toml(text=COMMENTED_SPRITE_TEXT, source_name='test')
+    new_file_text = write_sprite_toml(data=document)
+    assert write_sprite_toml(data=document, original_text='') == new_file_text
+    assert write_sprite_toml(data=document, original_text='\n\n') == new_file_text
+    assert write_sprite_toml(data=document, original_text='# draft') == (
+        f'# draft\n{new_file_text}'
+    )
+
+
+@pytest.mark.parametrize(
+    'original_text',
+    [
+        pytest.param(
+            '[sprite]\nname = "x"\n\n[colors."a"]\nred = 1\n\n[sprite.hitbox]\nwidth = 1\n',
+            id='a table split across the file',
+        ),
+        pytest.param('# kept?\n[sprite]\nname = "x"\nhitbox.width = 1\n', id='a dotted key'),
+    ],
+)
+def test_a_file_the_edit_cannot_follow_is_written_as_a_new_file(original_text):
+    """Out-of-order tables and dotted keys: the save is the new-file text, still parsing back."""
+    document = parse_sprite_toml(text=original_text, source_name='test')
+    document['sprite']['name'] = 'y'
+    saved = write_sprite_toml(data=document, original_text=original_text)
+    assert saved == write_sprite_toml(data=document)
+
+
+def test_colors_without_their_own_header_are_edited_in_place():
+    """[colors."a"] tables with no [colors] line above: a color edit changes only its line."""
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "x"\npixels = """\nab\n"""\n\n'
+        '# Two colors\n[colors."a"]\nred = 1\ngreen = 1\nblue = 1\n\n'
+        '[colors."b"]\nred = 2\ngreen = 2\nblue = 2\n'
+    )
+
+    def recolor(document: dict[str, Any]) -> None:
+        document['colors']['b']['green'] = 7
+
+    saved = saved_over(edit=recolor, text=text)
+    assert saved == text.replace('green = 2', 'green = 7')
+
+
+def test_a_new_color_lands_after_the_one_the_document_puts_before_it():
+    """A glyph added between two others is written there, in the layout, the rest unchanged."""
+
+    def add_color(document: dict[str, Any]) -> None:
+        colors = document['colors']
+        document['colors'] = {
+            'a': colors['a'],
+            'c': {'red': 1, 'green': 2, 'blue': 3},
+            'b': colors['b'],
+        }
+
+    saved = saved_over(edit=add_color)
+    assert saved == COMMENTED_SPRITE_TEXT.replace(
+        'blue = 255\n\n[colors."b"]',
+        'blue = 255\n\n[colors."c"]\nred = 1\ngreen = 2\nblue = 3\n\n[colors."b"]',
+    )
+
+
+def test_a_frame_added_first_puts_the_layouts_gap_before_the_old_first():
+    """A new first frame: the old first frame follows it after a blank line, as the layout has."""
+
+    def add_first_frame(document: dict[str, Any]) -> None:
+        document['animation'][1]['frame'].insert(0, {'namespace': 'run', 'pixels': 'bb\nbb\n'})
+
+    saved = saved_over(edit=add_first_frame)
+    assert saved == COMMENTED_SPRITE_TEXT.replace(
+        'loop = false\n\n[[animation.frame]]\nnamespace = "run"\nframe_index = 0',
+        'loop = false\n\n[[animation.frame]]\nnamespace = "run"\npixels = """\nbb\nbb\n"""\n\n'
+        '[[animation.frame]]\nnamespace = "run"\nframe_index = 0',
+    )
+
+
+def test_a_removed_first_key_lets_the_next_key_open_the_table():
+    """Dropping a table's first key: the next one takes its place, no blank line opened above."""
+    text = '[sprite]\nname = "x"\n\n# the description\ndescription = "d"\n'
+
+    def drop_name(document: dict[str, Any]) -> None:
+        del document['sprite']['name']
+
+    saved = saved_over(edit=drop_name, text=text)
+    assert saved == (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\n# the description\ndescription = "d"\n'
+    )
+
+
+def test_a_value_that_becomes_a_table_is_written_under_its_own_header():
+    """A game's own value replaced by a table: the table goes after the values, keyed anew."""
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "x"\n\n[game]\nspeed = 1  # pixels a frame\nlevel = 2\n'
+    )
+
+    def make_speed_a_table(document: dict[str, Any]) -> None:
+        document['game']['speed'] = {'x': 1, 'y': 2}
+
+    saved = saved_over(edit=make_speed_a_table, text=text)
+    assert saved.endswith('[game]\nlevel = 2\n\n[game.speed]\nx = 1\ny = 2\n')
+
+
+def test_text_to_save_over_reads_a_sprite_file_and_nothing_else(tmp_path):
+    """The file's text, or None: no file, a folder, bytes that are not UTF-8, text not TOML."""
+    sprite_file = tmp_path / 'sprite.toml'
+    sprite_file.write_text(COMMENTED_SPRITE_TEXT, encoding='utf-8')
+    assert sprite_toml.text_to_save_over(path=sprite_file) == COMMENTED_SPRITE_TEXT
+    assert sprite_toml.text_to_save_over(path=tmp_path / 'missing.toml') is None
+    assert sprite_toml.text_to_save_over(path=tmp_path) is None
+    not_utf8 = tmp_path / 'latin1.toml'
+    not_utf8.write_bytes(b'name = "\xe9"\n')
+    assert sprite_toml.text_to_save_over(path=not_utf8) is None
+    not_toml = tmp_path / 'broken.toml'
+    not_toml.write_text('[sprite\n', encoding='utf-8')
+    assert sprite_toml.text_to_save_over(path=not_toml) is None
+
+
+def test_every_color_removed_leaves_the_colors_table_empty():
+    """No glyph left: [colors] stays, empty, with the comment above the transitions after it."""
+
+    def drop_colors(document: dict[str, Any]) -> None:
+        document['colors'] = {}
+
+    saved = saved_over(edit=drop_colors)
+    assert '[colors]\n\n\n# Transitions follow the colors\n[[transition]]' in saved
+    assert comment_lines(saved) == [
+        line for line in comment_lines(COMMENTED_SPRITE_TEXT) if line != '# White first'
+    ]
+
+
+def test_colors_added_to_an_empty_colors_table_are_written_in_the_layout():
+    """An empty [colors] gains a glyph under it; the comment that ended the table follows."""
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "x"\npixels = """\na\n"""\n\n[colors]\n# none yet\n'
+    )
+
+    def add_color(document: dict[str, Any]) -> None:
+        document['colors']['a'] = {'red': 1, 'green': 2, 'blue': 3}
+
+    saved = saved_over(edit=add_color, text=text)
+    assert saved == text.replace(
+        '[colors]\n# none yet\n',
+        '[colors]\n[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n# none yet\n',
+    )

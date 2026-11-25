@@ -1270,11 +1270,12 @@ def check_no_fully_transparent_color_stands_in_for_the_key(*, sprite_file: Path)
 
 
 def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
-    """Check that parsing a sprite file and writing it back gives its text, character for character.
+    """Check that parsing a sprite file and saving it over its text gives its text, exactly.
 
-    ``parse_sprite_toml`` then ``write_sprite_toml``: the file is in the writer's own layout, so
-    a later conversion's diff shows only what it changes. The text is read in text mode, so line
-    ends do not count (the repository checks out text in each platform's line ends:
+    ``parse_sprite_toml`` then ``write_sprite_toml(data=..., original_text=text)``, the save a
+    loaded sprite makes: so a later conversion's diff shows only what it changes, comments kept.
+    A file without the current header fails (a save adds it). The text is read in text mode, so
+    line ends do not count (the repository checks out text in each platform's line ends:
     ``.gitattributes``); everything else does.
 
     Args:
@@ -1286,7 +1287,9 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
 
     """
     text = sprite_file.read_text(encoding='utf-8')
-    written = write_sprite_toml(data=parse_sprite_toml(text=text, source_name=str(sprite_file)))
+    written = write_sprite_toml(
+        data=parse_sprite_toml(text=text, source_name=str(sprite_file)), original_text=text
+    )
     if written == text:
         return
     original_lines = text.split('\n')
@@ -1306,9 +1309,9 @@ def check_writer_round_trip_keeps_the_text(*, sprite_file: Path) -> None:
         return lines[line_number - 1] if line_number <= len(lines) else '<end of file>'
 
     message = (
-        f'{sprite_file}:{line_number}: the writer writes {line_at(written_lines)!r} where the '
-        f"file has {line_at(original_lines)!r} (every actual sprite file is in the writer's "
-        'layout: parse_sprite_toml then write_sprite_toml gives back its text)'
+        f'{sprite_file}:{line_number}: a save writes {line_at(written_lines)!r} where the '
+        f'file has {line_at(original_lines)!r} (every actual sprite file survives a save over '
+        'its text unchanged: parse_sprite_toml then write_sprite_toml with the text gives it back)'
     )
     raise AssertionError(message)
 

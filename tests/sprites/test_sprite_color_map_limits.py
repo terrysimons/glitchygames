@@ -330,7 +330,7 @@ class TestCharacterLimitEnforcement:
         # Check that universal characters are used
         content = toml_file.read_text(encoding='utf-8')
         assert '[colors."."]' in content  # Black should map to '.'
-        assert '[colors.a]' in content  # Red should map to 'a'
+        assert '[colors."a"]' in content  # Red should map to 'a'
 
     def test_character_limit_performance(self, mocker):
         """Test that character limit enforcement is efficient."""
@@ -398,7 +398,7 @@ class TestCharacterLimitEnforcement:
         assert 'name = "test_consistency"' in toml_content
         assert 'pixels =' in toml_content
         # Should have individual color sections
-        assert '[colors."."]' in toml_content or '[colors.a]' in toml_content
+        assert '[colors."."]' in toml_content or '[colors."a"]' in toml_content
 
     def test_sequential_character_assignment(self):
         """Test that characters are assigned sequentially from SPRITE_GLYPHS."""
@@ -433,8 +433,9 @@ class TestCharacterLimitEnforcement:
         assert 'name = "test_sequential"' in content
         assert 'pixels =' in content
 
-        # Should have individual color sections using SPRITE_GLYPHS characters
+        # Should have individual color sections using SPRITE_GLYPHS characters, each quoted as
+        # the engine's one sprite writer writes them
         assert '[colors."."]' in content
-        assert '[colors.a]' in content
-        assert '[colors.A]' in content
-        assert '[colors.b]' in content
+        assert '[colors."a"]' in content
+        assert '[colors."A"]' in content
+        assert '[colors."b"]' in content

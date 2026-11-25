@@ -240,6 +240,7 @@ glyph means. `SPRITE_GLYPHS` (`glitchygames.sprites`) is the ordered list writer
       members:
         - parse_sprite_toml
         - write_sprite_toml
+        - text_to_save_over
         - split_sprite_text
         - frame_tables_in_load_order
 

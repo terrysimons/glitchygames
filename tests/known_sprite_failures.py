@@ -110,19 +110,14 @@ NO_KEY_STAND_IN = KnownSpriteFailures(
     paths=frozenset(),
 )
 
-# TO FIX: not in the writer's layout (the header-less files) (Task 5)
+# TO FIX: no header, which a save over the text adds (the header-less files) (Task 5). QuickLook's
+# player and soldier goldens left the list with the comment-keeping writer (2026-11-25)
 WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
     check='writer_round_trip_keeps_the_text',
     status='TO FIX',
-    reason=(
-        "not in the writer's layout (colors.toml: no header), or the writer drops their comments "
-        '(the two QuickLook goldens; the owner, 2026-11-25: "We should retain comments in our '
-        'writes")'
-    ),
-    removed_by='Task 5 (colors.toml); the comment-keeping writer (the two goldens)',
+    reason='no [glitchygames] header, which a save over the text adds (colors.toml)',
+    removed_by='Task 5',
     paths=frozenset({
-        'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
         'tests/fixtures/sprites/colors.toml',
     }),
 )

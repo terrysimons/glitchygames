@@ -2652,9 +2652,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             raise ValueError(ERR_UNSUPPORTED_FORMAT.format(file_format))
         if self._is_single_frame_sprite():
             self.log.info('Detected single-frame sprite, saving in static sprite format')
+        # A save over an existing file edits its text, so its comments survive (the owner,
+        # 2026-11-25: "We should retain comments in our writes")
+        destination = Path(filename)
+        text = self.to_text(original_text=sprite_toml.text_to_save_over(path=destination))
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=Path(filename), text=self.to_text())
+        write_text_whole(destination=destination, text=text)
 
     def get_total_frame_count(self: Self) -> int:
         """Get the total number of frames across all animations.
@@ -2718,7 +2722,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             'height': effective_hitbox.height,
         }
 
-    def to_text(self: Self) -> str:
+    def to_text(self: Self, *, original_text: str | None = None) -> str:
         """Write the sprite as the text of a sprite file.
 
         The one path a sprite is written by, as ``load_text`` is the one it loads by: ``save``
@@ -2727,6 +2731,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         one frame is written in the static layout (pixels in ``[sprite]``); anything else with
         its ``[[animation]]`` tables. Either way the transitions follow, and then the game's own
         top-level tables the sprite was loaded with (Drawing Fire's ``[swatches]``), unchanged.
+
+        Args:
+            original_text: The text of the file this text replaces (``save`` passes the file's
+                when it exists): the sprite is saved over it, keeping its comments, blank lines
+                and order (``sprite_toml.write_sprite_toml``). None writes a new file.
 
         Returns:
             The sprite file's TOML text.
@@ -2742,7 +2751,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.transition_data:
             data['transition'] = self.transition_data
         data.update(self._game_tables)
-        return write_sprite_toml(data=data)
+        return write_sprite_toml(data=data, original_text=original_text)
 
     def _static_document(
         self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]

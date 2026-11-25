@@ -26,7 +26,6 @@ if TYPE_CHECKING:
     )
 
 import pygame
-import tomlkit
 
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.engine_context import ContextSlot, current_context
@@ -37,7 +36,12 @@ from .glyphs import sprite_glyphs
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
-from .sprite_toml import parse_sprite_toml, upgrade_sprite_document
+from .sprite_toml import (
+    parse_sprite_toml,
+    text_to_save_over,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 
 LOG = logging.getLogger('game.sprites')
 
@@ -462,11 +466,14 @@ class BitmappySprite(Sprite):
         )
         self.log.debug('Got config from deflate: %s', config)
 
-        # deflate() refused any other format, so this is TOML
+        # deflate() refused any other format, so this is TOML, written by the one sprite writer
+        # over the file it replaces, so the file's comments survive
         self.log.debug('About to write TOML')
+        destination = Path(filename)
+        text = write_sprite_toml(data=config, original_text=text_to_save_over(path=destination))
         # Whole or nothing: a stopped save leaves the earlier file
         # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=Path(filename), text=tomlkit.dumps(config))
+        write_text_whole(destination=destination, text=text)
         self.log.debug('TOML write complete')
 
         self.log.debug('Successfully saved to %s', filename)
