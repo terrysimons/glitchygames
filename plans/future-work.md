@@ -2483,6 +2483,24 @@ session the gate runs) clears `-s`/`--capture=no` from the inherited `PYTEST_ADD
 prove it with a planted capture-dependent test that fails the gate. Memory:
 `local-pytest-addopts-turns-capture-off`.
 
+## One TOML writer: tomlkit (the owner, 2026-11-25)
+
+The owner: "I think we should also eventually migrate sound and saved state - basically use one
+kit for writing toml everywhere - one dependency." Every TOML the engine writes goes through
+`tomlkit`, which keeps comments, blank lines and ordering by editing a document rather than
+dumping a dict (the owner: "We should retain comments in our writes"). Reading stays on the
+standard library's `tomllib`. In order:
+
+1. **Sprites first:** `tomlkit` replaces both sprite writers, the engine's hand-written
+   `write_sprite_toml` (`sprites/sprite_toml.py`) and `BitmappySprite`'s static save
+   (`sprites/bitmappy_sprite.py:469`, `tomli_w`), so there is one sprite writer and it keeps
+   comments. A prototype comes first: every sprite file round-trips byte for byte (the QuickLook
+   edge cases included), load and save speed measured against today's. Then QuickLook's
+   `player` and `soldier` goldens leave the writer round-trip known-failure list (their comments,
+   restored by hand in 588c87fb4, survive a save).
+2. **Then sound** (`replay/tools/sound_tools.py`) **and saved state** (`state/serializers.py`), so
+   `tomli_w` leaves the dependencies.
+
 ## Code quality
 
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
