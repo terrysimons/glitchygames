@@ -6,9 +6,9 @@ version = 1
 name = "stones"
 profile = "8-bit+"
 pixels = """
-██llll██
-█laaaal█
-laaaaaal
+██dddd██
+█daaaad█
+daaaaaad
 daaaaaad
 █daaaad█
 ██dddd██
@@ -24,11 +24,6 @@ blue = 188
 red = 124
 green = 124
 blue = 124
-
-[colors."l"]
-red = 248
-green = 248
-blue = 248
 
 [colors."█"]
 red = 255

@@ -32,15 +32,13 @@ BLACK: Final[RGB] = (0, 0, 0)  # 11
 DEEP_TEAL: Final[RGB] = (0, 64, 88)  # 27
 DARK_GREEN: Final[RGB] = (0, 88, 0)  # 43
 GREEN: Final[RGB] = (0, 104, 0)  # 8
+FOREST_GREEN: Final[RGB] = (0, 120, 0)  # 51
 MOSS_GREEN: Final[RGB] = (0, 168, 0)  # 16
-LEAF_GREEN: Final[RGB] = (88, 216, 84)  # 32
 TEAL: Final[RGB] = (0, 136, 136)  # 17
 DARK_BROWN: Final[RGB] = (80, 48, 0)  # 6
 OCHRE: Final[RGB] = (172, 124, 0)  # 0
-SAND: Final[RGB] = (240, 208, 176)  # 22
 GRAY: Final[RGB] = (124, 124, 124)  # 1
 LIGHT_GRAY: Final[RGB] = (188, 188, 188)  # 31
-WHITE: Final[RGB] = (248, 248, 248)  # 3
 
 
 class ForestLayer(enum.StrEnum):
@@ -82,7 +80,8 @@ class PieceArt(BaseModel):
 
     Attributes:
         rows: The rows (the piece's ``height`` rows of ``width`` glyphs).
-        palette: Glyph -> (red, green, blue). The writer adds the transparency key's magenta
+        palette: (glyph, (red, green, blue)) pairs, sorted by glyph (pairs, not a dict, so the
+            frozen model holds nothing mutable). The writer adds the transparency key's magenta
             (``KEY_COLOR``), which every piece's file holds, used or not, as the owls' do.
 
     """
@@ -90,7 +89,7 @@ class PieceArt(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     rows: tuple[str, ...]
-    palette: dict[str, RGB]
+    palette: tuple[tuple[str, RGB], ...]
 
 
 BACKDROP: Final = ForestPiece(
@@ -191,4 +190,4 @@ class PieceCanvas:
             The art.
 
         """
-        return PieceArt(rows=tuple(self.rows()), palette=palette)
+        return PieceArt(rows=tuple(self.rows()), palette=tuple(sorted(palette.items())))

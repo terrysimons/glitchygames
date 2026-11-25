@@ -19,8 +19,10 @@ src/mascot_demo_art/
                        glyphs as a CanvasSettings), the camera and vector helpers, the wing geometry
   forest/              the forest the owls walk in (plans/2026-11-24-engine-lighting-3-owl-forest.md):
                        pieces.py (each piece, FOREST_PIECES, the canvas a piece is drawn on),
-                       backdrop.py (the night backdrop, shading painted in), ground.py (moss,
-                       roots and stones, drawn flat for the light) and build.py (their files)
+                       backdrop.py (the night clearing in three-quarter view, shading painted
+                       in), ground.py (moss, roots and stones seen from above, drawn flat for
+                       the light), noise.py (deterministic hash and value noise) and build.py
+                       (their files)
   owl_sprite.py        the one build every owl shares: its animations into its sprite file, and
                        OwlFrame, each owl's frame; its writer (checked_sprite_text) writes the
                        forest's files too
@@ -108,9 +110,10 @@ the test's own process, so coverage sees it:
   changes a single pixel fails; it also tests the build's rules and options, `demo_files` and
   `add_owls_to_demo` (against a temporary copy of the four files).
 - `test_mascot_demo_art_forest.py` rebuilds every forest piece and requires its file to equal the
-  shipped one, and keeps the pieces' rules: the backdrop fills the 320x180 forest, opaque; each lit
-  piece holds at most its base, a darker and a lighter edge, and the key; every color is the NES
-  palette's.
+  shipped one, and keeps the pieces' rules: the backdrop fills the 320x180 forest, opaque, a
+  clearing seen from above at an angle (a high tree line, the floor at least 70% of it); each lit
+  piece holds at most four colors with the key, its edges the same on opposite sides (no baked
+  light direction); every color is the NES palette's.
 - `test_mascot_demo_art_sheet_and_triage.py` covers the sheet and triage tools and the clipping
   measurement, every owl measured and every pose preview drawn.
 - `test_mascot_demo_art_entry_points.py` runs each tool once as `python -m`, in a child process,

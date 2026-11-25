@@ -6,18 +6,18 @@ version = 1
 name = "moss"
 profile = "8-bit+"
 pixels = """
-████████████l████l██████████████
-███████████lallllalll█l█████████
-███████llllaaaaaaaaaalal████████
-██████laaaaaaaaaaaaaaaaall█l████
-████llaaaaaaaaaaaaaaaaaaaala████
-██llaaaaaaaaaaaaaaaaaaaaaaaal███
-██aaaaaaaaaaaaaaaaaaaaaaaaaaal██
-█laaaaaaaaaaaaaaaaaaaaaaaaaaaal█
-█aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa█
-laaaaaaaaaaaaaaaaaaaaaaaaaaaaaal
-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
-dddddddddddddddddddddddddddddddd
+██████████dddd██████████████████
+██████ddddaaaaddddddddddd███████
+█████daaaaaaddddaaaaaaaaadd█████
+████daaaaaaaaaaaaaaaaaaaaaadd███
+██ddaadddaaaaaaaaaddadddaaaadd██
+█daaaadaaaaaaaaaaaaaaaaadaaaaad█
+█daaaaaaaaaaaddaaaaaaaaadaaaaad█
+█daaaaaaaaaaaadaaaaaaaaadaaaad██
+██ddaaaaaaaaaaaddaaaaaddddddd███
+████ddaaaaaaaaaadaaaaadadddd████
+██████dddddddaaadaaadddd████████
+█████████████ddddddd████████████
 """
 
 [colors]
@@ -28,13 +28,8 @@ blue = 0
 
 [colors."d"]
 red = 0
-green = 88
+green = 120
 blue = 0
-
-[colors."l"]
-red = 88
-green = 216
-blue = 84
 
 [colors."█"]
 red = 255

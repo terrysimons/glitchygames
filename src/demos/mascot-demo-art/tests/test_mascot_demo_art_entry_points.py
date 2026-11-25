@@ -76,6 +76,19 @@ def test_the_forest_build_command_writes_every_piece_and_refuses_an_unknown_opti
     assert 'unrecognized arguments: --owl' in refused_output
 
 
+def test_the_forest_build_command_outside_the_repository_exits_66(tmp_path):
+    """Run where no demo is above it and given no output directory, the command exits 66.
+
+    Its exit code must reach the command line (``raise SystemExit(main())``), not only ``main``'s
+    return value.
+    """
+    exit_code, output = run_module('mascot_demo_art.forest.build', working_directory=tmp_path)
+
+    assert exit_code == ExitCode.MISSING_INPUT, output
+    assert 'run the art tools from inside the glitchygames repository' in output
+    assert not list(tmp_path.iterdir())
+
+
 def test_the_sheet_command_parses_its_arguments_and_exits_with_the_sheets_code(tmp_path):
     """``sheet hertz --animation idle_s --output FILE`` writes it (0); a missing owl exits 66."""
     output = tmp_path / 'sheet.png'

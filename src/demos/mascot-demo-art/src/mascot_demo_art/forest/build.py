@@ -87,7 +87,7 @@ def piece_file_text(*, piece: ForestPiece, art: PieceArt) -> str:
     if len(art.rows) != piece.height or any(len(row) != piece.width for row in art.rows):
         message = f'{piece.name}: not {piece.width}x{piece.height}'
         raise ForestSpriteError(message)
-    palette = {TRANSPARENCY_KEY: KEY_COLOR, **art.palette}
+    palette = {TRANSPARENCY_KEY: KEY_COLOR, **dict(art.palette)}
     unknown = set(''.join(art.rows)) - set(palette)
     if unknown:
         message = f'{piece.name}: glyphs with no color: {sorted(unknown)}'

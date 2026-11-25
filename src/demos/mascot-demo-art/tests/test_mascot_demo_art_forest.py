@@ -2,10 +2,12 @@
 
 Each forest piece (``mascot_demo_art.forest``) is drawn in this process and its file must equal
 the one the demo ships (``src/demos/mascot-demo/src/mascot_demo/sprites/forest/<piece>.toml``).
-The backdrop fills the forest's 320x180 native pixels, opaque, its night shading baked in; the
-pieces the light may reach are stored flat (a base color, a darker and a lighter edge, the key),
-so the light gives them their shape. Every color is one of the NES palette's, the 8-bit+ profile's
-(the NES's 64-color master palette) own colors as the engine lists them. The build's command line,
+The backdrop fills the forest's 320x180 native pixels, opaque, its night shading baked in, and is
+a clearing seen in three-quarter view: a high tree line, the floor below it most of the picture.
+The pieces the light may reach are stored flat (a base color and edges no lighter on one side
+than another, the key), so the light gives them their shape. Every color is one of the NES
+palette's, the 8-bit+ profile's (the NES's 64-color master palette) own colors as the engine
+lists them. The build's command line,
 run as ``python -m``, is tested in test_mascot_demo_art_entry_points.py.
 """
 
@@ -22,6 +24,7 @@ from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
 from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from mascot_demo_art import demo_files
 from mascot_demo_art.forest import build
+from mascot_demo_art.forest.backdrop import tree_line_row
 from mascot_demo_art.forest.build import ForestSpriteError, piece_sprite_text
 from mascot_demo_art.forest.pieces import (
     FOREST_PIECES,
@@ -39,8 +42,16 @@ FOREST_SPRITES_DIRECTORY = (
 # The forest's native size (the design, 5.1): the backdrop fills it
 NATIVE_WIDTH = 320
 NATIVE_HEIGHT = 180
-# A flat piece's colors: its base, a darker and a lighter edge, and the transparency key
+# A flat piece's colors: at most its base, a darker and a lighter edge, and the transparency key
 FLAT_PIECE_MAXIMUM_COLORS = 4
+# The three-quarter view (the design, 5.1 and 6): the tree line's mean row across the backdrop is
+# high, rows 36 to 54, never above row 10 (an 800x480 window shows only the central 266x160), and
+# the floor below it covers at least 70% of the backdrop
+TREE_LINE_MEAN_ROWS = (36, 54)
+TREE_LINE_HIGHEST_ROW = 10
+FLOOR_LEAST_SHARE = 0.70
+# The four directions a rim pixel can face: (step, its opposite)
+OPPOSITE_STEPS = (((0, -1), (0, 1)), ((-1, 0), (1, 0)))
 MAGENTA = (255, 0, 255)
 PIECE_NAMES = [piece.name for piece in FOREST_PIECES]
 
@@ -128,6 +139,52 @@ def test_lit_pieces_are_stored_flat(piece):
     assert len(colors) <= FLAT_PIECE_MAXIMUM_COLORS
 
 
+@pytest.mark.parametrize(
+    'piece', [piece for piece in FOREST_PIECES if piece.lit_in_mode_a], ids=lambda piece: piece.name
+)
+def test_lit_pieces_carry_no_light_direction_in_their_edges(piece):
+    """A lit piece's top and bottom rims use the same glyphs, and so do its left and right.
+
+    A rim pixel faces a direction when the pixel that way is the key (or past the piece). Baked
+    light (a lighter top edge, a darker underside) shows as a glyph on one side only.
+    """
+    rows = piece_rows(piece=piece)
+    key = TRANSPARENCY_KEY_GLYPH
+
+    def glyph_at(x: int, y: int) -> str:
+        inside = 0 <= y < len(rows) and 0 <= x < len(rows[y])
+        return rows[y][x] if inside else key
+
+    for step, opposite in OPPOSITE_STEPS:
+        facing = {
+            glyph
+            for y, row in enumerate(rows)
+            for x, glyph in enumerate(row)
+            if glyph != key and glyph_at(x + step[0], y + step[1]) == key
+        }
+        facing_away = {
+            glyph
+            for y, row in enumerate(rows)
+            for x, glyph in enumerate(row)
+            if glyph != key and glyph_at(x + opposite[0], y + opposite[1]) == key
+        }
+        assert facing == facing_away, (step, facing, facing_away)
+
+
+def test_the_backdrop_is_a_clearing_seen_from_above_at_an_angle():
+    """The tree line is high and the floor below it covers most of the backdrop.
+
+    Three-quarter view (the owner's decision, design section 6): the mean tree-line row is within
+    rows 36 to 54, no column's above row 10, and at least 70% of the pixels are floor.
+    """
+    lines = [tree_line_row(x=x) for x in range(NATIVE_WIDTH)]
+    floor_pixels = sum(NATIVE_HEIGHT - line for line in lines)
+
+    assert TREE_LINE_MEAN_ROWS[0] <= sum(lines) / len(lines) <= TREE_LINE_MEAN_ROWS[1]
+    assert min(lines) > TREE_LINE_HIGHEST_ROW
+    assert floor_pixels / (NATIVE_WIDTH * NATIVE_HEIGHT) >= FLOOR_LEAST_SHARE
+
+
 @pytest.mark.parametrize('piece', FOREST_PIECES, ids=PIECE_NAMES)
 def test_every_piece_uses_only_the_nes_palette_and_the_key(piece):
     """Every color but the magenta key is one the engine's NES palette lists."""
@@ -203,11 +260,8 @@ def test_a_piece_with_no_drawing_is_refused():
 def test_art_of_the_wrong_size_or_with_unknown_glyphs_is_refused():
     """The writer checks the drawing against its piece: its size, and every glyph has a color."""
     piece = named_piece(name='stones')
-    wrong_size = PieceArt(rows=('ab',), palette={'a': (0, 0, 0), 'b': (0, 0, 0)})
-    unknown_glyph = PieceArt(
-        rows=tuple('z' * piece.width for _ in range(piece.height)),
-        palette={},
-    )
+    wrong_size = PieceArt(rows=('ab',), palette=(('a', (0, 0, 0)), ('b', (0, 0, 0))))
+    unknown_glyph = PieceArt(rows=tuple('z' * piece.width for _ in range(piece.height)), palette=())
 
     with pytest.raises(ForestSpriteError, match='stones: not 8x6'):
         build.piece_file_text(piece=piece, art=wrong_size)
@@ -221,7 +275,7 @@ def test_art_with_more_colors_than_the_profile_allows_is_refused():
     piece = ForestPiece(
         name='quilt', width=64, height=1, lit_in_mode_a=False, layer=ForestLayer.FAR
     )
-    art = PieceArt(rows=(''.join(glyphs),), palette=dict.fromkeys(glyphs, (0, 0, 0)))
+    art = PieceArt(rows=(''.join(glyphs),), palette=tuple((glyph, (0, 0, 0)) for glyph in glyphs))
 
     with pytest.raises(ForestSpriteError, match='quilt: 65 colors'):
         build.piece_file_text(piece=piece, art=art)
