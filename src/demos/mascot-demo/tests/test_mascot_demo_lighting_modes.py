@@ -413,16 +413,42 @@ def test_the_option_sets_the_starting_mode(mode: str) -> None:
     assert scene_on(mode=mode).lighting_mode is ForestLighting(mode)
 
 
-def test_the_option_defaults_to_a() -> None:
-    """With no option, the parser and the scene both start in A; the help says graphics only."""
+def test_the_option_defaults_to_b() -> None:
+    """With no option, the parser and the scene both start in B; the help says graphics only.
+
+    B, the whole forest lit, is the default (the owner, 2026-11-24: "I like the floor lighting
+    and the full background the best"); Off and A are one L press away.
+    """
     parser = argparse.ArgumentParser()
     mascot_demo.Game.args(parser)
 
-    assert parser.parse_args([]).forest_lighting == 'a'
-    assert scene_on().lighting_mode is ForestLighting.A
+    assert parser.parse_args([]).forest_lighting == 'b'
+    assert scene_on().lighting_mode is ForestLighting.B
     help_text = ' '.join(parser.format_help().split())
     assert '--forest-lighting {off,a,b}' in help_text
     assert 'Graphics only' in help_text
+    assert '(default: b)' in help_text
+
+
+def test_a_demo_started_with_no_option_is_in_b_with_the_floor_light_lit(
+    mocker: MockerFixture,
+) -> None:
+    """No options: mode B, its label, every piece lit untinted, and the floor light lit."""
+    scene = scene_on()
+    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+
+    assert scene.lighting_mode is ForestLighting.B
+    assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
+    assert scene.lighting_label.text == LABELS['b']
+    assert scene.floor_light_on is True
+    assert scene.floor_light.lighting is not None
+    for piece in tinted_pieces(scene):
+        assert piece.lighting is not None, piece.forest_piece.name
+        assert piece.tint is None
+    scene.on_key_down_event(L_EVENT)
+    assert scene.lighting_mode is ForestLighting.OFF
+    scene.on_key_down_event(L_EVENT)
+    assert scene.lighting_mode is ForestLighting.A
 
 
 def test_an_unknown_mode_is_refused(capsys: pytest.CaptureFixture[str]) -> None:

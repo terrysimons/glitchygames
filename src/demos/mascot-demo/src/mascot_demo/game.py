@@ -31,7 +31,7 @@ in 8 levels: the forest's one light, over a low night ambient. How much of the f
 is the lighting mode (``mascot_demo.lighting_modes``): Off (no lights; every forest piece
 night-tinted), A (the owl, the firefly and the near pieces lit, the far trunks night-tinted:
 ``LitPolicy.OPT_IN``) or B (every animated sprite but the backdrop lit, no tint:
-``LitPolicy.ALL_ANIMATED``). ``--forest-lighting {off,a,b}`` (default a) chooses the starting mode
+``LitPolicy.ALL_ANIMATED``). ``--forest-lighting {off,a,b}`` (default b) chooses the starting mode
 and L cycles it; a label in the bottom right corner names it. Graphics only: a mode changes
 pixels, never a sprite's rect, visibility or place, so recordings never depend on it.
 ``Game.apply_lighting`` is the one place the mode is put on the scene. The owls are stored with

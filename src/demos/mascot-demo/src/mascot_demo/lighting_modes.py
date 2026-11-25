@@ -73,8 +73,9 @@ class ForestLighting(enum.StrEnum):
         return modes[(modes.index(self) + 1) % len(modes)]
 
 
-# The option's default: A, the mode being judged (the design's 5.3)
-FOREST_LIGHTING_DEFAULT: Final = ForestLighting.A
+# The option's default: B, the whole forest lit (the owner, 2026-11-24: "I like the floor lighting
+# and the full background the best"; the design's 5.3 had proposed A). Off and A are one L away
+FOREST_LIGHTING_DEFAULT: Final = ForestLighting.B
 # The night tint every unlit forest piece carries in Off and A: a dark night blue, strong enough
 # that a flat, bright piece reads as night beside the painted backdrop (the stump's stored
 # (252, 160, 68) is drawn (81, 59, 54)), weak enough that its own colors still tell it apart

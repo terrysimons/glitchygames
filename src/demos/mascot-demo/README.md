@@ -96,9 +96,10 @@ named by a label in the window's bottom right corner:
 | A | painted, never lit | the near pieces lit; the far trunks night-tinted | lit |
 | B | painted, never lit | every piece lit, no tint | lit |
 
-`--forest-lighting {off,a,b}` (default `a`) chooses the starting mode and the L key cycles Off, A,
-B. A uses the engine's opt-in policy (`LitPolicy.OPT_IN`: the owl, the firefly and the pieces
-marked `lit_in_mode_a` are lit), B the all-animated one (`LitPolicy.ALL_ANIMATED`). The pieces are
+`--forest-lighting {off,a,b}` (default `b`, the whole forest lit, with the floor light on)
+chooses the starting mode and the L key cycles Off, A, B. A uses the engine's opt-in policy
+(`LitPolicy.OPT_IN`: the owl, the firefly and the pieces marked `lit_in_mode_a` are lit), B the
+all-animated one (`LitPolicy.ALL_ANIMATED`). The pieces are
 stored flat and bright, for lighting, so a piece the mode leaves unlit carries one dark blue night
 tint (`NIGHT_TINT`, the engine's per-sprite `tint`); the backdrop, the floor light, the owl and
 the firefly never take it. Graphics only: a mode changes pixels, never a sprite's rect,
