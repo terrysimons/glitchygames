@@ -166,6 +166,8 @@ green = 112
 blue = 27
 
 
+# The livery swatches: each part's first colour is its base, the rest are shades that keep their ratio
+# (each shade is 2/3 of its base, rounded to whole channel values)
 [swatches.livery.helmet]
 colors = ["h", "H"]
 role = "primary"

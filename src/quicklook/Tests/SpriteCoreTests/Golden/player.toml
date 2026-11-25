@@ -12,6 +12,7 @@ offset_y = 0
 width = 20
 height = 27
 
+# Idle - 2 frames
 [[animation]]
 namespace = "idle"
 frame_interval = 0.6
@@ -95,6 +96,7 @@ offset_y = 0
 width = 12
 height = 27
 
+# Running - 4 frames
 [[animation]]
 namespace = "running"
 frame_interval = 0.15
@@ -256,6 +258,7 @@ offset_y = 0
 width = 14
 height = 24
 
+# Jumping - 1 frame
 [[animation]]
 namespace = "jumping"
 frame_interval = 0.3
@@ -300,6 +303,7 @@ offset_y = 0
 width = 19
 height = 24
 
+# Falling - 1 frame
 [[animation]]
 namespace = "falling"
 frame_interval = 0.3
@@ -416,6 +420,7 @@ green = 40
 blue = 30
 
 
+# Animation state transitions -- driven by physics context
 [[transition]]
 from = "idle"
 to = "running"
@@ -446,6 +451,9 @@ from = "jumping"
 to = "idle"
 when = "on_ground"
 
+# The falling transitions come last so they are evaluated after every other rule from the same
+# state, exactly as when they were added in code after the TOML rules were loaded.
+# The 10.0 below mirrors FALLING_VELOCITY_THRESHOLD in constants.py (a test keeps them in sync).
 [[transition]]
 from = "idle"
 to = "falling"
@@ -456,6 +464,7 @@ from = "jumping"
 to = "falling"
 when = "velocity_y > 10.0 and not on_ground"
 
+# Running off a ledge falls
 [[transition]]
 from = "running"
 to = "falling"
