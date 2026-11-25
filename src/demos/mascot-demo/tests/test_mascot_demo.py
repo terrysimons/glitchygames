@@ -30,6 +30,7 @@ from glitchygames.screen_fit import FitScreen
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing.full_repaint import differing_area, full_repaint
 from mascot_demo.forest import ForestPieceSprite
+from mascot_demo.lamps import ForestLamp
 from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -234,7 +235,9 @@ def key_down(scancode: int, *, shift: bool = False) -> HashableEvent:
 
 
 def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:
-    """Return the owl sprites in the scene's group: its animated sprites but the forest's pieces.
+    """Return the owl sprites in the scene's group: its animated sprites but the forest's.
+
+    The forest's are its pieces and its lamps.
 
     Returns:
         The owls.
@@ -243,7 +246,8 @@ def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:
     return [
         sprite
         for sprite in scene.all_sprites
-        if isinstance(sprite, AnimatedSprite) and not isinstance(sprite, ForestPieceSprite)
+        if isinstance(sprite, AnimatedSprite)
+        and not isinstance(sprite, (ForestPieceSprite, ForestLamp))
     ]
 
 

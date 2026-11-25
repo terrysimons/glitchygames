@@ -112,6 +112,11 @@ FLOOR_LIGHT_SCANCODE: Final = pygame.KSCAN_F
 # The lighting modes' switch, Off, A, B and Off again (graphics only; L, like F, is bound by no
 # other control and by nothing in the engine)
 LIGHTING_MODE_SCANCODE: Final = pygame.KSCAN_L
+# The lamps' way of combining lit pixels, per-pixel, per-patch, patch-average and per-pixel again
+# (graphics only; C, like F and L, is bound by no other control and by nothing in the engine
+# during play: the replay's own keys are only read in a replay, and the AI console's Ctrl+C only
+# while it is open)
+LIGHT_COMBINE_SCANCODE: Final = pygame.KSCAN_C
 
 # The fly key: held with a direction the owl flies that way, held alone it hovers in place
 FLY_SCANCODE: Final = pygame.KSCAN_SPACE

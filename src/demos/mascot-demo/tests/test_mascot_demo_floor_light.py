@@ -35,6 +35,7 @@ from glitchygames.world import position_world_sprites
 from mascot_demo import floor_light
 from mascot_demo.floor_light import FloorLightPatch
 from mascot_demo.forest import FLOOR_LIGHT_LAYER, ForestLayer, ForestPieceSprite
+from mascot_demo.light_combine import LightCombine
 from mascot_demo.lighting_modes import ForestLighting
 from tests.demo_runs import (
     DEMO_RUN_ARGUMENTS,
@@ -273,15 +274,22 @@ def test_the_floor_light_is_cut_from_the_backdrop_the_scene_draws(
     assert inside.sum(axis=0).max() >= 2 * RADIUS_NATIVE - 1
 
 
+@pytest.mark.parametrize('combine', list(LightCombine))
 @pytest.mark.parametrize('level', [DIMMEST_LEVEL, BRIGHTEST_LEVEL], ids=['dimmest', 'brightest'])
 def test_the_floor_light_has_no_seam(
-    scene_on_each_window: mascot_demo.Game, mocker: MockerFixture, level: int
+    scene_on_each_window: mascot_demo.Game,
+    mocker: MockerFixture,
+    level: int,
+    combine: LightCombine,
 ) -> None:
     """Lit, its border is within 4 levels of the unlit backdrop beside it, at both ends.
 
-    At every window size (1728x972, 1366x768 with its mirrored margins, 800x480).
+    At every window size (1728x972, 1366x768 with its mirrored margins, 800x480), and with the
+    lamps' lights combined each way (``mascot_demo.lamps``: their pools fall inside the circle,
+    so the brightest, ``patch-average``'s lamp, still fades out before its edge).
     """
     scene = scene_on_each_window
+    scene.set_light_combine(combine=combine)
     light_at_level(scene, mocker, level=level)
     patch = the_patch(scene)
     lit = native_rgb(patch.image, scale=patch.scale)

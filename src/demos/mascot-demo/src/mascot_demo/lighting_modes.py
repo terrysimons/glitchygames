@@ -112,11 +112,12 @@ def mode_label(*, mode: ForestLighting) -> str:
 
 
 def mode_lights(*, mode: ForestLighting, light_set: LightSet | None) -> LightSet | None:
-    """Return the scene's lights in a mode: the firefly's light set, or none in Off.
+    """Return the scene's lights in a mode: the scene's light set, or none in Off.
 
     Args:
         mode: The mode.
-        light_set: The firefly's light set at this frame's throb level (None: no light).
+        light_set: The scene's light set: the firefly's light at this frame's throb level and
+            the lamps' (``Game.scene_light_set``; None: no light).
 
     Returns:
         The light set, or None in Off.
@@ -152,7 +153,8 @@ def apply_mode(*, mode: ForestLighting, scene: Scene, light_set: LightSet | None
     every sprite takes the mode at once; the lighting step then relights or restores each sprite
     on the same frame. It changes no sprite's rect, visibility or place in the scene.
 
-    - The lights: the firefly's light set, or none in Off (``mode_lights``).
+    - The lights: the scene's light set (the firefly's and the lamps'), or none in Off
+      (``mode_lights``).
     - The policy: ``POLICY_OF_MODE``.
     - Included (lit under opt-in): every animated sprite that is not a forest piece (the owl),
       the firefly, and every tintable piece lit in mode A. The far trunks are never included, so
@@ -165,7 +167,8 @@ def apply_mode(*, mode: ForestLighting, scene: Scene, light_set: LightSet | None
     Args:
         mode: The mode.
         scene: The scene (its ``all_sprites`` and ``lighting``).
-        light_set: The firefly's light set at this frame's throb level (None: no light).
+        light_set: The scene's light set: the firefly's light at this frame's throb level and
+            the lamps' (``Game.scene_light_set``; None: no light).
 
     """
     lighting = scene.lighting

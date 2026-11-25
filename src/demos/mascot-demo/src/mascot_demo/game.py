@@ -17,6 +17,8 @@ Controls:
 * F lights the floor light or leaves it unlit (graphics only: how the floor looks and the cost).
 * L switches the forest's lighting mode: Off, A, B, then Off again (graphics only), and the label
   in the bottom right corner names it.
+* C switches how the lamps' lit pixels combine into lights: per-pixel, per-patch, patch-average,
+  then per-pixel again (graphics only), and the label above the lighting mode's names it.
 * Tab switches to the next owl in ``OWL_FILES`` (after the last, the first again), Shift+Tab to
   the previous one. The new owl takes over the position, facing and state (walking, flying,
   standing or the emote, which restarts).
@@ -41,7 +43,11 @@ light (``mascot_demo.floor_light``), a lit circle cut from the backdrop, always 
 ``--forest-floor-light {on,off}`` (default on) and the F key light it or leave it unlit, drawn as
 the backdrop beneath it. Graphics only: turning it off changes how the floor looks and the cost,
 never the game. The two settings combine: A and B light the floor light when it is on, Off never
-does, and neither changes the other's setting.
+does, and neither changes the other's setting. Three lamps stand on the floor below the owl
+(``mascot_demo.lamps``: a candle, a lamp and an ember), each lit by its own cast-light grid;
+``--light-combine {per-pixel,per-patch,patch-average}`` (default per-patch) and the C key choose
+how each grid's lit pixels become lights (``mascot_demo.light_combine``). Graphics only, like the
+lighting mode: their lights join the firefly's in A and B, and Off has none.
 
 Every game object is a sprite: the owl on screen (``AnimatedSprite``, loaded from the TOML files in
 ``sprites/`` and drawn at an integer scale) and the lines of text, drawn by a font whose point
@@ -76,6 +82,7 @@ from glitchygames.engine import GameEngine
 from glitchygames.fonts.font_manager import bundled_font, relative_font_size
 from glitchygames.input.state import current_input
 from glitchygames.lighting.ambient import set_ambient
+from glitchygames.lighting.lights import LightSet
 from glitchygames.lighting.materials import set_emissive
 from glitchygames.scenes import Scene
 from glitchygames.screen_fit import FitScreen
@@ -87,6 +94,7 @@ from mascot_demo.controls import (
     EMOTE_OF_SCANCODE,
     FACING_OF_DIRECTION,
     FLOOR_LIGHT_SCANCODE,
+    LIGHT_COMBINE_SCANCODE,
     LIGHTING_MODE_SCANCODE,
     SHIFT_MODIFIERS,
     SWITCH_SCANCODE,
@@ -109,6 +117,7 @@ from mascot_demo.floor_light import (
     load_floor_light,
 )
 from mascot_demo.forest import (
+    FIXED_LAYER_OF,
     FLOOR_LIGHT_LAYER,
     MIDDLE_FIRST_LAYER,
     PIXELS_CLOSING,
@@ -119,6 +128,18 @@ from mascot_demo.forest import (
     depth_sort,
     group_layer_of,
     load_forest,
+)
+from mascot_demo.lamps import (
+    ForestLamp,
+    glowing_colors,
+    lamp_point_lights,
+    load_lamps,
+)
+from mascot_demo.light_combine import (
+    LIGHT_COMBINE_DEFAULT,
+    LONGEST_COMBINE_LABEL,
+    LightCombine,
+    combine_label,
 )
 from mascot_demo.lighting_modes import (
     FOREST_LIGHTING_DEFAULT,
@@ -223,7 +244,7 @@ LINE_SPACING_NATIVE: Final = 1
 NAME_GAP_PER_SCALE_STEP: Final = 2
 LEGEND_LINES: Final[tuple[str, ...]] = (
     'Arrows / WASD / keypad: move     Space: fly (alone: hover)     Esc: quit',
-    'Tab: next owl     Shift+Tab: previous owl     F: floor light     L: lighting',
+    'Tab: next owl     Shift+Tab: previous owl     F: floor light     L: lighting     C: lamps',
     '1 happy  2 laugh  3 love  4 surprised  5 confused',
     '6 sad  7 angry  8 sleepy  9 thinking  0 idea',
 )
@@ -325,6 +346,15 @@ class LightingLabel(TextLine):
     WIDEST_TEXT: ClassVar[str | None] = LONGEST_LABEL
 
 
+class LightCombineLabel(TextLine):
+    """The line naming how the lamps' lit pixels combine: one size for every choice's label.
+
+    So its rect, which a recording compares, never changes with the choice.
+    """
+
+    WIDEST_TEXT: ClassVar[str | None] = LONGEST_COMBINE_LABEL
+
+
 class Pose(enum.Enum):
     """What the owl is doing, which names the animation it plays."""
 
@@ -419,6 +449,7 @@ class Game(Scene):
         )
         self.all_sprites.add(self.floor_light, layer=FLOOR_LIGHT_LAYER)
         self.set_floor_light(on=self.options.get('forest_floor_light', FLOOR_LIGHT_DEFAULT) == 'on')
+        self._add_lamps()
         # Only the owl on screen is loaded: each takes about a tenth of a second to load and
         # holds its scaled frames, so loading every owl up front would cost seconds at start
         # and memory for each owl added. Tab swaps the sprite for the next owl's
@@ -485,8 +516,61 @@ class Game(Scene):
                 round(self.screen_height - margin - self.lighting_label.rect.height),
             )
         )
+        self._add_light_combine_label(margin=margin, line_spacing=line_spacing)
         self.show_active_owl(restart=True)
         self.apply_lighting()
+
+    def _add_lamps(self: Self) -> None:
+        """Add the three lamps to the floor and take the option choosing how their light combines.
+
+        Graphics only (``mascot_demo.lamps``): their flames, bulb and ember glow, and the scene's
+        light set (the firefly's light and the lamps') is kept per throb level and choice, for
+        the positions it was built at (``scene_light_set``).
+        """
+        self.lamps = load_lamps(
+            scale=self.owl_scale, window_size=(self.screen_width, self.screen_height)
+        )
+        for lamp in self.lamps:
+            set_emissive(
+                sprite_class=ForestLamp,
+                source_name=lamp.design.name,
+                colors=glowing_colors(design=lamp.design),
+            )
+            self.all_sprites.add(lamp, layer=FIXED_LAYER_OF[ForestLayer.FLOOR])
+        self.light_combine = LightCombine(
+            str(self.options.get('light_combine', LIGHT_COMBINE_DEFAULT))
+        )
+        self._scene_light_sets: dict[tuple[int, LightCombine], LightSet] = {}
+        self._scene_light_sets_positions = self._light_positions()
+
+    def _add_light_combine_label(self: Self, *, margin: int, line_spacing: int) -> None:
+        """Put up the label naming how the lamps' light combines, above the lighting mode's.
+
+        Right-aligned with the lighting label, on the line above it.
+
+        Args:
+            margin: The text's offset from the window's edge, in screen pixels.
+            line_spacing: The space between lines, in screen pixels.
+
+        """
+        self.light_combine_label = LightCombineLabel(
+            font=self.font,
+            text=combine_label(combine=self.light_combine),
+            color=WHITE,
+            name='Light combine label',
+            groups=self.all_sprites,
+        )
+        self.all_sprites.change_layer(self.light_combine_label, TEXT_LAYER)
+        self.light_combine_label.place(
+            topleft=(
+                round(self.screen_width - margin - self.light_combine_label.rect.width),
+                round(
+                    self.lighting_label.rect.top
+                    - line_spacing
+                    - self.light_combine_label.rect.height
+                ),
+            )
+        )
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:
@@ -523,6 +607,18 @@ class Game(Scene):
                 'forest lit but the backdrop); the L key cycles them while playing. Graphics only: '
                 'a mode changes how the forest looks and the cost, never the game '
                 '(default: %(default)s)'
+            ),
+        )
+        parser.add_argument(
+            '--light-combine',
+            choices=[combine.value for combine in LightCombine],
+            default=LIGHT_COMBINE_DEFAULT.value,
+            help=(
+                "how each lamp's lit pixels become lights: per-pixel (every lit pixel a light, "
+                'so they add), per-patch (each connected patch one light at its brightest glyph) '
+                'or patch-average (each patch one light at its mean glyph times its size); the '
+                'C key cycles them while playing. Graphics only: it changes how the lamps light '
+                'the forest and the cost, never the game (default: %(default)s)'
             ),
         )
 
@@ -578,6 +674,65 @@ class Game(Scene):
         self.lighting_label.text = mode_label(mode=mode)
         self.apply_lighting()
 
+    def set_light_combine(self: Self, *, combine: LightCombine) -> None:
+        """Switch how the lamps' lit pixels combine into lights (graphics only); name it.
+
+        Args:
+            combine: The choice (``LightCombine``).
+
+        """
+        self.light_combine = combine
+        self.light_combine_label.text = combine_label(combine=combine)
+        self.apply_lighting()
+
+    def _light_positions(self: Self) -> tuple[tuple[float, float], ...]:
+        """Return where the lights are placed from: the firefly's body, then each lamp's top-left.
+
+        Returns:
+            The firefly's world (x, y), then one per lamp, in ``LAMPS``' order.
+
+        """
+        return (
+            (self.firefly.body.world_x, self.firefly.body.world_y),
+            *((lamp.world_x, lamp.world_y) for lamp in self.lamps),
+        )
+
+    def scene_light_set(self: Self, *, level: int) -> LightSet:
+        """Return the scene's lights: the firefly's at a throb level, and the lamps' lights.
+
+        The firefly's light set (``Firefly.light_set``) keeps its light and ambient unchanged;
+        the lamps' lights, combined the current way (``lamps.lamp_point_lights``), follow it.
+        One set is kept per level and choice while the lamps and the firefly stay where they
+        are, so the lighting step finds each binding current; a lamp or the firefly moving
+        builds them again.
+
+        Args:
+            level: The throb level, 0 to 7.
+
+        Returns:
+            The same ``LightSet`` object for a level and choice while nothing moves.
+
+        """
+        positions = self._light_positions()
+        if positions != self._scene_light_sets_positions:
+            self._scene_light_sets = {}
+            self._scene_light_sets_positions = positions
+        key = (level, self.light_combine)
+        light_set = self._scene_light_sets.get(key)
+        if light_set is None:
+            firefly_light_set = self.firefly.light_set(level=level)
+            light_set = LightSet(
+                points=(
+                    *firefly_light_set.points,
+                    *lamp_point_lights(lamps=self.lamps, combine=self.light_combine),
+                ),
+                directionals=firefly_light_set.directionals,
+                ambient=firefly_light_set.ambient,
+                steps=firefly_light_set.steps,
+            )
+            self._scene_light_sets[key] = light_set
+        return light_set
+
     def apply_lighting(self: Self) -> None:
         """Put the lighting mode on the scene: the lights, the policy, who is lit, the tints.
 
@@ -585,22 +740,23 @@ class Game(Scene):
         when the mode changes (L) and when Tab brings an owl, so every sprite takes the mode at
         once; the frame's lighting step then relights each lit sprite and restores each unlit
         one. Each frame's ``dt_tick`` then hands the scene the firefly's light set at the
-        throb's level (``update_lighting``).
+        throb's level and the lamps' lights (``update_lighting``).
         """
         apply_mode(
             mode=self.lighting_mode,
             scene=self,
-            light_set=self.firefly.light_set(level=throb_level_now()),
+            light_set=self.scene_light_set(level=throb_level_now()),
         )
 
     def update_lighting(self: Self) -> None:
-        """Give the scene this frame's lights: the firefly's at the throb's level, none in Off.
+        """Give the scene this frame's lights: the firefly's and the lamps', none in Off.
 
-        The firefly keeps one light set per level (``Firefly.light_set``), so while the level
-        holds the scene keeps the same set, and the lighting step finds every binding current.
+        One light set is kept per throb level and lamp choice (``scene_light_set``), so while the
+        level holds the scene keeps the same set, and the lighting step finds every binding
+        current.
         """
         self.lighting.lights = mode_lights(
-            mode=self.lighting_mode, light_set=self.firefly.light_set(level=throb_level_now())
+            mode=self.lighting_mode, light_set=self.scene_light_set(level=throb_level_now())
         )
 
     def name_room(self: Self) -> int:
@@ -764,7 +920,9 @@ class Game(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Play an emote (1 to 9, 0), switch owls (Tab), the floor light (F), lighting (L), or pass.
+        """Play an emote (1 to 9, 0), switch owls (Tab), floor light (F), lighting (L), lamps (C).
+
+        Any other key passes to the scene's own handling.
 
         Args:
             event (KeyEvent): The event to handle.
@@ -778,6 +936,8 @@ class Game(Scene):
             self.set_floor_light(on=not self.floor_light_on)
         elif event.scancode == LIGHTING_MODE_SCANCODE:
             self.set_lighting_mode(mode=self.lighting_mode.next())
+        elif event.scancode == LIGHT_COMBINE_SCANCODE:
+            self.set_light_combine(combine=self.light_combine.next())
         else:
             super().on_key_down_event(event)
 

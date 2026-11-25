@@ -338,17 +338,21 @@ def test_each_level_keeps_its_light_set(scene: mascot_demo.Game) -> None:
 def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
     scene: mascot_demo.Game, mocker: MockerFixture
 ) -> None:
-    """Each frame's light set is the firefly's at the throb level of the frame clock.
+    """Each frame's light set holds the firefly's light at the throb level of the frame clock.
 
-    In lighting mode B every animated sprite is lit (``LitPolicy.ALL_ANIMATED``) but the
-    backdrop, never lit; the set changes only when the level does.
+    The firefly's light and ambient come first and unchanged, the lamps' lights after them
+    (``Game.scene_light_set``). In lighting mode B every animated sprite is lit
+    (``LitPolicy.ALL_ANIMATED``) but the backdrop, never lit; the set changes only when the
+    level does.
     """
     frame_clock = mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=0.0)
     scene.set_lighting_mode(mode=ForestLighting.B)
     scene.dt_tick(FRAME_SECONDS)
     at_start = scene.lighting.lights
 
-    assert at_start is scene.firefly.light_set(level=0)
+    assert at_start is scene.scene_light_set(level=0)
+    assert at_start.points[0] == scene.firefly.light_set(level=0).points[0]
+    assert at_start.ambient == scene.firefly.light_set(level=0).ambient
     assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
     (backdrop,) = [piece for piece in scene.forest_pieces if piece.forest_piece.name == 'backdrop']
     assert not scene.lighting.is_lit(sprite=backdrop)
@@ -366,14 +370,17 @@ def test_the_scene_is_lit_by_the_firefly_at_the_frame_clocks_level(
 
     frame_clock.return_value = THROB_CYCLE_SECONDS / 2
     scene.dt_tick(FRAME_SECONDS)
-    assert scene.lighting.lights is scene.firefly.light_set(level=THROB_LEVELS - 1)
+    brightest = scene.lighting.lights
+    assert brightest is scene.scene_light_set(level=THROB_LEVELS - 1)
+    assert brightest is not None
+    assert brightest.points[0] == scene.firefly.light_set(level=THROB_LEVELS - 1).points[0]
 
 
 def test_apply_lighting_turns_the_lights_off_and_back_on(scene: mascot_demo.Game) -> None:
     """The one place the mode's policy and light set are put on the scene: Off, then B.
 
-    Off has no lights, frame after frame; B has the firefly's set at once, before any frame,
-    and the label names each mode.
+    Off has no lights, frame after frame; B has the scene's set (the firefly's light and the
+    lamps') at once, before any frame, and the label names each mode.
     """
     scene.set_lighting_mode(mode=ForestLighting.OFF)
     scene.dt_tick(FRAME_SECONDS)
@@ -386,7 +393,7 @@ def test_apply_lighting_turns_the_lights_off_and_back_on(scene: mascot_demo.Game
     scene.set_lighting_mode(mode=ForestLighting.B)
 
     assert scene.lighting_label.text == 'lighting: B, the whole forest lit'
-    assert scene.lighting.lights is scene.firefly.light_set(level=firefly.throb_level_now())
+    assert scene.lighting.lights is scene.scene_light_set(level=firefly.throb_level_now())
     assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
 
 

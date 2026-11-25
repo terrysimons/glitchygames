@@ -353,8 +353,13 @@ def test_tab_keeps_the_owl_in_the_forest_and_in_place(scene: mascot_demo.Game) -
 
 
 def test_the_text_is_drawn_over_the_forest(scene: mascot_demo.Game) -> None:
-    """The owl's name, the legend and the lighting label are on the text layer, above the rest."""
-    text_lines = [scene.name_line, *scene.legend_lines, scene.lighting_label]
+    """The owl's name, the legend and the two labels are on the text layer, above the rest."""
+    text_lines = [
+        scene.name_line,
+        *scene.legend_lines,
+        scene.lighting_label,
+        scene.light_combine_label,
+    ]
     others = [sprite for sprite in scene.all_sprites if sprite not in text_lines]
 
     assert all(layer_of(scene, line) == TEXT_LAYER for line in text_lines)

@@ -36,6 +36,7 @@ at every window size.
 | Shift+Tab | switch to the previous owl |
 | F | light the floor light or leave it unlit (graphics only) |
 | L | switch the forest's lighting mode: Off, A, B, then Off again (graphics only) |
+| C | switch how the lamps' lit pixels combine into lights: per-pixel, per-patch, patch-average, then per-pixel again (graphics only) |
 | Esc (or Q) | quit: the engine's own key, not this demo's |
 
 An emote plays facing the viewer and **plays through once**, then the owl returns to
@@ -118,6 +119,39 @@ scene's sprites and recorded frames never depend on the option (a replay shows t
 as it was recorded, on or off). Graphics only: turning it off changes how the floor looks and the cost, never the game.
 The two settings combine: modes A and B light the floor light when it is on, Off (no lights)
 never does, and switching modes never changes the floor light's own setting.
+
+Three lamps stand on the floor below the owl's starting place (`mascot_demo/lamps.py`), to show
+how a sprite's cast light becomes light. A sprite's cast light is a grid the size of its frame,
+beside its pixels: each pixel a brightness glyph, `0` to `F`, or `█` for "casts nothing", and a
+glyph is level / 15 times a brightness scale (2.0 here), so `D` is 1.733. `0` is a light that is
+off: it adds nothing, but it is part of a patch's shape, while `█` is not a light at all and
+separates patches. The engine's sprite files do not carry the grid yet, so the lamps' art and
+grids are in the demo's code:
+
+| Lamp | Art | Its light grid |
+| --- | --- | --- |
+| Candle | 3 by 5 | one lit pixel, its flame, at `D` |
+| Lamp | 5 by 7 | a 3 by 3 bulb, every pixel at `D` |
+| Ember | 5 by 5 | a `D` core in a ring of four `4`s |
+
+`--light-combine {per-pixel,per-patch,patch-average}` (default `per-patch`) chooses how each
+grid's lit pixels become point lights (`mascot_demo/light_combine.py`), the C key cycles the three
+while playing, and a label above the lighting mode's names the choice:
+
+| Choice | Lights | The candle, the lamp, the ember |
+| --- | --- | --- |
+| `per-pixel` | every lit pixel is its own light at its glyph's brightness, so they add | 1, 9 and 5 lights: the lamp casts 9 times the candle |
+| `per-patch` | each 4-connected patch is one light, as bright as its highest glyph, at its brightness-weighted center | 1 light each: the lamp as bright as the candle, the ember at `D` |
+| `patch-average` | each patch is one light, its mean glyph times its pixel count, at the weighted center | 1 light each: the lamp as bright as all nine pixels together, the ember at its five pixels' sum |
+
+Each light is 8 native pixels above the floor with a minimum distance of 4, warm (255, 196, 120),
+falling off with the inverse square like the firefly's, and follows its lamp. The lamps stand
+inside the floor light's circle, near enough to the firefly that even the brightest of their
+lights fades out before its edge. The lamps' lights join the firefly's in modes A and B (Off has
+no lights). Graphics only: the choice changes how the lamps light the forest and the cost
+(`per-pixel` makes 16 lights where the others make 4, and its lighting step took about twice as
+long, measured 2026-11-25), never a sprite's rect, visibility or draw order, so recordings never
+depend on it.
 
 `sheets/<owl>-sheet.png` (one per owl) are the owls' character sheets:
 every frame of all 34 animations, one row per animation, rendered from the same sprite files.

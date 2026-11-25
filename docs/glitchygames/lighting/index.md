@@ -37,7 +37,8 @@ class Clearing(Scene):
 ```
 
 Change `self.lighting.lights` whenever the light moves or changes (the Mascot demo builds one light
-set per throb level of its firefly and hands the scene the same object while the level holds).
+set per throb level of its firefly and way its lamps' cast light combines, and hands the scene the
+same object while neither changes and nothing moves).
 Set it to `None` to light nothing: every sprite gets its unlit image back.
 
 There are three kinds of light (`glitchygames.lighting.lights`):
