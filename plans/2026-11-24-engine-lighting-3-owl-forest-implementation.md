@@ -120,7 +120,8 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
 
 **Files:**
 - Create: `.../forest/trees.py`, `.../forest/firefly.py`
-- Create: `sprites/forest/far_trunk.toml` (16x96), `near_trunk.toml` (16x96), `stump.toml`
+- Create: `sprites/forest/far_trunk.toml` (16x96), `near_trunk.toml` (16x180, the forest's height,
+  ruled 2026-11-24 so its top is never on screen), `stump.toml`
   (24x20), `fern.toml` (24x16), `leaf_cluster.toml` (32x24), `firefly.toml` (5x5, two frames,
   animation `flicker`)
 - Test: `test_mascot_demo_art_forest.py`
@@ -133,8 +134,8 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
 
 - [ ] **Step 1:** Extend the regeneration test's parameters to the new pieces; add
   `test_the_firefly_flickers_on_two_frames` (its `flicker` animation has exactly 2 frames of 5x5,
-  and both contain every color in `FIREFLY_GLOW_COLORS`); add
-  `test_the_demo_copy_of_the_glow_colors_matches` (the demo's constant equals the member's).
+  and both contain every color in `FIREFLY_GLOW_COLORS`). (The demo-copy test moved to Task 4,
+  which creates the demo's firefly module.)
 - [ ] **Step 2:** Run; expect FAIL.
 - [ ] **Step 3:** Draw the pieces flat (trunks a base bark color with a darker edge, ferns and
   leaves two greens); the firefly a 3-pixel glowing body with 1-pixel wings that move between the
@@ -200,6 +201,8 @@ owner's decisions). Master plan: `plans/2026-11-23-engine-lighting.md`.
   - `test_the_firefly_stays_where_it_was_placed`: 1,000 ticks, body unmoved;
   - `test_the_light_follows_the_body`: moving the body moves the brighter side of a nearby lit piece;
   - `test_the_firefly_glows_at_every_level`: its glow colors are unchanged at all 8 levels;
+  - `test_the_demo_copy_of_the_glow_colors_matches` (moved here from Task 2, where the demo had no
+    firefly module yet): the demo's `FIREFLY_GLOW_COLORS` equals the art member's;
   - `test_the_owl_facing_left_is_lit_on_the_firefly_side` (Review Focus 3);
   - `test_many_cycles_add_no_lit_frames` (Review Focus 4): after cycle 2, the lit-frame cache's
     entry count stays the same through cycle 10 with nothing moving.
