@@ -153,8 +153,8 @@ DEFAULT_WINDOW_SIZE: Final = FitScreen(aspect=(16, 9))
 # (the owner, 2026-11-24: "Nixie walks a lot faster in 320x200 vs 1920x1080").
 # Native pixels per second: 140 / 6 and 260 / 6 exactly, so at 6x the owl moves as it did, 140
 # and 260 screen pixels per second
-WALK_SPEED_NATIVE: Final = 70 / 3
-FLY_SPEED_NATIVE: Final = 130 / 3
+WALK_SPEED_NATIVE: Final = 140 / 6
+FLY_SPEED_NATIVE: Final = 260 / 6
 
 # Text: its point size follows the owl's scale, this many points per step (24 at 6x, 12 at 3x, the
 # names' size at the demo's first 800x480 window), so the text keeps its proportion to the owl
@@ -458,7 +458,10 @@ class Game(Scene):
         The owl is a screen sprite, the forest's pieces world sprites. The screen y of its feet
         (the figure, centered in the frame, ends half a figure below the frame's center) plus
         the camera's world y is its world y; the demo's camera stays at the origin, so the two
-        are equal today, and the sum keeps the comparison right should the camera move.
+        are equal today. The sum holds for a camera standing anywhere, not for a moving one: it
+        reads the camera's unsnapped position during ``dt_tick``, before the engine aims the
+        camera, so it would be a frame stale. That waits for the part that makes the owl a
+        world sprite and moves the camera (``mascot_demo.forest``'s docstring).
 
         Returns:
             The y, comparable with a forest piece's ``base_world_y``.

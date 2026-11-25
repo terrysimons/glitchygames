@@ -20,7 +20,7 @@ at 1x, cut off; 2026-11-24). The text (the owl's name and the help lines) is dra
 whose size follows the owl's scale, 4 points per step (24 at 6x, 12 at 3x; `--font-size`
 still scales it, and the result is never under 10 points), never rendered at one size and scaled; the gap between the figure
 and its name is 2 pixels per step. Every distance and speed is given in native pixels (the
-forest's, at 1x) and multiplied by the owl's scale: the owl walks 70/3 and flies 130/3 native
+forest's, at 1x) and multiplied by the owl's scale: the owl walks 140/6 and flies 260/6 native
 pixels a second (140 and 260 screen pixels at 6x), and the help text sits 1 native pixel from the
 corner with 1 between its lines, so the owl crosses the same share of the window in the same time
 at every window size.

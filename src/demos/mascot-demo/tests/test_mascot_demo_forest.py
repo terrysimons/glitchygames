@@ -46,6 +46,8 @@ FRAME_SECONDS = 0.1
 EDGE_FRAMES = 200
 # The screen behind the forest
 GUNMETAL_BLUE = (38, 54, 80)
+# What the screen holds before the backdrop is drawn alone: a stale canvas no sprite draws
+STALE_CANVAS_COLOR = (255, 0, 255)
 # Native pixels between the owl's feet and the trunk's foot in the depth test
 DEPTH_TEST_NATIVE_OFFSET = 6
 
@@ -142,6 +144,31 @@ def position_and_render(scene: mascot_demo.Game) -> pygame.Surface:
     return scene.screen
 
 
+def render_the_backdrop_alone(
+    scene: mascot_demo.Game, *, backdrop: ForestPieceSprite
+) -> pygame.Surface:
+    """Hide every sprite but the backdrop, then place and render the scene from a cleared screen.
+
+    The screen is first filled with a color no sprite or background uses, so a pixel the
+    backdrop does not cover can never match it by chance.
+
+    Returns:
+        The screen.
+
+    """
+    assert scene.screen is not None
+    for sprite in scene.all_sprites:
+        if sprite is backdrop:
+            continue
+        if isinstance(sprite, ForestPieceSprite):
+            sprite.hidden = True
+        else:
+            sprite.visible = 0
+    scene.screen.fill(STALE_CANVAS_COLOR)
+    scene.all_sprites.repaint_rect(scene.screen.get_rect())
+    return position_and_render(scene)
+
+
 def pieces_named(scene: mascot_demo.Game, name: str) -> list[ForestPieceSprite]:
     """Return the scene's forest pieces of one name.
 
@@ -231,13 +258,20 @@ def test_the_forest_is_centered_at_every_window_size(
     )
     assert corner_x == center_x - NATIVE_CENTER[0] * scale
     assert corner_y == center_y - NATIVE_CENTER[1] * scale
-    # Every column and row at the window's edges shows the forest, never the color behind it
+    # Every pixel on the window's edges is the backdrop's own (mirrored) pixel: drawn alone, the
+    # backdrop leaves no edge pixel showing the color behind it or the canvas from before
+    backdrop_only_screen = render_the_backdrop_alone(scene, backdrop=backdrop)
     edges = [(x_position, 0) for x_position in range(width)]
     edges += [(x_position, height - 1) for x_position in range(width)]
     edges += [(0, y_position) for y_position in range(height)]
     edges += [(width - 1, y_position) for y_position in range(height)]
-    uncovered = [point for point in edges if tuple(screen.get_at(point))[:3] == GUNMETAL_BLUE]
-    assert uncovered == []
+    differing = [
+        point
+        for point in edges
+        if backdrop_only_screen.get_at(point)[:3]
+        != backdrop.image.get_at((point[0] - backdrop.rect.x, point[1] - backdrop.rect.y))[:3]
+    ]
+    assert differing == []
 
 
 @pytest.mark.draws_frames
@@ -400,6 +434,25 @@ def test_the_backdrop_margins_mirror_its_edges() -> None:
 
     assert grown == 'header\npixels = """\nbaabccb\nbaabccb\neddeffe\neddeffe\n"""\nfooter'
     assert forest.mirrored_backdrop_text(text=text, columns=0, rows=0) == text
+
+
+def test_margins_wider_than_the_backdrop_keep_mirroring() -> None:
+    """A margin larger than the backdrop mirrors again past the reflection, never leaving a gap.
+
+    A 1x window much wider (or taller) than 16:9 can need more than 320 columns (or 180 rows) on
+    a side; the mirror repeats, reflecting at each copy's edge, so every margin is filled.
+    """
+    text = 'header\npixels = """\nabc\ndef\n"""\nfooter'
+
+    wider = forest.mirrored_backdrop_text(text=text, columns=7, rows=0)
+    taller = forest.mirrored_backdrop_text(text=text, columns=0, rows=5)
+
+    assert wider == ('header\npixels = """\naabccbaabccbaabcc\nddeffeddeffeddeff\n"""\nfooter')
+    # Reflected at each copy's edge: abc def | def abc | abc def | def abc ...
+    rows_above = ['abc', 'abc', 'def', 'def', 'abc']
+    rows_below = ['def', 'abc', 'abc', 'def', 'def']
+    expected_rows = [*rows_above, 'abc', 'def', *rows_below]
+    assert taller == '\n'.join(['header', 'pixels = """', *expected_rows, '"""', 'footer'])
 
 
 def test_a_backdrop_without_a_pixels_block_is_refused() -> None:

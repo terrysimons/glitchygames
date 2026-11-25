@@ -10,9 +10,20 @@ Every piece is a world sprite (``ForestPieceSprite``, an ``AnimatedSprite`` with
 ``COORDINATE_SPACE = CoordinateSpace.WORLD``) the engine positions from the scene's camera. The
 demo's camera never moves (no follow target, no ``camera_target``): it stays at the world's
 origin, so a world position and a screen position are the same numbers
-(``glitchygames.world.screen_position_for``: snapped world minus snapped camera, both 0). The owl is
-still a screen sprite; its feet are turned into world numbers by adding the camera's position,
-which keeps the comparison right if the camera ever moves.
+(``glitchygames.world.screen_position_for``: snapped world minus snapped camera, both 0). What
+holds today, with that still camera, and only with it:
+
+- the forest's world coordinates are screen pixels of the window, centered on it
+  (``native_to_world``);
+- the backdrop's margins are sized to the window as the still camera shows it
+  (``backdrop_margins``);
+- the owl is a screen sprite, and ``Game.owl_feet_world_y`` adds the camera's world y to its
+  feet. That makes the depth comparison right for a camera at any fixed place, but it reads the
+  camera's unsnapped position during ``dt_tick``, before the engine aims the camera, so a moving
+  camera would leave it a frame stale.
+
+All three wait for the part that makes the owl a world sprite and moves the camera (the larger
+forest of the design's 5.1).
 
 Layers, back to front (``LayeredDirty`` layers, ``FIXED_LAYERS`` then ``MIDDLE_FIRST_LAYER``):
 the backdrop; the far trunks; the clearing floor; then one depth-sorted layer holding the owl,
@@ -275,18 +286,39 @@ class BackdropTextError(ValueError):
     """The backdrop's sprite file lacks one frame of pixels laid out as the engine writes it."""
 
 
+def mirrored_index(*, index: int, length: int) -> int:
+    """Return which pixel of a row (or column) of art an index reads, reflected at its edges.
+
+    Inside the art, the index itself; outside it, the art mirrored at each edge, then mirrored
+    again at the mirror image's far edge, and so on (period ``2 * length``): with art ``abc``,
+    indices -3 to 5 read ``cba abc cba``.
+
+    Args:
+        index: Any index, negative before the art, ``length`` or more after it.
+        length: The art's length, at least 1.
+
+    Returns:
+        An index from 0 to ``length - 1``.
+
+    """
+    folded = index % (2 * length)
+    return folded if folded < length else 2 * length - 1 - folded
+
+
 def mirrored_backdrop_text(*, text: str, columns: int, rows: int) -> str:
     """Return the backdrop's sprite file text grown by mirror images of its own edges.
 
-    Each row gains its first ``columns`` glyphs reversed on the left and its last ``columns``
-    reversed on the right; the rows gain the first ``rows`` rows reversed above and the last
-    ``rows`` reversed below. A mirror, not a repeat, so the edge of the art continues without a
-    seam and nothing is seen twice side by side.
+    Each row gains ``columns`` glyphs on each side and the rows gain ``rows`` rows above and
+    below, read from the art reflected at its edges: the first glyph left of the art is its first
+    column, the next its second, and so on. A mirror, not a repeat, so the edge of the art
+    continues without a seam and nothing is seen twice side by side. A margin wider than the art
+    (a 1x window far wider or taller than 16:9) reflects again at the mirror image's far edge,
+    and so on, so any margin is filled and no window shows a gap (``mirrored_index``).
 
     Args:
         text: The backdrop's sprite file text (static: its pixels in ``[sprite]``).
-        columns: Columns to add on each side, at most the backdrop's width.
-        rows: Rows to add on each side, at most the backdrop's height.
+        columns: Columns to add on each side (any number).
+        rows: Rows to add on each side (any number).
 
     Returns:
         The grown text (the same text when both are 0).
@@ -303,10 +335,19 @@ def mirrored_backdrop_text(*, text: str, columns: int, rows: int) -> str:
     first_row = lines.index(PIXELS_OPENING) + 1
     end_row = lines.index(PIXELS_CLOSING, first_row)
     pixel_rows = lines[first_row:end_row]
-    if columns:
-        pixel_rows = [row[:columns][::-1] + row + row[-columns:][::-1] for row in pixel_rows]
-    if rows:
-        pixel_rows = pixel_rows[:rows][::-1] + pixel_rows + pixel_rows[-rows:][::-1]
+    width = len(pixel_rows[0])
+    pixel_rows = [
+        ''.join(
+            row[mirrored_index(index=index, length=width)]
+            for index in range(-columns, width + columns)
+        )
+        for row in pixel_rows
+    ]
+    height = len(pixel_rows)
+    pixel_rows = [
+        pixel_rows[mirrored_index(index=index, length=height)]
+        for index in range(-rows, height + rows)
+    ]
     return '\n'.join([*lines[:first_row], *pixel_rows, *lines[end_row:]])
 
 
