@@ -300,6 +300,18 @@ eight-direction walk. Section 6, question 2.)
 4. **The order:** the two fixes in flight land, then this part, then the lighting core's Task 9
    and Task 10 ("Ok").
 
+## 6b. Recorded for the later part (a larger forest and a moving camera)
+
+Found by the Task 3 review (2026-11-24), not defects today:
+- The forest's world coordinates are window-centered screen pixels, and the backdrop's mirrored
+  margins are sized to the window with a still camera. A moving camera needs world units of native
+  pixels times the scale with the origin at native (0,0), and backdrop cover for the camera's range,
+  not the window; recordings made at one window size then replay at another.
+- The owl is a screen sprite whose depth reads the unsnapped camera in `dt_tick`, before camera aim;
+  making it a world sprite removes both.
+- The owl's name is drawn on the text layer, so it shows over a near trunk even when the owl is
+  behind it (a label, likely right; the owner may say otherwise).
+
 ## 7. Left to the builder
 
 The exact colors and shapes of each piece within the profile; the hand placement; the wing
