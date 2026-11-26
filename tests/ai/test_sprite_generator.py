@@ -1208,7 +1208,7 @@ class TestValidateAiResponsePixelRows:
         )
         future = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body)
         sounds = validate_ai_response('[glitchygames]\nkind = "sounds"\nversion = 1\n\n' + body)
-        # The prompt asks for the version 1 form, which the loader upgrades
+        # An older reply's version 1 form is upgraded by the loader
         current = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body)
 
         assert future[0] is False
@@ -1218,10 +1218,9 @@ class TestValidateAiResponsePixelRows:
         assert current == (True, '')
 
     def test_the_prompt_and_the_reconstructed_examples_carry_the_header(self):
-        """The prompt asks for version 1, which the loader upgrades; examples are the writer's."""
-        version_one = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+        """The prompt asks for the current version; examples are the writer's, at that version."""
         current = f'[glitchygames]\nkind = "sprite"\nversion = {CURRENT_SPRITE_FORMAT_VERSION}\n'
-        assert SpriteGenerationPrompt.FORMAT_SPEC.count(version_one) == 2
+        assert SpriteGenerationPrompt.FORMAT_SPEC.count(current) == 2
         assert _reconstruct_static_sprite({'name': 'a'}).startswith(current)
         assert _reconstruct_animated_sprite({'name': 'a'}).startswith(current)
 
@@ -1314,3 +1313,124 @@ def test_a_repaired_reply_saves_clean():
     saved = sprite_to_text(sprite=sprite)
 
     assert pixel_row_repairs_of_text(text=saved, source_name='saved') == ()
+
+
+# A version 2 reply as the prompt asks for it: █ is the key, M opaque magenta (a visible color)
+VERSION_TWO_REPLY_BODY = (
+    '[sprite]\nname = "gem"\npixels = """\n█aM\n"""\n\n'
+    '[colors."a"]\nred = 10\ngreen = 20\nblue = 30\n\n'
+    '[colors."M"]\nred = 255\ngreen = 0\nblue = 255\n'
+)
+VERSION_TWO_HEADER = '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+KEY_TEXT = '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
+
+
+def drawn_row(text):
+    """Return the drawn colors of a one-row sprite text's pixels.
+
+    Returns:
+        list[tuple[int, ...]]: One color per pixel, as the frame holds it.
+
+    """
+    sprite = sprite_from_text(text=text, source_name='the response')
+    return next(iter(sprite.animations.values()))[0].get_pixel_data()
+
+
+def test_the_prompt_asks_for_version_two_with_the_key_declared():
+    """Both prompt examples carry the version 2 header and declare █ at alpha 0, never version 1."""
+    spec = SpriteGenerationPrompt.FORMAT_SPEC
+
+    assert spec.count(VERSION_TWO_HEADER.removesuffix('\n')) == 2
+    assert 'version = 1' not in spec
+    assert spec.count(KEY_TEXT) >= 2
+    assert 'magenta under any other glyph is a visible color' in spec
+
+
+def test_the_prompts_static_example_loads_as_written():
+    """The prompt's own static example needs no repair: what it teaches is what loads clean."""
+    spec = SpriteGenerationPrompt.FORMAT_SPEC
+    start = spec.index('[glitchygames]')
+    static_example = spec[start : spec.index('ANIMATED SPRITE')]
+
+    assert pixel_row_repairs_of_text(text=static_example, source_name='the prompt') == ()
+
+
+def test_a_version_two_reply_missing_its_key_loads_with_the_repair_reported():
+    """Liberal in what we accept: the key is declared for it, and the loader says so."""
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY
+
+    repairs = pixel_row_repairs_of_text(text=reply, source_name='the response')
+
+    assert repairs == ('palette: no [colors."█"]: declared the transparency key',)
+    assert drawn_row(reply) == [TRANSPARENCY_KEY_COLOR, (10, 20, 30, 255), (255, 0, 255, 255)]
+
+
+def test_a_version_two_reply_with_the_block_as_opaque_magenta_loads_with_the_key():
+    """The version 1 habit (█ opaque magenta) in a version 2 reply is repaired to the key."""
+    block_as_magenta = '\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n'
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY + block_as_magenta
+
+    (repair,) = pixel_row_repairs_of_text(text=reply, source_name='the response')
+
+    assert repair.startswith('palette: colors.█ was ')
+    assert drawn_row(reply)[0] == TRANSPARENCY_KEY_COLOR
+
+
+def test_opaque_magenta_under_another_glyph_in_a_version_two_reply_stays_visible():
+    """In version 2 only the key hides: M draws opaque magenta, with nothing to repair."""
+    reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY + '\n' + KEY_TEXT
+
+    assert pixel_row_repairs_of_text(text=reply, source_name='the response') == ()
+    assert drawn_row(reply)[2] == (255, 0, 255, 255)
+    assert validate_ai_response(reply) == (True, '')
+
+
+def test_a_version_one_reply_still_loads_through_the_migration():
+    """An older reply's opaque magenta is version 1's key: the migration makes it transparent."""
+    reply = '[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + VERSION_TWO_REPLY_BODY
+
+    assert drawn_row(reply)[2] == TRANSPARENCY_KEY_COLOR
+    assert validate_ai_response(reply) == (True, '')
+
+
+def test_a_reconstructed_example_keeps_opaque_magenta_visible():
+    """Library examples are version 2 data: the writer must not migrate M into the key."""
+    example = {
+        'name': 'gem',
+        'pixels': '█aM',
+        'colors': {
+            'a': {'red': 10, 'green': 20, 'blue': 30},
+            'M': {'red': 255, 'green': 0, 'blue': 255},
+            '█': KEY_ENTRY,
+        },
+    }
+
+    for text in (
+        _reconstruct_static_sprite(example),
+        _reconstruct_animated_sprite({
+            **example,
+            'animations': [{'namespace': 'idle', 'frame': [{'frame_index': 0, 'pixels': '█aM'}]}],
+        }),
+    ):
+        assert tomllib.loads(text)['colors']['M'] == {'red': 255, 'green': 0, 'blue': 255}
+
+
+def test_the_same_reply_missing_its_key_in_the_repository_fails_the_sprite_checks(tmp_path):
+    """A repaired reply never lets a file without its key into the repository."""
+    sprite_file = tmp_path / 'gem.toml'
+    sprite_file.write_text(VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY, encoding='utf-8')
+
+    with pytest.raises(AssertionError, match=r'no \[colors\."█"\]'):
+        sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
+
+
+def test_a_reply_repaired_for_its_key_saves_clean():
+    """Conservative in what we send: the saved text declares the key and needs no repair."""
+    sprite = sprite_from_text(
+        text=VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY, source_name='the response'
+    )
+
+    saved = sprite_to_text(sprite=sprite)
+
+    assert pixel_row_repairs_of_text(text=saved, source_name='saved') == ()
+    assert KEY_TEXT in saved

@@ -2219,6 +2219,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         ) or sprite_toml.is_empty_sprite(data)
         if require_sprite_content and not is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
+        # A missing or wrong transparency key is repaired and reported, as pixel rows are
+        # (liberal in what we accept); the repository's checks refuse a shipped file needing it
+        data, key_repairs = sprite_toml.transparency_key_repairs(document=data)
         # Every value checked once, here, so a bad one fails at load, naming the source and field
         # (sprite_file_schema.py), never later in update: a file's text and any other text alike
         validate_sprite_file(data=data, source_name=source_name)
@@ -2257,7 +2260,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # The translucent colors' alpha is in color_map too (their colors are RGBA)
         color_map, color_order, _colors_with_per_pixel_alpha = self.build_color_map(data)
-        self._record_pixel_row_repairs('palette', palette_key_problems(data.get('colors', {})))
+        self._record_pixel_row_repairs(
+            'palette', key_repairs + palette_key_problems(data.get('colors', {}))
+        )
         self._color_map = color_map  # Store color map for later use
         self._color_order = color_order  # Store color order for preserving file format
         animations = data.get('animation', [])

@@ -162,12 +162,15 @@ A sprite file may start with a `[glitchygames]` header, as a sound file does:
 ```toml
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 ```
 
 A file with no header is **version 0**, every sprite file that existed before versioning; it
 loads exactly as it always did, and no reader requires a header. **Version 1** is version 0 plus
-the header. Every writer (`AnimatedSprite.save` and `to_text`, `sprite_text_from_frames`,
+the header. **Version 2**, the current one, changes transparency: only alpha 0 hides, the key is
+declared as `[colors."█"]` at exactly red 255, green 0, blue 255, alpha 0, and opaque magenta under
+any other glyph is an ordinary visible color; `[sprite]` carries `color_budget` and
+`color_palette` (version 1's `profile` and `color_space`, renamed). Every writer (`AnimatedSprite.save` and `to_text`, `sprite_text_from_frames`,
 Bitmappy's save and PNG import, the AI tools' text) writes the current version, header first, and
 `split_sprite_text` carries it into each frame. The version rises only when a file uses something
 an older reader cannot read.
@@ -179,7 +182,17 @@ refused, naming the file: a version newer than the engine reads ("update glitchy
 that is not `"sprite"`, a `version` that is not an integer, or a `version` below 1.
 `glitchygames.file_header` reads the header for every format that has one.
 
-Version 2, planned and not built yet, adds light data: an optional `depth` grid under a frame's
+A version 1 file's opaque magenta, on any glyph, was its transparency key, so the version 1 to 2
+converter (`version_one_to_two`) moves every such glyph onto `█` at alpha 0.
+
+A version 2 file whose key is missing or wrong is repaired on load and the repair reported, as
+ragged pixel rows are (`sprite_toml.transparency_key_repairs`): a missing `[colors."█"]` is
+declared; `█` written as magenta at any alpha (the version 1 habit) or as any color at alpha 0
+becomes the key; `█` written as another visible color moves to an unused glyph, every pixel
+following it. Games and the AI tools accept the repair and log it; the repository's checks refuse
+a shipped file that needs it; every write declares the key, so a saved file needs none.
+
+Light data joins version 2 before anything is released: an optional `depth` grid under a frame's
 pixels, glow and shininess per glyph, and an unlit mode, so a sprite can say its own shape and
 materials instead of having them guessed, plus heat per glyph for the game's physics. See
 [Light data in sprite files](light-data.md).

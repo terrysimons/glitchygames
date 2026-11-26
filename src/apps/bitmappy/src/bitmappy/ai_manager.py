@@ -44,7 +44,11 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_transparency_key_form
-from glitchygames.sprites.sprite_toml import write_sprite_toml
+from glitchygames.sprites.sprite_toml import (
+    transparency_key_repairs,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
@@ -741,7 +745,9 @@ class AIManager:
 
         Before writing, the response's tags are put in their one spelling, a name that is not a
         string is written as text (an AI can write ``name = 5``), and a color missing red, green or
-        blue is refused with a KeyError, as the AI rewrite always did.
+        blue is refused with a KeyError, as the AI rewrite always did. A missing or wrong
+        transparency key is logged (``sprite_toml.transparency_key_repairs``); the writer declares
+        it.
 
         Args:
             data: Parsed TOML data
@@ -769,6 +775,13 @@ class AIManager:
             if missing:
                 message = f'colors.{glyph}: no {", ".join(missing)}'
                 raise KeyError(message)
+        # The writer repairs a missing or wrong transparency key silently (every write is
+        # clean); the response's own repairs are logged here, as the loader logs a file's
+        _, key_repairs = transparency_key_repairs(
+            document=upgrade_sprite_document(document=document, source_name='the AI response')
+        )
+        if key_repairs:
+            self.log.warning('The AI response was repaired: %s', '; '.join(key_repairs))
         return write_sprite_toml(data=document)
 
     def _remove_temp_file(self, tmp_path: str) -> None:

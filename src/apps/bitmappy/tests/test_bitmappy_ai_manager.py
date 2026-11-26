@@ -1217,6 +1217,23 @@ class TestConstructTomlWithPreservedFormatting:
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
+    def test_a_version_two_response_missing_its_key_is_logged_and_written_with_it(self, caplog):
+        """Liberal in what we accept: the key is declared, and the repair is in the log."""
+        data = {
+            'glitchygames': {'kind': 'sprite', 'version': 2},
+            'sprite': {'name': 'gem', 'pixels': '█M\n'},
+            'colors': {'M': {'red': 255, 'green': 0, 'blue': 255}},
+        }
+
+        with caplog.at_level(logging.WARNING):
+            content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
+
+        assert tomllib.loads(content)['colors'] == {
+            'M': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
+        assert 'no [colors."█"]: declared the transparency key' in caplog.text
+
     def test_the_ais_tags_are_kept_in_their_one_spelling(self):
         """Tags the AI wrote survive the rewrite (it used to keep only name and description)."""
         data = tomllib.loads(STATIC_SPRITE_TOML)

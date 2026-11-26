@@ -37,7 +37,11 @@ from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
 from .sprite_text import surface_rgba_pixels
-from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, parse_sprite_toml
+from .sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    parse_sprite_toml,
+    transparency_key_repairs,
+)
 
 LOG = logging.getLogger('game.sprites')
 
@@ -298,7 +302,9 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = parse_sprite_toml(text=raw_content, source_name=filename)
+        data = self._with_the_key_repaired(
+            data=parse_sprite_toml(text=raw_content, source_name=filename), filename=filename
+        )
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -373,6 +379,20 @@ class BitmappySprite(Sprite):
         color_map[PADDING_GLYPH] = TRANSPARENCY_KEY_COLOR
         self.log.debug('Total colors in map: %s', len(color_map))
         return (str(name), rows, color_map)
+
+    def _with_the_key_repaired(
+        self: Self, *, data: dict[str, Any], filename: str
+    ) -> dict[str, Any]:
+        """Repair a missing or wrong transparency key as AnimatedSprite's load does, and log it.
+
+        Returns:
+            The document, repaired (``sprite_toml.transparency_key_repairs``).
+
+        """
+        repaired, repairs = transparency_key_repairs(document=data)
+        if repairs:
+            self.log.warning('%s: repaired on load: %s', filename, '; '.join(repairs))
+        return repaired
 
     def _static_sprite_from_toml_data(
         self: Self,
@@ -596,7 +616,9 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = parse_sprite_toml(text=raw_content, source_name=filename)
+        data = self._with_the_key_repaired(
+            data=parse_sprite_toml(text=raw_content, source_name=filename), filename=filename
+        )
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 

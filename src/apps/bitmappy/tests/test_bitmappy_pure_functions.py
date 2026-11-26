@@ -268,11 +268,15 @@ class TestConvertColorsToRgba:
         result = _convert_colors_to_rgba(colors)
         assert result['#'] == {'red': 100, 'green': 150, 'blue': 200, 'alpha': 255}
 
-    def test_magenta_gets_zero_alpha(self):
-        """Test that magenta (255, 0, 255) becomes fully transparent."""
-        colors = {'.': {'red': 255, 'green': 0, 'blue': 255}}
+    def test_magenta_stays_opaque_and_the_key_stays_transparent(self):
+        """Version 2 data: opaque magenta is a color, only the key (alpha 0) is transparent."""
+        colors = {
+            '.': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
         result = _convert_colors_to_rgba(colors)
-        assert result['.']['alpha'] == 0
+        assert result['.']['alpha'] == 255
+        assert result['█']['alpha'] == 0
 
     def test_preserves_existing_alpha(self):
         """Test that existing alpha values are preserved for non-magenta colors."""
@@ -311,7 +315,7 @@ class TestConvertColorsToRgba:
         }
         result = _convert_colors_to_rgba(colors)
         assert result['#']['alpha'] == 255
-        assert result['.']['alpha'] == 0  # Magenta
+        assert result['.']['alpha'] == 255  # Opaque magenta is a color in version 2
         assert result['@']['alpha'] == 255
 
 

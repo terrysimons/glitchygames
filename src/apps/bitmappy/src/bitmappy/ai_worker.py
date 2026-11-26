@@ -626,8 +626,9 @@ def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
         # The loader's own repair messages, quoted as they are: the AI path keeps no repair
         # rules of its own (sprite clean-up Task 5b step 3)
         retry_prompt += (
-            'CRITICAL: the sprite loader had to repair your pixel rows. Fix exactly these, so '
-            f'every row of a frame has one palette glyph per pixel:\n{validation_error}'
+            'CRITICAL: the sprite loader had to repair your sprite. Fix exactly these, so every '
+            'row of a frame has one palette glyph per pixel and [colors."\u2588"] is the '
+            f'transparency key (red 255, green 0, blue 255, alpha 0):\n{validation_error}'
         )
     elif 'missing [sprite] section' in error_lower:
         retry_prompt += 'CRITICAL: You must include a [sprite] section at the beginning.'

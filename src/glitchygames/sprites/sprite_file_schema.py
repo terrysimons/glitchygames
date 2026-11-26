@@ -31,7 +31,9 @@ Rules:
    of their named values (``sprite_toml.COLOR_BUDGETS``, ``COLOR_PALETTES``), and version 1's
    ``profile`` and ``color_space`` are refused (the loader's migration renames them in an older
    file before this check). Opaque magenta under another glyph is an ordinary color, and a color
-   of its own at alpha 0 is allowed (per-pixel alpha).
+   of its own at alpha 0 is allowed (per-pixel alpha). The sprite loaders repair a missing or
+   wrong key, and report it, before this check (``sprite_toml.transparency_key_repairs``); the
+   repository's checks validate a shipped file as written, so one needing that repair fails.
 """
 
 from __future__ import annotations

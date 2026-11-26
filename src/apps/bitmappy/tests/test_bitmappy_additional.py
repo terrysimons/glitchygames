@@ -793,6 +793,15 @@ class TestBuildRetryPrompt:
         assert 'CRITICAL' in result
         assert '[sprite]' in result
 
+    def test_a_key_repair_is_quoted_with_what_the_key_must_be(self):
+        """The loader's key repair goes back to the AI word for word, with the key's values."""
+        error = 'Pixel rows need repair: palette: no [colors."█"]: declared the transparency key'
+        result = build_retry_prompt('make a sprite', error)
+        assert error in result
+        assert (
+            '[colors."█"] is the transparency key (red 255, green 0, blue 255, alpha 0)' in result
+        )
+
     def test_missing_colors_section(self):
         """Test retry prompt for missing [colors] section."""
         result = build_retry_prompt('make a sprite', 'Missing [colors] section')
@@ -1009,11 +1018,19 @@ class TestConvertColorsToRgba:
         result = _convert_colors_to_rgba(colors)
         assert result['#']['alpha'] == 255
 
-    def test_magenta_gets_zero_alpha(self):
-        """Test that magenta gets alpha=0 (transparent)."""
-        colors = {'.': {'red': 255, 'green': 0, 'blue': 255}}
+    def test_opaque_magenta_stays_opaque(self):
+        """The colors are version 2 data (parse_sprite_toml upgrades them): magenta is a color.
+
+        Only the key (the block glyph at alpha 0) hides; turning opaque magenta to alpha 0 here
+        erased it from the AI's training examples.
+        """
+        colors = {
+            'M': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
         result = _convert_colors_to_rgba(colors)
-        assert result['.']['alpha'] == 0
+        assert result['M']['alpha'] == 255
+        assert result['█']['alpha'] == 0
 
     def test_existing_alpha_preserved(self):
         """Test that existing alpha value is preserved."""

@@ -1523,3 +1523,138 @@ def test_version_two_keeps_color_keys_already_written_in_version_two_terms():
         '8-bit',
         'NES palette',
     )
+
+
+# A version 2 document with a transparent pixel, a color and opaque magenta under its own glyph
+def _version_two_document(*, colors: dict[str, Any]) -> dict[str, Any]:
+    """Return a version 2 static sprite (█aM) and an animation frame (M█a) with these colors.
+
+    Returns:
+        dict[str, Any]: The document.
+
+    """
+    return {
+        'glitchygames': dict(CURRENT_HEADER),
+        'sprite': {'name': 'reply', 'pixels': '█aM\n'},
+        'animation': [{'namespace': 'idle', 'frame': [{'frame_index': 0, 'pixels': 'M█a\n'}]}],
+        'colors': colors,
+    }
+
+
+COLOR_A = {'red': 10, 'green': 20, 'blue': 30}
+OPAQUE_MAGENTA = {'red': 255, 'green': 0, 'blue': 255}
+
+
+def test_a_declared_key_needs_no_repair_and_opaque_magenta_stays_a_color():
+    """The key as written is left alone, and so is opaque magenta under another glyph."""
+    document = _version_two_document(colors={'a': COLOR_A, 'M': OPAQUE_MAGENTA, '█': KEY_ENTRY})
+
+    repaired, repairs = sprite_toml.transparency_key_repairs(document=document)
+
+    assert repairs == ()
+    assert repaired == document
+
+
+def test_a_missing_key_is_declared_and_reported():
+    """No [colors."█"]: the key is added, and the repair says so."""
+    document = _version_two_document(colors={'a': COLOR_A, 'M': OPAQUE_MAGENTA})
+
+    repaired, repairs = sprite_toml.transparency_key_repairs(document=document)
+
+    assert repaired['colors'] == {'a': COLOR_A, 'M': OPAQUE_MAGENTA, '█': KEY_ENTRY}
+    assert repairs == ('no [colors."█"]: declared the transparency key',)
+    assert 'colors' in document
+    assert '█' not in document['colors']
+
+
+@pytest.mark.parametrize(
+    'block_entry',
+    [
+        {'red': 255, 'green': 0, 'blue': 255},
+        {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255},
+        {'red': 255, 'green': 0, 'blue': 255, 'alpha': 128},
+        {'red': 0, 'green': 0, 'blue': 0, 'alpha': 0},
+    ],
+    ids=['magenta, no alpha', 'opaque magenta', 'translucent magenta', 'black at alpha 0'],
+)
+def test_a_block_meant_as_the_key_becomes_the_key(block_entry):
+    """Magenta on the block (versions 0 and 1 wrote the key so) or an invisible block is the key."""
+    document = _version_two_document(colors={'a': COLOR_A, '█': block_entry})
+
+    repaired, repairs = sprite_toml.transparency_key_repairs(document=document)
+
+    assert repaired['colors']['█'] == KEY_ENTRY
+    assert repaired['sprite']['pixels'] == '█aM\n'
+    (repair,) = repairs
+    assert repair.startswith('colors.█ was ')
+    assert repair.endswith('made it the transparency key')
+
+
+def test_a_block_drawn_as_a_color_moves_to_a_free_glyph():
+    """A visible color on the block keeps drawing: it moves to an unused glyph, every row too."""
+    red = {'red': 200, 'green': 0, 'blue': 0}
+    document = _version_two_document(colors={'a': COLOR_A, 'M': OPAQUE_MAGENTA, '█': red})
+
+    repaired, repairs = sprite_toml.transparency_key_repairs(document=document)
+
+    moved_to = next(glyph for glyph, entry in repaired['colors'].items() if entry == red)
+    assert moved_to not in {'a', 'M', '█'}
+    assert repaired['colors']['█'] == KEY_ENTRY
+    assert repaired['sprite']['pixels'] == f'{moved_to}aM\n'
+    assert repaired['animation'][0]['frame'][0]['pixels'] == f'M{moved_to}a\n'
+    assert repairs == (f'colors.█ was a color (200, 0, 0); moved it to {moved_to!r}',)
+
+
+def test_what_is_not_a_table_is_left_for_the_checks_to_name():
+    """A [colors] or a block entry that is not a table is not repaired: the schema refuses it."""
+    not_a_table = {'sprite': {'name': 'x'}, 'colors': 5}
+    block_not_a_table = {'sprite': {'name': 'x'}, 'colors': {'█': 5}}
+
+    assert sprite_toml.transparency_key_repairs(document=not_a_table) == (not_a_table, ())
+    assert sprite_toml.transparency_key_repairs(document=block_not_a_table) == (
+        block_not_a_table,
+        (),
+    )
+
+
+def test_a_written_document_with_its_block_drawn_as_a_color_needs_no_repair_on_load():
+    """Conservative in what we send: the writer applies the same repair, silently."""
+    red = {'red': 200, 'green': 0, 'blue': 0}
+    document = _version_two_document(colors={'a': COLOR_A, '█': red})
+
+    written = parse_sprite_toml(text=write_sprite_toml(data=document), source_name='written')
+
+    assert written['colors']['█'] == KEY_ENTRY
+    assert sprite_toml.transparency_key_repairs(document=written)[1] == ()
+
+
+def test_a_moved_color_skips_what_is_not_a_pixel_block():
+    """Frames, animations and pixels that are not what the loader reads are passed through."""
+    red = {'red': 200, 'green': 0, 'blue': 0}
+    document = {
+        'glitchygames': dict(CURRENT_HEADER),
+        'sprite': {'name': 'x', 'pixels': 5},
+        'animation': ['walk', {'namespace': 'idle', 'frame': ['A', {'pixels': 7}, {}]}, {}],
+        'colors': {'█': red},
+    }
+
+    repaired, repairs = sprite_toml.transparency_key_repairs(document=document)
+
+    assert repaired['colors'] == {'a': red, '█': KEY_ENTRY}
+    assert repaired['sprite'] == {'name': 'x', 'pixels': 5}
+    assert repaired['animation'] == document['animation']
+    assert repairs == ("colors.█ was a color (200, 0, 0); moved it to 'a'",)
+    assert sprite_toml.transparency_key_repairs(
+        document={'colors': {'█': red}, 'animation': {'not': 'a list'}}
+    )[0]['colors'] == {'a': red, '█': KEY_ENTRY}
+
+
+def test_a_color_with_no_free_glyph_to_move_to_is_left_for_the_checks():
+    """Every glyph a color could move to is in use: nothing is repaired, the schema refuses."""
+    red = {'red': 200, 'green': 0, 'blue': 0}
+    document = {
+        'sprite': {'name': 'x', 'pixels': sprite_toml.GLYPHS_FOR_A_MOVED_COLOR + '\n'},
+        'colors': {'█': red},
+    }
+
+    assert sprite_toml.transparency_key_repairs(document=document) == (document, ())

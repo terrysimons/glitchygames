@@ -8,7 +8,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 from glitchygames.color import (
-    MAGENTA_TRANSPARENCY_KEY,
     MAX_COLOR_CHANNEL_VALUE,
     RGBA_COMPONENT_COUNT,
 )
@@ -108,7 +107,7 @@ def convert_sprite_to_alpha_format(sprite_data: dict[str, Any]) -> dict[str, Any
 
 
 def _convert_colors_to_rgba(colors: dict[str, Any]) -> dict[str, Any]:
-    """Convert color definitions to RGBA format with magenta transparency.
+    """Convert color definitions to RGBA format: a missing alpha is opaque (255).
 
     Args:
         colors: Original color definitions
@@ -130,10 +129,9 @@ def _convert_colors_to_rgba(colors: dict[str, Any]) -> dict[str, Any]:
             a = int(
                 color_data.get('alpha', 255) if 'alpha' in color_data else color_data.get('a', 255),
             )
-            # Opaque magenta is the transparency key in sprite format versions 0 and 1: alpha 0.
-            # Translucent magenta is a color (bugs/2026-11-26-a-save-erased-translucent-magenta.md)
-            if (r, g, b) == MAGENTA_TRANSPARENCY_KEY and a == MAX_COLOR_CHANNEL_VALUE:
-                a = 0  # Default to opaque
+            # The colors are version 2 data (parse_toml_sprite_data reads through
+            # parse_sprite_toml, which upgrades older files): only the key is at alpha 0, and
+            # opaque magenta under any other glyph is a color, kept opaque
 
             converted_colors[color_key] = {'red': r, 'green': g, 'blue': b, 'alpha': a}
         else:

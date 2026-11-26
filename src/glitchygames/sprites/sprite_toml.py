@@ -539,6 +539,133 @@ def _frame_with_rows_translated(*, frame: object, table: dict[int, str]) -> obje
     return frame_table
 
 
+# Glyphs a color drawn on the block glyph moves to (transparency_key_repairs), in this order
+GLYPHS_FOR_A_MOVED_COLOR: Final[str] = (
+    'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@#$%&*+-=?'
+)
+
+
+def _pixel_texts(*, document: Mapping[str, Any]) -> list[str]:
+    """Return every pixel block of a document: ``[sprite]``'s and each frame's.
+
+    Returns:
+        The blocks that are strings (anything else is left for the checks to name).
+
+    """
+    texts: list[str] = []
+    sprite: object = document.get('sprite')
+    if isinstance(sprite, Mapping):
+        pixels = cast('Mapping[str, object]', sprite).get('pixels')
+        if isinstance(pixels, str):
+            texts.append(pixels)
+    animations: object = document.get('animation')
+    for animation in cast('list[object]', animations) if isinstance(animations, list) else []:
+        if not isinstance(animation, Mapping):
+            continue
+        frames: object = cast('Mapping[str, object]', animation).get('frame')
+        for frame in cast('list[object]', frames) if isinstance(frames, list) else []:
+            if isinstance(frame, Mapping):
+                pixels = cast('Mapping[str, object]', frame).get('pixels')
+                if isinstance(pixels, str):
+                    texts.append(pixels)
+    return texts
+
+
+def _with_rows_translated(*, document: Mapping[str, Any], table: dict[int, str]) -> dict[str, Any]:
+    """Return the document with ``[sprite]``'s and every frame's pixel rows translated.
+
+    Returns:
+        A new document.
+
+    """
+    translated = dict(document)
+    sprite: object = translated.get('sprite')
+    if isinstance(sprite, Mapping):
+        translated['sprite'] = _frame_with_rows_translated(
+            frame=cast('Mapping[str, object]', sprite), table=table
+        )
+    if isinstance(translated.get('animation'), list):
+        translated['animation'] = [
+            _animation_with_rows_translated(animation=animation, table=table)
+            for animation in cast('list[object]', translated['animation'])
+        ]
+    return translated
+
+
+def _is_meant_as_the_key(*, color: Mapping[str, object]) -> bool:
+    """Whether a block-glyph entry was meant as the key: magenta at any alpha, or alpha 0.
+
+    Returns:
+        True for red 255, green 0, blue 255 (versions 0 and 1 wrote the key so), or any color at
+        alpha 0 (it draws nothing either way).
+
+    """
+    rgb = (color.get('red'), color.get('green'), color.get('blue'))
+    return rgb == OPAQUE_MAGENTA_RGB or color.get('alpha') == 0
+
+
+def transparency_key_repairs(
+    *, document: Mapping[str, Any]
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Declare a version 2 document's transparency key where it is missing or wrong, and say so.
+
+    Liberal in what we accept (plans/2026-11-25-sprite-cleanup.md): the loader repairs and
+    reports, the repository's checks refuse a shipped file that needs it, and the writer applies
+    the same repair silently, so every write is clean. A version 2 sprite declares
+    ``[colors."█"]`` as exactly (255, 0, 255, 0). The repairs, for what a reply or a hand edit
+    most often gets wrong:
+
+    - no ``[colors."█"]``: the key is declared;
+    - the block glyph as magenta at any alpha (versions 0 and 1 wrote the key as opaque magenta),
+      or as any color at alpha 0 (it draws nothing either way): it becomes the key;
+    - the block glyph as another visible color (it was drawn as a solid block): the color moves
+      to the first glyph of ``GLYPHS_FOR_A_MOVED_COLOR`` no color or pixel uses, every pixel
+      block follows, and the key is declared, so every pixel draws as written.
+
+    Opaque magenta under another glyph is a color in version 2 and is never touched. A
+    ``[colors]`` or block entry that is not a table, or a color with no free glyph to move to, is
+    left as it is for ``validate_sprite_file`` to refuse.
+
+    Args:
+        document: A version 2 document (as ``parse_sprite_toml`` returns); not changed.
+
+    Returns:
+        The repaired document (a new one when anything changed) and one entry per repair.
+
+    """
+    colors: object = document.get('colors', {})
+    if not isinstance(colors, Mapping):
+        return dict(document), ()
+    palette = dict(cast('Mapping[str, object]', colors))
+    block: object = palette.get(TRANSPARENCY_KEY_GLYPH)
+    if block is None:
+        palette[TRANSPARENCY_KEY_GLYPH] = dict(TRANSPARENCY_KEY_ENTRY)
+        repair = f'no [colors."{TRANSPARENCY_KEY_GLYPH}"]: declared the transparency key'
+        return {**document, 'colors': palette}, (repair,)
+    if not isinstance(block, Mapping) or block == TRANSPARENCY_KEY_ENTRY:
+        return dict(document), ()
+    color = cast('Mapping[str, object]', block)
+    written = tuple(color[part] for part in ('red', 'green', 'blue', 'alpha') if part in color)
+    if _is_meant_as_the_key(color=color):
+        palette[TRANSPARENCY_KEY_GLYPH] = dict(TRANSPARENCY_KEY_ENTRY)
+        repair = f'colors.{TRANSPARENCY_KEY_GLYPH} was {written}: made it the transparency key'
+        return {**document, 'colors': palette}, (repair,)
+    used = set(palette).union(*(set(text) for text in _pixel_texts(document=document)))
+    free = next((glyph for glyph in GLYPHS_FOR_A_MOVED_COLOR if glyph not in used), None)
+    if free is None:
+        return dict(document), ()
+    moved = {
+        (free if glyph == TRANSPARENCY_KEY_GLYPH else glyph): entry
+        for glyph, entry in palette.items()
+    }
+    moved[TRANSPARENCY_KEY_GLYPH] = dict(TRANSPARENCY_KEY_ENTRY)
+    repaired = _with_rows_translated(
+        document={**document, 'colors': moved}, table={ord(TRANSPARENCY_KEY_GLYPH): free}
+    )
+    repair = f'colors.{TRANSPARENCY_KEY_GLYPH} was a color {written}; moved it to {free!r}'
+    return repaired, (repair,)
+
+
 # The converter from each version to the next, by the version it starts from. Each is a small,
 # pure function of the parsed document (it never changes its argument) that returns the converted
 # document; upgrade_sprite_document stamps the new version in the header after each step, so a
@@ -760,21 +887,17 @@ def _with_what_every_file_declares(*, document: dict[str, Any]) -> dict[str, Any
     """Return the document with the key and both color keys a written file always declares.
 
     Conservative in what is written (plans/2026-11-25-sprite-cleanup.md): a current-version
-    document missing ``[colors."█"]``, or a ``[sprite]`` missing a color key, gets it, as the
-    version 1 to 2 migration gives an older one (no ``[sprite]`` is created, and a ``[colors]``
-    or ``[sprite]`` that is not a table is left for the checks to name).
+    document missing ``[colors."█"]`` or with the block glyph as anything but the key gets the
+    loader's repair (``transparency_key_repairs``, applied silently), and a ``[sprite]`` missing a
+    color key gets it, as the version 1 to 2 migration gives an older one (no ``[sprite]`` is
+    created, and a ``[colors]`` or ``[sprite]`` that is not a table is left for the checks to
+    name).
 
     Returns:
         A new document.
 
     """
-    completed = dict(document)
-    colors: object = completed.get('colors', {})
-    if isinstance(colors, Mapping) and TRANSPARENCY_KEY_GLYPH not in colors:
-        completed['colors'] = {
-            **cast('Mapping[str, object]', colors),
-            TRANSPARENCY_KEY_GLYPH: dict(TRANSPARENCY_KEY_ENTRY),
-        }
+    completed, _repairs = transparency_key_repairs(document=document)
     sprite: object = completed.get('sprite')
     if isinstance(sprite, Mapping):
         sprite_table = cast('Mapping[str, object]', sprite)

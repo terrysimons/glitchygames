@@ -10,8 +10,14 @@ import tomllib
 from typing import Any, cast
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
+from glitchygames.file_header import HEADER_TABLE, make_header
 from glitchygames.sprites.sprite_text import pixel_row_repairs_of_text
-from glitchygames.sprites.sprite_toml import upgrade_sprite_document, write_sprite_toml
+from glitchygames.sprites.sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    SPRITE_FILE_KIND,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 # Starts the error validate_ai_response gives when a pixel block needs repair. Bitmappy's retry
@@ -36,15 +42,15 @@ Return ONLY raw TOML, no markdown, no code blocks, no explanations.
 STATIC SPRITE (single frame):
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "SpriteName"
 tags = ["item", "weapon", "sword"]
 pixels = \"\"\"
-ABC
-DEF
-GHI
+█A█
+ABA
+█A█
 \"\"\"
 
 [colors."A"]
@@ -57,10 +63,16 @@ red = 0
 green = 255
 blue = 0
 
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
 ANIMATED SPRITE (multiple frames):
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "AnimatedSprite"
@@ -74,8 +86,8 @@ loop = true
 namespace = "idle"
 frame_index = 0
 pixels = \"\"\"
-ABC
-DEF
+█A█
+AAA
 \"\"\"
 
 [[animation.frame]]
@@ -83,14 +95,20 @@ namespace = "idle"
 frame_index = 1
 frame_interval = 1.0  # Override: hold this frame longer
 pixels = \"\"\"
-XYZ
-123
+A█A
+█A█
 \"\"\"
 
 [colors."A"]
 red = 255
 green = 0
 blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
 
 ANIMATED WITH VARIED TIMING:
 [[animation]]
@@ -116,11 +134,15 @@ CRITICAL RULES:
 4. Animated: [sprite] WITHOUT pixels, WITH [[animation]]
 5. Each color: separate red/green/blue fields (0-255)
 6. Animated frames: include namespace AND frame_index
-7. Character set: Use ASCII printable chars
+7. Character set: Use ASCII printable chars, and █ for transparent pixels
 8. Add per-frame timing when frames should hold different durations
 9. tags: a few lowercase words saying what kind of thing the sprite is, most general first
 10. Start every sprite with the [glitchygames] header exactly as in the examples (kind = "sprite", \
-version = 1)
+version = 2)
+11. Transparent pixels use the block glyph █, and every sprite declares it exactly as in the \
+examples: [colors."█"] with red = 255, green = 0, blue = 255, alpha = 0 (the transparency key). \
+Never give █ any other color
+12. Only alpha = 0 is transparent: magenta under any other glyph is a visible color
 
 PER-PIXEL ALPHA (optional):
 [colors."A"]
@@ -129,11 +151,6 @@ green = 0
 blue = 0
 alpha = 127    # 0=transparent, 255=opaque, omit for opaque
 
-[colors."█"]
-red = 255
-green = 0
-blue = 255
-alpha = 0      # The transparency key: always the block glyph, magenta at alpha 0
 
 ANIMATION TIMING:
 - Set frame_interval at [[animation]] level for default timing
@@ -159,6 +176,7 @@ ANIMATION FEATURES:
         '- Triple-quoted pixel strings\n'
         '- Only colors used in pixels\n'
         '- Separate red/green/blue fields\n'
+        '- The transparency key: block glyph \u2588, magenta at alpha 0, in every palette\n'
         '- Per-pixel alpha when needed\n'
         '- Per-frame timing overrides for varied animation\n'
         '- Raw TOML output only (no markdown)'
@@ -272,6 +290,20 @@ def _example_colors(example: dict[str, Any]) -> dict[str, dict[str, int]]:
     return written
 
 
+def _current_header() -> dict[str, Any]:
+    """Return the current version's header, for a document of version 2 data.
+
+    An example is read by ``parse_sprite_toml`` (so it is current-version data); written without
+    a header the writer would take it for version 0 and migrate it, turning opaque magenta under
+    any glyph into the key.
+
+    Returns:
+        dict[str, Any]: ``{'glitchygames': {'kind': 'sprite', 'version': <current>}}``.
+
+    """
+    return {HEADER_TABLE: make_header(kind=SPRITE_FILE_KIND, version=CURRENT_SPRITE_FORMAT_VERSION)}
+
+
 def _reconstruct_static_sprite(example: dict[str, Any]) -> str:
     """Reconstruct static sprite TOML from example data, through the engine's one writer.
 
@@ -281,7 +313,9 @@ def _reconstruct_static_sprite(example: dict[str, Any]) -> str:
     """
     sprite = _example_sprite_table(example)
     sprite['pixels'] = _example_pixels(example.get('pixels', ''))
-    return write_sprite_toml(data={'sprite': sprite, 'colors': _example_colors(example)})
+    return write_sprite_toml(
+        data={**_current_header(), 'sprite': sprite, 'colors': _example_colors(example)}
+    )
 
 
 def _reconstruct_animated_sprite(example: dict[str, Any]) -> str:
@@ -316,7 +350,7 @@ def _reconstruct_animated_sprite(example: dict[str, Any]) -> str:
             'loop': anim_dict.get('loop', True),
             'frame': frames,
         })
-    document: dict[str, Any] = {'sprite': _example_sprite_table(example)}
+    document: dict[str, Any] = {**_current_header(), 'sprite': _example_sprite_table(example)}
     # An example with no animations writes none (an empty array would be a root value)
     if animations:
         document['animation'] = animations

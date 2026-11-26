@@ -428,6 +428,28 @@ def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_
         BitmappySprite()._load_static_toml(str(future_path))
 
 
+def test_the_static_loaders_repair_a_missing_key_and_log_it(tmp_path, caplog):
+    """A version 2 file without [colors."█"] loads, as AnimatedSprite's load repairs it, logged."""
+    path = tmp_path / 'gem.toml'
+    path.write_text(
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "gem"\npixels = """\nA█\n"""\n\n'
+        '[colors."A"]\nred = 255\ngreen = 0\nblue = 0\n',
+        encoding='utf-8',
+    )
+
+    with caplog.at_level(logging.WARNING):
+        assert BitmappySprite().inflate_from_file(str(path))['name'] == 'gem'
+        BitmappySprite()._load_static_toml(str(path))
+
+    repairs = [
+        record.getMessage()
+        for record in caplog.records
+        if 'no [colors."█"]: declared the transparency key' in record.getMessage()
+    ]
+    assert len(repairs) == 2
+
+
 def test_the_ascii_view_of_a_file_refuses_a_header_it_cannot_read(tmp_path):
     """Rendering a file as text goes through the same header check."""
     path = tmp_path / 'sound.toml'
