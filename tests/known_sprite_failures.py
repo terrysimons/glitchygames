@@ -187,16 +187,14 @@ PALETTE_COLORS_ARE_UNIQUE = KnownSpriteFailures(
     paths=frozenset(),
 )
 
-# TO FIX: Bitmappy slime-jump.toml and slime_jump.toml are one file twice (Task 7)
+# TO FIX: Bitmappy slime-jump.toml and slime_jump.toml are one file twice (Task 7). None left:
+# the owner had the copy, slime_jump.toml, deleted (2026-11-26)
 NO_BYTE_IDENTICAL_COPIES = KnownSpriteFailures(
     check='no_byte_identical_copies',
     status='TO FIX',
     reason='Bitmappy slime-jump.toml and slime_jump.toml are one file twice',
     removed_by='Task 7',
-    paths=frozenset({
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/slime-jump.toml',
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/slime_jump.toml',
-    }),
+    paths=frozenset(),
 )
 
 # OWNER DECISION: [sprite] name differs from the file stem (whether it must match is open) (Task 7)
@@ -269,7 +267,6 @@ SPRITE_NAME_MATCHES_THE_FILE_STEM = KnownSpriteFailures(
         'src/apps/bitmappy/src/bitmappy/resources/sprites/sign.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/slime-jump-n-jiggle.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/slime-jump.toml',
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/slime_jump.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/snow_berry_tree.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/static.toml',

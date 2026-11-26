@@ -85,9 +85,10 @@ ACTUAL_ANIMATED_SPRITE_FILES = REPOSITORY_ACTUAL_ANIMATED_SPRITE_FILES
 LEGACY_FIXTURE_FILES = frozenset(legacy_sprite_fixture_files())
 # The sprite audit's counts (.ledger/triage-tools/sprite-audit/report.md, 2026-11-25): 181 actual
 # sprite files besides the 3 legacy fixtures, one of them untracked (the Zombies demo's, which a
-# tracked-files discovery does not find), so 180 tracked; QuickLook's 12 edge-case files among
+# tracked-files discovery does not find), so 180 tracked, less Bitmappy's slime_jump.toml, a copy of
+# slime-jump.toml the owner had deleted (2026-11-26): 179; QuickLook's 12 edge-case files among
 # them are listed here, so not actual
-TRACKED_SPRITE_FILES_IN_THE_AUDIT = 180
+TRACKED_SPRITE_FILES_IN_THE_AUDIT = 179
 KNOWN_FAILURE_STATUSES = frozenset({'TO FIX', 'OWNER DECISION', 'LATER'})
 # Bitmappy's colors.toml and its copy: frame 4 is all B, opaque magenta, a color demo the owner
 # wants drawn magenta under the alpha rule (2026-11-25): visible magenta, not a key stand-in
@@ -320,7 +321,7 @@ def test_save_keeps_the_parsed_document(sprite_file):
 
 
 def test_discovery_finds_every_tracked_sprite_file_the_audit_found_and_the_listed_ones():
-    """The audit's 180 tracked sprite files (181 less the untracked Zombies demo) are all found.
+    """The audit's 179 tracked sprite files are all found (181, less two).
 
     Of them, the 3 legacy fixtures, QuickLook's 12 edge cases and its old-style golden are listed;
     every other one is actual. The non-sprite ``wrong_kind.toml`` is found too (it declares
@@ -591,11 +592,12 @@ def test_no_byte_identical_copies():
 def test_the_listed_copies_are_still_copies():
     """A listed pair that is no longer one file twice is taken off its list."""
     listed = [PROJECT_ROOT / relative for relative in sorted(NO_BYTE_IDENTICAL_COPIES.paths)]
-    check_against_known_failures(
-        known_failures=NO_BYTE_IDENTICAL_COPIES,
-        name=repository_sprite_file_id(listed[0]),
-        run_check=lambda: sprite_files.check_no_byte_identical_copies(sprite_files=listed),
-    )
+    for sprite_file in listed[:1]:
+        check_against_known_failures(
+            known_failures=NO_BYTE_IDENTICAL_COPIES,
+            name=repository_sprite_file_id(sprite_file),
+            run_check=lambda: sprite_files.check_no_byte_identical_copies(sprite_files=listed),
+        )
 
 
 @pytest.mark.parametrize(

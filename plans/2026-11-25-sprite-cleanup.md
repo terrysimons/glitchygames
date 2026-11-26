@@ -259,8 +259,9 @@ this task means exactly:
 
 ### Task 7: ready for the `.gg.toml` rename
 
-- **What:** decide the byte-identical pairs (Bitmappy `slime-jump`/`slime_jump`, 6 QuickLook
-  pairs); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
+- **What:** the byte-identical pairs: Bitmappy's `slime_jump.toml`, a copy of `slime-jump.toml`, is
+  deleted (the owner, 2026-11-26); the 6 QuickLook pairs (`Golden/` and `tools/fixtures/`) are
+  audited for the owner; a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
   `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`). `[sprite] name` is decorative and
   need not equal the file stem (decided above). The rename itself is the light-data plan's Task 0a.
 
