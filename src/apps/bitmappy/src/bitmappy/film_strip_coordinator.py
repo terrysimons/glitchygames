@@ -15,6 +15,7 @@ import pygame
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.render_target import display_surface
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.frame_surface import build_frame_surface, filled_with_transparency
 
 from .constants import (
     LOG,
@@ -405,13 +406,9 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             return None
 
         width, height = frame.get_size()
-        surface = pygame.Surface((width, height), pygame.SRCALPHA)
-
-        for i, color in enumerate(pixel_data):
-            if i < width * height:
-                surface.set_at((i % width, i // width), color)
-
-        return surface
+        # Built as a loaded frame's surface is, so it draws exactly the pixels
+        drawn = filled_with_transparency(pixels=pixel_data, count=width * height)
+        return build_frame_surface(width=width, height=height, pixels=drawn)
 
     def _create_default_transparent_frame(self, frame: SpriteFrame, frame_idx: int) -> None:
         """Create a default transparent frame image and pixel data (every pixel the key).

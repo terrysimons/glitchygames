@@ -223,8 +223,8 @@ The original step text follows, for steps 3-5's reference.
 - **Missing glyphs:** a glyph not in `[colors]` (an old file's stray glyph, or padding) is
   filled with `TRANSPARENCY_KEY_COLOR`, never opaque magenta (found by step 1's trial); a test
   loads QuickLook's `ragged-animated` and finds frame 1 drawn as today.
-- **Drawing:** `is_color_transparent(color)` is true for alpha 0 only. `_create_surface_from_toml_pixels`
-  keeps its two kinds of frame: per-pixel alpha when a pixel is translucent, otherwise the opaque
+- **Drawing:** `is_color_transparent(color)` is true for alpha 0 only.
+  `build_frame_surface` (`sprites/frame_surface.py`) keeps its two kinds of frame: per-pixel alpha when a pixel is translucent, otherwise the opaque
   surface (`OPAQUE_FRAME_MASKS`, BUGS.md #254) with a color key chosen per frame: magenta when the
   frame draws no opaque magenta, else the first RGB the frame does not draw (**proposal**: keeps
   the faster keyed blit and drawing identical on every driver). Stored key pixels are

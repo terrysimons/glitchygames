@@ -14,6 +14,7 @@ from glitchygames.sprites.animated import (
     SpriteFrame,
     detect_file_format,
 )
+from glitchygames.sprites.pixel_utils import opaque_surface
 
 # The engine's own sprite test data (Bitmappy keeps its sprite library)
 SPRITE_FIXTURES_DIRECTORY = Path(__file__).resolve().parents[1] / 'fixtures' / 'sprites'
@@ -58,6 +59,40 @@ def _static_toml_black_pixels() -> np.ndarray:
     with Path(STATIC_TOML).open('rb') as sprite_file:
         pixel_rows = tomllib.load(sprite_file)['sprite']['pixels'].strip().splitlines()
     return np.array([[glyph == 'a' for glyph in row] for row in pixel_rows])
+
+
+def _drawn_rgba_of(pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """Return what a pixel draws as: any alpha-0 pixel draws nothing, (0, 0, 0, 0).
+
+    Returns:
+        tuple[int, int, int, int]: The drawn (red, green, blue, alpha).
+
+    """
+    alpha = pixel[3] if len(pixel) == 4 else 255
+    if alpha == 0:
+        return (0, 0, 0, 0)
+    return (pixel[0], pixel[1], pixel[2], alpha)
+
+
+def _drawn_rgba_pixels(image: pygame.Surface) -> list[tuple[int, int, int, int]]:
+    """Return what each pixel of an image draws as, row by row, a keyed pixel as (0, 0, 0, 0).
+
+    Returns:
+        list[tuple[int, int, int, int]]: The drawn pixels.
+
+    """
+    colorkey = image.get_colorkey()
+    per_pixel_alpha = bool(image.get_flags() & pygame.SRCALPHA)
+    drawn: list[tuple[int, int, int, int]] = []
+    for y in range(image.get_height()):
+        for x in range(image.get_width()):
+            red, green, blue, alpha = image.get_at((x, y))
+            if not per_pixel_alpha:
+                alpha = 255
+            if colorkey is not None and (red, green, blue) == tuple(colorkey[:3]):
+                alpha = 0
+            drawn.append(_drawn_rgba_of((red, green, blue, alpha)))
+    return drawn
 
 
 class TestAnimatedSpriteFrameManager:
@@ -172,6 +207,56 @@ class TestSpriteFrame:
 
         frame.set_pixel_data(pixel_data)
         assert frame.get_pixel_data() == pixel_data
+
+    @pytest.mark.parametrize(
+        'surface_kind', ['plain', 'keyed-not-magenta', 'per-pixel-alpha'], ids=str
+    )
+    @pytest.mark.parametrize(
+        'pixels',
+        [
+            # The key, a translucent color, opaque magenta and an RGB color
+            [(255, 0, 255, 0), (10, 200, 10, 128), (255, 0, 255, 255), (1, 2, 3), (9, 9, 9, 255)],
+            # Opaque colors only, opaque magenta among them
+            [(255, 0, 255, 255), (255, 0, 254, 255), (0, 0, 0), (4, 5, 6), (7, 8, 9)],
+            # A color at alpha 0 that is not the key, and the key
+            [(10, 20, 30, 0), (255, 0, 255, 0), (40, 50, 60, 255), (1, 1, 1), (2, 2, 2)],
+        ],
+        ids=['key-translucent-magenta', 'opaque-only', 'alpha-zero-colors'],
+    )
+    def test_set_pixel_data_draws_exactly_its_pixels(self, surface_kind, pixels):
+        """Whatever surface the frame had, its image draws the pixels it was given.
+
+        Only alpha 0 hides; a translucent pixel keeps its alpha and opaque magenta is visible.
+        Writing into a surface without per-pixel alpha, or into a keyed one whose colorkey is
+        not magenta, used to draw the key as opaque magenta and translucent pixels opaque.
+        """
+        size = (3, 2)
+        if surface_kind == 'plain':
+            surface = pygame.Surface(size)
+        elif surface_kind == 'keyed-not-magenta':
+            surface = opaque_surface(*size)
+            surface.set_colorkey((255, 0, 254))
+        else:
+            surface = pygame.Surface(size, pygame.SRCALPHA)
+        frame = SpriteFrame(surface=surface, duration=0.5)
+
+        frame.set_pixel_data(pixels)
+
+        expected = [_drawn_rgba_of(pixel) for pixel in pixels]
+        assert _drawn_rgba_pixels(frame.image)[: len(pixels)] == expected
+        # Pixels past the given ones have no data: they draw nothing
+        assert all(pixel[3] == 0 for pixel in _drawn_rgba_pixels(frame.image)[len(pixels) :])
+        assert frame.get_size() == size
+
+    def test_set_pixel_data_gives_a_new_surface_so_the_bounds_are_measured_again(self):
+        """The visible bounds (default hitbox) follow new pixels; in place, they went stale."""
+        frame = SpriteFrame(surface=pygame.Surface((2, 1), pygame.SRCALPHA), duration=0.5)
+        frame.set_pixel_data([(9, 9, 9, 255), (255, 0, 255, 0)])
+        assert frame.opaque_bounds() == pygame.Rect(0, 0, 1, 1)
+
+        frame.set_pixel_data([(255, 0, 255, 0), (9, 9, 9, 255)])
+
+        assert frame.opaque_bounds() == pygame.Rect(1, 0, 1, 1)
 
     def test_sprite_frame_str_representation(self):
         """Test string representation of sprite frame."""

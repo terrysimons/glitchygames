@@ -130,19 +130,9 @@ def _create_composite_frame_from_pixels(  # type: ignore[reportUnusedFunction]
         SpriteFrame object with the composited pixels
 
     """
-    # Create surface
-    surface = pygame.Surface((width, height), pygame.SRCALPHA)
-
-    # Fill with pixels
-    for i, pixel in enumerate(pixels):
-        x = i % width
-        y = i // width
-        if y < height:
-            surface.set_at((x, y), pixel)
-
-    # Create frame
-    frame = SpriteFrame(surface, duration)
-    frame.pixels = pixels
+    # The frame's surface is built from its pixels the way a loaded frame's is
+    frame = SpriteFrame(pygame.Surface((width, height), pygame.SRCALPHA), duration)
+    frame.set_pixel_data(pixels)
     return frame
 
 

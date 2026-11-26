@@ -1006,13 +1006,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not (hasattr(frame, 'pixels') and hasattr(frame, 'image')):
             return
 
-        # image, not _image: a frame sharing a compiled sprite's surface copies it first, so the
-        # edit reaches this frame only (glitchygames/sprites/compiled_sprites.py)
-        image = frame.image
-        width, height = image.get_size()
-        for i, pixel in enumerate(frame.pixels):
-            if i < width * height:
-                image.set_at((i % width, i // width), pixel)
+        # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
+        # the pixels; a surface shared with a compiled sprite is left alone
+        # (see glitchygames/sprites/compiled_sprites.py)
+        frame.set_pixel_data(frame.pixels)
 
         # Clear stale flag since image is now up to date
         if hasattr(frame, '_image_stale'):

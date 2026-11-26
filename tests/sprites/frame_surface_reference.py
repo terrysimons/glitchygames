@@ -1,6 +1,6 @@
 """The per-pixel frame builder AnimatedSprite used before its one-array write, as a reference.
 
-``AnimatedSprite._create_surface_from_toml_pixels`` builds a frame's drawn surface with one numpy
+``frame_surface.build_frame_surface`` builds a frame's drawn surface with one numpy
 write (sprite clean-up Task 5b step 2, option A). This is the same surface built pixel by pixel,
 as the engine built it until then, under today's rule (only alpha 0 hides; the colorkey is
 magenta unless the frame draws opaque magenta): the conservation test
@@ -16,7 +16,7 @@ import numpy as np
 import pygame
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame_surface import colorkey_for
 from glitchygames.sprites.pixel_utils import is_color_transparent, opaque_surface
 
 if TYPE_CHECKING:
@@ -47,7 +47,7 @@ def frame_surface_pixel_by_pixel(
             or [(0, 0, 0)],
             dtype=np.uint8,
         )
-        colorkey = AnimatedSprite._colorkey_for(visible=visible)
+        colorkey = colorkey_for(visible=visible)
         surface.set_colorkey(colorkey)
         transparent_color = colorkey
     for pixel_index, pixel in enumerate(pixels_to_draw):

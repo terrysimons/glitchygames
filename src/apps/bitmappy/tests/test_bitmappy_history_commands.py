@@ -765,6 +765,31 @@ class TestAnimationAddCommand:
         assert sprite_widget.refresh_count == 1
         assert film_strip_sprite.dirty == 1
 
+    def test_restored_frames_draw_their_transparent_and_translucent_pixels(
+        self, editor, animated_sprite
+    ):
+        """Undoing an animation delete restores what each frame drew, not just its pixels.
+
+        The frames were rebuilt on a surface without per-pixel alpha, so the key came back as
+        opaque magenta and a translucent pixel as opaque, though the saved pixels kept alpha.
+        """
+        pixels = [(255, 0, 255, 0), (0, 200, 0, 128), (255, 0, 255, 255), GREEN]
+        command = AnimationAddCommand(
+            editor, 'walk', {'frames': [{'pixels': pixels, 'width': 2, 'height': 2}]}
+        )
+
+        assert command.execute() is True
+
+        (restored,) = animated_sprite.animation_data['walk']
+        image = restored.image
+        assert image.get_flags() & pygame.SRCALPHA
+        assert [tuple(image.get_at((x, y))) for y in range(2) for x in range(2)] == [
+            (255, 0, 255, 0),
+            (0, 200, 0, 128),
+            (255, 0, 255, 255),
+            GREEN,
+        ]
+
     def test_undo_deletes_animation_and_reloads_film_strips(self, editor, animated_sprite):
         """Undo removes the animation and tells the coordinator to rebuild."""
         command = AnimationAddCommand(editor, 'walk', self._animation_data())

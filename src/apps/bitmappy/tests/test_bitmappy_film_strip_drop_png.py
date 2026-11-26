@@ -161,7 +161,7 @@ class TestFilmStripDropPNG:
 
         assert new_frame is not None
         assert new_frame.get_size() == (FRAME_SIZE, FRAME_SIZE)
-        assert new_frame.image.get_flags() & pygame.SRCALPHA
+        # What the frame draws (a keyed or per-pixel alpha surface alike): the dropped color
         assert frame_rgba_pixels(new_frame) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
         assert new_frame.duration == pytest.approx(0.1)
 

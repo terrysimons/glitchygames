@@ -400,7 +400,8 @@ class TestFrameImageRepair:
 
         coordinator._create_default_transparent_frame(frame, 0)
 
-        assert frame.image.get_at((3, 3)) == TRANSPARENCY_KEY_COLOR
+        # Nothing visible, whatever kind of surface the frame draws from
+        assert frame.image.get_bounding_rect().size == (0, 0)
         assert frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
 
     def test_default_frame_failure_is_logged_not_raised(self):

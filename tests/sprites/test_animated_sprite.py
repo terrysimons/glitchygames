@@ -36,6 +36,7 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites import animated as animated_module
 from glitchygames.sprites import compiled_sprites as compiled_sprites_module
+from glitchygames.sprites import frame_surface as frame_surface_module
 from glitchygames.sprites import pixel_utils as pixel_utils_module
 from glitchygames.sprites.animated import (
     AnimatedSprite,
@@ -44,6 +45,7 @@ from glitchygames.sprites.animated import (
 )
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE, SHARED_SPRITE_FIELDS
 from glitchygames.sprites.frame import SharedFrameSurfaces, SpriteFrame
+from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import (
     OPAQUE_FRAME_DEPTH,
     OPAQUE_FRAME_MASKS,
@@ -2231,7 +2233,7 @@ ANIMATED_TWO_COLORS_TOML = (
 
 
 class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
-    """Test AnimatedSprite._create_surface_from_toml_pixels."""
+    """Test frame_surface.build_frame_surface."""
 
     def test_rgb_pixels(self):
         """Test surface creation from RGB pixel data."""
@@ -2239,7 +2241,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
             'list[tuple[int, ...]]',
             [(255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)],
         )
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
         assert surface.get_size() == (2, 2)
         assert _rgb_rows(surface) == [
             [(255, 0, 0), (0, 255, 0)],
@@ -2259,7 +2261,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
             'list[tuple[int, ...]]', [(255, 0, 0), TRANSPARENCY_KEY_COLOR, (0, 0, 255), (9, 9, 9)]
         )
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         assert surface.get_bitsize() == OPAQUE_FRAME_DEPTH
         assert surface.get_masks() == OPAQUE_FRAME_MASKS
@@ -2276,7 +2278,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
         reference.set_colorkey((255, 0, 255))
         for index, pixel in enumerate(pixels):
             reference.set_at((index % 2, index // 2), pixel[:3])
-        engine_surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        engine_surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         def faded_over_sand(surface: pygame.Surface) -> list[tuple[int, ...]]:
             faded = surface.copy()
@@ -2305,7 +2307,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
         path = tmp_path / 'sprite.toml'
         path.write_text(toml_text, encoding='utf-8')
         made = [
-            mocker.spy(animated_module, 'opaque_surface'),
+            mocker.spy(frame_surface_module, 'opaque_surface'),
             mocker.spy(pixel_utils_module, 'opaque_surface'),
         ]
 
@@ -2325,7 +2327,7 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
             'list[tuple[int, ...]]',
             [(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 64), (128, 128, 128, 0)],
         )
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
         assert surface.get_size() == (2, 2)
         # Translucent pixels need per-pixel alpha, and each pixel keeps its own alpha
         assert surface.get_flags() & pygame.SRCALPHA
@@ -6345,7 +6347,7 @@ class TestTransparencyFollowsAlpha:
             [(255, 0, 255), TRANSPARENCY_KEY_COLOR, (255, 0, 254), (1, 2, 3)],
         )
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         assert surface.get_colorkey() == (255, 0, 253, 255)
         canvas = pygame.Surface((2, 2))
@@ -6366,7 +6368,7 @@ class TestFrameSurfaceWrite:
         """Five pixels for a 2x3 frame: the sixth keeps the new surface's own pixel."""
         pixels = cast('list[tuple[int, ...]]', [(10, 20, 30, 128)] * 5)
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 3, pixels)
+        surface = build_frame_surface(width=2, height=3, pixels=pixels)
 
         assert tuple(surface.get_at((0, 2))) == (10, 20, 30, 128)
         assert tuple(surface.get_at((1, 2))) == (0, 0, 0, 0)
@@ -6375,7 +6377,7 @@ class TestFrameSurfaceWrite:
         """Three pixels for a 2x2 keyed frame: the partial row is written, the rest black."""
         pixels = cast('list[tuple[int, ...]]', [(1, 2, 3), (4, 5, 6), (7, 8, 9)])
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+        surface = build_frame_surface(width=2, height=2, pixels=pixels)
 
         assert tuple(surface.get_at((0, 1)))[:3] == (7, 8, 9)
         assert tuple(surface.get_at((1, 1)))[:3] == (0, 0, 0)
@@ -6384,7 +6386,7 @@ class TestFrameSurfaceWrite:
         """One pixel for a 3x1 frame: that pixel is written, the rest stay black."""
         pixels = cast('list[tuple[int, ...]]', [(7, 8, 9)])
 
-        surface = AnimatedSprite._create_surface_from_toml_pixels(3, 1, pixels)
+        surface = build_frame_surface(width=3, height=1, pixels=pixels)
 
         assert [tuple(surface.get_at((x, 0)))[:3] for x in range(3)] == [
             (7, 8, 9),
@@ -6394,7 +6396,7 @@ class TestFrameSurfaceWrite:
 
     def test_an_empty_frame_is_an_empty_keyed_surface(self):
         """A 0x0 frame builds a 0x0 surface, keyed magenta."""
-        surface = AnimatedSprite._create_surface_from_toml_pixels(0, 0, [])
+        surface = build_frame_surface(width=0, height=0, pixels=[])
 
         assert surface.get_size() == (0, 0)
         assert surface.get_colorkey() == (255, 0, 255, 255)

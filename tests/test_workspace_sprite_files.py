@@ -34,6 +34,7 @@ import pytest
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -707,7 +708,7 @@ def test_every_frame_builds_the_same_surface_as_pixel_by_pixel(sprite_file):
         for frame_index, frame in enumerate(frames):
             width, height = frame.get_size()
             pixels = frame.get_pixel_data()
-            built = AnimatedSprite._create_surface_from_toml_pixels(width, height, pixels)
+            built = build_frame_surface(width=width, height=height, pixels=pixels)
             reference = frame_surface_pixel_by_pixel(width, height, pixels)
             assert surface_identity(built) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'

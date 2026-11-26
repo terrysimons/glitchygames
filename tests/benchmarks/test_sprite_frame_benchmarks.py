@@ -1,6 +1,6 @@
 """What building a sprite frame's drawn surface costs: one array write against one set_at a pixel.
 
-``AnimatedSprite._create_surface_from_toml_pixels`` writes a frame in one numpy write (sprite
+``frame_surface.build_frame_surface`` writes a frame in one numpy write (sprite
 clean-up Task 5b step 2, option A); ``frame_surface_pixel_by_pixel`` is the per-pixel builder it
 replaced. The engine builds a frame's surface when the frame is loaded or edited, never per tick,
 so these time sprite loading and Bitmappy's redraws, not gameplay.
@@ -16,7 +16,7 @@ from __future__ import annotations
 import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame_surface import build_frame_surface
 from tests.sprites.frame_surface_reference import frame_surface_pixel_by_pixel
 
 
@@ -49,7 +49,7 @@ def test_building_a_frame_in_one_array_write(benchmark, frame_name):
     """The engine's builder: one numpy write per frame."""
     width, height, pixels = FRAMES[frame_name]
 
-    benchmark(AnimatedSprite._create_surface_from_toml_pixels, width, height, pixels)
+    benchmark(build_frame_surface, width=width, height=height, pixels=pixels)
 
 
 @pytest.mark.parametrize('frame_name', list(FRAMES))

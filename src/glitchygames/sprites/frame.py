@@ -13,9 +13,8 @@ import pygame
 
 # Imported under another name so it does not shadow SpriteFrame.opaque_bounds in reading
 from glitchygames.collision.bounds import opaque_bounds as measure_opaque_bounds
-from glitchygames.color import (
-    RGBA_COMPONENT_COUNT,
-)
+
+from .frame_surface import build_frame_surface, filled_with_transparency
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -420,21 +419,19 @@ class SpriteFrame:
         lists of fixed-arity tuples such as ``list[tuple[int, int, int, int]]``;
         ``list`` is invariant, so those would not match ``list[tuple[int, ...]]``.
         The input is always copied into a new list.
+
+        The frame's image becomes a new surface of the same size, built from the pixels the way
+        a loaded frame's is (``frame_surface.build_frame_surface``), so it draws exactly them:
+        only alpha 0 hides, a translucent pixel keeps its alpha, opaque magenta is visible.
+        Written into the old surface in place, a surface without per-pixel alpha drew the key
+        as opaque magenta and translucent pixels opaque, a keyed one hid any pixel of its
+        colorkey's color, and the visible bounds stayed measured from the old pixels. Pixels
+        past width * height are ignored; positions past the last pixel given draw nothing.
         """
         self.pixels = list(pixels)
-        # Update the surface with the new pixel data (image: a shared surface is copied first)
-        image = self.image
-        width, height = image.get_size()
-        for i, pixel in enumerate(pixels):
-            if i < width * height:
-                x = i % width
-                y = i // width
-                if len(pixel) == RGBA_COMPONENT_COUNT:
-                    # RGBA pixel
-                    image.set_at((x, y), pixel)
-                else:
-                    # RGB pixel
-                    image.set_at((x, y), pixel)
+        width, height = self._image.get_size()
+        drawn = filled_with_transparency(pixels=self._pixels, count=width * height)
+        self.image = build_frame_surface(width=width, height=height, pixels=drawn)
 
     @override
     def __repr__(self) -> str:
