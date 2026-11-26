@@ -56,8 +56,10 @@ first, so every fix after them is seen failing, then passing.
   the key on any glyph, as today.
 - **(owner, 2026-11-25) `[sprite] name` is decorative,** never a file name: it need not equal the
   file stem (85 differ, and stay as they are).
-- **(open, the owner)** The Zombies demo (untracked): fix its generator to write through the
-  engine's writer, and whether the demo becomes a tracked workspace member.
+- **(owner, 2026-11-26)** The Zombies demo (`src/demos/zombie-demo/`, untracked) becomes a tracked
+  workspace member, and its generator writes through the engine's writer; on hold ("Leave it for
+  now"). Until then it stays untracked and is never staged. Run it with
+  `uv run python src/demos/zombie-demo/src/zombie_demo/game.py`.
 - **Not in this plan:** frame intervals off the 60 Hz grid (705) and float transition conditions
   (16) go with the physics plan's tick (3.7). Collision data itself (per-pixel grids, solidity
   per palette entry) is [its own design](2026-11-25-collision-data-design.md); this plan only
