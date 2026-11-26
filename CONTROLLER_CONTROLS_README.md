@@ -84,7 +84,11 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
   - **Vertical fill direction**: Jump (or, with A, paint) 8 pixels down
 
 ### **Fill Direction**
-- Each controller's fill direction is HORIZONTAL by default (`ControllerSelection.set_fill_direction`); no button toggles it yet
+- Each controller's fill direction is HORIZONTAL by default; clicking the **left stick (L3)** switches it between horizontal and vertical (`ControllerSelection.toggle_fill_direction`)
+
+### **Eraser**
+- Clicking the **right stick (R3)** turns the eraser on or off (the same as the **E** key): while it is on, painting leaves transparent pixels, and the color well shows the transparency checkerboard. Picking a color turns it off
+- Transparent pixels show as a gray checkerboard on the canvas, in the film strip and in the color well; opaque magenta is a color like any other
 
 ### **Visual Indicators**
 - 50% transparent colored squares show controller positions on canvas
@@ -133,6 +137,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **Ctrl+C / Ctrl+V**: Copy / paste the selected frame
 - **Ctrl+Shift+Arrow Keys**: Pan the canvas
 - **O**: Toggle global onion skinning on/off
+- **E**: Toggle the eraser (painting leaves transparent pixels)
 - **Space**: Toggle animation play/pause
 
 ### **Navigation Controls**

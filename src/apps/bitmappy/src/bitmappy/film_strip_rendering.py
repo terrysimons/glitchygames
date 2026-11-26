@@ -17,6 +17,7 @@ from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import TextFont, bundled_font
+from glitchygames.ui.checkerboard import checkerboard_surface
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import FilmStripWidget
@@ -44,7 +45,7 @@ def _counter_font(size: int) -> TextFont:
 FRAME_NUMBER_BOTTOM_MARGIN = 5
 
 
-class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
+class FilmStripRendering:
     """Delegate providing rendering/drawing methods for FilmStripWidget."""
 
     def __init__(self, widget: FilmStripWidget) -> None:
@@ -273,31 +274,27 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         x_offset = (self.widget.frame_width - new_width) // 2 + 1
         y_offset = (self.widget.frame_height - new_height) // 2
 
-        # Convert magenta pixels to transparent and blit
-        rgba_surface = self.convert_magenta_to_transparent(scaled_image)
-        frame_surface.blit(rgba_surface, (x_offset, y_offset))
+        # Over the checkerboard, which shows through the transparent (alpha 0) pixels
+        self._blit_over_checkerboard(frame_surface, scaled_image, (x_offset, y_offset), scale)
 
     @staticmethod
-    def convert_magenta_to_transparent(surface: pygame.Surface) -> pygame.Surface:
-        """Convert magenta (255, 0, 255) pixels to transparent in a surface.
+    def _blit_over_checkerboard(
+        surface: pygame.Surface,
+        image: pygame.Surface,
+        position: tuple[int, int],
+        scale: float,
+    ) -> None:
+        """Blit a scaled frame image over the transparency checkerboard.
 
-        Returns:
-            A new SRCALPHA surface with magenta pixels made transparent.
-
+        Only alpha 0 hides (sprite format version 2): opaque magenta is drawn as magenta. The
+        checks are half a frame pixel wide, so each transparent pixel shows two by two checks.
         """
-        rgba_surface = pygame.Surface(surface.get_size(), pygame.SRCALPHA)
-
-        for y in range(surface.get_height()):
-            for x in range(surface.get_width()):
-                color = surface.get_at((x, y))
-                r, g, b = color[0], color[1], color[2]
-                if (r, g, b) == (255, 0, 255):
-                    rgba_surface.set_at((x, y), (255, 0, 255, 0))  # Transparent magenta
-                else:
-                    # Surface.get_at always returns an RGBA Color: keep it as it is
-                    rgba_surface.set_at((x, y), color)
-
-        return rgba_surface
+        check = max(1, round(scale / 2))
+        surface.blit(
+            checkerboard_surface(size=image.get_size(), check_size=(check, check)),
+            position,
+        )
+        surface.blit(image, position)
 
     def draw_placeholder(self, frame_surface: pygame.Surface) -> None:
         """Draw a placeholder when no frame data is available."""
@@ -503,9 +500,7 @@ class FilmStripRendering:  # ruff: ignore[too-many-public-methods]
         center_x = preview_rect.x + (self.widget.preview_width - new_width) // 2
         center_y = preview_rect.y + (self.widget.preview_height - new_height) // 2
 
-        # Make magenta (255, 0, 255) transparent for testing
-        scaled_image.set_colorkey((255, 0, 255))
-        surface.blit(scaled_image, (center_x, center_y))
+        self._blit_over_checkerboard(surface, scaled_image, (center_x, center_y), scale)
 
     def render_vertical_divider(self, surface: pygame.Surface) -> None:
         """Render a vertical divider between the frames and preview area."""

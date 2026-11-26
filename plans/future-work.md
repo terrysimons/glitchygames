@@ -2567,10 +2567,6 @@ standard library's `tomllib`. In order:
   loads it with `SpriteFactory.load_sprite`; `load_sprite_from_text` gives the same sprite and
   check from the text itself. A content check without a load is `sprite_toml.analyze_sprite_content`
   with `is_one_sprite` (pygame-free); `SpriteFactory._analyze_file` only wraps it for a file.
-- **Bitmappy's film strip clears magenta a pixel at a time on every redraw** (shared sprite frames
-  review, 2026-11-19). `film_strip_rendering.convert_magenta_to_transparent` calls `get_at` and
-  `set_at` for each pixel of each thumbnail each time the strip renders: editor time, not memory.
-  A colorkey or `pygame.transform.threshold` does it in one call.
 - **The sprite memory bug record lacks the CI headroom after the fix** (the owner's call,
   2026-11-20). `bugs/2026-11-18-sprite-frames-held-a-tuple-per-pixel.md`'s "Measured" line has
   only the zombies pair (683 against 1353 MiB). After #220, CI peaked at 1248 MiB (machine 0) and

@@ -99,17 +99,17 @@ class TestCompositeFramesWithAlpha:
         """Compositing nothing gives an empty pixel list."""
         assert _composite_frames_with_alpha(frames=[]) == []
 
-    def test_magenta_and_transparent_pixels_leave_the_composite_untouched(self):
-        """Magenta and fully transparent pixels are skipped; opaque ones blend in."""
+    def test_transparent_pixels_leave_the_composite_untouched(self):
+        """Alpha-0 pixels are skipped; opaque ones, opaque magenta too, blend in (version 2)."""
         frame = make_frame(
-            pixels=[(255, 0, 255, 255), (10, 20, 30, 0), (100, 50, 0, 255)],
-            width=3,
+            pixels=[(255, 0, 255, 255), (10, 20, 30, 0), (100, 50, 0, 255), (255, 0, 255, 0)],
+            width=4,
             height=1,
         )
 
         composite = _composite_frames_with_alpha(frames=[frame], additional_alpha=1.0)
 
-        assert composite == [(0, 0, 0, 0), (0, 0, 0, 0), (100, 50, 0, 255)]
+        assert composite == [(255, 0, 255, 255), (0, 0, 0, 0), (100, 50, 0, 255), (0, 0, 0, 0)]
 
     def test_second_frame_blends_over_the_first(self):
         """A half-alpha second frame is composited over the first one."""

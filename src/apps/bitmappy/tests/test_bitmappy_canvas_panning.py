@@ -20,6 +20,7 @@ from glitchygames import events
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.testing.keys import qwerty_scancode
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -312,7 +313,8 @@ class TestPanningInTheRealEditor:
         real_editor.canvas.force_redraw()
 
         assert drawn_color_at(real_editor, x=1, y=0) == PAINT_RED
-        assert drawn_color_at(real_editor, x=0, y=0) == MAGENTA_RGBA
+        # The pixel the paint moved off is transparent: the checkerboard shows
+        assert drawn_color_at(real_editor, x=0, y=0)[:3] in {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
 
     def test_releasing_control_before_the_arrow_still_keeps_the_pan(self, real_editor):
         """Letting go of Ctrl first, then the arrow, moves the frame as a normal release does.

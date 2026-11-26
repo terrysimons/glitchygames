@@ -650,7 +650,7 @@ class TestGatherTrainingExamplesFromFrame:
     """Test AIManager._gather_training_examples_from_frame."""
 
     def test_empty_frame_uses_the_regular_examples(self, mocker):
-        """An all-magenta frame falls back to the training examples."""
+        """An all-transparent frame falls back to the training examples."""
         training_examples = [{'name': 'tree'}]
         use_training_library(mocker, examples=training_examples)
         canvas = FakeCanvas(pixels=[TRANSPARENCY_KEY_COLOR] * 4)
@@ -1422,14 +1422,32 @@ class TestCheckCurrentFrameHasContent:
         ('pixels', 'has_content'),
         [
             ([], False),
-            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255)], False),
+            ([TRANSPARENCY_KEY_COLOR] * 4, False),
+            ([TRANSPARENCY_KEY_COLOR, (10, 20, 30, 0)], False),
+            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255)], True),
+            ([(255, 0, 255)] * 3, True),
+            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 1)], True),
             ([TRANSPARENCY_KEY_COLOR, (0, 0, 0)], True),
             ([(1, 2, 3)] * 8, True),
             ([(5,)], True),
         ],
+        ids=[
+            'empty',
+            'only the key',
+            'only alpha 0',
+            'opaque magenta',
+            'RGB magenta',
+            'nearly transparent magenta',
+            'black',
+            'a color',
+            'one channel',
+        ],
     )
-    def test_any_non_magenta_pixel_is_content(self, pixels, has_content):
-        """A frame has content when any pixel is not magenta."""
+    def test_any_visible_pixel_is_content(self, pixels, has_content):
+        """A frame has content when any pixel is visible: only alpha 0 hides (format version 2).
+
+        Opaque magenta is a color since version 2, so a frame of it has content.
+        """
         manager = AIManager(_editor(canvas=FakeCanvas(pixels=pixels)))  # type: ignore[arg-type]
 
         assert manager._check_current_frame_has_content() is has_content

@@ -43,7 +43,7 @@ from glitchygames.sprites import (
     SpriteFactory,
 )
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
-from glitchygames.sprites.pixel_utils import is_transparency_key_form
+from glitchygames.sprites.pixel_utils import is_color_transparent
 from glitchygames.sprites.sprite_toml import (
     transparency_key_repairs,
     upgrade_sprite_document,
@@ -887,10 +887,12 @@ class AIManager:
             del self.pending_ai_requests[request_id]
 
     def _check_current_frame_has_content(self) -> bool:
-        """Check if the current frame has any non-magenta pixels.
+        """Check if the current frame has any visible pixel.
+
+        Only alpha 0 hides (sprite format version 2): opaque magenta is content.
 
         Returns:
-            True if frame has content (non-magenta pixels), False if all magenta
+            True if the frame has a visible pixel, False if every pixel is transparent
 
         """
         if not (hasattr(self.editor, 'canvas') and hasattr(self.editor.canvas, 'pixels')):
@@ -904,37 +906,33 @@ class AIManager:
                 self.log.debug('No pixels found, returning False')
                 return False
 
-            non_magenta_count = self._count_non_magenta_pixels(pixels)
+            visible_count = self._count_visible_pixels(pixels)
         except AttributeError, TypeError, IndexError:
             self.log.exception('Error checking frame content')
             return False
         else:
-            return non_magenta_count > 0
+            return visible_count > 0
 
-    def _count_non_magenta_pixels(self, pixels: list[tuple[int, ...]]) -> int:
-        """Count the pixels that are not the transparency key (is_transparency_key_form).
+    def _count_visible_pixels(self, pixels: list[tuple[int, ...]]) -> int:
+        """Count the pixels that are not transparent (is_color_transparent: alpha 0).
 
         Args:
             pixels: The frame's pixels; a pixel that is not a sequence raises TypeError.
 
         Returns:
-            The number of non-magenta pixels.
+            The number of visible pixels.
 
         """
-        non_magenta_count = 0
+        visible_count = 0
         for pixel_index, pixel in enumerate(pixels):
             color = tuple(int(channel) for channel in pixel)
-            if not is_transparency_key_form(color):
-                non_magenta_count += 1
-                if non_magenta_count <= DEBUG_LOG_FIRST_N_PIXELS:
-                    self.log.debug('Found non-magenta pixel %s: %s', pixel_index, color)
+            if not is_color_transparent(color):
+                visible_count += 1
+                if visible_count <= DEBUG_LOG_FIRST_N_PIXELS:
+                    self.log.debug('Found visible pixel %s: %s', pixel_index, color)
 
-        self.log.debug(
-            'Found %s non-magenta pixels out of %s total',
-            non_magenta_count,
-            len(pixels),
-        )
-        return non_magenta_count
+        self.log.debug('Found %s visible pixels out of %s total', visible_count, len(pixels))
+        return visible_count
 
     def _save_current_frame_to_temp_toml(self) -> str | None:
         """Save the current frame to a temporary TOML file.

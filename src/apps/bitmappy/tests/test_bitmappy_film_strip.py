@@ -2437,42 +2437,6 @@ class TestUpdateLayout:
         widget.layout.create_film_tabs.assert_called_once()
 
 
-class TestConvertMagentaToTransparent:
-    """Test _convert_magenta_to_transparent static method."""
-
-    def test_magenta_pixels_processed(self):
-        """Test magenta pixels are handled by the conversion method."""
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 255, 255))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # Every magenta pixel becomes (255, 0, 255, 0): magenta, fully transparent
-        assert {tuple(result.get_at((x, y))) for x in range(2) for y in range(2)} == {
-            (255, 0, 255, 0),
-        }
-
-    def test_non_magenta_pixels_processed(self):
-        """Test non-magenta pixels are processed without error."""
-        surface = pygame.Surface((2, 2), flags=0, depth=32)
-        surface.fill((100, 200, 50))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # Other colours are kept, fully opaque
-        assert tuple(result.get_at((1, 1))) == (100, 200, 50, 255)
-
-    def test_rgba_surface_processed(self):
-        """Test RGBA surfaces are processed correctly."""
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((100, 200, 50, 128))
-        result = FilmStripWidget._convert_magenta_to_transparent(surface)
-        assert result is not None
-        assert result.get_size() == (2, 2)
-        # A translucent pixel keeps its alpha
-        assert tuple(result.get_at((0, 0))) == (100, 200, 50, 128)
-
-
 class TestRenderingMethods:
     """Test rendering helper methods."""
 
@@ -3020,28 +2984,6 @@ class TestFilmStripDumpDebugState:
         widget.current_animation = ''
         widget.current_frame = 0
         widget._dump_animation_debug_state(0.016)
-
-
-class TestFilmStripConvertMagentaToTransparent:
-    """Test _convert_magenta_to_transparent method."""
-
-    def test_convert_magenta_rgb_to_transparent(self):
-        """Test converts magenta RGB pixels to transparent."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 255))  # Magenta
-        result = widget._convert_magenta_to_transparent(surface)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_at((0, 0)).a == 0
-
-    def test_convert_non_magenta_unchanged(self):
-        """Test non-magenta pixels remain unchanged."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        surface = pygame.Surface((2, 2), pygame.SRCALPHA)
-        surface.fill((255, 0, 0, 255))  # Red, not magenta
-        result = widget._convert_magenta_to_transparent(surface)
-        assert isinstance(result, pygame.Surface)
-        assert tuple(result.get_at((1, 0))) == (255, 0, 0, 255)
 
 
 class TestFilmStripRenderingHelpers:

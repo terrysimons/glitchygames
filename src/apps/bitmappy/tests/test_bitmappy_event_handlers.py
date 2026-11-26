@@ -17,6 +17,7 @@ from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 
 def _make_event(**kwargs):
@@ -644,14 +645,15 @@ class TestOnKeyDownEvent:
         # The test's own manager (fresh: the conftest resets it), so the toggle does not leak
         onion_manager = onion_skinning.get_onion_skinning_manager()
         canvas = _make_two_frame_canvas(
-            first_frame_color=(255, 0, 255, 255),
+            first_frame_color=TRANSPARENCY_KEY_COLOR,
             second_frame_color=(255, 255, 255, 255),
         )
         onion_manager.toggle_frame_onion_skinning('idle', 1)
         canvas.force_redraw()
-        # Frame 0 is transparent (magenta), so frame 1 shows through as an onion layer
+        checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+        # Frame 0 is transparent (the key), so frame 1 shows through as an onion layer
         onion_rgb = tuple(canvas.image.get_at((5, 5)))[:3]
-        assert onion_rgb != (255, 0, 255)
+        assert onion_rgb not in checkerboard_colors
         mock_editor.canvas = canvas
         mock_editor.debug_text = mocker.Mock()
         mock_editor.debug_text.is_active = False
@@ -668,8 +670,8 @@ class TestOnKeyDownEvent:
 
         assert result is None
         assert onion_manager.is_global_onion_skinning_enabled() is False
-        # Redrawn without the onion layer: only the magenta background remains
-        assert tuple(canvas.image.get_at((5, 5)))[:3] == (255, 0, 255)
+        # Redrawn without the onion layer: only the checkerboard remains
+        assert tuple(canvas.image.get_at((5, 5)))[:3] in checkerboard_colors
 
     def test_ctrl_z_calls_undo(self, mock_editor, mocker):
         """Ctrl+Z triggers undo."""

@@ -17,7 +17,8 @@ from pydantic import BaseModel
 from glitchygames import clock
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
-from glitchygames.sprites.pixel_utils import is_transparency_key_form
+from glitchygames.sprites.pixel_utils import is_color_transparent
+from glitchygames.ui.checkerboard import checkerboard_surface
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -30,12 +31,6 @@ LOG.addHandler(logging.NullHandler())
 
 # The colour of the grid drawn around every canvas pixel
 CANVAS_GRID_COLOR = (64, 64, 64)
-
-# Pixels the canvas skips (magenta is the transparency key), so the background shows through.
-# Magenta with any other alpha is drawn like any other pixel.
-# Every form of the transparency key (is_transparency_key_form): the key, magenta at alpha 0, and
-# opaque magenta, which a version 1 save writes as the key
-SKIPPED_MAGENTA_PIXELS = frozenset({TRANSPARENCY_KEY_COLOR, (255, 0, 255), (255, 0, 255, 255)})
 
 
 class MockPixelEvent(BaseModel):
@@ -646,6 +641,10 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # height) it was built for: the cells only change when the canvas geometry does
         self._pixel_cells_geometry: tuple[int, int, int, int] | None = None
         self._pixel_cells_cache: list[tuple[int, int, int, int]] = []
+        # The last _canvas_checkerboard answer and the (width, height, pixel width, pixel height)
+        # it was built for
+        self._checkerboard_geometry: tuple[int, int, int, int] | None = None
+        self._checkerboard: pygame.Surface | None = None
 
     @override
     def render(self, sprite: BitmappySprite) -> pygame.Surface:
@@ -702,9 +701,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             pygame.SRCALPHA,
         )
         self.canvas_sprite.image = self.canvas_sprite.image.convert_alpha()
-        # Use magenta background pixel (opaque) as the canvas background
-        # Per-pixel alpha pixels will be blended on top
-        self.canvas_sprite.image.fill((255, 0, 255, 255))
+        # The checkerboard shows through every transparent (alpha 0) pixel; opaque magenta is a
+        # color like any other (sprite format version 2)
+        self.canvas_sprite.image.blit(self._canvas_checkerboard(), (0, 0))
 
         self._render_onion_layers(frames, current_animation, current_frame)
 
@@ -815,11 +814,11 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         frame_surface = frame_surface.convert_alpha()
         frame_surface.fill((0, 0, 0, 0))  # Transparent background
 
-        # Draw each pixel with onion transparency (skip 255,0,255 pixels).
+        # Draw each pixel with onion transparency, skipping transparent (alpha 0) pixels.
         # NOTE: Onion layers should NOT be panned - they stay in original position
         for i, pixel in enumerate(frame_pixels):
-            # Skip transparent pixels (magenta) - 100% transparent
-            if is_transparency_key_form(pixel):
+            # Only alpha 0 hides (opaque magenta is a color, sprite format version 2)
+            if is_color_transparent(pixel):
                 continue
 
             x = (i % self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_width
@@ -894,6 +893,34 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             # RGB pixel - convert to RGBA for alpha surface
             pygame.draw.rect(image, (pixel[0], pixel[1], pixel[2], 255), cell)
 
+    def _canvas_checkerboard(self) -> pygame.Surface:
+        """Return the checkerboard under the canvas: two by two checks in every pixel's cell.
+
+        It covers the pixels' cells (pixels across and tall times the pixel size), built once per
+        canvas geometry and only ever blitted.
+
+        Returns:
+            pygame.Surface: The checkerboard.
+
+        """
+        pixel_width: int = self.canvas_sprite.pixel_width
+        pixel_height: int = self.canvas_sprite.pixel_height
+        width = self.canvas_sprite.pixels_across * pixel_width
+        height = self.canvas_sprite.pixels_tall * pixel_height
+        geometry = (width, height, pixel_width, pixel_height)
+        if geometry != self._checkerboard_geometry or self._checkerboard is None:
+            cell = checkerboard_surface(
+                size=(pixel_width, pixel_height),
+                check_size=(-(-pixel_width // 2), -(-pixel_height // 2)),
+            )
+            checkerboard = pygame.Surface((max(1, width), max(1, height)))
+            for top in range(0, height, max(1, pixel_height)):
+                for left in range(0, width, max(1, pixel_width)):
+                    checkerboard.blit(cell, (left, top))
+            self._checkerboard = checkerboard
+            self._checkerboard_geometry = geometry
+        return self._checkerboard
+
     def _pixel_cells(self, pixel_count: int) -> list[tuple[int, int, int, int]]:
         """List the canvas cell (x, y, width, height) of each of the first pixels.
 
@@ -935,8 +962,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
 
         for pixel_index, pixel in enumerate(frame_pixels):
             cell = cells[pixel_index]
-            # Skip transparent pixels (magenta) - they should show the background
-            if pixel not in SKIPPED_MAGENTA_PIXELS:
+            # Only alpha 0 hides: a transparent pixel leaves the checkerboard showing
+            if not is_color_transparent(pixel):
                 draw_pixel_cell(image, pixel, cell)
 
             # Draw plus sign indicator on top if a controller is on this pixel (even for
@@ -1022,6 +1049,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         """Redraw the canvas with static pixel data."""
         image: pygame.Surface = self.canvas_sprite.image
         image.fill(self.canvas_sprite.background_color)
+        image.blit(self._canvas_checkerboard(), (0, 0))
         border_thickness = self.canvas_sprite.border_thickness
         cells = self._pixel_cells(len(pixels))
 
@@ -1030,8 +1058,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # Pixel, indicator and border are drawn cell by cell, in this order: an indicator on
         # cells under 4 pixels wide reaches past its cell, so the order decides what shows
         for pixel_index, (pixel, cell) in enumerate(zip(pixels, cells, strict=True)):
-            # Draw normal pixel
-            pygame.draw.rect(image, pixel, cell)
+            # Only alpha 0 hides: a transparent pixel leaves the checkerboard showing
+            if not is_color_transparent(pixel):
+                pygame.draw.rect(image, pixel, cell)
             # Draw plus sign indicator on top if a controller is on this pixel
             if indicator_colors_by_pixel and pixel_index in indicator_colors_by_pixel:
                 self._draw_plus_indicator(

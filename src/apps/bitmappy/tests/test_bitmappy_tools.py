@@ -42,15 +42,20 @@ class TestAlphaBlendPixel:
         assert result is not None
         assert result[1] == 255  # Green channel
 
-    def test_magenta_returns_none(self):
-        """Test that magenta (255, 0, 255) is treated as transparent."""
-        result = _alpha_blend_pixel((255, 0, 255), (100, 100, 100, 255), 1.0)
+    def test_the_key_returns_none(self):
+        """The transparency key (magenta at alpha 0) is skipped."""
+        result = _alpha_blend_pixel((255, 0, 255, 0), (100, 100, 100, 255), 1.0)
         assert result is None
 
-    def test_magenta_rgba_returns_none(self):
-        """Test that magenta RGBA pixel is also transparent."""
-        result = _alpha_blend_pixel((255, 0, 255, 255), (100, 100, 100, 255), 1.0)
-        assert result is None
+    def test_opaque_magenta_blends_as_a_color(self):
+        """Opaque magenta, RGB or RGBA, is a color since sprite format version 2."""
+        assert _alpha_blend_pixel((255, 0, 255), (100, 100, 100, 255), 1.0) == (255, 0, 255, 255)
+        assert _alpha_blend_pixel((255, 0, 255, 255), (100, 100, 100, 255), 1.0) == (
+            255,
+            0,
+            255,
+            255,
+        )
 
     def test_zero_additional_alpha_returns_none(self):
         """Test that zero additional alpha makes all pixels transparent."""

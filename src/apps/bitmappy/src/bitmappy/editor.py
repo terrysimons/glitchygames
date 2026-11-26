@@ -369,7 +369,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_sprite.name = 'new_canvas'
         fresh_sprite.description = 'New canvas sprite'
 
-        fresh_frame = SpriteFrame(surface=pygame.Surface((width, height)))
+        # Per-pixel alpha, so the frame's image keeps the key transparent (an opaque surface
+        # would draw it as magenta, a visible color since sprite format version 2)
+        fresh_frame = SpriteFrame(surface=pygame.Surface((width, height), pygame.SRCALPHA))
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite._animations['default'] = [fresh_frame]  # type: ignore[reportPrivateUsage]
@@ -1195,6 +1197,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self._handle_ctrl_key_shortcuts(event, mod):
             return
 
+        if event.key == pygame.K_e:
+            self.log.debug('E key pressed - toggling the eraser')
+            self.toggle_eraser()
+            return
+
         # Handle slider mode navigation with arrow keys
         if self._slider_manager.is_any_controller_in_slider_mode():
             if event.key == pygame.K_UP:
@@ -1557,6 +1564,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def apply_color(self, *, red: int, green: int, blue: int, alpha: int) -> None:
         """Set the editor's color (sliders, color well and canvas) via SliderManager."""
         self._slider_manager.apply_color(red=red, green=green, blue=blue, alpha=alpha)
+
+    def toggle_eraser(self) -> None:
+        """Turn the eraser on or off (the E key, a controller's right stick click).
+
+        While it is on, the mouse and every controller paint the transparency key (alpha 0)
+        and the color well shows the checkerboard; picking a color turns it off.
+        """
+        self._slider_manager.set_erasing(erasing=not self.canvas.erasing)
 
     def set_onion_skin_transparency(self, transparency: float) -> None:
         """Set the global onion-skin translucency (0.0 transparent .. 1.0 opaque) and redraw.

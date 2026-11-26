@@ -295,6 +295,7 @@ flowchart TD
         BES -->|"Ctrl+Shift+Arrow"| PAN["Pan the frame's pixels"]
         BES -->|"Arrow keys, 0-9, Space"| CANVAS["AnimatedCanvasSprite.handle_keyboard_event()"]
         BES -->|"O key"| ONION["Toggle Onion Skinning"]
+        BES -->|"E key"| ERASER["toggle_eraser(): painting leaves the transparency key"]
 
         BES2 -->|"Canvas area"| PIXEL["canvas.canvas_interface.set_pixel_at(x, y, color)"]
         BES2 -->|"Ctrl+click"| FLOOD["canvas._flood_fill(x, y, color)"]

@@ -60,7 +60,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.selected_strip: FilmStripWidget | None = None
 
     def _create_blank_frame(self, width: int, height: int, duration: float = 0.5) -> SpriteFrame:
-        """Create a blank frame with magenta background and proper alpha support.
+        """Create a blank frame, every pixel transparent, with proper alpha support.
 
         This is the canonical method for creating blank frames to ensure consistency
         across the codebase and proper per-pixel alpha support.
@@ -71,14 +71,14 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             duration: Frame duration in seconds (default: 0.5)
 
         Returns:
-            A new SpriteFrame with magenta background and SRCALPHA support
+            A new SpriteFrame, every pixel transparent (the key), with SRCALPHA support
 
         """
         from glitchygames.sprites.animated import SpriteFrame
 
         # Create surface with SRCALPHA to support per-pixel alpha transparency
         surface = pygame.Surface((width, height), pygame.SRCALPHA)
-        surface.fill((255, 0, 255))  # Magenta background
+        surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
 
         # Create the SpriteFrame
         frame = SpriteFrame(surface, duration=duration)
@@ -327,8 +327,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         frame_width = self.editor.canvas.pixels_across
         frame_height = self.editor.canvas.pixels_tall
-        frame_surface = pygame.Surface((frame_width, frame_height))
-        frame_surface.fill((255, 0, 255))  # Magenta background
+        frame_surface = pygame.Surface((frame_width, frame_height), pygame.SRCALPHA)
+        frame_surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
 
         default_frame = SpriteFrame(frame_surface)
         default_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (frame_width * frame_height))
@@ -413,8 +413,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         return surface
 
-    def _create_default_magenta_frame(self, frame: SpriteFrame, frame_idx: int) -> None:
-        """Create a default magenta frame image and pixel data.
+    def _create_default_transparent_frame(self, frame: SpriteFrame, frame_idx: int) -> None:
+        """Create a default transparent frame image and pixel data (every pixel the key).
 
         Args:
             frame: The sprite frame object.
@@ -424,13 +424,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         try:
             width, height = frame.get_size()
             surface = pygame.Surface((width, height), pygame.SRCALPHA)
-            surface.fill((255, 0, 255, 255))
+            surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
             frame.image = surface
             frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
         except pygame.error, AttributeError, TypeError, ValueError:
             LOG.exception(f'DEBUG: Failed to create default frame for frame {frame_idx}')
         else:
-            LOG.debug(f'DEBUG: Created default magenta frame for frame {frame_idx}')
+            LOG.debug(f'DEBUG: Created default transparent frame for frame {frame_idx}')
 
     def _ensure_frames_have_image_data(self, animated_sprite: AnimatedSprite) -> None:
         """Ensure all frames in the animated sprite have proper image data.
@@ -463,7 +463,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 if not has_image and has_pixel_data:
                     self._create_frame_image_from_pixels(frame, frame_idx)
                 elif not has_image and not has_pixel_data:
-                    self._create_default_magenta_frame(frame, frame_idx)
+                    self._create_default_transparent_frame(frame, frame_idx)
 
     def _select_initial_film_strip(self) -> None:
         """Select the first film strip and set its frame 0 as active on initialization."""

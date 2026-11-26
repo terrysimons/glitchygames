@@ -25,6 +25,8 @@ from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
 )
+from glitchygames.sprites.pixel_utils import is_color_transparent
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 # Constants for test values - large canvas (8x8)
 LARGE_CANVAS_SIZE = 8
@@ -1448,8 +1450,8 @@ class TestCanvasRendererVisibleFrameWithControllerIndicator:
         assert _rgb_at(image, 3, 3) == (100, 100, 100)
 
     def test_transparent_pixel_keeps_background_but_shows_the_indicator(self):
-        """A magenta (transparent) pixel is not drawn, yet a controller on it still shows."""
-        pixels = [(255, 0, 255), (200, 200, 200), (50, 50, 50), (10, 10, 10)]
+        """A transparent (the key's) pixel is not drawn, yet a controller on it still shows."""
+        pixels = [TRANSPARENCY_KEY_COLOR, (200, 200, 200), (50, 50, 50), (10, 10, 10)]
         canvas_sprite = _two_by_two_canvas_stand_in(
             pixels=pixels,
             parent_scene=_scene_with_canvas_controller(position=(0, 0), color=INDICATOR_RED_RGB),
@@ -1547,7 +1549,7 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
     """Test the _redraw_animated_sprite path when the selected frame is hidden."""
 
     def test_redraw_animated_sprite_with_hidden_selected_frame(self):
-        """With the selected frame hidden, only the magenta background and indicators show."""
+        """With the selected frame hidden, only the checkerboard and indicators show."""
         animated_sprite = AnimatedSprite()
         frame = SpriteFrame(pygame.Surface((2, 2)))
         frame.set_pixel_data(cast('list[tuple[int, ...]]', TWO_BY_TWO_PIXELS))
@@ -1567,10 +1569,11 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
         result = renderer.force_redraw(canvas_sprite)
 
         assert result is canvas_sprite.image
-        # The frame's pixels and the grid borders are not drawn: magenta shows through
-        assert _rgb_at(result, 0, 0) == (255, 0, 255)
-        assert _rgb_at(result, 4, 4) == (255, 0, 255)
-        assert _rgb_at(result, 12, 4) == (255, 0, 255)
+        # The frame's pixels and the grid borders are not drawn: the checkerboard shows through
+        checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+        assert _rgb_at(result, 0, 0) in checkerboard_colors
+        assert _rgb_at(result, 4, 4) in checkerboard_colors
+        assert _rgb_at(result, 12, 4) in checkerboard_colors
         # The controller's box at pixel (1, 1) is drawn: inverse of (10, 10, 10) inside
         assert _rgb_at(result, 9, 9) == INDICATOR_RED_RGB
         assert _rgb_at(result, 11, 11) == (245, 245, 245)
@@ -1603,12 +1606,12 @@ class TestCanvasRendererOnionSkinRGBA:
     """Test onion skin pixel transparency."""
 
     def test_render_onion_layer_rgba_pixels(self):
-        """Onion pixels combine their own alpha with the onion alpha; magenta is skipped."""
+        """Onion pixels combine their own alpha with the onion alpha; the key is skipped."""
         canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS)
         renderer = AnimatedCanvasRenderer(canvas_sprite)
         frame_pixels = cast(
             'list[tuple[int, ...]]',
-            [(255, 0, 0, 128), (0, 255, 0), (255, 0, 255), (255, 255, 0, 200)],
+            [(255, 0, 0, 128), (0, 255, 0), TRANSPARENCY_KEY_COLOR, (255, 255, 0, 200)],
         )
         alpha = 128  # 50% onion transparency
 
@@ -1619,10 +1622,26 @@ class TestCanvasRendererOnionSkinRGBA:
         assert tuple(result.get_at((4, 4))) == (255, 0, 0, 64)
         # RGB pixel: takes the onion alpha
         assert tuple(result.get_at((12, 4))) == (0, 255, 0, 128)
-        # Magenta pixel: left fully transparent
+        # The key: left fully transparent
         assert result.get_at((4, 12)).a == 0
         # 200 * 128 / 255 = 100
         assert tuple(result.get_at((12, 12))) == (255, 255, 0, 100)
+
+    def test_render_onion_layer_draws_opaque_magenta(self):
+        """Opaque magenta is a color (sprite format version 2): its onion pixel is drawn."""
+        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS)
+        renderer = AnimatedCanvasRenderer(canvas_sprite)
+        frame_pixels = cast(
+            'list[tuple[int, ...]]',
+            [(255, 0, 255, 255), (255, 0, 255), TRANSPARENCY_KEY_COLOR, (10, 20, 30, 0)],
+        )
+
+        result = renderer._render_onion_frame(frame_pixels, 128)
+
+        assert tuple(result.get_at((4, 4))) == (255, 0, 255, 128)
+        assert tuple(result.get_at((12, 4))) == (255, 0, 255, 128)
+        assert result.get_at((4, 12)).a == 0
+        assert result.get_at((12, 12)).a == 0
 
 
 class TestCanvasControllerIndicatorForPixelSkipPaths:
@@ -2190,9 +2209,9 @@ class TestGetPixelColorWithoutCanvas:
 def _golden_pattern_pixel(*, index, shift):
     """Pick a pattern pixel covering every kind of pixel the canvas draws.
 
-    Every form of the transparency key is skipped (the magenta background shows): magenta RGB,
-    opaque magenta RGBA and the key, magenta at alpha 0; the rest are RGB, opaque RGBA and
-    translucent RGBA.
+    Only the key, magenta at alpha 0, is skipped (the checkerboard shows); magenta RGB and opaque
+    magenta RGBA are colors (sprite format version 2), drawn like the RGB, opaque RGBA and
+    translucent RGBA pixels.
 
     Returns:
         tuple[int, ...]: The pixel at ``index``.
@@ -2283,7 +2302,7 @@ def _golden_canvas_8_by_8():
 
 
 def _golden_state_empty():
-    """Build an 8x8 canvas whose frame is all magenta (nothing painted).
+    """Build an 8x8 canvas whose frame is all the transparency key (nothing painted).
 
     Returns:
         AnimatedCanvasSprite: The canvas.
@@ -2291,7 +2310,7 @@ def _golden_state_empty():
     """
     canvas = _golden_canvas_8_by_8()
     frame = canvas.animated_sprite._animations['golden'][0]
-    frame.pixels = [(255, 0, 255)] * 64
+    frame.pixels = [TRANSPARENCY_KEY_COLOR] * 64
     return canvas
 
 
@@ -2476,24 +2495,27 @@ def _golden_state_static_fallback_on_small_cells():
 
 # SHA-256 of each state's redrawn canvas image as RGBA bytes, recorded from the renderer before
 # its redraw was optimized: the optimized redraw must draw exactly the same pixels. Re-recorded
-# once (sprite clean-up Task 5b step 2, 2026-11-26) when the key at alpha 0, the form a loaded
-# sprite's key now takes, began to show the magenta background as the other key forms do; with
-# the old skip set every digest equals the earlier recording, so nothing else changed
+# (sprite clean-up Task 5b step 2, 2026-11-26) when the key at alpha 0 began to show the magenta
+# background as the other key forms did, and again (2026-11-26, the Bitmappy eraser) when
+# transparent pixels began to show the checkerboard and opaque magenta to draw as a color: with
+# the magenta fill and the old skip rule patched back in, every digest equals the earlier
+# recording, so nothing else changed. The empty state's frame became the key at the same time
+# (it was RGB magenta, a color since version 2)
 CANVAS_REDRAW_GOLDEN_DIGESTS = {
-    'empty': ('6dfc34df6951040e72fc07cd49fe459a88cf221b90ed3fd6f346867f4080727d'),
-    'painted': ('e25960a32167daa76cc14d6438756e2a5cf6de25dd05e39c41afc62102f18f38'),
-    'hovered': ('f22ef7fd0862fef1b7c1658c1196569e4b08e2603c23520f58be7abf8cba6eb0'),
-    'non_square_cells': ('0dafd9f958cf24ba15f8d3b8b0a00572d7498cc1761735c005ed66eab5eb5cfa'),
+    'empty': ('e51ce98bb3ac882ac39e9dbc428ef9f1dcd6a10e3df8e97e9fa3769303e42ba3'),
+    'painted': ('66b5ebd6c93dc3a4d895800c90ecea9978737c0aac654a52da1aa8e1dddc2962'),
+    'hovered': ('fd23a0b2563c992c2ad75464ff3822cb2eb77db41a202a902338a69bcc987bfb'),
+    'non_square_cells': ('fa0226ecf6cecfe8fb0cb7032e7679a94de4ffc5434d5803f233e543699389ec'),
     'narrow_cells': ('4aaf7a89e2a4a3cf1f73f191aa38e115cacd7970e6fcaab6545f8d19f8ec4b68'),
     'single_column_cells': ('5ad241ae8ec60f52ae011a795007f54da32ed408c6d2022e26e2a116df8fe8e2'),
-    'without_grid': ('cfabc39607adb2aec8b35e0f8ab0484444c238403a3d556f9e193ad33c01d0ff'),
-    'onion_skinned': ('7aeaf7cf924bab22e143bfc5a375579a428635a7680c9a3d28a5f3ae4d9ef75d'),
-    'onion_skinning_off': ('e25960a32167daa76cc14d6438756e2a5cf6de25dd05e39c41afc62102f18f38'),
-    'controllers': ('95bd79465eb8f3856fdca4034e7dfd8ebaff3a34573a40d540f87c598761020c'),
-    'frame_hidden': ('47d4ed25f4b5358aa1e6b4c4e345560b873dba96afbd25b6eca205de319d8cd2'),
+    'without_grid': ('b9ca18e42d3a05c5401b7a43343a23e6614653aea182440f08c39b69ee182fbd'),
+    'onion_skinned': ('7210287c1c4dc8478bc875c2e52a209b85a1170fc471b99e145d293376f0e496'),
+    'onion_skinning_off': ('66b5ebd6c93dc3a4d895800c90ecea9978737c0aac654a52da1aa8e1dddc2962'),
+    'controllers': ('7a3488b42e427551536a9e75f4f700e7025304bda782ebb4ef22498d952e4034'),
+    'frame_hidden': ('c3990c50fca4114e76be71362242db674c8fc6b14735c89f896a805b8507c196'),
     'static_fallback': ('992943b379283d59b18526400f7c7206ece2675f83e2f44a072b59b7ad14d1be'),
     'controllers_on_small_cells': (
-        '3f2ac00fb056cd3af1e329bc4582b6bea06ce6cfc33d56e00e4e9c5541cee216'
+        'e214808bc9d054e8a32a9ad32a780132ba2d1d36c06c9f9baf0b1b8f53a471a4'
     ),
     'static_fallback_on_small_cells': (
         '82c2611ccc93ba73a8725ab372bf28cada9919022dae9da1ee62fcf2611a2ac1'
@@ -2555,11 +2577,8 @@ class TestCanvasRedrawGoldens:
         canvas = _golden_canvas(pixels_across=32, pixels_tall=32, pixel_width=10, pixel_height=10)
         assert canvas.border_thickness == 1
         frame_pixels = canvas.animated_sprite._animations['golden'][0].pixels
-        painted_pixel_count = sum(
-            1
-            for pixel in frame_pixels
-            if pixel not in {(255, 0, 255), (255, 0, 255, 255), (255, 0, 255, 0)}
-        )
+        # Only alpha 0 hides (sprite format version 2): every other pixel is drawn
+        painted_pixel_count = sum(1 for pixel in frame_pixels if not is_color_transparent(pixel))
         draw_rect_spy = mocker.spy(pygame.draw, 'rect')
 
         canvas.force_redraw()

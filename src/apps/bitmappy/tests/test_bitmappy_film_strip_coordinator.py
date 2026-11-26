@@ -398,7 +398,7 @@ class TestFrameImageRepair:
         frame = _make_frame()
         coordinator = FilmStripCoordinator(_EditorStandIn())
 
-        coordinator._create_default_magenta_frame(frame, 0)
+        coordinator._create_default_transparent_frame(frame, 0)
 
         assert frame.image.get_at((3, 3)) == TRANSPARENCY_KEY_COLOR
         assert frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
@@ -408,12 +408,12 @@ class TestFrameImageRepair:
         frame = SimpleNamespace()
         coordinator = FilmStripCoordinator(_EditorStandIn())
 
-        coordinator._create_default_magenta_frame(frame, 0)
+        coordinator._create_default_transparent_frame(frame, 0)
 
         assert not hasattr(frame, 'image')
 
     def test_frames_without_images_are_repaired(self):
-        """Missing frames are skipped; imageless frames get pixels or magenta."""
+        """Missing frames are skipped; imageless frames get their pixels or a transparent image."""
         frame_with_pixels = SimpleNamespace(
             image=None,
             get_pixel_data=lambda: [FRAME_COLOR] * 4,
@@ -433,7 +433,7 @@ class TestFrameImageRepair:
         coordinator._ensure_frames_have_image_data(animated_sprite)
 
         assert frame_with_pixels.image.get_at((1, 1)) == FRAME_COLOR
-        assert frame_without_pixels.image.get_at((1, 1)) == MAGENTA
+        assert frame_without_pixels.image.get_at((1, 1)) == TRANSPARENCY_KEY_COLOR
         assert frame_without_pixels.pixels == [TRANSPARENCY_KEY_COLOR] * 4
 
     def test_sprite_without_animations_is_left_alone(self):
@@ -1720,7 +1720,7 @@ class TestRefreshAllFilmStripWidgets:
 
 
 class TestEnsureDefaultAnimationExists:
-    """_ensure_default_animation_exists gives an empty sprite one magenta frame."""
+    """_ensure_default_animation_exists gives an empty sprite one transparent frame."""
 
     def test_empty_sprite_gets_a_default_animation(self):
         """A sprite without animations gets 'default' with one canvas-sized frame."""

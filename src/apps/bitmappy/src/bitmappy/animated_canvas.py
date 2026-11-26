@@ -8,7 +8,6 @@ import pygame
 
 from glitchygames.checks import required
 from glitchygames.color import (
-    MAGENTA_TRANSPARENCY_KEY,
     RGBA_COMPONENT_COUNT,
     TRANSPARENCY_KEY_COLOR,
 )
@@ -17,7 +16,6 @@ from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
-from glitchygames.sprites.pixel_utils import is_transparency_key_form
 
 from .canvas_interfaces import (
     AnimatedCanvasInterface,
@@ -30,6 +28,7 @@ from .constants import (
     MIN_PIXEL_DISPLAY_SIZE,
 )
 from .panning import PanSession, can_pan_to, shift_pixels
+from .pixel_ops import brush_color_for
 from .pixel_sprite import BitmapPixelSprite
 
 if TYPE_CHECKING:
@@ -196,8 +195,20 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.background_color = (128, 128, 128)
         # Declared RGBA so apply_color can assign any color (BUGS.md #155 item 6)
         self.active_color: tuple[int, int, int, int] = (0, 0, 0, 255)
+        # The eraser: painting leaves the transparency key, whatever the active color
+        self.erasing = False
         # Set border thickness using the internal method
         self._update_border_thickness()
+
+    @property
+    def brush_color(self) -> tuple[int, int, int, int]:
+        """The color a click, a drag or a fill paints: the key while erasing, else the active color.
+
+        Returns:
+            tuple[int, int, int, int]: The RGBA color.
+
+        """
+        return brush_color_for(color=self.active_color, erasing=self.erasing)
 
     def _update_border_thickness(self) -> None:
         """Update border thickness based on pixel size.
@@ -891,7 +902,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if is_control_click:
                 # Flood fill mode
                 self.log.info('Control-click detected - performing flood fill at (%s, %s)', x, y)
-                self._flood_fill(x, y, self.active_color)
+                self._flood_fill(x, y, self.brush_color)
             else:
                 # Normal click mode
                 # Mark that user is editing (manual frame selection)
@@ -901,7 +912,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # The canvas should stay on the current frame, only the live preview should animate
 
                 # Use the interface to set the pixel
-                self.canvas_interface.set_pixel_at(x, y, self.active_color)
+                self.canvas_interface.set_pixel_at(x, y, self.brush_color)
 
             # Force redraw the canvas to show the changes
             self.force_redraw()
@@ -1031,16 +1042,18 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         pixel_key = (x, y)
         pixel_num = y * self.pixels_across + x
 
+        brush_color = self.brush_color
+
         # Store pixel change with old color (only once per unique pixel during drag)
         if pixel_key not in self._drag_pixels:
             old_color = self._get_old_pixel_color(pixel_num)
-            self._drag_pixels[pixel_key] = (x, y, old_color, self.active_color)
+            self._drag_pixels[pixel_key] = (x, y, old_color, brush_color)
 
         # Update pixel data for immediate visual feedback
-        self.pixels[pixel_num] = self.active_color
+        self.pixels[pixel_num] = brush_color
 
         # Update frame data immediately so renderer shows the change
-        self._update_drag_frame_pixel(pixel_num, self.active_color)
+        self._update_drag_frame_pixel(pixel_num, brush_color)
 
         # Throttle full redraws during drag - only redraw every 3 drag events
         if not hasattr(self, '_drag_redraw_counter'):
@@ -1811,12 +1824,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 pixel_num = y * self.pixels_across + x
                 if pixel_num >= len(self.pixels):
                     continue
-                color = self.pixels[pixel_num]
-                # The transparency key shows as opaque magenta in the editor (display only)
-                if is_transparency_key_form(color):
-                    surface.set_at((x, y), (*MAGENTA_TRANSPARENCY_KEY, 255))
-                else:
-                    surface.set_at((x, y), color)
+                # Every pixel as it is: alpha 0 is transparent in the frame's image
+                surface.set_at((x, y), self.pixels[pixel_num])
         return surface
 
     def _update_animated_sprite_frame(self) -> None:
@@ -1852,12 +1861,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             for x in range(self.pixels_across):
                 pixel_num = y * self.pixels_across + x
                 if pixel_num < len(self.pixels):
-                    color = self.pixels[pixel_num]
-                    # The transparency key is transparent in the film strip
-                    if is_transparency_key_form(color):
-                        surface.set_at((x, y), TRANSPARENCY_KEY_COLOR)
-                    else:
-                        surface.set_at((x, y), color)
+                    # Every pixel as it is: alpha 0 is transparent in the film strip
+                    surface.set_at((x, y), self.pixels[pixel_num])
         return surface
 
     def _flood_fill(

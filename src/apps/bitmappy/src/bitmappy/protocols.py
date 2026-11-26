@@ -155,6 +155,10 @@ class EditorContext(Protocol):
         """Set the drawing color: the sliders, the color well and the canvas color."""
         ...
 
+    def toggle_eraser(self) -> None:
+        """Turn the eraser on or off: painting leaves the transparency key while it is on."""
+        ...
+
     def update_film_strip_visibility(self) -> None:
         """Update which film strips are visible based on scroll offset."""
         ...

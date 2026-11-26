@@ -454,6 +454,37 @@ class TestColorWellSpriteFunctionality:
         assert blue == TEST_VALUE_200
         assert alpha == TEST_MAX_VALUE
 
+    @staticmethod
+    def _well_interior_colors(color_well):
+        """Return every RGB color drawn inside the color well's 1 pixel outline.
+
+        Returns:
+            set[tuple[int, int, int]]: The colors.
+
+        """
+        color_well.update()
+        return {
+            tuple(color_well.image.get_at((x, y)))[:3]
+            for x in range(1, color_well.width - 1)
+            for y in range(1, color_well.height - 1)
+        }
+
+    def test_a_transparent_color_shows_the_checkerboard(self):
+        """A color at alpha 0 (the eraser, the transparency key) draws a checkerboard."""
+        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = (255, 0, 255, 0)
+
+        assert self._well_interior_colors(color_well) == {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+
+    def test_opaque_magenta_shows_magenta(self):
+        """Opaque magenta is a color: the well is all magenta."""
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = (255, 0, 255, 255)
+
+        assert self._well_interior_colors(color_well) == {(255, 0, 255)}
+
     def test_color_well_color_clamping(self):
         """Test ColorWellSprite color value clamping."""
         # Arrange

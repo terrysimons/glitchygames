@@ -34,6 +34,7 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 
 def _make_event(**kwargs):
@@ -1934,18 +1935,21 @@ class TestOnDebugTextChange:
 class TestCheckCurrentFrameHasContent:
     """Tests for _check_current_frame_has_content."""
 
-    def test_all_magenta_returns_false(self, mock_editor, mocker):
-        """Returns False when all pixels are magenta."""
-        mock_editor.canvas.pixels = [(255, 0, 255)] * 100
-        # _pixel_to_rgb is called by the method - attach it to the instance
-        mock_editor._pixel_to_rgb = lambda pixel: pixel[:3] if isinstance(pixel, tuple) else pixel
+    def test_all_key_returns_false(self, mock_editor):
+        """Returns False when every pixel is the transparency key (alpha 0)."""
+        mock_editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * 100
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is False
 
-    def test_has_non_magenta_returns_true(self, mock_editor, mocker):
-        """Returns True when there are non-magenta pixels."""
-        mock_editor.canvas.pixels = [(255, 0, 255)] * 99 + [(100, 50, 25)]
-        mock_editor._pixel_to_rgb = lambda pixel: pixel[:3] if isinstance(pixel, tuple) else pixel
+    def test_all_opaque_magenta_returns_true(self, mock_editor):
+        """Returns True for a frame of opaque magenta: a visible color since format version 2."""
+        mock_editor.canvas.pixels = [(255, 0, 255, 255)] * 100
+        result = mock_editor._ai_integration._check_current_frame_has_content()
+        assert result is True
+
+    def test_has_a_visible_pixel_returns_true(self, mock_editor):
+        """Returns True when any pixel is visible."""
+        mock_editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * 99 + [(100, 50, 25)]
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is True
 
@@ -3347,6 +3351,8 @@ class TestEditorConstructionAndArguments:
 # ===========================================================================
 
 MAGENTA_RGB = (255, 0, 255)
+# What a transparent (alpha 0) pixel's cell shows on the canvas
+CHECKERBOARD_COLORS = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
 PAINT_RGB = (200, 10, 10)
 
 
@@ -3370,6 +3376,23 @@ def _paint_pixel(editor, *, x, y, color):
 
     canvas = editor.canvas
     canvas.active_color = color
+    position = (
+        canvas.rect.x + x * canvas.pixel_width + 1,
+        canvas.rect.y + y * canvas.pixel_height + 1,
+    )
+    editor.on_left_mouse_button_down_event(
+        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+    )
+    editor.on_mouse_button_up_event(
+        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+    )
+
+
+def _click_pixel(editor, *, x, y):
+    """Click one canvas pixel with a real mouse press and release, with the brush as it is."""
+    from glitchygames import events
+
+    canvas = editor.canvas
     position = (
         canvas.rect.x + x * canvas.pixel_width + 1,
         canvas.rect.y + y * canvas.pixel_height + 1,
@@ -3453,6 +3476,141 @@ class TestTransparencySavesAsTheKey:
         assert frames[0].get_pixel_data()[1][:3] == MAGENTA_RGB
 
 
+def _cell_rgb_colors(editor, *, x, y):
+    """Return every RGB color the canvas image shows inside a pixel's cell, its outline excluded.
+
+    Returns:
+        set[tuple[int, int, int]]: The colors.
+
+    """
+    canvas = editor.canvas
+    left, top = x * canvas.pixel_width, y * canvas.pixel_height
+    inset = canvas.border_thickness
+    return {
+        tuple(canvas.image.get_at((cell_x, cell_y)))[:3]
+        for cell_x in range(left + inset, left + canvas.pixel_width - inset)
+        for cell_y in range(top + inset, top + canvas.pixel_height - inset)
+    }
+
+
+def _press_key(editor, key):
+    """Press one key, with no modifier, in the editor."""
+    from glitchygames import events
+
+    editor.on_key_down_event(events.HashableEvent(pygame.KEYDOWN, key=key, mod=0))
+
+
+class TestErasing:
+    """The eraser paints the transparency key; opaque magenta stays a color (format version 2)."""
+
+    def test_the_e_key_turns_the_eraser_on_and_off(self, real_editor):
+        """E toggles the eraser."""
+        assert real_editor.canvas.erasing is False
+
+        _press_key(real_editor, pygame.K_e)
+        assert real_editor.canvas.erasing is True
+
+        _press_key(real_editor, pygame.K_e)
+        assert real_editor.canvas.erasing is False
+
+    def test_a_mouse_click_while_erasing_paints_the_key(self, real_editor, tmp_path):
+        """With the eraser on, a click leaves the key whatever the sliders' color, and saves it."""
+        real_editor.on_new_file_event('3x2')
+        real_editor.apply_color(red=200, green=10, blue=10, alpha=255)
+        _paint_pixel(real_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(real_editor, pygame.K_e)
+
+        _click_pixel(real_editor, x=1, y=0)
+
+        assert real_editor.canvas.pixels[1] == TRANSPARENCY_KEY_COLOR
+        rows = TestTransparencySavesAsTheKey._saved_rows(real_editor, tmp_path / 'erased.toml')
+        assert rows[0][1] == '\u2588'
+
+    def test_undo_brings_an_erased_pixel_back(self, real_editor):
+        """An erase is one undo step, like any paint."""
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(real_editor, pygame.K_e)
+        _click_pixel(real_editor, x=1, y=0)
+
+        real_editor.handle_undo()
+
+        assert real_editor.canvas.pixels[1] == (*PAINT_RGB, 255)
+
+    def test_picking_a_color_turns_the_eraser_off(self, real_editor):
+        """Choosing a color (sliders, eyedropper) means painting with it: the eraser goes off."""
+        _press_key(real_editor, pygame.K_e)
+
+        real_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+
+        assert real_editor.canvas.erasing is False
+        assert real_editor.canvas.brush_color == (255, 0, 255, 255)
+
+    def test_opaque_magenta_from_the_sliders_paints_magenta(self, real_editor):
+        """With the eraser off, the sliders' opaque magenta is painted as itself."""
+        real_editor.on_new_file_event('3x2')
+        real_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+
+        _click_pixel(real_editor, x=2, y=1)
+
+        assert real_editor.canvas.pixels[5] == (255, 0, 255, 255)
+
+    def test_a_controller_paints_the_key_while_erasing(self, real_editor):
+        """Controller painting uses the eraser too (it painted opaque black before)."""
+        from bitmappy.controllers.modes import ControllerMode
+
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=0, y=1, color=(*PAINT_RGB, 255))
+        real_editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        real_editor.mode_switcher.save_controller_position(0, (0, 1))
+        _press_key(real_editor, pygame.K_e)
+
+        real_editor.controller_handler.canvas.canvas_paint_at_controller_position(0, force=True)
+
+        assert real_editor.canvas.pixels[3] == TRANSPARENCY_KEY_COLOR
+
+    def test_the_right_stick_click_toggles_the_eraser_in_canvas_mode(self, real_editor):
+        """A controller in canvas mode turns the eraser on and off with the right stick click."""
+        from bitmappy.controllers.modes import ControllerMode
+        from bitmappy.controllers.strategies import CanvasModeStrategy
+
+        real_editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        strategy = CanvasModeStrategy(real_editor.controller_handler)
+
+        strategy.handle_button_down(0, pygame.CONTROLLER_BUTTON_RIGHTSTICK)
+        assert real_editor.canvas.erasing is True
+
+        strategy.handle_button_down(0, pygame.CONTROLLER_BUTTON_RIGHTSTICK)
+        assert real_editor.canvas.erasing is False
+
+
+class TestTransparentPixelsShowACheckerboard:
+    """The canvas shows alpha-0 pixels as a checkerboard and opaque magenta as magenta."""
+
+    def test_a_key_pixel_shows_the_checkerboard(self, real_editor):
+        """A transparent pixel's cell shows both checkerboard colors and no magenta."""
+        real_editor.on_new_file_event('3x2')
+        real_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(real_editor, x=1, y=1) == CHECKERBOARD_COLORS
+
+    def test_an_opaque_magenta_pixel_shows_magenta(self, real_editor):
+        """Opaque magenta is a color: its cell is all magenta."""
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=1, y=1, color=(*MAGENTA_RGB, 255))
+        real_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(real_editor, x=1, y=1) == {MAGENTA_RGB}
+
+    def test_any_alpha_zero_pixel_shows_the_checkerboard(self, real_editor):
+        """A color other than the key's at alpha 0 hides too (only alpha 0 hides)."""
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=0, y=0, color=(10, 200, 10, 0))
+        real_editor.canvas.force_redraw()
+
+        assert _cell_rgb_colors(real_editor, x=0, y=0) == CHECKERBOARD_COLORS
+
+
 class TestCanvasRedrawInTheRealEditor:
     """Undo, redo and a new canvas change what the real canvas image shows."""
 
@@ -3463,13 +3621,13 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(real_editor, x=3, y=4) == PAINT_RGB
 
         real_editor.handle_undo()
-        assert _drawn_rgb_at(real_editor, x=3, y=4) == MAGENTA_RGB
+        assert _cell_rgb_colors(real_editor, x=3, y=4) == CHECKERBOARD_COLORS
 
         real_editor.handle_redo()
         assert _drawn_rgb_at(real_editor, x=3, y=4) == PAINT_RGB
 
     def test_new_file_draws_a_blank_canvas(self, real_editor):
-        """A new 3x2 file draws every pixel of the new canvas magenta, the old paint gone."""
+        """A new 3x2 file draws every pixel of the new canvas transparent, the old paint gone."""
         _paint_pixel(real_editor, x=0, y=0, color=(*PAINT_RGB, 255))
         assert _drawn_rgb_at(real_editor, x=0, y=0) == PAINT_RGB
 
@@ -3478,8 +3636,11 @@ class TestCanvasRedrawInTheRealEditor:
         canvas = real_editor.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (3, 2)
         assert canvas.image.get_size() == (3 * canvas.pixel_width, 2 * canvas.pixel_height)
-        drawn_colors = {_drawn_rgb_at(real_editor, x=x, y=y) for x in range(3) for y in range(2)}
-        assert drawn_colors == {MAGENTA_RGB}
+        assert all(
+            _cell_rgb_colors(real_editor, x=x, y=y) == CHECKERBOARD_COLORS
+            for x in range(3)
+            for y in range(2)
+        )
 
     def test_a_drag_released_outside_the_canvas_is_finished(self, real_editor):
         """Releasing a canvas drag off the canvas still flushes the stroke (BUGS.md #120).
@@ -3522,7 +3683,7 @@ class TestCanvasRedrawInTheRealEditor:
         assert [tuple(color)[:3] for color in frame_pixels[:3]] == [PAINT_RGB] * 3
         # The whole stroke undoes in one step
         real_editor.handle_undo()
-        assert {_drawn_rgb_at(real_editor, x=x, y=0) for x in range(3)} == {MAGENTA_RGB}
+        assert all(_cell_rgb_colors(real_editor, x=x, y=0) == CHECKERBOARD_COLORS for x in range(3))
 
     def test_a_release_over_the_canvas_reaches_it_once(self, real_editor, mocker):
         """A release over the canvas goes to it as a sprite under the mouse, and only then.
@@ -3754,7 +3915,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         real_editor.handle_undo()
 
         real_editor.canvas.force_redraw()
-        assert _drawn_rgb_at(real_editor, x=1, y=1) == MAGENTA_RGB
+        assert _cell_rgb_colors(real_editor, x=1, y=1) == CHECKERBOARD_COLORS
 
     def test_a_load_that_fails_after_replacing_the_sprite_still_clears_the_history(
         self,

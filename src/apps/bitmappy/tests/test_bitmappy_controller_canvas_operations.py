@@ -503,56 +503,6 @@ class TestTrackControllerDragPixel:
         assert handler.controller_drags == {}
 
 
-class TestCanvasEraseAtControllerPosition:
-    """Erasing paints the background color (black)."""
-
-    def test_erases_through_the_canvas_interface(self):
-        """The pixel under the controller turns black."""
-        handler, editor = _make_handler(position=(4, 5))
-        editor.canvas.canvas_interface.painted[4, 5] = RED
-
-        handler.canvas._canvas_erase_at_controller_position(CONTROLLER_ID)
-
-        assert editor.canvas.canvas_interface.painted[4, 5] == BLACK
-
-    def test_erases_a_pixel_list_canvas(self):
-        """A pixel list canvas has the pixel set to black and marked dirty."""
-        canvas = PixelListCanvas()
-        handler, _editor = _make_handler(canvas=canvas, position=(3, 0))
-
-        handler.canvas._canvas_erase_at_controller_position(CONTROLLER_ID)
-
-        assert canvas.pixels[3] == BLACK
-        assert canvas.dirty == 1
-
-    def test_a_position_outside_a_pixel_list_canvas_erases_nothing(self):
-        """A saved position beyond the pixel list leaves every pixel alone."""
-        canvas = PixelListCanvas()
-        handler, _editor = _make_handler(canvas=canvas, position=(canvas.pixels_across, 0))
-
-        handler.canvas._canvas_erase_at_controller_position(CONTROLLER_ID)
-
-        assert BLACK not in canvas.pixels
-        assert canvas.dirty == 0
-
-    def test_an_unregistered_controller_erases_nothing(self):
-        """A controller without a canvas position erases nothing."""
-        handler, editor = _make_handler(position=None)
-
-        handler.canvas._canvas_erase_at_controller_position(CONTROLLER_ID)
-
-        assert editor.canvas.canvas_interface.painted == {}
-
-    def test_without_a_canvas_nothing_is_erased(self):
-        """No canvas: the call returns without error."""
-        handler, editor = _make_handler()
-        editor.canvas = None
-
-        handler.canvas._canvas_erase_at_controller_position(CONTROLLER_ID)
-
-        assert editor.canvas is None
-
-
 class TestCanvasMoveCursor:
     """Moving the canvas cursor clamps, records undo, and paints during a drag."""
 

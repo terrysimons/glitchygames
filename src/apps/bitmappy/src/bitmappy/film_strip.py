@@ -642,16 +642,6 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         """Render a removal button for a specific frame."""
         self.renderer.render_removal_button(surface, anim_name, frame_idx)
 
-    @staticmethod
-    def _convert_magenta_to_transparent(surface: pygame.Surface) -> pygame.Surface:
-        """Convert magenta pixels to transparent.
-
-        Returns:
-            pygame.Surface: The converted surface.
-
-        """
-        return FilmStripRendering.convert_magenta_to_transparent(surface)
-
     # ---- Event handler delegate forwarding (internal) ----
 
     def _is_keyboard_selected(self, animation_name: str, frame_index: int) -> bool:

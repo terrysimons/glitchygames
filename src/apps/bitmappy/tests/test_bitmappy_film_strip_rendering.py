@@ -765,3 +765,60 @@ class TestFrameNumberClearsTheBorder:
         border_top = surface.get_height() - self.SELECTION_BORDER_WIDTH
         assert ink_rows
         assert border_top - 1 - ink_rows[-1] >= self.CLEAR_ROWS_WANTED
+
+
+class TestThumbnailsShowTransparencyByAlpha:
+    """A film strip thumbnail hides only alpha-0 pixels, over a checkerboard (format version 2).
+
+    Gap: the thumbnails turned every magenta pixel transparent, so a frame painted opaque
+    magenta (a visible color since version 2) showed as empty.
+    """
+
+    @staticmethod
+    def _paint_whole_frame(editor: BitmapEditorScene, color: tuple[int, int, int, int]) -> None:
+        """Paint every pixel of the 2x2 canvas with real mouse clicks."""
+        from glitchygames import events
+
+        canvas = editor.canvas
+        canvas.active_color = color
+        for x in range(2):
+            for y in range(2):
+                position = (
+                    canvas.rect.x + x * canvas.pixel_width + 1,
+                    canvas.rect.y + y * canvas.pixel_height + 1,
+                )
+                editor.on_left_mouse_button_down_event(
+                    events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+                )
+                editor.on_mouse_button_up_event(
+                    events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+                )
+
+    @staticmethod
+    def _thumbnail_center_color(editor: BitmapEditorScene) -> tuple[int, ...]:
+        """Redraw the current animation's film strip and read its first thumbnail's center.
+
+        Returns:
+            The RGB color.
+
+        """
+        animation = editor.canvas.current_animation
+        film_strip_sprite = editor.film_strip_sprites[animation]
+        film_strip_sprite.force_redraw()
+        frame_rect = editor.film_strips[animation].frame_layouts[animation, 0]
+        return tuple(film_strip_sprite.image.get_at(frame_rect.center))[:3]
+
+    def test_an_opaque_magenta_frame_shows_magenta(self, real_editor):
+        """A frame painted opaque magenta shows magenta in its thumbnail."""
+        real_editor.on_new_file_event('2x2')
+        self._paint_whole_frame(real_editor, (255, 0, 255, 255))
+
+        assert self._thumbnail_center_color(real_editor) == (255, 0, 255)
+
+    def test_a_transparent_frame_shows_the_checkerboard(self, real_editor):
+        """A new frame (every pixel the key) shows the checkerboard, not magenta."""
+        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+        real_editor.on_new_file_event('2x2')
+
+        assert self._thumbnail_center_color(real_editor) in {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}

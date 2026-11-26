@@ -6,14 +6,28 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import SpriteFrame
-from glitchygames.sprites.pixel_utils import is_transparency_key_form
 
 from .constants import LOG
 
 if TYPE_CHECKING:
     from glitchygames.tools.ascii_renderer import ASCIIRenderer
+
+
+def brush_color_for(
+    *, color: tuple[int, int, int, int], erasing: bool
+) -> tuple[int, int, int, int]:
+    """Return the color painting leaves: the transparency key while erasing, else the color.
+
+    The mouse and the controllers paint through this one rule. Opaque magenta is a color like any
+    other (sprite format version 2); only the eraser paints the key.
+
+    Returns:
+        tuple[int, int, int, int]: The RGBA color.
+
+    """
+    return TRANSPARENCY_KEY_COLOR if erasing else color
 
 
 def _alpha_blend_pixel(
@@ -37,10 +51,6 @@ def _alpha_blend_pixel(
     else:
         src_r, src_g, src_b = source
         src_a = 255
-
-    # Skip the transparency key in any form (translucent magenta is a color and blends)
-    if is_transparency_key_form(tuple(source)):
-        return None
 
     # Apply additional alpha reduction
     src_a = int(src_a * additional_alpha)

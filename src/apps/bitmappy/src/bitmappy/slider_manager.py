@@ -14,7 +14,7 @@ import pygame
 
 from bitmappy.controllers.modes import SLIDER_MODE_VALUES
 from glitchygames.checks import required
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import (
     BitmappySprite,
 )
@@ -823,6 +823,24 @@ class SliderManager:
         # have only the color well
         if getattr(self.editor, 'canvas', None) is not None:
             self.editor.canvas.active_color = color
+            # Picking a color means painting with it
+            self.editor.canvas.erasing = False
+
+    def set_erasing(self, *, erasing: bool) -> None:
+        """Turn the canvas's eraser on or off, and show it in the color well.
+
+        While erasing, the color well shows the transparency key (drawn as the checkerboard);
+        turning it off shows the sliders' color again.
+
+        Args:
+            erasing: Whether painting leaves the transparency key.
+
+        """
+        self.editor.canvas.erasing = erasing
+        self.editor.color_well.active_color = (
+            TRANSPARENCY_KEY_COLOR if erasing else self.get_current_color()
+        )
+        self.log.debug('Eraser %s', 'on' if erasing else 'off')
 
     def sample_color_from_screen(self, screen_pos: tuple[int, int]) -> None:
         """Sample color directly from the screen (RGB only, ignores alpha).

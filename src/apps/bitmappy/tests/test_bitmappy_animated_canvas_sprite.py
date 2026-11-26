@@ -892,16 +892,17 @@ class TestGetCanvasSurface:
         assert surface.get_width() == CANVAS_SIZE
         assert surface.get_height() == CANVAS_SIZE
 
-    def test_magenta_pixels_produce_surface(self, mocker):
-        """Test get_canvas_surface handles magenta pixels without error."""
+    def test_only_alpha_zero_pixels_are_transparent(self, mocker):
+        """The film strip's surface hides the key only: opaque magenta is a color (version 2)."""
         canvas, _ = _make_canvas(mocker)
-        canvas.pixels = [MAGENTA_RGBA] * PIXEL_COUNT
+        canvas.pixels = [TRANSPARENCY_KEY_COLOR] * PIXEL_COUNT
         canvas.pixels[1] = RED_RGBA
+        canvas.pixels[2] = MAGENTA_RGBA
         surface = canvas.get_canvas_surface()
         assert surface.get_width() == CANVAS_SIZE
-        # Magenta becomes fully transparent for the film strip; other colours stay
         assert surface.get_at((0, 0)).a == 0
         assert tuple(surface.get_at((1, 0))) == RED_RGBA
+        assert tuple(surface.get_at((2, 0))) == MAGENTA_RGBA
 
 
 class TestHoverTracking:

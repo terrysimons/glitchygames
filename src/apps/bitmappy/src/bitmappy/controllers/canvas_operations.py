@@ -15,6 +15,7 @@ from bitmappy.constants import (
     CONTROLLER_ACCEL_LEVEL2_TIME,
     CONTROLLER_ACCEL_LEVEL3_TIME,
 )
+from bitmappy.pixel_ops import brush_color_for
 from glitchygames import clock
 
 if TYPE_CHECKING:
@@ -245,7 +246,7 @@ class CanvasOperations:
             return
 
         # Get current color from the color picker
-        current_color = self.handler.editor.get_current_color()
+        current_color = self._brush_color()
         self.handler.log.debug(
             'DEBUG: canvas_paint_at_controller_position() got color: %s',
             current_color,
@@ -286,6 +287,17 @@ class CanvasOperations:
             position.position,
             current_color,
         )
+
+    def _brush_color(self) -> tuple[int, ...]:
+        """Return the color a controller paints: the key while the canvas erases, else the color.
+
+        Returns:
+            The color tuple.
+
+        """
+        editor = self.handler.editor
+        erasing = getattr(getattr(editor, 'canvas', None), 'erasing', False) is True
+        return brush_color_for(color=editor.get_current_color(), erasing=erasing)
 
     def _get_canvas_pixel_color(
         self,
@@ -393,42 +405,6 @@ class CanvasOperations:
             position,
             len(drag_info['pixels_drawn']),
         )
-
-    def _canvas_erase_at_controller_position(
-        self,
-        controller_id: int,
-    ) -> None:
-        """Erase at the controller's current canvas position."""
-        # Get controller's canvas position
-        position = self.handler.editor.mode_switcher.get_controller_position(controller_id)
-        if not position or not position.is_valid:
-            self.handler.log.debug(
-                'DEBUG: Controller %s has no valid canvas position',
-                controller_id,
-            )
-            return
-
-        # Erase at the position (paint with background color)
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            background_color = (0, 0, 0)  # Black background
-            # Use the canvas interface to set the pixel
-            if hasattr(self.handler.editor.canvas, 'canvas_interface'):
-                self.handler.editor.canvas.canvas_interface.set_pixel_at(
-                    position.position[0],
-                    position.position[1],
-                    background_color,
-                )
-            else:
-                # Fallback: directly set pixel if interface not available
-                x, y = position.position[0], position.position[1]
-                if (
-                    0 <= x < self.handler.editor.canvas.pixels_across
-                    and 0 <= y < self.handler.editor.canvas.pixels_tall
-                ):
-                    pixel_num = y * self.handler.editor.canvas.pixels_across + x
-                    self.handler.editor.canvas.pixels[pixel_num] = background_color
-                    self.handler.editor.canvas.dirty = 1
-            self.handler.log.debug('DEBUG: Erased at canvas position %s', position.position)
 
     # ------------------------------------------------------------------
     # Cursor movement
@@ -700,7 +676,7 @@ class CanvasOperations:
             return
 
         start_x, start_y = position.position
-        current_color = self.handler.editor.get_current_color()
+        current_color = self._brush_color()
 
         self.handler.log.debug(
             'DEBUG: Painting horizontal line from (%s, %s) with distance %s, color %s',
@@ -776,7 +752,7 @@ class CanvasOperations:
             return
 
         start_x, start_y = position.position
-        current_color = self.handler.editor.get_current_color()
+        current_color = self._brush_color()
 
         self.handler.log.debug(
             'DEBUG: Painting vertical line from (%s, %s) with distance %s, color %s',

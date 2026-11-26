@@ -54,6 +54,7 @@ from bitmappy.toml_processing import (
     normalize_toml_data,
     parse_toml_robustly,
 )
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
 from glitchygames.sprites.file_format import detect_file_format
 
@@ -889,10 +890,10 @@ class TestAlphaBlendPixel:
         assert result is not None
         assert len(result) == 4
 
-    def test_magenta_transparency_skipped(self):
-        """Test that magenta (255, 0, 255) pixels are skipped."""
-        result = _alpha_blend_pixel((255, 0, 255), (0, 0, 0, 0), 1.0)
-        assert result is None
+    def test_the_key_is_skipped_and_opaque_magenta_blends(self):
+        """Only alpha 0 is skipped: the key is, opaque magenta is a color (format version 2)."""
+        assert _alpha_blend_pixel(TRANSPARENCY_KEY_COLOR, (0, 0, 0, 0), 1.0) is None
+        assert _alpha_blend_pixel((255, 0, 255), (0, 0, 0, 0), 1.0) == (255, 0, 255, 255)
 
     def test_fully_transparent_after_additional_alpha(self):
         """Test that fully transparent pixels after alpha multiplication are skipped."""
