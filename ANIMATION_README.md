@@ -353,9 +353,9 @@ The color `(255, 0, 255)` (magenta) is a special transparency color used through
 
 #### Internal Format
 
-- **RGBA in frames**: A frame that contains magenta stores its pixels as RGBA, with magenta as `(255, 0, 255, 255)`
-- **Save behavior**: When saved, it's written as RGB only (no `alpha` field) since it's opaque
-- **Transparency role**: Despite being opaque RGB internally, magenta serves as the transparency key color for sprite backgrounds and padding
+- **The key at alpha 0**: A file's opaque magenta entry (version 0 and 1 files write the key that way, on any glyph) loads as the key, `(255, 0, 255, 0)`; a frame that holds it stores its pixels as RGBA. Only alpha 0 is transparent, so a sprite with no hitbox in its file collides as its visible pixels
+- **Save behavior**: Every form of the key is written with the key's glyph, as RGB only (no `alpha` field), as version 1 writes it; half-transparent magenta is a color and keeps its alpha
+- **Padding and missing glyphs**: A padded pixel, or a glyph missing from `[colors]`, loads as the key
 
 **Example:**
 
@@ -402,8 +402,8 @@ When saving sprites:
 3. **Magenta normalization**: A frame with magenta or alpha below 255 stores its pixels as RGBA (magenta as `(255, 0, 255, 255)`); other frames store RGB
 4. **Per-pixel alpha tracking**: Colors with `alpha` 0-254 are tracked for preservation during save
 5. **Surface creation**: Each frame's image is drawn from its pixels:
-   - A frame with translucent pixels (alpha 1-254) gets a per-pixel alpha (`SRCALPHA`) surface; its transparent pixels (magenta, alpha 0) get alpha 0
-   - Any other frame gets a plain surface with magenta as its colorkey (it blits faster, and its keyed pixels are never written, whatever the destination's alpha)
+   - Only alpha 0 hides a pixel. A frame with translucent pixels (alpha 1-254) gets a per-pixel alpha (`SRCALPHA`) surface; its transparent pixels (the key, alpha 0) get alpha 0
+   - Any other frame gets a plain surface with a colorkey: magenta, or, if the frame draws opaque magenta (a color), the first color it does not draw (it blits faster, and its keyed pixels are never written, whatever the destination's alpha). The surface is written in one array write
 
 #### Saving Process
 
@@ -1236,7 +1236,7 @@ else:
 **Error: `ValueError: Invalid sprite file`**
 - The file has both `[sprite] pixels` and `[[animation]]` sections (remove `pixels` from `[sprite]` when using animations), or neither
 
-**Unknown characters draw as magenta (transparent)**
+**Unknown characters load as the transparency key (transparent)**
 - Every character in `pixels` needs a color definition:
 ```toml
 [colors."X"]

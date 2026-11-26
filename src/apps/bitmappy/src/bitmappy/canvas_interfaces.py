@@ -15,8 +15,9 @@ from pydantic import BaseModel
 
 # Import the default file format constant
 from glitchygames import clock
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.pixel_utils import is_transparency_key_form
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -32,7 +33,9 @@ CANVAS_GRID_COLOR = (64, 64, 64)
 
 # Pixels the canvas skips (magenta is the transparency key), so the background shows through.
 # Magenta with any other alpha is drawn like any other pixel.
-SKIPPED_MAGENTA_PIXELS = frozenset({(255, 0, 255), (255, 0, 255, 255)})
+# Every form of the transparency key (is_transparency_key_form): the key, magenta at alpha 0, and
+# opaque magenta, which a version 1 save writes as the key
+SKIPPED_MAGENTA_PIXELS = frozenset({TRANSPARENCY_KEY_COLOR, (255, 0, 255), (255, 0, 255, 255)})
 
 
 class MockPixelEvent(BaseModel):
@@ -210,7 +213,7 @@ class StaticCanvasInterface:
             if len(pixel) == RGBA_COMPONENT_COUNT:
                 return pixel
             return (pixel[0], pixel[1], pixel[2], 255)
-        return (255, 0, 255, 255)  # Return magenta for out-of-bounds
+        return TRANSPARENCY_KEY_COLOR  # Out of bounds is transparent
 
     def set_pixel_at(
         self,
@@ -357,7 +360,7 @@ class AnimatedCanvasInterface:
             if len(pixel) == RGBA_COMPONENT_COUNT:
                 return pixel
             return (pixel[0], pixel[1], pixel[2], 255)
-        return (255, 0, 255, 255)  # Return magenta for out-of-bounds
+        return TRANSPARENCY_KEY_COLOR  # Out of bounds is transparent
 
     def _should_track_color_change(
         self,
@@ -790,7 +793,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         return getattr(
             frame,
             'pixels',
-            [(255, 0, 255)] * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
+            [TRANSPARENCY_KEY_COLOR]
+            * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
         )
 
     def _render_onion_frame(
@@ -815,7 +819,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # NOTE: Onion layers should NOT be panned - they stay in original position
         for i, pixel in enumerate(frame_pixels):
             # Skip transparent pixels (magenta) - 100% transparent
-            if pixel in {(255, 0, 255), (255, 0, 255, 255)}:
+            if is_transparency_key_form(pixel):
                 continue
 
             x = (i % self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_width
@@ -867,7 +871,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             frame_pixels = getattr(
                 frame,
                 'pixels',
-                [(255, 0, 255)]
+                [TRANSPARENCY_KEY_COLOR]
                 * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
             )
             LOG.debug(

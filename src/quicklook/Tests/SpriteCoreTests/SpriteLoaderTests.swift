@@ -204,9 +204,9 @@ private func frameMarkers(_ animation: SpriteAnimation) -> [UInt8] {
     #expect(sprite.animations[0].loop == false)
 }
 
-@Test func unknownGlyphIsMagentaPixel() throws {
+@Test func unknownGlyphIsTheKeyPixel() throws {
     let sprite = try loadSprite("[[animation]]\n[[animation.frame]]\npixels = \"Xq\"\n")
-    #expect(sprite.animations[0].frames[0].pixels[1] == RGBA.magenta)
+    #expect(sprite.animations[0].frames[0].pixels[1] == RGBA.transparencyKey)
 }
 
 @Test func staticSpriteWithoutNameUsesTheEngineDefaults() throws {

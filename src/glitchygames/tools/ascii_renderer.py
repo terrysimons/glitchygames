@@ -7,7 +7,11 @@ BitmappySprite objects with colorized terminal output.
 
 from typing import Any, cast
 
-from glitchygames.color import ALPHA_TRANSPARENCY_THRESHOLD, MAX_COLOR_CHANNEL_VALUE
+from glitchygames.color import (
+    ALPHA_TRANSPARENCY_THRESHOLD,
+    MAGENTA_TRANSPARENCY_KEY,
+    MAX_COLOR_CHANNEL_VALUE,
+)
 from glitchygames.sprites.pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 
 from .terminal_utils import ColorMapper, TerminalDetector
@@ -76,12 +80,13 @@ class ASCIIRenderer:
                     g: int = color_data['green']
                     b: int = color_data['blue']
 
-                    # Check for magenta transparency (255, 0, 255) = alpha 0
-                    if r == MAX_COLOR_CHANNEL_VALUE and g == 0 and b == MAX_COLOR_CHANNEL_VALUE:
-                        a: int = 0  # Fully transparent
-                    else:
-                        # Default alpha to 255 (opaque) if not specified
-                        a = color_data.get('alpha', color_data.get('a', 255))
+                    # Default alpha to 255 (opaque) if not specified
+                    a: int = color_data.get('alpha', color_data.get('a', 255))
+                    # Opaque magenta is the transparency key in sprite format versions 0 and 1:
+                    # alpha 0. Translucent magenta is a color (bugs/2026-11-26-a-save-erased-
+                    # translucent-magenta.md, the same defect class)
+                    if (r, g, b) == MAGENTA_TRANSPARENCY_KEY and a == MAX_COLOR_CHANNEL_VALUE:
+                        a = 0
 
                     colors[key] = (r, g, b, a)
 

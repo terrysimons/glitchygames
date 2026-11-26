@@ -13,6 +13,7 @@ from bitmappy.controllers.manager import (
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 4
@@ -286,7 +287,7 @@ class TestInsertFrameAtTab:
 
         frames = film_strip.animated_sprite.animations['idle']
         assert len(frames) == 3
-        assert frames[1].pixels == [(255, 0, 255, 255)] * (FRAME_SIZE * FRAME_SIZE)
+        assert frames[1].pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_SIZE * FRAME_SIZE)
         assert canvas.shown_frames == [('idle', 1)]
         assert parent_scene._creating_frame is False
         assert film_strip.selected_frame == 1

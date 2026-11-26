@@ -16,6 +16,7 @@ from glitchygames.checks import required
 from glitchygames.color import (
     BLACK,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
 )
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
@@ -348,7 +349,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas.pixel_width = pixel_size
         self.canvas.pixel_height = pixel_size
 
-        self.canvas.pixels = [(255, 0, 255, 255)] * (width * height)
+        self.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * (width * height)
 
         # A pan gesture of the old canvas must not carry over to the new one
         self.canvas.end_panning()
@@ -369,7 +370,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_sprite.description = 'New canvas sprite'
 
         fresh_frame = SpriteFrame(surface=pygame.Surface((width, height)))
-        fresh_frame.set_pixel_data([(255, 0, 255)] * (width * height))
+        fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite._animations['default'] = [fresh_frame]  # type: ignore[reportPrivateUsage]
         fresh_sprite.frame_manager.current_animation = 'default'

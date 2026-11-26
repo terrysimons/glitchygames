@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pygame
 
-from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
+from glitchygames.color import MAGENTA_TRANSPARENCY_KEY, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import DEFAULT_FILE_FORMAT, AnimatedSprite, SpriteFrame
 
 BLUE_BACKGROUND = (0, 0, 255)
@@ -62,13 +62,18 @@ G = { red = 0, green = 255, blue = 0 }
             # Load the sprite
             sprite = AnimatedSprite(temp_path)
 
-            # Should use RGB format (indexed color mode)
+            # The file's opaque magenta is version 1's key: the frame stores it at alpha 0, so
+            # the frame is RGBA, every other color opaque (one tuple shape per frame)
             frame = sprite._animations['indexed_sprite'][0]
             pixels = frame.get_pixel_data()
-
-            # All pixels should be RGB tuples (3 components)
-            for pixel in pixels:
-                assert len(pixel) == 3, f'Expected RGB tuple, got {pixel}'
+            assert pixels == [
+                (255, 0, 0, 255),
+                TRANSPARENCY_KEY_COLOR,
+                TRANSPARENCY_KEY_COLOR,
+                (0, 255, 0, 255),
+            ]
+            # No color is translucent, so the drawn image is keyed, not per-pixel alpha
+            assert not sprite.image.get_flags() & pygame.SRCALPHA
 
             # The drawn image keys magenta out: the background shows through it
             assert _composite_over_blue(sprite.image) == [
@@ -206,15 +211,14 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             loaded_frame = loaded_sprite._animations['roundtrip_indexed'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
-            # All pixels should be RGB tuples
-            for pixel in loaded_pixels:
-                assert len(pixel) == 3, f'Expected RGB tuple, got {pixel}'
-
-            # Verify specific colors
-            assert loaded_pixels[0] == (255, 0, 0)  # Red
-            assert loaded_pixels[3] == (0, 255, 0)  # Green
-            assert loaded_pixels[1][:3] == MAGENTA_TRANSPARENCY_KEY  # Magenta
-            assert loaded_pixels[2][:3] == MAGENTA_TRANSPARENCY_KEY  # Magenta
+            # The saved opaque magenta (version 1 holds no visible magenta) loads back as
+            # the key at alpha 0; red and green stay opaque
+            assert loaded_pixels == [
+                (255, 0, 0, 255),
+                TRANSPARENCY_KEY_COLOR,
+                TRANSPARENCY_KEY_COLOR,
+                (0, 255, 0, 255),
+            ]
 
             # The reloaded sprite draws red and green and keys magenta out
             assert _composite_over_blue(loaded_sprite.image) == [
@@ -268,8 +272,9 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             # Verify specific colors with alpha
             assert loaded_pixels[0] == (255, 0, 0, 128)  # Red (semi-transparent)
             assert loaded_pixels[3] == (0, 255, 0, 200)  # Green (semi-transparent)
-            assert loaded_pixels[1] == (255, 0, 255, 255)  # Magenta (opaque)
-            assert loaded_pixels[2] == (255, 0, 255, 255)  # Magenta (opaque)
+            # Opaque magenta is saved as version 1's key and loads back as the key, alpha 0
+            assert loaded_pixels[1] == TRANSPARENCY_KEY_COLOR
+            assert loaded_pixels[2] == TRANSPARENCY_KEY_COLOR
 
             # The reloaded sprite blends its translucent pixels; magenta is transparent
             assert _composite_over_blue(loaded_sprite.image) == [

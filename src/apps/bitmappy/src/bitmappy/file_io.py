@@ -579,14 +579,10 @@ class FileIOManager:
         for y in range(frame_height):
             for x in range(frame_width):
                 color = frame_surface.get_at((x, y))
-                # Handle transparency key specially - keep it opaque for canvas
+                # A transparent pixel stays the key, magenta at alpha 0, as the canvas holds it
                 if len(color) == RGBA_COMPONENT_COUNT:
                     r, g, b, a = color
-                    if (r, g, b) == (255, 0, 255) and a == 0:
-                        # Transparent magenta should be opaque magenta for canvas
-                        pixel_data.append((255, 0, 255, 255))
-                    else:
-                        pixel_data.append((r, g, b, a))
+                    pixel_data.append((r, g, b, a))
                 else:
                     pixel_data.append((color.r, color.g, color.b, 255))
 

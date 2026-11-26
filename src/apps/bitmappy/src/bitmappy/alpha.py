@@ -7,7 +7,11 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from pathlib import Path
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+from glitchygames.color import (
+    MAGENTA_TRANSPARENCY_KEY,
+    MAX_COLOR_CHANNEL_VALUE,
+    RGBA_COMPONENT_COUNT,
+)
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .toml_processing import normalize_toml_data
@@ -123,15 +127,13 @@ def _convert_colors_to_rgba(colors: dict[str, Any]) -> dict[str, Any]:
             g = int(color_data.get('green', 0) if 'green' in color_data else color_data.get('g', 0))
             b = int(color_data.get('blue', 0) if 'blue' in color_data else color_data.get('b', 0))
 
-            # Check for magenta transparency (255, 0, 255) = alpha 0
-            if r == MAX_COLOR_CHANNEL_VALUE and g == 0 and b == MAX_COLOR_CHANNEL_VALUE:
-                a = 0  # Fully transparent
-            else:
-                a = int(
-                    color_data.get('alpha', 255)
-                    if 'alpha' in color_data
-                    else color_data.get('a', 255),
-                )  # Default to opaque
+            a = int(
+                color_data.get('alpha', 255) if 'alpha' in color_data else color_data.get('a', 255),
+            )
+            # Opaque magenta is the transparency key in sprite format versions 0 and 1: alpha 0.
+            # Translucent magenta is a color (bugs/2026-11-26-a-save-erased-translucent-magenta.md)
+            if (r, g, b) == MAGENTA_TRANSPARENCY_KEY and a == MAX_COLOR_CHANNEL_VALUE:
+                a = 0  # Default to opaque
 
             converted_colors[color_key] = {'red': r, 'green': g, 'blue': b, 'alpha': a}
         else:

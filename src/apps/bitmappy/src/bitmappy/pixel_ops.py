@@ -6,8 +6,9 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT
 from glitchygames.sprites.animated import SpriteFrame
+from glitchygames.sprites.pixel_utils import is_transparency_key_form
 
 from .constants import LOG
 
@@ -37,8 +38,8 @@ def _alpha_blend_pixel(
         src_r, src_g, src_b = source
         src_a = 255
 
-    # Skip magenta transparency color (255, 0, 255)
-    if src_r == MAX_COLOR_CHANNEL_VALUE and src_g == 0 and src_b == MAX_COLOR_CHANNEL_VALUE:
+    # Skip the transparency key in any form (translucent magenta is a color and blends)
+    if is_transparency_key_form(tuple(source)):
         return None
 
     # Apply additional alpha reduction

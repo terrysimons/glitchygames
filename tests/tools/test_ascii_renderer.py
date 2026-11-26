@@ -62,6 +62,17 @@ class TestExtractColorsFromTOML:
         colors = renderer.extract_colors_from_toml(toml_data)
         assert colors['.'] == (255, 0, 255, 0)
 
+    def test_translucent_magenta_keeps_its_alpha(self):
+        """Translucent magenta is a color, not the key: it keeps its alpha (the B1 class)."""
+        renderer = ASCIIRenderer()
+        toml_data = {
+            'colors': {
+                'p': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 128},
+            }
+        }
+        colors = renderer.extract_colors_from_toml(toml_data)
+        assert colors['p'] == (255, 0, 255, 128)
+
     def test_extract_explicit_alpha(self):
         """Test extraction of explicit alpha channel value."""
         renderer = ASCIIRenderer()

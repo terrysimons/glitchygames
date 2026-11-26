@@ -523,13 +523,14 @@ class TestALoadedSpriteSavesWhatItLoaded:
         sprite = self._load(tmp_path / 'pair.toml', self.TEXT)
 
         assert (sprite.pixels_across, sprite.pixels_tall) == (3, 2)
+        # The key loads as magenta at alpha 0, the only transparent form
         assert sprite.pixels == [
             (1, 2, 3, 128),
             (9, 9, 9, 255),
-            (255, 0, 255, 255),
+            (255, 0, 255, 0),
             (9, 9, 9, 255),
             (1, 2, 3, 128),
-            (255, 0, 255, 255),
+            (255, 0, 255, 0),
         ]
 
     @pytest.mark.parametrize('size', [{}, {'width': 0, 'height': 0}, {'width': 2, 'height': 2}])

@@ -100,17 +100,18 @@ def frame(**changes: object) -> FrameRecord:
     return FrameRecord.model_validate(values)
 
 
-def test_an_untagged_animated_frame_collides_as_its_whole_frame_today(tmp_path):
-    """Today's engine keeps the key opaque in a frame's image, so the default is the whole frame.
+def test_an_untagged_animated_frame_collides_as_its_visible_pixels(tmp_path):
+    """A frame's key pixels are transparent in its image, so the default fits the figure.
 
-    Task 5b changes this to the visible pixels, (1, 1, 2, 1); this pins what it changes from.
+    Before sprite clean-up Task 5b step 2 the frame's image kept the key opaque and this frame
+    collided as its whole frame, (0, 0, 4, 3).
     """
     record = record_of(directory=tmp_path, text=FIGURE_IN_A_FRAME)
 
     (only_frame,) = record.frames
     assert only_frame.animation == 'idle'
     assert only_frame.frame_index == 0
-    assert only_frame.hitbox == (0, 0, 4, 3)
+    assert only_frame.hitbox == (1, 1, 2, 1)
     assert only_frame.hitbox_declared is False
 
 

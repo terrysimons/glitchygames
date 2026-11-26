@@ -14,6 +14,7 @@ from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.slider_manager import SliderManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -314,7 +315,7 @@ class TestResetCanvasForNewFile:
         assert mock_editor.canvas.pixel_width == 20
         assert mock_editor.canvas.pixel_height == 20
         assert len(mock_editor.canvas.pixels) == 256
-        assert all(p == (255, 0, 255, 255) for p in mock_editor.canvas.pixels)
+        assert all(p == TRANSPARENCY_KEY_COLOR for p in mock_editor.canvas.pixels)
 
     def test_ends_the_pan_in_progress(self, mock_editor):
         """Ends the old canvas's pan gesture."""

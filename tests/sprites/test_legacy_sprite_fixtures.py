@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import pygame
 import pytest
 
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.sprites.sprite_toml import frame_tables_in_load_order
@@ -44,7 +45,9 @@ def display() -> None:
 def _colors_the_file_says(*, sprite_file: Path) -> list[list[tuple[int, int, int, int]]]:
     """Decode a sprite file's frames by hand: each glyph is its ``[colors]`` entry, as RGBA.
 
-    Read with tomllib, not the engine, so the expectation is the file's own text.
+    Read with tomllib, not the engine, so the expectation is the file's own text, under the rule
+    of versions 0 and 1: an opaque magenta entry, on any glyph, is the transparency key, magenta
+    at alpha 0.
 
     Returns:
         Each frame's pixels, row by row, the static sprite's one frame or each animation's frames
@@ -55,6 +58,10 @@ def _colors_the_file_says(*, sprite_file: Path) -> list[list[tuple[int, int, int
     palette = {
         glyph: (entry['red'], entry['green'], entry['blue'], entry.get('alpha', OPAQUE_ALPHA))
         for glyph, entry in data['colors'].items()
+    }
+    palette = {
+        glyph: TRANSPARENCY_KEY_COLOR if color == (*MAGENTA, OPAQUE_ALPHA) else color
+        for glyph, color in palette.items()
     }
     if 'animation' in data:
         blocks = [
@@ -138,4 +145,4 @@ def test_the_two_key_fixture_draws_both_key_glyphs_as_magenta():
 
     assert data['colors']['.'] == data['colors']['█']
     # Row 0 is ".a█", row 1 "█a.": four key pixels, both glyphs among them
-    assert [frame_pixels[index] for index in (0, 2, 3, 5)] == [(*MAGENTA, OPAQUE_ALPHA)] * 4
+    assert [frame_pixels[index] for index in (0, 2, 3, 5)] == [TRANSPARENCY_KEY_COLOR] * 4

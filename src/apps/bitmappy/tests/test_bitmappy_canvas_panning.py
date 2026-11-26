@@ -17,6 +17,7 @@ from bitmappy.panning import (
     transparent_pixel_for,
 )
 from glitchygames import events
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.testing.keys import qwerty_scancode
 
@@ -379,10 +380,10 @@ class TestPanningInTheRealEditor:
         press_key(real_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
         assert real_editor.canvas.pixels == [
-            MAGENTA_RGBA,
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
             (0, 200, 0, 255),
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
         ]
 
     def test_loading_a_sprite_ends_an_unfinished_pan(self, real_editor, tmp_path):
@@ -422,11 +423,11 @@ class TestPanningInTheRealEditor:
         assert pixel_at(real_editor, x=2, y=0) == PAINT_RED
         assert real_editor.canvas.pixels == pixels_after_the_pan
 
-    def test_panning_rgba_pixels_fills_with_rgba_magenta(self, real_editor, tmp_path):
-        """Pixels uncovered by a pan of RGBA pixel data are RGBA magenta, not RGB magenta.
+    def test_panning_rgba_pixels_fills_with_the_key(self, real_editor, tmp_path):
+        """Pixels uncovered by a pan of RGBA pixel data are the key, magenta at alpha 0.
 
-        The pan filled with (255, 0, 255) whatever the pixel data held, mixing RGB tuples
-        into RGBA data.
+        The pan once filled with RGB (255, 0, 255) whatever the pixel data held, mixing RGB
+        tuples into RGBA data.
         """
         sprite_path = write_sprite_file(
             tmp_path / 'translucent.toml',
@@ -437,17 +438,17 @@ class TestPanningInTheRealEditor:
         pan_once(real_editor, key=pygame.K_RIGHT)
 
         assert frame_pixels(real_editor) == [
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
             (0, 0, 0, 128),
-            MAGENTA_RGBA,
-            MAGENTA_RGBA,
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
         ]
 
-    def test_panning_rgb_pixels_fills_with_rgb_magenta(self, real_editor):
-        """Pixels uncovered by a pan of RGB pixel data stay RGB magenta."""
+    def test_panning_a_new_canvas_fills_with_the_key(self, real_editor):
+        """A new canvas is all key, and a pan of it uncovers only the key."""
         pan_once(real_editor, key=pygame.K_RIGHT)
 
-        assert all(pixel == MAGENTA_RGB for pixel in frame_pixels(real_editor))
+        assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in frame_pixels(real_editor))
 
     def test_a_pan_in_progress_does_not_carry_over_to_a_new_canvas(self, real_editor):
         """A new canvas starts with no pan gesture, even if one was never finished."""
@@ -674,7 +675,7 @@ class TestCanvasPanMethods:
         """One step right moves the frame's pixels and the canvas's copy together."""
         real_canvas.pan_canvas(1, 0)
 
-        expected_pixels = [MAGENTA_RGBA, RED_RGBA, RED_RGBA] * 2
+        expected_pixels = [TRANSPARENCY_KEY_COLOR, RED_RGBA, RED_RGBA] * 2
         assert real_canvas.animated_sprite.animations['idle'][0].get_pixel_data() == (
             expected_pixels
         )
@@ -690,7 +691,7 @@ class TestCanvasPanMethods:
 
         assert real_canvas.pan_session is not None
         assert real_canvas.pan_session.frame_index == 1
-        assert real_canvas.pixels == [GREEN_RGBA] * 3 + [MAGENTA_RGBA] * 3
+        assert real_canvas.pixels == [GREEN_RGBA] * 3 + [TRANSPARENCY_KEY_COLOR] * 3
 
     def test_end_panning_returns_the_gesture_once(self, real_canvas):
         """Ending hands back the finished gesture, then there is none."""
@@ -788,10 +789,10 @@ class TestShiftPixels:
         assert shift_pixels(
             pixels=SIX_PIXEL_PICTURE, width=3, height=2, offset_x=1, offset_y=0
         ) == [
-            MAGENTA_RGB,
+            TRANSPARENCY_KEY_COLOR,
             (1,),
             (2,),
-            MAGENTA_RGB,
+            TRANSPARENCY_KEY_COLOR,
             (4,),
             (5,),
         ]
@@ -806,7 +807,7 @@ class TestShiftPixels:
                 offset_x=-2,
                 offset_y=-1,
             )
-            == [(6,)] + [MAGENTA_RGB] * 5
+            == [(6,)] + [TRANSPARENCY_KEY_COLOR] * 5
         )
 
     def test_shift_past_the_picture_leaves_only_transparency(self):
@@ -819,24 +820,21 @@ class TestShiftPixels:
                 offset_x=3,
                 offset_y=0,
             )
-            == [MAGENTA_RGB] * 6
+            == [TRANSPARENCY_KEY_COLOR] * 6
         )
 
 
 class TestTransparentPixelFor:
-    """transparent_pixel_for matches the pixel data's form."""
+    """transparent_pixel_for is the transparency key for every kind of pixel data."""
 
-    def test_rgb_data_gets_rgb_magenta(self):
-        """All-RGB pixel data is filled with RGB magenta."""
-        assert transparent_pixel_for([RED_RGB, MAGENTA_RGB]) == MAGENTA_RGB
-
-    def test_data_with_any_rgba_pixel_gets_rgba_magenta(self):
-        """Pixel data holding an RGBA pixel (even mixed with RGB) is filled with RGBA magenta."""
-        assert transparent_pixel_for([RED_RGB, RED_RGBA]) == MAGENTA_RGBA
-
-    def test_empty_data_gets_rgb_magenta(self):
-        """No pixels at all: RGB magenta (nothing says otherwise)."""
-        assert transparent_pixel_for([]) == MAGENTA_RGB
+    @pytest.mark.parametrize(
+        'pixels',
+        [[RED_RGB, MAGENTA_RGB], [RED_RGB, RED_RGBA], []],
+        ids=['rgb', 'mixed', 'empty'],
+    )
+    def test_every_pixel_data_gets_the_key(self, pixels):
+        """RGB, mixed or empty pixel data: the fill is the key, magenta at alpha 0."""
+        assert transparent_pixel_for(pixels) == TRANSPARENCY_KEY_COLOR
 
 
 class TestPanLimits:

@@ -5,7 +5,7 @@ import logging
 import pygame
 import pytest
 
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import AnimatedSprite, SpriteFactory, compiled_sprites
 from glitchygames.sprites.constants import SPRITE_GLYPHS
@@ -831,11 +831,11 @@ def test_transparent_pixels_load_back_transparent():
         source_name='t',
     )
 
-    # The loaded frame reports the transparency key (magenta) for them
+    # The loaded frame reports the transparency key, magenta at alpha 0, for them
     assert only_animation_frames(sprite)[0].get_pixel_data() == [
-        (255, 0, 255),
-        (255, 0, 255),
-        (255, 0, 0),
+        TRANSPARENCY_KEY_COLOR,
+        TRANSPARENCY_KEY_COLOR,
+        (255, 0, 0, 255),
     ]
     assert drawn_over(sprite=sprite, background_color=(10, 20, 30)) == [
         (10, 20, 30),
@@ -858,8 +858,12 @@ def test_an_opaque_magenta_pixel_becomes_transparent_as_the_format_cannot_hold_i
         source_name='t',
     )
 
-    # The frame's pixels hold the key's RGB, the same as a transparent pixel's
-    assert only_animation_frames(sprite)[0].get_pixel_data() == [(255, 0, 255), (255, 0, 0)]
+    # The frame holds the key, the same as a transparent pixel (version 1 reads opaque magenta
+    # as the key)
+    assert only_animation_frames(sprite)[0].get_pixel_data() == [
+        TRANSPARENCY_KEY_COLOR,
+        (255, 0, 0, 255),
+    ]
     assert drawn_over(sprite=sprite, background_color=(10, 20, 30)) == [(10, 20, 30), (255, 0, 0)]
 
 

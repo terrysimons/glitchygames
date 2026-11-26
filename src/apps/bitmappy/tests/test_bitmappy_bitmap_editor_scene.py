@@ -20,6 +20,7 @@ from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.editor_setup import EditorSetup
 from bitmappy.slider_manager import SliderManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import HashableEvent
 
@@ -1287,10 +1288,10 @@ class TestResetCanvasForNewFile:
         assert mock_editor.canvas.pixel_height == 8
 
     def test_fills_with_magenta(self, mock_editor):
-        """Test that canvas pixels are filled with magenta transparent."""
+        """A new file's canvas pixels are all the transparency key, magenta at alpha 0."""
         mock_editor._reset_canvas_for_new_file(4, 4, 2)
         assert len(mock_editor.canvas.pixels) == 16
-        assert all(pixel == (255, 0, 255, 255) for pixel in mock_editor.canvas.pixels)
+        assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in mock_editor.canvas.pixels)
 
     def test_ends_the_pan_in_progress(self, mock_editor):
         """Test that a pan gesture of the old canvas is ended."""

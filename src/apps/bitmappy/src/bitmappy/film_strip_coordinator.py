@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.render_target import display_surface
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -82,8 +83,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Create the SpriteFrame
         frame = SpriteFrame(surface, duration=duration)
 
-        # Initialize pixel data (magenta with full alpha)
-        frame.pixels = [(255, 0, 255, 255)] * (width * height)
+        # Every pixel transparent: the key, magenta at alpha 0
+        frame.pixels = [TRANSPARENCY_KEY_COLOR] * (width * height)
 
         return frame
 
@@ -330,7 +331,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         frame_surface.fill((255, 0, 255))  # Magenta background
 
         default_frame = SpriteFrame(frame_surface)
-        default_frame.set_pixel_data([(255, 0, 255)] * (frame_width * frame_height))
+        default_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (frame_width * frame_height))
 
         animated_sprite._animations = {'default': [default_frame]}  # type: ignore[reportPrivateUsage]
         animated_sprite._animation_order = ['default']  # type: ignore[reportPrivateUsage]
@@ -425,7 +426,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             surface = pygame.Surface((width, height), pygame.SRCALPHA)
             surface.fill((255, 0, 255, 255))
             frame.image = surface
-            frame.set_pixel_data([(255, 0, 255, 255)] * (width * height))
+            frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
         except pygame.error, AttributeError, TypeError, ValueError:
             LOG.exception(f'DEBUG: Failed to create default frame for frame {frame_idx}')
         else:
@@ -1286,9 +1287,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                     self.log.debug('Initializing canvas pixels')
                     # Create a blank pixel array
                     pixel_count = self.editor.canvas.pixels_across * self.editor.canvas.pixels_tall
-                    self.editor.canvas.pixels = [
-                        (255, 0, 255, 255)
-                    ] * pixel_count  # Magenta background
+                    self.editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * pixel_count
                     self.log.debug(
                         'Canvas pixels initialized: len=%s',
                         len(self.editor.canvas.pixels),

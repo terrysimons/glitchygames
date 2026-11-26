@@ -10,6 +10,7 @@ from bitmappy.canvas_interfaces import (
     AnimatedCanvasInterface,
     StaticCanvasInterface,
 )
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
@@ -187,7 +188,7 @@ class TestAnimatedCanvasInterfaceGetPixelAtWithAnimatedSprite:
 
         interface = AnimatedCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(100, 100)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_get_pixel_at_rgb_pixel_converts_to_rgba(self, mocker):
         """Test get_pixel_at converts RGB pixel to RGBA."""

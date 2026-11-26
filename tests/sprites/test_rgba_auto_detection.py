@@ -58,9 +58,9 @@ class TestAlphaDetectionHelpers:
         assert not needs_alpha_channel(pixels)
 
     def test_needs_alpha_channel_rgb_with_transparent(self):
-        """Test that RGB pixels with magenta transparency need alpha."""
-        pixels = [(255, 0, 0), (255, 0, 255), (0, 0, 255)]  # Magenta = transparent
-        assert needs_alpha_channel(pixels)
+        """A transparent pixel (the key, alpha 0) needs alpha; RGB magenta is an opaque color."""
+        assert needs_alpha_channel([(255, 0, 0), (255, 0, 255, 0), (0, 0, 255)])
+        assert not needs_alpha_channel([(255, 0, 0), (255, 0, 255), (0, 0, 255)])
 
     def test_needs_alpha_channel_rgba_opaque_only(self):
         """Test that RGBA pixels with all opaque alphas don't need alpha."""
@@ -785,7 +785,11 @@ class TestOpaqueAlphaIsNoAlpha:
         assert colorkey[:3] == (255, 0, 255)
 
     def test_an_opaque_color_loads_as_the_same_tuple_however_it_was_written(self, tmp_path):
-        """Three-component pixels either way, so a comparison never meets two shapes."""
+        """One tuple per color either way, so a comparison never meets two shapes.
+
+        The sprite's magenta key loads at alpha 0, so its frame stores RGBA: every opaque color
+        has alpha 255, whether its file wrote ``alpha = 255`` or no alpha.
+        """
         with_alpha = _load_single_frame(
             tmp_path, name='with', text=OPAQUE_SPRITE_TOML.format(alpha='alpha = 255\n')
         )
@@ -794,7 +798,7 @@ class TestOpaqueAlphaIsNoAlpha:
         )
 
         assert _pixel_data(with_alpha) == _pixel_data(without_alpha)
-        assert all(len(pixel) == 3 for pixel in _pixel_data(with_alpha))
+        assert all(len(pixel) == 4 for pixel in _pixel_data(with_alpha))
 
     def test_a_translucent_color_keeps_its_alpha_through_a_save(self, tmp_path):
         """Saved and loaded again: the translucent color's alpha, and per-pixel alpha drawing."""

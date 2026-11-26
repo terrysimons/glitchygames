@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
+
 # glitchygames.events.voice guards its own optional speech_recognition import,
 # so this import always succeeds
 from glitchygames.engine import ASSET_PATH
@@ -242,7 +244,7 @@ class EditorSetup:
         surface1 = pygame.Surface((pixels_across, pixels_tall), pygame.SRCALPHA)
         surface1.fill(MAGENTA_TRANSPARENT)  # Magenta frame (transparent)
         frame1 = SpriteFrame(surface1)
-        frame1.pixels = [MAGENTA_TRANSPARENT] * (pixels_across * pixels_tall)
+        frame1.pixels = [TRANSPARENCY_KEY_COLOR] * (pixels_across * pixels_tall)
 
         # DEBUG: Log the first frame's pixel data
         LOG.info(f'DEBUG: First frame initialized with {len(frame1.pixels)} pixels')

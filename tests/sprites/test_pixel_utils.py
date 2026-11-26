@@ -6,6 +6,7 @@ envelope bounding box calculation, and the pixel-row rule (normalize_pixel_rows)
 
 import pytest
 
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.pixel_utils import (
     compute_bounding_box,
     compute_bounding_box_from_pixels,
@@ -27,10 +28,15 @@ from glitchygames.sprites.pixel_utils import (
 class TestIsPixelTransparent:
     """Test pixel transparency detection across RGB and RGBA modes."""
 
-    def test_rgb_magenta_is_transparent(self):
-        """Magenta (255, 0, 255) in RGB mode is transparent."""
-        color_map = {'X': (255, 0, 255)}
+    def test_the_key_is_transparent(self):
+        """The transparency key, magenta at alpha 0, is transparent."""
+        color_map = {'X': TRANSPARENCY_KEY_COLOR}
         assert is_pixel_transparent('X', color_map) is True
+
+    def test_rgb_magenta_is_visible(self):
+        """Only alpha 0 hides a pixel: RGB magenta (255, 0, 255) is a visible color."""
+        color_map = {'X': (255, 0, 255)}
+        assert is_pixel_transparent('X', color_map) is False
 
     def test_rgb_non_magenta_is_opaque(self):
         """Non-magenta RGB colors are opaque."""
@@ -47,10 +53,10 @@ class TestIsPixelTransparent:
         color_map = {'.': (0, 0, 0, 0)}
         assert is_pixel_transparent('.', color_map) is True
 
-    def test_rgba_magenta_alpha_255_is_transparent(self):
-        """RGBA magenta with alpha=255 is transparent (magenta key stored as RGBA)."""
+    def test_rgba_magenta_alpha_255_is_visible(self):
+        """Opaque RGBA magenta is a visible color: only alpha 0 hides a pixel."""
         color_map = {'X': (255, 0, 255, 255)}
-        assert is_pixel_transparent('X', color_map) is True
+        assert is_pixel_transparent('X', color_map) is False
 
     def test_rgba_semi_transparent_is_opaque(self):
         """Semi-transparent pixels (alpha 1-254) are treated as opaque for hitbox purposes."""
@@ -95,7 +101,7 @@ class TestComputeBoundingBox:
     def test_simple_square(self):
         """Compute bounding box for a simple opaque square surrounded by transparency."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (255, 0, 0),
         }
         pixel_lines = [
@@ -119,7 +125,7 @@ class TestComputeBoundingBox:
 
     def test_fully_transparent_returns_none(self):
         """Fully transparent frame returns None."""
-        color_map = {'.': (255, 0, 255)}
+        color_map = {'.': TRANSPARENCY_KEY_COLOR}
         pixel_lines = [
             '...',
             '...',
@@ -130,7 +136,7 @@ class TestComputeBoundingBox:
     def test_single_pixel(self):
         """Single opaque pixel gives 1x1 bounding box."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (255, 0, 0),
         }
         pixel_lines = [
@@ -144,7 +150,7 @@ class TestComputeBoundingBox:
     def test_top_left_corner(self):
         """Pixel at top-left corner."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (255, 0, 0),
         }
         pixel_lines = [
@@ -157,7 +163,7 @@ class TestComputeBoundingBox:
     def test_bottom_right_corner(self):
         """Pixel at bottom-right corner."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (255, 0, 0),
         }
         pixel_lines = [
@@ -170,7 +176,7 @@ class TestComputeBoundingBox:
     def test_asymmetric_padding(self):
         """Bounding box with different padding on each side."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (0, 0, 255),
         }
         pixel_lines = [
@@ -230,7 +236,7 @@ class TestComputeBoundingBox:
         """Test with the block character style used by brave adventurer sprites."""
         magenta_char = '\u2588'  # █
         color_map = {
-            magenta_char: (255, 0, 255),
+            magenta_char: TRANSPARENCY_KEY_COLOR,
             'H': (40, 30, 20),
             'S': (180, 130, 80),
         }
@@ -252,7 +258,7 @@ class TestComputeBoundingBox:
     def test_inconsistent_row_widths(self):
         """Handles inconsistent row widths gracefully."""
         color_map = {
-            '.': (255, 0, 255),
+            '.': TRANSPARENCY_KEY_COLOR,
             'X': (255, 0, 0),
         }
         pixel_lines = [
@@ -322,12 +328,16 @@ class TestComputeEnvelopeBoundingBox:
 class TestNeedsAlphaChannel:
     """needs_alpha_channel looks at every pixel until one needs alpha."""
 
-    def test_opaque_rgb_pixels_before_magenta_are_skipped(self):
-        """Ordinary RGB pixels do not need alpha, but a later RGB magenta pixel does."""
-        assert needs_alpha_channel(pixels=[(1, 2, 3), (4, 5, 6), (255, 0, 255)]) is True
+    def test_opaque_rgb_pixels_before_the_key_are_skipped(self):
+        """Ordinary RGB pixels do not need alpha, but a later key pixel (alpha 0) does."""
+        assert needs_alpha_channel(pixels=[(1, 2, 3), (4, 5, 6), TRANSPARENCY_KEY_COLOR]) is True
+
+    def test_rgb_magenta_needs_no_alpha(self):
+        """RGB magenta is an opaque color like any other, so it needs no alpha channel."""
+        assert needs_alpha_channel(pixels=[(1, 2, 3), (255, 0, 255)]) is False
 
     def test_all_opaque_pixels_need_no_alpha(self):
-        """Only opaque non-magenta pixels (RGB or RGBA alpha 255) need no alpha channel."""
+        """Opaque pixels (RGB or RGBA alpha 255) need no alpha channel."""
         assert needs_alpha_channel(pixels=[(1, 2, 3), (4, 5, 6, 255)]) is False
 
     def test_pixels_of_other_lengths_are_ignored(self):
@@ -356,24 +366,42 @@ class TestLookupRgbaPixelChar:
             )
 
 
+class TestKeyLookupForms:
+    """Every form of the transparency key takes the key's glyph, whichever form the map holds."""
+
+    @pytest.mark.parametrize(
+        'map_key',
+        [TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255), (255, 0, 255)],
+        ids=['alpha-0', 'opaque-rgba', 'rgb'],
+    )
+    def test_each_key_form_finds_the_key_glyph(self, map_key):
+        """An alpha-0 key pixel finds the key under any of the forms a map may hold it as."""
+        assert (
+            lookup_rgba_pixel_char(
+                pixel=TRANSPARENCY_KEY_COLOR, color_map={map_key: '█'}, map_uses_alpha=True
+            )
+            == '█'
+        )
+
+
 class TestExtractPixelColors:
     """extract_pixel_colors reads characters through the color map."""
 
-    def test_characters_outside_the_frame_read_as_magenta(self):
-        """A row longer than the width, or rows past the height, are magenta, not mapped."""
+    def test_characters_outside_the_frame_read_as_the_key(self):
+        """A row longer than the width, or rows past the height, are the key, not mapped."""
         color_map: dict[str, tuple[int, ...]] = {'#': (10, 20, 30)}
 
         pixels = extract_pixel_colors(
             pixel_lines=['##', '#'], width=1, height=1, color_map=color_map
         )
 
-        assert pixels == [(10, 20, 30), (255, 0, 255), (255, 0, 255)]
+        assert pixels == [(10, 20, 30), TRANSPARENCY_KEY_COLOR, TRANSPARENCY_KEY_COLOR]
 
-    def test_unmapped_characters_read_as_magenta(self):
-        """A character with no color map entry defaults to the magenta transparency key."""
+    def test_unmapped_characters_read_as_the_key(self):
+        """A character with no color map entry is the transparency key, magenta at alpha 0."""
         pixels = extract_pixel_colors(pixel_lines=['?'], width=1, height=1, color_map={})
 
-        assert pixels == [(255, 0, 255)]
+        assert pixels == [TRANSPARENCY_KEY_COLOR]
 
 
 class TestIsColorTransparent:
@@ -383,24 +411,24 @@ class TestIsColorTransparent:
         """Any RGBA color with alpha 0 is transparent."""
         assert is_color_transparent(color=(12, 34, 56, 0)) is True
 
-    def test_rgba_opaque_magenta_is_transparent(self):
-        """Opaque RGBA magenta is the transparency key stored as RGBA."""
-        assert is_color_transparent(color=(255, 0, 255, 255)) is True
+    def test_rgba_opaque_magenta_is_visible(self):
+        """Opaque RGBA magenta is a visible color: only alpha 0 hides a pixel."""
+        assert is_color_transparent(color=(255, 0, 255, 255)) is False
 
     def test_semi_transparent_magenta_is_visible(self):
         """Magenta with a partial alpha is visibly drawn, so it counts as opaque."""
         assert is_color_transparent(color=(255, 0, 255, 128)) is False
 
-    def test_rgb_magenta_is_transparent_and_other_rgb_is_not(self):
-        """For RGB colors only magenta is transparent."""
-        assert is_color_transparent(color=(255, 0, 255)) is True
+    def test_no_rgb_color_is_transparent(self):
+        """An RGB color has no alpha, so it is opaque, magenta too."""
+        assert is_color_transparent(color=(255, 0, 255)) is False
         assert is_color_transparent(color=(255, 0, 254)) is False
 
 
 class TestComputeBoundingBoxFromPixels:
     """The bounding box of resolved pixel data, without a color map."""
 
-    MAGENTA = (255, 0, 255)
+    MAGENTA = TRANSPARENCY_KEY_COLOR
 
     def test_box_spans_the_visible_pixels(self):
         """A 4x3 frame with visible pixels at (1, 0) and (2, 2) is boxed from (1, 0), 2x3."""

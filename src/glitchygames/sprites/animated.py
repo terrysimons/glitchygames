@@ -17,6 +17,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import IO, TYPE_CHECKING, Any, NamedTuple, Self, cast, override
 
+import numpy as np
 import pygame
 
 from glitchygames.animation import AnimationStateMachine
@@ -26,6 +27,7 @@ from glitchygames.color import (
     MAX_COLOR_CHANNEL_VALUE,
     MAX_PER_PIXEL_ALPHA,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
 )
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.output_files import write_text_whole
@@ -45,7 +47,7 @@ from .pixel_utils import (
     create_alpha_surface,
     create_indexed_surface,
     extract_pixel_colors,
-    is_color_transparent,
+    is_transparency_key_form,
     lookup_pixel_char,
     needs_alpha_channel,
     normalize_pixel_for_color_map,
@@ -83,8 +85,9 @@ def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
     """Give a pixel the one RGBA form for every way a frame may hold the same written pixel.
 
     A frame's pixels are RGB or RGBA (an editor may hold a loaded RGB pixel as RGBA); an RGB
-    pixel is opaque. Magenta is the transparency key whatever its alpha: a save writes it with the
-    key's glyph either way.
+    pixel is opaque. Every form of the transparency key (``is_transparency_key_form``: magenta at
+    alpha 0, or opaque, which version 1 cannot hold as a color) is the key: a save writes it with
+    the key's glyph.
 
     Args:
         pixel: An RGB or RGBA pixel.
@@ -93,11 +96,55 @@ def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
         The pixel as (red, green, blue, alpha).
 
     """
+    if is_transparency_key_form(pixel):
+        return TRANSPARENCY_KEY_COLOR
     red, green, blue = pixel[:3]
-    if (red, green, blue) == MAGENTA_TRANSPARENCY_KEY:
-        return (red, green, blue, MAX_COLOR_CHANNEL_VALUE)
     alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else MAX_COLOR_CHANNEL_VALUE
     return (red, green, blue, alpha)
+
+
+def _rgba_of(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
+    """Return a pixel as RGBA: an RGB pixel is opaque.
+
+    Returns:
+        The pixel as (red, green, blue, alpha).
+
+    """
+    if len(pixel) == RGBA_COMPONENT_COUNT:
+        red, green, blue, alpha = pixel
+        return (red, green, blue, alpha)
+    red, green, blue = pixel[:3]
+    return (red, green, blue, MAX_COLOR_CHANNEL_VALUE)
+
+
+def _write_rgba_rows(*, surface: pygame.Surface, width: int, rgba: np.ndarray) -> None:
+    """Write row-major RGBA pixels into the top of a surface, as many as there are.
+
+    The surface's own pixels past them stay as they are. An opaque surface takes the red,
+    green and blue; a per-pixel alpha surface the alpha too.
+
+    Args:
+        surface: The surface.
+        width: Its width.
+        rgba: Up to the surface's pixel count of pixels, one (red, green, blue, alpha) row each.
+
+    """
+    full_rows, partial = divmod(len(rgba), width)
+    colors = pygame.surfarray.pixels3d(surface)
+    alpha_plane = (
+        pygame.surfarray.pixels_alpha(surface) if surface.get_flags() & pygame.SRCALPHA else None
+    )
+    if full_rows:
+        block = rgba[: full_rows * width].reshape(full_rows, width, 4).transpose(1, 0, 2)
+        colors[:, :full_rows] = block[:, :, :3]
+        if alpha_plane is not None:
+            alpha_plane[:, :full_rows] = block[:, :, 3]
+    if partial:  # rgba never exceeds the surface's pixel count: a partial row fits inside it
+        tail = rgba[full_rows * width :]
+        colors[:partial, full_rows] = tail[:, :3]
+        if alpha_plane is not None:
+            alpha_plane[:partial, full_rows] = tail[:, 3]
+    del colors, alpha_plane  # unlock the surface
 
 
 class FrameAnchor(Enum):
@@ -212,8 +259,8 @@ ERR_UNSUPPORTED_FORMAT = 'Unsupported format: {}. Only TOML is currently support
 ERR_SPRITE_FILE_NOT_FOUND = 'Sprite file not found: {}'
 ERR_TOML_LOAD_FAILED = 'Error loading TOML file {}: {}'
 ERR_TOO_MANY_COLORS = 'Too many colors (max {})'
-# The glyph a save gives the transparency key (magenta) when the palette has no magenta glyph of
-# its own; it is outside SPRITE_GLYPHS
+# The glyph a save gives the transparency key (TRANSPARENCY_KEY_COLOR, magenta at alpha 0) when
+# the palette has no key glyph of its own; it is outside SPRITE_GLYPHS
 TRANSPARENCY_KEY_GLYPH = '\u2588'
 
 # What reading or setting the old hitbox_flip_x says (AnimatedSprite.hitbox_flip_x)
@@ -247,10 +294,6 @@ class _LitImageInputs(NamedTuple):
     lighting: SpriteLighting
     frame_and_look: tuple[object, ...]
     change_key: tuple[object, ...]
-
-
-# How a transparent pixel is stored in a per-pixel alpha sprite image: the magenta key at alpha 0
-TRANSPARENT_MAGENTA = (*MAGENTA_TRANSPARENCY_KEY, 0)
 
 
 class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-many-public-methods]
@@ -2332,11 +2375,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Convert character pixels to actual colors
         for y, row in enumerate(pixel_rows):
             for x, char in enumerate(row):
-                if char in color_map:
-                    surface.set_at((x, y), color_map[char])
-                else:
-                    # Default to magenta for unknown characters
-                    surface.set_at((x, y), (255, 0, 255))
+                # A glyph the palette lacks is transparent (an opaque image draws its RGB)
+                surface.set_at((x, y), color_map.get(char, TRANSPARENCY_KEY_COLOR))
 
         # Parse hitbox for static sprite from [sprite.hitbox]
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
@@ -2347,20 +2387,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
 
         # Build raw pixel data from the character grid using the color map
-        raw_pixels: list[tuple[int, ...]] = []
-        for y in range(height):
-            for x in range(width):
-                char = pixel_rows[y][x]
-                if char in color_map:
-                    raw_pixels.append(color_map[char])
-                else:
-                    # Default to magenta for unknown characters
-                    raw_pixels.append((255, 0, 255))
+        raw_pixels = extract_pixel_colors(list(pixel_rows), width, height, color_map)
 
-        # Normalize pixel format to prevent mixed RGB/RGBA tuples.
-        # If the TOML defines any colors with per-pixel alpha (alpha 0-254),
-        # normalize all pixels to RGBA. Otherwise keep RGB (indexed color mode).
-        if any(len(color) == RGBA_COMPONENT_COUNT for color in color_map.values()):
+        # One tuple shape per frame, as an animation frame stores it (_create_toml_frame): RGBA
+        # when a pixel has an alpha below 255 (the key's alpha 0 included), else RGB
+        if needs_alpha_channel(raw_pixels):
             frame.pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
         else:
             frame.pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
@@ -2420,6 +2451,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             else:
                 # No alpha field in original - use RGB (indexed color)
                 color_map[char] = (r, g, b)
+            if color_map[char] == MAGENTA_TRANSPARENCY_KEY:
+                # Sprite format versions 0 and 1 write the key as opaque magenta, on any glyph:
+                # it loads as the key, magenta at alpha 0, the only transparent form (sprite
+                # clean-up Task 5b). Translucent magenta (alpha 1-254) stays a color.
+                color_map[char] = TRANSPARENCY_KEY_COLOR
             color_order.append(char)  # Preserve order
         return color_map, color_order, original_alpha_values
 
@@ -2937,22 +2973,17 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # If we have an original color map from loading, build reverse mapping (color -> char)
         original_color_to_char, used_chars = self._build_reverse_color_map()
 
-        # Check if the sprite uses per-pixel alpha mode.
-        # This determines whether magenta is stored as RGBA (255,0,255,255)
-        # or stays as RGB (255,0,255) for indexed color mode.
+        # Whether a color other than the key has an alpha below 255: then every color is
+        # looked up as RGBA, else as RGB
         sprite_needs_alpha = self._sprite_uses_per_pixel_alpha()
-        has_magenta = AnimatedSprite._any_pixel_is_magenta(frames=frames_written_by_color)
+        has_key = AnimatedSprite._any_pixel_is_magenta(frames=frames_written_by_color)
 
-        if has_magenta:
-            # Reserve character for magenta transparency key
-            if sprite_needs_alpha:
-                magenta_key: tuple[int, ...] = (255, 0, 255, 255)
-            else:
-                magenta_key = (255, 0, 255)
+        if has_key:
+            # Every form of the key (is_transparency_key_form) takes the key's glyph
             key_glyph = AnimatedSprite._transparency_key_glyph(
                 original_color_to_char=original_color_to_char, used_chars=used_chars
             )
-            color_map[magenta_key] = key_glyph
+            color_map[TRANSPARENCY_KEY_COLOR] = key_glyph
             # New colors never take the key's glyph
             used_chars.add(key_glyph)
             # (The key's glyph is outside SPRITE_GLYPHS, so no new color can take it.)
@@ -3012,7 +3043,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             ValueError: If every glyph is taken.
 
         """
-        remembered_glyph = original_color_to_char.get(MAGENTA_TRANSPARENCY_KEY)
+        remembered_glyph = original_color_to_char.get(TRANSPARENCY_KEY_COLOR)
         if remembered_glyph is not None:
             return remembered_glyph
         if TRANSPARENCY_KEY_GLYPH not in used_chars:
@@ -3054,20 +3085,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # takes the first in file order, so setdefault never lets a later glyph replace it
         for char, color in self._color_map.items():
             used_chars.add(char)
-            # Normalize color to match how we'll look it up.
-            # Map magenta to both RGB and RGBA keys so either mode can find it.
-            if len(color) == RGBA_COMPONENT_COUNT:
+            # Normalize color to match how we'll look it up (normalize_pixel_for_color_map)
+            if is_transparency_key_form(color):
+                # The key (build_color_map loads every opaque magenta entry as it)
+                original_color_to_char.setdefault(TRANSPARENCY_KEY_COLOR, char)
+            elif len(color) == RGBA_COMPONENT_COUNT:
                 # A loaded RGBA color is translucent (build_color_map makes alpha = 255 a plain
-                # RGB color, BUGS.md #200 item 4): only its own key, but for magenta, which is
-                # the transparency key whatever its alpha
-                if color[:3] == MAGENTA_TRANSPARENCY_KEY:
-                    original_color_to_char.setdefault((255, 0, 255, 255), char)
-                    original_color_to_char.setdefault((255, 0, 255), char)
-                else:
-                    original_color_to_char.setdefault(color, char)
-            elif color == MAGENTA_TRANSPARENCY_KEY:
-                original_color_to_char.setdefault((255, 0, 255), char)
-                original_color_to_char.setdefault((255, 0, 255, 255), char)
+                # RGB color, BUGS.md #200 item 4), translucent magenta too: only its own key
+                original_color_to_char.setdefault(color, char)
             else:
                 original_color_to_char.setdefault(color, char)
                 # Also allow RGBA version with alpha=255
@@ -3077,39 +3102,36 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     @staticmethod
     def _any_pixel_is_magenta(*, frames: Iterable[SpriteFrame]) -> bool:
-        """Check if any pixel of the given frames is magenta.
+        """Check if any pixel of the given frames is written with the transparency key's glyph.
 
         Args:
             frames: The frames to look at (a save passes those it writes by color).
 
         Returns:
-            True if any pixel is the magenta transparency key.
+            True if any pixel is a form of the key (is_transparency_key_form).
 
         """
-        for frame in frames:
-            for pixel in frame.get_pixel_data():
-                if pixel[:3] == MAGENTA_TRANSPARENCY_KEY:
-                    return True
-        return False
+        return any(
+            is_transparency_key_form(pixel) for frame in frames for pixel in frame.get_pixel_data()
+        )
 
     def _sprite_uses_per_pixel_alpha(self: Self) -> bool:
         """Check if any pixel in the sprite has actual per-pixel alpha (alpha < 255).
 
-        This excludes magenta transparency which is handled by indexed color mode.
-        Used to decide whether the save pipeline should use RGBA or RGB format.
+        The transparency key is not counted: every form of it takes the key's glyph whatever the
+        mode. Used to decide whether the save pipeline looks colors up as RGBA or RGB.
 
         Returns:
-            True if any pixel has alpha in the range 0-254.
+            True if any pixel but the key has alpha in the range 0-254.
         """
-        for frames in self._animations.values():
-            for frame in frames:
-                pixels = frame.get_pixel_data()
-                for pixel in pixels:
-                    if len(pixel) == RGBA_COMPONENT_COUNT:
-                        _r, _g, _b, a = pixel
-                        if a != MAX_COLOR_CHANNEL_VALUE:
-                            return True
-        return False
+        return any(
+            len(pixel) == RGBA_COMPONENT_COUNT
+            and pixel[3] != MAX_COLOR_CHANNEL_VALUE
+            and not is_transparency_key_form(pixel)
+            for frames in self._animations.values()
+            for frame in frames
+            for pixel in frame.get_pixel_data()
+        )
 
     def _saved_color_definitions(
         self: Self,
@@ -3410,6 +3432,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             The entry: red, green and blue, and alpha when translucent.
 
         """
+        if is_transparency_key_form(color):
+            # Sprite format version 1 writes the key as opaque magenta (version 2 writes alpha 0,
+            # sprite clean-up Task 5b step 3)
+            red, green, blue = MAGENTA_TRANSPARENCY_KEY
+            return {'red': red, 'green': green, 'blue': blue}
         if len(color) == RGBA_COMPONENT_COUNT and color[3] != MAX_COLOR_CHANNEL_VALUE:
             red, green, blue, alpha = color
             return {'red': red, 'green': green, 'blue': blue, 'alpha': alpha}
@@ -3614,46 +3641,77 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     ) -> pygame.Surface:
         """Create a drawable pygame surface from TOML RGB or RGBA pixel data.
 
-        Transparency follows the TOML rules (see pixel_utils.is_color_transparent): magenta
-        (255, 0, 255) is the transparency key, also when stored as opaque RGBA (the loader
-        stores every frame that has magenta as RGBA), and alpha 0 is transparent.
+        Only alpha 0 hides a pixel (see pixel_utils.is_color_transparent); an RGB pixel is
+        opaque, magenta too.
 
         A frame with translucent pixels (alpha 1-254) gives a per-pixel alpha surface that
-        keeps each pixel's alpha, its transparent pixels at alpha 0. Any other frame gives a
-        plain surface with magenta as its colorkey, in one 32-bit RGB format whatever the
-        display's (``OPAQUE_FRAME_MASKS``: a faded blit then draws the same pixels on every
-        driver, BUGS.md #254): it blits faster than per-pixel alpha, and
-        its keyed pixels are never written, whatever the destination's alpha (a per-pixel
-        alpha source over a destination pixel of alpha 0 copies its color instead of
-        blending, as on a display with an alpha channel). Pixels past width * height are
-        ignored.
+        keeps each pixel's alpha, its transparent pixels the key at alpha 0. Any other frame
+        gives a plain surface with a colorkey, in one 32-bit RGB format whatever the display's
+        (``OPAQUE_FRAME_MASKS``: a faded blit then draws the same pixels on every driver,
+        BUGS.md #254): it blits faster than per-pixel alpha, and its keyed pixels are never
+        written, whatever the destination's alpha (a per-pixel alpha source over a destination
+        pixel of alpha 0 copies its color instead of blending, as on a display with an alpha
+        channel). The colorkey is magenta unless the frame draws opaque magenta, then the first
+        color the frame does not draw (``_colorkey_for``). Pixels past width * height are
+        ignored; a frame given fewer keeps the new surface's own pixels past them (transparent
+        black, or black).
+
+        The frame is written in one array write, never pixel by pixel (sprite clean-up Task 5b,
+        measured in tests/benchmarks/test_sprite_frame_benchmarks.py).
 
         Returns:
             pygame.Surface: The result.
 
         """
-        pixels_to_draw = pixels[: width * height]
-        has_translucent_pixels = any(
-            len(pixel) == RGBA_COMPONENT_COUNT and 0 < pixel[3] < MAX_COLOR_CHANNEL_VALUE
-            for pixel in pixels_to_draw
+        pixel_count = width * height
+        pixels_to_draw = pixels[:pixel_count]
+        # One RGBA row per distinct color, and each pixel's row: a frame's pixels share one
+        # tuple per color, so this is one dictionary lookup per pixel
+        color_rows: dict[tuple[int, ...], int] = {}
+        pixel_rows = [color_rows.setdefault(pixel, len(color_rows)) for pixel in pixels_to_draw]
+        palette = np.array(
+            [_rgba_of(pixel=color) for color in color_rows] or [(0, 0, 0, 0)], dtype=np.uint8
         )
+        drawn = palette[np.array(pixel_rows, dtype=np.intp)]
+        alphas = drawn[:, 3]
+        transparent = alphas == 0
+        has_translucent_pixels = bool(np.any((alphas > 0) & (alphas < MAX_COLOR_CHANNEL_VALUE)))
         if has_translucent_pixels:
             surface = pygame.Surface((width, height), pygame.SRCALPHA)
-            transparent_color = TRANSPARENT_MAGENTA
+            drawn[transparent] = TRANSPARENCY_KEY_COLOR
         else:
             surface = opaque_surface(width, height)
-            surface.set_colorkey(MAGENTA_TRANSPARENCY_KEY)
-            transparent_color = MAGENTA_TRANSPARENCY_KEY
-
-        # Set each pixel on the surface from the pixel data
-        for pixel_index, pixel in enumerate(pixels_to_draw):
-            position = (pixel_index % width, pixel_index // width)
-            if is_color_transparent(pixel):
-                surface.set_at(position, transparent_color)
-            else:
-                surface.set_at(position, pixel)
-
+            # The palette holds each drawn color once: its visible rows are the frame's colors
+            colorkey = AnimatedSprite._colorkey_for(visible=palette[palette[:, 3] != 0, :3])
+            surface.set_colorkey(colorkey)
+            drawn[transparent, :3] = colorkey
+        if pixel_count == 0:
+            return surface
+        _write_rgba_rows(surface=surface, width=width, rgba=drawn)
         return surface
+
+    @staticmethod
+    def _colorkey_for(*, visible: np.ndarray) -> tuple[int, int, int]:
+        """Return the colorkey for an opaque frame: magenta, unless the frame draws it.
+
+        A frame that draws opaque magenta (a visible color since only alpha 0 hides) needs
+        another key, or its magenta pixels would vanish: the first color, counting down from
+        magenta's blue, that no visible pixel has.
+
+        Args:
+            visible: The visible colors' red, green and blue, one row each (repeats allowed).
+
+        Returns:
+            The colorkey.
+
+        """
+        drawn_colors = {
+            tuple(int(channel) for channel in row) for row in np.unique(visible, axis=0)
+        }
+        red, green, blue = MAGENTA_TRANSPARENCY_KEY
+        while (red, green, blue) in drawn_colors:
+            blue -= 1
+        return (red, green, blue)
 
     @override
     def update_nested_sprites(self: Self) -> None:

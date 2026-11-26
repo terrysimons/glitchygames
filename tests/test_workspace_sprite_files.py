@@ -33,6 +33,7 @@ import pytest
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import sprite_toml
+from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -69,6 +70,10 @@ from tests.repository_sprite_files import (
     REPOSITORY_ACTUAL_SPRITE_FILES,
     REPOSITORY_SPRITE_FILES,
     repository_sprite_file_id,
+)
+from tests.sprites.frame_surface_reference import (
+    frame_surface_pixel_by_pixel,
+    surface_identity,
 )
 from tests.workspace_sprite_files import (
     MEMBER_ANIMATED_SPRITE_FILES,
@@ -695,3 +700,22 @@ def test_transition_conditions_have_no_float_literals(sprite_file):
             sprite_file=sprite_file
         ),
     )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_builds_the_same_surface_as_pixel_by_pixel(sprite_file):
+    """The one-array frame builder draws exactly what the per-pixel builder did, every frame.
+
+    Sprite clean-up Task 5b step 2, option A: the conservation check for the faster builder.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            pixels = frame.get_pixel_data()
+            built = AnimatedSprite._create_surface_from_toml_pixels(width, height, pixels)
+            reference = frame_surface_pixel_by_pixel(width, height, pixels)
+            assert surface_identity(built) == surface_identity(reference), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )

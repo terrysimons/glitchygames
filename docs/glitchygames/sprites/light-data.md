@@ -68,14 +68,16 @@ them.
 | Painting in Bitmappy | cannot happen: painting a color already in the palette paints that entry, and a new color adds a new entry |
 | A sprite the AI made | the same nudge as saving an older file, reported |
 | An older file's opaque magenta under another glyph (`.`, `@`) | it is the transparency key, and becomes `█` when loaded |
-| An older file's half-transparent magenta | it shows half pink when loaded, and is nudged one shade off magenta when saved, so it is kept |
+| An older file's half-transparent magenta | it is a color: it shows half pink, and a save keeps it |
 
 A shade one step apart, (67, 178, 104) and (67, 178, 105), looks the same to the eye, so the nudge
 changes nothing you can see.
 
-### The transparency key: why (255, 0, 255, 0), and why magenta is reserved
+### The transparency key: why (255, 0, 255, 0), and why only alpha hides
 
-The key is exactly red 255, green 0, blue 255 and **alpha 0**; all four numbers are its identity:
+**Only alpha 0 is invisible.** A color with alpha 0 draws nothing; every other color draws, opaque
+magenta included. The key is exactly red 255, green 0, blue 255 and **alpha 0**; all four numbers
+are its identity:
 
 ```toml
 [colors."█"]
@@ -85,26 +87,22 @@ blue = 255
 alpha = 0
 ```
 
-And the color (255, 0, 255) belongs to the key alone, at any alpha: no other glyph may be magenta,
-opaque or half-transparent. A version 2 file with one does not load; an older file's is nudged one
-shade, for example to (255, 0, 254, 128), when you save it, and the save tells you.
+Magenta is not reserved: an opaque or half-transparent magenta under another glyph is an ordinary
+color. A transparent color of your own (`.` at alpha 0) is allowed too: per-pixel alpha.
 
 Why:
 
 - **The file says what it means.** Alpha 0 means transparent. Older files wrote the key as opaque
-  magenta, and a hidden rule made it invisible: confusing for anyone reading the file.
-- **Saving used to lose a color.** Any magenta pixel was saved as the key, so a half-transparent
-  magenta pixel that showed pink when loaded disappeared after a save. Matching the key on all four
-  numbers ends that.
-- **Why magenta is still reserved at every alpha.** In every frame the engine treats opaque
-  magenta as see-through, so another opaque magenta color would vanish on screen (half-transparent
-  magenta does show, as half pink); saving used to turn any magenta into the key, so a
-  half-transparent magenta vanished at the next save; and one plain rule, "magenta means the key",
-  is easier to read and check than "magenta is the key when opaque and a color otherwise". Making
-  every sprite use alpha alone for transparency is a bigger engine change, possible later.
-- **The file states transparency; the engine keeps its own form, so hitboxes don't move.** Inside
-  the engine the key is still kept as opaque magenta, exactly as today, so drawing, collisions and
-  every recorded game stay the same.
+  magenta, and a hidden rule made it invisible: confusing for anyone reading the file. Older files
+  still load that way: their opaque magenta is the key, on any glyph.
+- **One rule, no exceptions.** With alpha alone, what a file says is what is drawn, and a sprite
+  can draw a solid magenta.
+- **Saving keeps every color.** Saving once turned any magenta pixel into the key, so a
+  half-transparent magenta pixel that showed pink disappeared after a save. Now every pixel is
+  saved as its exact color; only the key is written `█`.
+- **Hitboxes from the art.** Inside the engine the key is magenta at alpha 0, so a sprite with no
+  hitbox in its file collides as its visible pixels, not its whole frame. A hitbox in the file
+  still wins.
 
 !!! note "Light data is for looks; heat is for play"
 

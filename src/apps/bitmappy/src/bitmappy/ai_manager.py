@@ -36,9 +36,6 @@ from glitchygames.ai_link import (
     reason_lucid_circuit_is_off,
 )
 from glitchygames.checks import required
-from glitchygames.color import (
-    RGB_COMPONENT_COUNT,
-)
 from glitchygames.engine import NoRunningEngineError, current_engine
 from glitchygames.sources import has_scoped_sources
 from glitchygames.sprites import (
@@ -52,6 +49,7 @@ from glitchygames.sprites.animated import (
     toml_tags_line,
 )
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.pixel_utils import is_transparency_key_form
 from glitchygames.sprites.sprite_toml import sprite_header_text
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
@@ -967,7 +965,7 @@ class AIManager:
             return non_magenta_count > 0
 
     def _count_non_magenta_pixels(self, pixels: list[tuple[int, ...]]) -> int:
-        """Count the pixels that are not magenta (255, 0, 255).
+        """Count the pixels that are not the transparency key (is_transparency_key_form).
 
         Args:
             pixels: The frame's pixels; a pixel that is not a sequence raises TypeError.
@@ -978,12 +976,8 @@ class AIManager:
         """
         non_magenta_count = 0
         for pixel_index, pixel in enumerate(pixels):
-            color = (
-                (int(pixel[0]), int(pixel[1]), int(pixel[2]))
-                if len(pixel) >= RGB_COMPONENT_COUNT
-                else pixel
-            )
-            if color != (255, 0, 255):
+            color = tuple(int(channel) for channel in pixel)
+            if not is_transparency_key_form(color):
                 non_magenta_count += 1
                 if non_magenta_count <= DEBUG_LOG_FIRST_N_PIXELS:
                     self.log.debug('Found non-magenta pixel %s: %s', pixel_index, color)

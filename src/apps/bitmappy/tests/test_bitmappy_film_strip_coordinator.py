@@ -14,6 +14,7 @@ import pytest
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.history.operations import FilmStripOperationTracker
 from bitmappy.history.undo_redo import UndoRedoManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -392,15 +393,15 @@ class TestFrameImageRepair:
 
         assert frame.image is original_image
 
-    def test_default_frame_is_magenta(self):
-        """The default frame image and pixels are all opaque magenta."""
+    def test_default_frame_is_transparent(self):
+        """The default frame's pixels are all the key, and its image is transparent."""
         frame = _make_frame()
         coordinator = FilmStripCoordinator(_EditorStandIn())
 
         coordinator._create_default_magenta_frame(frame, 0)
 
-        assert frame.image.get_at((3, 3)) == MAGENTA
-        assert frame.pixels == [MAGENTA] * (FRAME_WIDTH * FRAME_HEIGHT)
+        assert frame.image.get_at((3, 3)) == TRANSPARENCY_KEY_COLOR
+        assert frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
 
     def test_default_frame_failure_is_logged_not_raised(self):
         """A frame that has no size is logged and left without an image."""
@@ -433,7 +434,7 @@ class TestFrameImageRepair:
 
         assert frame_with_pixels.image.get_at((1, 1)) == FRAME_COLOR
         assert frame_without_pixels.image.get_at((1, 1)) == MAGENTA
-        assert frame_without_pixels.pixels == [MAGENTA] * 4
+        assert frame_without_pixels.pixels == [TRANSPARENCY_KEY_COLOR] * 4
 
     def test_sprite_without_animations_is_left_alone(self):
         """A sprite with no animations is returned from without change."""
@@ -569,7 +570,9 @@ class TestAddNewAnimation:
 
         animations = editor.canvas.animated_sprite._animations
         assert list(animations) == ['idle', 'walk', 'strip_3']
-        assert animations['strip_3'][0].pixels == [MAGENTA] * (FRAME_WIDTH * FRAME_HEIGHT)
+        assert animations['strip_3'][0].pixels == [TRANSPARENCY_KEY_COLOR] * (
+            FRAME_WIDTH * FRAME_HEIGHT
+        )
         assert editor.selected_animation == 'strip_3'
         assert editor.selected_frame == 0
         assert editor.canvas.current_animation == 'strip_3'
@@ -919,7 +922,7 @@ class TestOnSpriteLoaded:
         assert editor.canvas.animated_sprite is loaded_sprite
         assert editor.canvas.resize_checks == [loaded_sprite]
         assert editor.canvas.canvas_interface.current_frame == ('run', 0)
-        assert editor.canvas.pixels == [MAGENTA] * (FRAME_WIDTH * FRAME_HEIGHT)
+        assert editor.canvas.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
         assert editor.selected_animation == 'run'
         assert editor.selected_frame == 0
         assert editor.controller_handler.reinitialized_with[-1] == {0: ('old', 0)}
@@ -1731,7 +1734,7 @@ class TestEnsureDefaultAnimationExists:
         assert list(animated_sprite._animations) == ['default']
         default_frame = animated_sprite._animations['default'][0]
         assert default_frame.get_size() == (FRAME_WIDTH, FRAME_HEIGHT)
-        assert default_frame.pixels == [(255, 0, 255)] * (FRAME_WIDTH * FRAME_HEIGHT)
+        assert default_frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
         assert animated_sprite.frame_manager.current_animation == 'default'
 
     def test_sprite_with_animations_is_kept(self):

@@ -20,6 +20,7 @@ from bitmappy.canvas_interfaces import (
 )
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import AnimatedCanvasSprite
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
@@ -282,7 +283,7 @@ class TestAnimatedCanvasInterfaceEdgeCases:
 
         # Test out-of-bounds access
         out_of_bounds_pixel = interface.get_pixel_at(10, 10)
-        assert out_of_bounds_pixel == (255, 0, 255, 255)  # Should return magenta
+        assert out_of_bounds_pixel == TRANSPARENCY_KEY_COLOR  # out of bounds is transparent
 
     def test_out_of_bounds_pixel_setting(self):
         """Test setting pixels outside canvas bounds."""
@@ -381,13 +382,13 @@ class TestStaticCanvasInterface:
         """Test get_pixel_at returns magenta for out-of-bounds coordinates."""
         interface = StaticCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(-1, -1)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_get_pixel_at_out_of_bounds_high(self, canvas_sprite):
         """Test get_pixel_at returns magenta for too-large coordinates."""
         interface = StaticCanvasInterface(canvas_sprite)
         result = interface.get_pixel_at(CANVAS_SIZE, CANVAS_SIZE)
-        assert result == MAGENTA
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_set_pixel_at_valid(self, canvas_sprite):
         """Test set_pixel_at updates pixel at valid coordinates."""
@@ -880,7 +881,7 @@ class TestGetCurrentFramePixelsDefaultHandling:
         result = renderer._get_current_frame_pixels(frames, 'idle', 0)
 
         assert len(result) == PIXEL_COUNT
-        assert result[0] == (255, 0, 255)
+        assert result[0] == TRANSPARENCY_KEY_COLOR
 
 
 class TestHasActiveControllersInCanvasMode:
@@ -1320,7 +1321,7 @@ class TestAnimatedCanvasRendererHelpers:
         renderer = AnimatedCanvasRenderer(canvas_sprite)
         result = renderer._get_frame_pixel_data(frame)
         assert len(result) == PIXEL_COUNT
-        assert result[0] == (255, 0, 255)
+        assert result[0] == TRANSPARENCY_KEY_COLOR
 
 
 def _scene_with_canvas_controller(*, position, color):
@@ -2189,8 +2190,8 @@ class TestGetPixelColorWithoutCanvas:
 def _golden_pattern_pixel(*, index, shift):
     """Pick a pattern pixel covering every kind of pixel the canvas draws.
 
-    Magenta RGB and opaque magenta RGBA are skipped (the background shows); magenta with alpha
-    0 is not skipped (it is drawn, clearing the cell); the rest are RGB, opaque RGBA and
+    Every form of the transparency key is skipped (the magenta background shows): magenta RGB,
+    opaque magenta RGBA and the key, magenta at alpha 0; the rest are RGB, opaque RGBA and
     translucent RGBA.
 
     Returns:
@@ -2474,22 +2475,25 @@ def _golden_state_static_fallback_on_small_cells():
 
 
 # SHA-256 of each state's redrawn canvas image as RGBA bytes, recorded from the renderer before
-# its redraw was optimized: the optimized redraw must draw exactly the same pixels
+# its redraw was optimized: the optimized redraw must draw exactly the same pixels. Re-recorded
+# once (sprite clean-up Task 5b step 2, 2026-11-26) when the key at alpha 0, the form a loaded
+# sprite's key now takes, began to show the magenta background as the other key forms do; with
+# the old skip set every digest equals the earlier recording, so nothing else changed
 CANVAS_REDRAW_GOLDEN_DIGESTS = {
     'empty': ('6dfc34df6951040e72fc07cd49fe459a88cf221b90ed3fd6f346867f4080727d'),
-    'painted': ('b0ea66872f1f2815d27aedaedcd095180bacb5c5c4b024fa41f58381e737274d'),
-    'hovered': ('9b4647c7812c10863d7d56735cfa2e4c66e0f65b8f77cbcb2c311ced8e955df6'),
-    'non_square_cells': ('e2fc4b54b93878d14c9b6f39270693ea6471739c7def69dce68e935eff08b1ca'),
+    'painted': ('e25960a32167daa76cc14d6438756e2a5cf6de25dd05e39c41afc62102f18f38'),
+    'hovered': ('f22ef7fd0862fef1b7c1658c1196569e4b08e2603c23520f58be7abf8cba6eb0'),
+    'non_square_cells': ('0dafd9f958cf24ba15f8d3b8b0a00572d7498cc1761735c005ed66eab5eb5cfa'),
     'narrow_cells': ('4aaf7a89e2a4a3cf1f73f191aa38e115cacd7970e6fcaab6545f8d19f8ec4b68'),
     'single_column_cells': ('5ad241ae8ec60f52ae011a795007f54da32ed408c6d2022e26e2a116df8fe8e2'),
-    'without_grid': ('8b771cd06d9df890febedb7a9e6379ba426f042889c0ec95faec642698ed123e'),
-    'onion_skinned': ('43b7e20e84d29da3affd1591d23706ee09004912efbf9de572e7d338abace532'),
-    'onion_skinning_off': ('b0ea66872f1f2815d27aedaedcd095180bacb5c5c4b024fa41f58381e737274d'),
-    'controllers': ('00e32736e8d35646b1f8a22ebb834338e7ea27ade88d3ac3ecad9eb0082c78d6'),
+    'without_grid': ('cfabc39607adb2aec8b35e0f8ab0484444c238403a3d556f9e193ad33c01d0ff'),
+    'onion_skinned': ('7aeaf7cf924bab22e143bfc5a375579a428635a7680c9a3d28a5f3ae4d9ef75d'),
+    'onion_skinning_off': ('e25960a32167daa76cc14d6438756e2a5cf6de25dd05e39c41afc62102f18f38'),
+    'controllers': ('95bd79465eb8f3856fdca4034e7dfd8ebaff3a34573a40d540f87c598761020c'),
     'frame_hidden': ('47d4ed25f4b5358aa1e6b4c4e345560b873dba96afbd25b6eca205de319d8cd2'),
     'static_fallback': ('992943b379283d59b18526400f7c7206ece2675f83e2f44a072b59b7ad14d1be'),
     'controllers_on_small_cells': (
-        '53108b99813659a869841083da777ed12dbde23b4fb92b4d22c9f82f1f2efc05'
+        '3f2ac00fb056cd3af1e329bc4582b6bea06ce6cfc33d56e00e4e9c5541cee216'
     ),
     'static_fallback_on_small_cells': (
         '82c2611ccc93ba73a8725ab372bf28cada9919022dae9da1ee62fcf2611a2ac1'
@@ -2552,7 +2556,9 @@ class TestCanvasRedrawGoldens:
         assert canvas.border_thickness == 1
         frame_pixels = canvas.animated_sprite._animations['golden'][0].pixels
         painted_pixel_count = sum(
-            1 for pixel in frame_pixels if pixel not in {(255, 0, 255), (255, 0, 255, 255)}
+            1
+            for pixel in frame_pixels
+            if pixel not in {(255, 0, 255), (255, 0, 255, 255), (255, 0, 255, 0)}
         )
         draw_rect_spy = mocker.spy(pygame.draw, 'rect')
 

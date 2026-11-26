@@ -19,6 +19,7 @@ from bitmappy.canvas_interfaces import (
 from bitmappy.file_io import FileIOManager
 from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.pixel_sprite import BitmapPixelSprite
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
@@ -1646,7 +1647,7 @@ class TestDragFrameHelpers:
         canvas._drag_frame = bare_frame
 
         assert canvas._get_old_pixel_color(0) == BLUE_RGBA
-        assert canvas._get_old_pixel_color(5) == MAGENTA_RGBA
+        assert canvas._get_old_pixel_color(5) == TRANSPARENCY_KEY_COLOR
 
     def test_update_falls_back_to_set_pixel_data(self):
         """A frame without a pixel list is updated through get/set_pixel_data."""

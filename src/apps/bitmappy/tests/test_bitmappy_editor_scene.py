@@ -13,6 +13,7 @@ Covers uncovered regions including:
 import argparse
 import logging
 import time
+import tomllib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -29,8 +30,10 @@ from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.models import AIRequestState, AIResponse
 from bitmappy.slider_manager import SliderManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
+from glitchygames.sprites.animated import AnimatedSprite
 
 
 def _make_event(**kwargs):
@@ -2458,7 +2461,7 @@ class TestNewCanvasCreation:
         assert list(fresh_sprite._animations) == ['default']
         frames = fresh_sprite._animations['default']
         assert len(frames) == 1
-        assert frames[0].get_pixel_data() == [(255, 0, 255)] * 6
+        assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
         assert fresh_sprite.frame_manager.current_animation == 'default'
         assert mock_editor.canvas.image.get_size() == (30, 20)
         assert mock_editor.canvas.rect.topleft == (0, 24)
@@ -3392,6 +3395,46 @@ def _drawn_rgb_at(editor, *, x, y):
         y * canvas.pixel_height + canvas.pixel_height // 2,
     )
     return tuple(canvas.image.get_at(center))[:3]
+
+
+class TestTransparencySavesAsTheKey:
+    """What the editor shows as transparent saves with the key's glyph (sprite clean-up Task 5b)."""
+
+    @staticmethod
+    def _saved_rows(editor, path):
+        """Save the canvas and return its pixel rows, as the file has them.
+
+        Returns:
+            list[str]: The rows.
+
+        """
+        editor.canvas.on_save_file_event(str(path))
+        document = tomllib.loads(path.read_text(encoding='utf-8'))
+        return document['sprite']['pixels'].strip('\n').split('\n')
+
+    def test_a_new_canvas_saves_and_reloads_as_all_key(self, real_editor, tmp_path):
+        """A new 3x2 canvas saves as every pixel the key glyph, and loads back all key."""
+        real_editor.on_new_file_event('3x2')
+        path = tmp_path / 'blank.toml'
+
+        rows = self._saved_rows(real_editor, path)
+
+        assert rows == ['\u2588' * 3] * 2
+        reloaded = AnimatedSprite(str(path))
+        (frames,) = reloaded.frames.values()
+        assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
+
+    def test_erasing_a_pixel_saves_the_key_glyph(self, real_editor, tmp_path):
+        """Painting magenta over a painted pixel erases it: the save writes the key there."""
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(real_editor, x=2, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(real_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
+
+        rows = self._saved_rows(real_editor, tmp_path / 'erased.toml')
+
+        assert rows[0][1] == '\u2588'
+        assert rows[0][2] != '\u2588'
 
 
 class TestCanvasRedrawInTheRealEditor:

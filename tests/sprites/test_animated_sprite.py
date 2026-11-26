@@ -22,6 +22,7 @@ from scripts.sprite_stack import (
 
 import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import HashableEvent, KeyboardEvents, MouseEvents
 from glitchygames.lighting import scene as scene_lighting_module
@@ -545,9 +546,14 @@ class TestNeedsAlphaChannel:
         pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
         assert needs_alpha_channel(pixels) is False
 
-    def test_magenta_rgb_pixels_need_alpha(self):
-        """Test magenta RGB pixels need alpha channel."""
+    def test_magenta_rgb_pixels_need_no_alpha(self):
+        """RGB magenta is an opaque color (only alpha 0 hides), so it needs no alpha channel."""
         pixels = [(255, 0, 0), (255, 0, 255)]
+        assert needs_alpha_channel(pixels) is False
+
+    def test_key_pixels_need_alpha(self):
+        """The transparency key, magenta at alpha 0, needs an alpha channel."""
+        pixels = [(255, 0, 0), TRANSPARENCY_KEY_COLOR]
         assert needs_alpha_channel(pixels) is True
 
     def test_opaque_rgba_pixels(self):
@@ -612,35 +618,32 @@ class TestConvertPixelsToRgba:
 class TestNormalizePixelForColorMap:
     """Test normalize_pixel_for_color_map."""
 
-    def test_rgba_magenta_normalizes(self):
-        """Test RGBA magenta always normalizes to (255,0,255,255)."""
+    def test_translucent_magenta_keeps_its_alpha(self):
+        """Translucent magenta is a color, never the key (a save must not erase it)."""
         result = normalize_pixel_for_color_map((255, 0, 255, 128), needs_alpha=True)
-        assert result == (255, 0, 255, 255)
+        assert result == (255, 0, 255, 128)
 
     def test_rgba_opaque_without_alpha_becomes_rgb(self):
         """Test opaque RGBA without alpha flag becomes RGB."""
         result = normalize_pixel_for_color_map((255, 0, 0, 255), needs_alpha=False)
         assert result == (255, 0, 0)
 
-    def test_rgba_transparent_without_alpha_becomes_rgb_magenta(self):
-        """Test transparent RGBA without alpha flag becomes RGB magenta (indexed key)."""
+    def test_rgba_transparent_without_alpha_becomes_the_key(self):
+        """A mode without alpha cannot hold a translucent pixel: it becomes the key."""
         result = normalize_pixel_for_color_map((255, 0, 0, 128), needs_alpha=False)
-        assert result == (255, 0, 255)
+        assert result == TRANSPARENCY_KEY_COLOR
 
     def test_rgba_with_alpha_keeps_full_tuple(self):
         """Test RGBA with alpha flag keeps full tuple."""
         result = normalize_pixel_for_color_map((255, 0, 0, 128), needs_alpha=True)
         assert result == (255, 0, 0, 128)
 
-    def test_rgb_magenta_stays_rgb_when_not_alpha(self):
-        """Test RGB magenta stays RGB in indexed color mode."""
-        result = normalize_pixel_for_color_map((255, 0, 255), needs_alpha=False)
-        assert result == (255, 0, 255)
-
-    def test_rgb_magenta_promotes_to_rgba_when_alpha(self):
-        """Test RGB magenta promotes to RGBA in alpha mode."""
-        result = normalize_pixel_for_color_map((255, 0, 255), needs_alpha=True)
-        assert result == (255, 0, 255, 255)
+    def test_opaque_magenta_is_the_key_in_either_mode(self):
+        """Version 1 reads opaque magenta as the key, so a save writes it as the key."""
+        for needs_alpha in (False, True):
+            for pixel in ((255, 0, 255), (255, 0, 255, 255), TRANSPARENCY_KEY_COLOR):
+                result = normalize_pixel_for_color_map(pixel, needs_alpha=needs_alpha)
+                assert result == TRANSPARENCY_KEY_COLOR
 
     def test_rgb_non_magenta_passes_through(self):
         """Test non-magenta RGB passes through."""
@@ -703,12 +706,12 @@ class TestExtractPixelColors:
         assert result[0] == (0, 0, 0)
         assert result[1] == (255, 255, 255)
 
-    def test_unknown_char_defaults_to_magenta(self):
-        """Test unknown characters default to magenta."""
+    def test_unknown_char_defaults_to_the_key(self):
+        """An unknown character is the transparency key, magenta at alpha 0."""
         color_map: dict[str, tuple[int, ...]] = {'#': (0, 0, 0)}
         pixel_lines = ['#?']
         result = extract_pixel_colors(pixel_lines, width=2, height=1, color_map=color_map)
-        assert result[1] == (255, 0, 255)
+        assert result[1] == TRANSPARENCY_KEY_COLOR
 
 
 class TestSpriteFrame:
@@ -1991,11 +1994,14 @@ class TestLookupRgbaPixelChar:
         result = lookup_rgba_pixel_char((255, 0, 0, 128), color_map, map_uses_alpha=False)
         assert result == '.'
 
-    def test_rgba_magenta_pixel_normalizes(self):
-        """Test magenta RGBA pixel normalizes to (255, 0, 255, 255)."""
-        color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
+    def test_translucent_magenta_takes_its_own_glyph(self):
+        """Translucent magenta is a color: it takes its own glyph, never the key's (bug B1)."""
+        color_map: dict[tuple[int, ...], str] = {
+            TRANSPARENCY_KEY_COLOR: '\u2588',
+            (255, 0, 255, 128): 'p',
+        }
         result = lookup_rgba_pixel_char((255, 0, 255, 128), color_map, map_uses_alpha=True)
-        assert result == '.'
+        assert result == 'p'
 
 
 class TestLookupPixelCharRgbRaiseInAlphaMap:
@@ -2269,7 +2275,9 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
         runs on dummy, so the format itself is what is checked here; ``nox -s compare-drivers``
         checks the pixels on each driver.
         """
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (255, 0, 255), (0, 0, 255), (9, 9, 9)])
+        pixels = cast(
+            'list[tuple[int, ...]]', [(255, 0, 0), TRANSPARENCY_KEY_COLOR, (0, 0, 255), (9, 9, 9)]
+        )
 
         surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
 
@@ -2281,12 +2289,13 @@ class TestAnimatedSpriteCreateSurfaceFromTomlPixels:
     def test_a_faded_opaque_frame_blends_as_a_fixed_rgb_surface_does(self):
         """The faded blit's pixels are a fixed-format surface's, the same on every display."""
         pixels = cast(
-            'list[tuple[int, ...]]', [(200, 100, 50), (255, 0, 255), (10, 20, 30), (90, 90, 90)]
+            'list[tuple[int, ...]]',
+            [(200, 100, 50), TRANSPARENCY_KEY_COLOR, (10, 20, 30), (90, 90, 90)],
         )
         reference = pygame.Surface((2, 2), 0, OPAQUE_FRAME_DEPTH, OPAQUE_FRAME_MASKS)
         reference.set_colorkey((255, 0, 255))
         for index, pixel in enumerate(pixels):
-            reference.set_at((index % 2, index // 2), pixel)
+            reference.set_at((index % 2, index // 2), pixel[:3])
         engine_surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
 
         def faded_over_sand(surface: pygame.Surface) -> list[tuple[int, ...]]:
@@ -2490,7 +2499,8 @@ blue = 0
         assert sprite.name == 'inconsistent'
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels == [(0, 0, 0), (0, 0, 0), (0, 0, 0), (255, 0, 255)]
+        # A frame with a transparent pixel stores RGBA, the key at alpha 0
+        assert frame.pixels == [(0, 0, 0, 255)] * 3 + [TRANSPARENCY_KEY_COLOR]
 
 
 class TestAnimatedSpriteLoadEdgeCases:
@@ -3006,11 +3016,20 @@ blue = 30
         )
 
     def test_static_sprite_image_keys_out_magenta(self, tmp_path):
-        """A static sprite's RGB pixels give an image with magenta as its colorkey."""
+        """A static sprite's opaque pixels give an image with magenta as its colorkey.
+
+        Its file's opaque magenta is version 1's key: the frame stores it as the key at alpha
+        0, and every other pixel as opaque RGBA (one tuple shape per frame).
+        """
         sprite = self._load_sprite(tmp_path=tmp_path, toml_content=self.STATIC_SPRITE_TOML)
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert all(len(pixel) == 3 for pixel in frame.pixels)
+        assert frame.pixels == [TRANSPARENCY_KEY_COLOR, (10, 20, 30, 255)] * 1 + [
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
+            (10, 20, 30, 255),
+            TRANSPARENCY_KEY_COLOR,
+        ]
 
         assert not sprite.image.get_flags() & pygame.SRCALPHA
         assert sprite.image.get_colorkey() == pygame.Color(255, 0, 255, 255)
@@ -4200,13 +4219,14 @@ class TestTomlLoadingFallbacks:
         toml_file.write_text(toml_text, encoding='utf-8')
         return AnimatedSprite(str(toml_file))
 
-    def test_undefined_glyph_in_a_static_sprite_becomes_magenta(self, tmp_path):
-        """A static sprite's glyph with no [colors] entry is drawn and stored as magenta."""
+    def test_undefined_glyph_in_a_static_sprite_becomes_the_key(self, tmp_path):
+        """A static sprite's glyph with no [colors] entry is stored as the key and not drawn."""
         sprite = self._load(tmp_path, STATIC_SPRITE_WITH_UNDEFINED_GLYPH_TOML)
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels == [(0, 0, 0), (255, 0, 255)]
-        assert frame.image.get_at((1, 0))[:3] == (255, 0, 255)
+        assert frame.pixels == [(0, 0, 0, 255), TRANSPARENCY_KEY_COLOR]
+        assert sprite.image.get_colorkey() == pygame.Color(255, 0, 255, 255)
+        assert sprite.image.get_at((1, 0))[:3] == (255, 0, 255)
 
     def test_empty_frames_are_skipped_and_an_empty_animation_is_dropped(self, tmp_path):
         """Frames without pixels are left out; an animation with none left is not loaded."""
@@ -4657,11 +4677,11 @@ class TestOnePixelRowRule:
         assert _drawn_rows(animated_sprite) == drawn
 
     def test_static_short_row_pads_transparent(self, tmp_path):
-        """A static sprite's short row ends in magenta, and the repair is recorded."""
+        """A static sprite's short row ends in the key, and the repair is recorded."""
         sprite = self._load(tmp_path, _static_sprite_toml('ab\na'))
         frame = sprite.get_current_frame()
         assert frame is not None
-        assert frame.pixels[3] == (255, 0, 255)
+        assert frame.pixels[3] == TRANSPARENCY_KEY_COLOR
         assert len(sprite.pixel_row_repairs) == 1
         assert sprite.pixel_row_repairs[0].startswith('sprite: row widths differ')
 
@@ -6188,3 +6208,176 @@ class TestAnimatedSpriteFilesLoadWithEitherLineEnd:
 
         assert from_crlf.to_text() == text
         assert reloaded.to_text() == text
+
+
+def _transparency_sprite_text(*, pixels: str, colors: str, hitbox: str = '') -> str:
+    """Return a version 1 sprite text with one 'idle' frame of the given pixels and colors.
+
+    Returns:
+        str: The text.
+
+    """
+    return (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "alpha"\n'
+        f'{hitbox}\n[[animation]]\nnamespace = "idle"\nframe_interval = 0.5\nloop = true\n\n'
+        f'[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\npixels = """\n{pixels}\n"""\n\n'
+        f'{colors}'
+    )
+
+
+_FIGURE_COLORS = (
+    '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n\n[colors."a"]\nred = 10\ngreen = 20\n'
+    'blue = 30\n'
+)
+
+
+class TestTransparencyFollowsAlpha:
+    """Only alpha 0 hides a pixel (sprite clean-up Task 5b step 2)."""
+
+    @staticmethod
+    def _load(tmp_path: Path, text: str) -> AnimatedSprite:
+        path = tmp_path / 'alpha.toml'
+        path.write_text(text, encoding='utf-8')
+        return AnimatedSprite(str(path))
+
+    def test_a_version_1_key_on_another_glyph_loads_as_the_alpha_0_key(self, tmp_path):
+        """Version 1 reads opaque magenta as the key on any glyph: it loads at alpha 0."""
+        colors = '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n\n[colors."a"]\nred = 10\n'
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(pixels='.a', colors=colors + 'green = 20\nblue = 30\n'),
+        )
+
+        assert sprite.frames['idle'][0].get_pixel_data() == [
+            TRANSPARENCY_KEY_COLOR,
+            (10, 20, 30, 255),
+        ]
+
+    def test_an_untagged_frame_collides_as_its_visible_pixels(self, tmp_path):
+        """A 4x3 frame with a 2x1 figure and no hitbox in its file collides as the figure."""
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(pixels='████\n█aa█\n████', colors=_FIGURE_COLORS),
+        )
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 2, 1)
+
+    def test_a_declared_hitbox_is_kept(self, tmp_path):
+        """A [sprite.hitbox] wins over the visible pixels."""
+        hitbox = '\n[sprite.hitbox]\noffset_x = 0\noffset_y = 0\nwidth = 4\nheight = 3\n'
+        sprite = self._load(
+            tmp_path,
+            _transparency_sprite_text(
+                pixels='████\n█aa█\n████', colors=_FIGURE_COLORS, hitbox=hitbox
+            ),
+        )
+
+        assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
+
+    def test_a_glyph_missing_from_the_palette_loads_as_the_key_and_draws_nothing(self, tmp_path):
+        """A stray glyph is stored as the key at alpha 0, never opaque magenta, and not drawn."""
+        sprite = self._load(tmp_path, _transparency_sprite_text(pixels='aq', colors=_FIGURE_COLORS))
+
+        assert sprite.frames['idle'][0].get_pixel_data()[1] == TRANSPARENCY_KEY_COLOR
+        canvas = pygame.Surface((2, 1))
+        canvas.fill((0, 0, 0))
+        canvas.blit(sprite.image, (0, 0))
+        assert tuple(canvas.get_at((1, 0)))[:3] == (0, 0, 0)
+
+    def test_translucent_magenta_survives_a_save_and_draws_half_pink(self, tmp_path):
+        """A translucent magenta pixel is saved as a color of its own, never the key (bug B1)."""
+        surface = pygame.Surface((3, 1), pygame.SRCALPHA)
+        frame = SpriteFrame(surface)
+        frame.pixels = [(255, 0, 255, 128), (10, 20, 30, 255), TRANSPARENCY_KEY_COLOR]
+        sprite = AnimatedSprite()
+        sprite.name = 'pink'
+        sprite.add_animation('idle', [frame])
+
+        saved = tmp_path / 'saved.toml'
+        sprite.save(str(saved), 'toml')
+        reloaded = AnimatedSprite(str(saved))
+
+        (reloaded_frames,) = reloaded.frames.values()
+        assert reloaded_frames[0].get_pixel_data() == [
+            (255, 0, 255, 128),
+            (10, 20, 30, 255),
+            TRANSPARENCY_KEY_COLOR,
+        ]
+        canvas = pygame.Surface((3, 1))
+        canvas.fill((0, 0, 0))
+        canvas.blit(reloaded.image, (0, 0))
+        assert tuple(canvas.get_at((0, 0)))[:3] == (128, 0, 128)
+
+    def test_a_transparent_color_of_its_own_is_invisible_outside_the_hitbox_and_saved_as_itself(
+        self, tmp_path
+    ):
+        """A non-key alpha-0 color (per-pixel alpha) hides its pixels and keeps its glyph."""
+        colors = _FIGURE_COLORS + '\n[colors."."]\nred = 0\ngreen = 0\nblue = 0\nalpha = 0\n'
+        sprite = self._load(
+            tmp_path, _transparency_sprite_text(pixels='...\n.a.\n...', colors=colors)
+        )
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 1, 1)
+        assert '[colors."."]' in sprite.to_text()
+        assert '...\n.a.\n...' in sprite.to_text()
+
+    def test_an_opaque_frame_drawing_magenta_keys_another_color(self):
+        """A frame drawing opaque magenta (a color now) keeps it visible: the key moves."""
+        pixels = cast(
+            'list[tuple[int, ...]]',
+            [(255, 0, 255), TRANSPARENCY_KEY_COLOR, (255, 0, 254), (1, 2, 3)],
+        )
+
+        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+
+        assert surface.get_colorkey() == (255, 0, 253, 255)
+        canvas = pygame.Surface((2, 2))
+        canvas.fill((0, 0, 0))
+        canvas.blit(surface, (0, 0))
+        assert [tuple(canvas.get_at((x, y)))[:3] for y in range(2) for x in range(2)] == [
+            (255, 0, 255),
+            (0, 0, 0),
+            (255, 0, 254),
+            (1, 2, 3),
+        ]
+
+
+class TestFrameSurfaceWrite:
+    """The one-array frame write handles short and empty pixel data as set_at did."""
+
+    def test_fewer_pixels_than_the_frame_leave_the_rest_as_made(self):
+        """Five pixels for a 2x3 frame: the sixth keeps the new surface's own pixel."""
+        pixels = cast('list[tuple[int, ...]]', [(10, 20, 30, 128)] * 5)
+
+        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 3, pixels)
+
+        assert tuple(surface.get_at((0, 2))) == (10, 20, 30, 128)
+        assert tuple(surface.get_at((1, 2))) == (0, 0, 0, 0)
+
+    def test_a_short_opaque_frame_writes_part_of_its_last_row(self):
+        """Three pixels for a 2x2 keyed frame: the partial row is written, the rest black."""
+        pixels = cast('list[tuple[int, ...]]', [(1, 2, 3), (4, 5, 6), (7, 8, 9)])
+
+        surface = AnimatedSprite._create_surface_from_toml_pixels(2, 2, pixels)
+
+        assert tuple(surface.get_at((0, 1)))[:3] == (7, 8, 9)
+        assert tuple(surface.get_at((1, 1)))[:3] == (0, 0, 0)
+
+    def test_less_than_one_row_writes_only_those_pixels(self):
+        """One pixel for a 3x1 frame: that pixel is written, the rest stay black."""
+        pixels = cast('list[tuple[int, ...]]', [(7, 8, 9)])
+
+        surface = AnimatedSprite._create_surface_from_toml_pixels(3, 1, pixels)
+
+        assert [tuple(surface.get_at((x, 0)))[:3] for x in range(3)] == [
+            (7, 8, 9),
+            (0, 0, 0),
+            (0, 0, 0),
+        ]
+
+    def test_an_empty_frame_is_an_empty_keyed_surface(self):
+        """A 0x0 frame builds a 0x0 surface, keyed magenta."""
+        surface = AnimatedSprite._create_surface_from_toml_pixels(0, 0, [])
+
+        assert surface.get_size() == (0, 0)
+        assert surface.get_colorkey() == (255, 0, 255, 255)

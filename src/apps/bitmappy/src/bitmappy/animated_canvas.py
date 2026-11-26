@@ -7,12 +7,17 @@ from typing import TYPE_CHECKING, Self, cast, override
 import pygame
 
 from glitchygames.checks import required
-from glitchygames.color import RGBA_COMPONENT_COUNT
+from glitchygames.color import (
+    MAGENTA_TRANSPARENCY_KEY,
+    RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
+)
 from glitchygames.input.state import current_input
 from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
+from glitchygames.sprites.pixel_utils import is_transparency_key_form
 
 from .canvas_interfaces import (
     AnimatedCanvasInterface,
@@ -187,7 +192,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def _initialize_pixel_arrays(self) -> None:
         """Initialize pixel arrays and color settings."""
         # Initialize pixels with magenta as the transparent/background color (RGBA)
-        self.pixels = [(255, 0, 255, 255) for _ in range(self.pixels_across * self.pixels_tall)]
+        self.pixels = [TRANSPARENCY_KEY_COLOR] * (self.pixels_across * self.pixels_tall)
         self.background_color = (128, 128, 128)
         # Declared RGBA so apply_color can assign any color (BUGS.md #155 item 6)
         self.active_color: tuple[int, int, int, int] = (0, 0, 0, 255)
@@ -654,7 +659,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.pixels = getattr(
                     frame_obj,
                     'pixels',
-                    [(255, 0, 255)] * (self.pixels_across * self.pixels_tall),
+                    [TRANSPARENCY_KEY_COLOR] * (self.pixels_across * self.pixels_tall),
                 )
 
             # Mark the canvas dirty so it redraws
@@ -945,7 +950,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Fallback: use get_pixel_data() copy (rare)
         frame_pixels = self._drag_frame.get_pixel_data()
-        return frame_pixels[pixel_num] if pixel_num < len(frame_pixels) else (255, 0, 255, 255)
+        return frame_pixels[pixel_num] if pixel_num < len(frame_pixels) else TRANSPARENCY_KEY_COLOR
 
     def _update_drag_frame_pixel(self, pixel_num: int, color: tuple[int, ...]) -> None:
         """Update a single pixel in the drag frame with optimized paths.
@@ -1681,7 +1686,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.pixel_height = pixel_size
 
         # Create new pixel arrays
-        self.pixels = [(255, 0, 255, 255)] * (
+        self.pixels = [TRANSPARENCY_KEY_COLOR] * (
             sprite_width * sprite_height
         )  # Initialize with magenta
 
@@ -1801,16 +1806,15 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         surface = pygame.Surface((self.pixels_across, self.pixels_tall), pygame.SRCALPHA)
-        magenta_keys = {(255, 0, 255), (255, 0, 255, 255)}
         for y in range(self.pixels_tall):
             for x in range(self.pixels_across):
                 pixel_num = y * self.pixels_across + x
                 if pixel_num >= len(self.pixels):
                     continue
                 color = self.pixels[pixel_num]
-                # Handle transparency key specially - keep it opaque
-                if color in magenta_keys:
-                    surface.set_at((x, y), (255, 0, 255, 255))
+                # The transparency key shows as opaque magenta in the editor (display only)
+                if is_transparency_key_form(color):
+                    surface.set_at((x, y), (*MAGENTA_TRANSPARENCY_KEY, 255))
                 else:
                     surface.set_at((x, y), color)
         return surface
@@ -1849,9 +1853,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 pixel_num = y * self.pixels_across + x
                 if pixel_num < len(self.pixels):
                     color = self.pixels[pixel_num]
-                    # Handle transparency key specially - make it transparent for film strip
-                    if color in {(255, 0, 255), (255, 0, 255, 255)}:
-                        surface.set_at((x, y), (255, 0, 255, 0))  # Transparent magenta
+                    # The transparency key is transparent in the film strip
+                    if is_transparency_key_form(color):
+                        surface.set_at((x, y), TRANSPARENCY_KEY_COLOR)
                     else:
                         surface.set_at((x, y), color)
         return surface

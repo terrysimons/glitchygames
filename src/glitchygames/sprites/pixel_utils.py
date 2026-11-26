@@ -19,13 +19,15 @@ from glitchygames.color import (
     MAX_COLOR_CHANNEL_VALUE,
     RGB_COMPONENT_COUNT,
     RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
 )
 
 # Constants
 PIXEL_ARRAY_SHAPE_DIMENSIONS = 3
 
-# A padded pixel in normalize_pixel_rows' rows: no palette glyph, so it draws as the magenta
-# transparency key. A palette key U+0000 is reported and dropped so it can't collide.
+# A padded pixel in normalize_pixel_rows' rows: no palette glyph, so it loads as the
+# transparency key (TRANSPARENCY_KEY_COLOR). A palette key U+0000 is reported and dropped so it
+# can't collide.
 PADDING_GLYPH = '\x00'
 
 # Trimmed from the end of every pixel line: trailing spaces, tabs and Windows line endings' \r
@@ -47,19 +49,14 @@ def needs_alpha_channel(pixels: Sequence[tuple[int, ...]]) -> bool:
         pixels: List of pixel tuples (RGB or RGBA)
 
     Returns:
-        True if any pixel has non-opaque alpha or if pixels are RGBA format
+        True if any pixel has an alpha below 255 (the transparency key, alpha 0, included); an
+        RGB pixel is opaque, magenta too
 
     """
-    for pixel in pixels:
-        if len(pixel) == RGBA_COMPONENT_COUNT:
-            # RGBA format - check if alpha is not 255 (fully opaque)
-            _r, _g, _b, a = pixel
-            if a != MAX_COLOR_CHANNEL_VALUE:
-                return True
-        elif len(pixel) == RGB_COMPONENT_COUNT and pixel == MAGENTA_TRANSPARENCY_KEY:
-            # RGB format: the transparent color (255, 0, 255)
-            return True
-    return False
+    return any(
+        len(pixel) == RGBA_COMPONENT_COUNT and pixel[3] != MAX_COLOR_CHANNEL_VALUE
+        for pixel in pixels
+    )
 
 
 def convert_pixels_to_rgb_if_possible(
@@ -97,7 +94,7 @@ def _without_alpha(pixel: tuple[int, ...]) -> tuple[int, ...]:
 
 
 def _with_alpha(pixel: tuple[int, ...]) -> tuple[int, ...]:
-    """Return an RGB pixel as opaque RGBA (the transparency key too); an RGBA pixel as it is.
+    """Return an RGB pixel as opaque RGBA; an RGBA pixel as it is.
 
     Returns:
         The pixel with an alpha.
@@ -143,11 +140,31 @@ def convert_pixels_to_rgba_if_needed(
         pixels: List of pixel tuples (RGB or RGBA)
 
     Returns:
-        List of RGBA tuples, one tuple per color shared by every pixel of it (the transparency
-        key stays opaque, as every RGB color does, for proper handling)
+        List of RGBA tuples, one tuple per color shared by every pixel of it (an RGB color
+        becomes opaque RGBA)
 
     """
     return _one_tuple_per_color(pixels, convert=_with_alpha)
+
+
+def is_transparency_key_form(pixel: tuple[int, ...]) -> bool:
+    """Whether a pixel is written with the transparency key's glyph by a version 1 save.
+
+    The key is magenta at alpha 0 (``TRANSPARENCY_KEY_COLOR``). Opaque magenta, RGB or alpha 255,
+    is written the same way: sprite format version 1 reads opaque magenta as the key on any
+    glyph, so it cannot hold a visible magenta (version 2 can, sprite clean-up Task 5b step 3).
+    Translucent magenta (alpha 1-254) is a color.
+
+    Args:
+        pixel: An RGB or RGBA pixel.
+
+    Returns:
+        True for magenta with no alpha, alpha 0 or alpha 255.
+
+    """
+    if pixel[:3] != MAGENTA_TRANSPARENCY_KEY:
+        return False
+    return len(pixel) == RGB_COMPONENT_COUNT or pixel[3] in {0, MAX_COLOR_CHANNEL_VALUE}
 
 
 def lookup_pixel_char(
@@ -158,7 +175,8 @@ def lookup_pixel_char(
 ) -> str:
     """Look up the character for a pixel in the color map.
 
-    Handles RGBA/RGB normalization and magenta transparency.
+    Handles RGBA/RGB normalization; every form of the transparency key
+    (``is_transparency_key_form``) takes the key's glyph.
 
     Returns:
         The character mapped to this pixel color.
@@ -167,11 +185,10 @@ def lookup_pixel_char(
         KeyError: If the pixel color is not found in the color map.
 
     """
+    if is_transparency_key_form(pixel):
+        return _lookup_magenta_char(color_map)
     if len(pixel) == RGBA_COMPONENT_COUNT:
         return lookup_rgba_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
-    # RGB pixel - look up magenta in whichever format the color map uses
-    if pixel == MAGENTA_TRANSPARENCY_KEY:
-        return _lookup_magenta_char(color_map)
     if map_uses_alpha:
         # Try RGBA version first, then fall back to RGB
         lookup_rgba = (pixel[0], pixel[1], pixel[2], 255)
@@ -201,8 +218,7 @@ def lookup_rgba_pixel_char(
 
     """
     r, g, b, a = pixel
-    # Magenta: look up in whichever format the color map uses
-    if (r, g, b) == MAGENTA_TRANSPARENCY_KEY:
+    if is_transparency_key_form(pixel):
         return _lookup_magenta_char(color_map)
     if map_uses_alpha:
         # Map has some RGBA keys (magenta), but may have RGB keys for other colors.
@@ -228,14 +244,16 @@ def lookup_rgba_pixel_char(
 
 
 def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
-    """Look up magenta in the color map, trying both RGB and RGBA keys.
+    """Look up the transparency key in the color map, in any of its forms.
 
     Returns:
-        The character mapped to magenta.
+        The character mapped to the key.
 
     Raises:
-        KeyError: If magenta is not found in either format.
+        KeyError: If the key is not found in any form.
     """
+    if TRANSPARENCY_KEY_COLOR in color_map:
+        return color_map[TRANSPARENCY_KEY_COLOR]
     if (255, 0, 255, 255) in color_map:
         return color_map[255, 0, 255, 255]
     if (255, 0, 255) in color_map:
@@ -269,19 +287,18 @@ def normalize_pixel_for_color_map(pixel: tuple[int, ...], *, needs_alpha: bool) 
         Normalized color tuple.
 
     """
+    if is_transparency_key_form(pixel):
+        return TRANSPARENCY_KEY_COLOR
     if len(pixel) == RGBA_COMPONENT_COUNT:
         r, g, b, a = pixel
-        is_magenta = (r, g, b) == MAGENTA_TRANSPARENCY_KEY
         if needs_alpha:
-            # RGBA mode: magenta is (255,0,255,255), others keep their alpha
-            return (255, 0, 255, 255) if is_magenta else (r, g, b, a)
-        # RGB/indexed mode: collapse to 3-tuple
-        if is_magenta or a != MAX_COLOR_CHANNEL_VALUE:
-            return MAGENTA_TRANSPARENCY_KEY
+            # RGBA mode: every color keeps its alpha (translucent magenta is a color)
+            return (r, g, b, a)
+        # RGB/indexed mode holds no alpha: an opaque color collapses to RGB, anything else (no
+        # sprite in this mode has one: _sprite_uses_per_pixel_alpha) to the key
+        if a != MAX_COLOR_CHANNEL_VALUE:
+            return TRANSPARENCY_KEY_COLOR
         return (r, g, b)
-    # RGB pixel: promote magenta to RGBA only for alpha-mode sprites
-    if needs_alpha and pixel == MAGENTA_TRANSPARENCY_KEY:
-        return (255, 0, 255, 255)
     return pixel
 
 
@@ -301,10 +318,10 @@ def extract_pixel_colors(
     for y, row in enumerate(pixel_lines):
         for x, char in enumerate(row):
             if x < width and y < height:
-                color = color_map.get(char, (255, 0, 255))  # Default to magenta
-                pixels.append(color)
+                # A glyph the palette lacks (a stray glyph, padding) is transparent
+                pixels.append(color_map.get(char, TRANSPARENCY_KEY_COLOR))
             else:
-                pixels.append((255, 0, 255))
+                pixels.append(TRANSPARENCY_KEY_COLOR)
     return pixels
 
 
@@ -314,14 +331,9 @@ def is_pixel_transparent(
 ) -> bool:
     """Check if a pixel character represents a transparent pixel.
 
-    A pixel is transparent if:
-    - Its color is RGB magenta (255, 0, 255) -- the indexed transparency key
-    - Its color is RGBA with alpha == 0 -- fully transparent per-pixel alpha
-    - Its color is RGBA magenta (255, 0, 255, 255) -- magenta stored as RGBA
-    - The character has no color map entry (defaults to magenta)
-
-    Semi-transparent pixels (alpha 1-254) are treated as OPAQUE for bounding
-    box purposes since they are visually present.
+    A pixel is transparent when its color has alpha 0 (the transparency key included), or the
+    character has no color map entry (it loads as the key). Semi-transparent pixels (alpha
+    1-254) and every RGB color, magenta too, are visible.
 
     Args:
         char: Single character from the pixel grid.
@@ -331,39 +343,23 @@ def is_pixel_transparent(
         True if the pixel is fully transparent.
 
     """
-    color = color_map.get(char, MAGENTA_TRANSPARENCY_KEY)
-    if len(color) == RGBA_COMPONENT_COUNT:
-        red, green, blue, alpha = color
-        # Fully transparent per-pixel alpha
-        if alpha == 0:
-            return True
-        # Magenta stored as RGBA (opaque magenta = transparency key)
-        # Semi-transparent (alpha 1-254) or opaque non-magenta = visible
-        return (red, green, blue) == MAGENTA_TRANSPARENCY_KEY and alpha == MAX_COLOR_CHANNEL_VALUE
-    # RGB: only magenta is transparent
-    return color == MAGENTA_TRANSPARENCY_KEY
+    return is_color_transparent(color_map.get(char, TRANSPARENCY_KEY_COLOR))
 
 
 def is_color_transparent(color: tuple[int, ...]) -> bool:
     """Check if a color tuple represents a transparent pixel.
 
-    Same logic as is_pixel_transparent but operates on resolved color
-    tuples rather than character lookups. Useful when working with raw
-    pixel data from surfaces.
+    Only alpha 0 hides a pixel (sprite clean-up Task 5b): an RGB color is opaque, magenta too.
+    is_pixel_transparent applies the same rule to a glyph.
 
     Args:
         color: RGB or RGBA color tuple.
 
     Returns:
-        True if the color is fully transparent.
+        True if the color has alpha 0.
 
     """
-    if len(color) == RGBA_COMPONENT_COUNT:
-        red, green, blue, alpha = color
-        if alpha == 0:
-            return True
-        return (red, green, blue) == MAGENTA_TRANSPARENCY_KEY and alpha == MAX_COLOR_CHANNEL_VALUE
-    return color == MAGENTA_TRANSPARENCY_KEY
+    return len(color) == RGBA_COMPONENT_COUNT and color[3] == 0
 
 
 def compute_bounding_box_from_pixels(
@@ -506,23 +502,13 @@ def create_alpha_surface(
 
     """
     surface = pygame.Surface((width, height), pygame.SRCALPHA)
-    surface.fill((255, 0, 255, 0))  # Transparent background
+    surface.fill(TRANSPARENCY_KEY_COLOR)
 
     for y, row in enumerate(pixel_lines):
         for x, char in enumerate(row):
             if x < width and y < height:
-                color = color_map.get(char, (255, 0, 255))  # Default to magenta
-                # Ensure color is RGBA for alpha surface
-                if len(color) == RGB_COMPONENT_COUNT:
-                    color = (
-                        color[0],
-                        color[1],
-                        color[2],
-                        MAX_COLOR_CHANNEL_VALUE,
-                    )  # Add full alpha
-                elif len(color) == RGBA_COMPONENT_COUNT and color == (255, 0, 255, 255):
-                    color = (255, 0, 255, 255)  # Keep magenta opaque for transparency key
-                surface.set_at((x, y), color)
+                # A glyph the palette lacks is transparent; an RGB color is opaque
+                surface.set_at((x, y), _with_alpha(color_map.get(char, TRANSPARENCY_KEY_COLOR)))
     return surface
 
 
@@ -561,17 +547,20 @@ def create_indexed_surface(
 ) -> pygame.Surface:
     """Create an RGB indexed transparency surface from TOML pixel data.
 
+    Only called for a frame whose every pixel is opaque (needs_alpha_channel is false), so no
+    pixel is transparent here.
+
     Returns:
-        pygame.Surface with magenta as transparency key.
+        pygame.Surface: the frame's opaque image.
 
     """
     surface = opaque_surface(width, height)
-    surface.fill((255, 0, 255))  # Magenta background for transparency
+    surface.fill(MAGENTA_TRANSPARENCY_KEY)
 
     for y, row in enumerate(pixel_lines):
         for x, char in enumerate(row):
             if x < width and y < height:
-                color = color_map.get(char, (255, 0, 255))  # Default to magenta
+                color = color_map.get(char, TRANSPARENCY_KEY_COLOR)
                 # Convert to RGB for indexed transparency
                 if len(color) == RGBA_COMPONENT_COUNT:
                     r, g, b, a = color

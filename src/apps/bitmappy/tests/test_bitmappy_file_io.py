@@ -15,6 +15,7 @@ import pytest
 
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.frame import SpriteFrame
 from tests.interrupted_writes import cut_writes_short
@@ -600,7 +601,8 @@ class TestLoadConvertedSprite:
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
-        expected_pixels = [(255, 0, 255, 255), (255, 0, 0, 255)]
+        # The transparent pixel stays the key, magenta at alpha 0, on the canvas
+        expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
         assert canvas_sprite.loaded_paths == ['sprite.toml']
         assert canvas_sprite.pixels == expected_pixels
         assert canvas_sprite.border_updates == 1
