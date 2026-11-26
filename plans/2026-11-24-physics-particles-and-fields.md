@@ -222,6 +222,17 @@ drawing strategies ── particles and fields onto sprites (one per effect firs
 
 ### 3.4 Fields
 
+- **(owner, 2026-11-26) Sources come from colors; this plan computes the fields** (the light-data
+  plan's decisions 52-54, `plans/2026-11-24-sprite-light-data.md`): a sprite file stores each
+  per-color property (heat, radiation, later charge and magnetism) as a source level, 16 levels
+  `0`-`F`, never a field. Every field is computed here, over the sprites and their surroundings on
+  this grid, by one of two shared paths:
+  - **instant** fields (radiation first, then charge and magnetism; light's gameplay level in
+    sub-plan 7) are rebuilt each tick from where the sources are now, by adding one precomputed
+    stamp per source level (the field's tables hold its falloff, its sign and what blocks it);
+  - **build-up** fields (heat first, later pressure) take their sources' input each tick and
+    spread by one fixed integer step, the flux-form operators below.
+  Each table is benchmarked against direct computation, and kept only where it wins (decision 54).
 - **One grid for the cells and the fields** (my call): 4 world pixels per cell at 1x (set per
   scene), covering a region (the scene's world, or later a window around the camera). The forest
   (320x180 native pixels) is 80x45 cells, 3,600 in all; Kelvin's 32-pixel figure covers 8x8 cells,
@@ -406,6 +417,25 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   materials (a shielding property). It warms what absorbs it (joins the heat field), ionizes air so
   it conducts (joins the electric field, 3.4c: a spark jumps more easily near a radioactive stone),
   and makes some materials glow (self-glow, art; any light that glow casts is presentation).
+  **(owner, 2026-11-26) Radiation is planned now, as the first instant field:**
+  - **Sources:** `[physics.radiation]` per glyph in sprite files (the light-data plan's 2.2c): 16
+    levels on the plain scale, `0` (`none`) not a source, `F` (`lethal`) the strongest, each level
+    √2 stronger than the one below (strength 1 at `trace` to 128 at `lethal`, reach 1 to 11 cells at
+    the default 4-pixel cell). Strengths are integers in fixed point, in one table.
+  - **The field:** rebuilt each tick, never accumulated: the grid is cleared, and each source cell
+    adds its level's stamp, a precomputed square of falloff values at most 23 x 23 cells
+    (inverse-square from the source, cut where it falls below the lowest level), integer, built once
+    per level and cell size.
+  - **Blocking:** solid cells stop it: the grid's solid mask, made from the sprites' collision data
+    ([Collision data in sprite files](2026-11-25-collision-data-design.md)), cuts each stamp along
+    the line from the source (**proposal**: a precomputed visibility per stamp offset, so a stamp
+    is masked rather than traced per cell). Per-material shielding (partial blocking) joins with
+    materials, sub-plan 3.
+  - **Use:** the engine computes the field and nothing more; a game reads a cell's value and
+    decides what it does (for example, draining health near glowing ore). The warming, ionizing and
+    glow above join with materials (sub-plan 3) and the electric field (3.4c).
+  - **One builder:** the instant-field builder is shared; charge and magnetism reuse it with their
+    own tables (a centered scale and a sign, decision 52).
 - **Fusion and fission** (the strong force's binding energy): reactions as rules. Enough heat and
   pressure (3.4b) fuse light material; a chain reaction splits heavy material; each releases a great
   deal of heat and radiation.
@@ -414,7 +444,9 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
   anchored at a physical zero, none), if a sprite needs one.
 - **Determinism, presentation:** integer quantities, named streams; radiation and its heat are
   gameplay; a radioactive glow is self-glow (art); its cast light is presentation (switchable).
-- **Order:** after electric and magnetic fields (3.4c), from the same blocks.
+- **Order (owner, 2026-11-26):** radiation's field comes first, in sub-plan 2, as the first
+  instant field; decay, fusion and fission come after electric and magnetic fields (3.4c), from the
+  same blocks.
 
 ### 3.5 Materials, elements and rules (the chemistry layer)
 
@@ -720,9 +752,14 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
    generator (his sprite file and its regeneration test change with it). Also the firefly's
    wander moved from the demo into the engine as a shared behavior.
 2. **The cell grid and its quantities:** the integer grid, the flux-form operators, the
-   prescribed wind, sampling for drawing and forces, drawn density fields. **First effects:** wind
-   through the forest (falling leaves, the firefly drifting), smoke rising and drifting.
-3. **Materials, elements and rules:** declarations, heat exchange, the rule engine. **First
+   prescribed wind, sampling for drawing and forces, drawn density fields, and the shared
+   instant-field builder with radiation as its first field (3.4d; sources from the light-data
+   plan's Task 6c). **First effects:** wind through the forest (falling leaves, the firefly
+   drifting), smoke rising and drifting, and a glowing-ore stone in the forest whose radiation shows
+   in the gradient-map debug view.
+3. **Materials, elements and rules:** declarations, heat exchange (heat the first build-up
+   field from per-color sources, its 16 centered levels in the light-data plan's section 3), the
+   rule engine, radiation shielding per material. **First
    effects:** Kelvin's fog as an emergent effect (his material cold, the air humid, condensation
    by rule, replacing sub-plan 1's direct emitter), and fire (ignition, spreading, burning out,
    smoke, embers).
@@ -757,6 +794,14 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
   it out; fog forms only below the dew point; materials never change each other without an
   element.
 - **Emergence:** Kelvin in humid air makes fog with no fog effect requested; in dry air, none.
+- **Radiation (owner, 2026-11-26):** the field is identical on every replay and at 30, 60 and 120
+  frames a second; for every level, the stamp equals the direct inverse-square computation cell for
+  cell; a solid cell blocks it (a cell behind a wall gets nothing from a source in front); the field
+  is rebuilt, never accumulated (a source removed one tick leaves no field the next); a source's
+  stamp is the same at every position (a source moved by one cell moves its field by one cell).
+- **Lookup tables (decision 54):** each table (stamps, the build-up step) has a benchmark run both
+  ways on the same input, with the table and directly, on the Mac and the Pis, and a test that the
+  two give equal results; the report gives time both ways, the saving and the table's memory.
 - **Every catalog entry's signature,** measured.
 - **Cost:** benchmarks per block and per catalog family, on the Mac and the Pi 5.
 
@@ -779,4 +824,16 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
    the instruments'; no spec pair.
 7. **Audits with web research,** one agent per family, as each catalog batch starts.
 
-**Open:** none at the moment.
+**Decided (the owner, 2026-11-25 and 2026-11-26),** recorded in the light-data plan:
+
+8. **Every map has 16 levels and a lookup table** (its decision 52): `0`-`F`; a centered map
+   (heat, charge) has its neutral at `8` and `0` means "not a source".
+9. **A color is an instantaneous source; this plan computes the field** (its decision 53):
+   instant fields from stamps, build-up fields by a fixed integer step, one shared path each (3.4).
+10. **Benchmarks for every table,** table against direct, with the savings reported (its decision
+    54).
+11. **Radiation is the first plain (`0`-`F`) map and the first instant field;** heat is the first
+    centered map and the first build-up field ("Ok great. Yes, let's plan").
+
+**Open:** the visibility mask for blocking (3.4d, a proposal); where the gradient-map debug view's
+legend sits for radiation.

@@ -1,9 +1,10 @@
 # Sprite clean-up before format version 2
 
 - **Date:** 2026-11-25
-- **Status:** Tasks 1 and 2 built (discovery and the failing checks, uncommitted tests: 12
-  repository tests failing by design, 426 failures, `.ledger/triage-tools/sprite-audit/failing-tests.md`);
-  the owner steps through the rest one task at a time.
+- **Status:** Tasks 1, 2, 4 and 5 built (0462369ae, then batches 1-7, 05288f840..94cd658a9; the
+  known failures left are listed in `tests/test_workspace_sprite_files.py`). Task 5b is the
+  version 2 bump, planned below (the owner, 2026-11-25); the owner steps through the rest one task
+  at a time.
 - **Branch:** `feature/mascot-demo`.
 - **Master plan:** [Light and heat data in sprite files](2026-11-24-sprite-light-data.md) (its Task 0,
   Task 0a and decisions 21, 28 and 47). This plan is that Task 0's remaining work, sized by the
@@ -47,6 +48,14 @@ first, so every fix after them is seen failing, then passing.
   `[alpha]`) is kept as a listed old-style golden: it proves QuickLook still reads old files. A
   version 2 twin, `slime-jump-alpha.gg.toml`, is added when version 2 exists (the light-data plan's
   Task 1), written by the version 2 writer from the old file and passing every version 2 check.
+- **(owner, 2026-11-25) Version 2 now, transparency and the color keys only:** "Yes, version
+  bump." Version 2 carries the alpha rule above, the explicit key, and the two renamed color keys
+  (3b), nothing else; the light-data features (heights, glow, shininess, heat, `[lighting]`
+  including `mode = "unlit"`) join version 2 later, before anything is released, as the light-data
+  plan's Task 1. Old files (versions 0 and 1) load through a migration in which opaque magenta is
+  the key on any glyph, as today.
+- **(owner, 2026-11-25) `[sprite] name` is decorative,** never a file name: it need not equal the
+  file stem (85 differ, and stay as they are).
 - **(open, the owner)** The Zombies demo (untracked): fix its generator to write through the
   engine's writer, and whether the demo becomes a tracked workspace member.
 - **Not in this plan:** frame intervals off the 60 Hz grid (705) and float transition conditions
@@ -104,14 +113,144 @@ first, so every fix after them is seen failing, then passing.
 - **Proof:** the header check passes with no known failures; the round-trip check passes on
   every converted file.
 
-### Task 5b: transparency by alpha, and fitted hitboxes (the owner's decisions)
+### Task 5b: version 2: transparency by alpha, the color keys, fitted hitboxes
 
-- **What:** the engine treats only alpha 0 as transparent (no color key on magenta's RGB, no
-  `is_color_transparent` by RGB); a sprite without an explicit hitbox gets one fitted to its
-  visible pixels; QuickLook's plugin follows. After Task 4, so no background turns magenta.
-- **Proof:** every converted sprite draws the same over black and white (backgrounds stay
-  invisible); `colors.toml` frame 4 now draws magenta; each changed default hitbox is listed, old
-  and new, and every golden that moves is explained before re-recording, with the owner's yes.
+The owner's decisions above and in 3b, built in five steps, each a green commit. Version 2 in
+this task means exactly:
+
+- only alpha 0 is transparent; `[colors."█"]` is declared in every file as exactly
+  (255, 0, 255, 0), whether or not a pixel uses it; opaque magenta under any other glyph is an
+  ordinary visible color;
+- `[sprite]` always carries `color_budget` and `color_palette` (3b); version 2 refuses the old
+  names `profile` and `color_space`;
+- a sprite with no hitbox in its file collides as its visible pixels.
+
+**Step 1: measure first (no engine change).**
+- **Files:** a triage tool kept in the tree (proposal: `scripts/record_sprite_hitbox_baseline.py`,
+  the light-data plan's Task 0c moved here) and its committed output,
+  `tests/fixtures/sprite_hitbox_baseline.json`: for every actual sprite file and frame, the default
+  hitbox, whether the file declares one, and the frame image's bytes digest over black and over
+  white.
+- **Then a measured trial on a scratch commit** (never merged): step 2's engine change applied,
+  `uv run glitchygames verify` and the hitbox tool rerun. The report lists each hitbox that
+  changes (today's survey: 54 animated and 29 static sprites declare none; paddleslap's ball and
+  paddles, Clockwork Keep's cogs and platforms, the owls, the firefly, Drawing Fire's soldier) and
+  each golden replay or bundled demo that diverges, with the frame and the sprite that caused it.
+- **Gate:** the owner reads the report and says yes before step 2 re-records anything.
+
+**Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1).**
+- **Files:** `src/glitchygames/sprites/sprite_toml.py` (version 2 known; `_version_one_to_two`
+  registered in `SPRITE_FORMAT_MIGRATIONS`), `sprite_file_schema.py` (the version 2 rules),
+  `pixel_utils.py`, `animated.py`, `color/constants.py`, `bitmappy_sprite.py`; Bitmappy's literals
+  (44 in 14 files: `animated_canvas.py`, `canvas_interfaces.py`, `film_strip_coordinator.py`,
+  `editor.py`, `file_io.py` and the rest); the goldens step 1 listed.
+- **Interfaces:** one constant, `TRANSPARENCY_KEY_COLOR = (255, 0, 255, 0)`, beside
+  `TRANSPARENCY_KEY_GLYPH`; every Python literal `(255, 0, 255)` or `(255, 0, 255, 255)` that means
+  "transparent" uses it (a literal that means a visible magenta stays): about 40 in the engine and
+  44 in Bitmappy. `MAGENTA_TRANSPARENCY_KEY` is removed once nothing uses it.
+- **(owner, 2026-11-25) One reader for every sprite text:** "We probably just need to scrub
+  everything and unify this." Files, AI replies, PNG imports and Bitmappy's canvas all go through
+  the one loader, and the version a text declares decides its rules: a text with no header is
+  version 0, where an opaque magenta `.` is the key; a text declaring version 2 follows version 2,
+  where it is a visible color. The AI path has no rule of its own. The owner's 2026-10-30 rule that
+  the last AI attempt "is loaded repaired rather than thrown away" (`ai_manager.py:585`) is kept
+  ("Ok."), as a load option of the shared loader, `repair=True`. The repairs already live in the
+  loader (`normalize_pixel_rows`, `palette_key_problems`: rows of different widths, blank lines
+  between rows, glyphs not in the palette, palette keys that are not one code point); today the AI
+  layer only turns their kinds into prompt text. With the option the loader applies them and reports
+  each one; every other caller loads strictly (**proposal**: whether strict loading refuses what it
+  repairs today is decided when the option is built, with the owner).
+- **The migration** `_version_one_to_two(document) -> document`: every palette entry that is opaque
+  magenta (no alpha, or alpha 255) becomes the key: its pixels are rewritten `█` and its entry
+  dropped; `[colors."█"]` is set to (255, 0, 255, 0), added if missing; `profile` and
+  `color_space` are renamed `color_budget` and `color_palette`; missing ones read as `"Modern"` and
+  `"32-bit RGBA"`. A translucent magenta entry (alpha 1-254) stays a color: it already draws, and
+  version 2 no longer reserves magenta. A non-key entry at alpha 0 (such as `.` = (0, 0, 0, 0))
+  stays its own entry: per-pixel alpha, "perfectly allowed" (the owner, 2026-11-25).
+- **The version 2 rules** (refused at load, the message naming the file, the glyph and the fix):
+  `█` other than exactly (255, 0, 255, 0); a missing `[colors."█"]`; `profile` or `color_space`
+  present;
+  `color_budget` other than `8-bit`, `16-bit`, `8-bit+`, `16-bit+`, `High Color`, `Modern`;
+  `color_palette` other than the built names (`32-bit RGBA`, `24-bit RGB`, `15-bit RGB`,
+  `12-bit RGB`, `9-bit RGB`, `6-bit RGB`, `NES palette`, `1-bit mono`, `2-bit mono`, `4-bit mono`;
+  each later palette adds its name to the one list). Whether colors fit the budget or the palette is
+  not checked in this task.
+- **Drawing:** `is_color_transparent(color)` is true for alpha 0 only. `_create_surface_from_toml_pixels`
+  keeps its two kinds of frame: per-pixel alpha when a pixel is translucent, otherwise the opaque
+  surface (`OPAQUE_FRAME_MASKS`, BUGS.md #254) with a color key chosen per frame: magenta when the
+  frame draws no opaque magenta, else the first RGB the frame does not draw (**proposal**: keeps
+  the faster keyed blit and drawing identical on every driver). Stored key pixels are
+  (255, 0, 255, 0), so `frame.opaque_bounds` and the default hitbox fit the visible pixels.
+- **Saving:** `normalize_pixel_for_color_map` and the writer resolve every pixel by exact RGBA: only an
+  exact key match is written `█`, a non-key alpha-0 entry is written as its own glyph, and an
+  opaque magenta pixel keeps its own glyph. This also fixes the
+  light-data plan's bug B1 (a save erasing translucent magenta); its record goes in `bugs/` with
+  the regression test.
+- **Bitmappy:** the blank canvas, padding and out-of-bounds pixel are `TRANSPARENCY_KEY_COLOR`;
+  the canvas shows transparent pixels as it shows the key today (display only, **proposal**), so
+  the editor looks the same; painting opaque magenta paints a visible color.
+- **Tests (behaviors), each seen failing first:**
+  - a version 1 file whose key is `.` = opaque magenta loads with that glyph transparent, and saves
+    it as `█` = (255, 0, 255, 0);
+  - a version 2 file with `[colors."B"]` = (255, 0, 255, 255) draws `B` magenta, on the per-pixel
+    and the keyed path (a frame of `B` beside `█`), and saves `B` as `B`;
+  - a translucent magenta entry survives load, draw and save (B1's regression test);
+  - a non-key `.` = (0, 0, 0, 0) is invisible, outside the default hitbox, and saved as `.`;
+  - a 4x3 frame with a 2x1 figure and no hitbox in its file collides as `Rect(1, 1, 2, 1)`; with a
+    `[sprite.hitbox]` it keeps the declared one;
+  - each version 2 rule above refuses with its message, loaded through `SpriteFactory.load_sprite`;
+  - a version 1 file with `profile = "8-bit+"` loads with `color_budget == "8-bit+"`, and one with
+    neither key loads as `"Modern"` and `"32-bit RGBA"`;
+  - Bitmappy: a new canvas saved and reloaded is all `█`; erasing a pixel writes `█`.
+- **Invariants:** every actual sprite file draws the same frames as step 1's baseline over black and
+  white, except `colors.toml` frame 4 (and its copy), which still loads its `B` as the key here,
+  since it is still a version 1 file until step 5; every default hitbox equals the baseline or is
+  on step 1's approved list; the goldens step 1 listed are re-recorded in this commit, each named in
+  the commit message, and no other golden moves.
+
+**Step 3: every writer writes version 2 on request.**
+- **Files:** `animated.py` (`to_text`, `write_sprite_toml`), `sprite_text.py`, Bitmappy's
+  `toml_processing.py` (PNG import), `ai_manager.py` and `alpha.py` (routed through the shared
+  writer), `ai_worker.py`, `sprite_generator.py` (prompt, `validate_ai_response`).
+- **What:** one writer, `AnimatedSprite`'s: each other writer routes through it. It takes the
+  target version, defaulting to `CURRENT_SPRITE_FORMAT_VERSION` (still 1); at version 2 it writes
+  the header, `[colors."█"]` with `alpha = 0` always, and both color keys always.
+- **The AI's own repair layer goes** (the owner, 2026-11-25): `PIXEL_ROWS_CORRECTIONS`
+  (`ai_worker.py:610`, which maps the loader's repair kinds to retry text), the last-attempt repair
+  code, and the prompt's line "Magenta transparency
+  key (no alpha field)" (`sprite_generator.py:136`). The prompt shows the version 2 key; a reply is
+  read by the one loader (step 2), retries quote the loader's own refusal messages, and the last
+  attempt loads with `repair=True`.
+- **Tests:** each writer's output at version 2 loads as version 2 and draws as its input; a sprite
+  with neither color key is written with `"Modern"` and `"32-bit RGBA"`; an AI reply with no header
+  and `.` = opaque magenta loads with `.` transparent, and one declaring version 2 with the same
+  `.` draws it magenta; a last attempt with a ragged row loads through `repair=True` with the repair
+  reported, while the same text loaded without the option is refused; a source scan finds no
+  sprite-text parsing or repair outside the shared loader.
+
+**Step 4: QuickLook reads version 2.**
+- **Files:** `src/quicklook/Sources/SpriteCore/ColorPalette.swift` (`isTransparent`), the parser's
+  version handling, `dump_engine_frames.py` and the goldens' expected frames.
+- **What:** transparency by the declared version: a version 2 file hides alpha 0 only; an older
+  file also hides opaque magenta, as today. Full support for every version comes in the later
+  QuickLook patch (decision above).
+- **Tests:** a version 2 golden with a visible magenta draws it; `slime-jump-alpha.toml` (version 0,
+  listed) draws as today; the engine and QuickLook agree frame for frame on every golden.
+
+**Step 5: the flip.**
+- **What:** `CURRENT_SPRITE_FORMAT_VERSION = 2`; every actual sprite file is rewritten through the
+  writer (the header line, `alpha = 0` on `█`, `profile` → `color_budget`, `color_palette` added;
+  the 13 files without a budget get `"Modern"`); generated files are regenerated by their
+  generators (Task 6's writers); `colors.toml` and its copy are converted by hand, `B` written as a
+  visible magenta with `alpha = 255`. Listed legacy fixtures stay at their old versions.
+- **Docs, same commit:** CLAUDE.md's sprite bullets (the key is (255, 0, 255, 0) on `█`; hitboxes
+  fit the visible pixels, so "give it a `[sprite.hitbox]`" goes), `LOADER_README.md`,
+  `ANIMATION_README.md`, the site's sprite pages, and the memory on the key glyph.
+- **Tests and acceptance:** every repository check passes with no known failures for the header,
+  the key or the color keys; every file's diff is only those lines (checked by a script over the
+  diff, not by eye); the drawing and hitbox invariants of step 2 still hold, now with `colors.toml`
+  frame 4 drawing magenta; every regeneration test is byte for byte; the full suite and `glitchygames
+  verify` pass.
 
 ### Task 6: the generators keep it fixed
 
@@ -122,15 +261,27 @@ first, so every fix after them is seen failing, then passing.
 
 - **What:** decide the byte-identical pairs (Bitmappy `slime-jump`/`slime_jump`, 6 QuickLook
   pairs); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
-  `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`); whether `[sprite] name` must equal
-  the file stem (85 differ). The rename itself is the light-data plan's Task 0a.
+  `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`). `[sprite] name` is decorative and
+  need not equal the file stem (decided above). The rename itself is the light-data plan's Task 0a.
 
 ## 3b. Renamed keys (the owner, 2026-11-25)
 
-`profile` becomes `color_budget` and `color_space` becomes `master_palette` (the light-data plan's
-decision 50). The rename rides with the version 2 conversion, not a separate pass; the check named
-`profile_is_declared` today becomes the color budget check then. The 13 files without one get a
-budget chosen from the colors they use, as their own small step.
+`profile` becomes `color_budget` and `color_space` becomes `color_palette` (the light-data plan's
+decision 50), in version 2 (Task 5b). The owner's words and choices:
+
+- **`color_budget`**, how many colors one sprite may use: `8-bit` (4), `16-bit` (16), `8-bit+`
+  (64), `16-bit+` (256), `High Color` (32,768), `Modern` (no limit; it replaces "True Color",
+  which in graphics names a palette). `█` takes one entry ("2. Yes"; already decision 1 of the
+  color profiles plan).
+- **`color_palette`**, the colors a sprite picks from: "It is the sprite's own palette." The
+  sprite's `[colors]` are the entries it picked from that palette; the plans call `[colors]` "the
+  sprite's colors", never its palette.
+- **Both keys are always written** ("2. Agreed"); a file without them means `Modern` ·
+  `32-bit RGBA`, and the conversion writes exactly that into the 13 files without a budget.
+- **Just the keys:** a save never changes either key, and nothing suggests or fits a smaller one
+  ("1. Yes 2. No 3. No 4. No Just the keys"). Checking colors against the budget and the palette is
+  later work.
+- The check named `profile_is_declared` today becomes the check that both keys are declared.
 
 ## 4. Tests and invariants
 
