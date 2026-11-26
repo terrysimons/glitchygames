@@ -6274,6 +6274,29 @@ class TestTransparencyFollowsAlpha:
 
         assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
 
+    def test_an_untagged_static_sprite_collides_as_its_visible_pixels(self, tmp_path):
+        """A static sprite's frame image hides the key too, so its default fits the figure."""
+        static = (
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "still"\n'
+            f'pixels = """\n████\n█aa█\n████\n"""\n\n{_FIGURE_COLORS}'
+        )
+
+        sprite = self._load(tmp_path, static)
+
+        assert sprite.hitbox == pygame.Rect(1, 1, 2, 1)
+
+    def test_a_static_sprites_declared_hitbox_is_kept(self, tmp_path):
+        """A static [sprite.hitbox] wins over the visible pixels."""
+        static = (
+            '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "still"\n'
+            f'pixels = """\n████\n█aa█\n████\n"""\n\n[sprite.hitbox]\noffset_x = 0\n'
+            f'offset_y = 0\nwidth = 4\nheight = 3\n\n{_FIGURE_COLORS}'
+        )
+
+        sprite = self._load(tmp_path, static)
+
+        assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
+
     def test_a_glyph_missing_from_the_palette_loads_as_the_key_and_draws_nothing(self, tmp_path):
         """A stray glyph is stored as the key at alpha 0, never opaque magenta, and not drawn."""
         sprite = self._load(tmp_path, _transparency_sprite_text(pixels='aq', colors=_FIGURE_COLORS))

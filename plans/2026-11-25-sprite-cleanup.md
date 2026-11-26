@@ -170,8 +170,12 @@ to 6.2x faster with identical pixels over every repository sprite. Rulings made 
 for the owner:
 - the version 2 reading rules, the v1 to v2 migration and the color-key renames move to step 5's
   flip (nothing declares version 2 before it);
-- static TOML sprites still collide as their whole frame (their frame image stays opaque; fitting
-  them was not on the approved list and needs its own measurement and the owner's yes);
+- static TOML sprites first kept colliding as their whole frame; measured separately (12 frames
+  change: Bitmappy's `berry_bush`, `berry_tree`, `big_heart`, `book`; the forest's `fern`,
+  `leaf_cluster`, `moss`, `stump`; Clockwork Keep's `background_gear` and `clock_face`; two legacy
+  fixtures; all 19 recordings pass) and, with the owner's yes (2026-11-26), static frames are now
+  built by the animated frames' surface builder, so they fit their visible pixels too (7,504
+  default-hitbox changes in all);
 - Bitmappy cannot yet paint a visible opaque magenta (a version 1 save writes it as the key) until
   version 2;
 - QuickLook follows the alpha rule now (step 4's per-version split is unneeded while every file is

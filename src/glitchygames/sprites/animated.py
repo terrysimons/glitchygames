@@ -2380,15 +2380,16 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         pixel_rows = normalized.rows
         width, height = normalized.width, normalized.height
 
-        # The frame's own surface, in the opaque frame format on every display (BUGS.md #253: a
-        # bare pygame.Surface took the display's, and its convert() result was discarded)
-        surface = opaque_surface(width, height)
+        # The frame's colors, once: they decide the surface type and are the frame's pixel data
+        raw_pixels = extract_pixel_colors(list(pixel_rows), width, height, color_map)
+        needs_alpha = needs_alpha_channel(raw_pixels)
 
-        # Convert character pixels to actual colors
-        for y, row in enumerate(pixel_rows):
-            for x, char in enumerate(row):
-                # A glyph the palette lacks is transparent (an opaque image draws its RGB)
-                surface.set_at((x, y), color_map.get(char, TRANSPARENCY_KEY_COLOR))
+        # The frame's own surface, built as an animation frame's is (_create_toml_frame), so its
+        # key pixels are transparent and the default hitbox fits the visible pixels (sprite
+        # clean-up Task 5b, the owner's yes of 2026-11-26)
+        surface = AnimatedSprite._create_toml_surface(
+            width, height, list(pixel_rows), color_map, needs_alpha=needs_alpha
+        )
 
         # Parse hitbox for static sprite from [sprite.hitbox]
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
@@ -2398,12 +2399,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         frame.pixels = []
         frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
 
-        # Build raw pixel data from the character grid using the color map
-        raw_pixels = extract_pixel_colors(list(pixel_rows), width, height, color_map)
-
         # One tuple shape per frame, as an animation frame stores it (_create_toml_frame): RGBA
         # when a pixel has an alpha below 255 (the key's alpha 0 included), else RGB
-        if needs_alpha_channel(raw_pixels):
+        if needs_alpha:
             frame.pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
         else:
             frame.pixels = convert_pixels_to_rgb_if_possible(raw_pixels)

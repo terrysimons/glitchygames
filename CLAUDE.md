@@ -277,9 +277,9 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   header, none = v0: `sprites/sprite_toml.py`); see ANIMATION_README.md. Every value is checked at
   load (`sprites/sprite_file_schema.py`, pydantic, strict; unknown keys in known sections refused),
   and every shipped sprite is (`glitchygames.testing.sprite_files.check_values_match_the_schema`).
-- Hitboxes (`collision/`) default to the visible pixels; TOML hitboxes win. Only alpha 0 hides: a
-  file's opaque magenta loads as the key, (255, 0, 255, 0), but a static TOML sprite's frame image
-  stays opaque (whole frame). `common_hitbox_x_range()` for standing; `frame_anchor` for shapes.
+- Hitboxes (`collision/`) default to the visible pixels, static and animated; TOML hitboxes win.
+  Only alpha 0 hides: a file's opaque magenta loads as the key, (255, 0, 255, 0).
+  `common_hitbox_x_range()` for standing; `frame_anchor` for frames of different shapes.
 - Engine-level patterns must work for other genres (top-down RPG, shooter, puzzle, fighting), not
   just today's games: flag any that lock one out.
 
