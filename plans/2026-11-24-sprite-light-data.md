@@ -406,6 +406,22 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
       grids and draw or simulate identically; each form saves back byte for byte; a grid on a
       frame overrides only that frame; the written-default check fires on a redundant grid; the
       expansion is benchmarked (decision 54).
+56. **(owner, 2026-11-26) Internal representations are pydantic models:** "Internal
+    representations of these should use pydantic classes so we can validate them and serialize
+    them etc." Every internal form this plan defines is a pydantic `BaseModel`, frozen where
+    immutable, `extra='forbid'`: the palette and its entries, each map's 16-entry level table, a
+    frame's expanded grids (one model per frame holding each map's `uint8` grid, validated for
+    shape against the frame and for range 0-15 or the transparent sentinel), the merged companion
+    document, and the field stamps. Validation runs once, at construction (load, or an edit that
+    builds a new model); serialization goes through the models (`model_dump` feeding the one
+    writer), so the file, the internal form and the tests share one definition. Arrays are held as
+    validated fields (`arbitrary_types_allowed`, a validator checking dtype, shape and range, and
+    a serializer back to grid text). **Hot paths:** no model is built per tick or per pixel; the
+    lighting and physics steps read the arrays inside already-built models. Construction cost is
+    measured with the decision 54 benchmarks (the owner's rule for pydantic in per-frame paths).
+    Tests: each model refuses a wrong shape, an out-of-range level and an unknown field, naming
+    it; a model's dump and reload equal the original; a sprite's file text, loaded to models and
+    written back, is byte for byte the same.
 
 What this plan decides beyond those, each marked **(proposal)** where it appears and gathered in
 section 10 as questions: the depth scale (one level is one pixel), the glow formula (a blend that
