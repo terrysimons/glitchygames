@@ -2985,7 +2985,8 @@ import and AI writers stamp the current header over an old-style palette, `toml_
   match are written once with `depth_from` on the rest, in load order; a split frame carries its
   resolved grid and its entries' properties, and an emptied property table is dropped; written
   defaults never appear; a palette with duplicate colors is refused at save with the nudge named;
-  `_create_toml_config` keeps alpha (the bug's regression test, seen failing first); the hitbox
+  `BitmappySprite` keeps alpha (done 2026-11-25: it saves through `AnimatedSprite.save`, its old
+  writer removed; the regression tests in `test_sprite_bitmappy.py`); the hitbox
   audit's insertion leaves a frame with depth loadable.
 - **Acceptance:** load-save-load is a fixed point (resolved grids, normalized defaults) for every
   section 2 example through every writer.

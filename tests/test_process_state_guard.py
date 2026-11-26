@@ -1351,12 +1351,6 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     },
     'sprites/bitmappy_sprite.py': {
         'BitmappySprite.DEFAULT_SURFACE': 'R12: a class default nothing draws on.',
-        'BitmappySprite._get_pixel_string': (
-            "R12: a method attached to the class at the module's import, a function never rebound."
-        ),
-        'BitmappySprite._get_color_map': (
-            "R12: a method attached to the class at the module's import, a function never rebound."
-        ),
     },
     'state/manager.py': {
         '_DISK_SAVE_CHANGE_OBSERVERS': (

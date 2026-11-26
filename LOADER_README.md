@@ -188,11 +188,11 @@ def _load_json(self: Self, filename: str) -> None:
     self._set_initial_animation()
 ```
 
-### Step 5: Nothing in deflate
+### Step 5: No second writer
 
-`BitmappySprite.deflate` is not on the save path since 2026-11-25
-(bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md): saves go through
-`AnimatedSprite.save` (Step 4), so a new format needs nothing here.
+`BitmappySprite` has no writer of its own since 2026-11-25
+(bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md): its `deflate` was removed, and
+saves go through `AnimatedSprite.save` (Step 4), so a new format needs nothing more here.
 
 ## File Format Examples
 

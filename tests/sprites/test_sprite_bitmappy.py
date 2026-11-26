@@ -16,7 +16,7 @@ from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_text import sprite_to_text
 from tests.interrupted_writes import cut_writes_short
-from tests.logged_messages import logged_message, logged_messages
+from tests.logged_messages import logged_message
 
 
 class TestBitmappySprite:
@@ -144,128 +144,6 @@ class TestBitmappySprite:
         sprite.save('test.toml')
         mock_save.assert_called_once_with('test.toml', 'toml')
 
-    def test_bitmappy_sprite_deflate_method(self, mocker):
-        """Test BitmappySprite deflate method."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (255, 0, 0), 'B': (0, 255, 0), 'X': (255, 0, 255)},
-        )
-
-        # Use pytest logger wrapper to suppress logs during successful runs
-        mock_log = mocker.patch.object(sprite, 'log')
-        result = sprite.deflate('toml')
-        assert result is not None
-
-        # Verify the ERROR log message was called
-        mock_log.error.assert_called_once()
-        # Check that the log message contains the expected content
-        call_args = logged_message(mock_log.error.call_args)
-        assert 'Pixels list length mismatch: 2 vs expected 1024' in call_args
-
-    def test_bitmappy_sprite_deflate_method_unsupported_format(self, mocker):
-        """Test BitmappySprite deflate method with unsupported format."""
-        sprite = BitmappySprite()
-
-        # Use pytest logger wrapper to suppress logs during successful runs
-        mock_log = mocker.patch.object(sprite, 'log')
-        with pytest.raises(ValueError, match='Unsupported format'):
-            sprite.deflate('json')
-
-        # Verify the ERROR log message was called for validation warnings
-        assert mock_log.error.call_count >= 1
-        # Check that the log messages contain the expected content
-        error_args_list = logged_messages(mock_log.error.call_args_list)
-        assert any(
-            'Pixels list length mismatch: 0 vs expected 1024' in msg for msg in error_args_list
-        )
-        # "Error in deflate" is logged via LOG.exception (inside except block)
-        assert mock_log.exception.call_count >= 1
-        exception_args_list = logged_messages(mock_log.exception.call_args_list)
-        assert any('Error in deflate' in msg for msg in exception_args_list)
-
-    def test_bitmappy_sprite_deflate_method_too_many_colors(self, mocker):
-        """Deflate gives 100 colors a glyph each; more than the glyph list holds fail."""
-        small_sprite = BitmappySprite()
-        small_sprite.pixels = [(i, i, i) for i in range(100)] + [(0, 0, 0)] * (1024 - 100)
-        assert len(small_sprite.deflate('toml')['colors']) == 100
-
-        sprite = BitmappySprite(width=200, height=200)
-        # One distinct color per pixel: 40,000, more than the glyph list holds
-        sprite.pixels = [(i % 256, (i // 256) % 256, i // 65536) for i in range(200 * 200)]
-
-        # Use pytest logger wrapper to suppress logs during successful runs
-        mock_log = mocker.patch.object(sprite, 'log')
-        with pytest.raises(ValueError, match='Too many colors'):
-            sprite.deflate('toml')
-
-        # "Error in deflate" is logged via LOG.exception (inside except block)
-        assert mock_log.exception.call_count >= 1
-        exception_args_list = logged_messages(mock_log.exception.call_args_list)
-        assert any('Error in deflate' in msg for msg in exception_args_list)
-
-    def test_bitmappy_sprite_deflate_pads_and_truncates_pixels(self, mocker):
-        """Test BitmappySprite deflate method padding and truncating pixels."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (255, 0, 0), 'B': (0, 255, 0), 'C': (0, 0, 255), 'X': (255, 0, 255)},
-        )
-
-        # Use pytest logger wrapper to suppress logs during successful runs
-        mock_log = mocker.patch.object(sprite, 'log')
-        result = sprite.deflate('toml')
-        assert result is not None
-
-        # Verify the ERROR log message was called
-        mock_log.error.assert_called_once()
-        # Check that the log message contains the expected content
-        call_args = logged_message(mock_log.error.call_args)
-        assert 'Pixels list length mismatch: 3 vs expected 1024' in call_args
-
-    def test_bitmappy_sprite_deflate_dangerous_char_replacement(self, mocker):
-        """Test BitmappySprite deflate method dangerous character replacement."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(1, 1, 1)]  # Dangerous character
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (1, 1, 1), 'X': (255, 0, 255)},
-        )
-
-        # Use pytest logger wrapper to suppress logs during successful runs
-        mock_log = mocker.patch.object(sprite, 'log')
-        result = sprite.deflate('toml')
-        assert result is not None
-
-        # Verify the ERROR log message was called
-        mock_log.error.assert_called_once()
-        # Check that the log message contains the expected content
-        call_args = logged_message(mock_log.error.call_args)
-        assert 'Pixels list length mismatch: 1 vs expected 1024' in call_args
-
-    def test_bitmappy_sprite_deflate_missing_color_in_map(self, mocker):
-        """Test BitmappySprite deflate method with missing color in map."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (255, 0, 0), 'X': (255, 0, 255)},  # Missing second color
-        )
-
-        mock_log = mocker.patch.object(sprite, 'log')
-        with pytest.raises(ValueError, match='not in the color map'):
-            sprite.deflate('toml')
-
-        # The length mismatch is still logged first; the missing color now raises, not '.'
-        (only_error,) = logged_messages(mock_log.error.call_args_list)
-        assert 'Pixels list length mismatch: 2 vs expected 1024' in only_error
-
     def test_bitmappy_sprite_inflate_method(self, tmp_path):
         """inflate_from_file reads a TOML file's name, size and pixels."""
         sprite = BitmappySprite()
@@ -314,30 +192,9 @@ class TestBitmappySprite:
         call_args = logged_message(mock_log.exception.call_args)
         assert 'Error in save' in call_args
 
-    def test_bitmappy_sprite_create_toml_config_coverage(self, mocker):
-        """Test BitmappySprite create_toml_config coverage."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (255, 0, 0), 'B': (0, 255, 0), 'X': (255, 0, 255)},
-        )
-        result = sprite._create_toml_config()
-        assert 'sprite' in result
-
 
 class TestBitmappySpriteHelpers:
     """Test BitmappySprite helper methods for save, pixel string, and color map."""
-
-    def test_bitmappy_sprite_process_pixel_rows_missing_color_raises(self):
-        """A pixel whose color is not in the map raises, naming the pixel: no '.' stand-in."""
-        sprite = BitmappySprite(width=2, height=2)  # 2x2 = 4 pixels
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
-        color_map = {'A': (255, 0, 0), 'X': (255, 0, 255)}  # Missing the other colors
-
-        with pytest.raises(ValueError, match=r'Pixel \(1, 0\) has color \(0, 255, 0\)'):
-            sprite._process_pixel_rows(color_map)
 
     def test_bitmappy_sprite_save_static_only_unsupported_format_error(self, mocker):
         """Test BitmappySprite save_static_only with unsupported format error."""
@@ -368,42 +225,6 @@ class TestBitmappySpriteHelpers:
         # Check that the log message contains the expected content
         call_args = logged_message(mock_log.exception.call_args)
         assert 'Error in save' in call_args
-
-    def test_get_pixel_string_method(self, mocker):
-        """Test get_pixel_string method."""
-        sprite = BitmappySprite(width=2, height=2)  # 2x2 = 4 pixels
-        sprite.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]  # 4 pixels
-
-        mocker.patch(
-            'glitchygames.sprites.BitmappySprite._create_color_map',
-            return_value={'A': (255, 0, 0), 'B': (0, 255, 0), 'X': (255, 0, 255)},
-        )
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        assert result is not None
-
-    def test_get_pixel_string_method_no_pixels(self):
-        """Test get_pixel_string method with no pixels."""
-        sprite = BitmappySprite()
-        sprite.pixels = []
-
-        result = sprite._get_pixel_string()  # type: ignore[unresolved-attribute]
-        assert not result
-
-    def test_get_color_map_method(self):
-        """Test get_color_map method."""
-        sprite = BitmappySprite()
-        sprite.pixels = [(255, 0, 0), (0, 255, 0)]
-
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert isinstance(result, dict)
-
-    def test_get_color_map_method_no_pixels(self):
-        """Test get_color_map method with no pixels."""
-        sprite = BitmappySprite()
-        sprite.pixels = []
-
-        result = sprite._get_color_map()  # type: ignore[unresolved-attribute]
-        assert result == {}
 
 
 class TestSingleton:
@@ -469,7 +290,7 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
 
     @staticmethod
     def _logged_characters(caplog, tmp_path, *, size: int) -> int:
-        """Load the square both ways and deflate it, returning the characters logged.
+        """Load the square both ways and save it, returning the characters logged.
 
         Returns:
             int: The total length of every logged message.
@@ -482,7 +303,7 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
         sprite._load_static_toml(str(sprite_file))
         sprite._inflate_toml(str(sprite_file))
         sprite.pixels = [(1, 2, 3)] * (size * size)
-        sprite.deflate('toml')
+        sprite.save(str(tmp_path / f'saved{size}.toml'))
         return sum(len(record.getMessage()) for record in caplog.records)
 
     def test_a_large_sprite_logs_no_more_than_a_small_one(self, caplog, tmp_path):
@@ -628,9 +449,9 @@ class TestStaticFilesLoadWithEitherLineEnd:
         from_lf = self._load(tmp_path / 'lf.toml', '\n')
         from_crlf = self._load(tmp_path / 'crlf.toml', line_end)
 
-        assert from_crlf.pixels == from_lf.pixels
+        red, green = (255, 0, 0), (0, 255, 0)
+        assert from_crlf.pixels == from_lf.pixels == [red, green, green, red]
         assert from_crlf.image.get_size() == from_lf.image.get_size() == (2, 2)
-        assert '\r' not in repr(from_crlf.deflate(file_format='toml'))
 
     @pytest.mark.parametrize('line_end', ['\r\n', '\r'], ids=['crlf', 'lone-cr'])
     def test_a_crlf_file_is_shown_as_an_lf_file_is(self, tmp_path, line_end):
@@ -663,8 +484,8 @@ class TestStaticFilesLoadWithEitherLineEnd:
         from_crlf._save_static_only(str(saved_path), 'toml')
         reloaded = BitmappySprite(x=0, y=0, filename=str(saved_path))
 
-        assert from_crlf.deflate(file_format='toml') == from_lf.deflate(file_format='toml')
-        assert reloaded.deflate(file_format='toml') == from_lf.deflate(file_format='toml')
+        assert from_crlf.pixels == from_lf.pixels
+        assert reloaded.pixels == from_lf.pixels
 
 
 class TestALoadedSpriteSavesWhatItLoaded:
