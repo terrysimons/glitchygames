@@ -260,8 +260,10 @@ this task means exactly:
 ### Task 7: ready for the `.gg.toml` rename
 
 - **What:** the byte-identical pairs: Bitmappy's `slime_jump.toml`, a copy of `slime-jump.toml`, is
-  deleted (the owner, 2026-11-26); the 6 QuickLook pairs (`Golden/` and `tools/fixtures/`) are
-  audited for the owner; a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
+  deleted (the owner, 2026-11-26); the 6 QuickLook pairs (`Golden/` and `tools/fixtures/`) were
+  audited (recommended: one copy, in `Golden/`, the only one QuickLook reads) and left as they are
+  while the owner decides, as is a pytest check that each `Golden/<name>.json` still equals
+  `dump_engine_frames.golden_json_text` (today nothing catches stale expected frames); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
   `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`). `[sprite] name` is decorative and
   need not equal the file stem (decided above). The rename itself is the light-data plan's Task 0a.
 
