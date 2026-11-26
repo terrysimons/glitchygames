@@ -846,5 +846,9 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
 12. **Radiation is shielded by material** (3.4d, option C): straight lines, weakened per cell by
     a per-material table, lead most, wood least; full blocking until materials exist.
 
-**Open:** where the gradient-map debug view's legend sits for radiation (recommended: the ramp in
-the debug panel, plus a hover readout of the cell under the mouse).
+13. **The radiation legend: the debug panel plus a hover readout** (the owner, 2026-11-26: "A +
+    C"): the color ramp and its levels in the gradient-map view's panel, never over the game, and
+    the value at the cell under the mouse beside the cursor ("radiation 7 · moderate"); both drawn
+    after the frame, so never in screenshots or replays.
+
+**Open:** none.

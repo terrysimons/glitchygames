@@ -56,6 +56,14 @@ first, so every fix after them is seen failing, then passing.
   the key on any glyph, as today.
 - **(owner, 2026-11-25) `[sprite] name` is decorative,** never a file name: it need not equal the
   file stem (85 differ, and stay as they are).
+- **(owner, 2026-11-26) Liberal in what we accept, conservative in what we send:** "Try without
+  repair, then with repair if it fails? Be liberal in what we accept and conservative in what we
+  send?" Built as one pass: a load repairs what it can and returns the sprite with the list of
+  every repair (an empty list is what a strict load would have passed). Games, Bitmappy and the
+  AI path accept the repaired sprite and log each repair; the repository's sprite checks fail any
+  shipped file whose load needed one, naming each; every write is clean (the current version, the
+  full key, full-width rows, no stray glyphs), so one save fixes a repaired file for good. This
+  is how Task 5b step 3's AI path loads.
 - **(owner, 2026-11-26)** The Zombies demo (`src/demos/zombie-demo/`, untracked) becomes a tracked
   workspace member, and its generator writes through the engine's writer; on hold ("Leave it for
   now"). Until then it stays untracked and is never staged. Run it with
@@ -156,12 +164,12 @@ this task means exactly:
   version 0, where an opaque magenta `.` is the key; a text declaring version 2 follows version 2,
   where it is a visible color. The AI path has no rule of its own. The owner's 2026-10-30 rule that
   the last AI attempt "is loaded repaired rather than thrown away" (`ai_manager.py:585`) is kept
-  ("Ok."), as a load option of the shared loader, `repair=True`. The repairs already live in the
-  loader (`normalize_pixel_rows`, `palette_key_problems`: rows of different widths, blank lines
-  between rows, glyphs not in the palette, palette keys that are not one code point); today the AI
-  layer only turns their kinds into prompt text. With the option the loader applies them and reports
-  each one; every other caller loads strictly (**proposal**: whether strict loading refuses what it
-  repairs today is decided when the option is built, with the owner).
+  ("Ok."): every load repairs and reports (the accept-and-send decision above). The repairs
+  already live in the loader (`normalize_pixel_rows`, `palette_key_problems`: rows of different
+  widths, blank lines between rows, glyphs not in the palette, palette keys that are not one code
+  point); today the AI layer only turns their kinds into prompt text. The loader returns the sprite
+  with its list of repairs; the AI path logs them and, while retries remain, quotes them back to the
+  model; the repository checks fail a shipped file with any.
 - **The migration** `_version_one_to_two(document) -> document`: every palette entry that is opaque
   magenta (no alpha, or alpha 255) becomes the key: its pixels are rewritten `█` and its entry
   dropped; `[colors."█"]` is set to (255, 0, 255, 0), added if missing; `profile` and
@@ -221,13 +229,14 @@ this task means exactly:
   (`ai_worker.py:610`, which maps the loader's repair kinds to retry text), the last-attempt repair
   code, and the prompt's line "Magenta transparency
   key (no alpha field)" (`sprite_generator.py:136`). The prompt shows the version 2 key; a reply is
-  read by the one loader (step 2), retries quote the loader's own refusal messages, and the last
-  attempt loads with `repair=True`.
+  read by the one loader (step 2), retries quote the loader's own refusal and repair messages, and
+  the last attempt is used as loaded, repaired.
 - **Tests:** each writer's output at version 2 loads as version 2 and draws as its input; a sprite
   with neither color key is written with `"Modern"` and `"32-bit RGBA"`; an AI reply with no header
   and `.` = opaque magenta loads with `.` transparent, and one declaring version 2 with the same
-  `.` draws it magenta; a last attempt with a ragged row loads through `repair=True` with the repair
-  reported, while the same text loaded without the option is refused; a source scan finds no
+  `.` draws it magenta; a reply with a ragged row loads with the repair in its list, and the same
+  file in the repository fails the sprite checks naming the repair; a save of it is clean; a source
+  scan finds no
   sprite-text parsing or repair outside the shared loader.
 
 **Step 4: QuickLook reads version 2.**
