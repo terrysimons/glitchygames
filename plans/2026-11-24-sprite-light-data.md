@@ -359,8 +359,7 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     physics grid's simulated cell temperatures stay whole hundredths of a kelvin (4.7), so heat
     flow between cells is not a 16 x 16 table unless cell temperatures were quantized to 16
     levels too, which would make heat spread in coarse steps (not planned; measured first if ever
-    wanted). Whether a map lives per color or per pixel is decided per map
-    (open, with the owner).
+    wanted). Every map can be written per color or per pixel (decision 55).
 53. **(owner, 2026-11-26) A color is an instantaneous source; the engine computes the field:**
     "Make the color just be the instantaneous source", then "Record it." Every per-color property
     (light, heat, radiation, charge, magnetism; pressure only if a game later adds a per-color
@@ -372,9 +371,8 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     sources' input each tick and spread by one fixed integer step, through one shared path.
     Physics fields are gameplay (deterministic, the fixed simulation tick, integer math); light
     stays presentation. This plan stores only the sources; the physics plan owns the computation.
-    Where each map lives: depth and light brightness per pixel (grids); light type and radius,
-    glow, shininess, heat, charge, magnetism and radiation per color; pressure not stored
-    (recommended; the owner has not yet chosen, see decision 52).
+    Every map is written per color, per pixel, or both across frames (decision 55); pressure is
+    not stored unless a game adds a per-color source.
 54. **(owner, 2026-11-26) Benchmarks for every table, to measure the savings:** "I also want
     benchmarks for the LUT vs no LUT and to measure the cost savings so we can consider
     additional options." Each table (4.4's normal and shading tables, the grid-loading table, the
@@ -385,6 +383,29 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     (`.ledger/triage-tools/lookup-tables/report.md`): time per call both ways, the saving, and
     the memory each table costs, so the owner can weigh further options (more tables, a finer or
     coarser level count, packing). A table is kept only where it wins.
+55. **(owner, 2026-11-26) Every map, per color and per pixel; the engine always holds grids:**
+    asked per type, the owner chose depth and light brightness per pixel and glow per color, then
+    asked what supporting both would take, and answered "Agreed" to this. For every map (depth,
+    light brightness, light type, light radius, glow, shininess, heat, radiation, and later charge
+    and magnetism):
+    - **Two forms in the file.** A per-color table (`[physics.heat] F = "scorching"`) and an
+      optional per-frame grid (`heat = """..."""`, `0`-`F`, `.` on transparent pixels), with
+      `<map>_from` reusing another frame's grid, as `depth_from` does. A non-numeric map (light
+      type) numbers its named kinds `1`-`F` in a fixed list, `0` being none, at most 15 kinds.
+    - **A frame's grid replaces the table for that map in that frame; they never mix.** A `0` in a
+      grid is 0, never "use the table". No layering math, no precedence question.
+    - **The loader expands both into one internal grid per frame per map** (`uint8`, one byte per
+      pixel; a table expands by a lookup on the glyph), so lighting and physics read only grids:
+      one code path, as the merged companions are (2.10). Grids may be built on first read.
+    - **A save writes each frame's map in the form it was loaded in** (as companions keep their
+      file, 2.10); Bitmappy keeps the table until per-pixel painting turns that frame's map into a
+      grid.
+    - **One way per frame in shipped files:** a grid equal to what the table gives is a written
+      default, refused by the shipped-file checks.
+    - **Tests:** for each map, the same values as a table and as a grid load to identical internal
+      grids and draw or simulate identically; each form saves back byte for byte; a grid on a
+      frame overrides only that frame; the written-default check fires on a redundant grid; the
+      expansion is benchmarked (decision 54).
 
 What this plan decides beyond those, each marked **(proposal)** where it appears and gathered in
 section 10 as questions: the depth scale (one level is one pixel), the glow formula (a blend that
@@ -415,6 +436,8 @@ Every example is Byte (`src/demos/mascot-demo/src/mascot_demo/sprites/byte.toml`
 the beak (246, 152, 52), `c` the chest light (79, 227, 255).
 
 ### 2.1 A frame with pixels and depth
+
+**Both forms (decision 55):** depth is shown here as a per-frame grid; a per-color table (`[lighting.depth]`, one level per glyph, for flat-colored shapes) is the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
 
 `depth` follows `pixels` in the frame, a block of the same rows and columns: one character per
 pixel, `0`-`9` and `A`-`F` (levels 0 to 15) on every pixel that is not transparent, and `.`
@@ -519,6 +542,8 @@ depth = """
 
 ### 2.2 Glow and shininess: the `[lighting]` section
 
+**Both forms (decision 55):** glow and shininess are shown here as per-color tables; a per-frame grid (`glow`, `shininess`) is the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
+
 After `[colors]`, keyed by glyph, one glyph per line **(controller)**. A glyph not listed takes
 no glow and the sprite's resolved material for shine (`matte` unless the game set a specular layer:
 4.3); a default is never written.
@@ -564,6 +589,8 @@ at depth_scale 0.25:                            slope 0.5, tilt 26.6°
 
 ### 2.2b Heat: the `[physics]` section
 
+**Both forms (decision 55):** heat is shown here as a per-color table; a per-frame grid (`heat`, `heat_from`) is the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
+
 After `[lighting]`, the same shape: keyed by glyph, one glyph per line, the default (`ambient`, the
 air's temperature) never written. **(owner, 2026-11-26)** Heat is centered (decision 52): 16 levels,
 `8` (`room`) holding room temperature, `0` (`ambient`) not a source; a file writes a level's name,
@@ -599,6 +626,8 @@ TOML cannot write bare (`.`, `#`, `"`, `█`) are quoted, as `[colors]` quotes t
 `"." = "warm"`.
 
 ### 2.2c Radiation: `[physics.radiation]` (owner, 2026-11-26)
+
+**Both forms (decision 55):** radiation is shown here as a per-color table; a per-frame grid (`radiation`, `radiation_from`) is the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
 
 The owner: "Ok great. Yes, let's plan", to radiation as the first map on the plain `0`-`F` scale
 (decision 52: `0` is not a source, `F` the strongest), beside heat, the first centered one. It has
@@ -1055,6 +1084,8 @@ released, so it needs no bump of its own), and refuses any other key.
 
 ### 2.9 Cast light: the per-frame `light` grid (decision 32; only what is confirmed)
 
+**Both forms (decision 55):** light brightness is shown here as a per-frame grid; a per-color table (`[lighting.light]`, one level per glyph) is the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
+
 A sprite's cast light, the light it throws on its neighbors, is a grid in each frame, the same size
 as the frame, beside `pixels` and `depth`, one character per pixel: a brightness glyph `0`-`F` (the
 lighting master plan's 6b change 4: level / 15 × the scale it names) on every visible pixel, `0`
@@ -1094,6 +1125,8 @@ light = """
   withdrawn there.
 
 ### 2.9a A cast light's type and radius, per palette entry (decision 39)
+
+**Both forms (decision 55):** light type and radius are shown here as per-color tables; per-frame grids (`light_type`, numbered kinds `1`-`F`, and `light_radius`) are the other form; a frame's grid replaces the table for that frame, and the engine holds grids either way.
 
 The owner (2026-11-25, 10b question 4: "I want to support B natively"): a cast light's falloff
 `radius` and its light `type` are properties of palette entries, written as glow is, keyed by glyph:
