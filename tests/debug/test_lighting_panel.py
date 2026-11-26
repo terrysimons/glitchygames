@@ -163,7 +163,7 @@ def draw_panel(
 
 
 @pytest.mark.draws_frames
-def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse() -> None:
+def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse(mocker) -> None:
     """The strip is the stage pictures of the lamp under the mouse, each scaled by a whole number.
 
     In order: albedo, regions, height, normals, each light's share (the ambient, then the point),
@@ -173,6 +173,8 @@ def test_the_lighting_panel_shows_each_stage_of_the_sprite_under_the_mouse() -> 
     second lamp is lit from its left and the first from its right, so their strips differ: the
     strip is the hovered lamp's.
     """
+    # The panel prints the step's time: a still diagnostic clock, so every driver draws the same
+    mocker.patch('glitchygames.lighting.scene.clock.measured_seconds', return_value=10.0)
     scene, _first, second = lit_scene_with_two_lamps()
     display = pygame.display.get_surface()
     assert display is not None
