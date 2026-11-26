@@ -272,12 +272,11 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   A frame's `image` and `pixels` copy on first read; engine code reads `read_only_image`/
   `read_only_pixels`, never the public ones, or every sprite silently stops sharing. Never change
   `unlit_frame_surface()` in place.
-- Sprite files are TOML only, format version 2 (character-to-colour map, optional per-colour
-  alpha, the key `[colors."█"]` = (255, 0, 255, 0) in every file, `color_budget`/`color_palette`
-  in `[sprite]`, `[[animation]]` sections, the `[glitchygames]` header; none = v0, older versions
-  upgrade at load: `sprites/sprite_toml.py`); see ANIMATION_README.md. Every value is checked at
-  load (`sprites/sprite_file_schema.py`, pydantic, strict; unknown keys in known sections refused),
-  and every shipped sprite is (`glitchygames.testing.sprite_files.check_values_match_the_schema`).
+- Sprite files are TOML only, version 2 (glyph-to-color map, optional alpha, the key
+  `[colors."█"]` = (255, 0, 255, 0), `color_budget`/`color_palette`, `[[animation]]`, the
+  `[glitchygames]` header; older versions upgrade at load: `sprites/sprite_toml.py`); see
+  ANIMATION_README.md. Every value is checked at load (`sprites/sprite_file_schema.py`, strict),
+  shipped sprites too (`testing.sprite_files.check_values_match_the_schema`).
 - Hitboxes (`collision/`) default to the visible pixels, static and animated; TOML hitboxes win.
   Only alpha 0 hides: opaque magenta is a color (an older file's opaque magenta is its key).
   `common_hitbox_x_range()` for standing; `frame_anchor` for frames of different shapes.

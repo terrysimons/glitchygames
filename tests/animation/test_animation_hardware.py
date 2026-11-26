@@ -20,7 +20,6 @@ import numpy as np
 import pygame
 import pytest
 
-from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.display_mode import set_display_mode
 from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
@@ -256,12 +255,9 @@ class TestAnimationHardware:
             scene.force_display_update()
             displayed_colors.append(scene.sprite_area_colors_on_display())
 
-        # Every frame shows its colour, except the magenta one: magenta is the transparency
-        # key, so that frame shows the background (BUGS.md #133)
-        assert displayed_colors == [
-            {BACKGROUND_COLOR if color == MAGENTA_TRANSPARENCY_KEY else color}
-            for color in FRAME_COLORS
-        ]
+        # Every frame shows its color, the magenta one too: in sprite format version 2 only
+        # alpha 0 hides, and colors.toml's magenta is opaque (before version 2 it was the key)
+        assert displayed_colors == [{color} for color in FRAME_COLORS]
 
     @pytest.mark.wall_clock(reason='renders and reads back frames against MAX_PERFORMANCE_TIME')
     @pytest.mark.draws_frames
