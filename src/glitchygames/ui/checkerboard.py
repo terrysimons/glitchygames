@@ -11,14 +11,26 @@ own two-by-two pattern::
 
 The surface is cached by its arguments and shared between callers, so it is only ever blitted,
 never drawn on.
+
+Over it, an editor draws each pixel with ``draw_color_over``, the one rule for showing a color at
+its alpha: alpha 0 leaves what is under it showing, alpha 255 covers it, and any alpha between
+blends the color over it, so a translucent pixel shows the checks through it instead of writing
+its alpha into the image (which would show whatever is behind the editor)::
+
+    draw_color_over(canvas_image, color=(10, 200, 10, 128), rect=(0, 0, 5, 5))
 """
 
 from __future__ import annotations
 
 import functools
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pygame
+
+from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 CHECKERBOARD_LIGHT: Final = (204, 204, 204)
 CHECKERBOARD_DARK: Final = (153, 153, 153)
@@ -45,3 +57,49 @@ def checkerboard_surface(*, size: tuple[int, int], check_size: tuple[int, int]) 
             if (row + column) % 2:
                 surface.fill(CHECKERBOARD_DARK, (left, top, check_width, check_height))
     return surface
+
+
+@functools.lru_cache(maxsize=256)
+def _translucent_fill(color: tuple[int, int, int, int], size: tuple[int, int]) -> pygame.Surface:
+    """Return a per-pixel alpha surface of one color, to blend over what it is blitted on.
+
+    Positional arguments: it is called once per translucent pixel of a redraw.
+
+    Returns:
+        pygame.Surface: The surface (shared: blit it, never draw on it).
+
+    """
+    surface = pygame.Surface(size, pygame.SRCALPHA)
+    surface.fill(color)
+    return surface
+
+
+def draw_color_over(
+    surface: pygame.Surface,
+    *,
+    color: Sequence[int],
+    rect: tuple[int, int, int, int] | pygame.Rect,
+) -> None:
+    """Draw a color over what the rect already shows, at the color's alpha.
+
+    Alpha 0 draws nothing; alpha 255 (or an RGB color) fills the rect, opaque; any other alpha
+    blends the color over the rect's pixels and leaves them opaque where they were, so over the
+    checkerboard a translucent pixel shows the checks through it.
+
+    Args:
+        surface: The surface drawn on.
+        color: An (R, G, B) or (R, G, B, A) color.
+        rect: The (x, y, width, height) area.
+
+    """
+    alpha = color[3] if len(color) == RGBA_COMPONENT_COUNT else MAX_COLOR_CHANNEL_VALUE
+    if alpha == 0:
+        return
+    red, green, blue = color[0], color[1], color[2]
+    if alpha == MAX_COLOR_CHANNEL_VALUE:
+        surface.fill((red, green, blue, MAX_COLOR_CHANNEL_VALUE), rect)
+        return
+    left, top, width, height = rect
+    if width <= 0 or height <= 0:
+        return
+    surface.blit(_translucent_fill((red, green, blue, alpha), (width, height)), (left, top))

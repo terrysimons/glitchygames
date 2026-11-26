@@ -8,6 +8,7 @@ from typing import cast
 import pygame
 import pytest
 
+from bitmappy import canvas_interfaces as canvas_interfaces_module
 from bitmappy import onion_skinning
 from bitmappy.canvas_interfaces import (
     AnimatedCanvasInterface,
@@ -25,8 +26,7 @@ from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
 )
-from glitchygames.sprites.pixel_utils import is_color_transparent
-from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT, draw_color_over
 
 # Constants for test values - large canvas (8x8)
 LARGE_CANVAS_SIZE = 8
@@ -1261,26 +1261,29 @@ class TestAnimatedCanvasRendererHelpers:
         result = renderer._get_pixel_color_at_position(100, 100)
         assert result == (0, 0, 0)
 
-    def test_draw_pixel_cell_rgba(self):
-        """Test _draw_pixel_cell draws an RGBA pixel correctly."""
+    def test_a_translucent_cell_blends_over_the_checks_inside_its_cell_only(self):
+        """A translucent pixel's cell is its color over the check under it, opaque; nothing else."""
+        image = pygame.Surface((40, 40), pygame.SRCALPHA)
+        image.fill((*CHECKERBOARD_LIGHT, 255))
+
+        draw_color_over(image, color=(255, 0, 0, 128), rect=(10, 0, 10, 10))
+
+        inside = tuple(image.get_at((10, 0)))
+        assert inside[3] == 255
+        assert all(
+            abs(drawn - round((top * 128 + check * 127) / 255)) <= 1
+            for drawn, top, check in zip(inside[:3], (255, 0, 0), CHECKERBOARD_LIGHT, strict=True)
+        )
+        assert tuple(image.get_at((19, 9))) == inside
+        for outside in ((9, 0), (20, 0), (10, 10)):
+            assert tuple(image.get_at(outside)) == (*CHECKERBOARD_LIGHT, 255)
+
+    def test_an_rgb_cell_is_drawn_opaque_inside_its_cell_only(self):
+        """An RGB pixel covers its cell, fully opaque, and nothing past it."""
         image = pygame.Surface((40, 40), pygame.SRCALPHA)
 
-        AnimatedCanvasRenderer._draw_pixel_cell(image, (255, 0, 0, 128), (10, 0, 10, 10))
+        draw_color_over(image, color=(255, 0, 0), rect=(0, 10, 10, 10))
 
-        # The RGBA colour is written as is (alpha included) over the pixel's 10x10 cell only
-        assert tuple(image.get_at((10, 0))) == (255, 0, 0, 128)
-        assert tuple(image.get_at((19, 9))) == (255, 0, 0, 128)
-        assert tuple(image.get_at((9, 0))) == (0, 0, 0, 0)
-        assert tuple(image.get_at((20, 0))) == (0, 0, 0, 0)
-        assert tuple(image.get_at((10, 10))) == (0, 0, 0, 0)
-
-    def test_draw_pixel_cell_rgb(self):
-        """Test _draw_pixel_cell converts RGB to RGBA and draws."""
-        image = pygame.Surface((40, 40), pygame.SRCALPHA)
-
-        AnimatedCanvasRenderer._draw_pixel_cell(image, (255, 0, 0), (0, 10, 10, 10))
-
-        # An RGB colour is drawn fully opaque
         assert tuple(image.get_at((0, 10))) == (255, 0, 0, 255)
         assert tuple(image.get_at((9, 19))) == (255, 0, 0, 255)
         assert tuple(image.get_at((0, 9))) == (0, 0, 0, 0)
@@ -2500,22 +2503,25 @@ def _golden_state_static_fallback_on_small_cells():
 # transparent pixels began to show the checkerboard and opaque magenta to draw as a color: with
 # the magenta fill and the old skip rule patched back in, every digest equals the earlier
 # recording, so nothing else changed. The empty state's frame became the key at the same time
-# (it was RGB magenta, a color since version 2)
+# (it was RGB magenta, a color since version 2). Re-recorded again (2026-11-26) when translucent
+# pixels began to blend over the checkerboard (draw_color_over) instead of writing their alpha into
+# the image: with the old cell rule patched back in, every digest equals the earlier recording,
+# and only the states with translucent pixels showing changed
 CANVAS_REDRAW_GOLDEN_DIGESTS = {
     'empty': ('e51ce98bb3ac882ac39e9dbc428ef9f1dcd6a10e3df8e97e9fa3769303e42ba3'),
-    'painted': ('66b5ebd6c93dc3a4d895800c90ecea9978737c0aac654a52da1aa8e1dddc2962'),
-    'hovered': ('fd23a0b2563c992c2ad75464ff3822cb2eb77db41a202a902338a69bcc987bfb'),
-    'non_square_cells': ('fa0226ecf6cecfe8fb0cb7032e7679a94de4ffc5434d5803f233e543699389ec'),
+    'painted': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
+    'hovered': ('f86f46d937b8a3025f9c7c142b587e14ea2e607f9d24115bdc795a2176ff56ec'),
+    'non_square_cells': ('df6d3c1ea30b98044193e930a8160d2e8d35ef93c0e3e5f25f42b90ac6d89235'),
     'narrow_cells': ('4aaf7a89e2a4a3cf1f73f191aa38e115cacd7970e6fcaab6545f8d19f8ec4b68'),
     'single_column_cells': ('5ad241ae8ec60f52ae011a795007f54da32ed408c6d2022e26e2a116df8fe8e2'),
-    'without_grid': ('b9ca18e42d3a05c5401b7a43343a23e6614653aea182440f08c39b69ee182fbd'),
-    'onion_skinned': ('7210287c1c4dc8478bc875c2e52a209b85a1170fc471b99e145d293376f0e496'),
-    'onion_skinning_off': ('66b5ebd6c93dc3a4d895800c90ecea9978737c0aac654a52da1aa8e1dddc2962'),
-    'controllers': ('7a3488b42e427551536a9e75f4f700e7025304bda782ebb4ef22498d952e4034'),
+    'without_grid': ('9bf147f6dd06e7924a60012ad5627ee5f0b2cc0628615faed4573aefa1c98b32'),
+    'onion_skinned': ('ecd858ca60d2233a0128bb69e4ba9ed407d284573b52916e42b4886f508efb3a'),
+    'onion_skinning_off': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
+    'controllers': ('2f0c614b2357c0a4f6434dcfb085d6dadb71fe2b1aada33bbf2566c99858469e'),
     'frame_hidden': ('c3990c50fca4114e76be71362242db674c8fc6b14735c89f896a805b8507c196'),
     'static_fallback': ('992943b379283d59b18526400f7c7206ece2675f83e2f44a072b59b7ad14d1be'),
     'controllers_on_small_cells': (
-        'e214808bc9d054e8a32a9ad32a780132ba2d1d36c06c9f9baf0b1b8f53a471a4'
+        'e836563c6fe51d95b7943357236f2765558a939ceb82afbd948fe659167e4d9c'
     ),
     'static_fallback_on_small_cells': (
         '82c2611ccc93ba73a8725ab372bf28cada9919022dae9da1ee62fcf2611a2ac1'
@@ -2561,6 +2567,24 @@ class TestCanvasRedrawGoldens:
 
         assert _redrawn_canvas_digest(canvas) == CANVAS_REDRAW_GOLDEN_DIGESTS[state_name]
 
+    def test_the_static_fallback_blends_a_translucent_pixel_over_the_checkerboard(self):
+        """The static path draws each pixel by the same rule: translucent ones blend, opaque."""
+        canvas = _golden_state_static_fallback()
+        canvas.parent_scene = _golden_controller_scene(controllers=[])
+        canvas.pixels = [(10, 200, 10, 128)] * 64
+
+        canvas.force_redraw()
+
+        inset = canvas.border_thickness
+        cell = {
+            tuple(canvas.image.get_at((x, y)))
+            for x in range(inset, canvas.pixel_width - inset)
+            for y in range(inset, canvas.pixel_height - inset)
+        }
+        assert {rgba[3] for rgba in cell} == {255}
+        assert (10, 200, 10, 255) not in cell
+        assert len({rgba[:3] for rgba in cell}) == 2  # the color over each of the two checks
+
     def test_redraw_is_repeatable(self):
         """Redrawing twice in a row draws the same pixels (nothing carries over wrongly)."""
         canvas = _golden_state_controllers()
@@ -2570,20 +2594,21 @@ class TestCanvasRedrawGoldens:
         assert _redrawn_canvas_digest(canvas) == first_digest
 
     def test_redraw_draws_the_grid_as_lines_not_cell_outlines(self, mocker):
-        """A 32x32 canvas redraw draws one rect per painted pixel and fills each grid line once.
+        """A 32x32 canvas redraw draws each pixel once and fills each grid line once.
 
-        Before, every pixel's cell got its own outline (1,024 draw.rect calls per redraw).
+        Before, every pixel's cell got its own outline (1,024 draw.rect calls per redraw). Each
+        pixel is drawn over the checkerboard by draw_color_over; no cell gets an outline.
         """
         canvas = _golden_canvas(pixels_across=32, pixels_tall=32, pixel_width=10, pixel_height=10)
         assert canvas.border_thickness == 1
         frame_pixels = canvas.animated_sprite._animations['golden'][0].pixels
-        # Only alpha 0 hides (sprite format version 2): every other pixel is drawn
-        painted_pixel_count = sum(1 for pixel in frame_pixels if not is_color_transparent(pixel))
+        draw_color_over_spy = mocker.spy(canvas_interfaces_module, 'draw_color_over')
         draw_rect_spy = mocker.spy(pygame.draw, 'rect')
 
         canvas.force_redraw()
 
-        assert draw_rect_spy.call_count == painted_pixel_count
+        assert draw_color_over_spy.call_count == len(frame_pixels)
+        assert draw_rect_spy.call_count == 0
 
     def test_redraw_looks_controllers_up_once_not_per_pixel(self, mocker):
         """The controller scene is looked up a fixed number of times per redraw, not per pixel."""

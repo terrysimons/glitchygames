@@ -9,6 +9,7 @@ import pytest
 
 from glitchygames.events.base import HashableEvent
 from glitchygames.ui import ColorChannel, ColorWellSprite, SliderSprite
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
 # Test constants to avoid magic values
 TEST_X_POS = 10
@@ -52,6 +53,26 @@ def _key_down(key, *, unicode=''):
         HashableEvent: The event.
     """
     return HashableEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
+
+
+def _is_drawn_over_a_check(rgb, color):
+    """Return whether an RGB color is the color blended over either check, at its alpha.
+
+    SDL's blend rounds each channel its own way, so a channel may be one level off the exact
+    blend, color * alpha / 255 + check * (255 - alpha) / 255.
+
+    Returns:
+        bool: Whether it is.
+
+    """
+    alpha = color[3]
+    return any(
+        all(
+            abs(drawn - round((top * alpha + under * (255 - alpha)) / 255)) <= 1
+            for drawn, top, under in zip(rgb, color[:3], check, strict=True)
+        )
+        for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+    )
 
 
 def _rgb_at(surface, position):
@@ -471,12 +492,35 @@ class TestColorWellSpriteFunctionality:
 
     def test_a_transparent_color_shows_the_checkerboard(self):
         """A color at alpha 0 (the eraser, the transparency key) draws a checkerboard."""
-        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
-
         color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
         color_well.active_color = (255, 0, 255, 0)
 
         assert self._well_interior_colors(color_well) == {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+
+    @pytest.mark.parametrize('alpha', [1, 128, 254])
+    def test_a_translucent_color_blends_over_the_checkerboard(self, alpha):
+        """A translucent color shows over the checks, opaque: nothing behind the well shows."""
+        color = (10, 200, 10, alpha)
+        color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
+        color_well.active_color = color
+        color_well.update()
+
+        drawn = {
+            tuple(color_well.image.get_at((x, y)))
+            for x in range(1, color_well.width - 1)
+            for y in range(1, color_well.height - 1)
+        }
+        assert {rgba[3] for rgba in drawn} == {255}
+        assert all(_is_drawn_over_a_check(rgba[:3], color) for rgba in drawn), drawn
+        # Both checks show through, unless near alpha 255 they blend to the same color
+        light, dark = (
+            tuple(
+                round((top * alpha + under * (255 - alpha)) / 255)
+                for top, under in zip(color[:3], check)
+            )
+            for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+        )
+        assert len(drawn) == len({light, dark})
 
     def test_opaque_magenta_shows_magenta(self):
         """Opaque magenta is a color: the well is all magenta."""
@@ -584,8 +628,8 @@ class TestColorWellSpriteFunctionality:
             color_well.image, (TEST_COLOR_WELL_WIDTH // 2, TEST_COLOR_WELL_HEIGHT // 2)
         ) == (255, 0, 0)
 
-    def test_color_well_draws_its_alpha(self):
-        """The colour well's image carries the colour's alpha (its surface has per-pixel alpha)."""
+    def test_color_well_shows_its_alpha_over_the_checkerboard(self):
+        """A translucent colour shows over the checks: opaque, blended at the colour's alpha."""
         color_well = ColorWellSprite(
             x=TEST_COLOR_WELL_X,
             y=TEST_COLOR_WELL_Y,
@@ -597,7 +641,9 @@ class TestColorWellSpriteFunctionality:
 
         color_well.update()
 
-        assert tuple(color_well.image.get_at((5, 5))) == (10, 20, 30, 128)
+        drawn = tuple(color_well.image.get_at((5, 5)))
+        assert drawn[3] == 255
+        assert _is_drawn_over_a_check(drawn[:3], (10, 20, 30, 128))
 
     def test_color_well_initial_color(self):
         """Test ColorWellSprite initial color values."""

@@ -815,6 +815,29 @@ class TestThumbnailsShowTransparencyByAlpha:
 
         assert self._thumbnail_center_color(real_editor) == (255, 0, 255)
 
+    def test_a_translucent_frame_blends_over_the_checkerboard(self, real_editor):
+        """A frame painted at alpha 128 shows its color over the checks, opaque in the thumbnail."""
+        from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+        color = (10, 200, 10, 128)
+        real_editor.on_new_file_event('2x2')
+        self._paint_whole_frame(real_editor, color)
+        animation = real_editor.canvas.current_animation
+        film_strip_sprite = real_editor.film_strip_sprites[animation]
+        film_strip_sprite.force_redraw()
+        center = real_editor.film_strips[animation].frame_layouts[animation, 0].center
+
+        drawn = tuple(film_strip_sprite.image.get_at(center))
+        blends = [
+            tuple(round((top * 128 + under * 127) / 255) for top, under in zip(color[:3], check))
+            for check in (CHECKERBOARD_LIGHT, CHECKERBOARD_DARK)
+        ]
+        assert drawn[3] == 255
+        assert any(
+            all(abs(channel - want) <= 1 for channel, want in zip(drawn[:3], blend, strict=True))
+            for blend in blends
+        ), (drawn, blends)
+
     def test_a_transparent_frame_shows_the_checkerboard(self, real_editor):
         """A new frame (every pixel the key) shows the checkerboard, not magenta."""
         from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT

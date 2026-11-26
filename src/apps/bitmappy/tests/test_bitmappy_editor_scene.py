@@ -3493,6 +3493,45 @@ def _cell_rgb_colors(editor, *, x, y):
     }
 
 
+def _cell_rgba_colors(editor, *, x, y):
+    """Return every RGBA color the canvas image holds inside a pixel's cell, its outline excluded.
+
+    Returns:
+        set[tuple[int, int, int, int]]: The colors.
+
+    """
+    canvas = editor.canvas
+    left, top = x * canvas.pixel_width, y * canvas.pixel_height
+    inset = canvas.border_thickness
+    return {
+        tuple(canvas.image.get_at((cell_x, cell_y)))
+        for cell_x in range(left + inset, left + canvas.pixel_width - inset)
+        for cell_y in range(top + inset, top + canvas.pixel_height - inset)
+    }
+
+
+def assert_blended_over_the_checks(*, drawn, color):
+    """Assert the drawn RGB colors are the color over each check at its alpha, within rounding.
+
+    SDL's blend rounds each channel its own way, so a channel may be one level off the exact
+    blend, color * alpha / 255 + check * (255 - alpha) / 255.
+    """
+    alpha = color[3]
+    expected = {
+        tuple(
+            round((channel * alpha + check_channel * (255 - alpha)) / 255)
+            for channel, check_channel in zip(color[:3], check, strict=True)
+        )
+        for check in CHECKERBOARD_COLORS
+    }
+    assert len(drawn) == len(expected)
+    for drawn_color in drawn:
+        assert any(
+            all(abs(a - b) <= 1 for a, b in zip(drawn_color, blended, strict=True))
+            for blended in expected
+        ), (drawn_color, expected)
+
+
 def _press_key(editor, key):
     """Press one key, with no modifier, in the editor."""
     from glitchygames import events
@@ -3609,6 +3648,18 @@ class TestTransparentPixelsShowACheckerboard:
         real_editor.canvas.force_redraw()
 
         assert _cell_rgb_colors(real_editor, x=0, y=0) == CHECKERBOARD_COLORS
+
+    @pytest.mark.parametrize('alpha', [0, 1, 128, 254, 255])
+    def test_a_pixel_draws_its_color_over_the_checkerboard_at_its_alpha(self, real_editor, alpha):
+        """Every cell pixel is the color blended over its check, opaque: nothing behind shows."""
+        color = (10, 200, 10, alpha)
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=1, y=1, color=color)
+        real_editor.canvas.force_redraw()
+
+        drawn = _cell_rgba_colors(real_editor, x=1, y=1)
+        assert {rgba[3] for rgba in drawn} == {255}
+        assert_blended_over_the_checks(drawn={rgba[:3] for rgba in drawn}, color=color)
 
 
 class TestCanvasRedrawInTheRealEditor:

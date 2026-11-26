@@ -1774,7 +1774,7 @@ class TestColorWellSpriteCoverage:
         assert color_well.alpha == 255
 
     def test_color_well_update(self):
-        """Test ColorWellSprite update draws a border and fills with the colour and its alpha."""
+        """Test ColorWellSprite update draws a border and the colour over the checkerboard."""
         color_well = ColorWellSprite(x=10, y=20, width=100, height=60, name='TestCW')
         color_well.active_color = (255, 0, 0, 100)
 
@@ -1782,8 +1782,11 @@ class TestColorWellSpriteCoverage:
 
         assert _rgb_at(color_well.image, (0, 0)) == (128, 128, 255)
         assert _rgb_at(color_well.image, (99, 59)) == (128, 128, 255)
-        # The colour keeps its alpha on the well's per-pixel-alpha image
-        assert tuple(color_well.image.get_at((50, 30))) == (255, 0, 0, 100)
+        # A translucent colour blends over the checks: opaque, between the colour and a check
+        drawn = tuple(color_well.image.get_at((50, 30)))
+        assert drawn[3] == 255
+        assert drawn[:3] != (255, 0, 0)
+        assert drawn[0] > drawn[1]
 
     def test_color_well_update_nested_sprites(self):
         """Test ColorWellSprite update_nested_sprites is a no-op."""

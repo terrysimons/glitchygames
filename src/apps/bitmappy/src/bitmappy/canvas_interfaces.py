@@ -18,7 +18,7 @@ from glitchygames import clock
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_color_transparent
-from glitchygames.ui.checkerboard import checkerboard_surface
+from glitchygames.ui.checkerboard import checkerboard_surface, draw_color_over
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -880,19 +880,6 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             )
         return frame_pixels
 
-    @staticmethod
-    def _draw_pixel_cell(
-        image: pygame.Surface,
-        pixel: tuple[int, ...],
-        cell: tuple[int, int, int, int],
-    ) -> None:
-        """Fill one pixel's cell with the pixel, an RGB pixel drawn opaque on the alpha surface."""
-        if len(pixel) == RGBA_COMPONENT_COUNT:
-            pygame.draw.rect(image, pixel, cell)
-        else:
-            # RGB pixel - convert to RGBA for alpha surface
-            pygame.draw.rect(image, (pixel[0], pixel[1], pixel[2], 255), cell)
-
     def _canvas_checkerboard(self) -> pygame.Surface:
         """Return the checkerboard under the canvas: two by two checks in every pixel's cell.
 
@@ -958,13 +945,11 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         image: pygame.Surface = self.canvas_sprite.image
         indicator_colors_by_pixel = self._controller_indicator_colors_by_pixel()
         cells = self._pixel_cells(len(frame_pixels))
-        draw_pixel_cell = self._draw_pixel_cell
 
         for pixel_index, pixel in enumerate(frame_pixels):
             cell = cells[pixel_index]
-            # Only alpha 0 hides: a transparent pixel leaves the checkerboard showing
-            if not is_color_transparent(pixel):
-                draw_pixel_cell(image, pixel, cell)
+            # Each pixel over the checkerboard at its alpha: alpha 0 leaves the checks showing
+            draw_color_over(image, color=pixel, rect=cell)
 
             # Draw plus sign indicator on top if a controller is on this pixel (even for
             # transparent pixels). Drawn right after its pixel, as an indicator on cells under
@@ -1058,9 +1043,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # Pixel, indicator and border are drawn cell by cell, in this order: an indicator on
         # cells under 4 pixels wide reaches past its cell, so the order decides what shows
         for pixel_index, (pixel, cell) in enumerate(zip(pixels, cells, strict=True)):
-            # Only alpha 0 hides: a transparent pixel leaves the checkerboard showing
-            if not is_color_transparent(pixel):
-                pygame.draw.rect(image, pixel, cell)
+            # Each pixel over the checkerboard at its alpha: alpha 0 leaves the checks showing
+            draw_color_over(image, color=pixel, rect=cell)
             # Draw plus sign indicator on top if a controller is on this pixel
             if indicator_colors_by_pixel and pixel_index in indicator_colors_by_pixel:
                 self._draw_plus_indicator(

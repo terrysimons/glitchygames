@@ -20,7 +20,7 @@ from glitchygames.opacity import make_opaque
 from glitchygames.sprites import (
     BitmappySprite,
 )
-from glitchygames.ui.checkerboard import checkerboard_surface
+from glitchygames.ui.checkerboard import checkerboard_surface, draw_color_over
 from glitchygames.ui.text_widgets import TextSprite
 
 if TYPE_CHECKING:
@@ -541,8 +541,9 @@ class ColorWellSprite(BitmappySprite):
         pygame.draw.rect(self.image, (128, 128, 255), Rect(0, 0, self.width, self.height), 1)
 
         interior = Rect(1, 1, self.width - 2, self.height - 2)
-        if self.alpha == 0:
-            # A transparent color (an eraser, the transparency key) shows the checkerboard
+        if self.alpha < MAX_COLOR_CHANNEL_VALUE:
+            # A color that is not opaque shows over the checkerboard: an alpha-0 one (the eraser,
+            # the transparency key) leaves only the checks, a translucent one blends over them
             self.image.blit(
                 checkerboard_surface(
                     size=interior.size,
@@ -550,10 +551,7 @@ class ColorWellSprite(BitmappySprite):
                 ),
                 interior.topleft,
             )
-            return
-
-        # Draw the color directly on the alpha-compatible surface
-        pygame.draw.rect(self.image, self.active_color, interior)
+        draw_color_over(self.image, color=self.active_color, rect=interior)
 
 
 class TabControlSprite(BitmappySprite):
