@@ -215,7 +215,7 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
     | An old file (version 0 or 1) | loads, with a logged warning naming the pair |
     | Saving an old file as version 2 | the second glyph of each pair, in file order, gets the nearest unused shade (one step on one channel), and the save reports what changed; nothing is merged |
     | Bitmappy painting | cannot create a duplicate: an existing color paints that entry, a new color adds an entry |
-    | An AI reply's last attempt | read by the one loader with its "load repaired" option (clean-up Task 5b; the owner's 2026-10-30 rule), which nudges duplicates apart the same way and reports them |
+    | An AI reply's last attempt | read by the one loader, which repairs and reports on every load (clean-up decisions: liberal in what we accept, conservative in what we send; the owner's 2026-10-30 rule), and nudges duplicates apart the same way and reports them |
     | Real repository sprites | the unique-color check fails; they are fixed at the source (Task 0) |
     | Listed legacy fixtures | exempt |
     | Magenta on any glyph other than `█` in an old file | treated as the key and converted to `█` on load |
@@ -2855,7 +2855,7 @@ Line numbers are the map's (2026-11-24).
 
 | Map entry | Verdict | What |
 |---|---|---|
-| AI: `src/glitchygames/ai/sprite_generator.py:40,64,124` (the prompt says `version = 1`) | change | the prompt names `CURRENT_SPRITE_FORMAT_VERSION` and shows the version 2 key (`█` with `alpha = 0`; today's line says "no alpha field", `:131-136`); it does not ask the model for light data (a later AI feature). **(owner, 2026-11-25) One path:** a reply is read by the one loader, its declared version deciding its rules (no header is version 0, where an opaque magenta `.` is the key; a reply declaring version 2 follows version 2, where it is a visible color); retries quote the loader's own refusal messages; the last attempt loads through the loader's "load repaired" option (clean-up Task 5b steps 2 and 3); duplicates and stray glyphs join that option in Task 1b (round 2 N5, round 4 R4-I2) |
+| AI: `src/glitchygames/ai/sprite_generator.py:40,64,124` (the prompt says `version = 1`) | change | the prompt names `CURRENT_SPRITE_FORMAT_VERSION` and shows the version 2 key (`█` with `alpha = 0`; today's line says "no alpha field", `:131-136`); it does not ask the model for light data (a later AI feature). **(owner, 2026-11-25) One path:** a reply is read by the one loader, its declared version deciding its rules (no header is version 0, where an opaque magenta `.` is the key; a reply declaring version 2 follows version 2, where it is a visible color); retries quote the loader's own refusal and repair messages; the last attempt is used as loaded, repaired, since every load repairs and reports (clean-up Task 5b steps 2 and 3); duplicates and stray glyphs join that option in Task 1b (round 2 N5, round 4 R4-I2) |
 | `ai_worker.py` `PIXEL_ROWS_CORRECTIONS` (~608-628) | remove | the AI's own repair layer goes (clean-up Task 5b step 3); its corrections are the loader's refusal messages |
 | `sprite_generator.py:248/:281` (examples RGB(A) only), `:483` | check only | the examples stay without light data; they come from Bitmappy's library (`training_library.py`), so after Task 0 they show `█` and a header (round 2 N6) |
 | `ai_console.py:362`, `events/sprite_spawn.py:78`, `sprites/spawned.py:62` | check only | pass the text through |
@@ -3162,9 +3162,10 @@ meet a writer that cannot write the data, or a save would drop what the load rea
   literal sprite format version (the scan scoped to sprite headers, M7); after step 1b, each
   writer's output with light data (engine save, PNG import, the AI writers) loads back unchanged.
 - **The AI path** (round 2 N5, round 4 R4-I2), in step 1b. Clean-up Task 5b already routes every
-  AI reply through the one loader and writer (the owner, 2026-11-25), with the last attempt loaded
-  through the loader's "load repaired" option (the owner's 2026-10-30 rule), and removes the AI's
-  own repair layer. This step adds two repairs to that option, so they serve every caller, never
+  AI reply through the one loader and writer (the owner, 2026-11-25); every load repairs and
+  reports (liberal in what we accept, conservative in what we send; the owner's 2026-10-30 rule
+  for the last attempt included), and the AI's own repair layer goes. This step adds two repairs
+  to the loader, so they serve every caller, never
   the AI alone: duplicates nudged apart one shade (the second glyph in file order), and each stray
   glyph added as an entry with a placeholder color (a free shade of mid-gray, unique in the
   palette, named in the repair report). The loader's refusal messages for both ("two glyphs share
