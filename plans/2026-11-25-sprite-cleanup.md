@@ -146,11 +146,11 @@ this task means exactly:
   frames), regenerable by running `--baseline` at commit e2fda3f47.
 - **The trial** (`trial-alpha-only.patch` beside it: the key at alpha 0 in the color map, and
   `is_color_transparent` by alpha only), measured and reverted:
-  - every golden replay and bundled demo passes (21 recordings); none is re-recorded;
+  - every golden replay and bundled demo passes (19 recordings); none is re-recorded;
   - the surface kinds are unchanged (1,115 keyed, 7,264 per-pixel alpha), and the engine
     benchmarks move within one run's spread; the one outlier (Bitmappy's demo restart, +9.1%)
     reran three times each way, alternating: 25.57 ms before, 25.50 ms after, so noise;
-  - 7,491 frames in 43 files change their default hitbox, none a declared one: the 34 mascot
+  - 7,490 frames in 43 files change their default hitbox, none a declared one: the 34 mascot
     sprites, paddleslap's `ball.toml`, Clockwork Keep's `tinker.toml`, Drawing Fire's
     `soldier.toml`, QuickLook's `slime-jump`, `slime-jump-alpha`, `soldier` and `ragged-animated`
     (both copies), and `tests/fixtures/sprites/foo2.toml`; the affected games' tests all pass
@@ -161,7 +161,25 @@ this task means exactly:
     under the alpha rule it draws visible (QuickLook's `ragged-animated` frame 1, the only drawn
     change); step 2 fills it with `TRANSPARENCY_KEY_COLOR`.
 
-**Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1).**
+**Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1). Done** (6189fdbcd,
+with option A; c53971b4d fixed Bitmappy's library counts after the `slime_jump.toml` deletion).
+Measured: 7,492 default-hitbox changes in 45 files (the approved 43, plus QuickLook's
+`rows-edge-cases` in both copies, whose missing glyph now fits what was drawn), no drawn-pixel,
+surface-kind, declared-hitbox or load changes; all 19 recordings pass; option A builds frames 2.6x
+to 6.2x faster with identical pixels over every repository sprite. Rulings made while building it,
+for the owner:
+- the version 2 reading rules, the v1 to v2 migration and the color-key renames move to step 5's
+  flip (nothing declares version 2 before it);
+- static TOML sprites still collide as their whole frame (their frame image stays opaque; fitting
+  them was not on the approved list and needs its own measurement and the owner's yes);
+- Bitmappy cannot yet paint a visible opaque magenta (a version 1 save writes it as the key) until
+  version 2;
+- QuickLook follows the alpha rule now (step 4's per-version split is unneeded while every file is
+  version 0 or 1);
+- a stale-golden check exists after all (`tests/test_quicklook_golden_frames.py`), and caught the
+  regenerated goldens.
+The original step text follows, for steps 3-5's reference.
+
 - **Files:** `src/glitchygames/sprites/sprite_toml.py` (version 2 known; `_version_one_to_two`
   registered in `SPRITE_FORMAT_MIGRATIONS`), `sprite_file_schema.py` (the version 2 rules),
   `pixel_utils.py`, `animated.py`, `color/constants.py`, `bitmappy_sprite.py`; Bitmappy's literals
@@ -289,8 +307,7 @@ this task means exactly:
 - **What:** the byte-identical pairs: Bitmappy's `slime_jump.toml`, a copy of `slime-jump.toml`, is
   deleted (the owner, 2026-11-26); the 6 QuickLook pairs (`Golden/` and `tools/fixtures/`) were
   audited (recommended: one copy, in `Golden/`, the only one QuickLook reads) and left as they are
-  while the owner decides, as is a pytest check that each `Golden/<name>.json` still equals
-  `dump_engine_frames.golden_json_text` (today nothing catches stale expected frames); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
+  while the owner decides (a stale-golden check already exists: `tests/test_quicklook_golden_frames.py`); a test pinning the `.gg.` separator with the 4 prefix pairs as cases (`brick_wall` and
   `brick_wall_grey`, `slime-jump` and `slime-jump-n-jiggle`). `[sprite] name` is decorative and
   need not equal the file stem (decided above). The rename itself is the light-data plan's Task 0a.
 
