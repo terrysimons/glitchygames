@@ -135,18 +135,31 @@ this task means exactly:
   names `profile` and `color_space`;
 - a sprite with no hitbox in its file collides as its visible pixels.
 
-**Step 1: measure first (no engine change).**
-- **Files:** a triage tool kept in the tree (proposal: `scripts/record_sprite_hitbox_baseline.py`,
-  the light-data plan's Task 0c moved here) and its committed output,
-  `tests/fixtures/sprite_hitbox_baseline.json`: for every actual sprite file and frame, the default
-  hitbox, whether the file declares one, and the frame image's bytes digest over black and over
-  white.
-- **Then a measured trial on a scratch commit** (never merged): step 2's engine change applied,
-  `uv run glitchygames verify` and the hitbox tool rerun. The report lists each hitbox that
-  changes (today's survey: 54 animated and 29 static sprites declare none; paddleslap's ball and
-  paddles, Clockwork Keep's cogs and platforms, the owls, the firefly, Drawing Fire's soldier) and
-  each golden replay or bundled demo that diverges, with the frame and the sprite that caused it.
-- **Gate:** the owner reads the report and says yes before step 2 re-records anything.
+**Step 1: measure first (no engine change). Done** (31deb1b38; the owner's yes, 2026-11-26).
+- **Built:** `glitchygames.testing.sprite_baseline` (per frame: the hitbox the sprite collides
+  with, whether the file declares it, the surface kind, digests of the drawn frame over black and
+  white; frozen pydantic models written as TOML through tomlkit; `differences()` lists every
+  change), and `scripts/audit_hitboxes.py --baseline` / `--compare` over every tracked sprite
+  file, reporting the keyed and per-pixel-alpha frame counts.
+- **The baseline** stays out of git (the owner: "Yes", 2026-11-26), at
+  `.ledger/triage-tools/sprite-hitbox-baseline/baseline-e2fda3f47.toml` (1.6 MB; 183 files, 8,379
+  frames), regenerable by running `--baseline` at commit e2fda3f47.
+- **The trial** (`trial-alpha-only.patch` beside it: the key at alpha 0 in the color map, and
+  `is_color_transparent` by alpha only), measured and reverted:
+  - every golden replay and bundled demo passes (21 recordings); none is re-recorded;
+  - the surface kinds are unchanged (1,115 keyed, 7,264 per-pixel alpha), and the engine
+    benchmarks move within one run's spread; the one outlier (Bitmappy's demo restart, +9.1%)
+    reran three times each way, alternating: 25.57 ms before, 25.50 ms after, so noise;
+  - 7,491 frames in 43 files change their default hitbox, none a declared one: the 34 mascot
+    sprites, paddleslap's `ball.toml`, Clockwork Keep's `tinker.toml`, Drawing Fire's
+    `soldier.toml`, QuickLook's `slime-jump`, `slime-jump-alpha`, `soldier` and `ragged-animated`
+    (both copies), and `tests/fixtures/sprites/foo2.toml`; the affected games' tests all pass
+    (the owner: "Ok", 2026-11-26);
+  - 27 engine unit tests fail, each pinning the old rule (opaque magenta is the key; the key
+    saved without alpha); step 2 rewrites them to the new rule;
+  - **a bug the trial found:** a glyph missing from `[colors]` is filled with opaque magenta, so
+    under the alpha rule it draws visible (QuickLook's `ragged-animated` frame 1, the only drawn
+    change); step 2 fills it with `TRANSPARENCY_KEY_COLOR`.
 
 **Step 2: the engine reads by alpha (`CURRENT_SPRITE_FORMAT_VERSION` stays 1).**
 - **Files:** `src/glitchygames/sprites/sprite_toml.py` (version 2 known; `_version_one_to_two`
@@ -185,6 +198,9 @@ this task means exactly:
   `12-bit RGB`, `9-bit RGB`, `6-bit RGB`, `NES palette`, `1-bit mono`, `2-bit mono`, `4-bit mono`;
   each later palette adds its name to the one list). Whether colors fit the budget or the palette is
   not checked in this task.
+- **Missing glyphs:** a glyph not in `[colors]` (an old file's stray glyph, or padding) is
+  filled with `TRANSPARENCY_KEY_COLOR`, never opaque magenta (found by step 1's trial); a test
+  loads QuickLook's `ragged-animated` and finds frame 1 drawn as today.
 - **Drawing:** `is_color_transparent(color)` is true for alpha 0 only. `_create_surface_from_toml_pixels`
   keeps its two kinds of frame: per-pixel alpha when a pixel is translucent, otherwise the opaque
   surface (`OPAQUE_FRAME_MASKS`, BUGS.md #254) with a color key chosen per frame: magenta when the
