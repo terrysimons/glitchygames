@@ -129,11 +129,36 @@ def colour_fingerprint(*, color: tuple[int, int, int], size: tuple[int, int]) ->
     )
 
 
+# Every recording variable the module reads: its constants named in this prefix, so one added
+# later is cleared too. A run outside CI exports the drawing-only one for its whole process
+# (tests/driver_comparison.py), and an in-process inner run naming this process as owner reads it
+RECORDING_VARIABLE_PREFIX = 'GLITCHYGAMES_FRAME_FINGERPRINTS'
+RECORDING_VARIABLES = tuple(
+    sorted(
+        value
+        for name, value in vars(frame_fingerprints).items()
+        if name.endswith('_VARIABLE')
+        and isinstance(value, str)
+        and value.startswith(RECORDING_VARIABLE_PREFIX)
+    )
+)
+
+
 @pytest.fixture(autouse=True)
 def no_recording_variables(monkeypatch: pytest.MonkeyPatch) -> None:
     """Clear the recording variables a comparing run sets (in-process runs here read them)."""
-    for name in (FINGERPRINTS_VARIABLE, SEED_VARIABLE, OWNER_VARIABLE):
+    for name in RECORDING_VARIABLES:
         monkeypatch.delenv(name, raising=False)
+
+
+def test_every_recording_variable_is_cleared_before_each_test():
+    """The clearing fixture covers all four recording variables, drawing-only among them."""
+    assert RECORDING_VARIABLES == (
+        FINGERPRINTS_VARIABLE,
+        frame_fingerprints.DRAWING_ONLY_VARIABLE,
+        OWNER_VARIABLE,
+        SEED_VARIABLE,
+    )
 
 
 @pytest.fixture

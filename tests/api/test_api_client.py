@@ -27,6 +27,7 @@ from glitchygames.api.client import (
 )
 from glitchygames.exit_codes import ExitCode
 from glitchygames.services import AIProviderError
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from tests.services.stand_in_ai_client import FakeAIClient
 
 
@@ -274,8 +275,10 @@ blue = 0
 
     def test_display_refuses_a_sprite_header_it_cannot_read_without_crashing(self, capsys):
         """A newer file is not previewed as if it were old: the preview logs and prints nothing."""
+        newer_version = CURRENT_SPRITE_FORMAT_VERSION + 1
         display_sprite_ascii(
-            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "x"\npixels = "#"\n'
+            f'[glitchygames]\nkind = "sprite"\nversion = {newer_version}\n\n'
+            '[sprite]\nname = "x"\npixels = "#"\n'
         )
 
         assert 'Sprite Preview' not in capsys.readouterr().out
