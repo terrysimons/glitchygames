@@ -24,7 +24,6 @@ from bitmappy.constants import (
     DEBUG_LOG_FIRST_N_PIXELS,
     HAT_INPUT_MAGNITUDE_THRESHOLD,
     LARGE_SPRITE_DIMENSION,
-    MAGENTA_TRANSPARENT,
     MAX_COLOR_VALUE,
     MAX_COLORS_FOR_AI_TRAINING,
     MAX_PIXELS_ACROSS,
@@ -50,10 +49,6 @@ from bitmappy.models import (
 
 class TestConstants:
     """Test that all bitmappy constants have expected values."""
-
-    def test_magenta_transparent_value(self):
-        """Test magenta transparency color constant."""
-        assert MAGENTA_TRANSPARENT == (255, 0, 255)
 
     def test_transparent_glyph_is_block_character(self):
         """Test transparent glyph is the block character."""

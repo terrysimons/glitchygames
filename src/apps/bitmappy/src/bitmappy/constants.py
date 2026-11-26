@@ -11,7 +11,6 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
 LOG = logging.getLogger('game.tools.bitmappy')
 
 # Transparency
-MAGENTA_TRANSPARENT = (255, 0, 255)  # Magenta color used for transparency
 TRANSPARENT_GLYPH = '█'  # Block character used for transparent pixels
 
 # Sprite dimensions

@@ -29,7 +29,6 @@ from glitchygames.ui import (
 from .animated_canvas import AnimatedCanvasSprite
 from .constants import (
     LOG,
-    MAGENTA_TRANSPARENT,
     MIN_FILM_STRIPS_FOR_PANEL_POSITIONING,
     MIN_PIXEL_DISPLAY_SIZE,
 )
@@ -242,7 +241,7 @@ class EditorSetup:
         """
         # Create single test frame with SRCALPHA for per-pixel alpha support
         surface1 = pygame.Surface((pixels_across, pixels_tall), pygame.SRCALPHA)
-        surface1.fill(MAGENTA_TRANSPARENT)  # Magenta frame (transparent)
+        surface1.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
         frame1 = SpriteFrame(surface1)
         frame1.pixels = [TRANSPARENCY_KEY_COLOR] * (pixels_across * pixels_tall)
 

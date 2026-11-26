@@ -76,11 +76,8 @@ class TestPixelSaving:
 
         unique_colors = collect_unique_colors_from_pixels(test_pixels)
 
-        assert (255, 0, 0) in unique_colors, 'Should include red'
-        assert (0, 255, 0) in unique_colors, 'Should include green'
-        assert (0, 0, 255) in unique_colors, 'Should include blue'
-        assert (255, 255, 0) in unique_colors, 'Should include yellow'
-        assert (255, 0, 255) in unique_colors, 'Should include magenta'
+        # Each color keeps its alpha; opaque magenta is a color like the others (format version 2)
+        assert unique_colors == set(test_pixels)
         assert len(unique_colors) == 5, f'Expected 5 unique colors, got {len(unique_colors)}'
 
     def test_pixel_format_detection(self):

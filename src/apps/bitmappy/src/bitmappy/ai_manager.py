@@ -44,7 +44,6 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_transparency_key_form
-from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import write_sprite_toml
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
@@ -58,18 +57,12 @@ from .constants import (
     AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT,
     AI_VALIDATION_MAX_RETRIES,
     DEBUG_LOG_FIRST_N_PIXELS,
-    MAGENTA_TRANSPARENT,
-    MAX_COLORS_FOR_AI_TRAINING,
-    TRANSPARENT_GLYPH,
 )
 from .models import AIRequest, AIRequestState, AIResponse, MockEvent
 from .toml_processing import (
-    build_color_to_glyph_mapping,
-    build_pixel_string_from_pixels,
-    collect_unique_colors_from_pixels,
     normalize_toml_data,
     parse_toml_robustly,
-    quantize_colors_if_needed,
+    sprite_text_from_pixels,
 )
 from .training_library import TRAINING_FORMAT, ai_training_library
 
@@ -1068,68 +1061,16 @@ class AIManager:
             TOML content string
 
         """
-        width = self.editor.canvas.pixels_across
-        height = self.editor.canvas.pixels_tall
-
-        unique_colors = collect_unique_colors_from_pixels(pixels)
-
-        if force_single_char_glyphs and len(unique_colors) > MAX_COLORS_FOR_AI_TRAINING:
-            self.log.info('Quantizing %s colors down to 64 for AI training', len(unique_colors))
-            unique_colors = quantize_colors_if_needed(
-                unique_colors,
-                has_transparency=False,
-                max_colors=64,
-                log=self.log,
-            )
-
-        color_to_glyph = build_color_to_glyph_mapping(
-            unique_colors,
-            has_transparency=False,
+        # The one path from pixels to sprite text, shared with the PNG import: only alpha 0
+        # becomes the key, every other pixel keeps its color and alpha
+        return sprite_text_from_pixels(
+            pixels,
+            width=self.editor.canvas.pixels_across,
+            height=self.editor.canvas.pixels_tall,
+            name='current_frame',
             force_single_char_glyphs=force_single_char_glyphs,
             log=self.log,
         )
-
-        sorted_colors = sorted(color_to_glyph.keys())
-
-        pixel_string = build_pixel_string_from_pixels(
-            pixels,
-            width,
-            height,
-            color_to_glyph,
-            sorted_colors,
-            force_single_char_glyphs=force_single_char_glyphs,
-        )
-
-        # Generate color definitions using the consistent mapping (every color is an
-        # RGB tuple: collect_unique_colors_from_pixels keeps three components)
-        # Past the glyph limit, build_color_to_glyph_mapping gives a color the glyph of its
-        # closest mapped color, so several colors can share a glyph: write each glyph's table
-        # once, with the color that owns it (the first in sorted order), or the TOML declares a
-        # table twice and cannot be parsed (BUGS.md #171)
-        color_definitions: dict[str, dict[str, int]] = {}
-        for color in sorted_colors:
-            glyph: str = color_to_glyph[color]
-            if glyph in color_definitions:
-                continue
-            color_definitions[glyph] = {
-                'red': int(color[0]),
-                'green': int(color[1]),
-                'blue': int(color[2]),
-            }
-
-        # Always ensure block character is mapped to magenta for transparency
-        if MAGENTA_TRANSPARENT in color_to_glyph:
-            color_definitions[TRANSPARENT_GLYPH] = {'red': 255, 'green': 0, 'blue': 255}
-
-        # Written by the engine's one writer: the canvas loaded as a sprite and written back, so
-        # the text is exactly what the engine writes for it (sprite clean-up Task 5b step 3)
-        frame_text = write_sprite_toml(
-            data={
-                'sprite': {'name': 'current_frame', 'pixels': f'{pixel_string}\n'},
-                'colors': color_definitions,
-            }
-        )
-        return sprite_to_text(sprite=sprite_from_text(text=frame_text, source_name='current_frame'))
 
     def _get_glyph_for_color(self, color: tuple[int, int, int] | int) -> str:
         """Get a glyph for a specific color.

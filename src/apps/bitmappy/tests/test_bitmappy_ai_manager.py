@@ -34,13 +34,13 @@ from bitmappy.ai_manager import (
 from bitmappy.ai_worker import run_ai_worker_process
 from bitmappy.constants import (
     AI_VALIDATION_MAX_RETRIES,
-    MAGENTA_TRANSPARENT,
     TRANSPARENT_GLYPH,
 )
 from bitmappy.models import AIRequest, AIRequestState, AIResponse
 from glitchygames import ai_link, feature_flags
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
 from glitchygames.audio import reserve_inner_game_channels
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
 from glitchygames.inner_game import InnerGame
@@ -653,7 +653,7 @@ class TestGatherTrainingExamplesFromFrame:
         """An all-magenta frame falls back to the training examples."""
         training_examples = [{'name': 'tree'}]
         use_training_library(mocker, examples=training_examples)
-        canvas = FakeCanvas(pixels=[MAGENTA_TRANSPARENT] * 4)
+        canvas = FakeCanvas(pixels=[TRANSPARENCY_KEY_COLOR] * 4)
 
         examples = AIManager(_editor(canvas=canvas))._gather_training_examples_from_frame('tree')  # type: ignore[arg-type]
 
@@ -1405,8 +1405,8 @@ class TestCheckCurrentFrameHasContent:
         ('pixels', 'has_content'),
         [
             ([], False),
-            ([MAGENTA_TRANSPARENT, (255, 0, 255, 255)], False),
-            ([MAGENTA_TRANSPARENT, (0, 0, 0)], True),
+            ([TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255)], False),
+            ([TRANSPARENCY_KEY_COLOR, (0, 0, 0)], True),
             ([(1, 2, 3)] * 8, True),
             ([(5,)], True),
         ],
@@ -1547,9 +1547,9 @@ class TestGenerateFrameTomlContent:
             'version': CURRENT_SPRITE_FORMAT_VERSION,
         }
 
-    def test_magenta_also_defines_the_transparent_glyph(self):
+    def test_the_key_defines_the_transparent_glyph(self):
         """A frame with the key defines the transparency glyph as the key, magenta at alpha 0."""
-        pixels = [MAGENTA_TRANSPARENT, (0, 0, 0)]
+        pixels = [TRANSPARENCY_KEY_COLOR, (0, 0, 0)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
 
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
@@ -1559,7 +1559,7 @@ class TestGenerateFrameTomlContent:
 
     def test_the_frame_text_is_the_engine_writers_text(self):
         """The frame is the engine writer's text: its loaded sprite writes it back unchanged."""
-        pixels = [MAGENTA_TRANSPARENT, (0, 0, 0), (255, 0, 0), (255, 0, 0)]
+        pixels = [TRANSPARENCY_KEY_COLOR, (0, 0, 0), (255, 0, 0), (255, 0, 0)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=2)
 
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
@@ -1571,8 +1571,8 @@ class TestGenerateFrameTomlContent:
         pixels = [(0, 0, 0), (1, 1, 1)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
         mocker.patch(
-            'bitmappy.ai_manager.build_color_to_glyph_mapping',
-            return_value={(0, 0, 0): 'a', (1, 1, 1): 'a'},
+            'bitmappy.toml_processing.build_color_to_glyph_mapping',
+            return_value={(0, 0, 0, 255): 'a', (1, 1, 1, 255): 'a'},
         )
 
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
@@ -1581,6 +1581,31 @@ class TestGenerateFrameTomlContent:
             'a': {'red': 0, 'green': 0, 'blue': 0},
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
+
+    def test_only_alpha_zero_becomes_the_key_and_every_other_pixel_keeps_its_color(self):
+        """Opaque magenta stays visible, any alpha-0 pixel is the key, partial alpha is kept.
+
+        Sprite format version 2: only alpha 0 hides. The frame writer used to key colors by red,
+        green and blue alone, so opaque magenta became the key, an alpha-0 black pixel became
+        opaque black and a half-transparent pixel became opaque.
+        """
+        pixels = [(255, 0, 255, 255), (0, 0, 0, 0), TRANSPARENCY_KEY_COLOR, (10, 200, 10, 128)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=4, pixels_tall=1)
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
+
+        document = tomllib.loads(content)
+        colors = {
+            glyph: (color['red'], color['green'], color['blue'], color.get('alpha', 255))
+            for glyph, color in document['colors'].items()
+        }
+        assert [colors[glyph] for glyph in document['sprite']['pixels'].strip()] == [
+            (255, 0, 255, 255),
+            TRANSPARENCY_KEY_COLOR,
+            TRANSPARENCY_KEY_COLOR,
+            (10, 200, 10, 128),
+        ]
+        assert document['sprite']['pixels'].strip()[1:3] == '██'
 
     def test_canvas_without_a_size_gives_empty_content(self):
         """Without the canvas dimensions no TOML can be generated."""

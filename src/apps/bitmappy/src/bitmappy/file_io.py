@@ -8,28 +8,21 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import pygame
 
 from glitchygames.color import (
-    ALPHA_TRANSPARENCY_THRESHOLD,
     RGBA_COMPONENT_COUNT,
 )
 from glitchygames.input.state import current_input
 from glitchygames.output_files import write_text_whole
+from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
 from .models import MockEvent
-from .toml_processing import (
-    build_color_to_glyph_mapping,
-    generate_pixel_string,
-    generate_toml_content,
-    quantize_colors_if_needed,
-)
+from .toml_processing import sprite_text_from_pixels
 
 if TYPE_CHECKING:
-    import numpy as np
-
     from glitchygames import events
     from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -177,6 +170,9 @@ class FileIOManager:
     def _write_toml_from_png(self, file_path: str) -> str:
         """Convert a PNG file to a bitmappy TOML file next to it.
 
+        Every pixel keeps its color and alpha; only an alpha-0 pixel becomes the transparency
+        key (sprite format version 2), so an opaque magenta pixel stays visible magenta.
+
         Args:
             file_path: Path to the PNG file to convert.
 
@@ -185,54 +181,20 @@ class FileIOManager:
 
         """
         image, width, height = self._load_and_resize_png(file_path)
-        pixel_array: Any = pygame.surfarray.array3d(image)
-        self.log.info('Pixel array shape: %s', pixel_array.shape)
-
-        has_transparency, original_image = self._detect_png_transparency(image, file_path)
-        unique_colors, sample_count, transparent_pixels = self._sample_png_colors(
-            pixel_array,
-            width,
-            height,
-            has_transparency=has_transparency,
-            original_image=original_image,
-        )
-
-        if has_transparency:
+        # The engine's row-major reader, as a PNG dropped on the film strip is read
+        pixels = surface_rgba_pixels(surface=image)
+        transparent_pixels = sum(1 for pixel in pixels if pixel[3] == 0)
+        if transparent_pixels:
             self.log.info(
-                'Found %s transparent pixels, mapped to magenta (255, 0, 255)',
+                'Found %s transparent pixels (alpha 0), mapped to the transparency key',
                 transparent_pixels,
             )
-        self.log.info(
-            'Sampled %s pixels, found %s unique colors',
-            sample_count,
-            len(unique_colors),
-        )
 
-        unique_colors = quantize_colors_if_needed(
-            unique_colors,
-            has_transparency=has_transparency,
-            log=self.log,
-        )
-        color_mapping = build_color_to_glyph_mapping(
-            unique_colors,
-            has_transparency=has_transparency,
-            log=self.log,
-        )
-
-        pixel_string = generate_pixel_string(
-            pixel_array,
-            width,
-            height,
-            has_transparency=has_transparency,
-            original_image=original_image,
-            color_mapping=color_mapping,
-            log=self.log,
-        )
-
-        toml_content = generate_toml_content(
-            file_path,
-            pixel_string,
-            color_mapping,
+        toml_content = sprite_text_from_pixels(
+            pixels,
+            width=width,
+            height=height,
+            name=f'imported_from_{Path(file_path).stem}',
             log=self.log,
         )
         output_path = self._save_and_validate_toml(file_path, toml_content)
@@ -240,7 +202,7 @@ class FileIOManager:
         return str(output_path)
 
     def _load_and_resize_png(self, file_path: str) -> tuple[pygame.Surface, int, int]:
-        """Load a PNG image and resize it to match the canvas size.
+        """Load a PNG image, with its alpha, and resize it to match the canvas size.
 
         Args:
             file_path: Path to the PNG file.
@@ -263,7 +225,7 @@ class FileIOManager:
         else:
             self.log.info('No canvas found, using default size: 32x32')
 
-        # Check if image needs resizing to match canvas size
+        # Check if image needs resizing to match canvas size (scaling keeps each pixel's alpha)
         if width != canvas_width or height != canvas_height:
             self.log.info(
                 'Resizing image from %sx%s to %sx%s to match canvas',
@@ -276,104 +238,7 @@ class FileIOManager:
             width, height = canvas_width, canvas_height
             self.log.info('Resized image to %sx%s', width, height)
 
-        # Convert to RGB if needed, handling transparency
-        if image.get_flags() & pygame.SRCALPHA:
-            rgb_image = pygame.Surface((width, height))
-            rgb_image.fill((255, 255, 255))  # White background
-            rgb_image.blit(image, (0, 0))
-            image = rgb_image
-            self.log.info('Converted image with alpha channel to RGB')
-
         return image, width, height
-
-    def _detect_png_transparency(
-        self,
-        image: pygame.Surface,
-        file_path: str,
-    ) -> tuple[bool, pygame.Surface | None]:
-        """Detect whether the original PNG image has transparency.
-
-        The converted image has already been flattened onto white, so it never has an alpha
-        channel: the original file is checked instead (BUGS.md #92), and its alpha image is
-        scaled to the converted image's size so its pixels line up with the converted ones.
-
-        Args:
-            image: The converted (resized and flattened) RGB image surface.
-            file_path: Path to the original PNG file.
-
-        Returns:
-            Tuple of (has_transparency, original_image_with_alpha_or_None), the original image
-            at the converted image's size.
-
-        """
-        original_image = pygame.image.load(file_path)
-        if not (original_image.get_flags() & pygame.SRCALPHA):
-            return False, None
-        # An alpha channel alone is not transparency (paint programs export opaque RGBA files):
-        # transparent means a pixel _sample_png_colors would turn magenta
-        alpha_values: Any = pygame.surfarray.array_alpha(original_image)
-        if alpha_values.min() >= ALPHA_TRANSPARENCY_THRESHOLD:
-            return False, None
-
-        converted_size = image.get_size()
-        if original_image.get_size() != converted_size:
-            original_image = pygame.transform.scale(original_image, converted_size)
-        self.log.info(
-            'Image has transparency - will map transparent pixels to magenta (255, 0, 255)',
-        )
-        return True, original_image
-
-    def _sample_png_colors(
-        self,
-        pixel_array: np.ndarray[Any, Any],
-        width: int,
-        height: int,
-        *,
-        has_transparency: bool,
-        original_image: pygame.Surface | None,
-    ) -> tuple[set[tuple[int, int, int]], int, int]:
-        """Sample pixels from the image to find unique colors.
-
-        Args:
-            pixel_array: The numpy pixel array from the image.
-            width: Image width.
-            height: Image height.
-            has_transparency: Whether the image has transparency.
-            original_image: The original image with alpha channel, or None.
-
-        Returns:
-            Tuple of (unique_colors set, sample_count, transparent_pixel_count).
-
-        """
-        # Use a more efficient approach for large images
-        sample_step = max(1, (width * height) // 10000)  # Sample up to 10k pixels
-        self.log.info('Sampling every %s pixels for color analysis', sample_step)
-
-        unique_colors: set[tuple[int, int, int]] = set()
-        sample_count = 0
-        transparent_pixels = 0
-
-        for y in range(0, height, sample_step):
-            for x in range(0, width, sample_step):
-                r, g, b = pixel_array[x, y]
-                # Ensure we're working with Python ints, not numpy types
-                color = (int(r), int(g), int(b))
-                sample_count += 1
-
-                # Map transparent pixels to magenta. Only the transparent pixel's own color is
-                # replaced: discarding its flattened color (white) from the set would also
-                # drop an opaque pixel of that color sampled elsewhere
-                if (
-                    has_transparency
-                    and original_image is not None
-                    and original_image.get_at((x, y)).a < ALPHA_TRANSPARENCY_THRESHOLD
-                ):
-                    transparent_pixels += 1
-                    unique_colors.add((255, 0, 255))
-                else:
-                    unique_colors.add(color)
-
-        return unique_colors, sample_count, transparent_pixels
 
     # ──────────────────────────────────────────────────────────────────────
     # TOML saving and validation

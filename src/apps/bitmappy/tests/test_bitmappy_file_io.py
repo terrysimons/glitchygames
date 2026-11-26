@@ -44,6 +44,21 @@ def _write_png(*, path: Path, size: tuple[int, int], fill: tuple[int, ...]) -> P
     return path
 
 
+def _drawn_colors(*, sprite_text: str) -> list[tuple[int, int, int, int]]:
+    """Return every pixel's color as the sprite text declares it, alpha 255 when unwritten.
+
+    Returns:
+        The pixels' (red, green, blue, alpha) colors, row by row.
+
+    """
+    document = tomllib.loads(sprite_text)
+    colors = {
+        glyph: (color['red'], color['green'], color['blue'], color.get('alpha', 255))
+        for glyph, color in document['colors'].items()
+    }
+    return [colors[glyph] for glyph in document['sprite']['pixels'].replace('\n', '')]
+
+
 def _drop_event(*, file_path: Path | str) -> SimpleNamespace:
     """Build a drop event carrying a file path.
 
@@ -385,8 +400,8 @@ class TestConvertPngToBitmappy:
         assert len(rows) == 32
         assert all(row == '.' * 32 for row in rows)
 
-    def test_transparent_pixels_map_to_the_magenta_transparency_key(self, tmp_path, caplog):
-        """A transparent pixel becomes magenta, not the white the image is flattened onto (#92)."""
+    def test_transparent_pixels_map_to_the_transparency_key(self, tmp_path, caplog):
+        """An alpha-0 pixel becomes the key, never an opaque color (#92), and is counted."""
         png_path = tmp_path / 'alpha.png'
         surface = pygame.Surface((2, 1), pygame.SRCALPHA)
         surface.set_at((0, 0), (0, 0, 0, 0))
@@ -404,10 +419,10 @@ class TestConvertPngToBitmappy:
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             '.': {'red': 0, 'green': 0, 'blue': 0},
         }
-        assert 'Found 1 transparent pixels, mapped to magenta' in caplog.text
+        assert 'Found 1 transparent pixels (alpha 0), mapped to the transparency key' in caplog.text
 
     def test_opaque_white_next_to_a_transparent_pixel_stays_white(self, tmp_path):
-        """Transparent pixels flatten to white, but opaque white pixels keep their color."""
+        """An opaque white pixel next to a transparent one keeps its color."""
         png_path = tmp_path / 'white.png'
         surface = pygame.Surface((2, 1), pygame.SRCALPHA)
         surface.set_at((0, 0), (255, 255, 255, 255))
@@ -451,110 +466,39 @@ class TestConvertPngToBitmappy:
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
+    def test_only_alpha_zero_becomes_the_key_and_every_other_pixel_keeps_its_color(self, tmp_path):
+        """Opaque magenta stays a visible color, alpha 0 is the key, partial alpha is kept.
+
+        Sprite format version 2: only alpha 0 hides. The import used to flatten the image onto
+        white and key colors by red, green and blue alone, so opaque magenta became the key and
+        a half-transparent pixel became an opaque, whitened color.
+        """
+        png_path = tmp_path / 'four.png'
+        source_colors = [(255, 0, 255, 255), (0, 0, 0, 0), (200, 10, 10, 255), (10, 200, 10, 128)]
+        surface = pygame.Surface((4, 1), pygame.SRCALPHA)
+        for x, color in enumerate(source_colors):
+            surface.set_at((x, 0), color)
+        pygame.image.save(surface, str(png_path))
+        editor = SimpleNamespace(canvas=SimpleNamespace(pixels_across=4, pixels_tall=1))
+
+        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+
+        assert output_path is not None
+        sprite_text = Path(output_path).read_text(encoding='utf-8')
+        assert _drawn_colors(sprite_text=sprite_text) == [
+            (255, 0, 255, 255),
+            TRANSPARENCY_KEY_COLOR,
+            (200, 10, 10, 255),
+            (10, 200, 10, 128),
+        ]
+        assert tomllib.loads(sprite_text)['sprite']['pixels'][1] == '█'
+
     def test_unreadable_png_returns_none(self, tmp_path):
         """A file that pygame cannot load converts to nothing."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_bytes(b'\x00\x01')
 
         assert FileIOManager(SimpleNamespace())._convert_png_to_bitmappy(str(broken_png)) is None
-
-
-class TestDetectPngTransparency:
-    """Test _detect_png_transparency."""
-
-    def test_flattened_image_of_an_alpha_file_has_transparency(self, tmp_path):
-        """The flattened (opaque) image of an alpha file is transparent: the file decides (#92)."""
-        png_path = _write_png(path=tmp_path / 'alpha.png', size=(1, 1), fill=(5, 5, 5, 0))
-
-        has_transparency, original_image = FileIOManager(
-            SimpleNamespace()
-        )._detect_png_transparency(pygame.Surface((1, 1)), str(png_path))
-
-        assert has_transparency is True
-        assert original_image is not None
-        assert original_image.get_at((0, 0)).a == 0
-
-    def test_original_image_is_scaled_to_the_converted_size(self, tmp_path):
-        """The alpha image returned lines up with the resized image's pixels."""
-        png_path = _write_png(path=tmp_path / 'alpha.png', size=(4, 4), fill=(5, 5, 5, 0))
-
-        _, original_image = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((2, 3)),
-            str(png_path),
-        )
-
-        assert original_image is not None
-        assert original_image.get_size() == (2, 3)
-
-    def test_opaque_file_has_no_transparency(self, tmp_path):
-        """A file without an alpha channel is not transparent."""
-        png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(5, 5, 5))
-
-        result = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((1, 1)),
-            str(png_path),
-        )
-
-        assert result == (False, None)
-
-    def test_alpha_channel_with_only_opaque_pixels_has_no_transparency(self, tmp_path):
-        """An alpha channel alone is not transparency: no pixel is below the threshold.
-
-        Paint programs often export RGBA files whose pixels are all opaque, and a pygame
-        Surface takes the display's format, which has alpha on real video drivers (cocoa).
-        """
-        png_path = _write_png(path=tmp_path / 'opaque-rgba.png', size=(2, 2), fill=(5, 5, 5, 255))
-
-        result = FileIOManager(SimpleNamespace())._detect_png_transparency(
-            pygame.Surface((2, 2)),
-            str(png_path),
-        )
-
-        assert result == (False, None)
-
-
-class TestSamplePngColors:
-    """Test _sample_png_colors."""
-
-    def test_transparent_pixels_are_counted_and_replaced_by_magenta(self):
-        """With an alpha original, transparent pixels count and their color becomes magenta."""
-        image = pygame.Surface((2, 1))
-        image.set_at((0, 0), (255, 255, 255))
-        image.set_at((1, 0), (0, 0, 0))
-        original_image = pygame.Surface((2, 1), pygame.SRCALPHA)
-        original_image.set_at((0, 0), (255, 255, 255, 0))
-        original_image.set_at((1, 0), (0, 0, 0, 255))
-        pixel_array = pygame.surfarray.array3d(image)
-
-        unique_colors, sample_count, transparent_pixels = FileIOManager(
-            SimpleNamespace()
-        )._sample_png_colors(
-            pixel_array,
-            2,
-            1,
-            has_transparency=True,
-            original_image=original_image,
-        )
-
-        assert unique_colors == {(255, 0, 255), (0, 0, 0)}
-        assert sample_count == 2
-        assert transparent_pixels == 1
-
-    def test_large_images_are_sampled_sparsely(self):
-        """An image over 10k pixels is sampled with a step above one."""
-        image = pygame.Surface((200, 200))
-        pixel_array = pygame.surfarray.array3d(image)
-
-        _, sample_count, _ = FileIOManager(SimpleNamespace())._sample_png_colors(
-            pixel_array,
-            200,
-            200,
-            has_transparency=False,
-            original_image=None,
-        )
-
-        # step = 40000 // 10000 = 4, so 50 x 50 samples
-        assert sample_count == 2500
 
 
 class TestValidateTomlContent:
