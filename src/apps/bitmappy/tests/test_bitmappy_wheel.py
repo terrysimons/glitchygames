@@ -12,7 +12,8 @@ from glitchygames.process import OutputCapture, run_command
 # src/apps/bitmappy/tests/ -> the repository root, where `uv build --package` runs
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 # The sprite library's size when it moved with Bitmappy (2026-10-26)
-SPRITE_LIBRARY_FILE_COUNT = 71
+# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26)
+SPRITE_LIBRARY_FILE_COUNT = 70
 SPRITE_LIBRARY_WHEEL_DIRECTORY = 'bitmappy/resources/sprites/'
 RESOURCE_WHEEL_PATHS = ('bitmappy/resources/bitmappy.cfg', 'bitmappy/resources/bitmappy.png')
 # Building the member's wheel resolves its build backend: allow for a cold uv cache

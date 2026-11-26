@@ -8,7 +8,8 @@ import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR, utils
 
 # The sprite library's size when it moved with Bitmappy (2026-10-26)
-SPRITE_LIBRARY_FILE_COUNT = 71
+# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26)
+SPRITE_LIBRARY_FILE_COUNT = 70
 
 
 def test_the_sprite_library_is_package_data():

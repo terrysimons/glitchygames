@@ -24,7 +24,8 @@ MAX_REASONABLE_DIMENSION = 1000
 MAX_ASPECT_RATIO = 10.0
 MIN_ASPECT_RATIO = 0.1
 # The library's size when it moved with Bitmappy (2026-10-26)
-SPRITE_LIBRARY_FILE_COUNT = 71
+# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26)
+SPRITE_LIBRARY_FILE_COUNT = 70
 
 LOG = logging.getLogger(__name__)
 
