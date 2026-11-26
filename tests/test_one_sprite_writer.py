@@ -60,8 +60,9 @@ def one_writer_problems(*, files: list[Path]) -> list[str]:
             f'{path}:{node.lineno}: {target.id} is a repair table of its own; quote the '
             "loader's repairs (sprite_text.pixel_row_repairs_of_text)"
             for node in tree.body
-            if isinstance(node, ast.Assign)
-            for target in node.targets
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            # An annotated table (NAME: type = ...) is one too, so both forms are read
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
             if isinstance(target, ast.Name) and target.id.endswith(CORRECTIONS_SUFFIX)
         )
     return problems
@@ -78,7 +79,8 @@ def test_the_scan_finds_a_hand_writer_and_a_repair_table(tmp_path):
     planted.write_text(
         'from glitchygames.sprites import sprite_toml\n'
         'PIXEL_ROWS_CORRECTIONS = ()\n'
-        'text = sprite_toml.sprite_header_text()\n',
+        'text = sprite_toml.sprite_header_text()\n'
+        'ROW_CORRECTIONS: tuple[str, ...] = ()\n',
         encoding='utf-8',
     )
 
@@ -87,6 +89,7 @@ def test_the_scan_finds_a_hand_writer_and_a_repair_table(tmp_path):
     assert [problem.split(': ', 1)[0] for problem in problems] == [
         f'{planted}:3',
         f'{planted}:2',
+        f'{planted}:4',
     ]
 
 

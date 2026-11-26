@@ -6320,6 +6320,13 @@ class TestTransparencyFollowsAlpha:
         assert sprite.hitbox == pygame.Rect(1, 1, 1, 1)
         assert '[colors."."]' in sprite.to_text()
         assert '...\n.a.\n...' in sprite.to_text()
+        # An edit makes the save write every pixel by its color, not the loaded rows: the
+        # alpha-0 color still takes its own glyph, never the key's
+        frame = sprite.frames['idle'][0]
+        edited = list(frame.get_pixel_data())
+        edited[0] = (10, 20, 30, 255)
+        frame.set_pixel_data(edited)
+        assert 'a..\n.a.\n...' in sprite.to_text()
 
     def test_an_opaque_frame_drawing_magenta_keys_another_color(self):
         """A frame drawing opaque magenta (a color now) keeps it visible: the key moves."""
