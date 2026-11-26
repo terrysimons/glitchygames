@@ -48,6 +48,7 @@ from glitchygames.process import OutputCapture, run_command
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import sprite_header_text
 
 STATIC_SPRITE_TOML = (
@@ -955,7 +956,7 @@ class TestProcessAiResponse:
 
     @pytest.mark.usefixtures('live_run_with_the_ai_on')
     def test_bitmappy_retries_ragged_rows(self):
-        """Rows that need repair are retried with the equal-widths correction."""
+        """Rows that need repair are retried, quoting the loader's own repair message."""
         editor = _editor()
         manager = _manager_with_queues(editor)
         manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a red ball')
@@ -963,9 +964,7 @@ class TestProcessAiResponse:
         manager._process_ai_response('request-1', AIResponse(content=RAGGED_SPRITE_TOML))
 
         retry_request = manager.ai_request_queue.items[0]  # type: ignore[union-attr]
-        assert 'every row of a frame must have the same number of characters' in str(
-            retry_request.messages
-        )
+        assert 'sprite: row widths differ (1, 2)' in str(retry_request.messages)
         assert manager.pending_ai_requests['request-1'].retry_count == 1
 
     def test_bitmappy_loads_ragged_rows_after_last_retry(self):
@@ -1250,7 +1249,8 @@ class TestConstructTomlWithPreservedFormatting:
             {'sprite': {}},
         )
 
-        assert content == sprite_header_text() + '[sprite]\n'
+        # The engine writer's layout: the table, then the blank line every table ends with
+        assert content == sprite_header_text() + '[sprite]\n\n'
 
     def test_ai_rewrite_accepts_a_non_string_name(self):
         """An AI that writes name = 5 still gets a rewrite, as it did before escaping."""
@@ -1531,6 +1531,28 @@ class TestGenerateFrameTomlContent:
 
         colors = tomllib.loads(content)['colors']
         assert colors[TRANSPARENT_GLYPH] == {'red': 255, 'green': 0, 'blue': 255}
+
+    def test_the_frame_text_is_the_engine_writers_text(self):
+        """The frame is the engine writer's text: its loaded sprite writes it back unchanged."""
+        pixels = [MAGENTA_TRANSPARENT, (0, 0, 0), (255, 0, 0), (255, 0, 0)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=2)
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
+
+        assert content == sprite_to_text(sprite=sprite_from_text(text=content, source_name='frame'))
+
+    def test_a_glyph_two_colors_share_is_defined_once_with_the_first(self, mocker):
+        """Past the glyph limit two colors can share a glyph: it is defined once (BUGS.md #171)."""
+        pixels = [(0, 0, 0), (1, 1, 1)]
+        canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
+        mocker.patch(
+            'bitmappy.ai_manager.build_color_to_glyph_mapping',
+            return_value={(0, 0, 0): 'a', (1, 1, 1): 'a'},
+        )
+
+        content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
+
+        assert tomllib.loads(content)['colors'] == {'a': {'red': 0, 'green': 0, 'blue': 0}}
 
     def test_canvas_without_a_size_gives_empty_content(self):
         """Without the canvas dimensions no TOML can be generated."""

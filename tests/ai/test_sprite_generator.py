@@ -21,6 +21,13 @@ from glitchygames.ai.sprite_generator import (
     pixel_row_problems,
     validate_ai_response,
 )
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites.sprite_text import (
+    pixel_row_repairs_of_text,
+    sprite_from_text,
+    sprite_to_text,
+)
+from glitchygames.testing import sprite_files
 
 
 class TestSpriteGenerationMessages:
@@ -172,7 +179,8 @@ class TestTrainingExampleFormatting:
         result = format_training_example(example, include_raw=False)
 
         assert result.count('[[animation.frame]]') == 2
-        assert 'pixels = "BA"' in result
+        # The engine writer writes every pixels value as a block of rows
+        assert 'pixels = """\nBA\n"""' in result
 
     def test_alpha_sprite_formatting(self):
         """Test formatting includes alpha flag."""
@@ -1219,8 +1227,8 @@ class TestValidateAiResponsePixelRows:
 
     def test_frame_without_pixels_has_nothing_to_check(self):
         """A frame with no pixels key is left to the loader, which skips it."""
-        data = {'animation': [{'namespace': 'walk', 'frame': [{'frame_index': 0}]}]}
-        assert not pixel_row_problems(data)
+        content = '[[animation]]\nnamespace = "walk"\n\n[[animation.frame]]\nframe_index = 0\n'
+        assert not pixel_row_problems(content)
 
     @pytest.mark.parametrize(
         'content',
@@ -1244,8 +1252,57 @@ class TestValidateAiResponsePixelRows:
     )
     def test_wrong_shaped_toml_is_left_to_the_other_checks(self, content):
         """Tables where arrays belong (and the reverse) don't crash the row check."""
-        assert not pixel_row_problems(tomllib.loads(content))
+        assert not pixel_row_problems(content)
 
     def test_row_check_can_be_turned_off(self):
         """Bitmappy runs the row check itself, on what it loads."""
         assert validate_ai_response(RAGGED_ANIMATED_RESPONSE, check_pixel_rows=False) == (True, '')
+
+
+# One loader for every sprite text (plans/2026-11-25-sprite-cleanup.md, Task 5b step 3): an AI
+# reply is read by the loader, which repairs and reports; the AI path keeps no rules of its own
+RAGGED_REPLY = (
+    '[sprite]\nname = "ball"\npixels = """\nab\na\n"""\n\n'
+    '[colors."a"]\nred = 200\ngreen = 0\nblue = 0\n\n'
+    '[colors."b"]\nred = 0\ngreen = 0\nblue = 200\n'
+)
+DOT_KEY_REPLY = (
+    '[sprite]\nname = "dot"\npixels = """\n.a\n"""\n\n'
+    '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n\n'
+    '[colors."a"]\nred = 200\ngreen = 0\nblue = 0\n'
+)
+
+
+def test_a_reply_without_a_header_reads_its_opaque_magenta_dot_as_the_key():
+    """No header is version 0, where opaque magenta on any glyph is the transparency key."""
+    sprite = sprite_from_text(text=DOT_KEY_REPLY, source_name='the response')
+
+    assert next(iter(sprite.animations.values()))[0].get_pixel_data()[0] == TRANSPARENCY_KEY_COLOR
+
+
+def test_a_ragged_reply_is_reported_from_the_loaders_own_repairs():
+    """The repairs the AI path quotes are the loader's: the same list, labelled the same way."""
+    repairs = pixel_row_repairs_of_text(text=RAGGED_REPLY, source_name='the response')
+
+    assert repairs == (
+        'sprite: row widths differ (1, 2); short rows padded with transparent pixels to 2',
+    )
+    assert pixel_row_problems(RAGGED_REPLY) == f'{PIXEL_ROWS_ERROR_PREFIX}: {repairs[0]}'
+
+
+def test_the_same_ragged_text_in_the_repository_fails_the_sprite_checks(tmp_path):
+    """A repaired reply never lets a ragged file into the repository: the check names the repair."""
+    sprite_file = tmp_path / 'ball.toml'
+    sprite_file.write_text(RAGGED_REPLY, encoding='utf-8')
+
+    with pytest.raises(AssertionError, match='row widths differ'):
+        sprite_files.check_rows_have_equal_lengths(sprite_file=sprite_file)
+
+
+def test_a_repaired_reply_saves_clean():
+    """Conservative in what we send: the writer writes full rows, so the saved text needs none."""
+    sprite = sprite_from_text(text=RAGGED_REPLY, source_name='the response')
+
+    saved = sprite_to_text(sprite=sprite)
+
+    assert pixel_row_repairs_of_text(text=saved, source_name='saved') == ()

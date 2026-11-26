@@ -258,6 +258,12 @@ def test_transitions_survive_a_save_round_trip(sprite_file, tmp_path):
 
 @pytest.mark.usefixtures('display')
 @pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_a_version_two_write_keeps_every_pixel(sprite_file):
+    """Written as version 2 on request (Task 5b step 3), each sprite keeps every pixel."""
+    sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
+
+
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
 def test_text_and_file_loads_agree(sprite_file):
     """The text of a sprite file loads to the sprite the file does (RGBA frames, metadata, ...)."""
     sprite_files.check_text_and_file_loads_agree(sprite_file=sprite_file)

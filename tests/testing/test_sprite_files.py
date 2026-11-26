@@ -1319,3 +1319,55 @@ class TestTransitionConditionsHaveNoFloatLiterals:
             rf'line {second}: strike -> idle: delay = 0\.5',
         ):
             sprite_files.check_transition_conditions_have_no_float_literals(sprite_file=sprite_file)
+
+
+def test_the_version_two_check_passes_a_clean_sprite(tmp_path):
+    """A sprite the writer writes as version 2 correctly passes."""
+    sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+
+    sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
+
+
+def test_the_version_two_check_fails_when_version_one_is_not_the_default(tmp_path, mocker):
+    """An explicit version 1 text that is not the default text is a failure."""
+    sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+    mocker.patch.object(
+        AnimatedSprite,
+        'to_text',
+        autospec=True,
+        side_effect=lambda _sprite, **options: f'version {options.get("version")}',
+    )
+
+    with pytest.raises(AssertionError, match='explicit version 1 text differs'):
+        sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
+
+
+def test_the_version_two_check_names_every_problem_of_the_version_two_text(tmp_path, mocker):
+    """A wrong header, key, color keys and pixels are each named."""
+    sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
+    wrong = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "clean"\n'
+        'profile = "8-bit"\npixels = """\naa\naa\n"""\n\n'
+        '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n\n'
+        '[colors."a"]\nred = 10\ngreen = 20\nblue = 30\n'
+    )
+    mocker.patch.object(
+        AnimatedSprite,
+        'to_text',
+        autospec=True,
+        side_effect=lambda _sprite, **options: wrong if options.get('version') == 2 else 'same',
+    )
+
+    with pytest.raises(AssertionError) as raised:
+        sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
+
+    message = str(raised.value)
+    for problem in (
+        'the header is not version 2',
+        'is not (255, 0, 255, 0)',
+        '[sprite] lacks color_budget',
+        '[sprite] lacks color_palette',
+        '[sprite] still has profile',
+        'differ from the loaded frames',
+    ):
+        assert problem in message

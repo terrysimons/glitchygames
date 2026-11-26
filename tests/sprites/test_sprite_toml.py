@@ -4,6 +4,7 @@ import ast
 import difflib
 import re
 import sys
+import tomllib
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
@@ -1308,4 +1309,159 @@ def test_colors_added_to_an_empty_colors_table_are_written_in_the_layout():
     assert saved == text.replace(
         '[colors]\n# none yet\n',
         '[colors]\n[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n# none yet\n',
+    )
+
+
+# Sprite format version 2, written on request (plans/2026-11-25-sprite-cleanup.md, Task 5b step 3)
+VERSION_ONE_DOCUMENT = {
+    'sprite': {'name': 'pair', 'profile': '8-bit+', 'pixels': '.a\nmp\n'},
+    'colors': {
+        '.': {'red': 255, 'green': 0, 'blue': 255},
+        'a': {'red': 1, 'green': 2, 'blue': 3},
+        'm': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 128},
+        'p': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 0},
+    },
+}
+
+
+def test_version_two_moves_version_ones_key_onto_the_block_at_alpha_zero():
+    """Opaque magenta is version 1's key on any glyph: version 2 writes it as the declared key."""
+    text = sprite_toml.write_sprite_toml(data=VERSION_ONE_DOCUMENT, version=2)
+    document = tomllib.loads(text)
+
+    assert document['glitchygames'] == {'kind': 'sprite', 'version': 2}
+    assert document['sprite']['pixels'] == '█a\nmp\n'
+    assert document['colors']['█'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
+    assert '.' not in document['colors']
+
+
+def test_version_two_keeps_translucent_magenta_and_a_non_key_alpha_zero_color():
+    """Only opaque magenta was the key: a translucent one and another alpha-0 color stay."""
+    colors = tomllib.loads(sprite_toml.write_sprite_toml(data=VERSION_ONE_DOCUMENT, version=2))[
+        'colors'
+    ]
+
+    assert colors['m'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 128}
+    assert colors['p'] == {'red': 0, 'green': 0, 'blue': 0, 'alpha': 0}
+
+
+def test_version_two_writes_both_color_keys():
+    """The profile becomes color_budget; a missing color_space is the unmarked 32-bit RGBA."""
+    sprite = tomllib.loads(sprite_toml.write_sprite_toml(data=VERSION_ONE_DOCUMENT, version=2))[
+        'sprite'
+    ]
+
+    assert sprite['color_budget'] == '8-bit+'
+    assert sprite['color_palette'] == '32-bit RGBA'
+    assert 'profile' not in sprite
+    assert 'color_space' not in sprite
+
+
+def test_version_two_declares_the_key_with_no_pixel_using_it():
+    """A sprite with no transparent pixel still declares the key; an unmarked one is Modern."""
+    document = {
+        'sprite': {'name': 'solid', 'pixels': 'a\n'},
+        'colors': {'a': {'red': 1, 'green': 2, 'blue': 3}},
+    }
+
+    written = tomllib.loads(sprite_toml.write_sprite_toml(data=document, version=2))
+
+    assert written['colors']['█'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
+    assert written['sprite']['color_budget'] == 'Modern'
+
+
+def test_version_one_is_still_what_the_writer_writes_by_default():
+    """The current version (1) is unchanged: explicit or default, the same text."""
+    assert sprite_toml.write_sprite_toml(
+        data=VERSION_ONE_DOCUMENT, version=1
+    ) == sprite_toml.write_sprite_toml(data=VERSION_ONE_DOCUMENT)
+
+
+@pytest.mark.parametrize(
+    ('document', 'version', 'message'),
+    [
+        (VERSION_ONE_DOCUMENT, 3, 'cannot write sprite format version 3'),
+        (
+            {'glitchygames': {'kind': 'sprite', 'version': 2}, 'sprite': {'name': 'x'}},
+            1,
+            'version 2, which cannot be written as version 1',
+        ),
+        ({'sprite': {'name': 'x', 'color_budget': 'Modern'}}, 1, 'sprite.color_budget'),
+    ],
+    ids=['unknown version', 'version 2 document as version 1', 'version 2 key in version 1'],
+)
+def test_a_write_the_version_cannot_hold_is_refused(document, version, message):
+    """Nothing is written that the version's loader would read differently or refuse."""
+    with pytest.raises(ValueError, match=message):
+        sprite_toml.write_sprite_toml(data=document, version=version)
+
+
+def test_the_block_as_a_color_cannot_become_version_two():
+    """A version 1 file that gives the block glyph a color cannot hold version 2's key."""
+    document = {
+        'sprite': {'name': 'x', 'pixels': '█\n'},
+        'colors': {'█': {'red': 1, 'green': 2, 'blue': 3}},
+    }
+
+    with pytest.raises(ValueError, match='the block glyph is a color here'):
+        sprite_toml.write_sprite_toml(data=document, version=2)
+
+
+def test_version_two_moves_the_key_onto_the_block_in_every_frame():
+    """An animated document's frames have their key glyph rewritten too, frame by frame."""
+    document = {
+        'sprite': {'name': 'blink'},
+        'animation': [
+            {
+                'namespace': 'blink',
+                'frame_interval': 0.5,
+                'loop': True,
+                'frame': [
+                    {'namespace': 'blink', 'frame_index': 0, 'pixels': '.a\n'},
+                    {'namespace': 'blink', 'frame_index': 1, 'pixels': 'a.\n'},
+                ],
+            }
+        ],
+        'colors': {
+            '.': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255},
+            'a': {'red': 1, 'green': 2, 'blue': 3},
+        },
+    }
+
+    frames = tomllib.loads(sprite_toml.write_sprite_toml(data=document, version=2))['animation'][0][
+        'frame'
+    ]
+
+    assert [frame['pixels'] for frame in frames] == ['█a\n', 'a█\n']
+
+
+def test_version_two_conversion_leaves_what_is_not_a_table_for_the_checks_to_name():
+    """A color, animation or frame that is not a table is passed through, then refused."""
+    converted = sprite_toml.version_one_to_two({
+        'sprite': {'name': 'x'},
+        'colors': {'x': 5},
+        'animation': [
+            'walk',
+            {'namespace': 'idle', 'frame': ['AA', {'frame_index': 0}]},
+            {'namespace': 'still'},
+        ],
+    })
+
+    assert converted['colors']['x'] == 5
+    assert converted['animation'][0] == 'walk'
+    assert converted['animation'][1]['frame'] == ['AA', {'frame_index': 0}]
+    assert converted['animation'][2] == {'namespace': 'still'}
+    with pytest.raises(ValueError, match='colors'):
+        sprite_toml.write_sprite_toml(data={'sprite': {'name': 'x'}, 'colors': {'x': 5}}, version=2)
+
+
+def test_version_two_keeps_color_keys_already_written_in_version_two_terms():
+    """Color keys already in version 2's terms are kept; only missing ones are filled."""
+    converted = sprite_toml.version_one_to_two({
+        'sprite': {'name': 'x', 'color_budget': '8-bit', 'color_palette': 'NES palette'}
+    })
+
+    assert (converted['sprite']['color_budget'], converted['sprite']['color_palette']) == (
+        '8-bit',
+        'NES palette',
     )

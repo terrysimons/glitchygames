@@ -37,7 +37,7 @@ from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
 from .sprite_text import surface_rgba_pixels
-from .sprite_toml import parse_sprite_toml
+from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, parse_sprite_toml
 
 LOG = logging.getLogger('game.sprites')
 
@@ -432,25 +432,39 @@ class BitmappySprite(Sprite):
 
         return (image, image.get_rect())
 
-    def save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
+    def save(
+        self: Self,
+        filename: str,
+        file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save a sprite to a file using the factory for backwards compatibility.
 
         The save is ``AnimatedSprite.save`` of the sprite the file loaded as, with the current
         pixels in its current frame (or a one-frame sprite of the pixels when no file was
-        loaded): see ``_write_static_toml``.
+        loaded): see ``_write_static_toml``. ``version`` is the format version written.
         """
         self.log.debug('Starting save in %s format to %s', file_format, filename)
 
         # Use the factory to save the sprite
         from .factory import SpriteFactory
 
-        SpriteFactory.save_sprite(sprite=self, filename=filename, file_format=file_format)
+        SpriteFactory.save_sprite(
+            sprite=self, filename=filename, file_format=file_format, version=version
+        )
 
         self.log.debug('Successfully saved to %s', filename)
 
-    def _save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
+    def _save(
+        self: Self,
+        filename: str,
+        file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save static sprite to file."""
-        self._save_static_only(filename, file_format)
+        self._save_static_only(filename, file_format, version=version)
 
     def _load(self: Self, filename: str) -> tuple[pygame.Surface, pygame.Rect, str]:
         """Load static sprite from file.
@@ -465,6 +479,8 @@ class BitmappySprite(Sprite):
         self: Self,
         filename: str,
         file_format: str = DEFAULT_FILE_FORMAT,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> None:
         """Save a static sprite to a file (legacy method).
 
@@ -477,12 +493,18 @@ class BitmappySprite(Sprite):
         See LOADER_README.md for detailed implementation guide.
         """
         try:
-            self._write_static_toml(filename=filename, file_format=file_format)
+            self._write_static_toml(filename=filename, file_format=file_format, version=version)
         except Exception:
             self.log.exception('Error in save')
             raise
 
-    def _write_static_toml(self: Self, filename: str, file_format: str) -> None:
+    def _write_static_toml(
+        self: Self,
+        filename: str,
+        file_format: str,
+        *,
+        version: int = CURRENT_SPRITE_FORMAT_VERSION,
+    ) -> None:
         """Save the sprite through the engine's one writer (the body of _save_static_only).
 
         The pixels go into the loaded sprite's current frame, or into a one-frame sprite of their
@@ -492,12 +514,13 @@ class BitmappySprite(Sprite):
         Args:
             filename: The file to write.
             file_format: The format; only TOML is supported.
+            version: The sprite format version written.
 
         """
         self.log.debug('Starting static-only save in %s format to %s', file_format, filename)
         if file_format != 'toml':
             self._raise_unsupported_format_error(file_format)
-        self._sprite_to_save().save(filename, file_format)
+        self._sprite_to_save().save(filename, file_format, version=version)
 
     def _sprite_to_save(self: Self) -> AnimatedSprite:
         """Return the sprite a save writes: the loaded one, or one built from the pixels.

@@ -62,6 +62,7 @@ from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
     SPRITE_FILE_KIND,
+    VERSION_TWO,
     parse_sprite_toml,
     write_sprite_toml,
 )
@@ -537,6 +538,90 @@ def check_text_and_file_loads_agree(*, sprite_file: Path) -> None:
                 f'!= loaded from the file {file_value}'
             )
             raise AssertionError(message)
+
+
+def _written_frames(*, document: SpriteData) -> list[list[tuple[int, int, int, int]]]:
+    """Decode every frame of a written version 2 document to RGBA, in load order.
+
+    In version 2 every entry means its exact color (an entry without alpha is opaque): the key is
+    ``[colors."█"]`` at alpha 0, a visible magenta is magenta at alpha 255.
+
+    Returns:
+        list[list[tuple[int, int, int, int]]]: Each frame's pixels, row by row.
+
+    """
+    palette = {
+        glyph: (
+            entry.get('red', 0),
+            entry.get('green', 0),
+            entry.get('blue', 0),
+            entry.get('alpha', OPAQUE_ALPHA),
+        )
+        for glyph, entry in document.get('colors', {}).items()
+    }
+    blocks = [
+        frame['pixels']
+        for animation in document.get('animation', [])
+        for frame in _frames_in_load_order(animation=animation)
+    ] or [document.get('sprite', {}).get('pixels', '')]
+    return [
+        [palette[glyph] for row in block.splitlines() for glyph in row] for block in blocks if block
+    ]
+
+
+def check_version_two_write_keeps_every_pixel(*, sprite_file: Path) -> None:
+    """Check that the sprite written as version 2 holds exactly the pixels it loaded with.
+
+    Sprite clean-up Task 5b step 3: every writer writes version 2 on request. The loaded sprite
+    is written at version 1 explicitly (it must be the default text, byte for byte) and at
+    version 2, which must declare the version and the key (the block at exactly
+    (255, 0, 255, 0)), carry ``color_budget`` and ``color_palette`` and not version 1's names,
+    and decode, by version 2's rule (every entry its exact color), to the loaded frames.
+
+    Args:
+        sprite_file: The sprite file to check.
+
+    Raises:
+        AssertionError: Naming the file and the first difference.
+
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    if sprite.to_text(version=1) != sprite.to_text():
+        message = f'{sprite_file}: the explicit version 1 text differs from the default text'
+        raise AssertionError(message)
+    document = tomllib.loads(sprite.to_text(version=2))
+    problems: list[str] = []
+    if document.get(HEADER_TABLE, {}).get('version') != VERSION_TWO:
+        problems.append('the header is not version 2')
+    if document.get('colors', {}).get(TRANSPARENCY_KEY_GLYPH) != {
+        'red': 255,
+        'green': 0,
+        'blue': 255,
+        'alpha': 0,
+    }:
+        problems.append(f'[colors."{TRANSPARENCY_KEY_GLYPH}"] is not (255, 0, 255, 0)')
+    sprite_table = document.get('sprite', {})
+    problems.extend(
+        f'[sprite] lacks {key}'
+        for key in ('color_budget', 'color_palette')
+        if key not in sprite_table
+    )
+    problems.extend(
+        f'[sprite] still has {key}' for key in ('profile', 'color_space') if key in sprite_table
+    )
+    loaded = [
+        [
+            pixel if len(pixel) == RGBA_CHANNEL_COUNT else (*pixel, OPAQUE_ALPHA)
+            for pixel in frame.get_pixel_data()
+        ]
+        for frames in sprite.animations.values()
+        for frame in frames
+    ]
+    if _written_frames(document=document) != loaded:
+        problems.append("its frames, decoded by version 2's rule, differ from the loaded frames")
+    if problems:
+        message = f'{sprite_file}: written as version 2: ' + '; '.join(problems)
+        raise AssertionError(message)
 
 
 def check_save_writes_the_sprites_text(*, sprite_file: Path, directory: Path) -> None:

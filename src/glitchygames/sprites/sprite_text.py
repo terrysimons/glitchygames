@@ -18,6 +18,7 @@ from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from .animated import AnimatedSprite
 from .frame import SpriteFrame
 from .glyphs import sprite_glyphs
+from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -84,7 +85,29 @@ def sprite_from_text(
     return sprite
 
 
-def sprite_to_text(*, sprite: AnimatedSprite) -> str:
+def pixel_row_repairs_of_text(*, text: str, source_name: str) -> tuple[str, ...]:
+    """Return what the one loader repairs loading a sprite's text, each named by its block.
+
+    The loader repairs and reports (liberal in what it accepts, plans/2026-11-25-sprite-cleanup.md):
+    ragged or blank-separated pixel rows, glyphs missing from the palette, palette keys that are
+    not one code point. This is that list for a text, from the loader itself, so a caller (the
+    AI path, which quotes it in a retry) never walks pixel rows on its own.
+
+    Args:
+        text: The sprite text.
+        source_name: The text's name, used in the loader's errors and warnings.
+
+    A text the loader cannot load at all raises what ``sprite_from_text`` raises.
+
+    Returns:
+        One entry per repair (``'walk frame 0: row widths differ ...'``); empty when the text
+        loads as written.
+
+    """
+    return tuple(sprite_from_text(text=text, source_name=source_name).pixel_row_repairs)
+
+
+def sprite_to_text(*, sprite: AnimatedSprite, version: int = CURRENT_SPRITE_FORMAT_VERSION) -> str:
     """Write a sprite as the text of a sprite file.
 
     This is the text ``AnimatedSprite.save`` writes to its file: a single animation with one
@@ -93,12 +116,14 @@ def sprite_to_text(*, sprite: AnimatedSprite) -> str:
 
     Args:
         sprite: The sprite to write.
+        version: The sprite format version written (the current one unless asked for version 2,
+            sprite clean-up Task 5b step 3).
 
     Returns:
         The sprite file's TOML text; ``sprite_from_text`` loads it back to the same sprite.
 
     """
-    return sprite.to_text()
+    return sprite.to_text(version=version)
 
 
 def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int, int]]:

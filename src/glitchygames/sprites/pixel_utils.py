@@ -21,6 +21,7 @@ from glitchygames.color import (
     RGBA_COMPONENT_COUNT,
     TRANSPARENCY_KEY_COLOR,
 )
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, VERSION_TWO
 
 # Constants
 PIXEL_ARRAY_SHAPE_DIMENSIONS = 3
@@ -147,6 +148,28 @@ def convert_pixels_to_rgba_if_needed(
     return _one_tuple_per_color(pixels, convert=_with_alpha)
 
 
+def writes_as_transparency_key(
+    pixel: tuple[int, ...], *, version: int = CURRENT_SPRITE_FORMAT_VERSION
+) -> bool:
+    """Whether a save in a format version writes a pixel with the transparency key's glyph.
+
+    Version 1 cannot hold a visible opaque magenta, so every form of the key is written as the key
+    (``is_transparency_key_form``). Version 2 writes only the key itself, magenta at alpha 0
+    (``TRANSPARENCY_KEY_COLOR``): opaque magenta is a color there, written with its own glyph.
+
+    Args:
+        pixel: An RGB or RGBA pixel.
+        version: The format version the save writes.
+
+    Returns:
+        True when the pixel takes the key's glyph.
+
+    """
+    if version >= VERSION_TWO:
+        return tuple(pixel) == TRANSPARENCY_KEY_COLOR
+    return is_transparency_key_form(pixel)
+
+
 def is_transparency_key_form(pixel: tuple[int, ...]) -> bool:
     """Whether a pixel is written with the transparency key's glyph by a version 1 save.
 
@@ -172,11 +195,12 @@ def lookup_pixel_char(
     color_map: dict[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
+    version: int = CURRENT_SPRITE_FORMAT_VERSION,
 ) -> str:
     """Look up the character for a pixel in the color map.
 
-    Handles RGBA/RGB normalization; every form of the transparency key
-    (``is_transparency_key_form``) takes the key's glyph.
+    Handles RGBA/RGB normalization; every pixel the save's format version writes as the key
+    (``writes_as_transparency_key``) takes the key's glyph.
 
     Returns:
         The character mapped to this pixel color.
@@ -185,10 +209,12 @@ def lookup_pixel_char(
         KeyError: If the pixel color is not found in the color map.
 
     """
-    if is_transparency_key_form(pixel):
+    if writes_as_transparency_key(pixel, version=version):
         return _lookup_magenta_char(color_map)
     if len(pixel) == RGBA_COMPONENT_COUNT:
-        return lookup_rgba_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
+        return lookup_rgba_pixel_char(
+            pixel, color_map, map_uses_alpha=map_uses_alpha, version=version
+        )
     if map_uses_alpha:
         # Try RGBA version first, then fall back to RGB
         lookup_rgba = (pixel[0], pixel[1], pixel[2], 255)
@@ -207,6 +233,7 @@ def lookup_rgba_pixel_char(
     color_map: dict[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
+    version: int = CURRENT_SPRITE_FORMAT_VERSION,
 ) -> str:
     """Look up the character for an RGBA pixel in the color map.
 
@@ -218,7 +245,7 @@ def lookup_rgba_pixel_char(
 
     """
     r, g, b, a = pixel
-    if is_transparency_key_form(pixel):
+    if writes_as_transparency_key(pixel, version=version):
         return _lookup_magenta_char(color_map)
     if map_uses_alpha:
         # Map has some RGBA keys (magenta), but may have RGB keys for other colors.
@@ -252,6 +279,7 @@ def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
     Raises:
         KeyError: If the key is not found in any form.
     """
+    # A version 2 save's map has the key itself (opaque magenta is then a color of its own)
     if TRANSPARENCY_KEY_COLOR in color_map:
         return color_map[TRANSPARENCY_KEY_COLOR]
     if (255, 0, 255, 255) in color_map:
@@ -280,14 +308,22 @@ def lookup_in_map(lookup: tuple[int, ...], color_map: dict[tuple[int, ...], str]
     return color_map[lookup]
 
 
-def normalize_pixel_for_color_map(pixel: tuple[int, ...], *, needs_alpha: bool) -> tuple[int, ...]:
+def normalize_pixel_for_color_map(
+    pixel: tuple[int, ...],
+    *,
+    needs_alpha: bool,
+    version: int = CURRENT_SPRITE_FORMAT_VERSION,
+) -> tuple[int, ...]:
     """Normalize a pixel tuple for use as a color map key.
+
+    Every pixel the save's format version writes as the key (``writes_as_transparency_key``)
+    becomes ``TRANSPARENCY_KEY_COLOR``.
 
     Returns:
         Normalized color tuple.
 
     """
-    if is_transparency_key_form(pixel):
+    if writes_as_transparency_key(pixel, version=version):
         return TRANSPARENCY_KEY_COLOR
     if len(pixel) == RGBA_COMPONENT_COUNT:
         r, g, b, a = pixel

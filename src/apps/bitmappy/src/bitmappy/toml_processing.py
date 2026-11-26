@@ -13,7 +13,12 @@ from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.color import ALPHA_TRANSPARENCY_THRESHOLD
 from glitchygames.sprites import CORE_GLYPH_COUNT, sprite_glyphs
-from glitchygames.sprites.sprite_toml import sprite_header_text, upgrade_sprite_document
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
+from glitchygames.sprites.sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    upgrade_sprite_document,
+    write_sprite_toml,
+)
 
 if TYPE_CHECKING:
     import logging
@@ -949,14 +954,20 @@ def generate_toml_content(
     color_mapping: dict[tuple[int, int, int], str],
     *,
     log: logging.Logger | None = None,
+    version: int = CURRENT_SPRITE_FORMAT_VERSION,
 ) -> str:
     """Generate the TOML file content from pixel string and color mapping.
+
+    The sprite is written by the engine's one writer (sprite clean-up Task 5b step 3): the
+    imported pixels and colors are loaded as a sprite and written back with ``sprite_to_text``,
+    so an imported PNG is exactly the text the engine writes for that sprite, in any version.
 
     Args:
         file_path: Original PNG file path (used for naming).
         pixel_string: The pixel string with glyph characters.
         color_mapping: Mapping from RGB tuples to glyph characters.
         log: Optional logger.
+        version: The sprite format version written.
 
     Returns:
         The complete TOML content string.
@@ -968,38 +979,30 @@ def generate_toml_content(
     if log is None:
         log = LOG
 
-    toml_content = (
-        f'{sprite_header_text()}'
-        f'[sprite]\n'
-        f'name = "imported_from_{Path(file_path).stem}"\n'
-        f'pixels = """\n'
-        f'{pixel_string}\n'
-        f'"""\n'
-        f'\n'
-        f'[colors]\n'
-        f''
-    )
-
     # Add color definitions - collect unique glyphs first
     unique_glyphs = set(color_mapping.values())
     log.info('Unique glyphs to define: %s', sorted(unique_glyphs))
-
-    for glyph in sorted(unique_glyphs):
-        # Find the first color that maps to this glyph (there is one: the glyph is a mapped value)
-        r, g, b = next(
-            color for color, mapped_glyph in color_mapping.items() if mapped_glyph == glyph
-        )
-        # Quote the glyph to handle special characters like '.'
-        toml_content += f'[colors."{glyph}"]\nred = {r}\ngreen = {g}\nblue = {b}\n\n'
-        log.info('Defined color %s: RGB(%s, %s, %s)', glyph, r, g, b)
-
     if not unique_glyphs:
         log.error('No colors to define - this will cause display issues!')
         msg = 'No colors found in the converted sprite'
         raise ValueError(msg)
 
+    colors: dict[str, dict[str, int]] = {}
+    for glyph in sorted(unique_glyphs):
+        # The first color that maps to this glyph (there is one: the glyph is a mapped value)
+        red, green, blue = next(
+            color for color, mapped_glyph in color_mapping.items() if mapped_glyph == glyph
+        )
+        colors[glyph] = {'red': red, 'green': green, 'blue': blue}
+        log.info('Defined color %s: RGB(%s, %s, %s)', glyph, red, green, blue)
     log.info('Generated %s color definitions', len(unique_glyphs))
-    return toml_content
+
+    name = f'imported_from_{Path(file_path).stem}'
+    imported_text = write_sprite_toml(
+        data={'sprite': {'name': name, 'pixels': f'{pixel_string}\n'}, 'colors': colors}
+    )
+    sprite = sprite_from_text(text=imported_text, source_name=name)
+    return sprite_to_text(sprite=sprite, version=version)
 
 
 def collect_unique_colors_from_pixels(

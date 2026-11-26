@@ -31,6 +31,7 @@ from bitmappy.toml_processing import (
     quantize_colors_if_needed,
 )
 from glitchygames.sprites import CORE_SPRITE_GLYPHS, SPRITE_GLYPHS
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 
 LOG = logging.getLogger('test.toml_processing')
 
@@ -564,6 +565,23 @@ class TestGenerateTomlContent:
             'a': {'red': 9, 'green': 9, 'blue': 9},
             'b': {'red': 0, 'green': 0, 'blue': 0},
         }
+
+    def test_an_import_is_the_engine_writers_text(self):
+        """An import is the engine writer's text: its loaded sprite writes it back unchanged."""
+        mapping = {(0, 0, 0): '#', (255, 255, 255): 'a'}
+
+        content = generate_toml_content('/some/dir/hero.png', '#a\na#', mapping)
+
+        assert content == sprite_to_text(sprite=sprite_from_text(text=content, source_name='hero'))
+
+    def test_an_import_can_be_written_as_version_two(self):
+        """Asked for version 2, the import declares the key at alpha 0 and both color keys."""
+        content = generate_toml_content('/some/dir/hero.png', '#', {(0, 0, 0): '#'}, version=2)
+
+        document = tomllib.loads(content)
+        assert document['glitchygames']['version'] == 2
+        assert document['colors']['█'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
+        assert document['sprite']['color_budget'] == 'Modern'
 
     def test_empty_mapping_raises_value_error(self):
         """A sprite with no colors cannot be generated."""

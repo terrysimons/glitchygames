@@ -226,7 +226,9 @@ def schema_keys(model: type[sprite_file_schema.BaseModel]) -> frozenset[str]:
     ('model', 'writer_keys'),
     [
         (sprite_file_schema.SpriteFile, sprite_toml.DOCUMENT_KEYS),
-        (sprite_file_schema.Sprite, sprite_toml.SPRITE_KEYS),
+        # Version 2's color keys are written on request now and read from the flip (sprite
+        # clean-up Task 5b step 5); a version 1 write refuses them, so a written file still loads
+        (sprite_file_schema.Sprite, sprite_toml.SPRITE_KEYS - sprite_toml.VERSION_TWO_SPRITE_KEYS),
         (sprite_file_schema.Hitbox, frozenset(sprite_toml.HITBOX_KEYS)),
         (sprite_file_schema.Animation, sprite_toml.ANIMATION_KEYS),
         (sprite_file_schema.Frame, sprite_toml.FRAME_KEYS),

@@ -16,7 +16,7 @@ import tomllib
 import weakref
 from pathlib import Path
 from queue import Empty
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 
@@ -42,15 +42,10 @@ from glitchygames.sprites import (
     SPRITE_GLYPHS,
     SpriteFactory,
 )
-from glitchygames.sprites.animated import (
-    toml_basic_string,
-    toml_multiline_basic_string,
-    toml_pixel_block,
-    toml_tags_line,
-)
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_transparency_key_form
-from glitchygames.sprites.sprite_toml import sprite_header_text
+from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
+from glitchygames.sprites.sprite_toml import write_sprite_toml
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
@@ -626,11 +621,8 @@ class AIManager:
                 that); otherwise the error (pixel_row_problems).
 
         """
-        try:
-            data = tomllib.loads(self._prepare_ai_content(request_id, content))
-        except tomllib.TOMLDecodeError:
-            return ''
-        return pixel_row_problems(data)
+        # What the one loader repairs loading this text (pixel_row_problems asks the loader)
+        return pixel_row_problems(self._prepare_ai_content(request_id, content))
 
     def _retry_ai_request(
         self, request_id: str, request_state: AIRequestState, validation_error: str
@@ -746,96 +738,45 @@ class AIManager:
 
         return cleaned_content
 
-    def _format_animation_sections(self, animation_list: list[dict[str, Any]]) -> list[str]:
-        """Format animation sections as TOML lines.
-
-        Args:
-            animation_list: List of animation dictionaries with frame data.
-
-        Returns:
-            List of formatted TOML lines for animation sections.
-
-        """
-        lines: list[str] = []
-        for animation in animation_list:
-            lines.extend([
-                '[[animation]]',
-                f'namespace = "{animation["namespace"]}"',
-                f'frame_interval = {animation["frame_interval"]}',
-                f'loop = {str(animation["loop"]).lower()}',
-                '',
-            ])
-
-            for frame in animation.get('frame', []):
-                lines.extend([
-                    '[[animation.frame]]',
-                    f'namespace = "{animation["namespace"]}"',
-                    f'frame_index = {frame["frame_index"]}',
-                    # toml_pixel_block escapes each row and drops the parsed trailing newline:
-                    # the closing quotes' line ends the last row, and keeping it too would add a
-                    # blank line per rewrite (BUGS.md #110 item 7)
-                    f'pixels = {toml_pixel_block(frame["pixels"].removesuffix(chr(10)) + chr(10))}',
-                    '',
-                ])
-        return lines
-
     def _construct_toml_with_preserved_formatting(self, data: dict[str, Any]) -> str:
-        """Construct TOML content while preserving original formatting for pixel data.
+        """Write an AI response's parsed document back as text, through the engine's one writer.
+
+        ``write_sprite_toml`` writes the current format version, the ``[glitchygames]`` header
+        first (an AI response's own header was read and replaced by parse_toml_robustly), pixel
+        rows as given (the loader then repairs and reports what needs it), and refuses a key it
+        does not know with a ValueError, so the caller keeps the response as it was.
+
+        Before writing, the response's tags are put in their one spelling, a name that is not a
+        string is written as text (an AI can write ``name = 5``), and a color missing red, green or
+        blue is refused with a KeyError, as the AI rewrite always did.
 
         Args:
             data: Parsed TOML data
 
         Returns:
-            TOML content string with preserved formatting
+            TOML content string
+
+        Raises:
+            KeyError: For a color missing red, green or blue.
 
         """
-        # Writers always write the current format version, the [glitchygames] header first (an
-        # AI response's own header was read and replaced by parse_toml_robustly)
-        lines: list[str] = sprite_header_text().splitlines()
-
-        # Add sprite section
-        if 'sprite' in data:
-            lines.append('[sprite]')
-            sprite_data = data['sprite']
-            if 'name' in sprite_data:
-                # str(): an AI can write a non-string name, which the rewrite used to accept
-                lines.append(f'name = {toml_basic_string(str(sprite_data["name"]))}')
-            if 'description' in sprite_data:
-                lines.append(
-                    f'description = {toml_multiline_basic_string(sprite_data["description"])}'
-                )
-            # The AI's tags (the format asks for them), in their one spelling; none, no line
-            tags_line = toml_tags_line(normalize_sprite_tags(sprite_data.get(TAGS_KEY)))
-            if tags_line:
-                lines.append(tags_line.removesuffix('\n'))
-            if 'pixels' in sprite_data:
-                # Escaped rows, the closing quotes' line ending the last (see
-                # _format_animation_sections)
-                pixel_text = sprite_data['pixels'].removesuffix('\n') + '\n'
-                lines.append(f'pixels = {toml_pixel_block(pixel_text)}')
-            lines.append('')
-
-        # Add animation sections
-        if 'animation' in data:
-            lines.extend(self._format_animation_sections(data['animation']))
-
-        # Add colors section
-        if 'colors' in data:
-            lines.append('[colors]')
-            # Dict keys are unique, so each color is written once
-            for color_key, color_data in data['colors'].items():
-                lines.extend([
-                    f'[colors.{toml_basic_string(color_key)}]',
-                    f'red = {color_data["red"]}',
-                    f'green = {color_data["green"]}',
-                    f'blue = {color_data["blue"]}',
-                ])
-                # A see-through color keeps its alpha (it used to be dropped, so it loaded opaque)
-                if 'alpha' in color_data:
-                    lines.append(f'alpha = {color_data["alpha"]}')
-                lines.append('')
-
-        return '\n'.join(lines)
+        document = dict(data)
+        sprite = document.get('sprite')
+        if isinstance(sprite, dict):
+            sprite = dict(cast('dict[str, Any]', sprite))
+            if 'name' in sprite:
+                sprite['name'] = str(sprite['name'])
+            if TAGS_KEY in sprite:
+                sprite[TAGS_KEY] = list(normalize_sprite_tags(sprite[TAGS_KEY]))
+            document['sprite'] = sprite
+        colors = document.get('colors')
+        color_tables = cast('dict[str, Any]', colors) if isinstance(colors, dict) else {}
+        for glyph, color in color_tables.items():
+            missing = [part for part in ('red', 'green', 'blue') if part not in color]
+            if missing:
+                message = f'colors.{glyph}: no {", ".join(missing)}'
+                raise KeyError(message)
+        return write_sprite_toml(data=document)
 
     def _remove_temp_file(self, tmp_path: str) -> None:
         """Delete a loaded AI response's temp file; failing to only logs a warning.
@@ -1165,34 +1106,30 @@ class AIManager:
         # closest mapped color, so several colors can share a glyph: write each glyph's table
         # once, with the color that owns it (the first in sorted order), or the TOML declares a
         # table twice and cannot be parsed (BUGS.md #171)
-        color_definitions = ''
-        defined_glyphs: set[str] = set()
+        color_definitions: dict[str, dict[str, int]] = {}
         for color in sorted_colors:
             glyph: str = color_to_glyph[color]
-            if glyph in defined_glyphs:
+            if glyph in color_definitions:
                 continue
-            defined_glyphs.add(glyph)
-            red = int(color[0])
-            green = int(color[1])
-            blue = int(color[2])
-            color_definitions += (
-                f'[colors."{glyph}"]\nred = {red}\ngreen = {green}\nblue = {blue}\n\n'
-            )
+            color_definitions[glyph] = {
+                'red': int(color[0]),
+                'green': int(color[1]),
+                'blue': int(color[2]),
+            }
 
         # Always ensure block character is mapped to magenta for transparency
         if MAGENTA_TRANSPARENT in color_to_glyph:
-            color_definitions += (
-                f'[colors."{TRANSPARENT_GLYPH}"]\nred = 255\ngreen = 0\nblue = 255\n\n'
-            )
+            color_definitions[TRANSPARENT_GLYPH] = {'red': 255, 'green': 0, 'blue': 255}
 
-        # Build complete TOML
-        return f"""{sprite_header_text()}[sprite]
-name = "current_frame"
-pixels = \"\"\"
-{pixel_string}
-\"\"\"
-
-{color_definitions}"""
+        # Written by the engine's one writer: the canvas loaded as a sprite and written back, so
+        # the text is exactly what the engine writes for it (sprite clean-up Task 5b step 3)
+        frame_text = write_sprite_toml(
+            data={
+                'sprite': {'name': 'current_frame', 'pixels': f'{pixel_string}\n'},
+                'colors': color_definitions,
+            }
+        )
+        return sprite_to_text(sprite=sprite_from_text(text=frame_text, source_name='current_frame'))
 
     def _get_glyph_for_color(self, color: tuple[int, int, int] | int) -> str:
         """Get a glyph for a specific color.

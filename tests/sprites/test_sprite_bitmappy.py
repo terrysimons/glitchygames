@@ -142,7 +142,7 @@ class TestBitmappySprite:
 
         mock_save = mocker.patch('glitchygames.sprites.BitmappySprite._save_static_only')
         sprite.save('test.toml')
-        mock_save.assert_called_once_with('test.toml', 'toml')
+        mock_save.assert_called_once_with('test.toml', 'toml', version=1)
 
     def test_bitmappy_sprite_inflate_method(self, tmp_path):
         """inflate_from_file reads a TOML file's name, size and pixels."""

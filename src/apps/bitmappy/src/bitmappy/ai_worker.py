@@ -605,45 +605,6 @@ def _pixel_grid_size(pixels: str) -> tuple[int, int] | None:
     return (normalized.width, normalized.height)
 
 
-# The repair kinds normalize_pixel_rows and palette_key_problems report, each with its
-# correction for the retry prompt
-PIXEL_ROWS_CORRECTIONS = (
-    (
-        'row widths differ',
-        (
-            'CRITICAL: every row of a frame must have the same number of characters, one '
-            'palette glyph per pixel. Count each row.'
-        ),
-    ),
-    (
-        'blank line between rows',
-        'CRITICAL: no blank lines inside a frame; every line between the quotes is a row.',
-    ),
-    (
-        'glyphs not in the palette',
-        'CRITICAL: define every glyph you use in [colors], including the transparent one.',
-    ),
-    (
-        'palette keys that are not one code point',
-        'CRITICAL: every [colors] key must be exactly one character.',
-    ),
-)
-
-
-def _pixel_rows_corrections(error_lower: str) -> str:
-    """Return one correction per kind of pixel-row repair named in the error.
-
-    Returns:
-        str: The corrections, one per line.
-
-    """
-    return '\n'.join(
-        correction
-        for repair_kind, correction in PIXEL_ROWS_CORRECTIONS
-        if repair_kind in error_lower
-    )
-
-
 def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
     """Build a targeted retry prompt based on validation error.
 
@@ -662,7 +623,12 @@ def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
     error_lower = validation_error.lower()
 
     if PIXEL_ROWS_ERROR_PREFIX.lower() in error_lower:
-        retry_prompt += _pixel_rows_corrections(error_lower)
+        # The loader's own repair messages, quoted as they are: the AI path keeps no repair
+        # rules of its own (sprite clean-up Task 5b step 3)
+        retry_prompt += (
+            'CRITICAL: the sprite loader had to repair your pixel rows. Fix exactly these, so '
+            f'every row of a frame has one palette glyph per pixel:\n{validation_error}'
+        )
     elif 'missing [sprite] section' in error_lower:
         retry_prompt += 'CRITICAL: You must include a [sprite] section at the beginning.'
     elif 'missing [colors] section' in error_lower:

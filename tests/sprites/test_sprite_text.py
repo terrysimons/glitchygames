@@ -1,6 +1,7 @@
 """Tests for sprite_text: a sprite loaded from text, by the one path a file's load also takes."""
 
 import logging
+import tomllib
 
 import pygame
 import pytest
@@ -1316,3 +1317,119 @@ def test_an_empty_sprites_own_hitbox_survives_a_save(tmp_path):
     SpriteFactory.load_sprite(filename=str(path)).save(str(tmp_path / 'copy.toml'), 'toml')
 
     assert (tmp_path / 'copy.toml').read_text(encoding='utf-8') == text
+
+
+# Version 2 on request (plans/2026-11-25-sprite-cleanup.md, Task 5b step 3)
+LEGACY_DOT_KEY_TEXT = """\
+[glitchygames]
+kind = "sprite"
+version = 1
+
+[sprite]
+name = "dot key"
+profile = "8-bit"
+pixels = \"\"\"
+.a
+a.
+\"\"\"
+
+[colors]
+[colors."."]
+red = 255
+green = 0
+blue = 255
+
+[colors."a"]
+red = 10
+green = 20
+blue = 30
+"""
+
+
+def _painted_magenta_sprite() -> AnimatedSprite:
+    """Return the dot-key sprite with one pixel painted opaque magenta (a visible color in v2).
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    sprite = sprite_from_text(text=LEGACY_DOT_KEY_TEXT, source_name='dot key')
+    frame = next(iter(sprite.animations.values()))[0]
+    pixels = list(frame.get_pixel_data())
+    pixels[1] = (255, 0, 255)
+    frame.set_pixel_data(pixels)
+    return sprite
+
+
+def test_version_two_writes_the_key_on_the_block_at_alpha_zero():
+    """An old file's '.' key is written as the block, declared (255, 0, 255, 0), no '.' left."""
+    sprite = sprite_from_text(text=LEGACY_DOT_KEY_TEXT, source_name='dot key')
+
+    document = tomllib.loads(sprite_to_text(sprite=sprite, version=2))
+
+    assert document['glitchygames']['version'] == 2
+    assert document['sprite']['pixels'] == '█a\na█\n'
+    assert document['colors'] == {
+        '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        'a': {'red': 10, 'green': 20, 'blue': 30},
+    }
+
+
+def test_version_two_writes_both_color_keys_from_the_sprite():
+    """The sprite's profile is written as color_budget, its missing color space as 32-bit RGBA."""
+    sprite = sprite_from_text(text=LEGACY_DOT_KEY_TEXT, source_name='dot key')
+
+    written = tomllib.loads(sprite.to_text(version=2))['sprite']
+
+    assert (written['color_budget'], written['color_palette']) == ('8-bit', '32-bit RGBA')
+    assert 'profile' not in written
+
+
+def test_a_painted_opaque_magenta_is_a_visible_color_only_in_version_two():
+    """Version 2 writes it with its own glyph at alpha 255; version 1 can only write the key."""
+    sprite = _painted_magenta_sprite()
+
+    version_two = tomllib.loads(sprite.to_text(version=2))
+    version_one = tomllib.loads(sprite.to_text())
+
+    (visible_glyph,) = (
+        glyph
+        for glyph, color in version_two['colors'].items()
+        if color == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255}
+    )
+    assert version_two['sprite']['pixels'].splitlines()[0] == f'█{visible_glyph}'
+    assert version_one['sprite']['pixels'].splitlines()[0] == '..'
+
+
+def test_save_writes_version_two_when_asked(tmp_path):
+    """save(version=2) writes the version 2 document (edited from the loaded text)."""
+    sprite = sprite_from_text(text=LEGACY_DOT_KEY_TEXT, source_name='dot key')
+    destination = tmp_path / 'saved.toml'
+
+    sprite.save(str(destination), version=2)
+
+    assert tomllib.loads(destination.read_text(encoding='utf-8')) == tomllib.loads(
+        sprite.to_text(version=2)
+    )
+
+
+def test_a_save_over_a_version_one_file_writes_version_two_in_place(tmp_path):
+    """Saving over the file edits its text: the header line and the key change."""
+    destination = tmp_path / 'dot.toml'
+    destination.write_text(LEGACY_DOT_KEY_TEXT, encoding='utf-8')
+    sprite = sprite_from_text(text=LEGACY_DOT_KEY_TEXT, source_name='dot key')
+
+    sprite.save(str(destination), version=2)
+
+    saved = tomllib.loads(destination.read_text(encoding='utf-8'))
+    assert saved['glitchygames']['version'] == 2
+    assert saved['colors']['█'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
+
+
+def test_a_sprite_whose_block_glyph_is_a_color_cannot_be_written_as_version_two():
+    """Version 2 keeps the block for the key: a palette giving it another color is refused."""
+    text = LEGACY_DOT_KEY_TEXT.replace('[colors."a"]', '[colors."█"]').replace('.a\na.', '.█\n█.')
+    sprite = sprite_from_text(text=text, source_name='block color')
+
+    with pytest.raises(ValueError, match='the block glyph is a color here'):
+        sprite.to_text(version=2)

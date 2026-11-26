@@ -252,7 +252,38 @@ The original step text follows, for steps 3-5's reference.
   on step 1's approved list; the goldens step 1 listed are re-recorded in this commit, each named in
   the commit message, and no other golden moves.
 
-**Step 3: every writer writes version 2 on request.**
+**Step 3: every writer writes version 2 on request. Done** (the owner's yes, 2026-11-26).
+- **Built:** `write_sprite_toml(..., version=)`, `AnimatedSprite.to_text`/`save(version=)`,
+  `sprite_to_text(version=)`, `BitmappySprite.save` and `SpriteFactory.save_sprite(version=)`,
+  all defaulting to `CURRENT_SPRITE_FORMAT_VERSION` (still 1); at version 2 the header says 2,
+  `[colors."█"]` is `alpha = 0` always, a visible opaque magenta keeps its own glyph with
+  `alpha = 255`, and `color_budget`/`color_palette` are always written. Bitmappy's PNG import and
+  its frame writer go through the engine's loader and writer (`sprite_from_text` then
+  `sprite_to_text`), so their text is the engine's; the AI response rewrite and the prompt's
+  examples go through `write_sprite_toml`. The AI's repair layer is gone (`PIXEL_ROWS_CORRECTIONS`,
+  the prompt's "no alpha field" line): `pixel_row_problems` asks the loader
+  (`sprite_text.pixel_row_repairs_of_text`), retries quote its messages, and the last attempt is
+  still used repaired (the owner's 2026-10-30 rule). `TRANSPARENCY_KEY_GLYPH` is defined once, in
+  `sprite_toml`.
+- **Measured:** every repository sprite writes the same text at an explicit version 1 as by
+  default, and its version 2 text, decoded by version 2's rule, holds exactly its loaded pixels
+  (`check_version_two_write_keeps_every_pixel`, 166 files; two planted writer defects failed all
+  60 sampled files); `--compare` unchanged from step 2 (7,492 default-hitbox lines, nothing else);
+  19 recordings pass; 11,235 targeted tests pass with 0 driver differences.
+- **Rulings:**
+  - `version_one_to_two` (the version 1 to 2 document conversion) is built now, because the
+    writer needs it to write a version 1 document as version 2; step 5 registers it as the read
+    migration.
+  - Loading a version 2 text back waits for step 5 (until then the loader refuses version 2), so
+    version 2 output is tested by its text and by decoding its pixels.
+  - A version 1 write refuses `color_budget`/`color_palette` (version 1's loader refuses them).
+  - The prompt shows the key with `alpha = 0`, which version 1 already reads as the key.
+  - The source scan (`tests/test_one_sprite_writer.py`) means: no module but `sprite_toml` calls
+    `sprite_header_text()` (a hand-built sprite text), and no module keeps a `*_CORRECTIONS`
+    table. Readers that call the loader's own `normalize_pixel_rows` (the ASCII renderer, the AI
+    example sizer) use its rule, not a copy, and are allowed; the scan does not prove that no
+    module splits rows by hand.
+  - `alpha.py` writes no text, so it had nothing to route.
 - **Files:** `animated.py` (`to_text`, `write_sprite_toml`), `sprite_text.py`, Bitmappy's
   `toml_processing.py` (PNG import), `ai_manager.py` and `alpha.py` (routed through the shared
   writer), `ai_worker.py`, `sprite_generator.py` (prompt, `validate_ai_response`).

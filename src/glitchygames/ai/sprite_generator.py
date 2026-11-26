@@ -10,9 +10,8 @@ import tomllib
 from typing import Any, cast
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
-from glitchygames.sprites.animated import toml_basic_string, toml_pixel_block, toml_tags_line
-from glitchygames.sprites.pixel_utils import normalize_pixel_rows, palette_key_problems
-from glitchygames.sprites.sprite_toml import sprite_header_text, upgrade_sprite_document
+from glitchygames.sprites.sprite_text import pixel_row_repairs_of_text
+from glitchygames.sprites.sprite_toml import upgrade_sprite_document, write_sprite_toml
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 # Starts the error validate_ai_response gives when a pixel block needs repair. Bitmappy's retry
@@ -133,7 +132,8 @@ alpha = 127    # 0=transparent, 255=opaque, omit for opaque
 [colors."█"]
 red = 255
 green = 0
-blue = 255     # Magenta transparency key (no alpha field)
+blue = 255
+alpha = 0      # The transparency key: always the block glyph, magenta at alpha 0
 
 ANIMATION TIMING:
 - Set frame_interval at [[animation]] level for default timing
@@ -221,126 +221,107 @@ def _training_example_body(example: dict[str, Any], *, include_raw: bool) -> str
     return '# (Format unavailable)'
 
 
-def _pixels_line(pixels: str) -> str:
-    """Write a pixels key: a multi-line block for rows, a basic string for one line.
+def _example_pixels(pixels: object) -> object:
+    """Return an example's pixels as the loader reads them: rows, the last ending in a newline.
+
+    A value that is not a string is returned as it is, for the writer to refuse (the example
+    then becomes a formatting-error comment).
 
     Returns:
-        str: The ``pixels = ...`` line(s), escaped so any glyph is valid TOML.
+        object: The rows, or the value as given.
 
     """
-    if '\n' in pixels:
-        # toml_pixel_block writes the text as given: end the last row with a line break
-        return f'pixels = {toml_pixel_block(pixels.removesuffix(chr(10)) + chr(10))}'
-    return f'pixels = {toml_basic_string(pixels)}'
+    if not isinstance(pixels, str):
+        return pixels
+    return pixels.removesuffix('\n') + '\n'
 
 
-def _tags_lines(example: dict[str, Any]) -> list[str]:
-    """Return an example's ``tags = [...]`` line, or none: so the AI sees how tags are written.
+def _example_sprite_table(example: dict[str, Any]) -> dict[str, Any]:
+    """Return the ``[sprite]`` table of an example: its name and tags (so the AI sees tags).
 
     Returns:
-        list[str]: The line (without its newline), or an empty list for an untagged example.
+        dict[str, Any]: The table.
 
     """
-    tags_line = toml_tags_line(normalize_sprite_tags(example.get(TAGS_KEY)))
-    return [tags_line.removesuffix('\n')] if tags_line else []
+    table: dict[str, Any] = {'name': str(example.get('name', 'unknown'))}
+    tags = normalize_sprite_tags(example.get(TAGS_KEY))
+    if tags:
+        table[TAGS_KEY] = list(tags)
+    return table
+
+
+def _example_colors(example: dict[str, Any]) -> dict[str, dict[str, int]]:
+    """Return an example's colors sorted by glyph, an opaque alpha left out.
+
+    Returns:
+        dict[str, dict[str, int]]: Glyph to color.
+
+    """
+    colors: dict[str, Any] = example.get('colors', {})
+    written: dict[str, dict[str, int]] = {}
+    for char, color_data in sorted(colors.items()):
+        if not isinstance(color_data, dict):
+            # Not a color: its table is written empty, as the example gave nothing to write
+            written[char] = {}
+            continue
+        color = cast('dict[str, int]', color_data)
+        entry = {part: color.get(part, 0) for part in ('red', 'green', 'blue')}
+        if 'alpha' in color and color['alpha'] != MAX_COLOR_CHANNEL_VALUE:
+            entry['alpha'] = color['alpha']
+        written[char] = entry
+    return written
 
 
 def _reconstruct_static_sprite(example: dict[str, Any]) -> str:
-    """Reconstruct static sprite TOML from example data.
+    """Reconstruct static sprite TOML from example data, through the engine's one writer.
 
     Returns:
         str: The resulting string.
 
     """
-    lines = [*sprite_header_text().splitlines(), '[sprite]']
-    lines.append(f'name = {toml_basic_string(example.get("name", "unknown"))}')
-    lines.extend(_tags_lines(example))
-
-    # Handle pixels (escaped, so any glyph is valid TOML)
-    pixels = example.get('pixels', '')
-    lines.extend((_pixels_line(pixels), ''))
-
-    # Add colors
-    colors: dict[str, Any] = example.get('colors', {})
-    for char, color_data in sorted(colors.items()):
-        lines.append(f'[colors.{toml_basic_string(char)}]')
-        if isinstance(color_data, dict):
-            color_dict = cast('dict[str, int]', color_data)
-            lines.extend((
-                f'red = {color_dict.get("red", 0)}',
-                f'green = {color_dict.get("green", 0)}',
-                f'blue = {color_dict.get("blue", 0)}',
-            ))
-            if 'alpha' in color_dict and color_dict['alpha'] != MAX_COLOR_CHANNEL_VALUE:
-                lines.append(f'alpha = {color_dict["alpha"]}')
-        lines.append('')
-
-    return '\n'.join(lines)
+    sprite = _example_sprite_table(example)
+    sprite['pixels'] = _example_pixels(example.get('pixels', ''))
+    return write_sprite_toml(data={'sprite': sprite, 'colors': _example_colors(example)})
 
 
 def _reconstruct_animated_sprite(example: dict[str, Any]) -> str:
-    """Reconstruct animated sprite TOML from example data.
+    """Reconstruct animated sprite TOML from example data, through the engine's one writer.
 
     Returns:
         str: The resulting string.
 
     """
-    lines = [*sprite_header_text().splitlines(), '[sprite]']
-    lines.append(f'name = {toml_basic_string(example.get("name", "unknown"))}')
-    lines.extend((*_tags_lines(example), ''))
-
-    # Add animations
-    animations: list[Any] = example.get('animations', [])
-    for anim in animations:
+    animations: list[dict[str, Any]] = []
+    for anim in example.get('animations', []):
         if not isinstance(anim, dict):
             continue
-
         anim_dict = cast('dict[str, Any]', anim)
-        lines.extend([
-            '[[animation]]',
-            f'namespace = "{anim_dict.get("namespace", "default")}"',
-            f'frame_interval = {anim_dict.get("frame_interval", 0.5)}',
-            f'loop = {str(anim_dict.get("loop", True)).lower()}',
-            '',
-        ])
-
-        # Add frames
-        frames: list[Any] = anim_dict.get('frame', [])
-        for frame in frames:
+        namespace = str(anim_dict.get('namespace', 'default'))
+        frames: list[dict[str, Any]] = []
+        for frame in anim_dict.get('frame', []):
             if not isinstance(frame, dict):
                 continue
-
             frame_dict = cast('dict[str, Any]', frame)
-            lines.extend((
-                '[[animation.frame]]',
-                f'namespace = "{anim_dict.get("namespace", "default")}"',
-                f'frame_index = {frame_dict.get("frame_index", 0)}',
-            ))
-
-            # Handle pixels (escaped, so any glyph is valid TOML)
-            pixels: str = frame_dict.get('pixels', '')
-            lines.append(_pixels_line(pixels))
-
+            frame_table: dict[str, Any] = {
+                'namespace': namespace,
+                'frame_index': frame_dict.get('frame_index', 0),
+                'pixels': _example_pixels(frame_dict.get('pixels', '')),
+            }
             if 'frame_interval' in frame_dict:
-                lines.append(f'frame_interval = {frame_dict["frame_interval"]}')
-            lines.append('')
-
-    # Add colors
-    colors: dict[str, Any] = example.get('colors', {})
-    for char, color_data in sorted(colors.items()):
-        lines.append(f'[colors.{toml_basic_string(char)}]')
-        if isinstance(color_data, dict):
-            anim_color_dict = cast('dict[str, int]', color_data)
-            lines.extend((
-                f'red = {anim_color_dict.get("red", 0)}',
-                f'green = {anim_color_dict.get("green", 0)}',
-                f'blue = {anim_color_dict.get("blue", 0)}',
-            ))
-            if 'alpha' in anim_color_dict and anim_color_dict['alpha'] != MAX_COLOR_CHANNEL_VALUE:
-                lines.append(f'alpha = {anim_color_dict["alpha"]}')
-        lines.append('')
-
-    return '\n'.join(lines)
+                frame_table['frame_interval'] = frame_dict['frame_interval']
+            frames.append(frame_table)
+        animations.append({
+            'namespace': namespace,
+            'frame_interval': anim_dict.get('frame_interval', 0.5),
+            'loop': anim_dict.get('loop', True),
+            'frame': frames,
+        })
+    document: dict[str, Any] = {'sprite': _example_sprite_table(example)}
+    # An example with no animations writes none (an empty array would be a root value)
+    if animations:
+        document['animation'] = animations
+    document['colors'] = _example_colors(example)
+    return write_sprite_toml(data=document)
 
 
 def build_sprite_generation_messages(
@@ -480,62 +461,35 @@ def _header_or_pixel_row_problems(content: str) -> str:
     except tomllib.TOMLDecodeError:
         return ''
     try:
-        document = upgrade_sprite_document(document=document, source_name='the response')
+        upgrade_sprite_document(document=document, source_name='the response')
     except ValueError as error:
         return str(error)
-    return pixel_row_problems(document)
+    return pixel_row_problems(content)
 
 
-def pixel_row_problems(data: dict[str, Any]) -> str:
-    """Describe every pixel block in parsed sprite TOML that the loader would have to repair.
+def pixel_row_problems(content: str) -> str:
+    """Describe what the one loader would repair loading a response's text.
 
-    Each block goes through normalize_pixel_rows, labelled as the loader labels it ('sprite',
-    or '<namespace> frame <frame_index>'), and the palette's keys through palette_key_problems.
+    The repairs come from the loader itself (``sprite_text.pixel_row_repairs_of_text``), labelled
+    as it labels them ('palette', 'sprite', or '<namespace> frame <frame_index>'), so the AI path
+    keeps no repair rules of its own (sprite clean-up Task 5b step 3).
 
     Args:
-        data: The parsed TOML.
+        content: The response's TOML text.
 
     Returns:
-        str: '' when nothing needs repair; otherwise PIXEL_ROWS_ERROR_PREFIX, then every repair.
+        str: '' when nothing needs repair, or the text is not a sprite the loader can load (the
+            other checks and the load report that); otherwise PIXEL_ROWS_ERROR_PREFIX, then every
+            repair.
 
     """
-    # A response can put a table where an array belongs (or the reverse); those parts have no
-    # rows to check here, and the loader reports them
-    colors: object = data.get('colors', {})
-    palette_glyphs = (
-        [str(glyph) for glyph in cast('dict[str, Any]', colors)] if isinstance(colors, dict) else []
-    )
-    problems = [f'palette: {problem}' for problem in palette_key_problems(palette_glyphs)]
-    blocks: list[tuple[str, str]] = []
-    sprite: object = data.get('sprite', {})
-    if isinstance(sprite, dict):
-        sprite_pixels: object = cast('dict[str, Any]', sprite).get('pixels')
-        if isinstance(sprite_pixels, str):
-            blocks.append(('sprite', sprite_pixels))
-    animations: object = data.get('animation', [])
-    for animation in cast('list[object]', animations) if isinstance(animations, list) else []:
-        if not isinstance(animation, dict):
-            continue
-        animation_table = cast('dict[str, Any]', animation)
-        namespace = str(animation_table.get('namespace', 'default'))
-        frames: object = animation_table.get('frame', [])
-        for frame_number, frame in enumerate(
-            cast('list[object]', frames) if isinstance(frames, list) else []
-        ):
-            if not isinstance(frame, dict):
-                continue
-            frame_table = cast('dict[str, Any]', frame)
-            frame_index = frame_table.get('frame_index', frame_number)
-            pixels: object = frame_table.get('pixels')
-            if isinstance(pixels, str):
-                blocks.append((f'{namespace} frame {frame_index}', pixels))
-    for label, pixels in blocks:
-        problems.extend(
-            f'{label}: {repair}' for repair in normalize_pixel_rows(pixels, palette_glyphs).repairs
-        )
-    if not problems:
+    try:
+        repairs = pixel_row_repairs_of_text(text=content, source_name='the response')
+    except ValueError, TypeError, KeyError, AttributeError:
         return ''
-    return f'{PIXEL_ROWS_ERROR_PREFIX}: ' + '; '.join(problems)
+    if not repairs:
+        return ''
+    return f'{PIXEL_ROWS_ERROR_PREFIX}: ' + '; '.join(repairs)
 
 
 def validate_ai_response(content: str, *, check_pixel_rows: bool = True) -> tuple[bool, str]:
