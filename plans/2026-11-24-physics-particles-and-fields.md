@@ -426,11 +426,19 @@ effects, not the forces (the owner: "Yes"; radiation: "Yes"; fusion and fission:
     adds its level's stamp, a precomputed square of falloff values at most 23 x 23 cells
     (inverse-square from the source, cut where it falls below the lowest level), integer, built once
     per level and cell size.
-  - **Blocking:** solid cells stop it: the grid's solid mask, made from the sprites' collision data
-    ([Collision data in sprite files](2026-11-25-collision-data-design.md)), cuts each stamp along
-    the line from the source (**proposal**: a precomputed visibility per stamp offset, so a stamp
-    is masked rather than traced per cell). Per-material shielding (partial blocking) joins with
-    materials, sub-plan 3.
+  - **Shielding by material** (the owner, 2026-11-26: "the obvious thing is to use the material
+    type to augment, so like 'lead' would diffuse radiation differently than 'wood'"; option C):
+    radiation travels in straight lines and is weakened by every cell it crosses, by that cell's
+    material: a per-material shielding table (a lookup: wood a little, stone more, lead almost
+    all). Each stamp offset keeps, precomputed once per cell size, the list of cells on the
+    straight line back to its source; at run time the dose at an offset is the stamp's value
+    reduced by the shielding of the cells on that line. Until materials exist (sub-plan 3), a cell
+    is open or solid, from the grid's solid mask (the sprites' collision data,
+    [Collision data in sprite files](2026-11-25-collision-data-design.md)), and solid shields
+    fully, so the first field behaves as full blocking. Tests: a wall of each material between ore
+    and a cell lowers the dose by its table value; the dose behind lead is below the dose behind
+    wood; an open line gives the stamp's value exactly; the precomputed lines equal a direct
+    trace; the benchmark of lines against tracing (decision 10).
   - **Use:** the engine computes the field and nothing more; a game reads a cell's value and
     decides what it does (for example, draining health near glowing ore). The warming, ionizing and
     glow above join with materials (sub-plan 3) and the electric field (3.4c).
@@ -835,5 +843,8 @@ Built as the instrument catalog was (`plans/2026-11-07-instrument-catalog-expans
 11. **Radiation is the first plain (`0`-`F`) map and the first instant field;** heat is the first
     centered map and the first build-up field ("Ok great. Yes, let's plan").
 
-**Open:** the visibility mask for blocking (3.4d, a proposal); where the gradient-map debug view's
-legend sits for radiation.
+12. **Radiation is shielded by material** (3.4d, option C): straight lines, weakened per cell by
+    a per-material table, lead most, wood least; full blocking until materials exist.
+
+**Open:** where the gradient-map debug view's legend sits for radiation (recommended: the ramp in
+the debug panel, plus a hover readout of the cell under the mouse).
