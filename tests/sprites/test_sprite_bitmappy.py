@@ -12,11 +12,9 @@ from glitchygames.sprites import (
     Singleton,
     SingletonBitmappySprite,
 )
-from glitchygames.sprites.sprite_toml import (
-    parse_sprite_toml,
-    upgrade_sprite_document,
-    write_sprite_toml,
-)
+from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.sprite_text import sprite_to_text
 from tests.interrupted_writes import cut_writes_short
 from tests.logged_messages import logged_message, logged_messages
 
@@ -109,24 +107,23 @@ class TestBitmappySprite:
             BitmappySprite(x=0, y=0, width=0, height=0)
 
     def test_bitmappy_sprite_load_method(self, mocker):
-        """Test BitmappySprite load method."""
+        """When the factory refuses a file, the static loader's image gives the pixels."""
         sprite = BitmappySprite()
+        image = pygame.Surface((2, 1), pygame.SRCALPHA)
+        image.fill((1, 2, 3, 128))
+        image.set_at((1, 0), (9, 9, 9, 255))
 
-        mock_load = mocker.patch('glitchygames.sprites.BitmappySprite._load_static_only')
+        mock_load = mocker.patch(
+            'glitchygames.sprites.BitmappySprite._load_static_only',
+            return_value=(image, image.get_rect(), 'pair'),
+        )
         mock_factory = mocker.patch('glitchygames.sprites.SpriteFactory.load_sprite')
         mock_factory.side_effect = ValueError('Factory failed')
         sprite.load('test.toml')
-        mock_load.assert_called_once_with('test.toml')
 
-    def test_bitmappy_sprite_load_method_with_frame(self, mocker):
-        """Test BitmappySprite load method with frame."""
-        sprite = BitmappySprite()
-
-        mock_load = mocker.patch('glitchygames.sprites.BitmappySprite._load_static_only')
-        mock_factory = mocker.patch('glitchygames.sprites.SpriteFactory.load_sprite')
-        mock_factory.side_effect = ValueError('Factory failed')
-        sprite.load('test.toml')
         mock_load.assert_called_once_with('test.toml')
+        assert (sprite.pixels_across, sprite.pixels_tall) == (2, 1)
+        assert sprite.pixels == [(1, 2, 3, 128), (9, 9, 9, 255)]
 
     def test_bitmappy_sprite_load_method_fallback(self, mocker):
         """Test BitmappySprite load method fallback."""
@@ -306,13 +303,10 @@ class TestBitmappySprite:
         """Test BitmappySprite save_static_only method with unsupported format."""
         sprite = BitmappySprite()
 
-        mock_deflate = mocker.patch('glitchygames.sprites.BitmappySprite.deflate')
-        mock_deflate.side_effect = ValueError('Unsupported format: xml')
-
         # Use pytest logger wrapper to suppress logs during successful runs
         mock_log = mocker.patch.object(sprite, 'log')
         with pytest.raises(ValueError, match='Unsupported format: xml'):
-            sprite._save_static_only('test.xml')
+            sprite._save_static_only('test.xml', 'xml')
 
         # Verify the EXCEPTION log message was called (inside except block)
         mock_log.exception.assert_called_once()
@@ -349,13 +343,10 @@ class TestBitmappySpriteHelpers:
         """Test BitmappySprite save_static_only with unsupported format error."""
         sprite = BitmappySprite()
 
-        mock_deflate = mocker.patch('glitchygames.sprites.BitmappySprite.deflate')
-        mock_deflate.side_effect = ValueError('Unsupported format: xml')
-
         # Use pytest logger wrapper to suppress logs during successful runs
         mock_log = mocker.patch.object(sprite, 'log')
         with pytest.raises(ValueError, match='Unsupported format: xml'):
-            sprite._save_static_only('test.xml')
+            sprite._save_static_only('test.xml', 'xml')
 
         # Verify the EXCEPTION log message was called (inside except block)
         mock_log.exception.assert_called_once()
@@ -367,13 +358,10 @@ class TestBitmappySpriteHelpers:
         """Test BitmappySprite save_static_only method with unsupported format."""
         sprite = BitmappySprite()
 
-        mock_deflate = mocker.patch('glitchygames.sprites.BitmappySprite.deflate')
-        mock_deflate.side_effect = ValueError('Unsupported format: json')
-
         # Use pytest logger wrapper to suppress logs during successful runs
         mock_log = mocker.patch.object(sprite, 'log')
         with pytest.raises(ValueError, match='Unsupported format: json'):
-            sprite._save_static_only('test.json')
+            sprite._save_static_only('test.json', 'json')
 
         # Verify the EXCEPTION log message was called (inside except block)
         mock_log.exception.assert_called_once()
@@ -528,14 +516,19 @@ def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
 
 
 def test_a_static_save_is_the_one_sprite_writers_new_file_layout(tmp_path):
-    """No second layout: the static save writes what write_sprite_toml writes for its document."""
+    """No second writer: the static save writes what AnimatedSprite writes for the same frame."""
     sprite = BitmappySprite(width=2, height=1, name='pair')
     sprite.pixels = [(255, 0, 0), (0, 0, 255)]
     saved_path = tmp_path / 'pair.toml'
+    same_frame = SpriteFrame(pygame.Surface((2, 1), pygame.SRCALPHA))
+    same_frame.set_pixel_data(sprite.pixels)
+    same_sprite = AnimatedSprite(groups=None)
+    same_sprite.add_animation('pair', [same_frame])
+    same_sprite.name = 'pair'
 
     sprite._save_static_only(str(saved_path))
 
-    assert saved_path.read_text(encoding='utf-8') == write_sprite_toml(data=sprite.deflate())
+    assert saved_path.read_text(encoding='utf-8') == sprite_to_text(sprite=same_sprite)
 
 
 def test_a_static_save_over_an_existing_file_keeps_its_comments(tmp_path):
@@ -555,9 +548,8 @@ def test_a_static_save_over_an_existing_file_keeps_its_comments(tmp_path):
     saved = saved_path.read_text(encoding='utf-8')
     assert saved.startswith('# A pair of pixels\n[glitchygames]\n')
     assert '# Red, then blue\n[colors]' in saved
-    assert parse_sprite_toml(text=saved, source_name='saved') == upgrade_sprite_document(
-        document=sprite.deflate(), source_name='deflated'
-    )
+    reloaded = BitmappySprite(x=0, y=0, filename=str(saved_path))
+    assert reloaded.pixels == [(0, 0, 255), (255, 0, 0)]
 
 
 def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_path):
@@ -673,3 +665,143 @@ class TestStaticFilesLoadWithEitherLineEnd:
 
         assert from_crlf.deflate(file_format='toml') == from_lf.deflate(file_format='toml')
         assert reloaded.deflate(file_format='toml') == from_lf.deflate(file_format='toml')
+
+
+class TestALoadedSpriteSavesWhatItLoaded:
+    """A BitmappySprite loaded from a file saves through the engine's one writer.
+
+    bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md: the load never filled the
+    pixels, so a save wrote solid magenta over the art, or was refused at 0x0.
+    """
+
+    # A comment, a translucent color and the key: everything a second writer used to drop
+    TEXT = (
+        '# Two colors and the key\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "pair"\npixels = """\nab█\nba█\n"""\n\n'
+        '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\nalpha = 128\n\n'
+        '[colors."b"]\nred = 9\ngreen = 9\nblue = 9\n\n'
+        '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n'
+    )
+    ANIMATED_TEXT = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+        '[sprite]\nname = "blink"\n\n'
+        '[[animation]]\nnamespace = "blink"\nframe_interval = 0.5\nloop = true\n\n'
+        '[[animation.frame]]\nnamespace = "blink"\nframe_index = 0\npixels = """\nab\n"""\n\n'
+        '[[animation.frame]]\nnamespace = "blink"\nframe_index = 1\npixels = """\nba\n"""\n\n'
+        '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n\n'
+        '[colors."b"]\nred = 9\ngreen = 9\nblue = 9\n'
+    )
+
+    @staticmethod
+    def _load(path, text, **size):
+        path.write_text(text, encoding='utf-8')
+        return BitmappySprite(x=0, y=0, filename=str(path), **size)
+
+    def test_the_load_fills_the_pixels_and_their_size(self, tmp_path):
+        sprite = self._load(tmp_path / 'pair.toml', self.TEXT)
+
+        assert (sprite.pixels_across, sprite.pixels_tall) == (3, 2)
+        assert sprite.pixels == [
+            (1, 2, 3, 128),
+            (9, 9, 9, 255),
+            (255, 0, 255, 255),
+            (9, 9, 9, 255),
+            (1, 2, 3, 128),
+            (255, 0, 255, 255),
+        ]
+
+    @pytest.mark.parametrize('size', [{}, {'width': 0, 'height': 0}, {'width': 2, 'height': 2}])
+    def test_a_save_over_the_loaded_file_leaves_it_as_it_was(self, tmp_path, size):
+        """Whatever size the caller gave, the file's own art, alpha, glyphs and comment stay."""
+        path = tmp_path / 'pair.toml'
+        sprite = self._load(path, self.TEXT, **size)
+
+        sprite.save(str(path))
+
+        assert path.read_text(encoding='utf-8') == self.TEXT
+
+    def test_a_save_to_a_new_file_keeps_the_loaded_text(self, tmp_path):
+        sprite = self._load(tmp_path / 'pair.toml', self.TEXT)
+        new_path = tmp_path / 'copy.toml'
+
+        sprite.save(str(new_path))
+
+        assert new_path.read_text(encoding='utf-8') == self.TEXT
+
+    def test_a_loaded_animated_file_saves_back_with_every_frame(self, tmp_path):
+        path = tmp_path / 'blink.toml'
+        sprite = self._load(path, self.ANIMATED_TEXT)
+
+        sprite.save(str(path))
+
+        assert path.read_text(encoding='utf-8') == self.ANIMATED_TEXT
+
+    def test_an_edited_pixel_is_saved_and_the_rest_kept(self, tmp_path):
+        path = tmp_path / 'pair.toml'
+        sprite = self._load(path, self.TEXT)
+        sprite.pixels[1] = (1, 2, 3, 128)
+
+        sprite.save(str(path))
+
+        saved = path.read_text(encoding='utf-8')
+        assert saved == self.TEXT.replace('ab█\nba█', 'aa█\nba█')
+
+    def test_a_renamed_sprite_saves_its_new_name(self, tmp_path):
+        path = tmp_path / 'pair.toml'
+        sprite = self._load(path, self.TEXT)
+        sprite.name = 'twins'
+
+        sprite.save(str(path))
+
+        assert path.read_text(encoding='utf-8') == self.TEXT.replace('"pair"', '"twins"')
+
+    def test_a_resized_frame_saves_and_the_other_frames_stay(self, tmp_path):
+        path = tmp_path / 'blink.toml'
+        sprite = self._load(path, self.ANIMATED_TEXT)
+        sprite.pixels = [*sprite.pixels, sprite.pixels[0]]
+        sprite.pixels_across = 3
+
+        sprite.save(str(path))
+
+        saved = path.read_text(encoding='utf-8')
+        assert saved == self.ANIMATED_TEXT.replace('"""\nab\n"""', '"""\naba\n"""')
+
+    def test_pixels_that_do_not_fill_the_size_are_refused_and_the_file_kept(self, tmp_path):
+        path = tmp_path / 'pair.toml'
+        sprite = self._load(path, self.TEXT)
+        del sprite.pixels[-1]
+
+        with pytest.raises(ValueError, match=r'5 pixels for a 3x2 sprite'):
+            sprite.save(str(path))
+
+        assert path.read_text(encoding='utf-8') == self.TEXT
+
+
+def test_a_sprite_built_in_code_saves_through_the_engines_writer(tmp_path):
+    """No file behind it: the save is what AnimatedSprite writes for the same frame."""
+    sprite = BitmappySprite(width=2, height=1, name='pair')
+    sprite.pixels = [(255, 0, 0), (0, 0, 255, 128)]
+    path = tmp_path / 'pair.toml'
+
+    sprite.save(str(path))
+
+    reloaded = BitmappySprite(x=0, y=0, filename=str(path))
+    assert reloaded.name == 'pair'
+    assert reloaded.pixels == [(255, 0, 0, 255), (0, 0, 255, 128)]
+
+
+def test_an_empty_sprite_saves_a_file_that_loads_as_an_empty_sprite(tmp_path):
+    """0x0, no pixels: the writer's empty file, not a refusal (the owner, 2026-11-25)."""
+    sprite = BitmappySprite(width=2, height=1, name='nothing')
+    sprite.pixels_across = sprite.pixels_tall = 0
+    path = tmp_path / 'nothing.toml'
+
+    sprite.save(str(path))
+
+    reloaded = BitmappySprite(x=0, y=0, filename=str(path))
+    assert reloaded.name == 'nothing'
+    assert (reloaded.pixels, reloaded.pixels_across, reloaded.pixels_tall) == ([], 0, 0)
+    text = path.read_text(encoding='utf-8')
+    reloaded.save(str(path))
+    assert path.read_text(encoding='utf-8') == text

@@ -25,23 +25,22 @@ if TYPE_CHECKING:
         MouseWheelEvent,
     )
 
+    from .animated import AnimatedSprite
+    from .frame import SpriteFrame
+
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.output_files import write_text_whole
 
 from .constants import DEFAULT_FILE_FORMAT
 from .glyphs import sprite_glyphs
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
-from .sprite_toml import (
-    parse_sprite_toml,
-    text_to_save_over,
-    upgrade_sprite_document,
-    write_sprite_toml,
-)
+from .sprite_text import surface_rgba_pixels
+from .sprite_toml import parse_sprite_toml
 
 LOG = logging.getLogger('game.sprites')
 
@@ -144,6 +143,10 @@ class BitmappySprite(Sprite):
         self.pixels: list[tuple[int, ...]] = []
         self.pixels_across: int = int(width)
         self.pixels_tall: int = int(height)
+        # The sprite a file loaded as, kept whole: a save writes the pixels into its current
+        # frame and saves it, so the file's other frames, alpha, glyphs, hitboxes and comments
+        # all survive; see bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md
+        self._loaded_sprite: AnimatedSprite | None = None
 
         super().__init__(
             x=x,
@@ -203,16 +206,49 @@ class BitmappySprite(Sprite):
             if filename is None:
                 message = 'filename must be provided for static-only loading'
                 raise ValueError(message) from e
-            return self._load_static_only(filename)
+            loaded = self._load_static_only(filename)
+            # No sprite to keep: the save writes these pixels as a sprite of its own
+            self._loaded_sprite = None
+            self.pixels = list(surface_rgba_pixels(surface=loaded[0]))
+            (self.pixels_across, self.pixels_tall) = loaded[0].get_size()
+            return loaded
 
-        # Convert AnimatedSprite to BitmappySprite format: a copy of its current image
+        # Convert AnimatedSprite to BitmappySprite format: a copy of its current image, and
+        # its current frame's pixels, which every save writes
         self.image = animated_sprite.image.copy()
+        self._loaded_sprite = animated_sprite
+        self._take_pixels_of_the_frame(frame=self._loaded_frame_or_none())
 
         self.rect = self.image.get_rect()
         self.name = animated_sprite.name
         self.width = self.rect.width
         self.height = self.rect.height
         return (self.image, self.rect, self.name)
+
+    def _loaded_frame_or_none(self: Self) -> SpriteFrame | None:
+        """Return the loaded sprite's current frame.
+
+        Returns:
+            The frame, or None when no file was loaded (the factory refuses a file with no
+            frames, so a loaded sprite always has one).
+
+        """
+        if self._loaded_sprite is None:
+            return None
+        frames = self._loaded_sprite.animation_data[self._loaded_sprite.current_animation]
+        return frames[self._loaded_sprite.current_frame]
+
+    def _take_pixels_of_the_frame(self: Self, *, frame: SpriteFrame | None) -> None:
+        """Fill the pixels and their size from a loaded frame.
+
+        Args:
+            frame: The loaded sprite's current frame; None (the factory gave a sprite without
+                one) raises ``checks.MissingValueError``.
+
+        """
+        frame = required(frame, what="the loaded sprite's current frame")
+        self.pixels = list(frame.read_only_pixels)
+        (self.pixels_across, self.pixels_tall) = frame.get_size()
 
     @staticmethod
     def _raise_animated_sprite_error(filename: str) -> None:
@@ -408,7 +444,12 @@ class BitmappySprite(Sprite):
         return (image, image.get_rect())
 
     def save(self: Self, filename: str, file_format: str = DEFAULT_FILE_FORMAT) -> None:
-        """Save a sprite to a file using the factory for backwards compatibility."""
+        """Save a sprite to a file using the factory for backwards compatibility.
+
+        The save is ``AnimatedSprite.save`` of the sprite the file loaded as, with the current
+        pixels in its current frame (or a one-frame sprite of the pixels when no file was
+        loaded): see ``_write_static_toml``.
+        """
         self.log.debug('Starting save in %s format to %s', file_format, filename)
 
         # Use the factory to save the sprite
@@ -452,35 +493,58 @@ class BitmappySprite(Sprite):
             raise
 
     def _write_static_toml(self: Self, filename: str, file_format: str) -> None:
-        """Deflate the sprite and write it as TOML (the body of _save_static_only).
+        """Save the sprite through the engine's one writer (the body of _save_static_only).
+
+        The pixels go into the loaded sprite's current frame, or into a one-frame sprite of their
+        own when no file was loaded, and that sprite saves: ``AnimatedSprite.save`` (the header,
+        the file's comments, glyphs and alpha, a whole-or-nothing write) is the only writer.
 
         Args:
             filename: The file to write.
-            file_format: The format to deflate to; deflate() refuses anything but TOML.
+            file_format: The format; only TOML is supported.
 
         """
         self.log.debug('Starting static-only save in %s format to %s', file_format, filename)
-        # Writers always write the current format version, the [glitchygames] header first
-        config = upgrade_sprite_document(
-            document=self.deflate(file_format=file_format), source_name=filename
-        )
-        self.log.debug('Got config from deflate: %s', config)
+        if file_format != 'toml':
+            self._raise_unsupported_format_error(file_format)
+        self._sprite_to_save().save(filename, file_format)
 
-        # deflate() refused any other format, so this is TOML, written by the one sprite writer
-        # over the file it replaces, so the file's comments survive
-        self.log.debug('About to write TOML')
-        destination = Path(filename)
-        text = write_sprite_toml(
-            data=config,
-            original_text=text_to_save_over(path=destination),
-            original_name=filename,
-        )
-        # Whole or nothing: a stopped save leaves the earlier file
-        # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=destination, text=text)
-        self.log.debug('TOML write complete')
+    def _sprite_to_save(self: Self) -> AnimatedSprite:
+        """Return the sprite a save writes: the loaded one, or one built from the pixels.
 
-        self.log.debug('Successfully saved to %s', filename)
+        Returns:
+            The sprite, holding the current pixels and name.
+
+        Raises:
+            ValueError: If the pixels don't fill pixels_across x pixels_tall (padding or
+                cutting them would save a different sprite).
+
+        """
+        from .animated import AnimatedSprite
+        from .frame import SpriteFrame
+
+        size = (int(self.pixels_across), int(self.pixels_tall))
+        if len(self.pixels) != size[0] * size[1]:
+            message = (
+                f'{self.name}: {len(self.pixels)} pixels for a {size[0]}x{size[1]} sprite; '
+                'refusing to save a different sprite'
+            )
+            raise ValueError(message)
+        frame = self._loaded_frame_or_none()
+        if frame is not None:
+            sprite = cast('AnimatedSprite', self._loaded_sprite)
+            if frame.get_size() != size:
+                # Resized: the same frame, so its interval and the file's other frames stay
+                frame.image = pygame.Surface(size, pygame.SRCALPHA)
+            if list(frame.read_only_pixels) != self.pixels:
+                frame.set_pixel_data(self.pixels)
+        else:
+            sprite = AnimatedSprite(groups=None)
+            new_frame = SpriteFrame(pygame.Surface(size, pygame.SRCALPHA))
+            new_frame.set_pixel_data(self.pixels)
+            sprite.add_animation(self.name or 'unnamed', [new_frame])
+        sprite.name = self.name
+        return sprite
 
     def _validate_and_normalize_pixels(
         self: Self,

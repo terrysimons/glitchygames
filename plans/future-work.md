@@ -2500,9 +2500,9 @@ standard library's `tomllib`. In order:
    survive and an unchanged document saves byte for byte. A loaded `AnimatedSprite` saved to a new
    file keeps its loaded text's comments too (the owner, 2026-11-25; one text per compile, shared
    by its sprites); over another file, that file's comments win; a one-line edit of every actual sprite
-   file changes that one line. `AnimatedSprite.save` and `BitmappySprite`'s static save (now the
-   one writer's layout, no second one) pass the replaced file's text
-   (`sprite_toml.text_to_save_over`); QuickLook's `player` and `soldier` goldens left the writer
+   file changes that one line. `AnimatedSprite.save` passes the replaced file's text
+   (`sprite_toml.text_to_save_over`), and `BitmappySprite`'s save is `AnimatedSprite.save` of the
+   sprite it loaded (bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md); QuickLook's `player` and `soldier` goldens left the writer
    round-trip known-failure list. Report:
    `.superpowers/sdd/2026-11-23-engine-lighting-1-core/tomlkit-writer-report.md`.
 2. **Then every other TOML the project writes** (surveyed 2026-11-25), so `tomli_w` leaves the

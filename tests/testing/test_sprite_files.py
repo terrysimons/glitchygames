@@ -13,7 +13,7 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import AnimatedSprite
+from glitchygames.sprites import AnimatedSprite, BitmappySprite
 from glitchygames.testing import sprite_files
 from tests.ledger_repositories import git
 
@@ -503,6 +503,34 @@ class TestSaveWritesTheSpritesText:
         with pytest.raises(AssertionError, match=r'rock\.toml: save wrote text that differs'):
             sprite_files.check_save_writes_the_sprites_text(
                 sprite_file=sprite_file, directory=saved_directory
+            )
+
+
+class TestBothSpriteClassesSaveTheSameText:
+    """check_both_sprite_classes_save_the_same_text."""
+
+    @pytest.mark.parametrize('text', [STATIC_SPRITE, ANIMATED_SPRITE], ids=['static', 'animated'])
+    def test_the_real_saves_pass(self, tmp_path, text):
+        """Both classes save through AnimatedSprite.save, so their texts are equal."""
+        sprite_file = write_sprite(directory=tmp_path, name='rock.toml', text=text)
+        sprite_files.check_both_sprite_classes_save_the_same_text(
+            sprite_file=sprite_file, directory=tmp_path / 'saved'
+        )
+
+    def test_a_bitmappy_save_that_drops_the_art_fails_naming_the_file(self, tmp_path, mocker):
+        """The bug this check guards: a load that fills the art with magenta saves blank art."""
+        sprite_file = write_sprite(directory=tmp_path, name='rock.toml', text=STATIC_SPRITE)
+        original = BitmappySprite._take_pixels_of_the_frame
+
+        def blank_art(sprite, *, frame):
+            original(sprite, frame=frame)
+            sprite.pixels = [(255, 0, 255)] * len(sprite.pixels)
+
+        mocker.patch.object(BitmappySprite, '_take_pixels_of_the_frame', blank_art)
+
+        with pytest.raises(AssertionError, match=r'rock\.toml:\d+: BitmappySprite saves'):
+            sprite_files.check_both_sprite_classes_save_the_same_text(
+                sprite_file=sprite_file, directory=tmp_path / 'saved'
             )
 
 

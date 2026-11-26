@@ -135,41 +135,17 @@ def _analyze_json_file(filename: str) -> dict[str, Any]:
     }
 ```
 
-### Step 3: Update BitmappySprite Save/Load Methods
+### Step 3: BitmappySprite saves through AnimatedSprite
 
-**Location:** `BitmappySprite._save_static_only` and `BitmappySprite._load_static_only`
+**Location:** `BitmappySprite._write_static_toml` and `BitmappySprite._load_static_only`
 (`src/glitchygames/sprites/bitmappy_sprite.py`)
 
-`save()` goes through `SpriteFactory.save_sprite`, which calls `_save` and then
-`_save_static_only`. Today `_save_static_only` always writes TOML through
-`_write_static_toml` (`deflate()` has already refused any other format). Dispatch on the
-format there:
-
-```python
-def _save_static_only(
-    self: Self,
-    filename: str,
-    file_format: str = DEFAULT_FILE_FORMAT,
-) -> None:
-    """Save a static sprite to a file (legacy method)."""
-    try:
-        if file_format == 'json':  # NEW FORMAT
-            self._write_static_json(filename=filename)
-        else:
-            self._write_static_toml(filename=filename, file_format=file_format)
-    except Exception:
-        self.log.exception('Error in save')
-        raise
-
-def _write_static_json(self: Self, filename: str) -> None:
-    """Save sprite data to JSON format."""
-    config = self.deflate(file_format='json')
-
-    with Path(filename).open('w', encoding='utf-8') as json_file:
-        json.dump(config, json_file, indent=2, ensure_ascii=False)
-```
-
-Add the matching branch to `_load_static_only`, which raises for anything but `toml`.
+`save()` goes through `SpriteFactory.save_sprite`, which calls `_save`, `_save_static_only` and
+`_write_static_toml`. That writes nothing itself: it puts the pixels into the `AnimatedSprite`
+the file loaded as (or a one-frame one built from the pixels) and calls `AnimatedSprite.save`.
+So a new format's save goes only in Step 4; `_write_static_toml` refuses anything but `toml`
+first, so allow your format there too. Add the matching branch to `_load_static_only`, which
+raises for anything but `toml`.
 
 ### Step 4: Update AnimatedSprite Save/Load Methods
 
@@ -212,38 +188,11 @@ def _load_json(self: Self, filename: str) -> None:
     self._set_initial_animation()
 ```
 
-### Step 5: Update Deflate Method
+### Step 5: Nothing in deflate
 
-**Location:** `BitmappySprite.deflate` and `BitmappySprite._deflate_config`
-(`src/glitchygames/sprites/bitmappy_sprite.py`)
-
-`deflate()` wraps `_deflate_config()`, which builds the color map and pixel rows and then calls
-`_raise_unsupported_format_error` for anything but `toml`. Add your format there:
-
-```python
-# End of _deflate_config
-if file_format == 'toml':
-    return self._create_toml_config(pixel_rows, color_map)
-if file_format == 'json':  # NEW FORMAT
-    return self._create_json_config(pixel_rows, color_map)
-self._raise_unsupported_format_error(file_format)
-
-def _create_json_config(self: Self, pixel_rows: list[str], color_map: dict[str, Any]) -> dict[str, Any]:
-    """Convert sprite data to JSON format."""
-    return {
-        'sprite': {
-            'name': self.name,
-            'pixels': '\n'.join(pixel_rows),
-            'width': self.pixels_across,
-            'height': self.pixels_tall,
-        },
-        'colors': color_map,
-        'metadata': {
-            'format_version': '1.0',
-            'created_by': 'GlitchyGames',
-        },
-    }
-```
+`BitmappySprite.deflate` is not on the save path since 2026-11-25
+(bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md): saves go through
+`AnimatedSprite.save` (Step 4), so a new format needs nothing here.
 
 ## File Format Examples
 

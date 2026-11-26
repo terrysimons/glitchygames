@@ -49,7 +49,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.color.constants import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.file_header import HEADER_TABLE
 from glitchygames.process import OutputCapture, run_command
-from glitchygames.sprites import AnimatedSprite
+from glitchygames.sprites import AnimatedSprite, BitmappySprite
 from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH, frame_tables_in_load_order
 from glitchygames.sprites.pixel_utils import (
     PADDING_GLYPH,
@@ -565,6 +565,45 @@ def check_save_writes_the_sprites_text(*, sprite_file: Path, directory: Path) ->
     )
     if saved_text != expected_text:
         message = f'{sprite_file}: save wrote text that differs from sprite_to_text'
+        raise AssertionError(message)
+
+
+def check_both_sprite_classes_save_the_same_text(*, sprite_file: Path, directory: Path) -> None:
+    """Check that ``BitmappySprite`` and ``AnimatedSprite`` save a loaded file the same.
+
+    Each class loads the file and saves it into its own folder under ``directory``; the two
+    texts must be equal. One writer for both classes, so a class whose save drops what it loaded
+    (bugs/2026-11-25-bitmappy-sprite-load-leaves-pixels-empty.md: blank art, lost alpha and
+    frames) fails here.
+
+    Args:
+        sprite_file: The sprite file to check.
+        directory: Where the two copies are saved (a test's ``tmp_path``).
+
+    Raises:
+        AssertionError: The texts differ; the message names the file and the first line that
+            differs (numbered as in AnimatedSprite's save).
+
+    """
+    saved_texts: list[str] = []
+    for sprite_class in (AnimatedSprite, BitmappySprite):
+        class_directory = directory / sprite_class.__name__
+        class_directory.mkdir(parents=True, exist_ok=True)
+        saved_file = class_directory / sprite_file.name
+        if sprite_class is AnimatedSprite:
+            AnimatedSprite(str(sprite_file)).save(str(saved_file), 'toml')
+        else:
+            BitmappySprite(x=0, y=0, filename=str(sprite_file)).save(str(saved_file), 'toml')
+        saved_texts.append(saved_file.read_text(encoding='utf-8'))
+    (animated_text, bitmappy_text) = saved_texts
+    message = _first_different_line_message(
+        sprite_file=sprite_file,
+        numbered_lines=list(enumerate(animated_text.split('\n'), start=1)),
+        written=bitmappy_text,
+        writer='BitmappySprite saves',
+        rule="AnimatedSprite's save has the other; both classes save through one writer",
+    )
+    if message is not None:
         raise AssertionError(message)
 
 

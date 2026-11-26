@@ -19,7 +19,6 @@ from tests.logged_messages import logged_messages
 
 # Constants for test values
 CHARACTER_LIMIT = 64
-EXPECTED_ERROR_COUNT_2 = 2
 
 # How many colors the writers hold: one glyph each
 GLYPH_LIST_LIMIT = len(SPRITE_GLYPHS)
@@ -119,7 +118,6 @@ class TestCharacterLimitEnforcement:
 
         # Verify the EXCEPTION log messages were called (inside except blocks)
         exception_args_list = logged_messages(mock_log.exception.call_args_list)
-        assert any('Error in deflate' in msg for msg in exception_args_list)
         assert any('Error in save' in msg for msg in exception_args_list)
 
     def test_animated_sprite_character_limit(self):
@@ -290,12 +288,9 @@ class TestCharacterLimitEnforcement:
             sprite.save(str(self.temp_path / 'test_error.toml'), 'toml')
 
         # Verify the EXCEPTION log messages were called (inside except blocks)
-        assert mock_log.exception.call_count == EXPECTED_ERROR_COUNT_2
-        # Check that the log messages contain the expected content
-        first_call = mock_log.exception.call_args_list[0][0][0]
-        second_call = mock_log.exception.call_args_list[1][0][0]
-        assert 'Error in deflate' in first_call
-        assert 'Error in save' in second_call
+        # One writer: the save is refused before anything is deflated or written
+        assert mock_log.exception.call_count == 1
+        assert 'Error in save' in mock_log.exception.call_args_list[0][0][0]
 
     def test_character_limit_with_reserved_characters(self):
         """Test character limit enforcement with universal characters."""
@@ -350,12 +345,9 @@ class TestCharacterLimitEnforcement:
             sprite.save(str(self.temp_path / 'test_performance.toml'), 'toml')
 
         # Verify the EXCEPTION log messages were called (inside except blocks)
-        assert mock_log.exception.call_count == EXPECTED_ERROR_COUNT_2
-        # Check that the log messages contain the expected content
-        first_call = mock_log.exception.call_args_list[0][0][0]
-        second_call = mock_log.exception.call_args_list[1][0][0]
-        assert 'Error in deflate' in first_call
-        assert 'Error in save' in second_call
+        # One writer: the save is refused before anything is deflated or written
+        assert mock_log.exception.call_count == 1
+        assert 'Error in save' in mock_log.exception.call_args_list[0][0][0]
 
         end_time = time.time()
         execution_time = end_time - start_time
