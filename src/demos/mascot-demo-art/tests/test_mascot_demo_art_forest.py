@@ -27,7 +27,11 @@ import pytest
 from glitchygames.color.palette import NES, ColorPalette
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites.animated import TRANSPARENCY_KEY_GLYPH
-from glitchygames.sprites.sprite_toml import parse_sprite_toml
+from glitchygames.sprites.sprite_toml import (
+    CURRENT_SPRITE_FORMAT_VERSION,
+    TRANSPARENCY_KEY_ENTRY,
+    parse_sprite_toml,
+)
 from mascot_demo_art import demo_files
 from mascot_demo_art.forest import build
 from mascot_demo_art.forest.backdrop import BLACK_GLYPH, tree_line_row
@@ -359,7 +363,7 @@ def test_every_piece_uses_only_the_nes_palette_and_the_key(piece):
     }
     colors = piece_document(piece=piece)['colors']
 
-    assert colors[TRANSPARENCY_KEY_GLYPH] == {'red': 255, 'green': 0, 'blue': 255}
+    assert colors[TRANSPARENCY_KEY_GLYPH] == TRANSPARENCY_KEY_ENTRY
     assert all(
         (color['red'], color['green'], color['blue']) in nes_colors
         for glyph, color in colors.items()
@@ -368,12 +372,12 @@ def test_every_piece_uses_only_the_nes_palette_and_the_key(piece):
 
 
 @pytest.mark.parametrize('piece', FOREST_PIECES, ids=PIECE_NAMES)
-def test_every_piece_declares_the_8_bit_plus_profile_and_its_name(piece):
-    """Each file is the engine's version 1 sprite, ``8-bit+``, named after its piece."""
+def test_every_piece_declares_the_8_bit_plus_color_budget_and_its_name(piece):
+    """Each file is the engine's current sprite, ``8-bit+``, named after its piece."""
     document = piece_document(piece=piece)
 
-    assert document['glitchygames'] == {'kind': 'sprite', 'version': 1}
-    assert document['sprite']['profile'] == '8-bit+'
+    assert document['glitchygames'] == {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
+    assert document['sprite']['color_budget'] == '8-bit+'
     assert document['sprite']['name'] == piece.name
 
 

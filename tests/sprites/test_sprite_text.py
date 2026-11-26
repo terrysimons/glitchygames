@@ -718,14 +718,14 @@ def test_the_colors_of_all_frames_are_counted_together():
 
 
 def test_exactly_as_many_colors_as_glyphs_is_accepted():
-    """The limit itself is allowed."""
+    """The limit itself is allowed (the key is declared beside the colors)."""
     text = sprite_text_from_frames(
         frames=[distinct_color_surface(color_count=len(SPRITE_GLYPHS))],
         frame_intervals=[0.1],
         name='full',
     )
 
-    assert len(parse_sprite_toml(text=text, source_name='t')['colors']) == len(SPRITE_GLYPHS)
+    assert len(parse_sprite_toml(text=text, source_name='t')['colors']) == len(SPRITE_GLYPHS) + 1
 
 
 @pytest.mark.parametrize('intervals', [[], [0.1, 0.1]])
@@ -845,10 +845,10 @@ def test_transparent_pixels_load_back_transparent():
     ]
 
 
-def test_an_opaque_magenta_pixel_becomes_transparent_as_the_format_cannot_hold_it():
-    """Opaque magenta is the format's transparency key: it loads and draws as transparent.
+def test_an_opaque_magenta_pixel_stays_a_visible_color():
+    """Since version 2 only alpha 0 hides: opaque magenta loads and draws as magenta.
 
-    The image loses that color; it is not changed to another. The docs page says so.
+    The image keeps that color (sprite clean-up Task 5b). The docs page says so.
     """
     surface = pygame.Surface((2, 1), pygame.SRCALPHA)
     surface.set_at((0, 0), (255, 0, 255, 255))
@@ -859,13 +859,8 @@ def test_an_opaque_magenta_pixel_becomes_transparent_as_the_format_cannot_hold_i
         source_name='t',
     )
 
-    # The frame holds the key, the same as a transparent pixel (version 1 reads opaque magenta
-    # as the key)
-    assert only_animation_frames(sprite)[0].get_pixel_data() == [
-        TRANSPARENCY_KEY_COLOR,
-        (255, 0, 0, 255),
-    ]
-    assert drawn_over(sprite=sprite, background_color=(10, 20, 30)) == [(10, 20, 30), (255, 0, 0)]
+    assert only_animation_frames(sprite)[0].get_pixel_data() == [(255, 0, 255), (255, 0, 0)]
+    assert drawn_over(sprite=sprite, background_color=(10, 20, 30)) == [(255, 0, 255), (255, 0, 0)]
 
 
 def saved_document(*, sprite):
@@ -894,7 +889,7 @@ def test_an_unused_color_survives_a_save():
     document = saved_document(sprite=sprite)
 
     assert document == parse_sprite_toml(text=UNUSED_COLOR_TEXT, source_name='spare')
-    assert list(document['colors']) == ['#', 'x', 'o']
+    assert list(document['colors']) == ['#', 'x', 'o', '█']
 
 
 def test_an_edited_pixel_takes_the_first_glyph_of_its_color():
@@ -924,7 +919,8 @@ def test_an_edited_pixel_of_a_new_color_gets_a_new_glyph():
     document = saved_document(sprite=sprite)
 
     *remembered_glyphs, new_glyph = document['colors']
-    assert remembered_glyphs == ['b', 'B', 'c']
+    # The key is declared after the file's colors (the version 1 to 2 migration added it)
+    assert remembered_glyphs == ['b', 'B', 'c', '█']
     assert new_glyph in SPRITE_GLYPHS
     assert document['colors'][new_glyph] == {'red': 0, 'green': 255, 'blue': 0}
     assert document['sprite']['pixels'] == f'b{new_glyph}c\n'
@@ -1025,33 +1021,18 @@ def test_a_games_own_table_is_copied_with_the_sprite_metadata():
     }
 
 
-def test_transparent_pixels_never_take_a_glyph_the_palette_gives_another_color():
-    """With the key's usual glyph taken by red, a transparent pixel gets a glyph of its own.
-
-    Every pixel's color survives the save and reload: red stays red, the key stays the key.
-    """
-    red = (200, 0, 0)
-    sprite = sprite_from_text(text=KEY_GLYPH_TAKEN_TEXT, source_name='taken')
-    (frame,) = only_animation_frames(sprite)
-    frame.set_pixel_data([red, (255, 0, 255)])
-
-    reloaded = sprite_from_text(text=sprite_to_text(sprite=sprite), source_name='saved')
-
-    (reloaded_frame,) = only_animation_frames(reloaded)
-    assert [pixel[:3] for pixel in reloaded_frame.get_pixel_data()] == [red, (255, 0, 255)]
+def test_an_older_file_giving_the_block_glyph_a_color_is_refused_at_load():
+    """The block glyph is kept for the key: the upgrade cannot hold a color on it, and says so."""
+    with pytest.raises(ValueError, match='the block glyph is a color here'):
+        sprite_from_text(text=KEY_GLYPH_TAKEN_TEXT, source_name='taken')
 
 
-def test_transparent_pixels_with_every_glyph_taken_are_refused():
-    """With the key's glyph and every glyph of the set given to colors, the key has none left."""
+def test_a_document_giving_the_block_glyph_a_color_cannot_be_written():
+    """The writer keeps the block for the key: it never writes a file the loader would refuse."""
     colors = {'█': {'red': 200, 'green': 0, 'blue': 0}}
-    colors.update({glyph: {'red': 0, 'green': 0, 'blue': 0} for glyph in SPRITE_GLYPHS})
-    text = write_sprite_toml(data={'sprite': {'name': 'full', 'pixels': '█\n'}, 'colors': colors})
-    sprite = sprite_from_text(text=text, source_name='full')
-    (frame,) = only_animation_frames(sprite)
-    frame.set_pixel_data([(255, 0, 255)])
 
-    with pytest.raises(ValueError, match='Too many colors'):
-        sprite_to_text(sprite=sprite)
+    with pytest.raises(ValueError, match='the block glyph is a color here'):
+        write_sprite_toml(data={'sprite': {'name': 'full', 'pixels': '█\n'}, 'colors': colors})
 
 
 def test_a_resized_frame_is_written_by_its_colors_at_its_new_size():
@@ -1128,10 +1109,10 @@ def test_a_moved_frame_alone_never_writes_a_glyph_its_palette_lacks():
 
 
 def test_magenta_in_a_frame_that_keeps_its_rows_takes_no_glyph_in_the_color_map():
-    """Only frames written by color are given glyphs, the transparency key's among them.
+    """Only frames written by color are given glyphs; the key is always declared.
 
-    The loaded frame keeps its rows (its '.' is already in the palette); the added frame has no
-    magenta, so the color map holds black alone.
+    The loaded frame keeps its rows; the added frame is black, so the color map holds black and
+    the key (declared in every file, used or not).
     """
     sprite = sprite_from_text(text=KEYED_PALETTE_TEXT, source_name='keyed')
     added_frame = SpriteFrame(pygame.Surface((2, 1)))
@@ -1140,7 +1121,7 @@ def test_magenta_in_a_frame_that_keeps_its_rows_takes_no_glyph_in_the_color_map(
 
     color_map = sprite._build_toml_color_map(kept_rows=sprite._kept_rows_by_frame())
 
-    assert color_map == {(0, 0, 0): '#'}
+    assert color_map == {TRANSPARENCY_KEY_COLOR: '█', (0, 0, 0): '#'}
 
 
 def test_a_save_decides_each_frames_kept_rows_once(mocker):
@@ -1168,7 +1149,7 @@ def test_text_with_a_value_out_of_range_is_refused_naming_the_text():
 
 # --- The text form carries the [glitchygames] header (format versioning) -------------------
 
-HEADER = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+HEADER = '[glitchygames]\nkind = "sprite"\nversion = 2\n'
 
 
 def test_the_text_a_sprite_is_written_as_starts_with_the_header():
@@ -1180,13 +1161,14 @@ def test_the_text_a_sprite_is_written_as_starts_with_the_header():
 
 def test_a_text_with_a_header_and_one_without_load_the_same_sprite():
     """Version 1 text and version 0 text (no header) are the same sprite."""
+    version_one_header = HEADER.replace('version = 2', 'version = 1')
     old = sprite_from_text(text=ANIMATED_TEXT, source_name='old')
-    new = sprite_from_text(text=HEADER + '\n' + ANIMATED_TEXT, source_name='new')
+    new = sprite_from_text(text=version_one_header + '\n' + ANIMATED_TEXT, source_name='new')
     assert sprite_to_text(sprite=old) == sprite_to_text(sprite=new)
 
 
 def test_sprite_text_from_frames_carries_the_header():
-    """The text an image's frames become is a version 1 sprite file."""
+    """The text an image's frames become is a sprite file at the current version."""
     surface = pygame.Surface((1, 1), pygame.SRCALPHA)
     surface.fill((10, 20, 30, 255))
     text = sprite_text_from_frames(frames=[surface], frame_intervals=[0.1], name='dot')
@@ -1196,7 +1178,7 @@ def test_sprite_text_from_frames_carries_the_header():
 @pytest.mark.parametrize(
     ('header', 'message'),
     [
-        ('kind = "sprite"\nversion = 2', 'newer than this engine reads'),
+        ('kind = "sprite"\nversion = 3', 'newer than this engine reads'),
         ('kind = "sounds"\nversion = 1', "kind must be 'sprite'"),
     ],
 )
@@ -1228,8 +1210,10 @@ def test_a_save_over_a_file_it_cannot_edit_is_refused_and_leaves_the_file(tmp_pa
 
 # What the engine's writer writes for a sprite with no frames (a 0x0 BitmappySprite save)
 EMPTY_TEXT = (
-    '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-    '[sprite]\nname = "nothing"\npixels = """\n\n"""\n\n[colors]\n'
+    '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+    '[sprite]\nname = "nothing"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n'
+    'pixels = """\n\n"""\n\n'
+    '[colors]\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n\n'
 )
 
 
@@ -1385,20 +1369,18 @@ def test_version_two_writes_both_color_keys_from_the_sprite():
     assert 'profile' not in written
 
 
-def test_a_painted_opaque_magenta_is_a_visible_color_only_in_version_two():
-    """Version 2 writes it with its own glyph at alpha 255; version 1 can only write the key."""
+def test_a_painted_opaque_magenta_is_a_visible_color_with_its_own_glyph():
+    """A save writes it with its own glyph at alpha 255, never as the key (version 2)."""
     sprite = _painted_magenta_sprite()
 
-    version_two = tomllib.loads(sprite.to_text(version=2))
-    version_one = tomllib.loads(sprite.to_text())
+    written = tomllib.loads(sprite.to_text())
 
     (visible_glyph,) = (
         glyph
-        for glyph, color in version_two['colors'].items()
+        for glyph, color in written['colors'].items()
         if color == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255}
     )
-    assert version_two['sprite']['pixels'].splitlines()[0] == f'█{visible_glyph}'
-    assert version_one['sprite']['pixels'].splitlines()[0] == '..'
+    assert written['sprite']['pixels'].splitlines()[0] == f'█{visible_glyph}'
 
 
 def test_save_writes_version_two_when_asked(tmp_path):
@@ -1426,10 +1408,9 @@ def test_a_save_over_a_version_one_file_writes_version_two_in_place(tmp_path):
     assert saved['colors']['█'] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
 
 
-def test_a_sprite_whose_block_glyph_is_a_color_cannot_be_written_as_version_two():
-    """Version 2 keeps the block for the key: a palette giving it another color is refused."""
+def test_a_sprite_whose_block_glyph_is_a_color_is_refused_at_load():
+    """The block is kept for the key: an older file giving it a color does not load."""
     text = LEGACY_DOT_KEY_TEXT.replace('[colors."a"]', '[colors."█"]').replace('.a\na.', '.█\n█.')
-    sprite = sprite_from_text(text=text, source_name='block color')
 
     with pytest.raises(ValueError, match='the block glyph is a color here'):
-        sprite.to_text(version=2)
+        sprite_from_text(text=text, source_name='block color')

@@ -120,7 +120,7 @@ blue = 0
             '[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body
         )
         future = service._extract_sprite_metadata(
-            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body
+            '[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body
         )
 
         assert headed == ('heart', False, 1)

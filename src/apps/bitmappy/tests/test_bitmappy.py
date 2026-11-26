@@ -391,11 +391,11 @@ blue = 0
         """The header is read first: a newer version says to update glitchygames."""
         path = tmp_path / 'future.toml'
         path.write_text(
-            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "x"\n',
+            '[glitchygames]\nkind = "sprite"\nversion = 3\n\n[sprite]\nname = "x"\n',
             encoding='utf-8',
         )
 
-        with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+        with pytest.raises(ValueError, match=r'future\.toml: version 3 is newer than this engine'):
             parse_toml_sprite_data(path)
 
     def test_a_version_one_file_reads_like_a_version_zero_file(self, tmp_path):
@@ -668,7 +668,14 @@ class TestLoadAiTrainingData:
         copies[0]['colors']['#'] = {}
 
         assert library.examples[0]['name'] == 'block'
-        assert dict(library.examples[0]['colors']['#']) == {'red': 0, 'green': 0, 'blue': 0}
+        # Every palette declares the key now, which the training format reads as alpha: each
+        # color is given its alpha (as every library sprite with the key always was)
+        assert dict(library.examples[0]['colors']['#']) == {
+            'red': 0,
+            'green': 0,
+            'blue': 0,
+            'alpha': 255,
+        }
 
     def test_a_library_refuses_examples_that_are_not_frozen(self):
         """Built directly, a library refuses plain dicts: only TrainingLibrary.of freezes them."""

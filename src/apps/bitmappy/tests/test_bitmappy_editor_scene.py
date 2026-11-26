@@ -3425,16 +3425,32 @@ class TestTransparencySavesAsTheKey:
         assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
 
     def test_erasing_a_pixel_saves_the_key_glyph(self, real_editor, tmp_path):
-        """Painting magenta over a painted pixel erases it: the save writes the key there."""
+        """Painting the key (magenta at alpha 0) over a painted pixel erases it."""
         real_editor.on_new_file_event('3x2')
         _paint_pixel(real_editor, x=1, y=0, color=(*PAINT_RGB, 255))
         _paint_pixel(real_editor, x=2, y=0, color=(*PAINT_RGB, 255))
-        _paint_pixel(real_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
+        _paint_pixel(real_editor, x=1, y=0, color=TRANSPARENCY_KEY_COLOR)
 
         rows = self._saved_rows(real_editor, tmp_path / 'erased.toml')
 
         assert rows[0][1] == '\u2588'
         assert rows[0][2] != '\u2588'
+
+    def test_painted_opaque_magenta_saves_as_a_visible_color(self, real_editor, tmp_path):
+        """Since version 2 opaque magenta is a color: its own glyph, written with alpha = 255."""
+        real_editor.on_new_file_event('3x2')
+        _paint_pixel(real_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
+        path = tmp_path / 'magenta.toml'
+
+        rows = self._saved_rows(real_editor, path)
+
+        glyph = rows[0][1]
+        assert glyph != '\u2588'
+        colors = tomllib.loads(path.read_text(encoding='utf-8'))['colors']
+        assert colors[glyph] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255}
+        reloaded = AnimatedSprite(str(path))
+        (frames,) = reloaded.frames.values()
+        assert frames[0].get_pixel_data()[1][:3] == MAGENTA_RGB
 
 
 class TestCanvasRedrawInTheRealEditor:

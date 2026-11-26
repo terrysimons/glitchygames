@@ -104,7 +104,7 @@ class TestCharacterLimitEnforcement:
         sprite.pixels_across = 65
         sprite.pixels_tall = 1
         sprite.save(str(toml_file), 'toml')
-        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65 + 1  # and the key
 
         # Test with one more color than the glyph list holds (should fail)
         sprite.pixels = distinct_colors(GLYPH_LIST_LIMIT + 1)
@@ -151,7 +151,7 @@ class TestCharacterLimitEnforcement:
         more_pixels: list[tuple[int, ...]] = [*colors, (255, 255, 255)]  # Add one more color
         frame.set_pixel_data(more_pixels)
         animated_sprite.save(str(toml_file), 'toml')
-        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65 + 1  # and the key
 
         # Test with one more color than the glyph list holds (should fail)
         frame.image = pygame.Surface((GLYPH_LIST_LIMIT + 1, 1))
@@ -222,7 +222,7 @@ class TestCharacterLimitEnforcement:
 
         toml_file = self.temp_path / 'test_mixed_animations.toml'
         animated_sprite.save(str(toml_file), 'toml')
-        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65 + 1  # and the key
 
         # Together past the glyph list, the colors no longer fit (should fail)
         beyond_list: list[tuple[int, ...]] = list(distinct_colors(GLYPH_LIST_LIMIT + 1))

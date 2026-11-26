@@ -638,12 +638,23 @@ class TestNormalizePixelForColorMap:
         result = normalize_pixel_for_color_map((255, 0, 0, 128), needs_alpha=True)
         assert result == (255, 0, 0, 128)
 
-    def test_opaque_magenta_is_the_key_in_either_mode(self):
-        """Version 1 reads opaque magenta as the key, so a save writes it as the key."""
+    def test_only_the_key_is_the_key_and_opaque_magenta_is_a_color(self):
+        """Version 2: the key stays the key in either mode; opaque magenta is a color."""
         for needs_alpha in (False, True):
-            for pixel in ((255, 0, 255), (255, 0, 255, 255), TRANSPARENCY_KEY_COLOR):
-                result = normalize_pixel_for_color_map(pixel, needs_alpha=needs_alpha)
-                assert result == TRANSPARENCY_KEY_COLOR
+            result = normalize_pixel_for_color_map(TRANSPARENCY_KEY_COLOR, needs_alpha=needs_alpha)
+            assert result == TRANSPARENCY_KEY_COLOR
+        assert normalize_pixel_for_color_map((255, 0, 255), needs_alpha=False) == (255, 0, 255)
+        assert normalize_pixel_for_color_map((255, 0, 255, 255), needs_alpha=False) == (
+            255,
+            0,
+            255,
+        )
+        assert normalize_pixel_for_color_map((255, 0, 255, 255), needs_alpha=True) == (
+            255,
+            0,
+            255,
+            255,
+        )
 
     def test_rgb_non_magenta_passes_through(self):
         """Test non-magenta RGB passes through."""
@@ -676,9 +687,9 @@ class TestLookupPixelChar:
         assert result == '#'
 
     def test_rgb_magenta_pixel(self):
-        """Test RGB magenta pixel lookup normalizes to RGBA."""
+        """An RGB magenta pixel finds its RGBA entry: opaque magenta is a color like any other."""
         color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
-        result = lookup_pixel_char((255, 0, 255), color_map, map_uses_alpha=False)
+        result = lookup_pixel_char((255, 0, 255), color_map, map_uses_alpha=True)
         assert result == '.'
 
     def test_rgb_pixel_in_alpha_map_rgba_match(self):
@@ -2117,37 +2128,6 @@ class TestAnimatedSpriteGetTotalFrameCount:
         assert sprite.is_static_sprite() is False
 
 
-class TestAnimatedSpriteAnyPixelIsMagenta:
-    """Test AnimatedSprite._any_pixel_is_magenta."""
-
-    def test_no_magenta_rgb_pixels(self):
-        """Test returns False when no magenta pixels exist (RGB)."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((2, 2))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is False
-
-    def test_has_magenta_rgba_pixel(self):
-        """Test returns True when magenta RGBA pixel exists."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((2, 1))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 255, 255), (0, 255, 0, 255)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is True
-
-    def test_has_magenta_rgb_pixel(self):
-        """Test returns True when magenta RGB pixel exists."""
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((1, 1))
-        frame = SpriteFrame(surface)
-        frame.pixels = [(255, 0, 255)]
-        sprite.add_animation('idle', [frame])
-        assert AnimatedSprite._any_pixel_is_magenta(frames=[frame]) is True
-
-
 class TestAnimatedSpriteClearSurfaceCache:
     """Test AnimatedSprite.clear_surface_cache."""
 
@@ -3290,12 +3270,15 @@ class TestAnimatedSpriteFrameAnchor:
 
 
 class TestColorProfileKeysRoundTrip:
-    """[sprite] profile and color_space survive a load and a save (bugs/2026-11-20-...)."""
+    """[sprite] color_budget and color_palette survive a load and a save (bugs/2026-11-20-...).
+
+    The files are version 0, so their profile and color_space load renamed (version 2, 3b).
+    """
 
     STATIC_TEXT = """[sprite]
 name = "profiled"
-profile = "srgb"
-color_space = "display-p3"
+profile = "8-bit+"
+color_space = "NES palette"
 pixels = \"\"\"
 ##
 ##
@@ -3309,8 +3292,8 @@ blue = 30
 
     ANIMATED_TEXT = """[sprite]
 name = "profiled_animated"
-profile = "srgb"
-color_space = "display-p3"
+profile = "8-bit+"
+color_space = "NES palette"
 
 [[animation]]
 namespace = "idle"
@@ -3345,30 +3328,32 @@ blue = 255
 """
 
     @pytest.mark.parametrize('text_name', ['STATIC_TEXT', 'ANIMATED_TEXT'])
-    def test_saved_text_keeps_profile_and_color_space(self, text_name):
+    def test_saved_text_keeps_the_color_keys_renamed(self, text_name):
         """Loading a file with both keys and writing it back keeps both, in either layout."""
         sprite = AnimatedSprite()
         sprite.load_text(text=getattr(self, text_name), source_name='profiled.toml')
 
         saved = tomllib.loads(sprite.to_text())
 
-        assert saved['sprite']['profile'] == 'srgb'
-        assert saved['sprite']['color_space'] == 'display-p3'
+        assert saved['sprite']['color_budget'] == '8-bit+'
+        assert saved['sprite']['color_palette'] == 'NES palette'
+        assert 'profile' not in saved['sprite']
+        assert 'color_space' not in saved['sprite']
 
-    def test_a_file_without_the_keys_is_written_without_them(self):
-        """Absent stays absent: the writer never defaults the keys."""
+    def test_a_file_without_the_keys_is_written_with_their_defaults(self):
+        """Both color keys are always written: a missing one as what an unmarked sprite means."""
         sprite = AnimatedSprite()
         sprite.load_text(
-            text=self.STATIC_TEXT.replace('profile = "srgb"\n', '').replace(
-                'color_space = "display-p3"\n', ''
+            text=self.STATIC_TEXT.replace('profile = "8-bit+"\n', '').replace(
+                'color_space = "NES palette"\n', ''
             ),
             source_name='plain.toml',
         )
 
         saved = tomllib.loads(sprite.to_text())
 
-        assert 'profile' not in saved['sprite']
-        assert 'color_space' not in saved['sprite']
+        assert saved['sprite']['color_budget'] == 'Modern'
+        assert saved['sprite']['color_palette'] == '32-bit RGBA'
 
     def test_copy_sprite_metadata_carries_the_keys(self):
         """Bitmappy builds the sprite it saves from a loaded one with copy_sprite_metadata_from."""
@@ -3378,7 +3363,7 @@ blue = 255
 
         target.copy_sprite_metadata_from(source)
 
-        assert (target.profile, target.color_space) == ('srgb', 'display-p3')
+        assert (target.color_budget, target.color_palette) == ('8-bit+', 'NES palette')
 
 
 class TestHitboxTomlRoundTrip:
@@ -4292,8 +4277,8 @@ class TestSaveKeepsLoadedGlyphs:
         assert saved['colors']['Z'] == {'red': 10, 'green': 20, 'blue': 30}
         assert saved['sprite']['pixels'].strip() == 'Z.'
 
-    def test_magenta_written_with_an_alpha_keeps_its_glyph(self, tmp_path):
-        """Magenta with alpha = 0 is still the transparency key: its pixels save under its glyph.
+    def test_the_key_written_on_another_glyph_moves_onto_the_block(self, tmp_path):
+        """Magenta at alpha 0 on ``k`` in an older file is the key: written as the block now.
 
         Beside a translucent color, so the sprite saves in per-pixel alpha mode.
         """
@@ -4310,7 +4295,8 @@ class TestSaveKeepsLoadedGlyphs:
         AnimatedSprite(str(source_file)).save(str(saved_file), 'toml')
 
         saved = tomllib.loads(saved_file.read_text(encoding='utf-8'))
-        assert saved['sprite']['pixels'].strip() == 'kG'
+        assert saved['sprite']['pixels'].strip() == '█G'
+        assert 'k' not in saved['colors']
         assert saved['colors']['G']['alpha'] == 128
 
     def test_new_color_gets_a_glyph_the_loaded_file_did_not_use(self, tmp_path):
@@ -4339,7 +4325,8 @@ class TestSaveKeepsLoadedGlyphs:
         saved_colors = tomllib.loads(saved_file.read_text(encoding='utf-8'))['colors']
         assert saved_colors['.'] == {'red': 1, 'green': 2, 'blue': 3}
         assert saved_colors['a'] == {'red': 4, 'green': 5, 'blue': 6}
-        new_glyphs = [glyph for glyph in saved_colors if glyph not in {'.', 'a'}]
+        # The key is declared in every file; the new color takes one glyph more
+        new_glyphs = [glyph for glyph in saved_colors if glyph not in {'.', 'a', '█'}]
         assert len(new_glyphs) == 1
         assert saved_colors[new_glyphs[0]] == {'red': 7, 'green': 8, 'blue': 9}
 

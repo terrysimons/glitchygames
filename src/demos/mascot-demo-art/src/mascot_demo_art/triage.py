@@ -378,7 +378,7 @@ def zoom(
 
     """
     start_pygame()
-    sprite, _profile = load_checked_sprite(sprite_path=sprite_path)
+    sprite, _color_budget = load_checked_sprite(sprite_path=sprite_path)
     rows = select_frames(
         animations=list(sprite.animations.items()), selections=selections, flat=view.flat
     )

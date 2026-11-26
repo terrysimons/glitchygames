@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "GREYBRIK.WAL"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 a......a......a......a......a...
 POmmPoHaKFMiggBafACCBIjagbBIAAba
@@ -45,6 +46,7 @@ HHr.hddddNd.EddNkdd.chkEDbN.LHJJ
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."."]
 red = 26

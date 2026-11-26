@@ -211,14 +211,14 @@ glyph means. `SPRITE_GLYPHS` (`glitchygames.sprites`) is the ordered list writer
 - `glyphs_for_color_count` returns the glyphs for a number of colors and raises
   `SpriteGlyphLimitError` past the list or a given profile's budget.
 
-!!! warning "Opaque magenta cannot be kept"
+!!! note "Only alpha 0 is transparent"
 
-    A sprite file's transparency key is magenta (255, 0, 255). `sprite_text_from_frames` writes
-    every fully transparent pixel (alpha 0), whatever its RGB, as the key. An image pixel that is
-    opaque magenta is written as the key too, so it loads and draws as transparent: the format
-    cannot tell the two apart. That color is lost, not changed to another. Partial alpha and every
-    other color are kept exactly, up to the glyph limit (`SpriteColorLimitError`); the key takes
-    no glyph of that limit.
+    A sprite file's transparency key is `█`, magenta at alpha 0 (255, 0, 255, 0), declared in
+    every file (format version 2). `sprite_text_from_frames` writes every fully transparent pixel
+    (alpha 0), whatever its RGB, as the key. An opaque magenta pixel is an ordinary color and is
+    kept, written with `alpha = 255` so nobody takes it for the key. Partial alpha and every other
+    color are kept exactly, up to the glyph limit (`SpriteColorLimitError`); the key takes no
+    glyph of that limit.
 
 ::: glitchygames.sprites.sprite_text
     options:

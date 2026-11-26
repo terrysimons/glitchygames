@@ -36,6 +36,7 @@ from glitchygames.sprites import (
 )
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.factory import SpriteFactory
+from glitchygames.sprites.pixel_utils import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.sprite import sprite_counters
 
 # Constants for magic values
@@ -1608,7 +1609,7 @@ class TestBitmappySpriteInflateTomlUnknownChars:
     """Test _inflate_toml with unknown characters in pixel data (line 1428)."""
 
     def test_inflate_toml_unknown_char_uses_magenta(self, tmp_path):
-        """Test _inflate_toml uses magenta for chars not in color map."""
+        """A glyph not in the color map is the transparency key (magenta at alpha 0)."""
         toml_content = """[sprite]
 name = "unknown_chars"
 pixels = \"\"\"
@@ -1627,7 +1628,8 @@ blue = 0
         sprite = BitmappySprite(x=0, y=0, width=2, height=2)
         result = sprite._inflate_toml(str(toml_file))
         # '?' is not in color map, so should be (255, 0, 255)
-        assert (255, 0, 255) in result['pixels']
+        assert TRANSPARENCY_KEY_COLOR in result['pixels']
+        assert (255, 0, 255) not in result['pixels']
 
     def test_inflate_toml_no_colors_section(self, tmp_path):
         """Test _inflate_toml with no colors section (line 1410->1418)."""
@@ -1644,7 +1646,7 @@ BA
         sprite = BitmappySprite(x=0, y=0, width=2, height=2)
         result = sprite._inflate_toml(str(toml_file))
         # All chars are unknown, so all pixels should be magenta
-        assert all(pixel == (255, 0, 255) for pixel in result['pixels'])
+        assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in result['pixels'])
 
     def test_inflate_toml_exception_reraises(self, tmp_path):
         """Test _inflate_toml re-raises exceptions (lines 1432-1434)."""

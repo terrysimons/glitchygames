@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "moving_gear"
 description = """The moving gear bar: an 8 px tile of a toothed brass-and-steel bar, tiled to its width"""
 tags = ["terrain", "platform"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 abbbcccc
 bbbdcccc
@@ -31,6 +32,7 @@ mmmmmmmm
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 220

@@ -1,9 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "idle"
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 pixels = """
 ██████████aa█████████aaa████████
 ██████████a████████████aa███████
@@ -50,6 +52,7 @@ height = 19
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 0

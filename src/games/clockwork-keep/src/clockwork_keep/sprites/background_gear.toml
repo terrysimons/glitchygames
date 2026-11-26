@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "background_gear"
 description = """A big dark gear behind the Gear Works platforms"""
 tags = ["background", "gear"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 ███████████████████████████████████████████████ab████████████████████████████████████████████████
 █████████████████████████████████████████████accade██████████████████████████████████████████████
@@ -112,6 +113,7 @@ babbddeedeg███████████████████████
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 70

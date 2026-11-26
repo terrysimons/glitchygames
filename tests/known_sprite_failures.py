@@ -76,27 +76,24 @@ def check_against_known_failures(
     raise AssertionError(message)
 
 
-# TO FIX: no [glitchygames] header (version 0) (Task 5)
+# TO FIX: no [glitchygames] header (version 0) (Task 5). None left: the version 2 flip gave
+# tests/fixtures/sprites/colors.toml its header (Task 5b step 5)
 HEADER_HAS_THE_CURRENT_VERSION = KnownSpriteFailures(
     check='header_has_the_current_version',
     status='TO FIX',
     reason='no [glitchygames] header (version 0)',
     removed_by='Task 5',
-    paths=frozenset({
-        'tests/fixtures/sprites/colors.toml',
-    }),
+    paths=frozenset(),
 )
 
-# TO FIX: no [colors."█"] entry (Task 4)
+# TO FIX: no [colors."█"] entry (Task 4). None left: both colors.toml files declare the key since
+# the version 2 flip (Task 5b step 5)
 TRANSPARENCY_KEY_ENTRY_IS_PRESENT = KnownSpriteFailures(
     check='transparency_key_entry_is_present',
     status='TO FIX',
     reason='no [colors."█"] entry',
     removed_by='Task 4',
-    paths=frozenset({
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
-        'tests/fixtures/sprites/colors.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: opaque magenta on a glyph other than █ used as the key (. and others) (Task 4). None
@@ -110,28 +107,24 @@ NO_KEY_STAND_IN = KnownSpriteFailures(
     paths=frozenset(),
 )
 
-# TO FIX: no header, which a save over the text adds (the header-less files) (Task 5). QuickLook's
-# player and soldier goldens left the list with the comment-keeping writer (2026-11-25)
+# TO FIX: no header, which a save over the text adds (the header-less files) (Task 5). None left:
+# the last, tests/fixtures/sprites/colors.toml, has its header since the version 2 flip
 WRITER_ROUND_TRIP_KEEPS_THE_TEXT = KnownSpriteFailures(
     check='writer_round_trip_keeps_the_text',
     status='TO FIX',
     reason='no [glitchygames] header, which a save over the text adds (colors.toml)',
     removed_by='Task 5',
-    paths=frozenset({
-        'tests/fixtures/sprites/colors.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: not in the writer's new-file layout (comment lines do not count: the owner, 2026-11-25).
-# colors.toml has no [glitchygames] header (Task 5 adds it)
+# None left: colors.toml has its header since the version 2 flip
 TEXT_IS_IN_THE_WRITERS_LAYOUT = KnownSpriteFailures(
     check='text_is_in_the_writers_layout',
     status='TO FIX',
     reason='no [glitchygames] header (colors.toml)',
     removed_by='Task 5',
-    paths=frozenset({
-        'tests/fixtures/sprites/colors.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: a save adds namespace to every frame (Task 5)
@@ -157,24 +150,14 @@ EVERY_PALETTE_ENTRY_IS_DRAWN = KnownSpriteFailures(
     }),
 )
 
-# TO FIX: no profile in [sprite] (Task 5)
-PROFILE_IS_DECLARED = KnownSpriteFailures(
-    check='profile_is_declared',
+# TO FIX: a color key missing from [sprite] (Task 5). None left: the version 2 flip writes both
+# color keys in every file (Task 5b step 5)
+COLOR_KEYS_ARE_DECLARED = KnownSpriteFailures(
+    check='color_keys_are_declared',
     status='TO FIX',
-    reason='no profile in [sprite]',
+    reason='color_budget or color_palette missing from [sprite]',
     removed_by='Task 5',
-    paths=frozenset({
-        'scripts/animated.toml',
-        'scripts/animation.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/slime-jump.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/small_heart.toml',
-        'src/quicklook/Tests/SpriteCoreTests/Golden/soldier.toml',
-        'tests/fixtures/sprites/colors.toml',
-        'tests/fixtures/sprites/foo2.toml',
-        'tests/fixtures/sprites/girl.toml',
-        'tests/fixtures/sprites/static.toml',
-    }),
+    paths=frozenset(),
 )
 
 # TO FIX: . and █ both opaque magenta in QuickLook slime-jump-alpha (Task 3). None left: the
@@ -287,7 +270,7 @@ KNOWN_SPRITE_FAILURES: tuple[KnownSpriteFailures, ...] = (
     TEXT_IS_IN_THE_WRITERS_LAYOUT,
     SAVE_KEEPS_THE_PARSED_DOCUMENT,
     EVERY_PALETTE_ENTRY_IS_DRAWN,
-    PROFILE_IS_DECLARED,
+    COLOR_KEYS_ARE_DECLARED,
     PALETTE_COLORS_ARE_UNIQUE,
     NO_BYTE_IDENTICAL_COPIES,
     FRAME_INTERVALS_ARE_WHOLE_SIXTIETHS,

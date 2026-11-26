@@ -107,28 +107,30 @@ red = 255
 green = 255
 blue = 255
 
-[colors."."]
+[colors."█"]
 red = 255
 green = 0
-blue = 255  # Magenta: the transparency key
+blue = 255
+alpha = 0  # The transparency key: the block glyph, magenta at alpha 0
 ```
 
 ### Section Definitions
 
-#### `[glitchygames]` Header (optional, version 1)
+#### `[glitchygames]` Header (version 2)
 A sprite file may start with the format header, as a sound file does (`src/glitchygames/audio/assets.py`):
 
 ```toml
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 ```
 
 - **No header is version 0**: every sprite file written before versioning. It loads exactly as it always did; a header is never required to read.
-- **Version 1** is the version 0 format plus the header. The engine always writes the header, first, when it saves a sprite or writes sprite text (`AnimatedSprite.save`, `to_text`, Bitmappy's save and PNG import, the AI tools' text). Committed sprite files are not rewritten: they stay version 0 and keep loading.
-- **When the version rises**: only when a file uses something an older reader cannot read (a future `enhance` key and `[ramps]` table would be version 2). Adding an optional key an older reader ignores does not raise it.
-- **Upgrade at load**: a registry of small pure converters, each from version N to N+1 (`SPRITE_FORMAT_MIGRATIONS` in `src/glitchygames/sprites/sprite_toml.py`), runs in order up to `CURRENT_SPRITE_FORMAT_VERSION`; the loaded document is always at the current version, and writers always write it. Version 0 to 1 only adds the header.
-- **Refused, naming the file and what to do**: a version newer than the engine reads (`version 2 is newer than this engine reads (version 1); update glitchygames`), a `kind` that is not `"sprite"` (a sound file passed as a sprite), a `version` that is not an integer (`true` is not one), and a `version` below 1 (version 0 means no header). The header is read by `src/glitchygames/file_header.py`, the one code path for it.
+- **Version 1** is the version 0 format plus the header.
+- **Version 2** (current; plans/2026-11-25-sprite-cleanup.md, Task 5b): only alpha 0 is transparent; the key `[colors."█"]` is declared in every file as exactly (255, 0, 255, 0); opaque magenta under any other glyph is an ordinary color; `[sprite]` holds `color_budget` (`8-bit`, `16-bit`, `8-bit+`, `16-bit+`, `High Color`, `Modern`) and `color_palette` (`32-bit RGBA`, `24-bit RGB`, `15-bit RGB`, `12-bit RGB`, `9-bit RGB`, `6-bit RGB`, `NES palette`, `1-bit mono`, `2-bit mono`, `4-bit mono`), always written (missing: `Modern`, `32-bit RGBA`). The engine always writes the current version, first, when it saves a sprite or writes sprite text.
+- **When the version rises**: only when a file uses something an older reader cannot read. Adding an optional key an older reader ignores does not raise it.
+- **Upgrade at load**: a registry of small pure converters, each from version N to N+1 (`SPRITE_FORMAT_MIGRATIONS` in `src/glitchygames/sprites/sprite_toml.py`), runs in order up to `CURRENT_SPRITE_FORMAT_VERSION`; the loaded document is always at the current version, and writers always write it. Version 0 to 1 only adds the header; 1 to 2 moves every opaque magenta glyph onto `█` at alpha 0, adds a missing `[colors."█"]`, and renames `profile` and `color_space` to `color_budget` and `color_palette`.
+- **Refused, naming the file and what to do**: a version newer than the engine reads (`version 3 is newer than this engine reads (version 2); update glitchygames`), a `kind` that is not `"sprite"` (a sound file passed as a sprite), a `version` that is not an integer (`true` is not one), and a `version` below 1 (version 0 means no header). The header is read by `src/glitchygames/file_header.py`, the one code path for it.
 
 #### `[sprite]` Section
 - **`name`** (required): The sprite's display name (a static sprite's single animation is named after it)
@@ -341,60 +343,29 @@ blue = 255
 alpha = 255
 ```
 
-### Special Block Character: Magenta Transparency (255, 0, 255)
+### The Transparency Key: `█`, Magenta at Alpha 0
 
-The color `(255, 0, 255)` (magenta) is a special transparency color used throughout the GlitchyGames system. It serves as the transparency key color and has special handling:
-
-#### Block Character Assignment
-
-- **Preferred character**: The block character `█` is reserved and preferred for `(255, 0, 255)`
-- **Original character preservation**: If a sprite file already uses a different character (like `.` or `M`) for `(255, 0, 255)`, that character is preserved on load
-- **Automatic assignment**: If `(255, 0, 255)` is present but not mapped to a character, `█` is automatically assigned
-
-#### Internal Format
-
-- **The key at alpha 0**: A file's opaque magenta entry (version 0 and 1 files write the key that way, on any glyph) loads as the key, `(255, 0, 255, 0)`; a frame that holds it stores its pixels as RGBA. Only alpha 0 is transparent, so a sprite with no hitbox in its file collides as its visible pixels
-- **Save behavior**: Every form of the key is written with the key's glyph, as RGB only (no `alpha` field), as version 1 writes it; half-transparent magenta is a color and keeps its alpha
-- **Padding and missing glyphs**: A padded pixel, or a glyph missing from `[colors]`, loads as the key
-
-**Example:**
+Only alpha 0 is transparent (format version 2). The key is the block glyph `█` at exactly `(255, 0, 255, 0)`, declared in every file whether or not a pixel uses it:
 
 ```toml
-[colors."█"]        # Block character for magenta (transparency key)
+[colors."█"]        # The transparency key
 red = 255
 green = 0
 blue = 255
-
-# Or using a different character:
-[colors."."]
-red = 255
-green = 0
-blue = 255
+alpha = 0
 ```
 
-#### Loading Behavior
-
-When loading sprites:
-
-- Each glyph keeps the color its `[colors]` entry gives it, magenta included
-- Magenta pixels are normalized to `(255, 0, 255, 255)` format internally
-- The character mapping is preserved so the sprite can be saved with the same character
-
-#### Saving Behavior
-
-When saving sprites:
-
-- If the sprite contains magenta pixels, the system:
-  - Uses the original character from the loaded file if available
-  - Otherwise assigns `█` to magenta
-  - Writes the color definition as RGB only (no `alpha` field) since it's opaque
-- The block character `█` is reserved/preferred but not forced if another character was originally used
+- **Opaque magenta is a color**: under any other glyph it draws magenta; a save writes it with `alpha = 255`, so nobody takes it for the key. A color of your own at alpha 0 is allowed too (per-pixel alpha).
+- **Older files**: version 0 and 1 files wrote the key as opaque magenta, on any glyph; the upgrade at load moves those glyphs onto `█` at alpha 0, so they draw as they always did.
+- **Padding and missing glyphs**: a padded pixel, or a glyph missing from `[colors]`, loads as the key.
+- **Hitboxes**: a sprite with no hitbox in its file, static or animated, collides as its visible pixels.
+- **Saving**: every pixel is written by its exact color; only the key is written `█`.
 
 ### Load/Save Details
 
 #### Loading Process
 
-1. **Character lookup**: Each character in the `pixels` string is looked up in the `[colors."<character>"]` sections (unknown characters become magenta)
+1. **Character lookup**: Each character in the `pixels` string is looked up in the `[colors."<character>"]` sections (unknown characters become the key)
 2. **Color tuple creation**: Based on the color definition:
    - No `alpha` field → RGB tuple `(r, g, b)`
    - `alpha` 0-254 → RGBA tuple `(r, g, b, a)`

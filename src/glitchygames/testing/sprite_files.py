@@ -13,7 +13,7 @@ may run them from its own tests too (Papyrus's, and Bitmappy's sprite library).
 The current format is checked as well (plans/2026-11-25-sprite-cleanup.md, Task 2): the header
 at the current version, the key entry ``[colors."█"]``, no key stand-in (opaque magenta used as
 the key on another glyph) and no fully transparent background color, the writer's own layout,
-hitboxes inside their frames, every palette entry drawn, a declared profile, the planned
+hitboxes inside their frames, every palette entry drawn, both color keys declared, the planned
 ``.gg.`` names kept apart and no duplicate files (``[sprite] name`` is decorative and need not
 match the file name: the owner, 2026-11-26). ``check_frame_intervals_are_whole_sixtieths`` and
 ``check_transition_conditions_have_no_float_literals`` wait for the physics plan's tick::
@@ -62,7 +62,6 @@ from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
     SPRITE_FILE_KIND,
-    VERSION_TWO,
     parse_sprite_toml,
     write_sprite_toml,
 )
@@ -270,10 +269,13 @@ def check_values_match_the_schema(*, sprite_file: Path) -> None:
             message names the file and each field.
 
     """
+    source_name = str(sprite_file)
+    # The document the loaders check: an older file upgraded to the current version first
+    document = parse_sprite_toml(
+        text=sprite_file.read_text(encoding='utf-8'), source_name=source_name
+    )
     try:
-        validate_sprite_file(
-            data=_read_sprite_data(sprite_file=sprite_file), source_name=str(sprite_file)
-        )
+        validate_sprite_file(data=document, source_name=source_name)
     except SpriteFileError as error:
         raise AssertionError(str(error)) from error
 
@@ -570,13 +572,11 @@ def _written_frames(*, document: SpriteData) -> list[list[tuple[int, int, int, i
 
 
 def check_version_two_write_keeps_every_pixel(*, sprite_file: Path) -> None:
-    """Check that the sprite written as version 2 holds exactly the pixels it loaded with.
+    """Check that the sprite as the writer writes it (version 2) holds exactly its loaded pixels.
 
-    Sprite clean-up Task 5b step 3: every writer writes version 2 on request. The loaded sprite
-    is written at version 1 explicitly (it must be the default text, byte for byte) and at
-    version 2, which must declare the version and the key (the block at exactly
-    (255, 0, 255, 0)), carry ``color_budget`` and ``color_palette`` and not version 1's names,
-    and decode, by version 2's rule (every entry its exact color), to the loaded frames.
+    Sprite clean-up Task 5b: the written text must declare version 2 and the key (the block at
+    exactly (255, 0, 255, 0)), carry ``color_budget`` and ``color_palette`` and not version 1's
+    names, and decode, by version 2's rule (every entry its exact color), to the loaded frames.
 
     Args:
         sprite_file: The sprite file to check.
@@ -586,12 +586,9 @@ def check_version_two_write_keeps_every_pixel(*, sprite_file: Path) -> None:
 
     """
     sprite = AnimatedSprite(str(sprite_file))
-    if sprite.to_text(version=1) != sprite.to_text():
-        message = f'{sprite_file}: the explicit version 1 text differs from the default text'
-        raise AssertionError(message)
-    document = tomllib.loads(sprite.to_text(version=2))
+    document = tomllib.loads(sprite.to_text())
     problems: list[str] = []
-    if document.get(HEADER_TABLE, {}).get('version') != VERSION_TWO:
+    if document.get(HEADER_TABLE, {}).get('version') != CURRENT_SPRITE_FORMAT_VERSION:
         problems.append('the header is not version 2')
     if document.get('colors', {}).get(TRANSPARENCY_KEY_GLYPH) != {
         'red': 255,
@@ -720,10 +717,10 @@ def check_save_keeps_the_parsed_document(*, sprite_file: Path) -> None:
     ``[colors]`` entry, used or not, and every frame's rows glyph for glyph, even where two
     glyphs share a color.
 
-    One difference is allowed: an explicit ``alpha = 255`` in the source counts as no alpha, so
-    it is removed from the source's entries before comparing. An opaque color has one shape
-    (BUGS.md #200 item 4): it loads as plain RGB and a save writes alpha only for 0-254, so an
-    explicit 255 carries no information (toadstool's unused ``"█"`` has one).
+    One difference is allowed: an explicit ``alpha = 255`` counts as no alpha, so it is removed
+    from both documents' entries before comparing. An opaque color has one shape (BUGS.md #200
+    item 4): it loads as plain RGB, and a save writes alpha only for 0-254 and for a visible
+    opaque magenta (``alpha = 255``, so a reader never takes it for the key, version 2).
 
     Args:
         sprite_file: The sprite file to check.
@@ -738,9 +735,11 @@ def check_save_keeps_the_parsed_document(*, sprite_file: Path) -> None:
     original_document = _without_opaque_alpha(
         document=parse_sprite_toml(text=text, source_name=source_name)
     )
-    saved_document = parse_sprite_toml(
-        text=sprite_to_text(sprite=sprite_from_text(text=text, source_name=source_name)),
-        source_name=source_name,
+    saved_document = _without_opaque_alpha(
+        document=parse_sprite_toml(
+            text=sprite_to_text(sprite=sprite_from_text(text=text, source_name=source_name)),
+            source_name=source_name,
+        )
     )
     if saved_document != original_document:
         differing_tables = sorted(
@@ -1236,22 +1235,22 @@ def check_header_has_the_current_version(*, sprite_file: Path) -> None:
 
 
 def check_transparency_key_entry_is_present(*, sprite_file: Path) -> None:
-    """Check that a sprite file's palette has the transparency key ``█``, opaque magenta.
+    """Check that a sprite file's palette has the transparency key ``█``, at exactly alpha 0.
 
     The key is ``█``, explicit in every file (plans/2026-11-24-sprite-light-data.md, decision
-    28); version 1 writes it as opaque magenta (255, 0, 255).
+    28), written (255, 0, 255, 0) since version 2.
 
     Args:
         sprite_file: The sprite file to check.
 
     Raises:
-        AssertionError: ``[colors."█"]`` is missing or not opaque magenta; the message names the
-            file, the line of the colors (or of the entry) and the glyph.
+        AssertionError: ``[colors."█"]`` is missing or not (255, 0, 255, 0); the message names
+            the file, the line of the colors (or of the entry) and the glyph.
 
     """
     _text, document, lines = _read_text_and_document(sprite_file=sprite_file)
     palette = _palette(document=document)
-    key_color = (*MAGENTA_TRANSPARENCY_KEY, OPAQUE_ALPHA)
+    key_color = (*MAGENTA_TRANSPARENCY_KEY, 0)
     line = lines.color_line(glyph=TRANSPARENCY_KEY_GLYPH)
     if TRANSPARENCY_KEY_GLYPH not in palette:
         magenta_glyphs = sorted(
@@ -1314,6 +1313,12 @@ def check_no_key_stand_in(*, sprite_file: Path) -> None:
 
     """
     _text, document, lines = _read_text_and_document(sprite_file=sprite_file)
+    header = document.get(HEADER_TABLE)
+    header_fields = cast('SpriteData', header) if isinstance(header, dict) else {}
+    declared: object = header_fields.get(HEADER_VERSION_KEY)
+    if isinstance(declared, int) and declared >= CURRENT_SPRITE_FORMAT_VERSION:
+        # Version 2's opaque magenta is a color of its own: no glyph can stand in for the key
+        return
     frames = _sprite_frames(document=document, lines=lines)
     opaque_magenta = (*MAGENTA_TRANSPARENCY_KEY, OPAQUE_ALPHA)
     problems: list[str] = []
@@ -1660,22 +1665,27 @@ def check_every_palette_entry_is_drawn(*, sprite_file: Path) -> None:
         )
 
 
-def check_profile_is_declared(*, sprite_file: Path) -> None:
-    """Check that the ``[sprite]`` table declares the sprite's color ``profile``.
+def check_color_keys_are_declared(*, sprite_file: Path) -> None:
+    """Check that the ``[sprite]`` table declares both color keys.
+
+    ``color_budget`` and ``color_palette`` are always written (plans/2026-11-25-sprite-cleanup.md,
+    3b).
 
     Args:
         sprite_file: The sprite file to check.
 
     Raises:
-        AssertionError: No profile (or no ``[sprite]`` table); the message names the file and
-            the ``[sprite]`` line.
+        AssertionError: A color key is missing (or there is no ``[sprite]`` table); the message
+            names the file, the ``[sprite]`` line and each missing key.
 
     """
     _text, document, lines = _read_text_and_document(sprite_file=sprite_file)
-    if 'profile' not in document.get(SPRITE_TABLE, {}):
+    sprite_table = document.get(SPRITE_TABLE, {})
+    missing = [key for key in ('color_budget', 'color_palette') if key not in sprite_table]
+    if missing:
         message = (
-            f'{sprite_file}:{lines.sprite or 1}: no profile in [sprite] (every actual sprite '
-            'declares its color profile, such as "8-bit+")'
+            f'{sprite_file}:{lines.sprite or 1}: no {" or ".join(missing)} in [sprite] (every '
+            'actual sprite declares both color keys, such as "8-bit+" and "32-bit RGBA")'
         )
         raise AssertionError(message)
 

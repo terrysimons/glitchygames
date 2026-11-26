@@ -1,13 +1,14 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "lawn_chair_reader"
 description = """The Lawn-Chair Reader, a neighbor to save (character BOM section 6)"""
 tags = ["character", "neighbor"]
 frame_anchor = "bottom"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 4
@@ -246,6 +247,7 @@ pixels = """
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 240

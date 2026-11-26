@@ -41,6 +41,7 @@ from glitchygames.sprites.sprite_toml import (
 )
 from glitchygames.testing import sprite_files
 from tests.known_sprite_failures import (
+    COLOR_KEYS_ARE_DECLARED,
     EVERY_PALETTE_ENTRY_IS_DRAWN,
     FRAME_INTERVALS_ARE_WHOLE_SIXTIETHS,
     HEADER_HAS_THE_CURRENT_VERSION,
@@ -48,7 +49,6 @@ from tests.known_sprite_failures import (
     NO_BYTE_IDENTICAL_COPIES,
     NO_KEY_STAND_IN,
     PALETTE_COLORS_ARE_UNIQUE,
-    PROFILE_IS_DECLARED,
     SAVE_KEEPS_THE_PARSED_DOCUMENT,
     TEXT_IS_IN_THE_WRITERS_LAYOUT,
     TRANSITION_CONDITIONS_HAVE_NO_FLOAT_LITERALS,
@@ -574,12 +574,12 @@ def test_every_palette_entry_is_drawn(sprite_file):
 
 
 @pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
-def test_profile_is_declared(sprite_file):
-    """Every actual sprite declares its color profile (Task 5, with the header)."""
+def test_color_keys_are_declared(sprite_file):
+    """Every actual sprite declares color_budget and color_palette (Task 5b, version 2)."""
     check_against_known_failures(
-        known_failures=PROFILE_IS_DECLARED,
+        known_failures=COLOR_KEYS_ARE_DECLARED,
         name=repository_sprite_file_id(sprite_file),
-        run_check=lambda: sprite_files.check_profile_is_declared(sprite_file=sprite_file),
+        run_check=lambda: sprite_files.check_color_keys_are_declared(sprite_file=sprite_file),
     )
 
 

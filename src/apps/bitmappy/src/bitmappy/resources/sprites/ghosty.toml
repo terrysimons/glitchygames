@@ -1,6 +1,6 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "ghosty"
@@ -8,7 +8,8 @@ description = """Purple ghost with a teal belly, recreated from a Bitmappy scree
 Frame 0 is exact (editor canvas); frames 1-7 come from the film strip, where the black
 outline is indistinguishable from the background, so their outer outline is inferred.
 Animations: front (facing forward), back (facing away), left and right (mirror images)."""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -345,6 +346,7 @@ KaaaaacaaaKKKKKK████████████████
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."K"]
 red = 0

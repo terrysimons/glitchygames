@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "Tempest"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "idle_s"
@@ -9760,4 +9761,5 @@ alpha = 72
 red = 255
 green = 0
 blue = 255
+alpha = 0
 

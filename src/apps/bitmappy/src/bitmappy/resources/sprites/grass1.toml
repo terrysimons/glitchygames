@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "GRASS2.BKG"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 01123411105677890a11b10cd0ef44gh
 1i44e11010ja99akl015m1no0pj144lk
@@ -51,6 +52,7 @@ height = 32
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 63

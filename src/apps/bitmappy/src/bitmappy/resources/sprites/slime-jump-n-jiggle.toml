@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "jumping_slime_with_tiara"
 description = """Add a new strip called \"shudder\" that has the slime sort of bearing
 down and jiggling  very strongly over 20 frames."""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -1149,6 +1150,7 @@ height = 10
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 255

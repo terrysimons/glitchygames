@@ -1,13 +1,14 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "laser_pointer"
 description = """The laser pointer: a lure, held while shining (props BOM)"""
 tags = ["prop", "weapon"]
 frame_anchor = "bottom"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -89,6 +90,7 @@ fCaAbbbBcccD
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 232

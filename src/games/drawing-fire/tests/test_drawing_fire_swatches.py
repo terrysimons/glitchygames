@@ -252,9 +252,9 @@ def test_a_version_one_file_loads_and_a_newer_one_is_refused(tmp_path):
     assert load_swatch_sets(path=headed) == load_swatch_sets(
         path=write_toml(directory=tmp_path, text=TEST_TOML)
     )
-    with pytest.raises(ValueError, match=r'tiny\.toml: version 2 is newer than this engine'):
+    with pytest.raises(ValueError, match=r'tiny\.toml: version 3 is newer than this engine'):
         load_swatch_sets(
-            path=write_toml(directory=tmp_path, text=header.format(version=2) + TEST_TOML)
+            path=write_toml(directory=tmp_path, text=header.format(version=3) + TEST_TOML)
         )
 
 

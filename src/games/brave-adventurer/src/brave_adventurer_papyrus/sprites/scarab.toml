@@ -1,11 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "scarab"
 description = """Rolling scarab beetle enemy, 8-bit+ art drawn for 1x"""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 2
@@ -107,6 +108,7 @@ pixels = """
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."A"]
 red = 101

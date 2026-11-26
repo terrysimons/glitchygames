@@ -28,6 +28,10 @@ if TYPE_CHECKING:
 
 # The header every parsed or written sprite document carries
 CURRENT_HEADER = {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
+# What every version 2 file declares: the transparency key, and both color keys (their defaults)
+KEY_ENTRY = dict(sprite_toml.TRANSPARENCY_KEY_ENTRY)
+DEFAULT_COLOR_KEYS = {'color_budget': 'Modern', 'color_palette': '32-bit RGBA'}
+KEY_TEXT = '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
 
 # A static sprite: pixels in [sprite], three colors including the '#', 'é' and 'Ŧ' glyphs
 STATIC_SPRITE_TEXT = '''\
@@ -188,7 +192,13 @@ def test_colors_keep_the_files_order():
     """The colors come back in the order the file defined them."""
     document = parse_sprite_toml(text=COLORS_IN_ORDER_Z_A_M, source_name='test')
     written = write_sprite_toml(data=document)
-    assert list(parse_sprite_toml(text=written, source_name='test')['colors']) == ['z', 'a', 'm']
+    # The transparency key last: the version 1 to 2 migration declares it after the file's colors
+    assert list(parse_sprite_toml(text=written, source_name='test')['colors']) == [
+        'z',
+        'a',
+        'm',
+        '█',
+    ]
 
 
 def test_an_animated_document_is_written_in_the_animated_layout():
@@ -207,14 +217,25 @@ def test_a_static_document_is_written_with_its_pixels_in_sprite():
     assert 'animation' not in written
 
 
-def test_a_document_without_colors_or_transitions_writes_neither():
-    """Colors and transitions are written only when the document has them."""
+def test_a_document_without_colors_or_transitions_gets_only_what_every_file_declares():
+    """No transitions are written; the key and both color keys always are (version 2)."""
     written = write_sprite_toml(data={'sprite': {'name': 'bare'}})
-    assert '[colors]' not in written
     assert '[[transition]]' not in written
     assert parse_sprite_toml(text=written, source_name='test') == {
         'glitchygames': CURRENT_HEADER,
-        'sprite': {'name': 'bare'},
+        'sprite': {'name': 'bare', **DEFAULT_COLOR_KEYS},
+        'colors': {'█': KEY_ENTRY},
+    }
+
+
+def test_a_current_document_missing_the_key_and_color_keys_is_completed_on_write():
+    """Conservative in what is written: a version 2 document gets what every file declares."""
+    written = write_sprite_toml(data={'glitchygames': CURRENT_HEADER, 'sprite': {'name': 'x'}})
+
+    assert parse_sprite_toml(text=written, source_name='test') == {
+        'glitchygames': CURRENT_HEADER,
+        'sprite': {'name': 'x', **DEFAULT_COLOR_KEYS},
+        'colors': {'█': KEY_ENTRY},
     }
 
 
@@ -398,17 +419,19 @@ def test_a_split_frame_keeps_its_pixels_and_only_the_colors_it_uses():
     """Each frame is a static sprite with its pixels, and [colors] holds just the glyphs used."""
     first, _second, third = split_documents(TWO_ANIMATIONS_TEXT)
     assert first['sprite']['pixels'] == 'ab\nba\n'
-    assert set(first['colors']) == {'a', 'b'}
+    # The key is declared in every file, used or not
+    assert set(first['colors']) == {'a', 'b', '█'}
     assert 'animation' not in first
     assert third['sprite']['pixels'] == 'aa\nbb\n'
-    assert set(third['colors']) == {'a', 'b'}
+    assert set(third['colors']) == {'a', 'b', '█'}
 
 
 def test_a_frame_keeps_only_the_colors_it_uses_in_the_sources_order():
     """A glyph the frame does not use is dropped; the rest keep the source's color order."""
     text = COLORS_IN_ORDER_Z_A_M.replace('za\nm.', 'mz\nmz')
     (only,) = split_documents(text)
-    assert list(only['colors']) == ['z', 'm']
+    # The key is declared in every file, used or not
+    assert list(only['colors']) == ['z', 'm', '█']
     assert 'a' not in only['colors']
 
 
@@ -459,7 +482,7 @@ def test_a_sprite_without_pixels_or_animations_splits_into_one_empty_sprite():
     (only,) = split_documents('[sprite]\nname = "empty"\n')
     assert only['sprite']['name'] == 'empty-default-0'
     assert not only['sprite']['pixels']
-    assert 'colors' not in only
+    assert only['colors'] == {'█': KEY_ENTRY}
 
 
 def test_an_animation_with_no_frames_gives_no_sprites():
@@ -473,26 +496,27 @@ def test_a_frame_without_pixels_becomes_an_empty_sprite():
     (only,) = split_documents(text)
     assert only['sprite']['name'] == 'x-walk-0'
     assert not only['sprite']['pixels']
-    assert 'colors' not in only
+    assert only['colors'] == {'█': KEY_ENTRY}
 
 
 def test_empty_pixels_and_empty_colors_are_written_and_parse_back():
-    """write_sprite_toml handles pixels = '' with an empty [colors]; the text parses back."""
+    """write_sprite_toml handles pixels = '' with an empty [colors]; it gains only the key."""
     document = {'sprite': {'name': 'x', 'pixels': ''}, 'colors': {}}
     written = parse_sprite_toml(text=write_sprite_toml(data=document), source_name='test')
     assert written['sprite']['name'] == 'x'
     assert not written['sprite']['pixels']
-    assert written['colors'] == {}
+    assert written['colors'] == {'█': KEY_ENTRY}
 
 
 @pytest.mark.parametrize('pixels', ['', 'a', 'ab\ncd', 'ab\ncd\n', '\nab', '\\\n"""'])
 def test_pixels_round_trip_exactly_with_or_without_a_final_newline(pixels):
     """The text is written as given: no final newline is added to it, none is dropped."""
-    static = {'sprite': {'name': 'x', 'pixels': pixels}}
-    animated = {'animation': [{'frame': [{'pixels': pixels}]}]}
+    static = {'sprite': {'name': 'x', 'pixels': pixels, **DEFAULT_COLOR_KEYS}}
+    animated = {'sprite': DEFAULT_COLOR_KEYS, 'animation': [{'frame': [{'pixels': pixels}]}]}
     for document in (static, animated):
-        written = parse_sprite_toml(text=write_sprite_toml(data=document), source_name='test')
-        assert written == {'glitchygames': CURRENT_HEADER, **document}
+        complete = {'glitchygames': CURRENT_HEADER, **document, 'colors': {'█': KEY_ENTRY}}
+        written = parse_sprite_toml(text=write_sprite_toml(data=complete), source_name='test')
+        assert written == complete
 
 
 def test_animations_with_the_same_namespace_give_frames_with_the_same_name():
@@ -621,20 +645,21 @@ def test_dates_and_times_are_written_as_toml_literals_and_parse_back_equal():
     assert 'datetime.' not in written
 
 
-def test_a_document_with_the_part_two_keys_round_trips():
-    """Profile and color_space are known [sprite] keys, strings."""
+def test_a_version_one_files_color_keys_are_renamed_and_round_trip():
+    """Version 1's profile and color_space load as color_budget and color_palette (3b)."""
     document = parse_sprite_toml(
         text=SHAPE_DOCUMENT_TEXTS['a sprite with the Part 2 keys'], source_name='test'
     )
     written = write_sprite_toml(data=document)
     assert parse_sprite_toml(text=written, source_name='test') == document
-    assert 'profile = "8-bit+"' in written
+    assert 'color_budget = "8-bit+"\ncolor_palette = "9-bit RGB"' in written
+    assert 'profile' not in written
 
 
-def test_a_part_two_key_of_the_wrong_type_is_refused():
-    """Profile is a string like the other [sprite] text keys."""
-    with pytest.raises(ValueError, match=r'sprite\.profile'):
-        write_sprite_toml(data={'sprite': {'profile': 3}})
+def test_a_color_key_of_the_wrong_type_is_refused():
+    """color_budget is a string like the other [sprite] text keys."""
+    with pytest.raises(ValueError, match=r'sprite\.color_budget'):
+        write_sprite_toml(data={'glitchygames': CURRENT_HEADER, 'sprite': {'color_budget': 3}})
 
 
 @pytest.mark.parametrize(
@@ -687,37 +712,55 @@ def test_frame_tables_in_load_order_is_the_one_the_engine_uses():
 
 # --- Format versioning: the [glitchygames] header, no header being version 0 ---------------
 
-HEADER_TEXT = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+HEADER_TEXT = '[glitchygames]\nkind = "sprite"\nversion = 2\n'
+VERSION_ONE_HEADER_TEXT = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
 VERSION_ZERO_TEXT = '[sprite]\nname = "old"\npixels = """\n#\n"""\n\n[colors."#"]\nred = 1\n'
 
 
 def test_the_format_constants_are_named_as_audios_are():
-    """Version 1 is current and version 0 (no header) is the legacy one."""
-    assert sprite_toml.CURRENT_SPRITE_FORMAT_VERSION == 1
+    """Version 2 is current and version 0 (no header) is the legacy one."""
+    assert sprite_toml.CURRENT_SPRITE_FORMAT_VERSION == 2
     assert sprite_toml.LEGACY_SPRITE_FORMAT_VERSION == 0
 
 
-def test_a_file_with_no_header_loads_as_it_always_did_with_only_the_header_added():
-    """Version 0: every table and value as written; the parsed document gains the header, first."""
+def test_a_file_with_no_header_loads_as_it_always_did_upgraded_to_version_two():
+    """Version 0: every table and value as written, upgraded to version 2.
+
+    The header comes first, then the file's tables; the key and the color keys are added.
+    """
     document = parse_sprite_toml(text=VERSION_ZERO_TEXT, source_name='old.toml')
     assert list(document) == ['glitchygames', 'sprite', 'colors']
     assert document['glitchygames'] == CURRENT_HEADER
-    assert document['sprite'] == {'name': 'old', 'pixels': '#\n'}
-    assert document['colors'] == {'#': {'red': 1}}
+    assert document['sprite'] == {'name': 'old', 'pixels': '#\n', **DEFAULT_COLOR_KEYS}
+    assert document['colors'] == {'#': {'red': 1}, '█': KEY_ENTRY}
 
 
 def test_a_version_one_header_loads():
     """A file that says version 1 parses to the same document as the version 0 file."""
-    versioned = parse_sprite_toml(text=HEADER_TEXT + '\n' + VERSION_ZERO_TEXT, source_name='new')
+    versioned = parse_sprite_toml(
+        text=VERSION_ONE_HEADER_TEXT + '\n' + VERSION_ZERO_TEXT, source_name='new'
+    )
     assert versioned == parse_sprite_toml(text=VERSION_ZERO_TEXT, source_name='old')
+
+
+def test_a_version_two_file_loads_as_written():
+    """A file at the current version is not migrated: opaque magenta stays a color of its own."""
+    text = (
+        HEADER_TEXT
+        + '\n[sprite]\nname = "m"\ncolor_budget = "8-bit"\ncolor_palette = "NES palette"\n'
+        + 'pixels = "B"\n\n[colors.B]\nred = 255\ngreen = 0\nblue = 255\n'
+    )
+    document = parse_sprite_toml(text=text, source_name='m.toml')
+    assert document['colors'] == {'B': {'red': 255, 'green': 0, 'blue': 255}}
+    assert document['sprite']['pixels'] == 'B'
 
 
 @pytest.mark.parametrize(
     ('header', 'message'),
     [
         (
-            'kind = "sprite"\nversion = 2',
-            r'version 2 is newer than this engine reads \(version 1\); update glitchygames',
+            'kind = "sprite"\nversion = 3',
+            r'version 3 is newer than this engine reads \(version 2\); update glitchygames',
         ),
         ('kind = "sounds"\nversion = 1', r"kind must be 'sprite', got 'sounds'"),
         ('kind = "sprite"\nversion = "1"', r'version must be an integer'),
@@ -756,7 +799,11 @@ def test_the_writer_refuses_a_header_that_is_not_a_sprite_header_or_is_newer():
 
 def test_load_save_load_gives_the_same_document():
     """A round trip is identical, from a version 0 file and from a version 1 file."""
-    for text in (VERSION_ZERO_TEXT, HEADER_TEXT + '\n' + VERSION_ZERO_TEXT, STATIC_SPRITE_TEXT):
+    for text in (
+        VERSION_ZERO_TEXT,
+        VERSION_ONE_HEADER_TEXT + '\n' + VERSION_ZERO_TEXT,
+        STATIC_SPRITE_TEXT,
+    ):
         loaded = parse_sprite_toml(text=text, source_name='first')
         saved = write_sprite_toml(data=loaded)
         assert parse_sprite_toml(text=saved, source_name='second') == loaded
@@ -831,11 +878,13 @@ COMMENTED_SPRITE_TEXT = '''\
 # A walker: two animations (this comment heads the file)
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "walker"  # the name the game asks for
 description = """walks"""
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -891,6 +940,12 @@ blue = 255
 red = 0
 green = 0
 blue = 0
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
 
 
 # Transitions follow the colors
@@ -1021,24 +1076,24 @@ def test_a_removed_frame_takes_its_own_comment_and_keeps_the_next_animations():
     assert 'ab\nba\n"""\n\n# Run: one frame\n[[animation]]' in saved
 
 
-def test_a_renamed_key_glyph_changes_its_color_header_and_pixel_rows_only():
-    """Renaming a to █ in [colors] and the pixels changes those lines, in place."""
+def test_a_renamed_glyph_changes_its_color_header_and_pixel_rows_only():
+    """Renaming a to z in [colors] and the pixels changes those lines, in place."""
 
     def rename_glyph(document: dict[str, Any]) -> None:
         colors = document['colors']
         document['colors'] = {
-            ('█' if glyph == 'a' else glyph): color for glyph, color in colors.items()
+            ('z' if glyph == 'a' else glyph): color for glyph, color in colors.items()
         }
         for animation in document['animation']:
             for frame in animation['frame']:
-                frame['pixels'] = frame['pixels'].replace('a', '█')
+                frame['pixels'] = frame['pixels'].replace('a', 'z')
 
     saved = saved_over(edit=rename_glyph)
     removed, added = changed_lines(COMMENTED_SPRITE_TEXT, saved)
     assert removed == ['ab', 'ba', 'ba', 'ab', 'aa', '[colors."a"]']
-    assert added == ['█b', 'b█', 'b█', '█b', '██', '[colors."█"]']
+    assert added == ['zb', 'bz', 'bz', 'zb', 'zz', '[colors."z"]']
     assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
-    assert '[colors]\n# White first\n[colors."█"]\n' in saved
+    assert '[colors]\n# White first\n[colors."z"]\n' in saved
 
 
 def test_a_table_where_the_file_put_it_stays_there():
@@ -1061,12 +1116,12 @@ def test_a_table_where_the_file_put_it_stays_there():
 def test_a_version_zero_file_gains_the_header_and_keeps_its_comments():
     """A save writes the current version: the header is added, nothing else changes."""
     version_zero = COMMENTED_SPRITE_TEXT.replace(
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n', ''
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n', ''
     )
     saved = saved_over(edit=lambda _document: None, text=version_zero)
     removed, added = changed_lines(version_zero, saved)
     assert removed == []
-    assert added == ['[glitchygames]', 'kind = "sprite"', 'version = 1', '']
+    assert added == ['[glitchygames]', 'kind = "sprite"', 'version = 2', '']
     assert comment_lines(saved) == comment_lines(COMMENTED_SPRITE_TEXT)
 
 
@@ -1194,10 +1249,11 @@ def test_a_nan_in_a_games_table_survives_an_edit_elsewhere():
 def test_colors_without_their_own_header_are_edited_in_place():
     """[colors."a"] tables with no [colors] line above: a color edit changes only its line."""
     text = (
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-        '[sprite]\nname = "x"\npixels = """\nab\n"""\n\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "x"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n'
+        'pixels = """\nab\n"""\n\n'
         '# Two colors\n[colors."a"]\nred = 1\ngreen = 1\nblue = 1\n\n'
-        '[colors."b"]\nred = 2\ngreen = 2\nblue = 2\n'
+        '[colors."b"]\nred = 2\ngreen = 2\nblue = 2\n\n' + KEY_TEXT
     )
 
     def recolor(document: dict[str, Any]) -> None:
@@ -1216,6 +1272,7 @@ def test_a_new_color_lands_after_the_one_the_document_puts_before_it():
             'a': colors['a'],
             'c': {'red': 1, 'green': 2, 'blue': 3},
             'b': colors['b'],
+            '█': colors['█'],
         }
 
     saved = saved_over(edit=add_color)
@@ -1241,15 +1298,19 @@ def test_a_frame_added_first_puts_the_layouts_gap_before_the_old_first():
 
 def test_a_removed_first_key_lets_the_next_key_open_the_table():
     """Dropping a table's first key: the next one takes its place, no blank line opened above."""
-    text = '[sprite]\nname = "x"\n\n# the description\ndescription = "d"\n'
+    tail = 'color_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n\n' + KEY_TEXT
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        f'[sprite]\nname = "x"\n\n# the description\ndescription = "d"\n{tail}'
+    )
 
     def drop_name(document: dict[str, Any]) -> None:
         del document['sprite']['name']
 
     saved = saved_over(edit=drop_name, text=text)
     assert saved == (
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-        '[sprite]\n# the description\ndescription = "d"\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        f'[sprite]\n# the description\ndescription = "d"\n{tail}'
     )
 
 
@@ -1282,33 +1343,35 @@ def test_text_to_save_over_reads_a_sprite_file_and_nothing_else(tmp_path):
     assert sprite_toml.text_to_save_over(path=not_toml) is None
 
 
-def test_every_color_removed_leaves_the_colors_table_empty():
-    """No glyph left: [colors] stays, empty, with the comment above the transitions after it."""
+def test_every_color_but_the_key_removed_leaves_the_key_alone_in_colors():
+    """Only the key left: it stays, with the comment above the transitions after it."""
 
     def drop_colors(document: dict[str, Any]) -> None:
-        document['colors'] = {}
+        document['colors'] = {'█': document['colors']['█']}
 
     saved = saved_over(edit=drop_colors)
-    assert '[colors]\n\n\n# Transitions follow the colors\n[[transition]]' in saved
+    assert '[colors]\n' + KEY_TEXT + '\n\n# Transitions follow the colors\n[[transition]]' in saved
     assert comment_lines(saved) == [
         line for line in comment_lines(COMMENTED_SPRITE_TEXT) if line != '# White first'
     ]
 
 
 def test_colors_added_to_an_empty_colors_table_are_written_in_the_layout():
-    """An empty [colors] gains a glyph under it; the comment that ended the table follows."""
+    """An empty [colors] gains a glyph and the key; the comment that ended the table follows."""
     text = (
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-        '[sprite]\nname = "x"\npixels = """\na\n"""\n\n[colors]\n# none yet\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "x"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n'
+        'pixels = """\na\n"""\n\n[colors]\n# none yet\n'
     )
 
     def add_color(document: dict[str, Any]) -> None:
         document['colors']['a'] = {'red': 1, 'green': 2, 'blue': 3}
+        document['colors']['█'] = KEY_ENTRY
 
     saved = saved_over(edit=add_color, text=text)
     assert saved == text.replace(
         '[colors]\n# none yet\n',
-        '[colors]\n[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n# none yet\n',
+        '[colors]\n[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n\n' + KEY_TEXT + '# none yet\n',
     )
 
 
@@ -1370,10 +1433,10 @@ def test_version_two_declares_the_key_with_no_pixel_using_it():
     assert written['sprite']['color_budget'] == 'Modern'
 
 
-def test_version_one_is_still_what_the_writer_writes_by_default():
-    """The current version (1) is unchanged: explicit or default, the same text."""
+def test_the_current_version_is_what_the_writer_writes_explicit_or_default():
+    """Asking for the current version (2) gives the default text."""
     assert sprite_toml.write_sprite_toml(
-        data=VERSION_ONE_DOCUMENT, version=1
+        data=VERSION_ONE_DOCUMENT, version=2
     ) == sprite_toml.write_sprite_toml(data=VERSION_ONE_DOCUMENT)
 
 
@@ -1381,17 +1444,12 @@ def test_version_one_is_still_what_the_writer_writes_by_default():
     ('document', 'version', 'message'),
     [
         (VERSION_ONE_DOCUMENT, 3, 'cannot write sprite format version 3'),
-        (
-            {'glitchygames': {'kind': 'sprite', 'version': 2}, 'sprite': {'name': 'x'}},
-            1,
-            'version 2, which cannot be written as version 1',
-        ),
-        ({'sprite': {'name': 'x', 'color_budget': 'Modern'}}, 1, 'sprite.color_budget'),
+        (VERSION_ONE_DOCUMENT, 1, 'cannot write sprite format version 1'),
     ],
-    ids=['unknown version', 'version 2 document as version 1', 'version 2 key in version 1'],
+    ids=['unknown version', 'an older version'],
 )
 def test_a_write_the_version_cannot_hold_is_refused(document, version, message):
-    """Nothing is written that the version's loader would read differently or refuse."""
+    """Only the current version is written: a save always writes it."""
     with pytest.raises(ValueError, match=message):
         sprite_toml.write_sprite_toml(data=document, version=version)
 

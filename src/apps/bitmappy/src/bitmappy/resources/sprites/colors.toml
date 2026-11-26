@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "timing_demo"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -132,6 +133,7 @@ blue = 0
 red = 255
 green = 0
 blue = 255
+alpha = 255
 
 [colors."c"]
 red = 0
@@ -157,4 +159,10 @@ blue = 128
 red = 255
 green = 255
 blue = 255
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
 

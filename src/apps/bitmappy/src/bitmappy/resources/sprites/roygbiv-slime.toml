@@ -1,11 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "jumping_slime_with_tiara"
 description = """Make itR OYGBIV"""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -583,6 +584,7 @@ height = 10
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 255

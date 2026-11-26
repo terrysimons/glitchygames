@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "LCRS1.GET"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 ███████████00123300█████████████
 ███████████0456789a█████████████
@@ -51,6 +52,7 @@ height = 32
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 60

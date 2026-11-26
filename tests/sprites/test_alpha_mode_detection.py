@@ -190,9 +190,9 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
         frame = SpriteFrame(surface)
         frame.pixels = [
             (255, 0, 0),
-            MAGENTA_TRANSPARENCY_KEY,  # Row 0: Red, Magenta
-            MAGENTA_TRANSPARENCY_KEY,
-            (0, 255, 0),  # Row 1: Magenta, Green
+            TRANSPARENCY_KEY_COLOR,  # Row 0: Red, the transparency key
+            TRANSPARENCY_KEY_COLOR,
+            (0, 255, 0),  # Row 1: the key, Green
         ]
 
         sprite.add_animation('idle', [frame])
@@ -211,8 +211,7 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             loaded_frame = loaded_sprite._animations['roundtrip_indexed'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
-            # The saved opaque magenta (version 1 holds no visible magenta) loads back as
-            # the key at alpha 0; red and green stay opaque
+            # The key loads back as the key at alpha 0; red and green stay opaque
             assert loaded_pixels == [
                 (255, 0, 0, 255),
                 TRANSPARENCY_KEY_COLOR,
@@ -220,7 +219,7 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
                 (0, 255, 0, 255),
             ]
 
-            # The reloaded sprite draws red and green and keys magenta out
+            # The reloaded sprite draws red and green; the key is transparent
             assert _composite_over_blue(loaded_sprite.image) == [
                 [[255, 0, 0], [0, 0, 255]],
                 [[0, 0, 255], [0, 255, 0]],
@@ -244,9 +243,9 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
         frame = SpriteFrame(surface)
         frame.pixels = [
             (255, 0, 0, 128),
-            (255, 0, 255, 255),  # Row 0: Red (semi), Magenta (opaque)
-            (255, 0, 255, 255),
-            (0, 255, 0, 200),  # Row 1: Magenta (opaque), Green (semi)
+            TRANSPARENCY_KEY_COLOR,  # Row 0: Red (semi), the transparency key
+            TRANSPARENCY_KEY_COLOR,
+            (0, 255, 0, 200),  # Row 1: the key, Green (semi)
         ]
 
         sprite.add_animation('idle', [frame])
@@ -272,11 +271,11 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
             # Verify specific colors with alpha
             assert loaded_pixels[0] == (255, 0, 0, 128)  # Red (semi-transparent)
             assert loaded_pixels[3] == (0, 255, 0, 200)  # Green (semi-transparent)
-            # Opaque magenta is saved as version 1's key and loads back as the key, alpha 0
+            # The key saves as the key and loads back as the key, alpha 0
             assert loaded_pixels[1] == TRANSPARENCY_KEY_COLOR
             assert loaded_pixels[2] == TRANSPARENCY_KEY_COLOR
 
-            # The reloaded sprite blends its translucent pixels; magenta is transparent
+            # The reloaded sprite blends its translucent pixels; the key is transparent
             assert _composite_over_blue(loaded_sprite.image) == [
                 [[128, 0, 127], [0, 0, 255]],
                 [[0, 0, 255], [0, 200, 55]],

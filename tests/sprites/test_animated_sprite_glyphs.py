@@ -208,7 +208,9 @@ class TestAnimatedSpriteGlyphs:
         assert unique_color_count > CORE_GLYPH_COUNT
         toml_file = self.temp_path / 'test_limit.toml'
         animated_sprite.save(str(toml_file), 'toml')
-        assert toml_file.read_text(encoding='utf-8').count('[colors.') == unique_color_count
+        assert (
+            toml_file.read_text(encoding='utf-8').count('[colors.') == unique_color_count + 1
+        )  # and the key
 
     def test_animated_sprite_multiple_animations_character_sharing(self):
         """Test that multiple animations share character mappings efficiently."""
@@ -351,7 +353,7 @@ class TestAnimatedSpriteGlyphs:
         # 65 colors save: each gets its own glyph
         toml_file = self.temp_path / 'test_animated_limit.toml'
         animated_sprite.save(str(toml_file), 'toml')
-        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65
+        assert toml_file.read_text(encoding='utf-8').count('[colors.') == 65 + 1  # and the key
 
         # One color more than the glyph list holds is refused
         glyph_count = len(SPRITE_GLYPHS)

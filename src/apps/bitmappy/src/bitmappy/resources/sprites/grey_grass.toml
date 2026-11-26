@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "GREYGRAS.BKG"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 012345617689abcd9b6e3f33033fg5hi
 3j53k07j6h6kel88bmji33f3a3ffn3o4
@@ -51,6 +52,7 @@ height = 32
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 103

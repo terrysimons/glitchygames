@@ -1,9 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "SHEART.GET"
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 pixels = """
 ████████████████████████████████
 ████████████████████████████████
@@ -50,6 +52,7 @@ height = 12
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 170

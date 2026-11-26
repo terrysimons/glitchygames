@@ -32,8 +32,8 @@ RGB_CHANNELS: Final = 3
 OPAQUE_ALPHA: Final = 255
 # The smallest display the loader needs
 DISPLAY_SIZE: Final = (1, 1)
-# What a sheet says for a sprite file naming no color profile
-NO_PROFILE: Final = 'no profile'
+# What a sheet says for a sprite file naming no color budget (one with no [sprite] table)
+NO_COLOR_BUDGET: Final = 'no color budget'
 
 type Color = tuple[int, ...]
 
@@ -120,12 +120,12 @@ def load_checked_sprite(*, sprite_path: Path) -> tuple[AnimatedSprite, str]:
         sprite_path: The sprite file.
 
     Returns:
-        The loaded sprite and its color profile.
+        The loaded sprite and its color budget.
 
     """
     checked = checked_sprite_file(sprite_path=sprite_path)
-    profile = None if checked.sprite is None else checked.sprite.profile
-    return AnimatedSprite(str(sprite_path)), profile or NO_PROFILE
+    color_budget = None if checked.sprite is None else checked.sprite.color_budget
+    return AnimatedSprite(str(sprite_path)), color_budget or NO_COLOR_BUDGET
 
 
 def with_alpha(pixel: Color) -> Color:

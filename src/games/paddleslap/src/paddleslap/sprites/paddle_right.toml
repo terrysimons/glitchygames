@@ -1,11 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "Paddle right"
 description = """PaddleSlap right paddle: a steel bat with a teal inlay on its striking face and a glint that sweeps down it"""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "glint"
@@ -1697,6 +1698,7 @@ pixels = """
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 55

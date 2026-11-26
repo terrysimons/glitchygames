@@ -62,14 +62,13 @@ from .sprite_file_schema import validate_sprite_file
 from .sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
     SPRITE_FILE_KIND,
-    VERSION_TWO,
     write_sprite_toml,
 )
 from .tags import TAGS_KEY, normalize_sprite_tags
 from .tint import Tint, tinted
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Sequence
 
     from glitchygames.lighting.pipeline import LightingStages
     from glitchygames.lighting.scene import SpriteLighting
@@ -88,26 +87,21 @@ toml_tags_line = sprite_toml.toml_tags_line
 frame_tables_in_load_order = sprite_toml.frame_tables_in_load_order
 
 
-def _as_written_rgba(
-    *, pixel: tuple[int, ...], version: int = CURRENT_SPRITE_FORMAT_VERSION
-) -> tuple[int, int, int, int]:
+def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
     """Give a pixel the one RGBA form for every way a frame may hold the same written pixel.
 
     A frame's pixels are RGB or RGBA (an editor may hold a loaded RGB pixel as RGBA); an RGB
-    pixel is opaque. Every form of the transparency key (``is_transparency_key_form``: magenta at
-    alpha 0, or opaque, which version 1 cannot hold as a color) is the key: a save writes it with
-    the key's glyph.
+    pixel is opaque. The key (``writes_as_transparency_key``) is written with the key's glyph;
+    opaque magenta is a color of its own.
 
     Args:
         pixel: An RGB or RGBA pixel.
-        version: The format version the save writes (version 2 writes only the key itself as
-            the key: opaque magenta is a color there, ``writes_as_transparency_key``).
 
     Returns:
         The pixel as (red, green, blue, alpha).
 
     """
-    if writes_as_transparency_key(pixel, version=version):
+    if writes_as_transparency_key(pixel):
         return TRANSPARENCY_KEY_COLOR
     red, green, blue = pixel[:3]
     alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else MAX_COLOR_CHANNEL_VALUE
@@ -745,10 +739,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # each frame as authored. When set, rect must include draw_offset: the engine adds it
         # for world sprites, a game placing rect itself must (see FrameAnchor's contract)
         self.frame_anchor: FrameAnchor = FrameAnchor.NONE
-        # The optional [sprite] profile and color_space strings, carried untouched so a save writes
-        # them back (their values are part 2 of plans/2026-11-17-sprite-color-profiles.md)
-        self.profile: str | None = None
-        self.color_space: str | None = None
+        # The [sprite] color keys (plans/2026-11-25-sprite-cleanup.md, 3b): how many colors one
+        # sprite may use and the palette it picks from, kept as read; a save always writes both
+        self.color_budget: str | None = None
+        self.color_palette: str | None = None
         # (frames it was built from, union of their hitboxes); see _frame_anchor_reference
         self._frame_anchor_reference_cache: tuple[tuple[SpriteFrame, ...], pygame.Rect] | None = (
             None
@@ -1795,7 +1789,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def copy_sprite_metadata_from(self: Self, source: AnimatedSprite) -> None:
         """Copy every sprite-level field the TOML writers save from another sprite.
 
-        name, description, tags, frame_anchor, profile, color_space, the sprite-level default
+        name, description, tags, frame_anchor, color_budget, color_palette, the sprite-level default
         hitbox, the transitions, the game's own top-level tables (Drawing Fire's ``[swatches]``),
         the loaded text (a save to a new file keeps its comments), and the loaded color glyphs
         and their order (so a save reuses the source file's characters).
@@ -1809,8 +1803,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.description = source.description
         self.tags = list(source.tags)
         self.frame_anchor = source.frame_anchor
-        self.profile = source.profile
-        self.color_space = source.color_space
+        self.color_budget = source.color_budget
+        self.color_palette = source.color_palette
         self.default_hitbox = (
             None if source.default_hitbox is None else source.default_hitbox.copy()
         )
@@ -2119,8 +2113,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             tags=tuple(self.tags),
             default_hitbox=self._default_hitbox,
             frame_anchor=self.frame_anchor,
-            profile=self.profile,
-            color_space=self.color_space,
+            color_budget=self.color_budget,
+            color_palette=self.color_palette,
             animations=MappingProxyType(animations),
             animation_order=tuple(self._animation_order or ()),
             animation_frame_intervals=MappingProxyType(dict(self._animation_frame_intervals)),
@@ -2157,8 +2151,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             None if compiled.default_hitbox is None else compiled.default_hitbox.copy()
         )
         self.frame_anchor = compiled.frame_anchor
-        self.profile = compiled.profile
-        self.color_space = compiled.color_space
+        self.color_budget = compiled.color_budget
+        self.color_palette = compiled.color_palette
         self._animations = {}
         for name, templates in compiled.animations.items():
             frames: list[SpriteFrame] = []
@@ -2243,9 +2237,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.frame_anchor = AnimatedSprite._parse_frame_anchor(
             data.get('sprite', {}).get('frame_anchor')
         )
-        # Optional [sprite] profile and color_space: kept as read, so a save writes them back
-        self.profile = data.get('sprite', {}).get('profile')
-        self.color_space = data.get('sprite', {}).get('color_space')
+        # The [sprite] color keys, kept as read (a missing one is written as its default)
+        self.color_budget = data.get('sprite', {}).get('color_budget')
+        self.color_palette = data.get('sprite', {}).get('color_palette')
 
         self._animations = {}
         self._animation_order = []
@@ -2461,11 +2455,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             else:
                 # No alpha field in original - use RGB (indexed color)
                 color_map[char] = (r, g, b)
-            if color_map[char] == MAGENTA_TRANSPARENCY_KEY:
-                # Sprite format versions 0 and 1 write the key as opaque magenta, on any glyph:
-                # it loads as the key, magenta at alpha 0, the only transparent form (sprite
-                # clean-up Task 5b). Translucent magenta (alpha 1-254) stays a color.
-                color_map[char] = TRANSPARENCY_KEY_COLOR
+            # Opaque magenta is a color like any other: an older file's opaque magenta glyphs
+            # were moved onto the key by the version 1 to 2 migration before this
+            # (sprite_toml.version_one_to_two), and the key is (255, 0, 255, 0) on the block glyph
             color_order.append(char)  # Preserve order
         return color_map, color_order, original_alpha_values
 
@@ -2851,10 +2843,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 and order (``sprite_toml.write_sprite_toml``). None writes a new file.
             original_name: The file ``original_text`` came from, named if the save over it is
                 refused (``sprite_toml.SaveOverRefusedError``: it would lose its comments).
-            version: The format version to write (sprite clean-up Task 5b step 3): the current
-                one unless asked for version 2, which declares the key at alpha 0, writes a
-                visible opaque magenta with its own glyph and always writes ``color_budget`` and
-                ``color_palette``.
+            version: The format version to write: only the current one (version 2: the key
+                declared at alpha 0, a visible opaque magenta with its own glyph, and always
+                ``color_budget`` and ``color_palette``).
 
         Returns:
             The sprite file's TOML text.
@@ -2862,56 +2853,46 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         # Which frames keep their loaded rows is decided once per save: the color map and the
         # rows both follow it
-        kept_rows = self._kept_rows_by_frame(version=version)
+        kept_rows = self._kept_rows_by_frame()
         # No frames at all is the empty sprite, written in the static layout with empty pixels
         if self._is_single_frame_sprite() or not self._animations:
-            data = self._static_document(kept_rows=kept_rows, version=version)
+            data = self._static_document(kept_rows=kept_rows)
         else:
-            data = self._animated_document(kept_rows=kept_rows, version=version)
+            data = self._animated_document(kept_rows=kept_rows)
         if self.transition_data:
             data['transition'] = self.transition_data
         data.update(self._game_tables)
-        if version == VERSION_TWO:
-            # The document is in version 2's terms already: the writer takes it as written
-            data = {HEADER_TABLE: make_header(kind=SPRITE_FILE_KIND, version=VERSION_TWO), **data}
+        # The document is in the current version's terms already: the writer takes it as written
+        current_header = make_header(kind=SPRITE_FILE_KIND, version=CURRENT_SPRITE_FORMAT_VERSION)
+        data = {HEADER_TABLE: current_header, **data}
         return write_sprite_toml(
             data=data, original_text=original_text, original_name=original_name, version=version
         )
 
-    def _color_keys_section(self: Self, *, version: int) -> dict[str, str]:
-        """Return the [sprite] color keys a save writes, by format version.
+    def _color_keys_section(self: Self) -> dict[str, str]:
+        """Return the [sprite] color keys a save writes: always both.
 
-        Version 1 writes ``profile`` and ``color_space`` when the sprite has them; version 2
-        always writes ``color_budget`` and ``color_palette``, a missing one as what an unmarked
-        sprite means (``"Modern"``, ``"32-bit RGBA"``).
+        A missing one is written as what an unmarked sprite means (``"Modern"``,
+        ``"32-bit RGBA"``; plans/2026-11-25-sprite-cleanup.md, 3b).
 
         Returns:
             The keys and values, in the order they are written.
 
         """
-        if version == VERSION_TWO:
-            return {
-                'color_budget': self.profile or sprite_toml.DEFAULT_COLOR_BUDGET,
-                'color_palette': self.color_space or sprite_toml.DEFAULT_COLOR_PALETTE,
-            }
-        keys: dict[str, str] = {}
-        if self.profile is not None:
-            keys['profile'] = self.profile
-        if self.color_space is not None:
-            keys['color_space'] = self.color_space
-        return keys
+        return {
+            'color_budget': self.color_budget or sprite_toml.DEFAULT_COLOR_BUDGET,
+            'color_palette': self.color_palette or sprite_toml.DEFAULT_COLOR_PALETTE,
+        }
 
     def _static_document(
         self: Self,
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, Any]:
         """Build the single frame's document in the static layout (no frame: empty pixels).
 
         Args:
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
-            version: The format version the save writes.
 
         Returns:
             The document's ``[sprite]`` (pixels in it) and ``[colors]``.
@@ -2921,16 +2902,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         frame = next(iter(self._animations.values()))[0] if self._animations else None
 
         # Build color map for the single frame
-        color_map = self._build_toml_color_map(kept_rows=kept_rows, version=version)
+        color_map = self._build_toml_color_map(kept_rows=kept_rows)
 
         # The same rows an animated save writes for a frame: its loaded rows while unchanged,
         # else each pixel by its color
         pixel_rows = (
             []
             if frame is None
-            else self._frame_pixel_rows(
-                frame=frame, color_map=color_map, kept_rows=kept_rows, version=version
-            )
+            else self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
         )
 
         sprite_section: dict[str, Any] = {'name': self.name}
@@ -2940,7 +2919,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             sprite_section[TAGS_KEY] = list(self.tags)
         if self.frame_anchor is not FrameAnchor.NONE:
             sprite_section['frame_anchor'] = self.frame_anchor.value
-        sprite_section.update(self._color_keys_section(version=version))
+        sprite_section.update(self._color_keys_section())
         # Every row ends in a line break, as a loaded sprite's pixels do (toml_pixel_block writes
         # the text as given)
         sprite_section['pixels'] = '\n'.join(pixel_rows) + '\n'
@@ -2949,7 +2928,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             sprite_section['hitbox'] = hitbox_data
         return {
             'sprite': sprite_section,
-            'colors': self._saved_color_definitions(color_map=color_map, version=version),
+            'colors': self._saved_color_definitions(color_map=color_map),
         }
 
     def _colors_in_saved_order(
@@ -2974,7 +2953,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self: Self,
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, Any]:
         """Build the animated sprite's document.
 
@@ -2987,20 +2965,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Args:
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
-            version: The format version the save writes.
 
         Returns:
             The document's ``[sprite]``, ``[colors]`` and ``[[animation]]`` tables.
 
         """
-        color_map = self._build_toml_color_map(kept_rows=kept_rows, version=version)
-        return self._build_toml_data_structure(color_map, kept_rows=kept_rows, version=version)
+        color_map = self._build_toml_color_map(kept_rows=kept_rows)
+        return self._build_toml_data_structure(color_map, kept_rows=kept_rows)
 
     def _build_toml_color_map(
         self: Self,
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[tuple[int, ...], str]:
         """Build color map for TOML format.
 
@@ -3016,7 +2992,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Args:
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
-            version: The format version the save writes (version 2 declares the key always).
 
         Returns:
             dict: The result.
@@ -3036,34 +3011,24 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         char_index = 0
 
         # If we have an original color map from loading, build reverse mapping (color -> char)
-        original_color_to_char, used_chars = self._build_reverse_color_map(version=version)
+        original_color_to_char, used_chars = self._build_reverse_color_map()
 
         # Whether a color other than the key has an alpha below 255: then every color is
         # looked up as RGBA, else as RGB
-        sprite_needs_alpha = self._sprite_uses_per_pixel_alpha(version=version)
-        has_key = AnimatedSprite._any_pixel_is_magenta(
-            frames=frames_written_by_color, version=version
-        )
+        sprite_needs_alpha = self._sprite_uses_per_pixel_alpha()
 
-        if has_key or version == VERSION_TWO:
-            # Every pixel the version writes as the key (writes_as_transparency_key) takes the
-            # key's glyph; version 2 declares the key whether or not a pixel uses it
-            key_glyph = self._transparency_key_glyph(
-                original_color_to_char=original_color_to_char,
-                used_chars=used_chars,
-                version=version,
-            )
-            color_map[TRANSPARENCY_KEY_COLOR] = key_glyph
-            # New colors never take the key's glyph
-            used_chars.add(key_glyph)
-            # (The key's glyph is outside SPRITE_GLYPHS, so no new color can take it.)
+        # The key (writes_as_transparency_key) takes the block glyph, declared whether or not a
+        # pixel uses it; new colors never take it (it is outside SPRITE_GLYPHS too)
+        key_glyph = self._transparency_key_glyph()
+        color_map[TRANSPARENCY_KEY_COLOR] = key_glyph
+        used_chars.add(key_glyph)
 
         # Only frames written by color need glyphs: an unchanged frame keeps its loaded rows.
         # A color the palette already has keeps its glyph; a new color takes the first unused
         # glyph in list order, the most-used new colors first (ties in first-seen order), so the
         # busiest parts of a new sprite get the most readable glyphs.
         pixel_counts: Counter[tuple[int, ...]] = Counter(
-            normalize_pixel_for_color_map(pixel, needs_alpha=sprite_needs_alpha, version=version)
+            normalize_pixel_for_color_map(pixel, needs_alpha=sprite_needs_alpha)
             for frame in frames_written_by_color
             for pixel in frame.get_pixel_data()
         )
@@ -3089,55 +3054,27 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         return color_map
 
-    def _transparency_key_glyph(
-        self: Self,
-        *,
-        original_color_to_char: dict[tuple[int, ...], str],
-        used_chars: set[str],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
-    ) -> str:
-        """Choose the glyph the transparency key (magenta) is written with.
-
-        The palette's own magenta glyph when it has one; else ``TRANSPARENCY_KEY_GLYPH`` unless
-        the palette gives that glyph to another color, in which case the first glyph of the set
-        nobody uses (writing the key as that other color's glyph would load its pixels as that
-        color).
-
-        Version 2 always writes the key with ``TRANSPARENCY_KEY_GLYPH``, the only glyph it may have.
-
-        Args:
-            original_color_to_char: The remembered palette, color to its first glyph.
-            used_chars: Every glyph the remembered palette defines.
-            version: The format version the save writes.
+    def _transparency_key_glyph(self: Self) -> str:
+        """Return the glyph the transparency key is written with: always the block glyph.
 
         Returns:
-            The key's glyph.
+            ``TRANSPARENCY_KEY_GLYPH``.
 
         Raises:
-            ValueError: If every glyph is taken, or (version 2) the block glyph is another color.
+            ValueError: If the sprite's palette gives the block glyph to another color.
 
         """
-        if version == VERSION_TWO:
-            block_color = self._color_map.get(TRANSPARENCY_KEY_GLYPH)
-            if block_color is not None and block_color != TRANSPARENCY_KEY_COLOR:
-                msg = (
-                    f'{self.name}: the block glyph is a color here, but version 2 keeps it for '
-                    'the transparency key; give that color another glyph first'
-                )
-                raise ValueError(msg)
-            return TRANSPARENCY_KEY_GLYPH
-        remembered_glyph = original_color_to_char.get(TRANSPARENCY_KEY_COLOR)
-        if remembered_glyph is not None:
-            return remembered_glyph
-        if TRANSPARENCY_KEY_GLYPH not in used_chars:
-            return TRANSPARENCY_KEY_GLYPH
-        for glyph in sprite_glyphs():
-            if glyph not in used_chars:
-                return glyph
-        raise ValueError(ERR_TOO_MANY_COLORS.format(len(sprite_glyphs())))
+        block_color = self._color_map.get(TRANSPARENCY_KEY_GLYPH)
+        if block_color is not None and block_color != TRANSPARENCY_KEY_COLOR:
+            msg = (
+                f'{self.name}: the block glyph is a color here, but it is kept for the '
+                'transparency key; give that color another glyph first'
+            )
+            raise ValueError(msg)
+        return TRANSPARENCY_KEY_GLYPH
 
     def _kept_rows_by_frame(
-        self: Self, *, version: int = CURRENT_SPRITE_FORMAT_VERSION
+        self: Self,
     ) -> dict[SpriteFrame, tuple[str, ...]]:
         """Return the frames whose loaded rows a save writes back, each with its rows.
 
@@ -3149,13 +3086,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         kept_rows: dict[SpriteFrame, tuple[str, ...]] = {}
         for frames in self._animations.values():
             for frame in frames:
-                rows = self._rows_kept_from_load(frame=frame, version=version)
+                rows = self._rows_kept_from_load(frame=frame)
                 if rows is not None:
                     kept_rows[frame] = rows
         return kept_rows
 
     def _build_reverse_color_map(
-        self: Self, *, version: int = CURRENT_SPRITE_FORMAT_VERSION
+        self: Self,
     ) -> tuple[dict[tuple[int, ...], str], set[str]]:
         """Build reverse mapping from colors to characters using original color map.
 
@@ -3173,7 +3110,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         for char, color in self._color_map.items():
             used_chars.add(char)
             # Normalize color to match how we'll look it up (normalize_pixel_for_color_map)
-            if writes_as_transparency_key(color, version=version):
+            if writes_as_transparency_key(color):
                 # The key (build_color_map loads every opaque magenta entry as it)
                 original_color_to_char.setdefault(TRANSPARENCY_KEY_COLOR, char)
             elif len(color) == RGBA_COMPONENT_COUNT:
@@ -3187,28 +3124,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         return original_color_to_char, used_chars
 
-    @staticmethod
-    def _any_pixel_is_magenta(
-        *, frames: Iterable[SpriteFrame], version: int = CURRENT_SPRITE_FORMAT_VERSION
-    ) -> bool:
-        """Check if any pixel of the given frames is written with the transparency key's glyph.
-
-        Args:
-            frames: The frames to look at (a save passes those it writes by color).
-            version: The format version the save writes (writes_as_transparency_key).
-
-        Returns:
-            True if any pixel is a form of the key (is_transparency_key_form).
-
-        """
-        return any(
-            writes_as_transparency_key(pixel, version=version)
-            for frame in frames
-            for pixel in frame.get_pixel_data()
-        )
-
     def _sprite_uses_per_pixel_alpha(
-        self: Self, *, version: int = CURRENT_SPRITE_FORMAT_VERSION
+        self: Self,
     ) -> bool:
         """Check if any pixel in the sprite has actual per-pixel alpha (alpha < 255).
 
@@ -3221,7 +3138,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return any(
             len(pixel) == RGBA_COMPONENT_COUNT
             and pixel[3] != MAX_COLOR_CHANNEL_VALUE
-            and not writes_as_transparency_key(pixel, version=version)
+            and not writes_as_transparency_key(pixel)
             for frames in self._animations.values()
             for frame in frames
             for pixel in frame.get_pixel_data()
@@ -3231,7 +3148,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self: Self,
         *,
         color_map: dict[tuple[int, ...], str],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, dict[str, int]]:
         """Build the [colors] table a save writes: the remembered palette, then new colors.
 
@@ -3245,25 +3161,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Args:
             color_map: The colors the frames written by color use, each with its glyph.
-            version: The format version the save writes.
 
         Returns:
             Glyph to color definition, in the order they are written.
 
         """
         definitions = {
-            glyph: AnimatedSprite._color_definition(color=color, version=version)
+            glyph: AnimatedSprite._color_definition(color=color)
             for glyph, color in self._color_map.items()
-            if not (
-                version == VERSION_TWO
-                and color == TRANSPARENCY_KEY_COLOR
-                and glyph != TRANSPARENCY_KEY_GLYPH
-            )
+            if not (color == TRANSPARENCY_KEY_COLOR and glyph != TRANSPARENCY_KEY_GLYPH)
         }
         for color, glyph in color_map.items():
-            definitions.setdefault(
-                glyph, AnimatedSprite._color_definition(color=color, version=version)
-            )
+            definitions.setdefault(glyph, AnimatedSprite._color_definition(color=color))
         return self._colors_in_saved_order(definitions)
 
     def _build_toml_data_structure(
@@ -3271,7 +3180,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         color_map: dict[tuple[int, ...], str],
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, Any]:
         """Build TOML data structure.
 
@@ -3286,7 +3194,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             sprite_section[TAGS_KEY] = list(self.tags)
         if self.frame_anchor is not FrameAnchor.NONE:
             sprite_section['frame_anchor'] = self.frame_anchor.value
-        sprite_section.update(self._color_keys_section(version=version))
+        sprite_section.update(self._color_keys_section())
 
         # Write the sprite-level hitbox only when one was defined (loaded or set); without
         # one, collision uses the visible pixels, which a written hitbox would freeze
@@ -3304,14 +3212,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             'animation': [],
         }
 
-        data['colors'] = self._saved_color_definitions(color_map=color_map, version=version)
+        data['colors'] = self._saved_color_definitions(color_map=color_map)
 
         # Add animations
         for anim_name, frames in self._animations.items():
             data['animation'].append(
-                self._build_toml_animation_entry(
-                    anim_name, frames, color_map, kept_rows=kept_rows, version=version
-                )
+                self._build_toml_animation_entry(anim_name, frames, color_map, kept_rows=kept_rows)
             )
             self.log.debug("Serializing animation '%s' with %s frames", anim_name, len(frames))
 
@@ -3324,7 +3230,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         color_map: dict[tuple[int, ...], str],
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, Any]:
         """Build one [[animation]] entry with its timing and frames.
 
@@ -3335,7 +3240,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         animation_frame_interval = self._animation_frame_interval_for_save(animation_name)
         animation_frames = self._create_toml_animation_frames(
-            frames, color_map, kept_rows=kept_rows, version=version
+            frames, color_map, kept_rows=kept_rows
         )
         written_without_frame_index = animation_name in self._animations_without_frame_index
         for frame, frame_data in zip(frames, animation_frames, strict=True):
@@ -3378,7 +3283,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         color_map: dict[tuple[int, ...], str],
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> list[dict[str, Any]]:
         """Create TOML animation frames.
 
@@ -3388,9 +3292,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         animation_frames: list[dict[str, Any]] = []
         for i, frame in enumerate(frames):
-            frame_data = self._create_toml_frame_data(
-                frame, i, color_map, kept_rows=kept_rows, version=version
-            )
+            frame_data = self._create_toml_frame_data(frame, i, color_map, kept_rows=kept_rows)
             animation_frames.append(frame_data)
         return animation_frames
 
@@ -3401,7 +3303,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         color_map: dict[tuple[int, ...], str],
         *,
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> dict[str, Any]:
         """Create TOML frame data.
 
@@ -3409,9 +3310,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             dict: The result.
 
         """
-        pixel_chars = self._frame_pixel_rows(
-            frame=frame, color_map=color_map, kept_rows=kept_rows, version=version
-        )
+        pixel_chars = self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
         frame_data: dict[str, Any] = {
             'frame_index': frame_index,
             # Every row ends in a line break, as a loaded sprite's pixels do
@@ -3437,7 +3336,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         frame: SpriteFrame,
         color_map: dict[tuple[int, ...], str],
         kept_rows: dict[SpriteFrame, tuple[str, ...]],
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> list[str]:
         """Return the pixel rows a save writes for one frame.
 
@@ -3449,7 +3347,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             frame: The frame to write.
             color_map: The colors the frames written by color use, each with its glyph.
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
-            version: The format version the save writes.
 
         Returns:
             One string per row.
@@ -3460,12 +3357,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             return list(rows)
         width, height = frame.get_size()
         return AnimatedSprite._convert_pixels_to_toml_chars(
-            frame.get_pixel_data(), width, height, color_map, version=version
+            frame.get_pixel_data(), width, height, color_map
         )
 
-    def _rows_kept_from_load(
-        self: Self, *, frame: SpriteFrame, version: int = CURRENT_SPRITE_FORMAT_VERSION
-    ) -> tuple[str, ...] | None:
+    def _rows_kept_from_load(self: Self, *, frame: SpriteFrame) -> tuple[str, ...] | None:
         """Return the frame's loaded rows if its pixels are still what they decode to.
 
         Comparing the pixels, rather than tracking edits, holds however the pixels changed:
@@ -3481,8 +3376,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Args:
             frame: The frame to check.
-            version: The format version the save writes (version 2 writes the key only with the
-                block glyph).
 
         Returns:
             The loaded rows, or None for a frame built in code, repaired on load, changed, or
@@ -3497,7 +3390,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             return None
         # Version 2 writes the key with the block glyph alone: rows using another glyph that
         # loaded as the key (an old file's '.') are written by color
-        if version == VERSION_TWO and any(
+        if any(
             self._color_map[glyph] == TRANSPARENCY_KEY_COLOR and glyph != TRANSPARENCY_KEY_GLYPH
             for glyph in glyphs
         ):
@@ -3507,8 +3400,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             return None
         loaded_pixels = extract_pixel_colors(list(loaded_rows), width, height, self._color_map)
         current_pixels = frame.get_pixel_data()
-        if [_as_written_rgba(pixel=pixel, version=version) for pixel in current_pixels] != [
-            _as_written_rgba(pixel=pixel, version=version) for pixel in loaded_pixels
+        if [_as_written_rgba(pixel=pixel) for pixel in current_pixels] != [
+            _as_written_rgba(pixel=pixel) for pixel in loaded_pixels
         ]:
             return None
         return loaded_rows
@@ -3519,8 +3412,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         width: int,
         height: int,
         color_map: dict[tuple[int, ...], str],
-        *,
-        version: int = CURRENT_SPRITE_FORMAT_VERSION,
     ) -> list[str]:
         """Convert pixels to TOML character representation.
 
@@ -3540,9 +3431,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 pixel_idx = y * width + x
                 if pixel_idx < len(pixels):
                     pixel = pixels[pixel_idx]
-                    color_char = lookup_pixel_char(
-                        pixel, color_map, map_uses_alpha=map_uses_alpha, version=version
-                    )
+                    color_char = lookup_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
                     row_chars.append(color_char)
                 else:
                     row_chars.append('.')
@@ -3550,9 +3439,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         return pixel_chars
 
     @staticmethod
-    def _color_definition(
-        *, color: tuple[int, ...], version: int = CURRENT_SPRITE_FORMAT_VERSION
-    ) -> dict[str, int]:
+    def _color_definition(*, color: tuple[int, ...]) -> dict[str, int]:
         """Write one color as its [colors] entry.
 
         ``alpha`` is written only for a translucent color (0-254): an opaque color is red,
@@ -3562,23 +3449,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         Args:
             color: The color, RGB or RGBA.
-            version: The format version the save writes.
 
         Returns:
             The entry: red, green and blue, and alpha when translucent.
 
         """
-        if version == VERSION_TWO:
-            if tuple(color) == TRANSPARENCY_KEY_COLOR:
-                return dict(sprite_toml.VERSION_TWO_KEY_ENTRY)
-            if is_transparency_key_form(color):
-                red, green, blue = MAGENTA_TRANSPARENCY_KEY
-                return {'red': red, 'green': green, 'blue': blue, 'alpha': MAX_COLOR_CHANNEL_VALUE}
+        if tuple(color) == TRANSPARENCY_KEY_COLOR:
+            return dict(sprite_toml.TRANSPARENCY_KEY_ENTRY)
         if is_transparency_key_form(color):
-            # Sprite format version 1 writes the key as opaque magenta (version 2 writes alpha 0,
-            # sprite clean-up Task 5b step 3)
+            # Opaque magenta is a visible color: written with alpha = 255, so nobody reading the
+            # file takes it for the key
             red, green, blue = MAGENTA_TRANSPARENCY_KEY
-            return {'red': red, 'green': green, 'blue': blue}
+            return {'red': red, 'green': green, 'blue': blue, 'alpha': MAX_COLOR_CHANNEL_VALUE}
         if len(color) == RGBA_COMPONENT_COUNT and color[3] != MAX_COLOR_CHANNEL_VALUE:
             red, green, blue, alpha = color
             return {'red': red, 'green': green, 'blue': blue, 'alpha': alpha}

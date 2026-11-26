@@ -2,6 +2,7 @@
 
 import logging
 import os
+import tomllib
 
 import pygame
 import pytest
@@ -15,6 +16,7 @@ from glitchygames.sprites import (
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_text import sprite_to_text
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from tests.interrupted_writes import cut_writes_short
 from tests.logged_messages import logged_message
 
@@ -125,6 +127,37 @@ class TestBitmappySprite:
         assert (sprite.pixels_across, sprite.pixels_tall) == (2, 1)
         assert sprite.pixels == [(1, 2, 3, 128), (9, 9, 9, 255)]
 
+    def test_the_static_fallback_keeps_the_key_through_a_save(self, mocker, tmp_path):
+        """When the factory fails, the static loader still reads the key as the key, alpha 0.
+
+        A save then writes it as the key, never as a visible magenta (version 2: only alpha 0
+        hides, so an opaque reading of the key would turn the background magenta).
+        """
+        source = tmp_path / 'keyed.toml'
+        source.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+            '[sprite]\nname = "keyed"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n'
+            'pixels = """\na█\n"""\n\n'
+            '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n\n'
+            '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+            encoding='utf-8',
+        )
+        mocker.patch(
+            'glitchygames.sprites.SpriteFactory.load_sprite',
+            side_effect=ValueError('Factory failed'),
+        )
+        sprite = BitmappySprite(x=0, y=0, filename=str(source))
+        saved = tmp_path / 'saved.toml'
+
+        sprite.save(str(saved))
+
+        assert sprite.pixels[1] == (255, 0, 255, 0)
+        written = tomllib.loads(saved.read_text(encoding='utf-8'))
+        first_glyph, second_glyph = written['sprite']['pixels'].strip()
+        assert second_glyph == '█'
+        assert written['colors'][first_glyph] == {'red': 1, 'green': 2, 'blue': 3}
+        assert all(color.get('alpha') != 255 for color in written['colors'].values())
+
     def test_bitmappy_sprite_load_method_fallback(self, mocker):
         """Test BitmappySprite load method fallback."""
         sprite = BitmappySprite()
@@ -142,7 +175,9 @@ class TestBitmappySprite:
 
         mock_save = mocker.patch('glitchygames.sprites.BitmappySprite._save_static_only')
         sprite.save('test.toml')
-        mock_save.assert_called_once_with('test.toml', 'toml', version=1)
+        mock_save.assert_called_once_with(
+            'test.toml', 'toml', version=CURRENT_SPRITE_FORMAT_VERSION
+        )
 
     def test_bitmappy_sprite_inflate_method(self, tmp_path):
         """inflate_from_file reads a TOML file's name, size and pixels."""
@@ -157,9 +192,9 @@ class TestBitmappySprite:
 
         result = sprite.inflate_from_file(str(sprite_path))
 
-        # '?' has no color, so it becomes magenta
+        # '?' has no color, so it is the transparency key (magenta at alpha 0)
         assert result == {
-            'pixels': [(255, 0, 0), (0, 255, 0), (0, 255, 0), (255, 0, 255)],
+            'pixels': [(255, 0, 0), (0, 255, 0), (0, 255, 0), (255, 0, 255, 0)],
             'width': 2,
             'height': 2,
             'name': 'tiny',
@@ -323,7 +358,7 @@ class TestDebugLoggingDoesNotGrowWithTheSprite:
 
 
 def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
-    """The static save (the one sprite writer) starts the file with the version 1 header."""
+    """The static save (the one sprite writer) starts the file with the current header."""
     sprite = BitmappySprite(width=2, height=1, name='pair')
     sprite.pixels = [(255, 0, 0), (0, 0, 255)]
     saved_path = tmp_path / 'test.toml'
@@ -331,7 +366,7 @@ def test_a_static_save_writes_the_format_header_first_and_loads_back(tmp_path):
     sprite._save_static_only(str(saved_path))
 
     assert saved_path.read_text(encoding='utf-8').startswith(
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+        f'[glitchygames]\nkind = "sprite"\nversion = {CURRENT_SPRITE_FORMAT_VERSION}\n'
     )
     assert BitmappySprite().inflate_from_file(str(saved_path))['name'] == 'pair'
 
@@ -383,13 +418,13 @@ def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_
     old_path.write_text(body, encoding='utf-8')
     future_path = tmp_path / 'future.toml'
     future_path.write_text(
-        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body, encoding='utf-8'
+        '[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body, encoding='utf-8'
     )
 
     assert BitmappySprite().inflate_from_file(str(old_path))['name'] == 'tiny'
-    with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+    with pytest.raises(ValueError, match=r'future\.toml: version 3 is newer than this engine'):
         BitmappySprite().inflate_from_file(str(future_path))
-    with pytest.raises(ValueError, match=r'future\.toml: version 2 is newer than this engine'):
+    with pytest.raises(ValueError, match=r'future\.toml: version 3 is newer than this engine'):
         BitmappySprite()._load_static_toml(str(future_path))
 
 
@@ -498,20 +533,22 @@ class TestALoadedSpriteSavesWhatItLoaded:
     # A comment, a translucent color and the key: everything a second writer used to drop
     TEXT = (
         '# Two colors and the key\n'
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-        '[sprite]\nname = "pair"\npixels = """\nab█\nba█\n"""\n\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "pair"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n'
+        'pixels = """\nab█\nba█\n"""\n\n'
         '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\nalpha = 128\n\n'
         '[colors."b"]\nred = 9\ngreen = 9\nblue = 9\n\n'
-        '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n'
+        '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
     )
     ANIMATED_TEXT = (
-        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
-        '[sprite]\nname = "blink"\n\n'
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "blink"\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n\n'
         '[[animation]]\nnamespace = "blink"\nframe_interval = 0.5\nloop = true\n\n'
         '[[animation.frame]]\nnamespace = "blink"\nframe_index = 0\npixels = """\nab\n"""\n\n'
         '[[animation.frame]]\nnamespace = "blink"\nframe_index = 1\npixels = """\nba\n"""\n\n'
         '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n\n'
-        '[colors."b"]\nred = 9\ngreen = 9\nblue = 9\n'
+        '[colors."b"]\nred = 9\ngreen = 9\nblue = 9\n\n'
+        '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
     )
 
     @staticmethod

@@ -1,13 +1,14 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "intro_snacks"
 description = """The intro: a bowl of popcorn"""
 tags = ["intro", "prop"]
 frame_anchor = "bottom"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 ████████████████████████████████
 ████████████████████████████████
@@ -54,6 +55,7 @@ height = 32
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 255

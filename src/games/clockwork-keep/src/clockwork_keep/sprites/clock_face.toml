@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "clock_face"
 description = """The Clock Face floor's big dial: a ring and twelve hour studs (the hands are drawn in code)"""
 tags = ["background", "clock"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 ██████████████████████████████████████████████████████████████████████████████████████████████████████████████aaabababababaabababb███████████████████████████████████████████████████████████████████████████████████████████████████████████████
 ██████████████████████████████████████████████████████████████████████████████████████████████████████aababaaabcccccccccccccccccdccbbaabbb███████████████████████████████████████████████████████████████████████████████████████████████████████
@@ -256,6 +257,7 @@ bcc█████████████████████████�
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 49

@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "platforms"
 description = """A floor platform tile (20 px, one rivet) for each floor: boiler, gear and clock; tiled to the platform width"""
 tags = ["terrain", "platform"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "boiler"
@@ -82,6 +83,7 @@ PPPPPPPPPPPPPPPPPPPP
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 192

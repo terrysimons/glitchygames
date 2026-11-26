@@ -1,6 +1,6 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "jumping_slime_with_tiara"
@@ -15,7 +15,8 @@ different frame_intervals if you want to, for instance, have the top of
 its jump seem like he's stopped in mid air for a split second, as long
 as the total animation time is 3.00 seconds total.  Make the landing
 be dramatic.  16x16 pixels """
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -594,6 +595,7 @@ height = 10
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 255

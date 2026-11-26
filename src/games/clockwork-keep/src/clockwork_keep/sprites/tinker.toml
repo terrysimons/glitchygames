@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "tinker"
 description = """The Tinker: a goggled mechanic with a wrench, in every pose of the climb, facing right and left"""
 tags = ["player", "character"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "idle_right"
@@ -1453,6 +1454,7 @@ dl█st██xyzzzyCyyyyyxxst█████
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 68

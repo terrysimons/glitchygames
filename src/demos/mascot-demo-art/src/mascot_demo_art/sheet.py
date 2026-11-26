@@ -76,7 +76,7 @@ HEADER_TEXT_OFFSET: Final = 12
 type Animations = list[tuple[str, list[SpriteFrame]]]
 # A row of the sheet: a section header (its title, no frames) or an animation and its frames
 type SheetRow = tuple[str, list[SpriteFrame] | None]
-# One owl's block on a sheet: its heading line (name, color count, frame size, profile) and the
+# One owl's block on a sheet: its heading line (name, color count, frame size, color budget) and the
 # animations it shows, in the file's order
 type OwlBlock = tuple[str, Animations]
 # A frame's (width, height) on the sheet, in sheet pixels
@@ -256,7 +256,7 @@ def owl_block(*, source: SheetSource, patterns: Sequence[str]) -> OwlBlock:
         SheetError: If the patterns pick no animation.
 
     """
-    sprite, profile = load_checked_sprite(sprite_path=source.sprite_path)
+    sprite, color_budget = load_checked_sprite(sprite_path=source.sprite_path)
     every_animation: Animations = list(sprite.animations.items())
     colors = {
         color for _, frames in every_animation for frame in frames for color in frame_colors(frame)
@@ -273,7 +273,7 @@ def owl_block(*, source: SheetSource, patterns: Sequence[str]) -> OwlBlock:
     for name, frames in animations:
         sys.stdout.write(f'  {name}: {len(frames)} frames\n')
     width, height = animations[0][1][0].get_size()
-    heading = f'{source.title}  ({len(colors)} colors, {width}x{height}, {profile})'
+    heading = f'{source.title}  ({len(colors)} colors, {width}x{height}, {color_budget})'
     return (heading, animations)
 
 

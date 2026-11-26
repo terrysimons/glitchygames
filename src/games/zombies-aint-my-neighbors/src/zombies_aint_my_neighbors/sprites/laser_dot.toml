@@ -1,13 +1,14 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "laser_dot"
 description = """The laser pointer's dot: zombies chase it (props BOM)"""
 tags = ["prop", "lure"]
 frame_anchor = "bottom"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -53,6 +54,7 @@ AAbBBbbA
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 255

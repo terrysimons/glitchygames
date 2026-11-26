@@ -49,7 +49,10 @@ from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
-from glitchygames.sprites.sprite_toml import sprite_header_text
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, sprite_header_text
+
+# Both color keys at their defaults, as every file the writer writes declares them
+DEFAULT_COLOR_KEYS = {'color_budget': 'Modern', 'color_palette': '32-bit RGBA'}
 
 STATIC_SPRITE_TOML = (
     '[sprite]\nname = "ball"\npixels = """\n#.\n.#\n"""\n\n'
@@ -833,8 +836,9 @@ class TestProcessAiResponse:
         assert canvas.animated_sprite.description == 'a red ball'
         loaded_data = tomllib.loads(canvas.loaded_contents[0])
         assert loaded_data['sprite']['description'] == 'a red ball'
-        # The rewrite keeps the pixel block exactly as the answer had it (BUGS.md #110 item 7)
-        assert loaded_data['sprite']['pixels'] == '#.\n.#\n'
+        # The rewrite keeps the pixel block as the answer had it (BUGS.md #110 item 7), the
+        # answer's old key glyph moved onto the block by the upgrade to the current version
+        assert loaded_data['sprite']['pixels'] == '#█\n█#\n'
         assert canvas.animated_sprite.animations[canvas.animated_sprite.current_animation][
             0
         ].image.get_size() == (2, 2)
@@ -864,7 +868,7 @@ class TestProcessAiResponse:
         assert not manager.ai_request_queue.items  # type: ignore[union-attr]
         assert len(canvas.loaded_paths) == 1
         loaded_data = tomllib.loads(canvas.loaded_contents[0])
-        assert loaded_data['sprite']['pixels'] == '#.\n.#\n'
+        assert loaded_data['sprite']['pixels'] == '#█\n█#\n'
         assert manager.pending_ai_requests == {}
 
     def test_response_for_an_unknown_request_is_loaded_anyway(self):
@@ -1147,7 +1151,7 @@ class TestPrepareAiContent:
         data = tomllib.loads(prepared)
         assert data['sprite']['name'] == 'ball'
         assert data['sprite']['description'] == 'a red ball'
-        assert data['sprite']['pixels'].rstrip('\n') == '#.\n.#'
+        assert data['sprite']['pixels'].rstrip('\n') == '#█\n█#'
         assert data['colors']['#'] == {'red': 255, 'green': 0, 'blue': 0}
 
     def test_without_a_pending_prompt_only_cleans(self):
@@ -1183,9 +1187,12 @@ class TestPrepareAiContent:
         prepared = manager._prepare_ai_content('id', content)
 
         assert tomllib.loads(prepared) == {
-            'glitchygames': {'kind': 'sprite', 'version': 1},
-            'sprite': {'description': 'dot'},
-            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
+            'glitchygames': {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION},
+            'sprite': {'description': 'dot', **DEFAULT_COLOR_KEYS},
+            'colors': {
+                '#': {'red': 1, 'green': 2, 'blue': 3},
+                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+            },
         }
 
 
@@ -1205,7 +1212,10 @@ class TestConstructTomlWithPreservedFormatting:
             '#.\n.#\n',
             '.#\n#.\n',
         ]
-        assert reparsed['colors'] == data['colors']
+        assert reparsed['colors'] == {
+            **data['colors'],
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
     def test_the_ais_tags_are_kept_in_their_one_spelling(self):
         """Tags the AI wrote survive the rewrite (it used to keep only name and description)."""
@@ -1240,7 +1250,7 @@ class TestConstructTomlWithPreservedFormatting:
         )
 
         assert static_twice == static_once
-        assert tomllib.loads(static_twice)['sprite']['pixels'] == '#.\n.#\n'
+        assert tomllib.loads(static_twice)['sprite']['pixels'] == '#█\n█#\n'
         assert animated_twice == animated_once
 
     def test_sprite_without_name_or_pixels_writes_only_what_it_has(self):
@@ -1249,8 +1259,13 @@ class TestConstructTomlWithPreservedFormatting:
             {'sprite': {}},
         )
 
-        # The engine writer's layout: the table, then the blank line every table ends with
-        assert content == sprite_header_text() + '[sprite]\n\n'
+        # The engine writer's layout: the table with the two color keys every file declares,
+        # then the key's own entry
+        assert content == (
+            sprite_header_text()
+            + '[sprite]\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n\n'
+            + '[colors]\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n\n'
+        )
 
     def test_ai_rewrite_accepts_a_non_string_name(self):
         """An AI that writes name = 5 still gets a rewrite, as it did before escaping."""
@@ -1296,9 +1311,12 @@ class TestConstructTomlWithPreservedFormatting:
         content = AIManager(_editor())._construct_toml_with_preserved_formatting(data)  # type: ignore[arg-type]
 
         reparsed = tomllib.loads(content)
-        assert reparsed['sprite'] == data['sprite']
+        assert reparsed['sprite'] == {**data['sprite'], **DEFAULT_COLOR_KEYS}
         assert reparsed['animation'][0]['frame'][0]['pixels'] == '"b\nb\\\n'
-        assert reparsed['colors'] == data['colors']
+        assert reparsed['colors'] == {
+            **data['colors'],
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
 
 class TestTemporaryFilesAndStaticLoad:
@@ -1422,7 +1440,11 @@ class TestSaveCurrentFrameToTempToml:
         assert temp_path is not None
         assert Path(temp_path).parent == temporary_files_in_tmp_path
         data = tomllib.loads(Path(temp_path).read_text(encoding='utf-8'))
-        assert data['sprite'] == {'name': 'current_frame', 'pixels': '.a\na.\n'}
+        assert data['sprite'] == {
+            'name': 'current_frame',
+            **DEFAULT_COLOR_KEYS,
+            'pixels': '.a\na.\n',
+        }
 
     def test_without_a_canvas_nothing_is_saved(self):
         """No canvas, no file."""
@@ -1512,7 +1534,7 @@ class TestGenerateFrameTomlContent:
         assert len(data['colors']) <= 64
         assert set(data['sprite']['pixels'].strip()) <= set(SPRITE_GLYPHS[:64])
 
-    def test_the_frame_is_written_as_a_version_one_sprite_file(self):
+    def test_the_frame_is_written_as_a_current_sprite_file(self):
         """The training example starts with the format header and loads as a sprite."""
         pixels = [(0, 0, 0), (255, 0, 0)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
@@ -1520,17 +1542,20 @@ class TestGenerateFrameTomlContent:
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
 
         assert content.startswith(sprite_header_text() + '[sprite]\n')
-        assert tomllib.loads(content)['glitchygames'] == {'kind': 'sprite', 'version': 1}
+        assert tomllib.loads(content)['glitchygames'] == {
+            'kind': 'sprite',
+            'version': CURRENT_SPRITE_FORMAT_VERSION,
+        }
 
     def test_magenta_also_defines_the_transparent_glyph(self):
-        """A frame with magenta defines the transparency glyph as magenta too."""
+        """A frame with the key defines the transparency glyph as the key, magenta at alpha 0."""
         pixels = [MAGENTA_TRANSPARENT, (0, 0, 0)]
         canvas = FakeCanvas(pixels=pixels, pixels_across=2, pixels_tall=1)
 
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
 
         colors = tomllib.loads(content)['colors']
-        assert colors[TRANSPARENT_GLYPH] == {'red': 255, 'green': 0, 'blue': 255}
+        assert colors[TRANSPARENT_GLYPH] == {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}
 
     def test_the_frame_text_is_the_engine_writers_text(self):
         """The frame is the engine writer's text: its loaded sprite writes it back unchanged."""
@@ -1552,7 +1577,10 @@ class TestGenerateFrameTomlContent:
 
         content = AIManager(_editor(canvas=canvas))._generate_frame_toml_content(pixels)  # type: ignore[arg-type]
 
-        assert tomllib.loads(content)['colors'] == {'a': {'red': 0, 'green': 0, 'blue': 0}}
+        assert tomllib.loads(content)['colors'] == {
+            'a': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
     def test_canvas_without_a_size_gives_empty_content(self):
         """Without the canvas dimensions no TOML can be generated."""
@@ -1801,8 +1829,11 @@ class TestRemainingBranches:
         )
 
         assert tomllib.loads(content) == {
-            'glitchygames': {'kind': 'sprite', 'version': 1},
-            'colors': {'#': {'red': 1, 'green': 2, 'blue': 3}},
+            'glitchygames': {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION},
+            'colors': {
+                '#': {'red': 1, 'green': 2, 'blue': 3},
+                '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+            },
         }
 
     def test_cleanup_without_a_worker_does_nothing(self):

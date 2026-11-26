@@ -707,8 +707,19 @@ class TestSaveLoadPixelPreservation:
             # (the save pipeline now auto-computes hitboxes for sprites
             # that don't have them, so the saved output includes
             # [sprite.hitbox] and [animation.frame.hitbox] sections)
-            # (and the save writes the format version 1 header, which the version 0 original lacks)
-            original_normalized = sprite_header_text() + _strip_hitbox_sections(original_content)
+            # (and the save writes the current version: the header the version 0 original lacks,
+            # both color keys at their defaults, and the key declared at alpha 0)
+            original_normalized = sprite_header_text() + _strip_hitbox_sections(
+                original_content
+            ).replace(
+                'pixels. """\n',
+                'pixels. """\ncolor_budget = "Modern"\ncolor_palette = "32-bit RGBA"\n',
+                1,
+            ).replace(
+                '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n',
+                '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+                1,
+            )
             saved_normalized = _strip_hitbox_sections(saved_content)
             assert original_normalized == saved_normalized, (
                 'Saved file should match original file (ignoring hitbox sections).\n'

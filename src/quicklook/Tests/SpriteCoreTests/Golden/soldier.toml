@@ -1,10 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "soldier"
 description = """A pencil-drawn stick-figure soldier, drawn in the Pencil Platoon livery, which the livery swatches recolour for any other army"""
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "stand"
@@ -134,6 +136,7 @@ oooookUUUUUUUUoo
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."o"]
 red = 58

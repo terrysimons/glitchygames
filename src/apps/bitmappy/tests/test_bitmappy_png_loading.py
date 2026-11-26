@@ -537,8 +537,11 @@ class TestColorQuantization:
 
         data = tomllib.loads(toml_content)
         assert data['sprite']['name'] == 'current_frame'
+        # The key is declared beside the colours
         colours = {
-            (color['red'], color['green'], color['blue']) for color in data['colors'].values()
+            (color['red'], color['green'], color['blue'])
+            for glyph, color in data['colors'].items()
+            if glyph != '█'
         }
         assert colours == set(ten_colours)
         rows = data['sprite']['pixels'].strip().split('\n')
@@ -558,7 +561,7 @@ class TestColorQuantization:
 
         data = tomllib.loads(toml_content)
         # More than the 64 core glyphs: the list is longer, so no two colors share a glyph
-        assert len(data['colors']) == TEST_COLOR_COUNT
+        assert len(data['colors']) == TEST_COLOR_COUNT + 1  # and the key
         # Every glyph the pixels use has a color table
         used_glyphs = set(data['sprite']['pixels'].replace('\n', ''))
         assert used_glyphs <= set(data['colors'])
@@ -615,7 +618,10 @@ class TestColorQuantization:
         )
 
         data = tomllib.loads(toml_content)
-        assert list(data['colors'].values()) == [{'red': 255, 'green': 0, 'blue': 0}]
+        assert list(data['colors'].values()) == [
+            {'red': 255, 'green': 0, 'blue': 0},
+            {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        ]
 
     def test_color_quantization_with_integer_pixels(self):
         """Integer-packed RGB pixels are not a canvas pixel format: no TOML is produced.

@@ -40,22 +40,23 @@ if TYPE_CHECKING:
 # The format version a sprite file is written in, and the version of a file with no header
 # (every sprite file written before versioning). Same names and rules as the sound format
 # (glitchygames.audio.assets); the header is read by glitchygames.file_header.
-# Bump CURRENT only when a file uses something an older reader cannot read (a future ``enhance``
-# key and ``[ramps]`` table would be version 2), and register the converter from the version it
-# leaves in SPRITE_FORMAT_MIGRATIONS.
-CURRENT_SPRITE_FORMAT_VERSION: Final[int] = 1
-LEGACY_SPRITE_FORMAT_VERSION: Final[int] = 0
+# Bump CURRENT only when a file uses something an older reader cannot read, and register the
+# converter from the version it leaves in SPRITE_FORMAT_MIGRATIONS.
 # Version 2 (plans/2026-11-25-sprite-cleanup.md, Task 5b): only alpha 0 hides, the key is declared
 # as exactly (255, 0, 255, 0) on the block glyph, and [sprite] carries color_budget and
-# color_palette. Every writer can write it on request (step 3) before it becomes current (step 5).
-VERSION_TWO: Final[int] = 2
-WRITABLE_SPRITE_FORMAT_VERSIONS: Final = (CURRENT_SPRITE_FORMAT_VERSION, VERSION_TWO)
+# color_palette (version 1's profile and color_space, renamed). The light-data features join
+# version 2 before anything is released (plans/2026-11-24-sprite-light-data.md).
+CURRENT_SPRITE_FORMAT_VERSION: Final[int] = 2
+LEGACY_SPRITE_FORMAT_VERSION: Final[int] = 0
+VERSION_ONE: Final[int] = 1
+# The versions a writer writes: only the current one (every save writes the current version)
+WRITABLE_SPRITE_FORMAT_VERSIONS: Final = (CURRENT_SPRITE_FORMAT_VERSION,)
 # The transparency key's glyph and color (the engine's one definition; animated.py imports it)
 TRANSPARENCY_KEY_GLYPH: Final[str] = '\u2588'
 # Opaque magenta, the color version 1 reads as the key on any glyph
 OPAQUE_MAGENTA_RGB: Final = (255, 0, 255)
 OPAQUE_ALPHA: Final = 255
-VERSION_TWO_KEY_ENTRY: Mapping[str, int] = MappingProxyType({
+TRANSPARENCY_KEY_ENTRY: Mapping[str, int] = MappingProxyType({
     'red': 255,
     'green': 0,
     'blue': 255,
@@ -77,31 +78,34 @@ TAGS_KEY = 'tags'
 # Inside these tables the writer refuses any other key rather than dropping it. A top-level table
 # the engine does not own (a game's own, such as Drawing Fire's [swatches]) is written back as is.
 DOCUMENT_KEYS = frozenset({HEADER_TABLE, 'sprite', 'colors', 'animation', 'transition'})
-# profile and color_space are Part 2's keys (plans/2026-11-17-sprite-color-profiles.md): known here
-# so a file carrying them is written back, not refused
+# color_budget and color_palette are the color keys (version 1's profile and color_space, which
+# the version 1 to 2 migration renames; plans/2026-11-25-sprite-cleanup.md, 3b)
 SPRITE_KEYS = frozenset({
     'name',
     'description',
     TAGS_KEY,
     'frame_anchor',
-    'profile',
-    'color_space',
     'color_budget',
     'color_palette',
     'pixels',
     'hitbox',
 })
-# The [sprite] keys only version 2 holds (the loader reads them from sprite clean-up Task 5b step 5)
-VERSION_TWO_SPRITE_KEYS = frozenset({'color_budget', 'color_palette'})
 # The [sprite] keys whose value is a single-line string, in the order they are written
-# (profile and color_space in version 1, color_budget and color_palette in version 2)
-SPRITE_LINE_STRING_KEYS = (
-    'name',
-    'frame_anchor',
-    'profile',
-    'color_space',
-    'color_budget',
-    'color_palette',
+SPRITE_LINE_STRING_KEYS = ('name', 'frame_anchor', 'color_budget', 'color_palette')
+# The values each color key may hold (3b): how many colors one sprite may use, and the colors it
+# picks them from. A later palette adds its name here, to the one list.
+COLOR_BUDGETS: Final = ('8-bit', '16-bit', '8-bit+', '16-bit+', 'High Color', 'Modern')
+COLOR_PALETTES: Final = (
+    '32-bit RGBA',
+    '24-bit RGB',
+    '15-bit RGB',
+    '12-bit RGB',
+    '9-bit RGB',
+    '6-bit RGB',
+    'NES palette',
+    '1-bit mono',
+    '2-bit mono',
+    '4-bit mono',
 )
 HITBOX_KEYS = ('offset_x', 'offset_y', 'width', 'height')
 ANIMATION_KEYS = frozenset({'namespace', 'frame_interval', 'loop', 'frame'})
@@ -114,8 +118,6 @@ SPRITE_VALUE_KINDS: Mapping[str, str] = MappingProxyType({
     'name': 'string',
     'description': 'string',
     'frame_anchor': 'string',
-    'profile': 'string',
-    'color_space': 'string',
     'color_budget': 'string',
     'color_palette': 'string',
     'pixels': 'string',
@@ -355,15 +357,6 @@ def _version_zero_to_one(document: dict[str, Any]) -> dict[str, Any]:
     return dict(document)
 
 
-# The converter from each version to the next, by the version it starts from. Each is a small,
-# pure function of the parsed document (it never changes its argument) that returns the converted
-# document; upgrade_sprite_document stamps the new version in the header after each step, so a
-# converter changes content only.
-SPRITE_FORMAT_MIGRATIONS: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = (
-    MappingProxyType({LEGACY_SPRITE_FORMAT_VERSION: _version_zero_to_one})
-)
-
-
 def upgrade_sprite_document(*, document: Mapping[str, Any], source_name: str) -> dict[str, Any]:
     """Read a parsed sprite document's header and convert it to the current format version.
 
@@ -444,11 +437,12 @@ def version_one_to_two(document: Mapping[str, Any]) -> dict[str, Any]:
     glyph at exactly (255, 0, 255, 0) is. So every glyph whose entry is opaque magenta (or is
     already the version 2 key) becomes the block in every pixel block, its entry goes, and
     ``[colors."█"]`` is declared as the key, where the first such entry was (at the end when
-    there was none). A translucent magenta entry and a non-key alpha-0 entry stay as they are.
+    there was none, in a ``[colors]`` made for it if need be). A ``[sprite]`` the document lacks
+    is not created: a TOML file with none stays without one. A translucent magenta entry and a
+    non-key alpha-0 entry stay as they are.
     ``profile`` and ``color_space`` are renamed ``color_budget`` and ``color_palette``, a missing
-    one written as ``"Modern"`` and ``"32-bit RGBA"`` (what an unmarked sprite means). The writer
-    uses it to write version 2 (sprite clean-up Task 5b step 3); the loader registers it as the
-    version 1 to 2 migration at the flip (step 5).
+    one written as ``"Modern"`` and ``"32-bit RGBA"`` (what an unmarked sprite means). It is the
+    version 1 to 2 migration (``SPRITE_FORMAT_MIGRATIONS``; sprite clean-up Task 5b step 5).
 
     Args:
         document: A version 1 document's content (its header, if any, is dropped); not changed.
@@ -463,11 +457,16 @@ def version_one_to_two(document: Mapping[str, Any]) -> dict[str, Any]:
     converted: dict[str, Any] = {
         key: value for key, value in document.items() if key != HEADER_TABLE
     }
-    colors = cast('Mapping[str, object]', converted.get('colors', {}))
+    raw_colors: object = converted.get('colors', {})
+    raw_sprite: object = converted.get('sprite', {})
+    if not isinstance(raw_colors, Mapping) or not isinstance(raw_sprite, Mapping):
+        # A [colors] or [sprite] that is not a table is left as it is, for the checks to name
+        return converted
+    colors = cast('Mapping[str, object]', raw_colors)
     key_glyphs = {
         glyph
         for glyph, entry in colors.items()
-        if _is_opaque_magenta(entry=entry) or entry == VERSION_TWO_KEY_ENTRY
+        if _is_opaque_magenta(entry=entry) or entry == TRANSPARENCY_KEY_ENTRY
     }
     if TRANSPARENCY_KEY_GLYPH in colors and TRANSPARENCY_KEY_GLYPH not in key_glyphs:
         msg = (
@@ -478,24 +477,25 @@ def version_one_to_two(document: Mapping[str, Any]) -> dict[str, Any]:
     new_colors: dict[str, object] = {}
     for glyph, entry in colors.items():
         if glyph in key_glyphs:
-            new_colors.setdefault(TRANSPARENCY_KEY_GLYPH, dict(VERSION_TWO_KEY_ENTRY))
+            new_colors.setdefault(TRANSPARENCY_KEY_GLYPH, dict(TRANSPARENCY_KEY_ENTRY))
         else:
             new_colors[glyph] = entry
-    new_colors.setdefault(TRANSPARENCY_KEY_GLYPH, dict(VERSION_TWO_KEY_ENTRY))
+    new_colors.setdefault(TRANSPARENCY_KEY_GLYPH, dict(TRANSPARENCY_KEY_ENTRY))
     converted['colors'] = new_colors
     to_block = str.maketrans(
         dict.fromkeys((glyph for glyph in key_glyphs if len(glyph) == 1), TRANSPARENCY_KEY_GLYPH)
     )
-    sprite = dict(cast('Mapping[str, Any]', converted.get('sprite', {})))
-    if isinstance(sprite.get('pixels'), str):
-        sprite['pixels'] = sprite['pixels'].translate(to_block)
-    sprite['color_budget'] = sprite.pop('profile', None) or sprite.get(
-        'color_budget', DEFAULT_COLOR_BUDGET
-    )
-    sprite['color_palette'] = sprite.pop('color_space', None) or sprite.get(
-        'color_palette', DEFAULT_COLOR_PALETTE
-    )
-    converted['sprite'] = sprite
+    if 'sprite' in converted:
+        sprite = dict(cast('Mapping[str, Any]', raw_sprite))
+        if isinstance(sprite.get('pixels'), str):
+            sprite['pixels'] = sprite['pixels'].translate(to_block)
+        sprite['color_budget'] = sprite.pop('profile', None) or sprite.get(
+            'color_budget', DEFAULT_COLOR_BUDGET
+        )
+        sprite['color_palette'] = sprite.pop('color_space', None) or sprite.get(
+            'color_palette', DEFAULT_COLOR_PALETTE
+        )
+        converted['sprite'] = sprite
     if isinstance(converted.get('animation'), list):
         converted['animation'] = [
             _animation_with_rows_translated(animation=animation, table=to_block)
@@ -537,6 +537,18 @@ def _frame_with_rows_translated(*, frame: object, table: dict[int, str]) -> obje
     if isinstance(pixels, str):
         frame_table['pixels'] = pixels.translate(table)
     return frame_table
+
+
+# The converter from each version to the next, by the version it starts from. Each is a small,
+# pure function of the parsed document (it never changes its argument) that returns the converted
+# document; upgrade_sprite_document stamps the new version in the header after each step, so a
+# converter changes content only.
+SPRITE_FORMAT_MIGRATIONS: Mapping[int, Callable[[dict[str, Any]], dict[str, Any]]] = (
+    MappingProxyType({
+        LEGACY_SPRITE_FORMAT_VERSION: _version_zero_to_one,
+        VERSION_ONE: version_one_to_two,
+    })
+)
 
 
 # The error a document that is not one sprite's content raises (SpriteFactory.load_sprite)
@@ -636,11 +648,10 @@ def write_sprite_toml(
 ) -> str:
     """Write a sprite document as TOML text: a new file, or a save over an existing file's text.
 
-    **The version written** is ``version``: the current one unless a writer asks for version 2
-    (sprite clean-up Task 5b step 3). A document whose header declares version 2 is already in
-    version 2's terms and is written as it is; any other document is upgraded to the current
-    version first, and, for version 2, converted by ``version_one_to_two`` (the key declared at
-    alpha 0 on the block glyph, opaque magenta glyphs moved onto it, both color keys present).
+    **The version written** is always the current one (``version`` may only name it). A document
+    whose header declares the current version is written as it is; an older or header-less one is
+    upgraded first (``upgrade_sprite_document``: version 1's key moved onto the block glyph at
+    alpha 0, ``profile`` and ``color_space`` renamed ``color_budget`` and ``color_palette``).
 
     **A new file** (no ``original_text``) is written in the engine's layout. The static layout
     is a ``[sprite]`` table with ``pixels``; an animated sprite is ``[sprite]``, then each
@@ -653,8 +664,8 @@ def write_sprite_toml(
 
     Every document ``parse_sprite_toml`` accepts is either written so that it parses back equal,
     or refused. Values of the engine's own tables must have the types the loader expects (strings
-    for ``name``, ``description``, ``frame_anchor``, ``profile``, ``color_space`` and ``pixels``,
-    an array of strings for ``tags``, integers for colors and hitboxes, and so on), and
+    for ``name``, ``description``, ``frame_anchor``, ``color_budget``, ``color_palette`` and
+    ``pixels``, an array of strings for ``tags``, integers for colors and hitboxes, and so on), and
     ``[[animation]]`` and ``[[transition]]`` must be arrays of tables. Dates, datetimes and times
     anywhere are written as TOML literals.
 
@@ -719,57 +730,60 @@ def write_sprite_toml(
 
 
 def _document_in_version(*, data: Mapping[str, Any], version: int) -> dict[str, Any]:
-    """Return the document in the version to write, its header first.
+    """Return the document at the current version, its header first.
 
-    A document declaring version 2 is taken as written (only when version 2 is asked for); any
-    other is upgraded to the current version, then converted for version 2 when that is asked
-    for.
+    A document declaring the current version is taken as written; an older or header-less one is
+    upgraded through ``SPRITE_FORMAT_MIGRATIONS`` (version 1's opaque magenta glyphs become the
+    key on the block glyph, ``profile`` and ``color_space`` become ``color_budget`` and
+    ``color_palette``), so it says what it said before.
 
     Returns:
-        A new document with the written version's header.
+        A new document with the current version's header.
 
     Raises:
-        ValueError: For a version no writer writes, or a version 2 document written as version 1.
+        ValueError: For a version no writer writes (only the current one is written), or a
+            header that is not a sprite header or is newer than this engine reads.
 
     """
     if version not in WRITABLE_SPRITE_FORMAT_VERSIONS:
         msg = (
-            f'cannot write sprite format version {version}: the writer writes versions '
-            f'{", ".join(str(writable) for writable in WRITABLE_SPRITE_FORMAT_VERSIONS)}'
+            f'cannot write sprite format version {version}: the writer writes version '
+            f'{CURRENT_SPRITE_FORMAT_VERSION}, the current one'
         )
         raise ValueError(msg)
-    header: object = data.get(HEADER_TABLE)
-    declared = (
-        cast('Mapping[str, object]', header).get('version') if isinstance(header, Mapping) else None
+    return _with_what_every_file_declares(
+        document=upgrade_sprite_document(document=data, source_name='the sprite document')
     )
-    if declared == VERSION_TWO:
-        if version != VERSION_TWO:
-            msg = 'the sprite document is version 2, which cannot be written as version 1'
-            raise ValueError(msg)
-        content = {key: value for key, value in data.items() if key != HEADER_TABLE}
-        return {HEADER_TABLE: make_header(kind=SPRITE_FILE_KIND, version=VERSION_TWO), **content}
-    # An older or header-less document is converted first, and a header that is not a sprite
-    # header, or is newer, is refused
-    upgraded = upgrade_sprite_document(document=data, source_name='the sprite document')
-    if version == CURRENT_SPRITE_FORMAT_VERSION:
-        sprite: object = upgraded.get('sprite')
-        version_two_keys = sorted(
-            VERSION_TWO_SPRITE_KEYS & cast('Mapping[str, object]', sprite).keys()
-            if isinstance(sprite, Mapping)
-            else ()
-        )
-        if version_two_keys:
-            msg = (
-                f'sprite.{", sprite.".join(version_two_keys)}: version 2 keys, which a version 1 '
-                'file cannot hold (its loader refuses them); write version 2, or use profile and '
-                'color_space'
-            )
-            raise ValueError(msg)
-        return upgraded
-    return {
-        HEADER_TABLE: make_header(kind=SPRITE_FILE_KIND, version=VERSION_TWO),
-        **version_one_to_two(upgraded),
-    }
+
+
+def _with_what_every_file_declares(*, document: dict[str, Any]) -> dict[str, Any]:
+    """Return the document with the key and both color keys a written file always declares.
+
+    Conservative in what is written (plans/2026-11-25-sprite-cleanup.md): a current-version
+    document missing ``[colors."█"]``, or a ``[sprite]`` missing a color key, gets it, as the
+    version 1 to 2 migration gives an older one (no ``[sprite]`` is created, and a ``[colors]``
+    or ``[sprite]`` that is not a table is left for the checks to name).
+
+    Returns:
+        A new document.
+
+    """
+    completed = dict(document)
+    colors: object = completed.get('colors', {})
+    if isinstance(colors, Mapping) and TRANSPARENCY_KEY_GLYPH not in colors:
+        completed['colors'] = {
+            **cast('Mapping[str, object]', colors),
+            TRANSPARENCY_KEY_GLYPH: dict(TRANSPARENCY_KEY_ENTRY),
+        }
+    sprite: object = completed.get('sprite')
+    if isinstance(sprite, Mapping):
+        sprite_table = cast('Mapping[str, object]', sprite)
+        completed['sprite'] = {
+            **sprite_table,
+            'color_budget': sprite_table.get('color_budget', DEFAULT_COLOR_BUDGET),
+            'color_palette': sprite_table.get('color_palette', DEFAULT_COLOR_PALETTE),
+        }
+    return completed
 
 
 def _new_file_text(*, data: Mapping[str, Any], version: int = CURRENT_SPRITE_FORMAT_VERSION) -> str:

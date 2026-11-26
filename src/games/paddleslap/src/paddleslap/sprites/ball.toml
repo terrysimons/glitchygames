@@ -1,11 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "Ball"
 description = """PaddleSlap ball: a striped sphere that spins; the game tints it by multiplying its color in"""
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "spin"
@@ -217,6 +218,7 @@ pixels = """
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."0"]
 red = 206

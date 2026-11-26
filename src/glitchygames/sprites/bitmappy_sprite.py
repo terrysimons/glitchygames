@@ -29,7 +29,7 @@ if TYPE_CHECKING:
 
 import pygame
 
-from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import ContextSlot, current_context
 
 from .constants import DEFAULT_FILE_FORMAT
@@ -66,11 +66,11 @@ def _glyph_colors(rows: list[str], color_map: dict[str, Any]) -> list[list[Any]]
                 row_colors.append(color_map[glyph])
             else:
                 unknown_glyphs.add(glyph)
-                row_colors.append(MAGENTA_TRANSPARENCY_KEY)
+                row_colors.append(TRANSPARENCY_KEY_COLOR)
         colors.append(row_colors)
     if unknown_glyphs:
         LOG.warning(
-            "Pixel glyphs %s are not in the sprite's colors; drawing them transparent (magenta)",
+            "Pixel glyphs %s are not in the sprite's colors; drawing them transparent (the key)",
             sorted(unknown_glyphs),
         )
     return colors
@@ -354,7 +354,13 @@ class BitmappySprite(Sprite):
                 if color_key == PADDING_GLYPH:
                     # normalize_pixel_rows pads with it, so it can't be a color
                     continue
-                color_map[str(color_key)] = (red, green, blue)
+                # Alpha kept: since version 2 only alpha 0 hides, so the key (alpha 0) must stay
+                # the key and opaque magenta a color
+                color_map[str(color_key)] = (
+                    (red, green, blue, color_data['alpha'])
+                    if 'alpha' in color_data
+                    else (red, green, blue)
+                )
                 self.log.debug(
                     "Color map entry: '%s' -> RGB(%s, %s, %s)",
                     color_key,
@@ -364,7 +370,7 @@ class BitmappySprite(Sprite):
                 )
 
         # A padded pixel draws as the transparency key, as in AnimatedSprite
-        color_map[PADDING_GLYPH] = MAGENTA_TRANSPARENCY_KEY
+        color_map[PADDING_GLYPH] = TRANSPARENCY_KEY_COLOR
         self.log.debug('Total colors in map: %s', len(color_map))
         return (str(name), rows, color_map)
 
@@ -410,8 +416,9 @@ class BitmappySprite(Sprite):
     ) -> tuple[pygame.Surface, pygame.Rect]:
         """Inflate a sprite from a list of pixels.
 
-        A pixel character missing from the color map draws magenta, the transparency key, with
-        a warning (BUGS.md #178 item 2; see _glyph_colors).
+        A pixel character missing from the color map draws as the transparency key (transparent),
+        with a warning (BUGS.md #178 item 2; see _glyph_colors). The image has per-pixel alpha, so
+        only alpha 0 hides (sprite format version 2).
 
         Args:
             width: the width of the sprite.
@@ -423,12 +430,12 @@ class BitmappySprite(Sprite):
             A tuple containing the sprite's image and rect.
 
         """
-        # Keep convert()'s result: the converted copy is the one in the display's format (#178.1)
-        image = pygame.Surface((width, height)).convert()
+        # Keep convert_alpha()'s result: the converted copy is in the display's format (#178.1)
+        image = pygame.Surface((width, height), pygame.SRCALPHA).convert_alpha()
 
         for y, row_colors in enumerate(_glyph_colors(pixels, color_map)):
             for x, color in enumerate(row_colors):
-                pygame.draw.rect(image, color, (x, y, 1, 1))
+                image.set_at((x, y), color)
 
         return (image, image.get_rect())
 

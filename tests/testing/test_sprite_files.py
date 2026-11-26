@@ -7,6 +7,7 @@ patching ``AnimatedSprite.save`` to write an altered file, since the real writer
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pygame
@@ -637,11 +638,12 @@ class TestAnimatedSpriteFiles:
 # A sprite in the current format that passes every check below, in the writer's own layout
 CLEAN_SPRITE = '''[glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "clean"
-profile = "8-bit"
+color_budget = "8-bit"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -675,6 +677,7 @@ a█
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 10
@@ -832,14 +835,14 @@ class TestHeaderHasTheCurrentVersion:
         sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
 
     def test_no_header_fails_naming_the_file_and_line_1(self, tmp_path):
-        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 1\n\n', '')
+        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 2\n\n', '')
         sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
 
         with pytest.raises(AssertionError, match=r'old\.toml:1: no \[glitchygames\] header'):
             sprite_files.check_header_has_the_current_version(sprite_file=sprite_file)
 
     def test_another_version_fails_naming_the_headers_line(self, tmp_path):
-        text = '# a comment\n' + CLEAN_SPRITE.replace('version = 1', 'version = 7')
+        text = '# a comment\n' + CLEAN_SPRITE.replace('version = 2', 'version = 7')
         sprite_file = write_sprite(directory=tmp_path, name='future.toml', text=text)
 
         with pytest.raises(AssertionError, match=r"future\.toml:2: header kind = 'sprite', ver"):
@@ -882,7 +885,17 @@ class TestTransparencyKeyEntryIsPresent:
         key_line = line_of(text=text, line_text='[colors."█"]')
 
         with pytest.raises(
-            AssertionError, match=rf"odd\.toml:{key_line}: glyph '█' is \(1, 0, 1, 255\)"
+            AssertionError, match=rf"odd\.toml:{key_line}: glyph '█' is \(1, 0, 1, 0\)"
+        ):
+            sprite_files.check_transparency_key_entry_is_present(sprite_file=sprite_file)
+
+    def test_an_opaque_key_fails_as_version_ones_form(self, tmp_path):
+        text = CLEAN_SPRITE.replace('blue = 255\nalpha = 0\n', 'blue = 255\n', 1)
+        sprite_file = write_sprite(directory=tmp_path, name='opaque.toml', text=text)
+
+        with pytest.raises(
+            AssertionError,
+            match=r"glyph '█' is \(255, 0, 255, 255\); the transparency key is \(255, 0, 255, 0\)",
         ):
             sprite_files.check_transparency_key_entry_is_present(sprite_file=sprite_file)
 
@@ -919,7 +932,7 @@ class TestNoKeyStandIn:
             old='a█\n█a\n"""',
             new='a@\n@a\n"""',
             extra=EXTRA_COLOR.format(glyph='@', red=255, green=0, blue=255),
-        )
+        ).replace('version = 2', 'version = 1', 1)
         sprite_file = write_sprite(directory=tmp_path, name='door.toml', text=text)
         glyph_line = line_of(text=text, line_text='[colors."@"]')
         frame_line = line_of(text=text, line_text='[[animation.frame]]', occurrence=2)
@@ -936,7 +949,9 @@ class TestNoKeyStandIn:
         extra = EXTRA_COLOR.format(glyph='.', red=255, green=0, blue=255) + EXTRA_COLOR.format(
             glyph='z', red=255, green=0, blue=255
         )
-        text = clean_sprite_with(old='a█\n█a\n"""', new='a.\n.a\n"""', extra=extra)
+        text = clean_sprite_with(old='a█\n█a\n"""', new='a.\n.a\n"""', extra=extra).replace(
+            'version = 2', 'version = 1', 1
+        )
         sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
         dot_line = line_of(text=text, line_text='[colors."."]')
         z_line = line_of(text=text, line_text='[colors."z"]')
@@ -947,6 +962,17 @@ class TestNoKeyStandIn:
             rf"line {z_line}: glyph 'z' .* never drawn",
         ):
             sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
+
+    def test_in_version_two_opaque_magenta_around_art_is_a_color(self, tmp_path):
+        """Version 2 reads opaque magenta as a color of its own: nothing stands in for the key."""
+        text = clean_sprite_with(
+            old='a█\n█a\n"""',
+            new='a@\n@a\n"""',
+            extra=EXTRA_COLOR.format(glyph='@', red=255, green=0, blue=255),
+        )
+        sprite_file = write_sprite(directory=tmp_path, name='door.toml', text=text)
+
+        sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
 
 
 class TestNoFullyTransparentColorStandsInForTheKey:
@@ -1005,7 +1031,7 @@ class TestWriterRoundTripKeepsTheText:
 
     def test_a_file_without_the_header_fails_naming_the_line(self, tmp_path):
         """A save writes the current version, so a header-less file is not kept as it is."""
-        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 1\n\n', '', 1)
+        text = CLEAN_SPRITE.replace('[glitchygames]\nkind = "sprite"\nversion = 2\n\n', '', 1)
         assert text != CLEAN_SPRITE
         sprite_file = write_sprite(directory=tmp_path, name='old.toml', text=text)
 
@@ -1150,29 +1176,32 @@ class TestEveryPaletteEntryIsDrawn:
             sprite_files.check_every_palette_entry_is_drawn(sprite_file=sprite_file)
 
 
-class TestProfileIsDeclared:
-    """check_profile_is_declared."""
+class TestColorKeysAreDeclared:
+    """check_color_keys_are_declared."""
 
-    def test_a_profile_passes(self, tmp_path):
+    def test_both_color_keys_pass(self, tmp_path):
         sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
 
-        sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+        sprite_files.check_color_keys_are_declared(sprite_file=sprite_file)
 
-    def test_no_profile_fails_naming_the_sprite_line(self, tmp_path):
-        text = CLEAN_SPRITE.replace('profile = "8-bit"\n', '')
+    @pytest.mark.parametrize('key', ['color_budget', 'color_palette'])
+    def test_a_missing_color_key_fails_naming_it_and_the_sprite_line(self, tmp_path, key):
+        text = re.sub(rf'{key} = "[^"]*"\n', '', CLEAN_SPRITE)
         sprite_file = write_sprite(directory=tmp_path, name='plain.toml', text=text)
         line = line_of(text=text, line_text='[sprite]')
 
-        with pytest.raises(AssertionError, match=rf'plain\.toml:{line}: no profile in \[sprite\]'):
-            sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+        with pytest.raises(AssertionError, match=rf'plain\.toml:{line}: no {key} in \[sprite\]'):
+            sprite_files.check_color_keys_are_declared(sprite_file=sprite_file)
 
-    def test_a_frame_only_file_fails_at_line_1(self, tmp_path):
+    def test_a_frame_only_file_fails_at_line_1_naming_both(self, tmp_path):
         sprite_file = write_sprite(
             directory=tmp_path, name='frames.toml', text='[[animation]]\n[[animation.frame]]\n'
         )
 
-        with pytest.raises(AssertionError, match=r'frames\.toml:1: no profile'):
-            sprite_files.check_profile_is_declared(sprite_file=sprite_file)
+        with pytest.raises(
+            AssertionError, match=r'frames\.toml:1: no color_budget or color_palette'
+        ):
+            sprite_files.check_color_keys_are_declared(sprite_file=sprite_file)
 
 
 class TestStemsStayApartUnderTheGgSeparator:
@@ -1299,20 +1328,6 @@ def test_the_version_two_check_passes_a_clean_sprite(tmp_path):
     sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
 
 
-def test_the_version_two_check_fails_when_version_one_is_not_the_default(tmp_path, mocker):
-    """An explicit version 1 text that is not the default text is a failure."""
-    sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
-    mocker.patch.object(
-        AnimatedSprite,
-        'to_text',
-        autospec=True,
-        side_effect=lambda _sprite, **options: f'version {options.get("version")}',
-    )
-
-    with pytest.raises(AssertionError, match='explicit version 1 text differs'):
-        sprite_files.check_version_two_write_keeps_every_pixel(sprite_file=sprite_file)
-
-
 def test_the_version_two_check_names_every_problem_of_the_version_two_text(tmp_path, mocker):
     """A wrong header, key, color keys and pixels are each named."""
     sprite_file = write_sprite(directory=tmp_path, name='clean.toml', text=CLEAN_SPRITE)
@@ -1326,7 +1341,7 @@ def test_the_version_two_check_names_every_problem_of_the_version_two_text(tmp_p
         AnimatedSprite,
         'to_text',
         autospec=True,
-        side_effect=lambda _sprite, **options: wrong if options.get('version') == 2 else 'same',
+        side_effect=lambda _sprite, **_options: wrong,
     )
 
     with pytest.raises(AssertionError) as raised:

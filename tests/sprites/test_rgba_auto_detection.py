@@ -316,8 +316,9 @@ class TestSpriteSaveLoadRGBRGBA:
             assert 'red = 255' in content
             assert 'green = 255' in content
             assert 'blue = 255' in content
-            # Should not contain alpha
-            assert 'alpha =' not in content
+            # No color but the key carries alpha (the key is declared at alpha 0)
+            assert content.count('alpha =') == 1
+            assert 'alpha = 0' in content
 
         finally:
             Path(temp_path).unlink()
@@ -390,8 +391,9 @@ class TestSpriteSaveLoadRGBRGBA:
             assert 'red = 255' in content
             assert 'green = 255' in content
             assert 'blue = 255' in content
-            # Should not contain alpha
-            assert 'alpha =' not in content
+            # No color but the key carries alpha (the key is declared at alpha 0)
+            assert content.count('alpha =') == 1
+            assert 'alpha = 0' in content
 
         finally:
             Path(temp_path).unlink()

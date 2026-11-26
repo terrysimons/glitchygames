@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "Diode"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [[animation]]
 namespace = "idle_s"
@@ -10078,4 +10079,5 @@ alpha = 96
 red = 255
 green = 0
 blue = 255
+alpha = 0
 

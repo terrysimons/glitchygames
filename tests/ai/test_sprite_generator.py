@@ -27,7 +27,11 @@ from glitchygames.sprites.sprite_text import (
     sprite_from_text,
     sprite_to_text,
 )
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, TRANSPARENCY_KEY_ENTRY
 from glitchygames.testing import sprite_files
+
+# The transparency key's entry, declared in every file the writer writes
+KEY_ENTRY = dict(TRANSPARENCY_KEY_ENTRY)
 
 
 class TestSpriteGenerationMessages:
@@ -771,7 +775,8 @@ class TestReconstructStaticSprite:
         result = _reconstruct_static_sprite(example)
 
         assert '[colors."A"]' in result
-        assert 'red =' not in result
+        # The entry has no channel lines (the key declared after it has its own)
+        assert 'red =' not in result.split('[colors."A"]')[1].split('[colors.')[0]
 
     def test_with_alpha(self):
         example = {
@@ -793,7 +798,7 @@ class TestReconstructStaticSprite:
             reparsed = tomllib.loads(_reconstruct_static_sprite(example))
             assert reparsed['sprite']['pixels'].removesuffix('\n') == pixels
             assert reparsed['sprite']['name'] == 'a "b"'
-            assert reparsed['colors'] == colors
+            assert reparsed['colors'] == {**colors, '█': KEY_ENTRY}
 
         animated_example = {
             'name': 'x',
@@ -804,7 +809,7 @@ class TestReconstructStaticSprite:
         }
         reparsed = tomllib.loads(_reconstruct_animated_sprite(animated_example))
         assert reparsed['animation'][0]['frame'][0]['pixels'].removesuffix('\n') == '\\"\n"\\'
-        assert reparsed['colors'] == colors
+        assert reparsed['colors'] == {**colors, '█': KEY_ENTRY}
 
 
 class TestReconstructAnimatedSprite:
@@ -873,7 +878,8 @@ class TestReconstructAnimatedSprite:
         result = _reconstruct_animated_sprite(example)
 
         assert '[colors."A"]' in result
-        assert 'red =' not in result
+        # The entry has no channel lines (the key declared after it has its own)
+        assert 'red =' not in result.split('[colors."A"]')[1].split('[colors.')[0]
 
     def test_skips_non_dict_frames(self):
         example = {
@@ -1200,22 +1206,24 @@ class TestValidateAiResponsePixelRows:
             '[sprite]\nname = "x"\npixels = """\nA\n"""\n\n'
             '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
         )
-        future = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 2\n\n' + body)
+        future = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 3\n\n' + body)
         sounds = validate_ai_response('[glitchygames]\nkind = "sounds"\nversion = 1\n\n' + body)
+        # The prompt asks for the version 1 form, which the loader upgrades
         current = validate_ai_response('[glitchygames]\nkind = "sprite"\nversion = 1\n\n' + body)
 
         assert future[0] is False
-        assert 'version 2 is newer than this engine reads' in future[1]
+        assert 'version 3 is newer than this engine reads' in future[1]
         assert sounds[0] is False
         assert "kind must be 'sprite'" in sounds[1]
         assert current == (True, '')
 
     def test_the_prompt_and_the_reconstructed_examples_carry_the_header(self):
-        """The text shown to the model is written the way the engine writes it."""
-        header = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
-        assert SpriteGenerationPrompt.FORMAT_SPEC.count(header) == 2
-        assert _reconstruct_static_sprite({'name': 'a'}).startswith(header)
-        assert _reconstruct_animated_sprite({'name': 'a'}).startswith(header)
+        """The prompt asks for version 1, which the loader upgrades; examples are the writer's."""
+        version_one = '[glitchygames]\nkind = "sprite"\nversion = 1\n'
+        current = f'[glitchygames]\nkind = "sprite"\nversion = {CURRENT_SPRITE_FORMAT_VERSION}\n'
+        assert SpriteGenerationPrompt.FORMAT_SPEC.count(version_one) == 2
+        assert _reconstruct_static_sprite({'name': 'a'}).startswith(current)
+        assert _reconstruct_animated_sprite({'name': 'a'}).startswith(current)
 
     def test_space_pyramid_passes(self):
         """Spaces are transparent pixels: a pyramid drawn with them needs no repair."""

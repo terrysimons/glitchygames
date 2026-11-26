@@ -1,10 +1,12 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "brave_adventurer"
 description = """Egyptian adventurer at 20x28, scaled 2x at runtime to 40x56"""
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -353,6 +355,7 @@ height = 25
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."H"]
 red = 40

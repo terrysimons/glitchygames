@@ -1,10 +1,11 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "SHIELD3.GET"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 ████████████████████████████████
 ████████████████████████████████
@@ -51,6 +52,7 @@ height = 28
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."1"]
 red = 0

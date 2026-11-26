@@ -314,6 +314,7 @@ class TestOnDropFileEvent:
         assert canvas_sprite.loaded_paths == [str(converted_path)]
         assert tomllib.loads(converted_path.read_text(encoding='utf-8'))['colors'] == {
             '.': {'red': 10, 'green': 20, 'blue': 30},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
     def test_png_that_fails_to_convert_loads_nothing(self, tmp_path):
@@ -368,6 +369,7 @@ class TestConvertPngToBitmappy:
         assert data['sprite']['pixels'] == '.a\n'
         assert data['colors'] == {
             '.': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             'a': {'red': 255, 'green': 255, 'blue': 255},
         }
 
@@ -399,7 +401,7 @@ class TestConvertPngToBitmappy:
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
         assert data['sprite']['pixels'] == '█.\n'
         assert data['colors'] == {
-            '█': {'red': 255, 'green': 0, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             '.': {'red': 0, 'green': 0, 'blue': 0},
         }
         assert 'Found 1 transparent pixels, mapped to magenta' in caplog.text
@@ -444,7 +446,10 @@ class TestConvertPngToBitmappy:
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
-        assert data['colors'] == {'.': {'red': 9, 'green': 8, 'blue': 7}}
+        assert data['colors'] == {
+            '.': {'red': 9, 'green': 8, 'blue': 7},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
     def test_unreadable_png_returns_none(self, tmp_path):
         """A file that pygame cannot load converts to nothing."""

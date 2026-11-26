@@ -539,13 +539,14 @@ class TestGenerateTomlContent:
         assert data['colors'] == {
             '#': {'red': 0, 'green': 0, 'blue': 0},
             '.': {'red': 255, 'green': 255, 'blue': 255},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
     def test_content_starts_with_the_format_header(self):
-        """An imported PNG is written as a version 1 sprite file."""
+        """An imported PNG is written as a sprite file at the current version."""
         content = generate_toml_content('/some/dir/hero.png', '#', {(0, 0, 0): '#'})
 
-        assert content.startswith('[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\n')
+        assert content.startswith('[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\n')
 
     def test_shared_glyph_is_defined_once_from_its_first_color(self):
         """Two colors sharing a glyph produce one color definition."""
@@ -553,7 +554,10 @@ class TestGenerateTomlContent:
 
         content = generate_toml_content('a.png', '##', mapping, log=LOG)
 
-        assert tomllib.loads(content)['colors'] == {'#': {'red': 0, 'green': 0, 'blue': 0}}
+        assert tomllib.loads(content)['colors'] == {
+            '#': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
+        }
 
     def test_each_glyph_takes_the_color_mapped_to_it(self):
         """A glyph's definition comes from its own color even when other colors come first."""
@@ -564,6 +568,7 @@ class TestGenerateTomlContent:
         assert tomllib.loads(content)['colors'] == {
             'a': {'red': 9, 'green': 9, 'blue': 9},
             'b': {'red': 0, 'green': 0, 'blue': 0},
+            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
     def test_an_import_is_the_engine_writers_text(self):

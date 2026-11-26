@@ -1,12 +1,17 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
 [sprite]
 name = "timing_demo"
+color_budget = "Modern"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
 offset_y = 0
 width = 2
 height = 2
-
 
 [[animation]]
 namespace = "timing_demo"
@@ -128,6 +133,7 @@ blue = 0
 red = 255
 green = 0
 blue = 255
+alpha = 255
 
 [colors."c"]
 red = 0
@@ -153,3 +159,10 @@ blue = 128
 red = 255
 green = 255
 blue = 255
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+

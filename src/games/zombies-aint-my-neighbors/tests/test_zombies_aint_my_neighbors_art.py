@@ -14,6 +14,7 @@ import pytest
 
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
+from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from glitchygames.testing import sprite_files
 from zombies_aint_my_neighbors.art import (
     build,
@@ -549,12 +550,12 @@ def _shaded_sprite_documents():
 
 
 @pytest.mark.parametrize('stem', sorted(_shaded_sprite_documents()))
-def test_every_zombies_sprite_is_labeled_8_bit_plus_in_the_version_1_form(stem):
-    """Each file carries the 8-bit+ label and the version 1 header, within 64 entries."""
+def test_every_zombies_sprite_is_labeled_8_bit_plus_in_the_current_form(stem):
+    """Each file carries the 8-bit+ color budget and the current header, within 64 entries."""
     document = _shaded_sprite_documents()[stem]
 
-    assert document['glitchygames'] == {'kind': 'sprite', 'version': 1}
-    assert document['sprite']['profile'] == '8-bit+'
+    assert document['glitchygames'] == {'kind': 'sprite', 'version': CURRENT_SPRITE_FORMAT_VERSION}
+    assert document['sprite']['color_budget'] == '8-bit+'
     assert len(document['colors']) <= EIGHT_BIT_PLUS_COLORS + 1
 
 

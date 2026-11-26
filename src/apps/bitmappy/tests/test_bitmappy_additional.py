@@ -1476,8 +1476,9 @@ class TestParseTomlRobustly:
     def test_the_result_carries_the_current_header_and_a_bad_one_is_refused(self, logger):
         """No header is version 0 and gains one; another kind or a newer version is refused."""
         assert parse_toml_robustly('[sprite]\nname = "t"\n', logger) == {
-            'glitchygames': {'kind': 'sprite', 'version': 1},
-            'sprite': {'name': 't'},
+            'glitchygames': {'kind': 'sprite', 'version': 2},
+            'sprite': {'name': 't', 'color_budget': 'Modern', 'color_palette': '32-bit RGBA'},
+            'colors': {'█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}},
         }
         with pytest.raises(ValueError, match='newer than this engine reads'):
             parse_toml_robustly('[glitchygames]\nkind = "sprite"\nversion = 3\n', logger)

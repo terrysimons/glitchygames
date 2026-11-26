@@ -2,8 +2,9 @@
 
 !!! warning "Planned, not built yet"
 
-    This page describes sprite format version 2 as planned (2026-11-24). Nothing on it is
-    implemented: today's engine reads version 1 and refuses version 2 files. The plan, with every
+    This page describes sprite format version 2 as planned (2026-11-24). Version 2 itself is
+    built (the key at alpha 0, the color keys, fitted hitboxes); the light and heat data on this
+    page are not yet. The plan, with every
     decision, change and test, is `plans/2026-11-24-sprite-light-data.md` in the repository.
 
 A sprite file stores flat, unshaded art; a scene with lights shades it as it draws, with real
@@ -36,7 +37,7 @@ and optional properties (glow, shininess, heat). Three rules make it work:
   nothing.
 - **The transparency key is always declared.** Every palette has `[colors."█"]`, exactly
   (255, 0, 255) at alpha 0, even if no pixel is transparent; saving always writes it. It can carry
-  no glow, shine or heat, and no other glyph may be magenta at any alpha (see below for why). A
+  no glow, shine or heat; magenta under any other glyph is an ordinary color (see below). A
   see-through color of your own is a different thing, described next.
 
 ### The key versus per-pixel alpha
@@ -45,9 +46,8 @@ Colors of any alpha, from 0 (fully see-through) to 255 (solid), are a normal par
 sprites that need per-pixel alpha. A sprite may have, say, `.` = (0, 0, 0) at alpha 0 beside
 half-transparent glass, and keeps both exactly. Such a color is not the key:
 
-- **The key `█`** is reserved: it is always exactly (255, 0, 255) at alpha 0, it means "nothing
-  here", and inside the engine it keeps its old form, so collisions treat a sprite exactly as they
-  always have.
+- **The key `█`** is reserved: it is always exactly (255, 0, 255) at alpha 0 and means "nothing
+  here", inside the engine too, so a sprite with no hitbox collides as its visible pixels.
 - **A see-through color** is ordinary per-pixel alpha: saved with its own glyph and exact color,
   drawn invisible at alpha 0 (or half-visible in between), and left out of the sprite's visible
   outline as today.
@@ -399,8 +399,7 @@ A sprite with a bad palette or bad light data does not load, and the error names
 example `byte.toml: animation[0].frame[2].depth: row 5 has 31 cells; pixels row 5 has 32`. The
 rules:
 
-- `[colors."█"]` is declared as exactly (255, 0, 255, 0) and no other glyph is magenta at any
-  alpha; every color in `[colors]` is
+- `[colors."█"]` is declared as exactly (255, 0, 255, 0); every color in `[colors]` is
   unique; every glyph a frame draws is in `[colors]`;
 - a grid has the pixels' rows and columns exactly, levels in capitals (`A`, not `a`), `█` on every
   transparent pixel and only there (a half-transparent shadow takes a level);
@@ -492,5 +491,5 @@ so. Version 2 reserves a few top-level names for the engine (`lighting`, `physic
 Light and heat data are sprite format version 2 (the `[glitchygames]` header's `version = 2`).
 Version 0 and 1 files still load: a magenta glyph such as `.` becomes `█`, a missing
 `[colors."█"]` is added, and duplicate colors are handled as the table above says. An engine that
-reads version 1 refuses a version 2 file and asks you to update glitchygames; the macOS QuickLook
+reads only version 1 refuses a version 2 file and asks you to update glitchygames; the macOS QuickLook
 preview shows a newer file as best it can, with a "made by a newer GlitchyGames" notice. See [The format header and versions](index.md#the-format-header-and-versions).

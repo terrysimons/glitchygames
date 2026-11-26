@@ -1,13 +1,14 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "intro_tv"
 description = """The intro: the TV, showing the horror host until the monster bursts out"""
 tags = ["intro", "tv"]
 frame_anchor = "bottom"
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 
 [sprite.hitbox]
 offset_x = 0
@@ -1305,6 +1306,7 @@ pixels = """
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 192

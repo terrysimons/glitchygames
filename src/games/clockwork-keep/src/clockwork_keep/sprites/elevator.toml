@@ -1,12 +1,13 @@
 [glitchygames]
 kind = "sprite"
-version = 1
+version = 2
 
 [sprite]
 name = "elevator"
 description = """The elevator car: a hazard-striped steel platform with an up arrow"""
 tags = ["terrain", "elevator"]
-profile = "8-bit+"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
 pixels = """
 aaaaaaabccdcddddaabababbcddddeeeabaaaaabcdcdcdddaaabababcddd
 abbbbbbfgcccccccabbbbbbfgcccceheabbbbbbfgcccccccabbbbbbfgccc
@@ -23,6 +24,7 @@ ppppqpqqrereeeerkqpqpqpqreonnssssssepqpqrrereeeeppqpqpqqreer
 red = 255
 green = 0
 blue = 255
+alpha = 0
 
 [colors."a"]
 red = 244
