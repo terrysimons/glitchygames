@@ -1235,35 +1235,6 @@ class TestNoByteIdenticalCopies:
             sprite_files.check_no_byte_identical_copies(sprite_files=[first, second, third])
 
 
-class TestSpriteNameMatchesTheFileStem:
-    """check_sprite_name_matches_the_file_stem (an owner decision, open)."""
-
-    @pytest.mark.parametrize('name', ['clean.toml', 'clean.gg.toml'])
-    def test_the_stem_as_name_passes(self, tmp_path, name):
-        sprite_file = write_sprite(directory=tmp_path, name=name, text=CLEAN_SPRITE)
-
-        sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
-
-    def test_another_name_fails_naming_line_name_and_stem(self, tmp_path):
-        sprite_file = write_sprite(directory=tmp_path, name='berry_bush.toml', text=CLEAN_SPRITE)
-        line = line_of(text=CLEAN_SPRITE, line_text='[sprite]')
-
-        with pytest.raises(
-            AssertionError,
-            match=rf"berry_bush\.toml:{line}: \[sprite\] name 'clean' is not the file stem "
-            r"'berry_bush'",
-        ):
-            sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
-
-    def test_no_name_fails(self, tmp_path):
-        sprite_file = write_sprite(
-            directory=tmp_path, name='frames.toml', text='[[animation]]\n[[animation.frame]]\n'
-        )
-
-        with pytest.raises(AssertionError, match=r'frames\.toml:1: \[sprite\] name None'):
-            sprite_files.check_sprite_name_matches_the_file_stem(sprite_file=sprite_file)
-
-
 class TestFrameIntervalsAreWholeSixtieths:
     """check_frame_intervals_are_whole_sixtieths (later: the physics plan's tick)."""
 

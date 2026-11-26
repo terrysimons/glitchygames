@@ -50,7 +50,6 @@ from tests.known_sprite_failures import (
     PALETTE_COLORS_ARE_UNIQUE,
     PROFILE_IS_DECLARED,
     SAVE_KEEPS_THE_PARSED_DOCUMENT,
-    SPRITE_NAME_MATCHES_THE_FILE_STEM,
     TEXT_IS_IN_THE_WRITERS_LAYOUT,
     TRANSITION_CONDITIONS_HAVE_NO_FLOAT_LITERALS,
     TRANSPARENCY_KEY_ENTRY_IS_PRESENT,
@@ -670,18 +669,6 @@ def test_a_listed_file_that_passes_asks_for_its_entry_to_go():
         check_against_known_failures(
             known_failures=known_failures, name='fixed.toml', run_check=lambda: None
         )
-
-
-@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
-def test_sprite_name_matches_the_file_stem(sprite_file):
-    """[sprite] name equals the file stem: an OWNER DECISION, open (Task 7), reported here."""
-    check_against_known_failures(
-        known_failures=SPRITE_NAME_MATCHES_THE_FILE_STEM,
-        name=repository_sprite_file_id(sprite_file),
-        run_check=lambda: sprite_files.check_sprite_name_matches_the_file_stem(
-            sprite_file=sprite_file
-        ),
-    )
 
 
 @pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)

@@ -14,9 +14,9 @@ The current format is checked as well (plans/2026-11-25-sprite-cleanup.md, Task 
 at the current version, the key entry ``[colors."█"]``, no key stand-in (opaque magenta used as
 the key on another glyph) and no fully transparent background color, the writer's own layout,
 hitboxes inside their frames, every palette entry drawn, a declared profile, the planned
-``.gg.`` names kept apart and no duplicate files. ``check_sprite_name_matches_the_file_stem``
-waits for an owner decision, and ``check_frame_intervals_are_whole_sixtieths`` and
-``check_transition_conditions_have_no_float_literals`` for the physics plan's tick::
+``.gg.`` names kept apart and no duplicate files (``[sprite] name`` is decorative and need not
+match the file name: the owner, 2026-11-26). ``check_frame_intervals_are_whole_sixtieths`` and
+``check_transition_conditions_have_no_float_literals`` wait for the physics plan's tick::
 
     from glitchygames.testing import sprite_files
 
@@ -1752,32 +1752,6 @@ def check_no_byte_identical_copies(*, sprite_files: Iterable[Path]) -> None:
     ]
     if copies:
         message = f'identical sprite files: {"; ".join(copies)} (decide each copy)'
-        raise AssertionError(message)
-
-
-def check_sprite_name_matches_the_file_stem(*, sprite_file: Path) -> None:
-    """Check that ``[sprite] name`` is the file's stem.
-
-    An owner decision is open (plans/2026-11-25-sprite-cleanup.md, Task 7): whether the name
-    must equal the stem, which matters if Bitmappy or ``sprite_file_stem``'s users derive a file
-    name from it.
-
-    Args:
-        sprite_file: The sprite file to check.
-
-    Raises:
-        AssertionError: The name differs from the stem, or there is none; the message names the
-            file, the ``[sprite]`` line, the name and the stem.
-
-    """
-    _text, document, lines = _read_text_and_document(sprite_file=sprite_file)
-    name = document.get(SPRITE_TABLE, {}).get('name')
-    stem = sprite_file_stem(sprite_file=sprite_file)
-    if name != stem:
-        message = (
-            f'{sprite_file}:{lines.sprite or 1}: [sprite] name {name!r} is not the file stem '
-            f'{stem!r}'
-        )
         raise AssertionError(message)
 
 
