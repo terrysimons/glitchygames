@@ -20,9 +20,10 @@
   (a resized grid replaces the frame's image) and saves the loaded sprite through
   `AnimatedSprite.save`, the one writer: header, alpha, every frame, glyphs, hitboxes and
   comments survive, and an unchanged save leaves the file byte for byte. A sprite built in code
-  saves as a one-frame `AnimatedSprite` of its pixels. A 0x0 sprite saves the writer's empty file,
-  which `BitmappySprite` loads back as 0x0 through its static loader (`SpriteFactory` refuses a
-  file with no frames) and saves again unchanged. Pixels that don't fill `pixels_across` x `pixels_tall`
+  saves as a one-frame `AnimatedSprite` of its pixels. A 0x0 sprite saves the writer's empty file
+  (a `[sprite]` with empty `pixels`), which every loader opens as a sprite with no frames and a
+  0x0 image (`sprite_toml.is_empty_sprite`; `SpriteFactory` refused it at first, the owner then
+  chose to accept the explicit form) and which saves again unchanged. Pixels that don't fill `pixels_across` x `pixels_tall`
   are refused, never padded. The old writer (`deflate` and its eight helpers) was then removed,
   with the tests of its internals (the owner, 2026-11-25).
 - **Test gap**: no test loaded a `BitmappySprite` from a file and saved it back; the round-trip

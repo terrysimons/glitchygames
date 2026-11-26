@@ -29,7 +29,6 @@ if TYPE_CHECKING:
 
 import pygame
 
-from glitchygames.checks import required
 from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from glitchygames.engine_context import ContextSlot, current_context
 
@@ -226,24 +225,28 @@ class BitmappySprite(Sprite):
         """Return the loaded sprite's current frame.
 
         Returns:
-            The frame, or None when no file was loaded (the factory refuses a file with no
-            frames, so a loaded sprite always has one).
+            The frame, or None when no file was loaded or the file is the empty sprite (no
+            frames).
 
         """
         if self._loaded_sprite is None:
             return None
-        frames = self._loaded_sprite.animation_data[self._loaded_sprite.current_animation]
+        frames = self._loaded_sprite.animation_data.get(self._loaded_sprite.current_animation)
+        if not frames:
+            return None
         return frames[self._loaded_sprite.current_frame]
 
     def _take_pixels_of_the_frame(self: Self, *, frame: SpriteFrame | None) -> None:
-        """Fill the pixels and their size from a loaded frame.
+        """Fill the pixels and their size from a loaded frame (none: the empty sprite, 0x0).
 
         Args:
-            frame: The loaded sprite's current frame; None (the factory gave a sprite without
-                one) raises ``checks.MissingValueError``.
+            frame: The loaded sprite's current frame, or None for a file with no frames.
 
         """
-        frame = required(frame, what="the loaded sprite's current frame")
+        if frame is None:
+            self.pixels = []
+            self.pixels_across = self.pixels_tall = 0
+            return
         self.pixels = list(frame.read_only_pixels)
         (self.pixels_across, self.pixels_tall) = frame.get_size()
 
@@ -525,8 +528,12 @@ class BitmappySprite(Sprite):
                 frame.image = pygame.Surface(size, pygame.SRCALPHA)
             if list(frame.read_only_pixels) != self.pixels:
                 frame.set_pixel_data(self.pixels)
+        elif self._loaded_sprite is not None and size == (0, 0):
+            # The empty sprite, still empty
+            sprite = self._loaded_sprite
         else:
-            sprite = AnimatedSprite(groups=None)
+            # Pixels of their own: into the loaded empty sprite (keeping its text), or a new one
+            sprite = self._loaded_sprite or AnimatedSprite(groups=None)
             new_frame = SpriteFrame(pygame.Surface(size, pygame.SRCALPHA))
             new_frame.set_pixel_data(self.pixels)
             sprite.add_animation(self.name or 'unnamed', [new_frame])

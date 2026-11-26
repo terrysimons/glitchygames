@@ -1217,3 +1217,98 @@ def test_a_save_over_a_file_it_cannot_edit_is_refused_and_leaves_the_file(tmp_pa
         sprite.save(str(sprite_file), 'toml')
 
     assert sprite_file.read_text(encoding='utf-8') == dotted
+
+
+# --- The empty sprite: what a 0x0 save writes, loaded by every loader --------------------------
+
+# What the engine's writer writes for a sprite with no frames (a 0x0 BitmappySprite save)
+EMPTY_TEXT = (
+    '[glitchygames]\nkind = "sprite"\nversion = 1\n\n'
+    '[sprite]\nname = "nothing"\npixels = """\n\n"""\n\n[colors]\n'
+)
+
+
+def _empty_sprite() -> AnimatedSprite:
+    sprite = AnimatedSprite(groups=None)
+    sprite.name = 'nothing'
+    sprite.add_animation('nothing', [SpriteFrame(pygame.Surface((0, 0), pygame.SRCALPHA))])
+    return sprite
+
+
+def test_the_writer_writes_an_empty_sprite_as_the_empty_text():
+    """A 0x0 frame is written as the static layout with empty pixels."""
+    assert sprite_to_text(sprite=_empty_sprite()) == EMPTY_TEXT
+
+
+def test_the_factory_loads_the_empty_text_as_a_sprite_with_no_frames(tmp_path):
+    """The writer's empty file is valid: the main loader opens it, 0x0 (the owner, 2026-11-25)."""
+    path = tmp_path / 'nothing.toml'
+    path.write_text(EMPTY_TEXT, encoding='utf-8')
+
+    for sprite in (
+        SpriteFactory.load_sprite(filename=str(path)),
+        SpriteFactory.load_sprite_from_text(text=EMPTY_TEXT, source_name='nothing'),
+        sprite_from_text(text=EMPTY_TEXT, source_name='nothing'),
+    ):
+        assert sprite.name == 'nothing'
+        assert sprite.animations == {}
+        assert sprite.image.get_size() == (0, 0)
+        assert sprite.rect.size == (0, 0)
+
+
+def test_the_empty_sprite_saves_back_to_the_same_text(tmp_path):
+    """Loaded with no frames, the empty sprite writes the static layout again, unchanged."""
+    path = tmp_path / 'nothing.toml'
+    path.write_text(EMPTY_TEXT, encoding='utf-8')
+
+    SpriteFactory.load_sprite(filename=str(path)).save(str(path), 'toml')
+
+    assert path.read_text(encoding='utf-8') == EMPTY_TEXT
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        '[sprite]\nname = "nothing"\n',
+        '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n',
+        '',
+    ],
+    ids=['no-pixels-key', 'no-sprite-table', 'no-text'],
+)
+def test_a_text_with_no_sprite_is_still_refused(text):
+    """Only the explicit empty form loads: a broken or truncated file stays an error."""
+    with pytest.raises(ValueError, match='Invalid sprite file'):
+        SpriteFactory.load_sprite_from_text(text=text, source_name='broken')
+
+
+@pytest.mark.parametrize(
+    'sprite',
+    [
+        pytest.param(_empty_sprite, id='empty'),
+        pytest.param(lambda: sprite_from_text(text=SHORT_ROW_TEXT, source_name='dex'), id='static'),
+        pytest.param(
+            lambda: sprite_from_text(text=ANIMATED_TEXT, source_name='blink'), id='animated'
+        ),
+    ],
+)
+def test_every_text_the_writer_writes_loads_through_the_factory_to_the_same_text(sprite):
+    """The conservation rule: the writer never writes a file the main loader refuses."""
+    text = sprite_to_text(sprite=sprite())
+
+    reloaded = SpriteFactory.load_sprite_from_text(text=text, source_name='written')
+
+    assert sprite_to_text(sprite=reloaded) == text
+
+
+def test_an_empty_sprites_own_hitbox_survives_a_save(tmp_path):
+    """A sprite-level hitbox needs no frame: the empty sprite writes it back."""
+    text = EMPTY_TEXT.replace(
+        '"""\n\n"""\n',
+        '"""\n\n"""\n\n[sprite.hitbox]\noffset_x = 0\noffset_y = 0\nwidth = 4\nheight = 4\n',
+    )
+    path = tmp_path / 'nothing.toml'
+    path.write_text(text, encoding='utf-8')
+
+    SpriteFactory.load_sprite(filename=str(path)).save(str(tmp_path / 'copy.toml'), 'toml')
+
+    assert (tmp_path / 'copy.toml').read_text(encoding='utf-8') == text

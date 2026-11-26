@@ -621,8 +621,27 @@ def test_an_empty_sprite_saves_a_file_that_loads_as_an_empty_sprite(tmp_path):
     sprite.save(str(path))
 
     reloaded = BitmappySprite(x=0, y=0, filename=str(path))
+    assert reloaded._loaded_sprite is not None  # the factory opened it, not the fallback
     assert reloaded.name == 'nothing'
     assert (reloaded.pixels, reloaded.pixels_across, reloaded.pixels_tall) == ([], 0, 0)
     text = path.read_text(encoding='utf-8')
     reloaded.save(str(path))
     assert path.read_text(encoding='utf-8') == text
+
+
+def test_pixels_drawn_into_a_loaded_empty_sprite_save_with_its_comments(tmp_path):
+    """An empty file drawn into later keeps its text: the pixels join the loaded sprite."""
+    path = tmp_path / 'nothing.toml'
+    sprite = BitmappySprite(width=2, height=1, name='nothing')
+    sprite.pixels_across = sprite.pixels_tall = 0
+    sprite.save(str(path))
+    path.write_text('# Drawn later\n' + path.read_text(encoding='utf-8'), encoding='utf-8')
+    loaded = BitmappySprite(x=0, y=0, filename=str(path))
+    loaded.pixels = [(1, 2, 3)]
+    loaded.pixels_across = loaded.pixels_tall = 1
+
+    loaded.save(str(path))
+
+    saved = path.read_text(encoding='utf-8')
+    assert saved.startswith('# Drawn later\n[glitchygames]\n')
+    assert BitmappySprite(x=0, y=0, filename=str(path)).pixels == [(1, 2, 3)]

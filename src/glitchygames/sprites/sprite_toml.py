@@ -440,6 +440,30 @@ def analyze_sprite_content(document: Mapping[str, Any]) -> dict[str, bool]:
     }
 
 
+def is_empty_sprite(document: Mapping[str, Any]) -> bool:
+    """Whether a parsed document is the empty sprite: what the writer writes for no frames.
+
+    The explicit form only: a ``[sprite]`` table whose ``pixels`` is empty (blank lines at most)
+    and no animation tables. A document missing ``pixels`` or ``[sprite]`` is not one, so a
+    broken or truncated file is still refused (the owner, 2026-11-25).
+
+    Args:
+        document: A parsed sprite file (``parse_sprite_toml``).
+
+    Returns:
+        True for the empty sprite.
+
+    """
+    sprite = document.get('sprite')
+    if not isinstance(sprite, Mapping) or 'pixels' not in sprite:
+        return False
+    pixels = cast('object', sprite['pixels'])
+    if not isinstance(pixels, str) or pixels.strip():
+        return False
+    content = analyze_sprite_content(document)
+    return not (content['has_animation_sections'] or content['has_frame_sections'])
+
+
 def is_one_sprite(content: Mapping[str, bool]) -> bool:
     """Whether a document's content (``analyze_sprite_content``) is one static or animated sprite.
 

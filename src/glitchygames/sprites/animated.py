@@ -2163,8 +2163,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         """
         data = sprite_toml.parse_sprite_toml(text=text, source_name=source_name)
-        # Checked first, as SpriteFactory always checked before loading
-        is_one_sprite = sprite_toml.is_one_sprite(sprite_toml.analyze_sprite_content(data))
+        # Checked first, as SpriteFactory always checked before loading; the empty sprite (what
+        # the writer writes for no frames) is one sprite too
+        is_one_sprite = sprite_toml.is_one_sprite(
+            sprite_toml.analyze_sprite_content(data)
+        ) or sprite_toml.is_empty_sprite(data)
         if require_sprite_content and not is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
         # Every value checked once, here, so a bad one fails at load, naming the source and field
@@ -2246,6 +2249,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Log if no animations found
         if log_missing_animations and not self._animations:
             self.log.info('NO ANIMATIONS FOUND IN FILE')
+        if not self._animations:
+            # Nothing to draw (the empty sprite): 0x0, never the constructor's black 32x32
+            self.image = pygame.Surface((0, 0), pygame.SRCALPHA)
+            self.rect = self.image.get_rect(topleft=self.rect.topleft)
 
         self._set_initial_animation()
         self._log_toml_load_results()
@@ -2741,18 +2748,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     def _get_effective_static_hitbox(
         self: Self,
-        frame: SpriteFrame,
+        frame: SpriteFrame | None,
     ) -> dict[str, int] | None:
         """Get the effective hitbox dict for a static (single-frame) sprite save.
 
         For static sprites, uses the sprite-level default hitbox, or promotes
-        the frame's explicit hitbox if no default is set.
+        the frame's explicit hitbox if no default is set (no frame: the empty sprite).
 
         Returns:
             A hitbox dict with offset_x, offset_y, width, height, or None.
         """
         effective_hitbox = self._default_hitbox
-        if effective_hitbox is None and frame.has_explicit_hitbox:
+        if effective_hitbox is None and frame is not None and frame.has_explicit_hitbox:
             effective_hitbox = frame.hitbox
         if effective_hitbox is None:
             return None
@@ -2792,7 +2799,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Which frames keep their loaded rows is decided once per save: the color map and the
         # rows both follow it
         kept_rows = self._kept_rows_by_frame()
-        if self._is_single_frame_sprite():
+        # No frames at all is the empty sprite, written in the static layout with empty pixels
+        if self._is_single_frame_sprite() or not self._animations:
             data = self._static_document(kept_rows=kept_rows)
         else:
             data = self._animated_document(kept_rows=kept_rows)
@@ -2806,7 +2814,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _static_document(
         self: Self, *, kept_rows: dict[SpriteFrame, tuple[str, ...]]
     ) -> dict[str, Any]:
-        """Build the single frame's document in the static layout.
+        """Build the single frame's document in the static layout (no frame: empty pixels).
 
         Args:
             kept_rows: The frames that keep their loaded rows (_kept_rows_by_frame).
@@ -2815,16 +2823,19 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             The document's ``[sprite]`` (pixels in it) and ``[colors]``.
 
         """
-        # Get the single frame from the single animation
-        animation_name = next(iter(self._animations.keys()))
-        frame = self._animations[animation_name][0]
+        # The single frame of the single animation, or none: the empty sprite
+        frame = next(iter(self._animations.values()))[0] if self._animations else None
 
         # Build color map for the single frame
         color_map = self._build_toml_color_map(kept_rows=kept_rows)
 
         # The same rows an animated save writes for a frame: its loaded rows while unchanged,
         # else each pixel by its color
-        pixel_rows = self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
+        pixel_rows = (
+            []
+            if frame is None
+            else self._frame_pixel_rows(frame=frame, color_map=color_map, kept_rows=kept_rows)
+        )
 
         sprite_section: dict[str, Any] = {'name': self.name}
         if self.description:
