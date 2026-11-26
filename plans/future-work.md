@@ -216,6 +216,18 @@ local branches are deleted. The decisions made on the way, for the record:
   62 sites left, all in Bitmappy (see Lint ignores cleanup below).~~ **Done** 2026-10-22
   (`8dc652f2`): every site narrowed, the ignore removed, BUGS.md #19 resolved.
 
+## One flag for legacy file formats (the owner, 2026-11-26)
+
+- **TODO: `--legacy-formats` / `--no-legacy-formats`.** The owner: "Feature flag to only enable
+  the latest version from each file format. Just one flag. It would throw an error if a version
+  that isn't the latest format for a loaded file format." The default, `--legacy-formats`, keeps
+  today's behavior: an older version loads through its format's migration chain.
+  `--no-legacy-formats` refuses any file not at its format's current version (sprites, sounds, and
+  every later versioned format), the error naming the file, its version and the current one. One
+  flag in `feature_flags.py`, read at load time (never a constant), documented in the same branch
+  (the owner's rule for new options), and tested both ways: an old file loads with the flag on and
+  is refused with it off, for each format.
+
 ## Sprite file-format detection (2026-10-26, workspace packages part 4)
 
 - **Two `detect_file_format`s remain.** `src/glitchygames/sprites/file_format.py` (moved out of
