@@ -31,7 +31,7 @@ from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing.full_repaint import differing_area, full_repaint
 from mascot_demo.forest import ForestPieceSprite
 from mascot_demo.lamps import ForestLamp
-from tests.demo_runs import engine_run_environment, run_demo_main
+from tests.demo_runs import engine_run_environment, run_demo_main, serve_fixed_frame_time
 from tests.display_canvas import show_canvas_on_new_display
 
 if TYPE_CHECKING:
@@ -1244,6 +1244,8 @@ def test_the_legend_fits_the_window_at_its_size(scene_on_any_window: mascot_demo
 @pytest.mark.usefixtures('engine_run')
 def test_main_runs_the_demo_through_the_engine(mocker: MockerFixture) -> None:
     """A real engine run: an emote, Tab and the quit key all reach the scene, then it quits."""
+    # The throb follows the frame clock: a fixed frame time, so every driver draws the same
+    serve_fixed_frame_time(mocker=mocker)
     script = run_demo_main(
         mocker=mocker,
         module=mascot_demo.game,

@@ -24,6 +24,7 @@ from glitchygames.tracing import read_trace_result
 from mascot_demo import forest
 from mascot_demo.forest import FOREST_LAYOUT, native_to_world
 from mascot_demo.game import WINDOW_HEIGHT_PER_SCALE_STEP
+from tests.demo_runs import serve_fixed_frame_time
 from tests.replay.replay_helpers import replay_through_engine
 
 if TYPE_CHECKING:
@@ -100,6 +101,8 @@ def record_walk_past_the_near_trunk(*, mocker: MockerFixture, path: Path) -> lis
     """
     mocker.patch('pygame.quit')
     mocker.patch('pygame.display.quit')
+    # The throb follows the frame clock: a fixed frame time, so every driver draws the same
+    serve_fixed_frame_time(mocker=mocker)
     script = InputScript()
     script.tap(1, pygame.K_DOWN, held_frames=WALK_FRAMES)
     record_scripted_session(

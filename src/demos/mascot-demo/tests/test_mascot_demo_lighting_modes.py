@@ -58,6 +58,7 @@ from tests.demo_runs import (
     DemoRunEngine,
     ScriptedInput,
     engine_run_environment,
+    serve_fixed_frame_time,
 )
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
 
@@ -726,6 +727,8 @@ def record_a_run(*, mocker: MockerFixture, path: Path, mode: str) -> None:
             4: [l_press, key_down_event(key=pygame.K_TAB, scancode=pygame.KSCAN_TAB, unicode='\t')],
         }
     )
+    # The throb follows the frame clock: a fixed frame time, so every driver draws the same
+    serve_fixed_frame_time(mocker=mocker)
     mocker.patch.object(DemoRunEngine, 'SCRIPT', script)
     mocker.patch.object(mascot_demo.game, 'GameEngine', DemoRunEngine)
     mocker.patch.object(
