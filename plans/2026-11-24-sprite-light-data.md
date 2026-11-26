@@ -406,6 +406,13 @@ Decisions since the first revision (the owner, 2026-11-24, through the coordinat
       grids and draw or simulate identically; each form saves back byte for byte; a grid on a
       frame overrides only that frame; the written-default check fires on a redundant grid; the
       expansion is benchmarked (decision 54).
+57. **(owner, 2026-11-26) A table entry is a name or a level character:** "Accept both." Only
+    nine of heat's and radiation's 16 levels have names, so a per-color table accepts either
+    spelling (`E = "warm"` or `E = "9"`), and an unnamed level only as its character. A save
+    keeps each entry's spelling as loaded; a new entry is written by name where the level has
+    one, else by character. The loader resolves both to the level, so everything after the load
+    sees levels only. Tests: a name and its character load to the same level; each spelling saves
+    back as loaded; an unknown name or a character outside `0`-`F` is refused, naming the entry.
 56. **(owner, 2026-11-26) Internal representations are pydantic models:** "Internal
     representations of these should use pydantic classes so we can validate them and serialize
     them etc." Every internal form this plan defines is a pydantic `BaseModel`, frozen where
@@ -1046,7 +1053,7 @@ itself (B1, fixed by the exact-RGBA save).
 |---|---|
 | A table with only `heat` and `radiation` (more keys arrive with the physics plan's materials) | `unknown key physics.wetness` |
 | `heat` is a table of glyph = name | `physics.heat must be a table of glyph = "level", not str` |
-| Each name is a member's value | `physics.heat.E: 'boiling' is not a heat; one of absolute-zero, frigid, cold, cool, room, warm, hot, scorching` (and `physics.radiation.o: 'glowing' is not a radiation level; one of trace, faint, low, moderate, high, intense, severe, lethal`) |
+| Each entry is a member's name or a level character `0`-`F` (decision 57) | `physics.heat.E: 'boiling' is not a heat; one of absolute-zero, frigid, cold, cool, room, warm, hot, scorching` (and `physics.radiation.o: 'glowing' is not a radiation level; one of trace, faint, low, moderate, high, intense, severe, lethal`) |
 | Each glyph is in `[colors]` | `physics.heat.q: no color 'q' in [colors]` |
 | Never a transparent glyph (the key, or any color at alpha 0: no invisible heat or radiation sources, audit round 2 M3) | `physics.heat.█: the transparency key takes no physics data` (likewise for an alpha-0 glyph, and for `radiation`) |
 | The default never written (`ambient`, `none`) | `physics.heat.c: 'ambient' is the default; leave it out` (a shipped-file check, as for every written default) |
@@ -1510,11 +1517,13 @@ today's eight names keep their temperatures and land on the levels shown, and `r
 
 **Two kinds of room temperature.** `ambient` (`0`) follows whatever the air is and exchanges
 nothing; `room` (`8`) is a source that pulls its cells toward 20 °C, so a heater at `room` warms a
-cold room and cools a hot one. Files name a level only by its name, as today; the seven unnamed
-levels are for code and tables until a game needs them named (**proposal**).
+cold room and cools a hot one.
 
-Files hold only the names, never the numbers, so the physics can grow more accurate later by
-changing this table, with no file change and no version bump. `from_centikelvin` returns the nearest
+**A table entry is a name or a level character** (the owner, 2026-11-26: "Accept both", decision
+57): `E = "scorching"` or `E = "D"` are the same level, and an unnamed level is written only by
+its character (`E = "A"`). Files hold levels (by name or character), never temperatures, so the
+physics can grow more accurate later by changing this table, with no file change and no version
+bump. `from_centikelvin` returns the nearest
 fixed step (by temperature; ties to the colder) and never `ambient`, which is not a temperature but
 "whatever the air is". The numbers are **(proposal)** first values for the physics plan's sub-plans
 to tune.
