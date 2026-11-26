@@ -78,6 +78,10 @@ ENGINE_PLUMBING = frozenset({
     'dt_timer',
     'game_engine',
     'input_devices',
+    # AnimatedSprite's store of lit frames as drawn: the debug panel's counters, which change
+    # with how the game is drawn, never with its state
+    'lit_surface_store_size',
+    'lit_surface_store_traffic',
     'next_scene',
     'options',
     'parent',
