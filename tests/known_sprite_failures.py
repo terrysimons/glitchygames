@@ -170,14 +170,19 @@ PALETTE_COLORS_ARE_UNIQUE = KnownSpriteFailures(
     paths=frozenset(),
 )
 
-# TO FIX: Bitmappy slime-jump.toml and slime_jump.toml are one file twice (Task 7). None left:
-# the owner had the copy, slime_jump.toml, deleted (2026-11-26)
+# Bitmappy slime-jump.toml and slime_jump.toml were one file twice (Task 7); the owner had the
+# copy, slime_jump.toml, deleted (2026-11-26). OWNER DECISION: Bitmappy's pre-redraw static
+# (static.sprite.8-bit+.gg.toml, brought back for a side-by-side comparison, 2026-11-27) is the same
+# text as the test fixture static.toml
 NO_BYTE_IDENTICAL_COPIES = KnownSpriteFailures(
     check='no_byte_identical_copies',
-    status='TO FIX',
-    reason='Bitmappy slime-jump.toml and slime_jump.toml are one file twice',
-    removed_by='Task 7',
-    paths=frozenset(),
+    status='OWNER DECISION',
+    reason="Bitmappy's pre-redraw static is the test fixture static.toml",
+    removed_by='the owner, after the side-by-side comparison',
+    paths=frozenset({
+        'src/apps/bitmappy/src/bitmappy/resources/sprites/static.sprite.8-bit+.gg.toml',
+        'tests/fixtures/sprites/static.toml',
+    }),
 )
 
 # LATER: frame_interval not whole 1/60 s ticks (the physics plan's tick, not this plan)
@@ -187,6 +192,7 @@ FRAME_INTERVALS_ARE_WHOLE_SIXTIETHS = KnownSpriteFailures(
     reason='frame_interval not whole 1/60 s ticks',
     removed_by="the physics plan's tick, not this plan",
     paths=frozenset({
+        'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.sprite.8-bit+.gg.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/argent.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/athanor.toml',

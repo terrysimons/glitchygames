@@ -24,8 +24,11 @@ MAX_REASONABLE_DIMENSION = 1000
 MAX_ASPECT_RATIO = 10.0
 MIN_ASPECT_RATIO = 0.1
 # The library's size when it moved with Bitmappy (2026-10-26)
-# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26)
-SPRITE_LIBRARY_FILE_COUNT = 70
+# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26);
+# 140 with the 70 pre-redraw sprites, <stem>.sprite.8-bit+.gg.toml beside each current one, kept for
+# the owner's side-by-side comparison (2026-11-27; the library as it was before a7dc1b4f2, at the
+# current format)
+SPRITE_LIBRARY_FILE_COUNT = 140
 
 LOG = logging.getLogger(__name__)
 
