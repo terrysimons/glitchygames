@@ -68,6 +68,15 @@ stand-ins given the protocol they stand in for or a real object, parametrized da
 case models), run its tests on both drivers, ask the owner to take the folder off the exclude
 list, and run `nox -s static-analysis`. Record each step's before and after counts here.
 
+**Each folder step also declares its warnings** (the owner, 2026-11-27). Bitmappy's tests fail on
+any WARNING-or-above record a test does not declare with `@pytest.mark.expected_log` (0302b5bfa:
+`src/apps/bitmappy/tests/conftest.py` `every_warning_is_expected`, rules in `expected_logs.py`).
+The engine's tests do not have that guard yet: measured at 0302b5bfa, 1,039 engine tests log
+2,414 such records, most in `tests/world`, `tests/replay`, `tests/engine` and `tests/audio`. A
+folder step brings the guard to its folder: declare each expected record, report any record
+that is a real problem (a normal action that logs a warning is lowered to debug, as the film
+strip undo fallback was), and turn the guard on for the folder in the same commit.
+
 ## Progress
 
 - 2026-11-26: plan written; step 1 started.
