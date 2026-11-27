@@ -130,7 +130,6 @@ from .models import (
     AIRequestState,
     AIResponse,
     GGUnhandledMenuItemError,
-    MockEvent,
 )
 from .onion_skinning import OnionSkinningManager, get_onion_skinning_manager
 from .pixel_sprite import BitmapPixelSprite
@@ -224,7 +223,6 @@ __all__ = [
     'IndicatorShape',
     'LocationType',
     'MemoryManager',
-    'MockEvent',
     'MockPixelEvent',
     'MockTrigger',
     'ModePosition',

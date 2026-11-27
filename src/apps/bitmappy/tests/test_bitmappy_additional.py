@@ -1348,19 +1348,3 @@ class TestCompositeFramesWithAlpha:
         # All pixels should be blended
         for pixel in result:
             assert len(pixel) == 4
-
-
-# ---------------------------------------------------------------------------
-# MockEvent tests
-# ---------------------------------------------------------------------------
-
-
-class TestMockEvent:
-    """Tests for MockEvent class."""
-
-    def test_mock_event_creation(self):
-        """Test creating a MockEvent."""
-        from bitmappy.models import MockEvent
-
-        event = MockEvent(text='test.toml')
-        assert event.text == 'test.toml'

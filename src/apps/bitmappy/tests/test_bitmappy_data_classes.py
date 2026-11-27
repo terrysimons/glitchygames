@@ -43,7 +43,6 @@ from bitmappy.models import (
     AIRequestState,
     AIResponse,
     GGUnhandledMenuItemError,
-    MockEvent,
 )
 
 
@@ -137,30 +136,6 @@ class TestConstants:
     def test_min_film_strips_for_panel_positioning(self):
         """Test minimum film strips before AI panel positioning."""
         assert MIN_FILM_STRIPS_FOR_PANEL_POSITIONING == 2
-
-
-class TestMockEvent:
-    """Test the MockEvent Pydantic model."""
-
-    def test_mock_event_creation(self):
-        """Test creating a MockEvent with text."""
-        event = MockEvent(text='test.toml')
-        assert event.text == 'test.toml'
-
-    def test_mock_event_with_empty_text(self):
-        """Test MockEvent with empty text string."""
-        event = MockEvent(text='')
-        assert not event.text
-
-    def test_mock_event_with_path(self):
-        """Test MockEvent with a file path as text."""
-        event = MockEvent(text='/path/to/sprite.toml')
-        assert event.text == '/path/to/sprite.toml'
-
-    def test_mock_event_requires_text(self):
-        """Test MockEvent raises error without text field."""
-        with pytest.raises(ValueError, match='validation error'):
-            MockEvent()  # type: ignore[missing-argument]
 
 
 class TestAIRequest:
