@@ -379,6 +379,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_sprite.frame_manager.current_frame = 0
 
         self.canvas.animated_sprite = fresh_sprite
+        # The new sprite's onion skinning, never the previous sprite's marks
+        self.canvas.reset_onion_skinning()
         self.canvas.image = pygame.Surface((width * pixel_size, height * pixel_size))
         self.canvas.rect = self.canvas.image.get_rect(x=0, y=24)
         self.canvas._update_border_thickness()  # type: ignore[reportPrivateUsage]
@@ -1187,11 +1189,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             from .onion_skinning import get_onion_skinning_manager
 
             onion_manager = get_onion_skinning_manager()
-            new_state = onion_manager.toggle_global_onion_skinning()
+            canvas = getattr(self, 'canvas', None)
+            if not canvas:
+                onion_manager.toggle_global_onion_skinning()
+                return
+            # Turning it on with no frame marked marks three frames around the current one
+            new_state = onion_manager.toggle_global_onion_skinning_at_frame(
+                animation=canvas.current_animation,
+                current_frame=canvas.current_frame,
+                frame_count=len(
+                    canvas.animated_sprite.animations.get(canvas.current_animation, [])
+                ),
+            )
             self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
             # Force canvas redraw to show/hide onion skinning
-            if hasattr(self, 'canvas') and self.canvas:
-                self.canvas.force_redraw()
+            canvas.force_redraw()
             return
 
         # Handle undo/redo and Ctrl-based keyboard shortcuts

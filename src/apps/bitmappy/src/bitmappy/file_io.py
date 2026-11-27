@@ -24,7 +24,7 @@ from .toml_processing import sprite_text_from_pixels
 
 if TYPE_CHECKING:
     from glitchygames import events
-    from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+    from glitchygames.sprites.animated import SpriteFrame
 
     from .animated_canvas import AnimatedCanvasSprite
     from .protocols import EditorContext
@@ -461,7 +461,7 @@ class FileIOManager:
             self.log.info('Updated mini view pixels')
 
     def _finalize_sprite_load(self, canvas_sprite: AnimatedCanvasSprite) -> None:
-        """Finalize sprite loading by forcing redraws and initializing onion skinning.
+        """Finalize sprite loading by forcing redraws (the canvas load already set onion skinning).
 
         Args:
             canvas_sprite: The canvas sprite that was loaded.
@@ -479,63 +479,4 @@ class FileIOManager:
             canvas_sprite.mini_view.dirty = 1
             canvas_sprite.mini_view.force_redraw()
 
-        # Initialize onion skinning for the loaded sprite
-        if hasattr(canvas_sprite, 'animated_sprite') and canvas_sprite.animated_sprite:
-            self._initialize_onion_skinning_for_sprite(canvas_sprite.animated_sprite)
-
         self.log.info('Converted sprite loaded successfully into editor')
-
-    def _initialize_onion_skinning_for_sprite(self, loaded_sprite: AnimatedSprite) -> None:
-        """Initialize onion skinning for a newly loaded sprite.
-
-        Args:
-            loaded_sprite: The loaded animated sprite
-
-        """
-        # Onion skinning is a convenience: failing to set it up must not fail the load
-        try:
-            self._apply_onion_skinning_defaults(loaded_sprite)
-        except ImportError, AttributeError, KeyError, TypeError:
-            self.log.exception('Failed to initialize onion skinning for loaded sprite')
-        else:
-            self.log.info('Onion skinning initialized for loaded sprite')
-
-    def _apply_onion_skinning_defaults(self, loaded_sprite: AnimatedSprite) -> None:
-        """Reset onion skinning for a loaded sprite: on for every frame but the first.
-
-        Also turns global onion skinning on.
-
-        Args:
-            loaded_sprite: The loaded animated sprite
-
-        """
-        from .onion_skinning import get_onion_skinning_manager
-
-        onion_manager = get_onion_skinning_manager()
-
-        # Clear any existing onion skinning state for this sprite
-        if hasattr(loaded_sprite, '_animations') and loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
-            for animation_name in loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
-                onion_manager.clear_animation_onion_skinning(animation_name)
-                self.log.debug('Cleared onion skinning state for animation: %s', animation_name)
-
-        # Initialize onion skinning for all animations in the loaded sprite
-        if hasattr(loaded_sprite, '_animations') and loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
-            for animation_name, frames in loaded_sprite._animations.items():  # type: ignore[reportPrivateUsage]
-                # Enable onion skinning for all frames except the first one
-                frame_states = {}
-                for frame_idx in range(len(frames)):
-                    # Enable onion skinning for all frames except frame 0
-                    frame_states[frame_idx] = frame_idx != 0
-
-                onion_manager.set_animation_onion_state(animation_name, frame_states)  # type: ignore[arg-type]
-                self.log.debug(
-                    "Initialized onion skinning for animation '%s' with %s frames",
-                    animation_name,
-                    len(frames),
-                )
-
-        # Ensure global onion skinning is enabled
-        if not onion_manager.is_global_onion_skinning_enabled():
-            onion_manager.toggle_global_onion_skinning()
-            self.log.debug('Enabled global onion skinning for new sprite')

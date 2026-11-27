@@ -719,6 +719,7 @@ blue = 255
         # Mock required methods and attributes
         canvas.force_redraw = self._mocker.Mock()
         canvas._copy_sprite_to_canvas = self._mocker.Mock()
+        canvas.reset_onion_skinning = self._mocker.Mock()
         canvas._update_mini_view_from_current_frame = self._mocker.Mock()  # type: ignore[unresolved-attribute]
         canvas.dirty = 1
 
@@ -757,6 +758,7 @@ blue = 255
         # Mock required methods and attributes
         canvas.force_redraw = self._mocker.Mock()
         canvas._copy_sprite_to_canvas = self._mocker.Mock()
+        canvas.reset_onion_skinning = self._mocker.Mock()
         canvas._update_mini_view_from_current_frame = self._mocker.Mock()  # type: ignore[unresolved-attribute]
         canvas.dirty = 1
 
@@ -795,6 +797,7 @@ blue = 255
         # Mock required methods and attributes
         canvas.force_redraw = self._mocker.Mock()
         canvas._copy_sprite_to_canvas = self._mocker.Mock()
+        canvas.reset_onion_skinning = self._mocker.Mock()
         canvas._update_mini_view_from_current_frame = self._mocker.Mock()  # type: ignore[unresolved-attribute]
         canvas.dirty = 1
 

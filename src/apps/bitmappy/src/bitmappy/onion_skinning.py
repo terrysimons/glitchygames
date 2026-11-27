@@ -10,12 +10,41 @@ process (an Arcade tile beside a launched Bitmappy) keep their own onion skinnin
 only through ``get_onion_skinning_manager()``, at use time.
 """
 
+from __future__ import annotations
+
 import logging
+from typing import TYPE_CHECKING, Final
 
 from glitchygames.engine_context import ContextSlot, current_context
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 LOG = logging.getLogger('game.tools.onion_skinning')
 LOG.addHandler(logging.NullHandler())
+
+# How many frames O marks when it turns onion skinning on over an animation with none marked
+DEFAULT_ONION_WINDOW_FRAMES: Final = 3
+
+
+def default_onion_window(*, current_frame: int, frame_count: int) -> frozenset[int]:
+    """Return the frames O marks when no frame is marked: three in a row holding the current one.
+
+    The owner's rule (2026-11-26): on the first frame, it and the next two; on the last, the two
+    before and it; on any other, the one before, it and the one after. An animation of fewer than
+    three frames gives all of its frames.
+
+    Args:
+        current_frame: The frame being edited.
+        frame_count: How many frames the animation has.
+
+    Returns:
+        frozenset[int]: The frame indexes.
+
+    """
+    size = min(DEFAULT_ONION_WINDOW_FRAMES, frame_count)
+    first = min(max(current_frame - 1, 0), frame_count - size)
+    return frozenset(range(first, first + size))
 
 
 class OnionSkinningManager:
@@ -109,6 +138,48 @@ class OnionSkinningManager:
         self.global_onion_skinning_enabled = not self.global_onion_skinning_enabled
         LOG.debug('Global onion skinning toggled: %s', self.global_onion_skinning_enabled)
         return self.global_onion_skinning_enabled
+
+    def toggle_global_onion_skinning_at_frame(
+        self, *, animation: str, current_frame: int, frame_count: int
+    ) -> bool:
+        """Toggle global onion skinning as the O key does, from the frame being edited.
+
+        Turning it on over an animation with no frame marked marks the default window
+        (``default_onion_window``), so the key always shows something; with any frame marked, the
+        marks stay as they are. Turning it off never changes a mark.
+
+        Args:
+            animation: The animation being edited.
+            current_frame: The frame being edited.
+            frame_count: How many frames the animation has.
+
+        Returns:
+            bool: The new global onion skinning state.
+
+        """
+        enabled = self.toggle_global_onion_skinning()
+        if enabled and not any(self.onion_skinning_enabled.get(animation, {}).values()):
+            window = default_onion_window(current_frame=current_frame, frame_count=frame_count)
+            self.onion_skinning_enabled[animation] = dict.fromkeys(window, True)
+            LOG.debug('Marked the default onion window for %s: %s', animation, sorted(window))
+        return enabled
+
+    def reset_for_sprite(self, *, frame_counts: Mapping[str, int]) -> None:
+        """Start a newly opened sprite's onion skinning: every frame but the first, global on.
+
+        Every mark of the previous sprite goes, whatever its animations were named, so a sprite
+        never inherits another's marks.
+
+        Args:
+            frame_counts: Each of the sprite's animations and its number of frames.
+
+        """
+        self.onion_skinning_enabled = {
+            animation: {frame: frame != 0 for frame in range(frame_count)}
+            for animation, frame_count in frame_counts.items()
+        }
+        self.global_onion_skinning_enabled = True
+        LOG.debug('Onion skinning reset for a sprite of %s', dict(frame_counts))
 
     def is_global_onion_skinning_enabled(self) -> bool:
         """Check if global onion skinning is enabled.

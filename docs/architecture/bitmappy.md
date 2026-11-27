@@ -294,7 +294,7 @@ flowchart TD
         BES -->|"Ctrl+C / Ctrl+V"| COPY["Copy / paste frame"]
         BES -->|"Ctrl+Shift+Arrow"| PAN["Pan the frame's pixels"]
         BES -->|"Arrow keys, 0-9, Space"| CANVAS["AnimatedCanvasSprite.handle_keyboard_event()"]
-        BES -->|"O key"| ONION["Toggle Onion Skinning"]
+        BES -->|"O key"| ONION["toggle_global_onion_skinning_at_frame(): on with none marked marks 3 frames"]
         BES -->|"E key"| ERASER["toggle_eraser(): painting leaves the transparency key"]
 
         BES2 -->|"Canvas area"| PIXEL["canvas.canvas_interface.set_pixel_at(x, y, color)"]
@@ -430,7 +430,10 @@ once a frame, before anything draws (`AnimatedCanvasSprite.rebuild_frame_painted
 thumbnail and visible bounds show every painted pixel in the frame it was painted. Onion skinned
 frames draw over the checkerboard before the current frame, in frame order, each pixel at its own
 alpha times the onion translucency, by the same rule as every canvas pixel (`draw_color_over`), so
-overlapping onion frames blend in turn. To time the editor's frames (idle, hovering, clicking,
+overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
+dialog, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
+onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: every frame but the first
+marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too. To time the editor's frames (idle, hovering, clicking,
 dragging and hovering with two onion frames, on a typical and a translucent-heavy 64x64 sprite),
 run `scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two commits.
 

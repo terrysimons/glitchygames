@@ -1598,6 +1598,23 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 loaded_sprite.current_frame,
             )
 
+    def reset_onion_skinning(self) -> None:
+        """Start the canvas sprite's onion skinning afresh, as every opened or new sprite does.
+
+        Every frame but the first of each animation is marked and onion skinning is turned on;
+        no mark of a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``). File >
+        Load, the Load dialog, a dropped file or PNG and an AI sprite all finish here
+        (``_finalize_sprite_loading``); a new canvas calls it too.
+        """
+        from .onion_skinning import get_onion_skinning_manager
+
+        get_onion_skinning_manager().reset_for_sprite(
+            frame_counts={
+                animation: len(frames)
+                for animation, frames in self.animated_sprite.animations.items()
+            }
+        )
+
     def _finalize_sprite_loading(self, loaded_sprite: AnimatedSprite, filename: str) -> None:
         """Finalize sprite loading process.
 
@@ -1606,6 +1623,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             filename: The filename that was loaded
 
         """
+        # The sprite's own onion skinning, never the previous sprite's marks
+        self.reset_onion_skinning()
+
         # Now copy the sprite data to canvas with the correct animation
         self._copy_sprite_to_canvas()
         self.dirty = 1

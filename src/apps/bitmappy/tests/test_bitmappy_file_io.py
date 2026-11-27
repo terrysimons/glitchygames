@@ -561,26 +561,6 @@ class TestLoadConvertedSprite:
         assert mini_view.dirty == 1
         assert mini_view.redraw_count == 1
 
-    def test_onion_skinning_is_set_for_every_frame_but_the_first(self, restore_onion_skinning):
-        """Loading enables onion skinning on frames after the first and globally."""
-        restore_onion_skinning.global_onion_skinning_enabled = False
-        restore_onion_skinning.set_animation_onion_state('walk', {5: True})
-        canvas_sprite = FakeCanvasSprite(
-            animated_sprite=FakeAnimatedSprite({
-                'walk': [_two_by_one_frame(), _two_by_one_frame(), _two_by_one_frame()],
-            }),
-        )
-        editor = SimpleNamespace(all_sprites=[canvas_sprite])
-
-        FileIOManager(editor)._load_converted_sprite('walk.toml')
-
-        assert restore_onion_skinning.get_animation_onion_state('walk') == {
-            0: False,
-            1: True,
-            2: True,
-        }
-        assert restore_onion_skinning.is_global_onion_skinning_enabled() is True
-
     def test_no_canvas_sprite_loads_nothing(self):
         """Without a sprite that loads files, nothing happens."""
         editor = SimpleNamespace(all_sprites=[object()])
@@ -677,19 +657,6 @@ class TestApplyFramePixelsToCanvas:
         )
 
         assert canvas_sprite.pixels == [(7, 8, 9, 255)]
-
-
-class TestInitializeOnionSkinningErrors:
-    """Errors while setting up onion skinning are logged, not raised."""
-
-    def test_bad_frame_list_is_logged(self, caplog, restore_onion_skinning):
-        """An animation whose frames have no length cannot be initialized."""
-        loaded_sprite = SimpleNamespace(_animations={'idle': 5})
-
-        with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
-            FileIOManager(SimpleNamespace())._initialize_onion_skinning_for_sprite(loaded_sprite)  # type: ignore[arg-type]
-
-        assert any('Failed to initialize onion skinning' in m for m in caplog.messages)
 
 
 class TestPngConversionSaveIsWholeOrNothing:

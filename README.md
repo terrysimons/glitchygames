@@ -88,7 +88,9 @@ uv run bitmappy --target-fps=120
 |-----|--------|
 | Control+click | Flood fill |
 | E | Eraser on/off: painting leaves transparent pixels (picking a color turns it off) |
-| O | Toggle onion skinning |
+| O | Onion skinning on/off. Turning it on with no frame of the animation marked marks three frames: the current one and the next two (first frame), the one before and after (middle) or the two before (last frame); an animation of fewer frames marks all of them |
+| Shift+click a film strip frame | Mark or unmark that frame as an onion layer (opening a sprite marks every frame but the first) |
+| Right-click a film strip frame | Pick up that frame's color |
 | Control+Shift+Arrow | Move the current frame's pixels one pixel that way (hold to repeat, up to 10 pixels per press-and-hold; pixels moved past the edge are dropped when the keys come up; Control+Z undoes the whole move) |
 | B (controller) | Undo |
 | X (controller) | Redo |
