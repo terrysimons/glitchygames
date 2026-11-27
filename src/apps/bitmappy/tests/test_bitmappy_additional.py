@@ -1097,7 +1097,7 @@ class TestBuildColorToGlyphMap:
         pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (0, 0, 0)])
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 1
-        assert (0, 0, 0) in result
+        assert (0, 0, 0, 255) in result
 
     def test_multiple_colors(self):
         """Test mapping multiple colors."""
@@ -1105,12 +1105,11 @@ class TestBuildColorToGlyphMap:
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 3
 
-    def test_rgba_reduced_to_rgb(self):
-        """Test that RGBA pixels are reduced to RGB for mapping."""
+    def test_colors_differing_only_in_alpha_get_their_own_glyphs(self):
+        """An opaque and a translucent black are two colors, each with its own glyph."""
         pixels = cast('list[tuple[int, ...]]', [(0, 0, 0, 255), (0, 0, 0, 128)])
         result = _build_color_to_glyph_map(pixels)
-        # Both reduce to (0, 0, 0) so only one entry
-        assert len(result) == 1
+        assert len(result) == 2
 
     def test_empty_pixels(self):
         """Test with empty pixel list."""
@@ -1149,10 +1148,10 @@ class TestBuildAsciiGrid:
         color_map = cast(
             'dict[tuple[int, ...], str]',
             {
-                (0, 0, 0): '#',
-                (255, 0, 0): 'R',
-                (0, 255, 0): 'G',
-                (0, 0, 255): 'B',
+                (0, 0, 0, 255): '#',
+                (255, 0, 0, 255): 'R',
+                (0, 255, 0, 255): 'G',
+                (0, 0, 255, 255): 'B',
             },
         )
         result = _build_ascii_grid(pixels, 2, 2, color_map)
@@ -1172,26 +1171,19 @@ class TestBuildAsciiGrid:
 class TestBuildRendererColorDict:
     """Tests for _build_renderer_color_dict function."""
 
-    def test_rgb_to_rgba_mapping(self):
-        """Test that RGB colors get alpha 255 in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(100, 200, 50)])
-        color_map = cast('dict[tuple[int, ...], str]', {(100, 200, 50): '#'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['#'] == (100, 200, 50, 255)
+    def test_each_glyph_stands_for_its_color(self):
+        """The renderer's colors are the map turned around: glyph to its RGBA color."""
+        color_map = cast(
+            'dict[tuple[int, ...], str]', {(100, 200, 50, 255): '#', (100, 200, 50, 128): '+'}
+        )
+        result = _build_renderer_color_dict(color_map)
+        assert result == {'#': (100, 200, 50, 255), '+': (100, 200, 50, 128)}
 
-    def test_magenta_mapped_to_white(self):
-        """Test that magenta is mapped to white in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 255)])
-        color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 255): '.'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['.'] == (255, 255, 255, 255)
-
-    def test_rgba_alpha_preserved(self):
-        """Test that RGBA alpha is preserved in renderer dict."""
-        pixels = cast('list[tuple[int, ...]]', [(100, 200, 50, 128)])
-        color_map = cast('dict[tuple[int, ...], str]', {(100, 200, 50): '#'})
-        result = _build_renderer_color_dict(pixels, color_map)
-        assert result['#'] == (100, 200, 50, 128)
+    def test_magenta_stays_magenta(self):
+        """Opaque magenta is a color (sprite format version 2): it is not shown as white."""
+        color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 255, 255): 'm'})
+        result = _build_renderer_color_dict(color_map)
+        assert result['m'] == (255, 0, 255, 255)
 
 
 # ---------------------------------------------------------------------------

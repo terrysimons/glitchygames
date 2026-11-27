@@ -18,6 +18,12 @@ blends the color over it, so a translucent pixel shows the checks through it ins
 its alpha into the image (which would show whatever is behind the editor)::
 
     draw_color_over(canvas_image, color=(10, 200, 10, 128), rect=(0, 0, 5, 5))
+
+Something that cannot blit, such as a terminal preview, shows the same thing one cell at a time:
+``check_color`` is the shade of a check in the grid, and ``color_over`` the color a pixel draws
+as over one, by the same rule::
+
+    shown = color_over(color=(10, 200, 10, 128), background=check_color(column=0, row=0))
 """
 
 from __future__ import annotations
@@ -54,9 +60,41 @@ def checkerboard_surface(*, size: tuple[int, int], check_size: tuple[int, int]) 
     surface.fill(CHECKERBOARD_LIGHT)
     for row, top in enumerate(range(0, height, check_height)):
         for column, left in enumerate(range(0, width, check_width)):
-            if (row + column) % 2:
-                surface.fill(CHECKERBOARD_DARK, (left, top, check_width, check_height))
+            shade = check_color(column=column, row=row)
+            if shade != CHECKERBOARD_LIGHT:
+                surface.fill(shade, (left, top, check_width, check_height))
     return surface
+
+
+def check_color(*, column: int, row: int) -> tuple[int, int, int]:
+    """Return the shade of the check at a column and row of the grid: the top-left is light.
+
+    Returns:
+        tuple[int, int, int]: ``CHECKERBOARD_LIGHT`` or ``CHECKERBOARD_DARK``.
+
+    """
+    return CHECKERBOARD_DARK if (row + column) % 2 else CHECKERBOARD_LIGHT
+
+
+@functools.lru_cache(maxsize=1024)
+def color_over(*, color: tuple[int, ...], background: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Return the color ``draw_color_over`` draws for a color over an opaque background.
+
+    Drawn, not computed apart, so it is exactly what an editor's canvas shows.
+
+    Args:
+        color: An (R, G, B) or (R, G, B, A) color.
+        background: The opaque (R, G, B) under it.
+
+    Returns:
+        tuple[int, int, int]: The color shown.
+
+    """
+    cell = pygame.Surface((1, 1))
+    cell.fill(background)
+    draw_color_over(cell, color=color, rect=(0, 0, 1, 1))
+    red, green, blue, _ = cell.get_at((0, 0))
+    return (red, green, blue)
 
 
 @functools.lru_cache(maxsize=256)

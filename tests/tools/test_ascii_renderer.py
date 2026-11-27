@@ -1,8 +1,45 @@
 """Tests for ascii_renderer module - ASCII rendering of BitmappySprite data."""
 
+import re
+
+import pygame
 import pytest
 
+from glitchygames.sprites.sprite_toml import parse_sprite_toml
 from glitchygames.tools.ascii_renderer import ASCIIRenderer
+from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT, draw_color_over
+
+# One colorized cell: a true color foreground code, its character, the reset
+TRUE_COLOR_CELL = re.compile(r'\x1b\[38;2;(\d+);(\d+);(\d+)m(.)\x1b\[0m')
+TRANSLUCENT_GREEN = (10, 200, 10)
+PREVIEW_ALPHAS = (0, 1, 128, 254, 255)
+
+
+def cell_colors(colorized_row: str) -> list[tuple[int, int, int]]:
+    """Return each colorized cell's displayed color, in order.
+
+    Returns:
+        list[tuple[int, int, int]]: One (red, green, blue) per cell.
+
+    """
+    return [
+        (int(red), int(green), int(blue))
+        for red, green, blue, _ in TRUE_COLOR_CELL.findall(colorized_row)
+    ]
+
+
+def drawn_over(color: tuple[int, ...], check: tuple[int, int, int]) -> tuple[int, int, int]:
+    """Return what Bitmappy's canvas draws for a color over one check (its drawing rule).
+
+    Returns:
+        tuple[int, int, int]: The drawn (red, green, blue).
+
+    """
+    cell = pygame.Surface((1, 1))
+    cell.fill(check)
+    draw_color_over(cell, color=color, rect=(0, 0, 1, 1))
+    red, green, blue, _ = cell.get_at((0, 0))
+    return (red, green, blue)
 
 
 @pytest.fixture
@@ -51,16 +88,18 @@ class TestExtractColorsFromTOML:
         assert colors['#'] == (255, 0, 0, 255)
         assert colors['@'] == (0, 255, 0, 255)
 
-    def test_extract_magenta_transparency(self):
-        """Test that magenta (255, 0, 255) is detected as fully transparent."""
+    def test_opaque_magenta_is_a_color(self):
+        """Opaque magenta is opaque (sprite format version 2): only alpha 0 is transparent."""
         renderer = ASCIIRenderer()
         toml_data = {
             'colors': {
-                '.': {'red': 255, 'green': 0, 'blue': 255},
+                'm': {'red': 255, 'green': 0, 'blue': 255},
+                '\u2588': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
             },
         }
         colors = renderer.extract_colors_from_toml(toml_data)
-        assert colors['.'] == (255, 0, 255, 0)
+        assert colors['m'] == (255, 0, 255, 255)
+        assert colors['\u2588'] == (255, 0, 255, 0)
 
     def test_translucent_magenta_keeps_its_alpha(self):
         """Translucent magenta is a color, not the key: it keeps its alpha (the B1 class)."""
@@ -230,8 +269,8 @@ class TestColorizePixels:
         pixels = '.'
         colors = {'.': (255, 0, 255, 0)}
         result = renderer_with_color.colorize_pixels(pixels, colors)
-        # Transparent pixels use light grey (192, 192, 192)
-        assert '\033[38;2;192;192;192m' in result
+        # A transparent pixel shows its check: the top-left one is light
+        assert cell_colors(result) == [CHECKERBOARD_LIGHT]
 
     def test_colorize_semi_transparent_below_threshold(self, renderer_with_color):
         """Test colorization of semi-transparent pixels below alpha threshold."""
@@ -249,11 +288,8 @@ class TestColorizePixels:
         # Alpha = 200, above ALPHA_TRANSPARENCY_THRESHOLD but below 255
         colors = {'#': (200, 100, 50, 200)}
         result = renderer_with_color.colorize_pixels(pixels, colors)
-        # Should use pixel char with alpha-adjusted color
-        adjusted_r = int(200 * (200 / 255))
-        adjusted_g = int(100 * (200 / 255))
-        adjusted_b = int(50 * (200 / 255))
-        assert f'\033[38;2;{adjusted_r};{adjusted_g};{adjusted_b}m' in result
+        # The color blended over its (light) check, as the canvas draws it
+        assert cell_colors(result) == [drawn_over((200, 100, 50, 200), CHECKERBOARD_LIGHT)]
 
     def test_colorize_multiline_pixels(self, renderer_with_color):
         """Test colorization of multiline pixel data."""
@@ -267,7 +303,7 @@ class TestColorizePixels:
         assert len(lines) == 2
 
     def test_colorize_unmapped_character(self, renderer_with_color):
-        """Test that unmapped characters are handled via _colorize_non_mapped_char."""
+        """An unmapped character passes through, uncolored."""
         pixels = 'X'
         colors = {'#': (255, 0, 0, 255)}
         result = renderer_with_color.colorize_pixels(pixels, colors)
@@ -275,33 +311,65 @@ class TestColorizePixels:
         assert 'X' in result
 
 
-class TestColorizeNonMappedChar:
-    """Test ASCIIRenderer._colorize_non_mapped_char method."""
+class TestTransparencyShowsOverChecks:
+    """A preview cell shows its color as Bitmappy's canvas draws it over a two-tone checkerboard.
 
-    def test_dot_with_magenta_in_colors(self, renderer_with_color):
-        """Test that '.' with magenta in colors is treated as transparency."""
-        colors = {'.': (255, 0, 255, 0)}
-        result = renderer_with_color._colorize_non_mapped_char('.', colors)
-        # Should render as transparent with light grey
-        assert '\033[38;2;192;192;192m' in result
+    The checks alternate cell by cell, the top-left one light, in the canvas's two shades; a
+    translucent color blends over its cell's check, alpha 0 shows the check, opaque draws as is.
+    """
 
-    def test_dot_without_magenta_in_colors(self, renderer_with_color):
-        """Test that '.' without magenta colors passes through unchanged."""
-        colors = {'#': (255, 0, 0, 255)}
-        result = renderer_with_color._colorize_non_mapped_char('.', colors)
-        assert result == '.'
+    @pytest.mark.parametrize('alpha', PREVIEW_ALPHAS)
+    def test_each_cell_is_its_color_drawn_over_its_check(self, renderer_with_color, alpha):
+        """Over a light then a dark check, and the next row starting dark."""
+        color = (*TRANSLUCENT_GREEN, alpha)
+        colorized = renderer_with_color.colorize_pixels('gg\ngg', {'g': color})
 
-    def test_non_dot_char_passes_through(self, renderer_with_color):
-        """Test that non-dot unmapped characters pass through unchanged."""
+        first_row, second_row = colorized.split('\n')
+        light, dark = drawn_over(color, CHECKERBOARD_LIGHT), drawn_over(color, CHECKERBOARD_DARK)
+        assert cell_colors(first_row) == [light, dark]
+        assert cell_colors(second_row) == [dark, light]
+
+    def test_opaque_magenta_draws_magenta_and_the_key_shows_the_check(self, renderer_with_color):
+        """In sprite format version 2 opaque magenta is a color; only alpha 0 is transparent."""
+        document = parse_sprite_toml(
+            text=(
+                '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "x"\n'
+                'pixels = "\u2588m"\n\n'
+                '[colors."\u2588"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n\n'
+                '[colors.m]\nred = 255\ngreen = 0\nblue = 255\n'
+            ),
+            source_name='test',
+        )
+        colors = renderer_with_color.extract_colors_from_toml(document)
+
+        colorized = renderer_with_color.colorize_pixels(document['sprite']['pixels'], colors)
+
+        assert colors['m'] == (255, 0, 255, 255)
+        assert cell_colors(colorized) == [CHECKERBOARD_LIGHT, (255, 0, 255)]
+
+    def test_a_padded_pixel_shows_its_check(self, renderer_with_color):
+        """A row shorter than the others is padded with transparent pixels: they show the check."""
+        colorized = renderer_with_color.colorize_pixels('gg\ng', {'g': (1, 2, 3, 255)})
+
+        assert cell_colors(colorized.split('\n')[1]) == [(1, 2, 3), CHECKERBOARD_LIGHT]
+
+
+class TestUnmappedCharacters:
+    """A character with no color passes through as it is, whatever the colors hold."""
+
+    def test_a_dot_passes_through_even_with_magenta_in_the_colors(self, renderer_with_color):
+        """The version 0 rule ('.' is transparent when magenta is a color) is gone."""
         colors = {'#': (255, 0, 255, 0)}
-        result = renderer_with_color._colorize_non_mapped_char('X', colors)
-        assert result == 'X'
+        result = renderer_with_color.colorize_pixels('#.', colors)
+        assert result.endswith('.')
+        assert cell_colors(result) == [CHECKERBOARD_LIGHT]
 
-    def test_space_passes_through(self, renderer_with_color):
-        """Test that space characters pass through unchanged."""
+    def test_other_characters_pass_through(self, renderer_with_color):
+        """An unknown character is kept, uncolored, between colored cells."""
         colors = {'#': (255, 0, 0, 255)}
-        result = renderer_with_color._colorize_non_mapped_char(' ', colors)
-        assert result == ' '
+        result = renderer_with_color.colorize_pixels('#X#', colors)
+        assert 'X' in result
+        assert cell_colors(result) == [(255, 0, 0), (255, 0, 0)]
 
 
 class TestColorizeColorsSection:
@@ -342,16 +410,18 @@ class TestColorizeColorsSection:
         assert result == '[colors]'
 
 
-class TestGetTransparencyChar:
-    """Test ASCIIRenderer._get_transparency_char method."""
+class TestTransparentPixelCharacter:
+    """A transparent pixel is a block in color and its own glyph without color."""
 
     def test_with_color_support(self, renderer_with_color):
-        """Test transparency char is full block with color support."""
-        assert renderer_with_color._get_transparency_char() == '\u2588'
+        """In color, a transparent pixel is a block showing its check."""
+        result = renderer_with_color.colorize_pixels('.', {'.': (255, 0, 255, 0)})
+        assert TRUE_COLOR_CELL.findall(result) == [(*map(str, CHECKERBOARD_LIGHT), '\u2588')]
 
     def test_without_color_support(self, renderer_without_color):
-        """Test transparency char is space without color support."""
-        assert renderer_without_color._get_transparency_char() == ' '
+        """Without color, the pixels are returned as their glyphs."""
+        result = renderer_without_color.colorize_pixels('.#', {'.': (255, 0, 255, 0)})
+        assert result == '.#'
 
 
 class TestGetPixelChar:

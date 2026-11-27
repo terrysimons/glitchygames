@@ -3,16 +3,18 @@
 
 This module provides ASCII rendering capabilities for displaying
 BitmappySprite objects with colorized terminal output.
+
+Each pixel is one cell, a block in the color Bitmappy's canvas would show for it over a two-tone
+checkerboard (``glitchygames.ui.checkerboard``): the checks alternate cell by cell, the top-left
+one light; a transparent pixel (alpha 0, or a row's padding) shows its check, a translucent one
+its color blended over the check, and an opaque one its own color, magenta included. Without
+color support the pixels are returned as their glyphs.
 """
 
 from typing import Any, cast
 
-from glitchygames.color import (
-    ALPHA_TRANSPARENCY_THRESHOLD,
-    MAGENTA_TRANSPARENCY_KEY,
-    MAX_COLOR_CHANNEL_VALUE,
-)
 from glitchygames.sprites.pixel_utils import PADDING_GLYPH, normalize_pixel_rows
+from glitchygames.ui.checkerboard import check_color, color_over
 
 from .terminal_utils import ColorMapper, TerminalDetector
 
@@ -25,17 +27,6 @@ class ASCIIRenderer:
         self.color_mapper = ColorMapper()
         self.detector = TerminalDetector()
         self._render_cache: dict[str, str] = {}
-
-    def _get_transparency_char(self) -> str:
-        """Get character for transparent pixels.
-
-        Returns:
-            str: Character to use for transparent pixels
-
-        """
-        if self.detector.has_color_support():
-            return '█'  # Full block for transparency
-        return ' '  # Space for monochrome
 
     def _get_pixel_char(self, _char: str) -> str:
         """Get ASCII character for pixel.
@@ -58,6 +49,10 @@ class ASCIIRenderer:
 
         Args:
             toml_data: Parsed TOML data
+
+        The document is at the current sprite format version (``parse_sprite_toml`` upgrades an
+        older one), so each color is as the file gives it: opaque magenta is a color, and only
+        alpha 0 is transparent.
 
         Returns:
             Dict mapping characters to RGBA tuples
@@ -82,12 +77,6 @@ class ASCIIRenderer:
 
                     # Default alpha to 255 (opaque) if not specified
                     a: int = color_data.get('alpha', color_data.get('a', 255))
-                    # Opaque magenta is the transparency key in sprite format versions 0 and 1:
-                    # alpha 0. Translucent magenta is a color (bugs/2026-11-26-a-save-erased-
-                    # translucent-magenta.md, the same defect class)
-                    if (r, g, b) == MAGENTA_TRANSPARENCY_KEY and a == MAX_COLOR_CHANNEL_VALUE:
-                        a = 0
-
                     colors[key] = (r, g, b, a)
 
         return colors
@@ -117,96 +106,39 @@ class ASCIIRenderer:
         return None
 
     def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
-        """Colorize pixels string with terminal colors and alpha channel support.
+        """Colorize pixels string with terminal colors, transparency shown over checks.
 
         Args:
             pixels: Raw pixels string
             colors: Color mapping dictionary with RGBA tuples
 
         Returns:
-            str: Colorized pixels string
+            str: Colorized pixels string: a mapped or padded pixel is a block in the color it
+            shows over its check; any other character is kept as it is.
 
         """
         if not self.detector.has_color_support():
             return pixels
 
-        # The loader's rows (normalize_pixel_rows); a padded pixel shows as a space, the
-        # format's transparent pixel
-        lines = [
-            row.replace(PADDING_GLYPH, ' ')
-            for row in normalize_pixel_rows(pixels, colors.keys()).rows
-        ]
+        reset_code = self.color_mapper.get_reset_code()
         colorized_lines: list[str] = []
-
-        for line in lines:
-            colorized_line = ''
-            for char in line:
-                if char in colors:
-                    r, g, b, a = colors[char]
-
-                    # Handle alpha transparency
-                    if a == 0:
-                        # Fully transparent - draw as light grey for contrast
-                        display_char = self._get_transparency_char()
-                        # Use light grey background (192, 192, 192) for better contrast
-                        color_code = self.color_mapper.get_color_code(192, 192, 192)
-                    elif a < MAX_COLOR_CHANNEL_VALUE:
-                        # Semi-transparent - use a lighter version or special character
-                        if a < ALPHA_TRANSPARENCY_THRESHOLD:  # Very transparent
-                            display_char = self._get_transparency_char()
-                        else:  # Semi-transparent
-                            display_char = self._get_pixel_char(char)
-
-                        # Adjust color intensity based on alpha
-                        adjusted_r = int(r * (a / 255))
-                        adjusted_g = int(g * (a / 255))
-                        adjusted_b = int(b * (a / 255))
-                        color_code = self.color_mapper.get_color_code(
-                            adjusted_r,
-                            adjusted_g,
-                            adjusted_b,
-                        )
-                    else:
-                        # Fully opaque
-                        color_code = self.color_mapper.get_color_code(r, g, b)
-                        display_char = self._get_pixel_char(char)
-
-                    reset_code = self.color_mapper.get_reset_code()
-                    colorized_line += f'{color_code}{display_char}{reset_code}'
+        # The loader's rows (normalize_pixel_rows): a padded pixel is transparent
+        for row, line in enumerate(normalize_pixel_rows(pixels, colors.keys()).rows):
+            cells: list[str] = []
+            for column, char in enumerate(line):
+                check = check_color(column=column, row=row)
+                if char == PADDING_GLYPH:
+                    shown = check
+                elif char in colors:
+                    shown = color_over(color=colors[char], background=check)
                 else:
-                    colorized_line += self._colorize_non_mapped_char(char, colors)
-
-            colorized_lines.append(colorized_line)
+                    cells.append(char)
+                    continue
+                color_code = self.color_mapper.get_color_code(*shown)
+                cells.append(f'{color_code}{self._get_pixel_char(char)}{reset_code}')
+            colorized_lines.append(''.join(cells))
 
         return '\n'.join(colorized_lines)
-
-    def _colorize_non_mapped_char(
-        self,
-        char: str,
-        colors: dict[str, tuple[int, int, int, int]],
-    ) -> str:
-        """Colorize a character not found in the color map.
-
-        Handles transparency (magenta) detection for '.' characters
-        and passes through unknown characters unchanged.
-
-        Args:
-            char: The character to colorize
-            colors: Color mapping dictionary with RGBA tuples
-
-        Returns:
-            str: Colorized character string or raw character
-
-        """
-        # Handle transparency (magenta) or unknown characters
-        if char == '.' and any(rgb[:3] == (255, 0, 255) for rgb in colors.values()):
-            # This is transparency - draw as light grey for contrast
-            display_char = self._get_transparency_char()
-            # Use light grey background (192, 192, 192) for better contrast
-            color_code = self.color_mapper.get_color_code(192, 192, 192)
-            reset_code = self.color_mapper.get_reset_code()
-            return f'{color_code}{display_char}{reset_code}'
-        return char
 
     def _colorize_colors_section(self, colors: dict[str, tuple[int, int, int]]) -> str:
         """Colorize the colors section output using proper Bitmappy format.

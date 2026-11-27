@@ -271,3 +271,57 @@ class TestRenderFrameToAscii:
 
         assert not render_frame_to_ascii(frame=frame, renderer=renderer)  # type: ignore[arg-type]
         assert colorize.call_count == 0
+
+
+class RecordingRenderer:
+    """An ASCII renderer stand-in that keeps the glyph grid and colors it is given."""
+
+    def __init__(self) -> None:
+        """Start with nothing recorded."""
+        self.pixels = ''
+        self.colors: dict[str, tuple[int, ...]] = {}
+
+    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, ...]]) -> str:
+        """Record the glyph grid and its colors, and return the grid.
+
+        Args:
+            pixels: The glyph grid.
+            colors: The glyph-to-color map.
+
+        Returns:
+            The glyph grid.
+
+        """
+        self.pixels, self.colors = pixels, dict(colors)
+        return pixels
+
+
+KEY = (255, 0, 255, 0)
+OPAQUE_MAGENTA = (255, 0, 255, 255)
+
+
+class TestEveryColorKeepsItsOwnGlyph:
+    """Each distinct RGBA color gets a glyph of its own, which stands for exactly that color."""
+
+    @pytest.mark.parametrize(
+        'pixels',
+        [
+            [KEY, OPAQUE_MAGENTA, (10, 200, 10, 128), (10, 200, 10, 255), (10, 200, 10, 64)],
+            [(10, 200, 10, 128), (10, 200, 10), (255, 0, 255), KEY],
+            [(1, 2, 3, 0), KEY, (1, 2, 3, 255)],
+        ],
+        ids=['key, magenta and three greens', 'rgb pixels', 'two alpha-0 colors'],
+    )
+    def test_each_cell_stands_for_its_own_pixel(self, pixels):
+        """Reading each cell's glyph back through the colors gives the pixel (RGB is opaque)."""
+        renderer = RecordingRenderer()
+
+        render_frame_to_ascii(
+            frame=make_frame(pixels=pixels, width=len(pixels), height=1),
+            renderer=renderer,  # type: ignore[arg-type]
+        )
+
+        drawn = [renderer.colors[glyph] for glyph in renderer.pixels]
+        expected = [pixel if len(pixel) == 4 else (*pixel, 255) for pixel in pixels]
+        assert drawn == expected
+        assert len(set(renderer.pixels)) == len(set(expected))

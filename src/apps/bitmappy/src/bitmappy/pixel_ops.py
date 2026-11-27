@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
+from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import SpriteFrame
 
 from .constants import LOG
@@ -245,25 +245,33 @@ def render_frames_side_by_side(
     return '\n\n'.join(all_rows)
 
 
-def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, ...], str]:
-    """Map unique RGB colors in pixel data to glyph characters.
-
-    Args:
-        pixels: List of pixel tuples (RGB or RGBA).
+def _rgba_of(pixel: tuple[int, ...]) -> tuple[int, ...]:
+    """Return a pixel as RGBA: an RGB pixel is opaque.
 
     Returns:
-        Dictionary mapping RGB tuples to glyph characters.
+        tuple[int, ...]: The (red, green, blue, alpha).
+
+    """
+    return pixel if len(pixel) == RGBA_COMPONENT_COUNT else (*pixel[:3], MAX_COLOR_CHANNEL_VALUE)
+
+
+def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, ...], str]:
+    """Map each distinct RGBA color in pixel data to a glyph of its own.
+
+    Colors that differ only in alpha are different colors (the key and opaque magenta, a
+    translucent green and an opaque one), so each gets its own glyph.
+
+    Args:
+        pixels: List of pixel tuples (RGB or RGBA; an RGB pixel is opaque).
+
+    Returns:
+        Dictionary mapping RGBA tuples to glyph characters.
 
     """
     from glitchygames.sprites import glyphs_for_color_count
 
-    distinct_colors: list[tuple[int, ...]] = []
-    seen_colors: set[tuple[int, ...]] = set()
-    for pixel in pixels:
-        rgb = pixel[:3] if len(pixel) == RGBA_COMPONENT_COUNT else pixel
-        if rgb not in seen_colors:
-            seen_colors.add(rgb)
-            distinct_colors.append(rgb)
+    # dict.fromkeys keeps each color once, in first-seen order
+    distinct_colors = list(dict.fromkeys(_rgba_of(pixel) for pixel in pixels))
 
     # One glyph per color, never wrapped: two colors sharing a glyph drew one in the other's color
     glyphs = glyphs_for_color_count(len(distinct_colors))
@@ -271,10 +279,6 @@ def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, 
 
     if unique_colors:
         LOG.debug(f'render_frame_to_ascii: Found {len(unique_colors)} unique colors')
-        LOG.debug(
-            f'render_frame_to_ascii: First unique color: {next(iter(unique_colors.keys()))} ->'
-            f" '{next(iter(unique_colors.values()))}'",
-        )
 
     return unique_colors
 
@@ -291,7 +295,7 @@ def _build_ascii_grid(
         pixels: List of pixel tuples (RGB or RGBA).
         width: Frame width in pixels.
         height: Frame height in pixels.
-        color_map: Dictionary mapping RGB tuples to glyph characters.
+        color_map: Dictionary mapping RGBA tuples to glyph characters.
 
     Returns:
         Multiline string of glyph characters.
@@ -303,42 +307,24 @@ def _build_ascii_grid(
         for x in range(width):
             idx = y * width + x
             if idx < len(pixels):
-                pixel = pixels[idx]
-                rgb = pixel[:3] if len(pixel) == RGBA_COMPONENT_COUNT else pixel
-                line.append(color_map.get(rgb, ' '))
+                line.append(color_map.get(_rgba_of(pixels[idx]), ' '))
         pixel_lines.append(''.join(line))
     return '\n'.join(pixel_lines)
 
 
 def _build_renderer_color_dict(
-    pixels: list[tuple[int, ...]],
     color_map: dict[tuple[int, ...], str],
 ) -> dict[str, tuple[int, ...]]:
-    """Build an RGBA color dictionary for the ASCII renderer.
+    """Build the ASCII renderer's glyph-to-RGBA dictionary: each glyph stands for its color.
 
     Args:
-        pixels: List of pixel tuples (RGB or RGBA).
-        color_map: Dictionary mapping RGB tuples to glyph characters.
+        color_map: Dictionary mapping RGBA tuples to glyph characters.
 
     Returns:
         Dictionary mapping glyph characters to RGBA tuples.
 
     """
-    colors_dict: dict[str, tuple[int, ...]] = {}
-    for rgb, char in color_map.items():
-        # Find the alpha value from the first pixel matching this RGB
-        alpha = 255
-        for pixel in pixels:
-            if len(pixel) == RGBA_COMPONENT_COUNT and pixel[:3] == rgb:
-                alpha = pixel[3]
-                break
-
-        # Special handling: magenta (255, 0, 255) should render as white blocks
-        if rgb == (255, 0, 255):
-            colors_dict[char] = (255, 255, 255, alpha)
-        else:
-            colors_dict[char] = (rgb[0], rgb[1], rgb[2], alpha)
-    return colors_dict
+    return {char: rgba for rgba, char in color_map.items()}
 
 
 def render_frame_to_ascii(frame: SpriteFrame, renderer: ASCIIRenderer) -> str:
@@ -388,5 +374,5 @@ def _build_frame_glyph_grid(
     width, height = frame.get_size()
     color_map = _build_color_to_glyph_map(pixels)
     pixels_str = _build_ascii_grid(pixels, width, height, color_map)
-    colors_dict = _build_renderer_color_dict(pixels, color_map)
+    colors_dict = _build_renderer_color_dict(color_map)
     return pixels_str, colors_dict

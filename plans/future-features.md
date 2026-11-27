@@ -787,8 +787,9 @@ This document tracks planned future features for the GlitchyGames project. Featu
 - **Priority**: Medium
 - **Implementation**:
   - Modified `_colorize_pixels` method in ASCII renderer
-  - Added light grey (192, 192, 192) background for fully transparent pixels (alpha = 0)
-  - Enhanced transparency detection for both RGBA and magenta transparency
+  - Transparent pixels (alpha 0) show a two-tone checkerboard, translucent ones their color
+    blended over it, the canvas's rule (`glitchygames.ui.checkerboard`; 2026-11-26, sprite format
+    version 2: it replaced the light grey (192, 192, 192) and the magenta-as-transparent rule)
   - Improved contrast for better terminal visibility
 - **Files Modified**:
   - `src/glitchygames/tools/ascii_renderer.py` - Enhanced transparency handling

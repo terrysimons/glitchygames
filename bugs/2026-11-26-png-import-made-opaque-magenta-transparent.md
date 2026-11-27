@@ -32,7 +32,8 @@
 - **Defect class**: an image turned into sprite colors by dropping alpha. Swept:
   - Covered: the film strip's PNG drop, `surface_rgba_pixels`, the engine save's `_color_entry`.
   - Uncovered: the terminal preview (`pixel_ops._build_color_to_glyph_map` and the ASCII renderer
-    helpers) gives colors differing only in alpha one glyph; `AIManager._check_current_frame_has_content`
+    helpers) gives colors differing only in alpha one glyph (fixed 2026-11-26: one glyph per RGBA
+    color, translucency shown over a checkerboard); `AIManager._check_current_frame_has_content`
     counts an all-opaque-magenta frame as empty (fixed 2026-11-26 with the Bitmappy eraser);
     `alpha.py _convert_colors_to_rgba` still keyed opaque magenta whatever the file's version
     (fixed with the AI prompt's move to version 2; the conversion was removed with the AI
