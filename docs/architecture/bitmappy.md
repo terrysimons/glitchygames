@@ -421,6 +421,12 @@ flowchart TD
     RENDER --> FM
 ```
 
+The canvas redraws only when it is marked dirty: an idle frame redraws nothing, while every
+mouse motion over the canvas marks it dirty for its hover outline. To time the editor's frames
+(idle, hovering, clicking and dragging, on a typical and a translucent-heavy 64x64 sprite), run
+`scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two commits and
+how to time the drag with its frame image rebuilt on every drag event.
+
 ## Undo/Redo & Operations
 
 How user actions flow through operation trackers into the central undo/redo stack.
