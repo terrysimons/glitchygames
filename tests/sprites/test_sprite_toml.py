@@ -1658,3 +1658,184 @@ def test_a_color_with_no_free_glyph_to_move_to_is_left_for_the_checks():
     }
 
     assert sprite_toml.transparency_key_repairs(document=document) == (document, ())
+
+
+# ── The one reader's repairs of a reply's text and colors (parse_sprite_toml_with_repairs) ──
+# Liberal in what we accept (plans/2026-11-25-sprite-cleanup.md): a duplicate key and a color
+# written as one string or list are repaired and reported; the strict reader refuses both
+
+DUPLICATE_KEY_TEXT = '''\
+[sprite]
+name = "first"
+name = "second"
+pixels = """
+a=
+"""
+
+[colors."a"]
+red = 1
+green = 2
+blue = 3
+red = 9
+
+[colors."="]
+red = 4
+green = 5
+blue = 6
+'''
+
+
+def test_a_duplicate_key_is_repaired_keeping_the_last_and_reported():
+    """The earlier line of a key given twice in one table goes; each repair names the table."""
+    document, text_repairs, palette_repairs = sprite_toml.parse_sprite_toml_with_repairs(
+        text=DUPLICATE_KEY_TEXT, source_name='the reply'
+    )
+
+    assert document['sprite']['name'] == 'second'
+    assert document['colors']['a']['red'] == 9
+    assert text_repairs == (
+        "[sprite]: 'name' was given twice; kept the last",
+        """[colors."a"]: 'red' was given twice; kept the last""",
+    )
+    assert palette_repairs == ()
+
+
+def test_the_strict_reader_still_refuses_a_duplicate_key():
+    """A shipped file is read strictly: the repair is the loader's only."""
+    with pytest.raises(ValueError, match='the file is not valid TOML'):
+        parse_sprite_toml(text=DUPLICATE_KEY_TEXT, source_name='the file')
+
+
+def test_keys_repeated_in_each_table_of_an_array_are_not_duplicates():
+    """Every [[animation.frame]] is its own table, so each frame's keys are its own."""
+    text = (
+        '[[animation]]\nnamespace = "idle"\nframe_interval = 0.5\nloop = true\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\npixels = """\na\n"""\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 1\npixels = """\na\n"""\n'
+        'frame_index = 1\n\n'
+        '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n'
+    )
+
+    document, text_repairs, _ = sprite_toml.parse_sprite_toml_with_repairs(
+        text=text, source_name='the reply'
+    )
+
+    frames = document['animation'][0]['frame']
+    assert [frame['frame_index'] for frame in frames] == [0, 1]
+    assert text_repairs == ("[[animation.frame]]: 'frame_index' was given twice; kept the last",)
+
+
+def test_a_duplicate_multiline_value_goes_whole():
+    """An earlier pixels block given twice is removed with every line of its string."""
+    text = (
+        '[sprite]\nname = "x"\npixels = """\naa\naa\n"""\npixels = """\na\n"""\n\n'
+        '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n'
+    )
+
+    document, text_repairs, _ = sprite_toml.parse_sprite_toml_with_repairs(
+        text=text, source_name='the reply'
+    )
+
+    assert document['sprite']['pixels'] == 'a\n'
+    assert text_repairs == ("[sprite]: 'pixels' was given twice; kept the last",)
+
+
+def test_text_still_not_toml_after_the_repair_is_refused_with_its_error():
+    """Only duplicate keys are repaired: anything else that is not TOML is refused, quoted."""
+    with pytest.raises(ValueError, match=r'the reply is not valid TOML: .*line 2'):
+        sprite_toml.parse_sprite_toml_with_repairs(
+            text='[sprite]\nname = "x" oops\n', source_name='the reply'
+        )
+
+
+def test_a_duplicate_key_beside_another_fault_is_refused_with_the_first_error():
+    """Removing the duplicate does not make an unclosed string TOML: the text's own error is quoted.
+
+    The unclosed pixels string runs to the end of the text, so the earlier duplicate goes whole.
+    """
+    text = '[sprite]\nname = "a"\nname = "b"\npixels = """\nab\n'
+
+    with pytest.raises(ValueError, match=r'the reply is not valid TOML: Cannot overwrite a value'):
+        sprite_toml.parse_sprite_toml_with_repairs(text=text, source_name='the reply')
+
+
+@pytest.mark.parametrize(
+    ('entry', 'repaired', 'repair'),
+    [
+        (
+            {'red': '255, 128, 0'},
+            {'red': 255, 'green': 128, 'blue': 0},
+            "colors.a: red was '255, 128, 0'; split into red, green and blue",
+        ),
+        (
+            {'red': [10, 20, 30]},
+            {'red': 10, 'green': 20, 'blue': 30},
+            'colors.a: red was [10, 20, 30]; split into red, green and blue',
+        ),
+        (
+            {'red': [10, 20, 30, 40]},
+            {'red': 10, 'green': 20, 'blue': 30, 'alpha': 40},
+            'colors.a: red was [10, 20, 30, 40]; split into red, green, blue and alpha',
+        ),
+        (
+            {'red': 1, 'green': '2', 'blue': [3], 'alpha': 128},
+            {'red': 1, 'green': 2, 'blue': 3, 'alpha': 128},
+            "colors.a: green was '2'; read as 2; colors.a: blue was [3]; read as 3",
+        ),
+    ],
+    ids=['comma string', 'list', 'list with alpha', 'one value each, alpha kept'],
+)
+def test_a_color_written_as_one_string_or_list_is_split_and_reported(entry, repaired, repair):
+    """Each channel ends up its own integer field; other keys (alpha) are kept as they are."""
+    document, repairs = sprite_toml.color_form_repairs(document={'colors': {'a': entry}})
+
+    assert document == {'colors': {'a': repaired}}
+    assert '; '.join(repairs) == repair
+
+
+def test_a_color_already_in_fields_is_not_repaired():
+    """A document needing nothing comes back as it was, with no repairs."""
+    document = {'colors': {'a': {'red': 1, 'green': 2, 'blue': 3}}}
+
+    assert sprite_toml.color_form_repairs(document=document) == (document, ())
+
+
+@pytest.mark.parametrize(
+    'document',
+    [
+        {'colors': {'a': {'red': 'bright, red, please', 'green': 0, 'blue': 0}}},
+        # Two numbers in red are not a whole color: guessing green would invent a channel
+        {'colors': {'a': {'red': '10, 20'}}},
+        {'colors': {'a': {'red': [10, 'twenty', 30]}}},
+        {'colors': {'a': 'red'}},
+        {'colors': 'none'},
+        {'sprite': {'name': 'no colors'}},
+    ],
+    ids=[
+        'words',
+        'two numbers',
+        'a word in a list',
+        'entry not a table',
+        'colors not a table',
+        'no colors',
+    ],
+)
+def test_what_is_not_a_color_written_in_one_field_is_left_for_the_schema(document):
+    """Nothing is guessed: the document comes back unchanged, so validation names what's wrong."""
+    assert sprite_toml.color_form_repairs(document=document) == (document, ())
+
+
+def test_color_repairs_run_before_a_version_one_reply_is_upgraded():
+    """A version 1 reply's magenta written as one string is the key once split, as in version 1."""
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 1\n\n[sprite]\nname = "x"\n'
+        'pixels = """\n█a\n"""\n\n[colors."█"]\nred = "255, 0, 255"\n\n'
+        '[colors."a"]\nred = 1\ngreen = 2\nblue = 3\n'
+    )
+
+    document, _, palette_repairs = sprite_toml.parse_sprite_toml_with_repairs(
+        text=text, source_name='the reply'
+    )
+
+    assert document['colors']['█'] == KEY_ENTRY
+    assert palette_repairs == ("colors.█: red was '255, 0, 255'; split into red, green and blue",)

@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import difflib
 import math
+import re
 import tomllib
 from collections.abc import Mapping
 from types import MappingProxyType
@@ -51,6 +52,8 @@ LEGACY_SPRITE_FORMAT_VERSION: Final[int] = 0
 VERSION_ONE: Final[int] = 1
 # The versions a writer writes: only the current one (every save writes the current version)
 WRITABLE_SPRITE_FORMAT_VERSIONS: Final = (CURRENT_SPRITE_FORMAT_VERSION,)
+# What a refusal of text that is not TOML says after its source's name (the AI retry finds it)
+NOT_VALID_TOML: Final[str] = 'is not valid TOML'
 # The transparency key's glyph and color (the engine's one definition; animated.py imports it)
 TRANSPARENCY_KEY_GLYPH: Final[str] = '\u2588'
 # Opaque magenta, the color version 1 reads as the key on any glyph
@@ -342,9 +345,240 @@ def parse_sprite_toml(*, text: str, source_name: str) -> dict[str, Any]:
     try:
         document = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
-        msg = f'{source_name} is not valid TOML: {error}'
+        msg = f'{source_name} {NOT_VALID_TOML}: {error}'
         raise ValueError(msg) from error
     return upgrade_sprite_document(document=document, source_name=source_name)
+
+
+def parse_sprite_toml_with_repairs(
+    *, text: str, source_name: str
+) -> tuple[dict[str, Any], tuple[str, ...], tuple[str, ...]]:
+    """Parse a sprite's text as the loader does, repairing what a reply or a hand edit gets wrong.
+
+    Liberal in what we accept, conservative in what we send (plans/2026-11-25-sprite-cleanup.md):
+    the loader repairs and reports, the repository's checks read shipped files strictly
+    (``parse_sprite_toml``, the schema) and refuse one that needs a repair, and every write is
+    clean. The repairs here are the two an AI reply needs most, once in Bitmappy's own parser:
+
+    - a key given twice in one table (``duplicate_key_repairs``): the last is kept;
+    - a color written as one string or list (``color_form_repairs``): split into its fields,
+      before the document is upgraded, so a version 1 magenta written that way is still the key.
+
+    Anything else that is not TOML is refused, as ``parse_sprite_toml`` refuses it: a ValueError
+    naming ``source_name`` and the parser's error on the text as given
+    (``parse_toml_with_repairs``); a header that cannot be read is a ValueError from
+    ``upgrade_sprite_document``.
+
+    Args:
+        text: The sprite's TOML text.
+        source_name: What the text came from, named in the error.
+
+    Returns:
+        The parsed document at the current version, the duplicate-key repairs and the color
+        repairs (each empty when nothing needed repair).
+
+    """
+    document, text_repairs = parse_toml_with_repairs(text=text, source_name=source_name)
+    repaired, palette_repairs = color_form_repairs(document=document)
+    upgraded = upgrade_sprite_document(document=repaired, source_name=source_name)
+    return upgraded, text_repairs, palette_repairs
+
+
+def parse_toml_with_repairs(
+    *, text: str, source_name: str
+) -> tuple[dict[str, Any], tuple[str, ...]]:
+    """Parse TOML text, removing the earlier line of any key given twice.
+
+    The repair is ``duplicate_key_repairs``.
+
+    The text step of ``parse_sprite_toml_with_repairs``, also what the AI path's validation asks
+    (``glitchygames.ai.sprite_generator``), so a reply is refused for exactly what the loader
+    cannot read.
+
+    Returns:
+        The parsed document, as written (no header read), and the duplicate-key repairs.
+
+    Raises:
+        ValueError: If the text is not valid TOML even with duplicate keys removed: the parser's
+            error on the text as given, naming ``source_name``.
+
+    """
+    try:
+        return tomllib.loads(text), ()
+    except tomllib.TOMLDecodeError as error:
+        repaired_text, repairs = duplicate_key_repairs(text=text)
+        if repairs:
+            try:
+                return tomllib.loads(repaired_text), repairs
+            except tomllib.TOMLDecodeError:
+                pass
+        msg = f'{source_name} {NOT_VALID_TOML}: {error}'
+        raise ValueError(msg) from error
+
+
+# A key at the start of a line: bare, quoted or dotted, before its '='
+_KEY_LINE = re.compile(
+    r"""^\s*(?P<key>(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*')"""
+    r"""(?:\s*\.\s*(?:[A-Za-z0-9_-]+|"(?:[^"\\]|\\.)*"|'[^']*'))*)\s*="""
+)
+# A table header, [table] or [[array.of.tables]], with an optional comment after it
+_HEADER_LINE = re.compile(r'^\s*(?P<header>\[\[?[^\[\]]+\]\]?)\s*(?:#.*)?$')
+_MULTILINE_DELIMITERS: Final = ('"""', "'''")
+
+
+def _value_span_end(*, lines: Sequence[str], start: int, value: str) -> int:
+    """Return the index of the last line a key's value spans from ``lines[start]``.
+
+    A multi-line string runs to the line that closes it; anything else ends on its own line.
+
+    Returns:
+        int: The last line's index (``start`` for a one-line value).
+
+    """
+    for delimiter in _MULTILINE_DELIMITERS:
+        if value.lstrip().startswith(delimiter) and value.count(delimiter) % 2 == 1:
+            for index in range(start + 1, len(lines)):
+                if delimiter in lines[index]:
+                    return index
+            return len(lines) - 1
+    return start
+
+
+def duplicate_key_repairs(*, text: str) -> tuple[str, tuple[str, ...]]:
+    """Remove every earlier line of a key given twice in one table, keeping the last.
+
+    A table runs from its header to the next; each ``[[array]]`` header starts a table of its
+    own, so the same key in two frames is no duplicate. A multi-line string is one value: its
+    lines are never read as keys, and an earlier one goes whole.
+
+    Args:
+        text: TOML text, possibly with duplicate keys (which ``tomllib`` refuses).
+
+    Returns:
+        The text without the earlier duplicates, and one repair per duplicate, naming its table
+        (``"[sprite]: 'name' was given twice; kept the last"``).
+
+    """
+    lines = text.split('\n')
+    removed: set[int] = set()
+    repairs: list[str] = []
+    table = 'the top level'
+    spans_in_table: dict[str, tuple[int, int]] = {}
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        header = _HEADER_LINE.match(line)
+        if header:
+            table = header.group('header')
+            spans_in_table = {}
+            index += 1
+            continue
+        key_line = _KEY_LINE.match(line)
+        if not key_line:
+            index += 1
+            continue
+        key = re.sub(r'\s*\.\s*', '.', key_line.group('key'))
+        end = _value_span_end(lines=lines, start=index, value=line[key_line.end() :])
+        if key in spans_in_table:
+            earlier_start, earlier_end = spans_in_table[key]
+            removed.update(range(earlier_start, earlier_end + 1))
+            repairs.append(f'{table}: {key!r} was given twice; kept the last')
+        spans_in_table[key] = (index, end)
+        index = end + 1
+    kept = [line for line_index, line in enumerate(lines) if line_index not in removed]
+    return '\n'.join(kept), tuple(repairs)
+
+
+_COLOR_CHANNELS: Final = ('red', 'green', 'blue', 'alpha')
+# A color written in one field holds at least red, green and blue
+_FEWEST_CHANNELS_IN_ONE_FIELD: Final = 3
+
+
+def _color_numbers(value: object) -> list[int] | None:
+    """Read a color field written as a string of numbers or a list of them.
+
+    Returns:
+        list[int] | None: The numbers, or None when the value is not that form (an integer
+            already, or something that is not numbers).
+
+    """
+    if isinstance(value, str):
+        parts = [part.strip() for part in value.split(',')]
+        if parts and all(part.isdecimal() for part in parts):
+            return [int(part) for part in parts]
+        return None
+    if isinstance(value, list):
+        items = cast('list[object]', value)
+        if items and all(isinstance(item, int) and not isinstance(item, bool) for item in items):
+            return [cast('int', item) for item in items]
+    return None
+
+
+def _repaired_color_entry(
+    *, glyph: str, entry: Mapping[str, object]
+) -> tuple[dict[str, object], list[str]]:
+    """Return one ``[colors]`` entry with each channel an integer field, and its repairs.
+
+    Returns:
+        tuple[dict[str, object], list[str]]: The entry and what was repaired.
+
+    """
+    repaired = dict(entry)
+    repairs: list[str] = []
+    for channel in _COLOR_CHANNELS:
+        value = entry.get(channel)
+        numbers = _color_numbers(value)
+        if numbers is None:
+            continue
+        if len(numbers) == 1:
+            repaired[channel] = numbers[0]
+            repairs.append(f'colors.{glyph}: {channel} was {value!r}; read as {numbers[0]}')
+            continue
+        channels = _COLOR_CHANNELS[_COLOR_CHANNELS.index(channel) :][: len(numbers)]
+        if (
+            channel != 'red'
+            or len(numbers) != len(channels)
+            or len(numbers) < _FEWEST_CHANNELS_IN_ONE_FIELD
+        ):
+            continue
+        repaired.update(zip(channels, numbers, strict=True))
+        named = ', '.join(channels[:-1]) + f' and {channels[-1]}'
+        repairs.append(f'colors.{glyph}: {channel} was {value!r}; split into {named}')
+    return repaired, repairs
+
+
+def color_form_repairs(*, document: Mapping[str, Any]) -> tuple[Mapping[str, Any], tuple[str, ...]]:
+    """Split each color written as one string or list into its integer fields, and report it.
+
+    An AI reply often writes ``red = "255, 0, 255"`` or ``red = [255, 0, 255]``: the red field
+    then holds every channel, in order, and is split into red, green and blue (and alpha, for
+    four). A channel holding one number as a string or a one-item list is read as that number.
+    Anything else is left as it is, for the schema to refuse by name.
+
+    Args:
+        document: A parsed sprite document; not changed.
+
+    Returns:
+        The document (a new one when anything changed) and one entry per repair.
+
+    """
+    palette = document.get('colors')
+    if not isinstance(palette, Mapping):
+        return document, ()
+    entries = cast('Mapping[str, object]', palette)
+    repaired_palette: dict[str, object] = {}
+    repairs: list[str] = []
+    for glyph, entry in entries.items():
+        if isinstance(entry, Mapping):
+            repaired_palette[glyph], entry_repairs = _repaired_color_entry(
+                glyph=glyph, entry=cast('Mapping[str, object]', entry)
+            )
+            repairs.extend(entry_repairs)
+        else:
+            repaired_palette[glyph] = entry
+    if not repairs:
+        return document, ()
+    return {**document, 'colors': repaired_palette}, tuple(repairs)
 
 
 def _version_zero_to_one(document: dict[str, Any]) -> dict[str, Any]:

@@ -37,14 +37,9 @@ from bitmappy.sprite_inspection import (
     _sprite_has_per_pixel_alpha,
 )
 from bitmappy.toml_processing import (
-    _fix_color_entry,
-    _fix_color_format_in_toml_data,
-    _fix_comma_separated_color_field,
     _normalize_animation_pixels,
     _normalize_escaped_newlines,
-    _parse_toml_value,
     normalize_toml_data,
-    parse_toml_robustly,
 )
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
@@ -478,172 +473,14 @@ class TestScoreTrainingExample:
 # ---------------------------------------------------------------------------
 
 
-class TestParseTomlValue:
-    """Tests for _parse_toml_value function."""
-
-    def test_quoted_string(self):
-        """Test parsing a quoted string."""
-        assert _parse_toml_value('"hello world"') == 'hello world'
-
-    def test_triple_quoted_string(self):
-        """Test parsing a triple-quoted string."""
-        assert _parse_toml_value('"""some text"""') == 'some text'
-
-    def test_boolean_true(self):
-        """Test parsing boolean true."""
-        assert _parse_toml_value('true') is True
-
-    def test_boolean_false(self):
-        """Test parsing boolean false."""
-        assert _parse_toml_value('false') is False
-
-    def test_boolean_case_insensitive(self):
-        """Test parsing boolean is case insensitive."""
-        assert _parse_toml_value('True') is True
-        assert _parse_toml_value('FALSE') is False
-
-    def test_integer(self):
-        """Test parsing an integer."""
-        assert _parse_toml_value('42') == 42
-
-    def test_negative_integer(self):
-        """Test parsing a negative integer."""
-        assert _parse_toml_value('-7') == -7
-
-    def test_float(self):
-        """Test parsing a float."""
-        expected_value = 3.14  # ruff: ignore[math-constant]
-        result = _parse_toml_value('3.14')
-        assert isinstance(result, float)
-        assert abs(result - expected_value) < 1e-9
-
-    def test_comma_separated_array(self):
-        """Test parsing comma-separated values as array."""
-        result = _parse_toml_value('1, 2, 3')
-        assert result == [1, 2, 3]
-
-    def test_plain_string(self):
-        """Test parsing a plain string (no quotes, not bool/number)."""
-        assert _parse_toml_value('some_value') == 'some_value'
-
-    def test_whitespace_stripped(self):
-        """Test that whitespace is stripped."""
-        assert _parse_toml_value('  42  ') == 42
-
-
 # ---------------------------------------------------------------------------
 # _fix_color_entry tests
 # ---------------------------------------------------------------------------
 
 
-class TestFixColorEntry:
-    """Tests for _fix_color_entry function."""
-
-    def test_normal_color_entry_unchanged(self, logger):
-        """Test that a normal color entry is unchanged."""
-        color_data = {'red': 100, 'green': 200, 'blue': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result == {'red': 100, 'green': 200, 'blue': 50}
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        "Fixed comma-separated color format for '#': 100, 200, 50 -> separate",
-    )
-    def test_comma_separated_red_field(self, logger):
-        """Test fixing comma-separated values in red field."""
-        color_data = {'red': '100, 200, 50'}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result['red'] == 100
-        assert result['green'] == 200
-        assert result['blue'] == 50
-
-    def test_comma_separated_green_field(self, logger):
-        """Test fixing comma-separated values in green field."""
-        color_data = {'green': '128'}
-        result = _fix_color_entry(color_data, '.', logger)
-        assert result['green'] == '128'  # Not comma-separated, kept as-is
-
-    def test_missing_color_fields(self, logger):
-        """Test color entry with missing fields."""
-        color_data = {'red': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result == {'red': 50}
-
-    def test_non_string_comma_value(self, logger):
-        """Test that non-string values without commas are kept as-is."""
-        color_data = {'red': 100, 'green': 200, 'blue': 50}
-        result = _fix_color_entry(color_data, '#', logger)
-        assert result['red'] == 100
-
-
 # ---------------------------------------------------------------------------
 # _fix_comma_separated_color_field tests
 # ---------------------------------------------------------------------------
-
-
-class TestFixCommaSeparatedColorField:
-    """Tests for _fix_comma_separated_color_field function."""
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        "Fixed comma-separated color format for '#': 100, 200, 50 -> separate",
-    )
-    def test_red_with_three_values(self, logger):
-        """Test parsing red field with three comma-separated values."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100, 200, 50', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-        assert fixed_color['green'] == 200
-        assert fixed_color['blue'] == 50
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        "Fixed comma-separated color format for '#': 100, 200 -> separate",
-    )
-    def test_red_with_two_values(self, logger):
-        """Test parsing red field with two comma-separated values."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100, 200', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-        assert fixed_color['green'] == 200
-        assert 'blue' not in fixed_color
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        "Fixed comma-separated color format for '#': 100 -> separate fields",
-    )
-    def test_red_with_one_value(self, logger):
-        """Test parsing red field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', '100', fixed_color, '#', logger)
-        assert fixed_color['red'] == 100
-
-    def test_green_with_one_value(self, logger):
-        """Test parsing green field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('green', '128', fixed_color, '#', logger)
-        assert fixed_color['green'] == 128
-
-    def test_blue_with_one_value(self, logger):
-        """Test parsing blue field with one value."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('blue', '255', fixed_color, '#', logger)
-        assert fixed_color['blue'] == 255
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        "Failed to parse comma-separated color value 'not_a_number' for '#'",
-    )
-    def test_invalid_value_stored_as_string(self, logger):
-        """Test that invalid values are stored as the original string."""
-        fixed_color = {}
-        _fix_comma_separated_color_field('red', 'not_a_number', fixed_color, '#', logger)
-        assert fixed_color['red'] == 'not_a_number'
 
 
 # ---------------------------------------------------------------------------
@@ -712,6 +549,22 @@ class TestBuildRetryPrompt:
         assert error in result
         assert (
             '[colors."█"] is the transparency key (red 255, green 0, blue 255, alpha 0)' in result
+        )
+
+    @pytest.mark.parametrize(
+        'parser_error',
+        ['Invalid statement (at line 2, column 10)', 'Unclosed empty array (at line 2)'],
+        ids=['statement', 'words another rule would match'],
+    )
+    def test_a_reply_that_is_not_toml_is_retried_quoting_the_parsers_error(self, parser_error):
+        """The parser's error goes back word for word, whatever words it contains."""
+        error = f'the response is not valid TOML: {parser_error}'
+
+        result = build_retry_prompt('make a sprite', error)
+
+        assert result == (
+            'make a sprite\n\nCRITICAL: your previous answer is not valid TOML, so nothing could '
+            f'read it. Fix exactly this error and answer with the whole sprite again:\n{error}'
         )
 
     def test_missing_colors_section(self):
@@ -1261,74 +1114,9 @@ class TestBuildRendererColorDict:
 # ---------------------------------------------------------------------------
 
 
-class TestFixColorFormatInTomlData:
-    """Tests for _fix_color_format_in_toml_data function."""
-
-    def test_no_colors_key(self, logger):
-        """Test data without colors key is returned unchanged."""
-        data = {'sprite': {'name': 'test'}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result == data
-
-    def test_normal_colors_unchanged(self, logger):
-        """Test that normal color entries are unchanged."""
-        data = {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result['colors']['#'] == {'red': 0, 'green': 0, 'blue': 0}
-
-    def test_non_dict_color_entry(self, logger):
-        """Test that non-dict color entries are kept as-is."""
-        data = {'colors': {'#': 'string_value'}}
-        result = _fix_color_format_in_toml_data(data, logger)
-        assert result['colors']['#'] == 'string_value'
-
-
 # ---------------------------------------------------------------------------
 # parse_toml_robustly tests
 # ---------------------------------------------------------------------------
-
-
-class TestParseTomlRobustly:
-    """Tests for parse_toml_robustly function."""
-
-    def test_valid_toml(self, logger):
-        """Test parsing valid TOML content."""
-        content = '[sprite]\nname = "test"\n'
-        result = parse_toml_robustly(content, logger)
-        assert result['sprite']['name'] == 'test'
-
-    def test_the_result_carries_the_current_header_and_a_bad_one_is_refused(self, logger):
-        """No header is version 0 and gains one; another kind or a newer version is refused."""
-        assert parse_toml_robustly('[sprite]\nname = "t"\n', logger) == {
-            'glitchygames': {'kind': 'sprite', 'version': 2},
-            'sprite': {'name': 't', 'color_budget': 'Modern', 'color_palette': '32-bit RGBA'},
-            'colors': {'█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0}},
-        }
-        with pytest.raises(ValueError, match='newer than this engine reads'):
-            parse_toml_robustly('[glitchygames]\nkind = "sprite"\nversion = 3\n', logger)
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        'Duplicate key found: name in [sprite], keeping last value',
-    )
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        'Standard TOML parsing failed: Cannot overwrite a value (at line 3',
-    )
-    def test_invalid_toml_falls_back(self, logger):
-        """Test that invalid TOML falls back to permissive parser."""
-        # Duplicate keys cause standard TOML parsing to fail
-        content = '[sprite]\nname = "test"\nname = "test2"\n'
-        result = parse_toml_robustly(content, logger)
-        # Permissive parser takes last value
-        assert result is not None
-
-    def test_default_logger_used(self):
-        """Test that default logger is used when None is passed."""
-        result = parse_toml_robustly('[sprite]\nname = "test"\n')
-        assert result['sprite']['name'] == 'test'
 
 
 # ---------------------------------------------------------------------------

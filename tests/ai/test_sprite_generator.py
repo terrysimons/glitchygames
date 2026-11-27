@@ -1193,11 +1193,39 @@ class TestValidateAiResponsePixelRows:
         assert is_valid is False
         assert message.startswith(f'{PIXEL_ROWS_ERROR_PREFIX}: walk frame 0: row widths differ')
 
-    def test_unparseable_response_skips_the_row_check(self):
-        """A response that isn't valid TOML is left to the other checks and the loader."""
+    @pytest.mark.parametrize('check_pixel_rows', [True, False], ids=['rows checked', 'rows not'])
+    def test_a_reply_that_is_not_toml_is_refused_quoting_the_parsers_error(self, check_pixel_rows):
+        """Nothing parses text that is not TOML now: the reply is refused, the error quoted.
+
+        The retry prompt quotes the message (build_retry_prompt), so the model sees the line.
+        """
         content = RAGGED_ANIMATED_RESPONSE + 'broken = = 1\n'
-        assert validate_ai_response(content) == validate_ai_response(
-            content, check_pixel_rows=False
+
+        is_valid, message = validate_ai_response(content, check_pixel_rows=check_pixel_rows)
+
+        assert is_valid is False
+        assert message.startswith('the response is not valid TOML: ')
+        assert f'line {content.count(chr(10))}' in message
+
+    def test_a_reply_with_a_key_given_twice_is_not_refused(self):
+        """The loader keeps the last of a key given twice, and reports it: no retry for that."""
+        content = (
+            '[sprite]\nname = "a"\nname = "b"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
+        )
+
+        assert validate_ai_response(content, check_pixel_rows=False) == (True, '')
+
+    def test_with_rows_checked_a_key_given_twice_is_quoted_as_the_loader_reports_it(self):
+        """The loader repairs it and says so; that report goes back, as a ragged row's does."""
+        content = (
+            '[sprite]\nname = "a"\nname = "b"\npixels = """\nA\n"""\n\n'
+            '[colors."A"]\nred = 1\ngreen = 2\nblue = 3\n'
+        )
+
+        assert validate_ai_response(content) == (
+            False,
+            f"{PIXEL_ROWS_ERROR_PREFIX}: text: [sprite]: 'name' was given twice; kept the last",
         )
 
     def test_a_header_the_engine_cannot_read_fails_validation_naming_what_to_do(self):

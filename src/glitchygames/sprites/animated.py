@@ -2163,7 +2163,12 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             ValueError: If require_sprite_content and the text is not one sprite.
 
         """
-        data = sprite_toml.parse_sprite_toml(text=text, source_name=source_name)
+        # A key given twice and a color written as one string or list are repaired and reported,
+        # as pixel rows are (liberal in what we accept); a shipped file needing either is refused
+        # by the repository's strict checks
+        data, text_repairs, color_repairs = sprite_toml.parse_sprite_toml_with_repairs(
+            text=text, source_name=source_name
+        )
         # Checked first, as SpriteFactory always checked before loading; the empty sprite (what
         # the writer writes for no frames) is one sprite too
         is_one_sprite = sprite_toml.is_one_sprite(
@@ -2212,8 +2217,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # The translucent colors' alpha is in color_map too (their colors are RGBA)
         color_map, color_order, _colors_with_per_pixel_alpha = self.build_color_map(data)
+        self._record_pixel_row_repairs('text', text_repairs)
         self._record_pixel_row_repairs(
-            'palette', key_repairs + palette_key_problems(data.get('colors', {}))
+            'palette', color_repairs + key_repairs + palette_key_problems(data.get('colors', {}))
         )
         self._color_map = color_map  # Store color map for later use
         self._color_order = color_order  # Store color order for preserving file format

@@ -45,6 +45,7 @@ from glitchygames.sprites import (
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_color_transparent
 from glitchygames.sprites.sprite_toml import (
+    parse_sprite_toml_with_repairs,
     transparency_key_repairs,
     upgrade_sprite_document,
     write_sprite_toml,
@@ -65,7 +66,6 @@ from .constants import (
 from .models import AIRequest, AIRequestState, AIResponse
 from .toml_processing import (
     normalize_toml_data,
-    parse_toml_robustly,
     sprite_text_from_pixels,
 )
 from .training_library import TRAINING_FORMAT, ai_training_library
@@ -731,11 +731,8 @@ class AIManager:
 
         # Add description to the content if we have an original prompt
         if original_prompt and ai_training_library().training_format == TRAINING_FORMAT:
-            # Parse the TOML content with robust duplicate key handling
             try:
-                data = parse_toml_robustly(cleaned_content, self.log)
-                # Normalize the TOML data to convert escaped newlines to actual newlines
-                data = normalize_toml_data(data)
+                data = self._read_ai_reply(cleaned_content)
                 data.setdefault('sprite', {})['description'] = original_prompt
 
                 # Manually construct TOML to preserve formatting instead of using toml.dumps()
@@ -747,11 +744,31 @@ class AIManager:
 
         return cleaned_content
 
+    def _read_ai_reply(self, cleaned_content: str) -> dict[str, Any]:
+        """Read an AI reply with the engine's one reader, logging what it repaired.
+
+        A key given twice and a color written as one string or list are repaired and reported
+        (``sprite_toml.parse_sprite_toml_with_repairs``); escaped newlines in pixel strings become
+        newlines (``normalize_toml_data``). Text that is not TOML is a ValueError from the reader.
+
+        Returns:
+            The reply's document at the current version.
+
+        """
+        data, text_repairs, color_repairs = parse_sprite_toml_with_repairs(
+            text=cleaned_content, source_name='the AI response'
+        )
+        if text_repairs or color_repairs:
+            self.log.warning(
+                'AI response repaired on load: %s', '; '.join(text_repairs + color_repairs)
+            )
+        return normalize_toml_data(data)
+
     def _construct_toml_with_preserved_formatting(self, data: dict[str, Any]) -> str:
         """Write an AI response's parsed document back as text, through the engine's one writer.
 
         ``write_sprite_toml`` writes the current format version, the ``[glitchygames]`` header
-        first (an AI response's own header was read and replaced by parse_toml_robustly), pixel
+        first (an AI response's own header was read and replaced by the reader), pixel
         rows as given (the loader then repairs and reports what needs it), and refuses a key it
         does not know with a ValueError, so the caller keeps the response as it was.
 

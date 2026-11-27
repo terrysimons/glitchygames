@@ -192,6 +192,21 @@ becomes the key; `█` written as another visible color moves to an unused glyph
 following it. Games and the AI tools accept the repair and log it; the repository's checks refuse
 a shipped file that needs it; every write declares the key, so a saved file needs none.
 
+Two more repairs, the ones an AI reply needs most, are made the same way by the one reader
+(`sprite_toml.parse_sprite_toml_with_repairs`), reported and logged:
+
+- **A key given twice in one table** (`name = "a"` then `name = "b"` under `[sprite]`): the last
+  is kept (`duplicate_key_repairs`). Each `[[animation.frame]]` is its own table, so the same key
+  in two frames is no duplicate.
+- **A color written in one field** (`red = "255, 0, 255"` or `red = [255, 0, 255]`): split into
+  `red`, `green` and `blue` (and `alpha`, for four numbers), before the file is upgraded, so a
+  version 1 magenta written that way is still the key (`color_form_repairs`). A channel holding
+  one number as a string or a one-item list is read as that number. Anything else, two numbers in
+  `red` for instance, is left for the schema to refuse by name.
+
+Text that is not TOML for any other reason is refused, quoting the parser's error; the AI tools
+send that error back to the model in their retry.
+
 Light data joins version 2 before anything is released: an optional `depth` grid under a frame's
 pixels, glow and shininess per glyph, and an unlit mode, so a sprite can say its own shape and
 materials instead of having them guessed, plus heat per glyph for the game's physics. See

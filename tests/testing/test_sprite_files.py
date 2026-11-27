@@ -144,6 +144,28 @@ class TestValuesMatchTheSchema:
         with pytest.raises(AssertionError, match=r'fast\.toml.*animation\.0\.frame_interval'):
             sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
 
+    def test_a_file_the_loader_repairs_a_duplicate_key_in_fails(self, tmp_path):
+        """The loader keeps the last of a key given twice; a shipped file must not need that."""
+        sprite_file = write_sprite(
+            directory=tmp_path,
+            name='twice.toml',
+            text=STATIC_SPRITE.replace('[sprite]\n', '[sprite]\nname = "early"\n', 1),
+        )
+
+        with pytest.raises(AssertionError, match=r'twice\.toml is not valid TOML'):
+            sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
+
+    def test_a_file_the_loader_splits_a_one_field_color_in_fails(self, tmp_path):
+        """The loader splits red = "1, 2, 3"; a shipped file must write each channel itself."""
+        sprite_file = write_sprite(
+            directory=tmp_path,
+            name='one_field.toml',
+            text=('[sprite]\nname = "x"\npixels = "#"\n\n[colors."#"]\nred = "1, 2, 3"\n'),
+        )
+
+        with pytest.raises(AssertionError, match=r'one_field\.toml.*colors\.#\.red'):
+            sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
+
 
 class TestRowsHaveEqualLengths:
     """check_rows_have_equal_lengths."""

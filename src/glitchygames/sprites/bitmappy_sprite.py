@@ -40,6 +40,7 @@ from .sprite_text import surface_rgba_pixels
 from .sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
     parse_sprite_toml,
+    parse_sprite_toml_with_repairs,
     transparency_key_repairs,
 )
 
@@ -302,9 +303,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = self._with_the_key_repaired(
-            data=parse_sprite_toml(text=raw_content, source_name=filename), filename=filename
-        )
+        data = self._document_repaired_on_load(text=raw_content, filename=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 
@@ -380,16 +379,22 @@ class BitmappySprite(Sprite):
         self.log.debug('Total colors in map: %s', len(color_map))
         return (str(name), rows, color_map)
 
-    def _with_the_key_repaired(
-        self: Self, *, data: dict[str, Any], filename: str
-    ) -> dict[str, Any]:
-        """Repair a missing or wrong transparency key as AnimatedSprite's load does, and log it.
+    def _document_repaired_on_load(self: Self, *, text: str, filename: str) -> dict[str, Any]:
+        """Parse a sprite's text, repairing what AnimatedSprite's load repairs, and log it.
+
+        The repairs are the one reader's (``sprite_toml.parse_sprite_toml_with_repairs``: a key
+        given twice, a color written as one string or list; ``transparency_key_repairs``: a
+        missing or wrong key). Pixel rows are repaired where they are drawn.
 
         Returns:
-            The document, repaired (``sprite_toml.transparency_key_repairs``).
+            The document, repaired.
 
         """
-        repaired, repairs = transparency_key_repairs(document=data)
+        data, text_repairs, color_repairs = parse_sprite_toml_with_repairs(
+            text=text, source_name=filename
+        )
+        repaired, key_repairs = transparency_key_repairs(document=data)
+        repairs = text_repairs + color_repairs + key_repairs
         if repairs:
             self.log.warning('%s: repaired on load: %s', filename, '; '.join(repairs))
         return repaired
@@ -616,9 +621,7 @@ class BitmappySprite(Sprite):
         self.log.debug('Read %s (%s characters)', filename, len(raw_content))
 
         # Parse TOML, then check every value once (sprite_file_schema.py)
-        data = self._with_the_key_repaired(
-            data=parse_sprite_toml(text=raw_content, source_name=filename), filename=filename
-        )
+        data = self._document_repaired_on_load(text=raw_content, filename=filename)
         self.log.debug('TOML data keys: %s', list(data.keys()))
         validate_sprite_file(data=data, source_name=filename)
 

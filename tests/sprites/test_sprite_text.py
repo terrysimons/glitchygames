@@ -14,6 +14,7 @@ from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_file_schema import SpriteFileError
 from glitchygames.sprites.sprite_text import (
     SpriteColorLimitError,
+    pixel_row_repairs_of_text,
     sprite_from_text,
     sprite_text_from_frames,
     sprite_to_text,
@@ -265,6 +266,43 @@ def test_repair_warnings_name_the_text_source(caplog):
 
     assert 'dex from the console' in caplog.text
     assert sprite.pixel_row_repairs
+
+
+# A reply with a key given twice and a color written as one string: both repaired on load
+REPAIRED_ON_LOAD_TEXT = """\
+[sprite]
+name = "first"
+name = "reply"
+pixels = \"\"\"
+a█
+\"\"\"
+
+[colors."a"]
+red = "10, 20, 30"
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+"""
+
+
+def test_a_duplicate_key_and_a_one_field_color_are_repaired_on_load_and_reported(caplog):
+    """The loader repairs both, draws the repaired color and reports each repair by its block."""
+    with caplog.at_level(logging.WARNING):
+        sprite = sprite_from_text(text=REPAIRED_ON_LOAD_TEXT, source_name='the reply')
+
+    assert sprite.name == 'reply'
+    assert only_animation_frames(sprite)[0].get_pixel_data()[0][:3] == (10, 20, 30)
+    assert sprite.pixel_row_repairs == [
+        "text: [sprite]: 'name' was given twice; kept the last",
+        "palette: colors.a: red was '10, 20, 30'; split into red, green and blue",
+    ]
+    assert "the reply: pixel rows repaired: text: [sprite]: 'name'" in caplog.text
+    assert pixel_row_repairs_of_text(text=REPAIRED_ON_LOAD_TEXT, source_name='the reply') == tuple(
+        sprite.pixel_row_repairs
+    )
 
 
 def test_a_sprite_keeps_the_source_name_its_compile_was_keyed_by(tmp_path):

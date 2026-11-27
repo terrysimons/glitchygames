@@ -57,7 +57,7 @@ from glitchygames.sprites.pixel_utils import (
     normalize_pixel_rows,
     palette_key_problems,
 )
-from glitchygames.sprites.sprite_file_schema import SpriteFileError, validate_sprite_file
+from glitchygames.sprites.sprite_file_schema import validate_sprite_file
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
@@ -270,13 +270,15 @@ def check_values_match_the_schema(*, sprite_file: Path) -> None:
 
     """
     source_name = str(sprite_file)
-    # The document the loaders check: an older file upgraded to the current version first
-    document = parse_sprite_toml(
-        text=sprite_file.read_text(encoding='utf-8'), source_name=source_name
-    )
+    # The document the loaders check: an older file upgraded to the current version first, read
+    # strictly, so a file the loader would repair (a key given twice, a color in one field)
+    # fails here (plans/2026-11-25-sprite-cleanup.md: liberal in what we accept, never ship it)
     try:
+        document = parse_sprite_toml(
+            text=sprite_file.read_text(encoding='utf-8'), source_name=source_name
+        )
         validate_sprite_file(data=document, source_name=source_name)
-    except SpriteFileError as error:
+    except ValueError as error:
         raise AssertionError(str(error)) from error
 
 

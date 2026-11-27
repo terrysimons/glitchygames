@@ -6,7 +6,6 @@ sprite generation in the TOML format used by GlitchyGames.
 
 import logging
 import re
-import tomllib
 from typing import Any, cast
 
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
@@ -15,6 +14,7 @@ from glitchygames.sprites.sprite_text import pixel_row_repairs_of_text
 from glitchygames.sprites.sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
     SPRITE_FILE_KIND,
+    parse_toml_with_repairs,
     upgrade_sprite_document,
     write_sprite_toml,
 )
@@ -481,19 +481,38 @@ def _check_mixed_format(content: str) -> tuple[bool, str]:
     return True, ''
 
 
-def _header_or_pixel_row_problems(content: str) -> str:
-    """Check a response's ``[glitchygames]`` header, then its pixel rows.
+def _toml_problem(content: str) -> str:
+    """Return why a response is not TOML the loader can read, or ''.
+
+    The loader repairs a key given twice (``sprite_toml.parse_toml_with_repairs``, the same step
+    it runs), so that is no problem here; anything else that is not TOML is, quoting the
+    parser's error so a retry can name the line. Nothing reads a reply that is not TOML: Bitmappy's
+    own fallback parser was removed (2026-11-27) for the one reader.
 
     Returns:
-        '' when the content is not TOML (the checks before this one and the loader handle it as
-        they always have) or all is well; otherwise the header's error (a kind that is not
-        ``sprite``, a version newer than this engine reads, ...) or the pixel rows' error.
+        str: '' when the loader can parse the response, else ``'the response is not valid
+            TOML: <the parser's error>'``.
 
     """
     try:
-        document = tomllib.loads(content)
-    except tomllib.TOMLDecodeError:
-        return ''
+        parse_toml_with_repairs(text=content, source_name='the response')
+    except ValueError as error:
+        return str(error)
+    return ''
+
+
+def _header_or_pixel_row_problems(content: str) -> str:
+    """Check a response's ``[glitchygames]`` header, then its pixel rows.
+
+    Runs only on content ``_toml_problem`` passed, so the content parses (a key given twice
+    repaired, as the loader repairs it; the loader then reports that repair with the rows').
+
+    Returns:
+        '' when all is well; otherwise the header's error (a kind that is not ``sprite``, a
+        version newer than this engine reads, ...) or the pixel rows' error.
+
+    """
+    document, _ = parse_toml_with_repairs(text=content, source_name='the response')
     try:
         upgrade_sprite_document(document=document, source_name='the response')
     except ValueError as error:
@@ -556,6 +575,8 @@ def validate_ai_response(content: str, *, check_pixel_rows: bool = True) -> tupl
         _, error = _check_mixed_format(content)
     if not error and re.search(r'(red|green|blue)\s*=\s*\d+\s*,', content):
         error = 'Color values contain commas (should be separate fields)'
+    if not error:
+        error = _toml_problem(content)
     if not error and check_pixel_rows:
         error = _header_or_pixel_row_problems(content)
 

@@ -1537,6 +1537,50 @@ class TestPrepareAiContent:
         }
 
 
+class TestTheAiPathUsesTheOneReader:
+    """An AI reply is read by the engine's reader, which repairs and reports (Task 5b step 3)."""
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        "AI response repaired on load: [sprite]: 'name' was given twice; kept the last; "
+        "colors.#: red was '255, 0, 0'; split into red, green and blue",
+    )
+    def test_a_duplicate_key_and_a_one_field_color_are_repaired_and_logged(self):
+        """The written sprite is the repaired one; the log names each repair."""
+        content = (
+            '[sprite]\nname = "first"\nname = "ball"\npixels = """\n#\n"""\n\n'
+            '[colors."#"]\nred = "255, 0, 0"\n'
+        )
+        manager = AIManager(_editor())
+        manager.pending_ai_requests['id'] = AIRequestState(original_prompt='a red ball')
+
+        data = tomllib.loads(manager._prepare_ai_content('id', content))
+
+        assert data['sprite']['name'] == 'ball'
+        assert data['colors']['#'] == {'red': 255, 'green': 0, 'blue': 0}
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: the response is not valid TOML: Expected newline',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
+    def test_a_reply_that_is_not_toml_is_refused_not_guessed_at(self):
+        """Nothing guesses at text that is not TOML: it fails validation, so it is not rewritten.
+
+        In a request, that failure is what retries it, quoting the parser's error
+        (``_process_ai_response``, ``build_retry_prompt``).
+        """
+        content = '[sprite]\nname = "x" oops\n\n[colors."#"]\nred = 1\ngreen = 2\nblue = 3\n'
+        manager = AIManager(_editor())
+        manager.pending_ai_requests['id'] = AIRequestState(original_prompt='x')
+
+        assert manager._prepare_ai_content('id', content) == content
+
+
 class TestConstructTomlWithPreservedFormatting:
     """Test AIManager._construct_toml_with_preserved_formatting."""
 

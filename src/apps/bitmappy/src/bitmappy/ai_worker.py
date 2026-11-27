@@ -18,6 +18,7 @@ from glitchygames.ai import get_sprite_size_hint
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
+from glitchygames.sprites.sprite_toml import NOT_VALID_TOML
 
 from .constants import (
     AI_BASE_DELAY,
@@ -630,6 +631,14 @@ def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
             'CRITICAL: the sprite loader had to repair your sprite. Fix exactly these, so every '
             'row of a frame has one palette glyph per pixel and [colors."\u2588"] is the '
             f'transparency key (red 255, green 0, blue 255, alpha 0):\n{validation_error}'
+        )
+    elif NOT_VALID_TOML.lower() in error_lower:
+        # The parser's error, quoted as it is (validate_ai_response): nothing reads a reply that
+        # is not TOML, so the model must fix the line it names. Checked before the word rules
+        # below, which a parser's message can happen to contain
+        retry_prompt += (
+            'CRITICAL: your previous answer is not valid TOML, so nothing could read it. Fix '
+            f'exactly this error and answer with the whole sprite again:\n{validation_error}'
         )
     elif 'missing [sprite] section' in error_lower:
         retry_prompt += 'CRITICAL: You must include a [sprite] section at the beginning.'
