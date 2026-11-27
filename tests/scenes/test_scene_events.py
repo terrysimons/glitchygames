@@ -16,6 +16,11 @@ import pytest
 
 from glitchygames import events
 from glitchygames.events.base import FPSEVENT, GAMEEVENT
+from glitchygames.replay.tools.golden_traces import (
+    GoldenTraceEngine,
+    GoldenTraceSceneManager,
+    command_line,
+)
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.testing.keys import qwerty_scancode
 
@@ -215,26 +220,22 @@ class TestSceneEvents:
     @pytest.mark.expected_log(
         'ERROR', 'game.scenes', "Unregistered Event: GameEvent({'type': 32867, 'subtype': 12345})"
     )
-    def test_scene_event_handling_with_exceptions(self, caplog, mocker):
-        """A game event of an unregistered subtype is logged as an error, not raised."""
-        manager = self.scene_manager
+    def test_scene_event_handling_with_exceptions(self, caplog):
+        """A game event of an unregistered subtype is logged as an error, not raised.
 
-        class EngineWithoutGameEvents:
-            """An engine stand-in with no registered game events."""
+        On the real harness engine, running a plain scene that registered no game events.
+        """
+        manager = GoldenTraceSceneManager.install()
+        try:
+            with command_line(['--windowed', '--resolution', '64x48', '--log-level', 'warning']):
+                engine = GoldenTraceEngine(game=Scene)
+            engine.install_game(scene_class=Scene)
+            assert 12345 not in engine.registered_events
 
-            def __init__(self):
-                """Hold the options a scene manager reads and no game events."""
-                self.options = {
-                    'update_type': 'update',
-                    'fps_log_interval_ms': 1000,
-                    'target_fps': 60,
-                }
-                self.registered_events = {}
-
-        manager.game_engine = EngineWithoutGameEvents()
-
-        with caplog.at_level('ERROR'):
-            manager.on_game_event(events.GameEvent(GAMEEVENT, subtype=12345))
+            with caplog.at_level('ERROR'):
+                manager.on_game_event(events.GameEvent(GAMEEVENT, subtype=12345))
+        finally:
+            GoldenTraceSceneManager.uninstall()
 
         assert 'Unregistered Event' in caplog.text
 

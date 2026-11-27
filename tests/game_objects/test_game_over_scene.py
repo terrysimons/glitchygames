@@ -145,7 +145,7 @@ class TestGameOverIntegration:
     """Test Game Over integration with the scene manager."""
 
     def test_game_over_scene_gets_game_engine_reference(self, mocker):
-        """Switching to a Game Over scene hands it the scene manager's game engine."""
+        """A Game Over scene reaches the game engine through its scene manager."""
         scene_manager = SceneManager()
         # A stand-in engine holding only the options a scene reads from it
         game_engine = types.SimpleNamespace(
@@ -162,7 +162,8 @@ class TestGameOverIntegration:
         # Every switch sets the new scene up through _setup_new_scene
         scene_manager._setup_new_scene(game_over_scene)
 
-        assert game_over_scene.game_engine is game_engine
+        assert game_over_scene.scene_manager.game_engine is game_engine
+        assert 'game_engine' not in vars(game_over_scene)
         assert game_over_scene.text_sprite is not None  # setup() ran
 
 

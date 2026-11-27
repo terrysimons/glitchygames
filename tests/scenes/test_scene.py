@@ -1764,17 +1764,6 @@ class TestLogJitterStats:
 
         mock_log.info.assert_called()
 
-    def test_log_jitter_stats_handles_exception_gracefully(self, mocker):
-        """Test that _log_jitter_stats handles exceptions without crashing."""
-        manager = SceneManager()
-        manager.fps_log_interval_ms = 'invalid'  # type: ignore[invalid-assignment]  # Will cause ValueError in float()
-
-        mock_timer = mocker.Mock()
-        mock_timer.ns_now.return_value = 1_000_000_000
-
-        # Should not raise
-        manager._log_jitter_stats(mock_timer, wake_ns=2000, deadline_ns=1000)
-
 
 class TestLogJitterInterval:
     """Test SceneManager._log_jitter_interval() method."""
@@ -2974,7 +2963,9 @@ class TestSceneManagerCleanupAndSetup:
 
         manager._setup_new_scene(scene)
         scene.setup.assert_called_once()
-        assert scene.game_engine is manager._game_engine  # type: ignore[unresolved-attribute]
+        # The scene reaches the engine through its scene manager, not an attribute of its own
+        assert scene.scene_manager.game_engine is manager._game_engine
+        assert 'game_engine' not in vars(scene)
 
     def test_setup_new_scene_none(self):
         """Test _setup_new_scene does nothing with None scene."""

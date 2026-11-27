@@ -106,9 +106,8 @@ class TestHashableEvent:
             'key': pygame.K_SPACE,
             'mod': pygame.KMOD_CTRL,
         }
-        with pytest.raises(TypeError):
-            event_dict['key'] = pygame.K_RETURN  # type: ignore[index]
-        assert event.key == pygame.K_SPACE
+        # Read-only: a view, not the event's own dict, so no write reaches the event
+        assert isinstance(event_dict, types.MappingProxyType)
 
     def test_hashable_event_item_access(self):
         """Test HashableEvent item access methods."""
@@ -198,12 +197,6 @@ class TestHashableEvent:
         event = HashableEvent(type=1, data='test')
         assert event['type'] == 1
         assert event['data'] == 'test'
-
-    def test_hashable_event_init_without_type(self):
-        """Test HashableEvent.__init__ without type parameter."""
-        # Test HashableEvent initialization without type (should raise TypeError)
-        with pytest.raises(TypeError):
-            HashableEvent()  # type: ignore[missing-argument]
 
     def test_hashable_event_delattr(self):
         """Attribute and item deletion are refused: the field stays."""
@@ -1031,11 +1024,6 @@ class TestResourceManager:
         assert hasattr(resource_manager, 'proxies')
         assert isinstance(resource_manager.proxies, list)
 
-    def test_resource_manager_init_without_game(self):
-        """Test ResourceManager.__init__ without game parameter."""
-        with pytest.raises(TypeError):
-            ResourceManager()  # type: ignore[missing-argument]
-
     def test_resource_manager_register(self):
         """Test ResourceManager.register method."""
         resource_manager = ResourceManager(game=GameWithOptions(options={}))
@@ -1365,15 +1353,6 @@ class TestEventSystemUtilities:
         # Should raise UnhandledEventError
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
             unhandled_event(game, event)
-
-    def test_unhandled_event_without_game_options_is_silent(self, mocker):
-        """A game without an options dict (a standalone stub) neither raises nor logs."""
-        game_without_options = object()
-        mock_log = mocker.patch('glitchygames.events.base.LOG')
-
-        unhandled_event(game_without_options, KeyEvent(pygame.KEYDOWN, key=pygame.K_a))
-
-        assert mock_log.mock_calls == []
 
     def test_unhandled_event_with_missing_options(self, mocker):
         """Test unhandled_event with missing options."""

@@ -2,13 +2,12 @@
 
 Real scenes (a gameplay scene that pauses as PaddleSlap does, and the real PauseScene) run on
 the real SceneManager and draw onto the real display. The gameplay scene is a stand-in, so the
-engine's tests import no game; the game engine is one too: PauseScene reads two things from it
-(its options and its game), so a namespace holding them takes its place.
+engine's tests import no game; it runs on the real harness engine (GoldenTraceEngine), installed as
+GameEngine.start() installs a game, so PauseScene reads the engine's own options and running game.
 """
 
 import logging
 import re
-import types
 from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
@@ -16,8 +15,12 @@ import pytest
 
 from glitchygames import events
 from glitchygames.checks import MissingValueError, required
-from glitchygames.engine import RunningGame
 from glitchygames.input import ActionMap
+from glitchygames.replay.tools.golden_traces import (
+    GoldenTraceEngine,
+    GoldenTraceSceneManager,
+    command_line,
+)
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.testing.keys import qwerty_scancode
@@ -66,12 +69,8 @@ class Game(Scene):
             super().on_key_up_event(event)
 
 
-ENGINE_OPTIONS = {
-    'update_type': 'update',
-    'fps_refresh_rate': 1,
-    'target_fps': 60,
-    'fps_log_interval_ms': 1000.0,
-}
+# The harness engine's command line: a small window, quiet logs
+ENGINE_ARGUMENTS = ['--windowed', '--resolution', '64x48', '--log-level', 'warning']
 
 
 @pytest.fixture(autouse=True)
@@ -88,27 +87,37 @@ def isolated_scene_manager(mocker, tmp_path):
         'glitchygames.state.manager.get_save_directory',
         side_effect=lambda app_name: tmp_path / app_name,
     )
-    SceneManager._reset()
-    yield SceneManager()
-    SceneManager._reset()
+    yield GoldenTraceSceneManager.install()
+    GoldenTraceSceneManager.uninstall()
     pygame.event.clear(eventtype=pygame.QUIT)
 
 
-def _engine_for(game: Scene) -> types.SimpleNamespace:
-    """Return a stand-in game engine holding the options and the running game PauseScene reads.
-
-    As a real engine holds them: ``game`` is the scene's class, ``running_game`` the scene built
-    from it (glitchygames/engine/running_game.py).
+def _start_game(scene_manager: SceneManager) -> tuple[GoldenTraceEngine, Game]:
+    """Start the game on the harness engine, as GameEngine.start() does: its scene is active.
 
     Returns:
-        types.SimpleNamespace: The engine stand-in.
+        tuple[GoldenTraceEngine, Game]: The engine and its running game's scene.
 
     """
-    return types.SimpleNamespace(
-        options=dict(ENGINE_OPTIONS),
-        game=type(game),
-        running_game=RunningGame(game_class=type(game), instance=game),
-    )
+    with command_line(ENGINE_ARGUMENTS):
+        engine = GoldenTraceEngine(game=Game)
+    engine.install_game(scene_class=Game)
+    game = scene_manager.active_scene
+    assert isinstance(game, Game)
+    return engine, game
+
+
+def _switch_to_the_pause_scene(scene_manager: SceneManager) -> PauseScene:
+    """Switch from the active scene to a new pause scene, which then has it as the paused one.
+
+    Returns:
+        PauseScene: The active pause scene, set up.
+
+    """
+    scene_manager.switch_to_scene(PauseScene())
+    pause_scene = scene_manager.active_scene
+    assert isinstance(pause_scene, PauseScene)
+    return pause_scene
 
 
 def _key_event(*, event_type: int, key: int) -> events.KeyEvent:
@@ -174,9 +183,7 @@ def _paused_game(scene_manager: SceneManager) -> tuple[Game, PauseScene]:
         tuple[Game, PauseScene]: The paused game and the active pause scene.
 
     """
-    game = Game(options={})
-    scene_manager.game_engine = _engine_for(game)
-    scene_manager.switch_to_scene(game)
+    _engine, game = _start_game(scene_manager)
     _press_and_release(game, pygame.K_SPACE)
     assert isinstance(game.next_scene, PauseScene), 'Expected the pause scene to be requested'
     scene_manager.switch_to_scene(game.next_scene)
@@ -191,9 +198,7 @@ class TestPauseScreen:
     @pytest.mark.draws_frames
     def test_pause_screen_triggered_on_spacebar(self, isolated_scene_manager):
         """SPACE pressed and released during gameplay requests the pause scene."""
-        game = Game(options={})
-        isolated_scene_manager.game_engine = _engine_for(game)
-        isolated_scene_manager.switch_to_scene(game)
+        _engine, game = _start_game(isolated_scene_manager)
         assert isolated_scene_manager.active_scene is game
 
         _press_and_release(game, pygame.K_SPACE)
@@ -216,22 +221,15 @@ class TestPauseScreen:
         _draw_the_active_scene(isolated_scene_manager)
         LOG.info('Pause screen resume properly detected')
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
-    )
     @pytest.mark.draws_frames
-    def test_pause_screen_gets_game_engine_reference(self, isolated_scene_manager):
-        """Switching to the pause scene hands it the scene manager's game engine."""
-        game = Game(options={})
-        game_engine = _engine_for(game)
-        isolated_scene_manager.game_engine = game_engine
-        isolated_scene_manager.switch_to_scene(game)
-        pause_scene = PauseScene()
+    def test_pause_screen_reads_the_engine_through_its_scene_manager(self, isolated_scene_manager):
+        """The pause scene finds the engine on its scene manager and shows the running game."""
+        engine, game = _start_game(isolated_scene_manager)
 
-        # Every switch sets the new scene up through _setup_new_scene
-        isolated_scene_manager._setup_new_scene(pause_scene)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
-        assert pause_scene.game_engine is game_engine
+        assert pause_scene.scene_manager.game_engine is engine
+        assert engine.running_game.instance is game
         assert pause_scene.overlay is not None  # setup() ran and built the overlay
         _draw_the_active_scene(isolated_scene_manager)
         LOG.info('Pause screen gets game engine reference properly')
@@ -268,24 +266,6 @@ class TestPauseScreenIntegration:
 class TestPauseSceneBehaviour:
     """The pause scene's own setup fallback, key handling and focus auto-resume."""
 
-    @staticmethod
-    def _pause_scene_after(scene_manager: SceneManager, previous_scene: Scene | None):
-        """Make previous_scene (if any) then a new PauseScene the active scene.
-
-        Returns:
-            PauseScene: The active pause scene, set up.
-
-        """
-        engine_game = Scene()
-        engine_game.screen_width = 64
-        engine_game.screen_height = 48
-        scene_manager.game_engine = _engine_for(engine_game)
-        if previous_scene is not None:
-            scene_manager.switch_to_scene(previous_scene)
-        pause_scene = PauseScene()
-        scene_manager.switch_to_scene(pause_scene)
-        return pause_scene
-
     @pytest.mark.expected_log(
         'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
     )
@@ -293,9 +273,15 @@ class TestPauseSceneBehaviour:
     def test_setup_without_a_previous_scene_warns_and_uses_a_black_backdrop(
         self, isolated_scene_manager, caplog
     ):
-        """With nothing paused, setup warns and still builds an overlay of the screen's size."""
+        """With nothing paused, setup warns and still builds an overlay of the screen's size.
+
+        A real pause always has the paused game as the previous scene; the game's own switch had
+        none before it, so setting the pause scene up straight after the start reaches the fallback.
+        """
+        _start_game(isolated_scene_manager)
+        pause_scene = PauseScene()
         with caplog.at_level(logging.WARNING):
-            pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=None)
+            isolated_scene_manager._setup_new_scene(pause_scene)
 
         assert 'No previous scene found' in caplog.text
         assert pause_scene.overlay is not None
@@ -308,14 +294,13 @@ class TestPauseSceneBehaviour:
         assert pause_scene.debug_subject is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
-    )
+    @pytest.mark.draws_frames
     def test_setup_without_a_game_engine_stops(self, isolated_scene_manager):
         """The pause overlay shows the running game, which only a game engine knows.
 
         A pause screen runs only inside a running game, so a missing engine is a bug.
         """
+        _start_game(isolated_scene_manager)
         isolated_scene_manager.game_engine = None
 
         with pytest.raises(
@@ -323,13 +308,11 @@ class TestPauseSceneBehaviour:
         ):
             isolated_scene_manager.switch_to_scene(PauseScene())
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
-    )
     @pytest.mark.draws_frames
     def test_escape_quits(self, isolated_scene_manager):
         """ESC on the pause screen quits: the scene manager posts QUIT to the real queue."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=None)
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
         pause_scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE))
@@ -337,16 +320,14 @@ class TestPauseSceneBehaviour:
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
-    )
     @pytest.mark.draws_frames
     def test_other_key_down_goes_to_the_base_scene(self, isolated_scene_manager):
         """A key other than SPACE or ESC (here Q) reaches the base scene: no quit on the press.
 
         The base scene quits on Q's release (BUGS.md #203: its press set a dead flag).
         """
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=None)
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
         pause_scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_q))
@@ -355,10 +336,11 @@ class TestPauseSceneBehaviour:
         assert pause_scene._space_pressed is False
         _draw_the_active_scene(isolated_scene_manager)
 
+    @pytest.mark.draws_frames
     def test_space_release_after_press_resumes_the_paused_scene(self, isolated_scene_manager):
         """SPACE down then up switches back to the scene that was paused."""
-        paused_game = Scene()
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=paused_game)
+        _engine, paused_game = _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
         _press_and_release(pause_scene, pygame.K_SPACE)
 
@@ -368,7 +350,8 @@ class TestPauseSceneBehaviour:
     @pytest.mark.draws_frames
     def test_space_release_without_a_press_does_not_resume(self, isolated_scene_manager):
         """A SPACE release whose press the pause scene never saw does not resume."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
         pause_scene.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE))
 
@@ -378,7 +361,8 @@ class TestPauseSceneBehaviour:
     @pytest.mark.draws_frames
     def test_focus_gained_right_after_pausing_does_not_resume(self, isolated_scene_manager):
         """The focus pair the scene switch itself causes (within 0.5 s) is ignored."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pause_scene.dt_timer = 0.5
 
         pause_scene.on_window_focus_gained_event(events.WindowEvent(pygame.WINDOWFOCUSGAINED))
@@ -386,10 +370,11 @@ class TestPauseSceneBehaviour:
         assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
+    @pytest.mark.draws_frames
     def test_focus_gained_later_resumes_the_paused_scene(self, isolated_scene_manager):
         """Regaining window focus more than 0.5 s after pausing resumes the game."""
-        paused_game = Scene()
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=paused_game)
+        _engine, paused_game = _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pause_scene.dt_timer = 0.51
 
         pause_scene.on_window_focus_gained_event(events.WindowEvent(pygame.WINDOWFOCUSGAINED))
@@ -400,28 +385,15 @@ class TestPauseSceneBehaviour:
 class TestPauseSceneGamepad:
     """A gamepad resumes or quits from the pause screen (BUGS.md #209 item 10)."""
 
-    @staticmethod
-    def _pause_scene_after(scene_manager: SceneManager, previous_scene: Scene) -> PauseScene:
-        """Make the pause scene the active scene, with previous_scene as the one paused.
-
-        Returns:
-            PauseScene: The set-up pause scene.
-
-        """
-        scene_manager.game_engine = _engine_for(game=previous_scene)
-        scene_manager.switch_to_scene(previous_scene)
-        pause_scene = PauseScene()
-        scene_manager.switch_to_scene(pause_scene)
-        return pause_scene
-
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A])
     def test_start_or_a_released_after_its_press_resumes(
         self, isolated_scene_manager, layer, button
     ):
         """Start or A, pressed and released on the pause screen, resumes the paused game."""
-        paused_game = Scene()
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=paused_game)
+        _engine, paused_game = _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
         _gamepad_button(pause_scene, layer=layer, button=button, pressed=True)
         assert isolated_scene_manager.active_scene is pause_scene
@@ -435,7 +407,8 @@ class TestPauseSceneGamepad:
         self, isolated_scene_manager, layer
     ):
         """The release of the Start press that paused the game must not resume it at once."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
         _gamepad_button(
             pause_scene, layer=layer, button=pygame.CONTROLLER_BUTTON_START, pressed=False
@@ -449,7 +422,8 @@ class TestPauseSceneGamepad:
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK])
     def test_b_or_back_quits(self, isolated_scene_manager, layer, button):
         """B or Back quits on its press, as ESC does: one QUIT event."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
         _gamepad_button(pause_scene, layer=layer, button=button, pressed=True)
@@ -461,7 +435,8 @@ class TestPauseSceneGamepad:
     @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
     def test_another_button_does_nothing(self, isolated_scene_manager, layer):
         """Any other button neither resumes nor quits."""
-        pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
         _gamepad_button(pause_scene, layer=layer, button=pygame.CONTROLLER_BUTTON_X, pressed=True)

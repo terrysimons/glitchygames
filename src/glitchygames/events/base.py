@@ -334,12 +334,7 @@ def unhandled_event(
         UnhandledEventError: If no_unhandled_events is enabled and the event is not handled.
 
     """
-    raw_options = getattr(game, 'options', None)
-    if not isinstance(raw_options, dict):
-        # No options available (standalone stub without game context) — silently skip
-        return
-
-    options: dict[str, Any] = cast('dict[str, Any]', raw_options)
+    options = game.options
     no_unhandled_events: bool | None = options.get('no_unhandled_events')
 
     # Always raise if configured to treat unhandled events as errors

@@ -1768,14 +1768,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         # Cast timer to Any since it has dynamic methods (ns_now, etc.)
         timer_any: Any = timer
-        try:
-            jitter_ns = max(0, int(wake_ns - deadline_ns))
-            # Log every fps_log_interval_ms
-            interval_ns = int(float(self.fps_log_interval_ms) * 1_000_000)
-            now_ns: int = timer_any.ns_now()
-        except (ValueError, TypeError, AttributeError) as jitter_error:
-            LOG.debug('Jitter logging error: %s', jitter_error)
-            return
+        jitter_ns = max(0, int(wake_ns - deadline_ns))
+        # Log every fps_log_interval_ms
+        interval_ns = int(float(self.fps_log_interval_ms) * 1_000_000)
+        now_ns: int = timer_any.ns_now()
         buf = self._jitter_samples
         if not buf:
             # The first sample starts the first interval
@@ -3007,9 +3003,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
-            # Ensure the new scene has access to the game engine (a bare SceneManager has none)
-            if self.game_engine:
-                next_scene.game_engine = self.game_engine  # type: ignore[attr-defined] # ty: ignore[invalid-assignment]
             # A press recorded before the scene was left (an ESC that paused it, released in
             # the pause scene) must not let a later release quit
             next_scene.forget_key_presses()

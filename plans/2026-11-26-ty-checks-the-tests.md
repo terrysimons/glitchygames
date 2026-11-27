@@ -231,3 +231,22 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
       leftover; removing it would change those two tests.
     - `fps_log_interval_ms = 'invalid'` (`test_scene.py` 1770): a defensive branch in
       `_log_jitter_stats` for an int that is a string.
+- 2026-11-27, the 12 left cleared (the owner's yes): `tests/events` and `tests/scenes` each have 0
+  findings. Leaving ty's exclude list waits for the owner's yes.
+  - Removed, unreachable from real code, with the tests that existed only for them:
+    `unhandled_event`'s "standalone stub" branch (every caller is a Scene or engine with an
+    `options` dict; added in #87 with no other reason) and its test; `_log_jitter_stats`'s
+    `except (ValueError, TypeError, AttributeError)` (the option is parsed as a float and every
+    timer has `ns_now`; #71) and its test; the tests of Python's own TypeError for
+    `HashableEvent()` and `ResourceManager()`; the second-proxy test and its `_ForwardingProxy`
+    (`GameEventManager` holds one `GameEventProxy`, a singleton, so a second game can't be added).
+  - The read-only `event.dict` is now checked as a `MappingProxyType`, not by writing to it.
+  - `_setup_new_scene` no longer sets `scene.game_engine` (no reader; scenes read
+    `scene_manager.game_engine`); its tests in `test_scene.py` and
+    `tests/game_objects/test_game_over_scene.py` check the scene manager's engine and that the
+    scene holds none of its own.
+  - The pause and unregistered-game-event tests run on a real `GoldenTraceEngine` with the game
+    installed; the four "No previous scene found" declarations went with the stand-in setups.
+    One test still deliberately reaches that warning
+    (`test_setup_without_a_previous_scene_warns_and_uses_a_black_backdrop`): PauseScene's
+    fallback for no paused scene, which real play never reaches either, kept for the owner.

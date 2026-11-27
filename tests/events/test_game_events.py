@@ -201,45 +201,10 @@ class TestGameEventManager:
 
         assert game.received == [(handler_name, event)]
 
-    @pytest.mark.parametrize('handler_name', GAME_EVENT_HANDLER_NAMES)
-    def test_manager_forwards_to_every_proxy(self, handler_name):
-        """With several proxies, the manager forwards the event to each of them in turn."""
-        first_game = GameEventRecorder()
-        second_game = GameEventRecorder()
-        manager = GameEventManager(game=first_game)
-        first_proxy = manager.proxies[0]
-        # GameEventProxy is a singleton (ResourceManager), so the second proxy is a plain
-        # object with the same forwarding contract
-        second_proxy = _ForwardingProxy(game=second_game)
-        manager.proxies = [first_proxy, second_proxy]
-        event = HashableEvent(pygame.USEREVENT)
-
-        getattr(manager, handler_name)(event)
-
-        assert first_game.received == [(handler_name, event)]
-        assert second_game.received == [(handler_name, event)]
-
     def test_args(self):
         parser = argparse.ArgumentParser()
         result = GameEventManager.args(parser)
         assert result is parser
-
-
-class _ForwardingProxy:
-    """A proxy that forwards any game event handler call to its game by keyword."""
-
-    def __init__(self, *, game):
-        """Wrap the game."""
-        self.game = game
-
-    def __getattr__(self, attribute_name):
-        if attribute_name in GAME_EVENT_HANDLER_NAMES:
-
-            def forward(event):
-                getattr(self.game, attribute_name)(event=event)
-
-            return forward
-        raise AttributeError(attribute_name)
 
 
 class TestGameEventManagerArgs:
