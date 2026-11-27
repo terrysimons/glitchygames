@@ -204,9 +204,11 @@ class EditorLoop:
             frame = SpriteFrame(surface=pygame.Surface(size, pygame.SRCALPHA))
             frame.set_pixel_data(pixels)
             frames.append(frame)
-            onion.onion_skinning_enabled.setdefault(canvas.current_animation, {})[
-                len(frames) - 1
-            ] = True
+        # Through the manager, so the marks are on these frames (it follows the sprite's frames,
+        # and a mark written straight into its dict would land on frames it has not seen)
+        marks = onion.get_animation_onion_state(canvas.current_animation)
+        marks.update(dict.fromkeys(range(len(frames) - ONION_FRAMES, len(frames)), True))
+        onion.set_animation_onion_state(canvas.current_animation, marks)
         canvas.dirty = 1
         for _ in range(WARM_UP_FRAMES):
             self.manager.run_frame()
@@ -218,7 +220,7 @@ class EditorLoop:
         canvas = self.canvas
         frames = canvas.animated_sprite.frames[canvas.current_animation]
         del frames[-ONION_FRAMES:]
-        get_onion_skinning_manager().onion_skinning_enabled.pop(canvas.current_animation, None)
+        get_onion_skinning_manager().set_animation_onion_state(canvas.current_animation, {})
         canvas.dirty = 1
         self.manager.run_frame()
 

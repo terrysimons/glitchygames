@@ -11,6 +11,7 @@ frame) subclass ``RunningEditor`` for their own steps and open it with ``running
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from typing import TYPE_CHECKING
 
 import pygame
@@ -20,6 +21,8 @@ if TYPE_CHECKING:
 
 # Idle frames that leave a running editor with nothing marked to redraw
 IDLE_FRAMES = 5
+# Hex digits of a screen digest: enough to tell two pictures apart in a test
+SCREEN_DIGEST_LENGTH = 16
 
 
 class RunningEditor:
@@ -68,6 +71,10 @@ class RunningEditor:
             canvas.rect.y + y,
         ))
         return (red, green, blue)
+
+    def canvas_screen_digest(self) -> str:
+        """A short digest of the screen over the canvas, to compare without printing its bytes."""
+        return hashlib.sha256(self.canvas_screen_bytes()).hexdigest()[:SCREEN_DIGEST_LENGTH]
 
     def canvas_screen_bytes(self) -> bytes:
         """The screen's RGB bytes over the canvas's rectangle (what the player sees of it)."""

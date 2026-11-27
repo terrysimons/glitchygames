@@ -294,7 +294,7 @@ flowchart TD
         BES -->|"Ctrl+C / Ctrl+V"| COPY["Copy / paste frame"]
         BES -->|"Ctrl+Shift+Arrow"| PAN["Pan the frame's pixels"]
         BES -->|"Arrow keys, 0-9, Space"| CANVAS["AnimatedCanvasSprite.handle_keyboard_event()"]
-        BES -->|"O key"| ONION["toggle_global_onion_skinning_at_frame(): on with none marked marks 3 frames"]
+        BES -->|"O key"| ONION["toggle_global_onion_skinning_at_frame(): on with none marked by hand marks 3 frames"]
         BES -->|"E key"| ERASER["toggle_eraser(): painting leaves the transparency key"]
         BES -->|"M held"| BACKDROP["show_transparency_as_magenta(): magenta, not checks (display only)"]
 
@@ -436,7 +436,12 @@ alpha times the onion translucency, by the same rule as every canvas pixel (`dra
 overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
 dialog, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
 onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: every frame but the first
-marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too.
+marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too. The
+onion manager then follows the sprite's frames (`OnionSkinningManager.follow_frames`): before every
+read or change it moves the marks to where their frames are now, so a frame inserted, deleted or
+moved by any code keeps its own mark and takes no other's. Each mark knows whether the user set it
+(Shift+click, a controller's Y) or a default did (opening a sprite, O's window); O recomputes its
+3-frame window only when no mark is the user's.
 While M is held, transparency shows as magenta instead of the checkerboard
 (`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
 `checkerboard_surface` reads): each press and release repaints the canvas (twice in its frame:

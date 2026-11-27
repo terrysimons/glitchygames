@@ -3,6 +3,7 @@
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -312,6 +313,96 @@ EVERY_POSITION = [
 ]
 
 
+class _Frames:
+    """A stand-in edited sprite: each animation's live list of frames (what the editor changes)."""
+
+    def __init__(self, count: int) -> None:
+        self.walk: list[object] = [object() for _ in range(count)]
+
+    @property
+    def animations(self) -> dict[str, list[object]]:
+        return {'walk': self.walk}
+
+
+def _following_manager(*, count: int, marked: set[int]) -> tuple[OnionSkinningManager, _Frames]:
+    """Return a manager following a stand-in sprite's frames, the given frames marked by hand."""
+    manager = OnionSkinningManager()
+    frames = _Frames(count)
+    manager.follow_frames(source=frames)
+    for frame in sorted(marked):
+        manager.toggle_frame_onion_skinning('walk', frame)
+    return manager, frames
+
+
+def _marked(manager: OnionSkinningManager) -> set[int]:
+    return {frame for frame, on in manager.get_animation_onion_state('walk').items() if on}
+
+
+class TestMarksFollowTheirFrames:
+    """Whatever changes the frame list, each mark stays on its frame (by identity)."""
+
+    def test_an_inserted_frame_takes_no_mark_and_shifts_none(self):
+        manager, frames = _following_manager(count=4, marked={1, 3})
+
+        frames.walk.insert(0, object())
+
+        assert _marked(manager) == {2, 4}
+
+    def test_a_deleted_frame_takes_its_mark_and_leaves_the_others(self):
+        manager, frames = _following_manager(count=4, marked={1, 3})
+
+        del frames.walk[1]
+
+        assert _marked(manager) == {2}
+
+    def test_a_moved_frame_takes_its_mark_with_it(self):
+        manager, frames = _following_manager(count=4, marked={0})
+
+        frames.walk.insert(3, frames.walk.pop(0))
+
+        assert _marked(manager) == {3}
+
+    def test_a_frame_replaced_in_place_keeps_the_mark_there(self):
+        """A frame put in place of one that is gone (a PNG dropped on a thumbnail): same mark."""
+        manager, frames = _following_manager(count=3, marked={1})
+
+        frames.walk[1] = object()
+
+        assert _marked(manager) == {1}
+
+    def test_hand_marks_follow_too_so_o_keeps_them(self):
+        """A hand mark moved by an insert is still the user's: O does not apply its window."""
+        manager, frames = _following_manager(count=4, marked={3})
+        frames.walk.insert(0, object())
+        manager.global_onion_skinning_enabled = False
+
+        manager.toggle_global_onion_skinning_at_frame(
+            animation='walk', current_frame=0, frame_count=len(frames.walk)
+        )
+
+        assert _marked(manager) == {4}
+
+    def test_o_replaces_default_marks_with_its_window_over_the_frames_now(self):
+        """Defaults only (as a load sets): O recomputes the window from the frame count now."""
+        manager, frames = _following_manager(count=1, marked=set())
+        manager.set_animation_onion_state('walk', {0: True})
+        frames.walk.extend(object() for _ in range(4))
+        manager.global_onion_skinning_enabled = False
+
+        manager.toggle_global_onion_skinning_at_frame(
+            animation='walk', current_frame=4, frame_count=len(frames.walk)
+        )
+
+        assert _marked(manager) == {2, 3, 4}
+
+    def test_a_manager_following_no_sprite_keeps_marks_by_index(self):
+        """Without follow_frames (no edited sprite) marks stay where they were set."""
+        manager = OnionSkinningManager()
+        manager.toggle_frame_onion_skinning('walk', 2)
+
+        assert _marked(manager) == {2}
+
+
 class TestTheDefaultOnionWindow:
     """O with no frame marked marks three frames around the current one (the owner, 2026-11-26).
 
@@ -498,6 +589,55 @@ class _RunningEditor(RunningEditor):
     def frame_count(self) -> int:
         return len(self.scene.canvas.animated_sprite.frames[self.animation])
 
+    @property
+    def film_strip_events(self):
+        """The current animation's film strip event handler (what its tabs and buttons call)."""
+        widget = self.scene.film_strip_sprites[self.animation].film_strip_widget
+        return widget.event_handler
+
+    def frame_at(self, index: int):
+        return self.scene.canvas.animated_sprite.frames[self.animation][index]
+
+    def insert_frame(self, index: int) -> None:
+        """Insert a blank frame before a frame, as its film strip tab does, then let it settle."""
+        self.film_strip_events.insert_frame_at_tab(
+            SimpleNamespace(insertion_type='before', target_frame_index=index)
+        )
+        self.settle()
+
+    def add_frame_after(self, index: int, pixel: int) -> None:
+        """Add a frame after a frame, as its tab does, painted with one pixel so its onion shows."""
+        self.film_strip_events.insert_frame_at_tab(
+            SimpleNamespace(insertion_type='after', target_frame_index=index)
+        )
+        added = self.frame_at(index + 1)
+        pixels = list(added.pixels)
+        pixels[pixel] = WALK_COLOR
+        added.set_pixel_data(pixels)
+        self.settle()
+
+    def delete_frame(self, index: int) -> None:
+        """Delete a frame, as its film strip removal button does, then let it settle."""
+        self.film_strip_events.remove_frame(self.animation, index)
+        self.settle()
+
+    def move_frame(self, old_index: int, new_index: int) -> None:
+        """Move a frame to another place, through the editor's frame reorder command."""
+        from bitmappy.history.commands import FrameReorderCommand
+
+        assert FrameReorderCommand(
+            editor=self.scene,
+            old_index=old_index,
+            new_index=new_index,
+            animation_name=self.animation,
+        ).execute()
+        self.settle()
+
+    def shift_click(self, index: int) -> None:
+        """Mark or unmark a frame by hand, as a Shift+click on its thumbnail does."""
+        self.film_strip_events.toggle_onion_skinning(self.animation, index)
+        self.settle()
+
     def marked_frames(self) -> set[int]:
         state = get_onion_skinning_manager().get_animation_onion_state(self.animation)
         return {frame for frame, marked in state.items() if marked}
@@ -606,35 +746,37 @@ class TestOpeningASpriteInTheEditor:
         """What O shows or hides reaches the screen, not only the canvas's image."""
         editor = running_editor
         editor.open_file(FLAME)
-        with_layers = editor.canvas_screen_bytes()
+        with_layers = editor.canvas_screen_digest()
 
         editor.press_o()
-        without_layers = editor.canvas_screen_bytes()
+        without_layers = editor.canvas_screen_digest()
         editor.press_o()
 
         assert without_layers != with_layers
-        assert editor.canvas_screen_bytes() == with_layers
+        assert editor.canvas_screen_digest() != without_layers
 
     def test_the_onion_fader_changes_the_screen(self, running_editor):
         """The MasterHUB onion fader's new translucency reaches the screen in its frame."""
         editor = running_editor
         editor.open_file(FLAME)
-        half = editor.canvas_screen_bytes()
+        half = editor.canvas_screen_digest()
 
         editor.scene.set_onion_skin_transparency(1.0)
         editor.run_frame()
 
-        assert editor.canvas_screen_bytes() != half
+        assert editor.canvas_screen_digest() != half
 
-    def test_o_with_frames_marked_leaves_the_marks(self, running_editor):
-        """Off then on again: the loaded sprite's marks are as they were."""
+    def test_o_with_frames_marked_by_hand_leaves_the_marks(self, running_editor):
+        """Off then on again: frames the user marked are as they were, the window not applied."""
         editor = running_editor
         editor.open_file(FLAME)
+        get_onion_skinning_manager().set_animation_onion_state(editor.animation, {})
+        editor.shift_click(3)
 
         editor.press_o()
         editor.press_o()
 
-        assert editor.marked_frames() == {1, 2, 3}
+        assert editor.marked_frames() == {3}
 
     @pytest.mark.parametrize('current_frame', range(8))
     def test_o_with_no_frame_marked_marks_three_frames_and_shows_them(
@@ -654,6 +796,86 @@ class TestOpeningASpriteInTheEditor:
         )
         assert len(editor.marked_frames()) == DEFAULT_ONION_WINDOW_FRAMES
         assert editor.onion_pixels_shown() > 0
+
+
+@pytest.mark.draws_frames
+class TestOnionMarksFollowTheirFrames:
+    """Marks stay on their frames, and O recomputes marks it or a load made, never the user's."""
+
+    def test_o_on_the_startup_canvas_then_three_frames_added_marks_three(self, running_editor):
+        """The owner's case: O, O on the 1-frame canvas, add 3 frames, O, O: three marked, shown."""
+        editor = running_editor
+        editor.settle()
+        editor.press_o()
+        editor.press_o()
+        for added in range(3):
+            editor.add_frame_after(added, pixel=added + 1)
+        assert editor.frame_count == 4
+
+        editor.press_o()
+        editor.press_o()
+
+        assert editor.marked_frames() == default_onion_window(
+            current_frame=editor.scene.canvas.current_frame, frame_count=editor.frame_count
+        )
+        assert len(editor.marked_frames()) == DEFAULT_ONION_WINDOW_FRAMES
+        assert editor.onion_pixels_shown() > 0
+
+    def test_a_loaded_sprites_marks_are_replaced_by_the_window_on_o(self, running_editor, tmp_path):
+        """A load's marks are defaults: O off and on marks the 3-frame window at this frame."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+        editor.select_frame(4)
+
+        editor.press_o()
+        editor.press_o()
+
+        assert editor.marked_frames() == {3, 4, 5}
+
+    def test_inserting_a_frame_before_marked_frames_keeps_the_marks_on_them(
+        self, running_editor, tmp_path
+    ):
+        """Every frame but the first marked; a frame inserted first: the same frames stay marked."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+        marked_before = {id(editor.frame_at(index)) for index in editor.marked_frames()}
+
+        editor.insert_frame(0)
+
+        assert editor.marked_frames() == set(range(2, WALK_FRAMES + 1))
+        assert {id(editor.frame_at(index)) for index in editor.marked_frames()} == marked_before
+
+    def test_deleting_a_frame_keeps_the_other_frames_marks(self, running_editor, tmp_path):
+        """The unmarked first frame deleted: every frame left was marked, and still is."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+
+        editor.delete_frame(0)
+
+        assert editor.marked_frames() == set(range(WALK_FRAMES - 1))
+
+    def test_moving_a_frame_moves_its_mark(self, running_editor, tmp_path):
+        """The unmarked first frame moved to index 3: index 3 is unmarked, every other marked."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+
+        editor.move_frame(0, 3)
+
+        assert editor.marked_frames() == set(range(WALK_FRAMES)) - {3}
+
+    def test_a_frame_marked_by_hand_is_never_replaced_by_the_window(self, running_editor, tmp_path):
+        """A hand mark on frame 6 survives O off and on at frame 0, and frames moving under it."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+        get_onion_skinning_manager().set_animation_onion_state(editor.animation, {})
+        editor.shift_click(6)
+
+        editor.press_o()
+        editor.press_o()
+        assert editor.marked_frames() == {6}
+        editor.insert_frame(0)
+
+        assert editor.marked_frames() == {7}
 
 
 # Every Bitmappy slot, with the check that proves its values never leak between contexts: the

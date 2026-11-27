@@ -137,10 +137,13 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **Ctrl+C / Ctrl+V**: Copy / paste the selected frame
 - **Ctrl+Shift+Arrow Keys**: Pan the canvas
 - **O**: Toggle onion skinning on/off. Turning it on with no frame of the current animation
-  marked marks three frames holding the current one (the current and next two on the first frame,
-  the one before and after in the middle, the two before on the last); fewer than three frames
-  marks them all. With frames marked, O only shows or hides them
-- **Shift+click** a film strip frame: mark or unmark it as an onion layer (opening or dropping a
+  marked by hand marks three frames holding the current one, in place of the marks opening a
+  sprite or O made (the current and next two on the first frame, the one before and after in the
+  middle, the two before on the last); fewer than three frames marks them all. With frames marked
+  by hand, O only shows or hides them. Marks stay on their frames when frames are added, deleted
+  or moved
+- **Shift+click** a film strip frame: mark or unmark it as an onion layer by hand, which O keeps
+  (Y in Film Strip Mode does the same for the selected frame; opening or dropping a
   sprite marks every frame but the first; a new canvas marks none). Right-click picks up the
   frame's color instead
 - **E**: Toggle the eraser (painting leaves transparent pixels)

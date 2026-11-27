@@ -1608,18 +1608,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Start the canvas sprite's onion skinning afresh, as every opened or new sprite does.
 
         Every frame but the first of each animation is marked and onion skinning is turned on;
-        no mark of a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``). File >
+        no mark of a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``), and the
+        marks follow this sprite's frames (``follow_frames``). File >
         Load, the Load dialog, a dropped file or PNG and an AI sprite all finish here
         (``_finalize_sprite_loading``); a new canvas calls it too.
         """
         from .onion_skinning import get_onion_skinning_manager
 
-        get_onion_skinning_manager().reset_for_sprite(
+        onion_manager = get_onion_skinning_manager()
+        onion_manager.reset_for_sprite(
             frame_counts={
                 animation: len(frames)
                 for animation, frames in self.animated_sprite.animations.items()
             }
         )
+        # Marks stay on their frames whatever inserts, deletes or moves frames from here on
+        onion_manager.follow_frames(source=self.animated_sprite)
 
     def _finalize_sprite_loading(self, loaded_sprite: AnimatedSprite, filename: str) -> None:
         """Finalize sprite loading process.
