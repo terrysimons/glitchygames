@@ -707,6 +707,19 @@ def test_more_colors_than_glyphs_is_refused_with_the_count():
     assert isinstance(refusal.value, ValueError)
 
 
+def test_an_opaque_magenta_counts_as_a_color_toward_the_limit():
+    """Opaque magenta is a visible color with its own glyph, so it counts like any other."""
+    full = distinct_color_surface(color_count=len(SPRITE_GLYPHS))
+    with_magenta = pygame.Surface((len(SPRITE_GLYPHS) + 1, 1), pygame.SRCALPHA)
+    with_magenta.blit(full, (0, 0))
+    with_magenta.set_at((len(SPRITE_GLYPHS), 0), (255, 0, 255, 255))
+
+    with pytest.raises(SpriteColorLimitError) as refusal:
+        sprite_text_from_frames(frames=[with_magenta], frame_intervals=[0.1], name='photo')
+
+    assert refusal.value.color_count == len(SPRITE_GLYPHS) + 1
+
+
 def test_the_colors_of_all_frames_are_counted_together():
     """Colors are counted across frames, not per frame."""
     half = len(SPRITE_GLYPHS) // 2 + 1

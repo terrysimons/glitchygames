@@ -151,8 +151,9 @@ def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int,
     return pixels
 
 
-# The two colors the sprite format writes with its transparency key's own glyph
-_KEY_GLYPH_COLORS = frozenset({(*MAGENTA_TRANSPARENCY_KEY, 0), (*MAGENTA_TRANSPARENCY_KEY, 255)})
+# The one color the sprite format writes with its transparency key's own glyph (version 2: an
+# opaque magenta is a visible color with a glyph of its own)
+_KEY_COLOR = (*MAGENTA_TRANSPARENCY_KEY, 0)
 
 
 def _canonical_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
@@ -166,7 +167,7 @@ def _canonical_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int
 
     """
     if pixel[3] == 0:
-        return (*MAGENTA_TRANSPARENCY_KEY, 0)
+        return _KEY_COLOR
     return pixel
 
 
@@ -180,11 +181,10 @@ def sprite_text_from_frames(
 
     The frames become one animation named ``name``, each with its own interval; a single frame
     is written in the static layout. Pixels, including partial alpha, are kept exactly, with
-    two exceptions that come from the format's transparency key (magenta, 255, 0, 255):
-
-    - Every fully transparent pixel (alpha 0) is written as the key, whatever its RGB.
-    - An opaque magenta pixel is written as the key too, and loads and draws as transparent:
-      the format cannot tell the two apart. The color is lost, not changed to another.
+    one exception that comes from the format's transparency key (magenta at alpha 0, the glyph
+    ``█``): every fully transparent pixel (alpha 0) is written as the key, whatever its RGB. An
+    opaque magenta pixel is a visible color like any other (sprite format version 2), with a
+    glyph of its own.
 
     This touches no files: the caller decodes the image and passes the surfaces.
 
@@ -225,11 +225,9 @@ def sprite_text_from_frames(
         [_canonical_pixel(pixel=pixel) for pixel in surface_rgba_pixels(surface=surface)]
         for surface in frames
     ]
-    # The transparency key's glyph is outside the glyph set, so the key (what a transparent pixel
-    # becomes) and an opaque magenta pixel (which the format cannot tell from it) take none
-    distinct_colors = {
-        pixel for pixels in frame_pixels for pixel in pixels if pixel not in _KEY_GLYPH_COLORS
-    }
+    # The transparency key's glyph is outside the glyph set, so the key (what every transparent
+    # pixel becomes) takes none of it; every other color, opaque magenta too, takes a glyph
+    distinct_colors = {pixel for pixels in frame_pixels for pixel in pixels if pixel != _KEY_COLOR}
     if len(distinct_colors) > len(sprite_glyphs()):
         raise SpriteColorLimitError(color_count=len(distinct_colors), limit=len(sprite_glyphs()))
 
