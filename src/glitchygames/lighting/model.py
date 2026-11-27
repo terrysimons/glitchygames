@@ -54,7 +54,7 @@ import pygame
 
 from glitchygames.lighting.color import linear_to_srgb, srgb_to_linear
 from glitchygames.lighting.lights import (
-    SpriteSpaceLights,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves LightingInputs.lights at runtime
+    SpriteSpaceLights,
 )
 from glitchygames.lighting.maps import (
     RGB_CHANNELS,
@@ -65,10 +65,10 @@ from glitchygames.lighting.maps import (
     frozen_copy,
 )
 from glitchygames.lighting.materials import (
-    MaterialMaps,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves the materials fields at runtime
+    MaterialMaps,
 )
 from glitchygames.lighting.normals import (
-    NormalMap,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves LightingInputs.normals at runtime
+    NormalMap,
 )
 from glitchygames.lighting.strategies import RegisteredStrategy, StrategyRegistry
 

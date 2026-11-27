@@ -63,7 +63,7 @@ from typing import Annotated, NamedTuple
 import pydantic
 
 from glitchygames.lighting.materials import (
-    SrgbColor,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves the light colors at runtime
+    SrgbColor,
 )
 from glitchygames.lighting.revalidating_model import RevalidatingModel
 

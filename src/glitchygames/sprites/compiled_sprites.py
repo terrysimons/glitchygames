@@ -27,14 +27,14 @@ import hashlib
 import sys
 import threading
 from collections import OrderedDict
-from types import MappingProxyType  # ruff: ignore[typing-only-standard-library-import] - pydantic resolves CompiledSprite's read-only mappings at runtime
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final
 
 import pygame
 from pydantic import BaseModel, ConfigDict, Field
 
-from glitchygames.sprites.animated import FrameAnchor  # ruff: ignore[typing-only-first-party-import] - pydantic resolves CompiledSprite.frame_anchor at runtime
-from glitchygames.sprites.frame import (  # ruff: ignore[typing-only-first-party-import] - pydantic resolves CompiledSprite.animations and shared_frame_surfaces at runtime
+from glitchygames.sprites.animated import FrameAnchor
+from glitchygames.sprites.frame import (
     SharedFrameSurfaces,
     SpriteFrame,
 )

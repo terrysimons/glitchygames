@@ -36,7 +36,7 @@ import pydantic
 
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.lighting.lights import (
-    AmbientLight,  # ruff: ignore[typing-only-first-party-import] - pydantic resolves the declaration's ambient at runtime
+    AmbientLight,
 )
 from glitchygames.lighting.materials import declaration_for_sprite, declared_source_path
 from glitchygames.sprites.animated import AnimatedSprite

@@ -10,7 +10,7 @@ namespace, the ``[sprite]`` name the demo shows and the ``8-bit+`` profile. No p
 needed, so the build runs anywhere.
 """
 
-from collections.abc import Callable, Collection, Mapping  # ruff: ignore[typing-only-standard-library-import] - pydantic reads them at runtime
+from collections.abc import Callable, Collection, Mapping
 from typing import Annotated, Any, Final
 
 from pydantic import BaseModel, ConfigDict, Field

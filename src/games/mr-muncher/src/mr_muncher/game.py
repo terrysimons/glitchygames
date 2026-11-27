@@ -150,9 +150,10 @@ CAUGHT_SHAKE = Shake(
 # The projector behind play (its sound is sounds.PROJECTOR): it runs faster and brighter as
 # sprockets run out, wobbles slow and low while the munchers are frightened, and races while
 # eyes are going home. Every value here is inside the instrument's parameter ranges.
-# 0.05 as heard: a live sound plays centred, 3 dB down on each side by the constant-power pan
-# law every sound pans by, so its volume is raised by the same (the owner, 2026-11-15)
-PROJECTOR_VOLUME = 0.05 * math.sqrt(2.0)
+# 0.10 as heard, chosen by ear against the game's effects (the owner, 2026-11-25; 0.05 could not be
+# heard): a live sound plays centred, 3 dB down on each side by the constant-power pan law every
+# sound pans by, so its volume is raised by the same (the owner, 2026-11-15)
+PROJECTOR_VOLUME = 0.10 * math.sqrt(2.0)
 PROJECTOR_CUTOFF_HZ = 500.0
 PROJECTOR_CUTOFF_CLIMB_HZ = 700.0  # Added at the last sprocket
 PROJECTOR_FLUTTER_HZ = 20.0
@@ -523,8 +524,7 @@ class MrMuncherScene(Scene):
     def setup(self: Self) -> None:
         """Show the reel's first message (the sounds were compiled when the level was built)."""
         super().setup()
-        # (Set up again when play resumes after a pause: only a reel still waiting to start
-        # shows its message)
+        # Only a reel still waiting to start shows its message
         if self.phase is Phase.READY:
             self._show_ready_message()
         log.info('Mr. Muncher: reel %d', self.settings.level)
@@ -1508,7 +1508,7 @@ class MrMuncherGameOverScene(GameOverScene):
 
         """
         if event.button in {pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START}:
-            self.resume()
+            self.play_again()
 
     @override
     def on_controller_button_down_event(self: Self, event: ControllerButtonEvent) -> None:
@@ -1519,10 +1519,10 @@ class MrMuncherGameOverScene(GameOverScene):
 
         """
         if event.button in {pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START}:
-            self.resume()
+            self.play_again()
 
     @override
-    def resume(self: Self) -> None:
+    def play_again(self: Self) -> None:
         """Start a new game (explicitly: the previous scene depends on how this was reached)."""
         self.scene_manager.switch_to_scene(MrMuncherScene(options=self.options))
 

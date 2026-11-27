@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from mascot_demo_art.canvas_bounds import GlyphGrid
-from mascot_demo_art.owl_sprite import OwlFrame  # ruff: ignore[typing-only-first-party-import] - pydantic reads it at runtime
+from mascot_demo_art.owl_sprite import OwlFrame
 
 if TYPE_CHECKING:
     from mascot_demo_art.drawing.geometry import Cell
