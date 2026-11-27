@@ -936,13 +936,6 @@ class TestRouteToCanvasOrParent:
 class TestHandleUndo:
     """Tests for handle_undo."""
 
-    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'manager not initialized')
-    def test_no_manager_warns(self, mock_editor):
-        """Warns when no undo_redo_manager exists."""
-        del mock_editor.undo_redo_manager
-        # Should not raise
-        mock_editor.handle_undo()
-
     def test_frame_specific_undo(self, mock_editor):
         """Frame-specific undo is attempted first."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = True
@@ -970,12 +963,6 @@ class TestHandleUndo:
 
 class TestHandleRedo:
     """Tests for handle_redo."""
-
-    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'manager not initialized')
-    def test_no_manager_warns(self, mock_editor):
-        """Warns when no undo_redo_manager exists."""
-        del mock_editor.undo_redo_manager
-        mock_editor.handle_redo()
 
     def test_frame_specific_redo(self, mock_editor):
         """Frame-specific redo is attempted first."""
@@ -1008,22 +995,6 @@ class TestHandleRedo:
 
 class TestHandleCopyFrame:
     """Tests for FrameOperationManager.handle_copy_frame."""
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for frame copying'
-    )
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor._frame_operations.handle_copy_frame()
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame selected for copying'
-    )
-    def test_no_selected_animation_warns(self, mock_editor):
-        """No selected animation warns."""
-        del mock_editor.selected_animation
-        mock_editor._frame_operations.handle_copy_frame()
 
     @pytest.mark.expected_log(
         'WARNING',
@@ -1073,14 +1044,6 @@ class TestHandleCopyFrame:
 
 class TestHandlePasteFrame:
     """Tests for FrameOperationManager.handle_paste_frame."""
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for frame pasting'
-    )
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor._frame_operations.handle_paste_frame()
 
     def test_no_clipboard_warns(self, mock_editor):
         """Empty clipboard warns."""
@@ -1921,23 +1884,6 @@ class TestBrushStrokeCommandUndoRedo:
         mock_editor.canvas.canvas_interface.set_pixel_at.assert_called_once_with(5, 5, (0, 0, 0))
         assert mock_editor.applying_undo_redo is False
 
-    @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', 'Canvas not available for pixel change'
-    )
-    def test_no_canvas_returns_false(self, mock_editor):
-        """No canvas returns False."""
-        from bitmappy.history.commands import BrushStrokeCommand
-        from bitmappy.history.undo_redo import OperationType
-
-        mock_editor.canvas = None
-        command = BrushStrokeCommand(
-            mock_editor,
-            [(5, 5, (0, 0, 0), (255, 0, 0))],
-            OperationType.CANVAS_PIXEL_CHANGE,
-        )
-        result = command.execute()
-        assert result is False
-
 
 class TestFrameSelectionCommandUndoRedo:
     """Tests for FrameSelectionCommand: it selects through the film strip coordinator."""
@@ -2032,14 +1978,6 @@ class TestMarkAllFilmStripsDirty:
 
 class TestSynchronizeCanvasStateAfterUndo:
     """Tests for _synchronize_canvas_state_after_undo."""
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No canvas available for state synchronization'
-    )
-    def test_no_canvas_warns(self, mock_editor):
-        """No canvas warns."""
-        mock_editor.canvas = None
-        mock_editor._synchronize_canvas_state_after_undo()
 
     @pytest.mark.expected_log(
         'WARNING',

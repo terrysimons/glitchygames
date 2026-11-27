@@ -156,14 +156,11 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
 
     def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
         try:
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-                return True
-            LOG.warning('Canvas not available for pixel change')
-            return False  # ruff: ignore[try-consider-else]
+            self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
         except Exception:
             LOG.exception('Error setting pixel at (%s, %s)', x, y)
             return False
+        return True
 
 
 class FloodFillCommand(_ApplyingUndoRedoGuard):
@@ -242,14 +239,11 @@ class FloodFillCommand(_ApplyingUndoRedoGuard):
 
     def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
         try:
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-                return True
-            LOG.warning('Canvas not available for pixel change')
-            return False  # ruff: ignore[try-consider-else]
+            self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
         except Exception:
             LOG.exception('Error setting pixel at (%s, %s)', x, y)
             return False
+        return True
 
 
 class CanvasPanCommand(_ApplyingUndoRedoGuard):
@@ -304,9 +298,6 @@ class CanvasPanCommand(_ApplyingUndoRedoGuard):
         return self._guard_execute(self.editor, lambda: self._apply_pixels(self.old_pixels))
 
     def _apply_pixels(self, pixels: Sequence[tuple[int, ...]]) -> bool:
-        if not self.editor.canvas:
-            LOG.warning('Canvas not available for undoing or redoing a pan')
-            return False
         return self.editor.canvas.replace_frame_pixels(
             animation=self.animation,
             frame_index=self.frame,
@@ -534,14 +525,6 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
             True when the frame was set, False when the canvas, animation or frame is missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame paste')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation not in animations:
             LOG.warning("Animation '%s' not found for frame paste", self.animation)
@@ -661,14 +644,6 @@ class FrameAddCommand:
 
         from glitchygames.sprites.animated import SpriteFrame
 
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame addition')
-            return False
-
         # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame),
         # so restored pixels keep their alpha
         surface = pygame.Surface(
@@ -735,14 +710,6 @@ class FrameAddCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame deletion')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
@@ -912,14 +879,6 @@ class FrameReorderCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for frame reorder')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
@@ -1044,14 +1003,6 @@ class AnimationAddCommand:
 
         from glitchygames.sprites.animated import SpriteFrame
 
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for animation add')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         for frame_data in self.animation_data.get('frames', []):
             surface = pygame.Surface((frame_data['width'], frame_data['height']))
@@ -1091,14 +1042,6 @@ class AnimationAddCommand:
             missing.
 
         """
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-        ):
-            LOG.warning('Canvas or animated sprite not available for animation delete')
-            return False
-
         animations = self.editor.canvas.animated_sprite.animation_data
         if self.animation_name not in animations:
             LOG.warning("Animation '%s' not found", self.animation_name)
@@ -1232,16 +1175,13 @@ class AnimationRenameCommand:
         return self._rename(from_name=self.new_name, to_name=self.old_name)
 
     def _rename(self, *, from_name: str, to_name: str) -> bool:
-        animated_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
-        if animated_sprite is None:
-            LOG.warning('Canvas or animated sprite not available for animation rename')
-            return False
-        animations = animated_sprite._animations
+        animated_sprite = self.editor.canvas.animated_sprite
+        animations = animated_sprite.animations
         if from_name not in animations or to_name in animations:
             LOG.warning("Cannot rename animation '%s' to '%s'", from_name, to_name)
             return False
         self.editor.film_strip_coordinator.on_animation_rename(from_name, to_name)
-        return to_name in animated_sprite._animations
+        return to_name in animated_sprite.animations
 
 
 # ---------------------------------------------------------------------------
@@ -1327,13 +1267,9 @@ class ControllerPositionCommand(_ApplyingUndoRedoGuard):
             position: The controller's position (x, y).
 
         Returns:
-            True when the position was saved, False when the editor has no mode switcher.
+            True: the position was saved.
 
         """
-        if not (hasattr(self.editor, 'mode_switcher') and self.editor.mode_switcher):
-            LOG.warning('Mode switcher not available for controller position')
-            return False
-
         self.editor.mode_switcher.save_controller_position(self.controller_id, position)
 
         if hasattr(self.editor, 'controller_handler'):
@@ -1416,14 +1352,9 @@ class ControllerModeCommand(_ApplyingUndoRedoGuard):
             mode: The mode's string value.
 
         Returns:
-            True when the mode was switched, False when the editor has no mode switcher or
-            the mode is not a ControllerMode.
+            True when the mode was switched, False when the mode is not a ControllerMode.
 
         """
-        if not (hasattr(self.editor, 'mode_switcher') and self.editor.mode_switcher):
-            LOG.warning('Mode switcher not available for controller mode')
-            return False
-
         from bitmappy.controllers.modes import ControllerMode
 
         try:

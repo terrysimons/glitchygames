@@ -191,11 +191,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     def clear_ai_sprite_box(self) -> None:
         """Clear the AI sprite text box."""
-        if hasattr(self, 'debug_text') and self.debug_text:
-            self.debug_text.text = ''
-            self.log.info('AI sprite box cleared via voice command')
-        else:
-            self.log.warning('Cannot clear AI sprite box - debug_text not available')
+        self.debug_text.text = ''
+        self.log.info('AI sprite box cleared via voice command')
 
     def __init__(
         self,
@@ -1393,40 +1390,29 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     def handle_undo(self) -> None:
         """Handle undo operation."""
-        if not hasattr(self, 'undo_redo_manager'):
-            self.log.warning('Undo/redo manager not initialized')
-            return
-
         self._finish_pan_gesture_in_progress()
 
-        # Get current frame information
-        current_animation = None
-        current_frame = None
-        if hasattr(self, 'canvas') and self.canvas:
-            current_animation = getattr(self.canvas, 'current_animation', None)
-            current_frame = getattr(self.canvas, 'current_frame', None)
-
-        # Try frame-specific undo first if we have a current frame
-        if current_animation is not None and current_frame is not None:
-            if self.undo_redo_manager.can_undo_frame(current_animation, current_frame):
-                success = self.undo_redo_manager.undo_frame(current_animation, current_frame)
-                if success:
-                    self.log.info(
-                        'Frame-specific undo successful for %s[%s]',
-                        current_animation,
-                        current_frame,
-                    )
-                    # Force canvas redraw to show the undone changes (a current frame
-                    # was read from the canvas above, so there is one)
-                    self.canvas.request_redraw()
-                    return
-                self.log.warning(
-                    'Frame-specific undo failed for %s[%s]',
+        # The frame on the canvas; its own undo history comes first
+        current_animation = self.canvas.current_animation
+        current_frame = self.canvas.current_frame
+        if self.undo_redo_manager.can_undo_frame(current_animation, current_frame):
+            success = self.undo_redo_manager.undo_frame(current_animation, current_frame)
+            if success:
+                self.log.info(
+                    'Frame-specific undo successful for %s[%s]',
                     current_animation,
                     current_frame,
                 )
-            else:
-                self.log.debug('No frame-specific undo operations available')
+                # Force canvas redraw to show the undone changes
+                self.canvas.request_redraw()
+                return
+            self.log.warning(
+                'Frame-specific undo failed for %s[%s]',
+                current_animation,
+                current_frame,
+            )
+        else:
+            self.log.debug('No frame-specific undo operations available')
 
         # Fall back to global undo for film strip operations
         if self.undo_redo_manager.can_undo():
@@ -1438,8 +1424,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self._synchronize_canvas_state_after_undo()
 
                 # Force canvas redraw to show the undone changes
-                if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.request_redraw()
+                self.canvas.request_redraw()
             else:
                 self.log.warning('Global undo failed')
         else:
@@ -1453,14 +1438,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         2. The canvas is pointing to a valid frame index
         3. The canvas state is consistent with the current animation structure
         """
-        if not hasattr(self, 'canvas') or not self.canvas:
-            self.log.warning('No canvas available for state synchronization')
-            return
-
-        if not hasattr(self.canvas, 'animated_sprite') or not self.canvas.animated_sprite:
-            self.log.warning('No animated sprite available for state synchronization')
-            return
-
         animations = self.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
         current_animation = getattr(self.canvas, 'current_animation', None)
         current_frame = getattr(self.canvas, 'current_frame', None)
@@ -1521,40 +1498,29 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     def handle_redo(self) -> None:
         """Handle redo operation."""
-        if not hasattr(self, 'undo_redo_manager'):
-            self.log.warning('Undo/redo manager not initialized')
-            return
-
         self._finish_pan_gesture_in_progress()
 
-        # Get current frame information
-        current_animation = None
-        current_frame = None
-        if hasattr(self, 'canvas') and self.canvas:
-            current_animation = getattr(self.canvas, 'current_animation', None)
-            current_frame = getattr(self.canvas, 'current_frame', None)
-
-        # Try frame-specific redo first if we have a current frame
-        if current_animation is not None and current_frame is not None:
-            if self.undo_redo_manager.can_redo_frame(current_animation, current_frame):
-                success = self.undo_redo_manager.redo_frame(current_animation, current_frame)
-                if success:
-                    self.log.info(
-                        'Frame-specific redo successful for %s[%s]',
-                        current_animation,
-                        current_frame,
-                    )
-                    # Force canvas redraw to show the redone changes (a current frame
-                    # was read from the canvas above, so there is one)
-                    self.canvas.request_redraw()
-                    return
-                self.log.warning(
-                    'Frame-specific redo failed for %s[%s]',
+        # The frame on the canvas; its own redo history comes first
+        current_animation = self.canvas.current_animation
+        current_frame = self.canvas.current_frame
+        if self.undo_redo_manager.can_redo_frame(current_animation, current_frame):
+            success = self.undo_redo_manager.redo_frame(current_animation, current_frame)
+            if success:
+                self.log.info(
+                    'Frame-specific redo successful for %s[%s]',
                     current_animation,
                     current_frame,
                 )
-            else:
-                self.log.debug('No frame-specific redo operations available')
+                # Force canvas redraw to show the redone changes
+                self.canvas.request_redraw()
+                return
+            self.log.warning(
+                'Frame-specific redo failed for %s[%s]',
+                current_animation,
+                current_frame,
+            )
+        else:
+            self.log.debug('No frame-specific redo operations available')
 
         # Fall back to global redo for film strip operations
         if self.undo_redo_manager.can_redo():
@@ -1566,8 +1532,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self._synchronize_canvas_state_after_undo()
 
                 # Force canvas redraw to show the redone changes
-                if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.request_redraw()
+                self.canvas.request_redraw()
             else:
                 self.log.warning('Global redo failed')
         else:

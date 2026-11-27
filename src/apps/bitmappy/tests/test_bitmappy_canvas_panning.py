@@ -8,7 +8,7 @@ import pytest
 
 from bitmappy import SPRITE_CONFIG_DIR
 from bitmappy.editor import AnimatedCanvasSprite, BitmapEditorScene
-from bitmappy.history import CanvasPanCommand, OperationType
+from bitmappy.history import CanvasPanCommand
 from bitmappy.panning import (
     MAX_PAN_DISTANCE,
     PanSession,
@@ -614,17 +614,6 @@ class TestPanningGesturesInTheRealEditor:
 
         assert bitmap_editor.undo_redo_manager.frame_undo_stacks == undo_frames_before
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for panning'
-    )
-    def test_panning_and_finishing_without_a_canvas_do_nothing(self, bitmap_editor):
-        """With no canvas the pan handlers warn or return instead of failing."""
-        bitmap_editor.canvas = None
-
-        bitmap_editor._frame_operations.handle_canvas_panning(delta_x=1, delta_y=0)
-        bitmap_editor._frame_operations.finish_canvas_panning()
-        release_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
-
 
 # ──────────────────────────────────────────────────────────────────────────────
 # The canvas's own pan methods, on a real canvas around a real sprite
@@ -739,24 +728,6 @@ class TestCanvasPanMethods:
 
 class TestCanvasPanCommand:
     """CanvasPanCommand when its canvas or frame is gone."""
-
-    @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', 'Canvas not available for undoing or redoing a pan'
-    )
-    def test_undo_without_a_canvas_fails(self, mocker):
-        """With no canvas there is nothing to restore, so undo reports failure."""
-        editor = mocker.Mock(canvas=None, applying_undo_redo=False)
-        pan_command = CanvasPanCommand(
-            editor,
-            animation='idle',
-            frame=0,
-            old_pixels=[RED_RGBA],
-            new_pixels=[MAGENTA_RGBA],
-        )
-
-        assert pan_command.undo() is False
-        assert pan_command.operation_type is OperationType.CANVAS_PAN
-        assert pan_command.description == 'Pan idle[0]'
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', 'Frame idle[7] not found - pixels not replaced'

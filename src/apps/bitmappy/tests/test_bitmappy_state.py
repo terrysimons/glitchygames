@@ -199,9 +199,6 @@ class TestSelectRelevantTrainingExamples:
 class TestAITrainingLibraryState:
     """The installed training library, reset per test by the conftest."""
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Could not create colorized output for left_behind.toml'
-    )
     def test_every_test_starts_with_no_library_installed(self, mocker, tmp_path):
         """Readers see the empty library and a load installs, for every test.
 
@@ -216,5 +213,7 @@ class TestAITrainingLibraryState:
             encoding='utf-8',
         )
         mocker.patch('bitmappy.sprite_inspection.SPRITE_CONFIG_DIR', tmp_path)
-        mocker.patch('bitmappy.sprite_inspection.SpriteFactory.load_sprite', side_effect=ValueError)
+        # The colorized log output is skipped to keep the test light (it is only a log)
+        mocker.patch('bitmappy.sprite_inspection.SpriteFactory.load_sprite')
+        mocker.patch('bitmappy.sprite_inspection._log_colorized_sprite_output')
         assert [example['name'] for example in load_ai_training_data().examples] == ['left_behind']

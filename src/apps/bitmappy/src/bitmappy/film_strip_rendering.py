@@ -906,18 +906,17 @@ class FilmStripRendering:
             # Get animation progress using actual frame timings
             current_time = self.widget.preview_animation_times[anim_name]
 
-            # Get the current frame index and progress within that frame
-            current_frame_idx = self.widget.animation.get_current_preview_frame(anim_name)
             animated_sprite = required(
                 self.widget.animated_sprite, what="the film strip's animated sprite"
             )
             frames = animated_sprite.animations.get(anim_name, [])
 
             # Check if there's only one frame - if so, center the triangle and disable animation
-            if frames and len(frames) == 1:
+            if len(frames) == 1:
                 # Single frame: center the triangle and don't animate
                 triangle_x = preview_rect.centerx
-            elif frames and current_frame_idx < len(frames):
+            else:
+                # The preview index is always one of the frames (its durations follow them)
                 # Multiple frames: animate the triangle
                 # Calculate overall animation progress
                 total_duration = sum(self.widget.preview_frame_durations.get(anim_name, [0.5]))
@@ -928,9 +927,6 @@ class FilmStripRendering:
                 # Calculate triangle x position from left to right
                 triangle_width = preview_rect.width - 4  # Leave 2px margin on each side
                 triangle_x = preview_rect.left + 2 + (triangle_width * overall_progress)
-            else:
-                # Fallback to center if no frame data
-                triangle_x = preview_rect.centerx
         else:
             # Default to center if no animation data
             triangle_x = preview_rect.centerx

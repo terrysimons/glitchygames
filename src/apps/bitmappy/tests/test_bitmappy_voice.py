@@ -188,20 +188,6 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         assert not editor_scene.debug_text.text
         assert 'AI sprite box cleared via voice command' in caplog.messages
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Cannot clear AI sprite box - debug_text not available'
-    )
-    def test_clear_ai_sprite_box_no_debug_text(self, editor_scene, caplog):
-        """Test clear AI sprite box when debug_text is not available."""
-        del editor_scene.debug_text
-
-        # Call the clear command
-        with caplog.at_level(logging.WARNING):
-            editor_scene.clear_ai_sprite_box()
-
-        # Verify warning was logged
-        assert 'Cannot clear AI sprite box - debug_text not available' in caplog.messages
-
     def test_voice_recognition_cleanup(self, editor_scene, mocker):
         """Test voice recognition cleanup."""
         fake_speech_recognition(mocker, microphone_available=True)

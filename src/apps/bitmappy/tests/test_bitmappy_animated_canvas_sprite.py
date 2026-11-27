@@ -2292,17 +2292,6 @@ class TestCurrentFramePixels:
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
 
     @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame has no get_pixel_data method'
-    )
-    def test_frame_without_pixel_data_falls_back_to_canvas_pixels(self):
-        """A frame without get_pixel_data leaves the canvas pixels as the answer."""
-        canvas, animated_sprite = _make_real_canvas()
-        animated_sprite._animations['idle'][0] = object()  # pyright: ignore[reportCallIssue] - a frame stand-in
-        canvas.pixels = [GREEN_RGBA] * PIXEL_COUNT
-
-        assert canvas._get_current_frame_pixels() == [GREEN_RGBA] * PIXEL_COUNT
-
-    @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', 'No current frame pixels to copy to canvas'
     )
     def test_copy_without_frame_pixels_keeps_the_canvas(self, mocker):

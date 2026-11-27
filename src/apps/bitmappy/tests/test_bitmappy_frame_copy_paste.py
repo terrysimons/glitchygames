@@ -112,20 +112,6 @@ class TestFrameCopyPaste:
         assert scene._frame_operations._frame_clipboard['frame'] == 0
 
     @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for frame copying'
-    )
-    def test_copy_frame_no_canvas(self):
-        """Test copy frame when no canvas is available."""
-        scene = self.create_mock_scene()
-        scene.canvas = None
-
-        # Should not raise exception, just log warning
-        scene._frame_operations.handle_copy_frame()
-
-        # Clipboard should remain None
-        assert scene._frame_operations._frame_clipboard is None
-
-    @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy.frame_operations', 'not found for copying'
     )
     def test_copy_frame_no_selection(self):

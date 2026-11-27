@@ -475,15 +475,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
         ):
             frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
-            if hasattr(frame, 'get_pixel_data'):
-                pixels = frame.get_pixel_data()
-                self.log.debug(
-                    'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
-                    len(pixels),
-                    pixels[:5],
-                )
-            else:
-                self.log.warning('Frame has no get_pixel_data method')
+            pixels = frame.get_pixel_data()
+            self.log.debug(
+                'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
+                len(pixels),
+                pixels[:5],
+            )
         else:
             self.log.warning(
                 "Animation '%s' or frame %s not found",

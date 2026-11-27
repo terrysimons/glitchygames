@@ -243,23 +243,10 @@ class TestBrushStrokeCommand:
         assert editor.applying_undo_redo is False
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', 'Canvas not available for pixel change', count=2
+        'ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)', count=2
     )
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas nothing can be painted, so undo reports failure."""
-        command = BrushStrokeCommand(
-            editor=editor,
-            pixels=[(0, 0, RED, GREEN)],
-            operation_type=OperationType.CANVAS_PIXEL_CHANGE,
-        )
-        editor.canvas = None
-
-        assert command.undo() is False
-        assert command.execute() is False
-
-    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)')
     def test_failing_pixel_write_fails_the_command(self, editor):
-        """A pixel write that raises makes the command report failure, not raise."""
+        """A pixel write that raises makes execute and undo report failure, not raise."""
         command = BrushStrokeCommand(
             editor=editor,
             pixels=[(0, 0, RED, GREEN)],
@@ -268,6 +255,7 @@ class TestBrushStrokeCommand:
         editor.canvas.canvas_interface.error_to_raise = IndexError('outside the canvas')
 
         assert command.execute() is False
+        assert command.undo() is False
         assert editor.applying_undo_redo is False
 
 
@@ -293,26 +281,10 @@ class TestFloodFillCommand:
         assert editor.canvas.canvas_interface.pixels == {(0, 0): RED, (1, 0): RED}
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', 'Canvas not available for pixel change', count=2
+        'ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)', count=2
     )
-    def test_fill_without_canvas_fails(self, editor):
-        """Without a canvas both directions report failure."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0)],
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-        assert command.undo() is False
-
-    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)')
     def test_failing_pixel_write_fails_the_fill(self, editor):
-        """A pixel write that raises makes the fill report failure."""
+        """A pixel write that raises makes the fill and its undo report failure."""
         command = FloodFillCommand(
             editor,
             start_x=0,
@@ -323,6 +295,7 @@ class TestFloodFillCommand:
         )
         editor.canvas.canvas_interface.error_to_raise = ValueError('bad color')
 
+        assert command.execute() is False
         assert command.undo() is False
 
 
@@ -492,26 +465,6 @@ class TestFramePasteCommand:
         )
         assert editor.canvas.pixels == canvas_pixels_before
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for frame paste',
-    )
-    def test_paste_without_canvas_fails(self, editor):
-        """Without a canvas the paste reports failure."""
-        command = FramePasteCommand(
-            editor,
-            animation='idle',
-            frame=0,
-            old_pixels=[RED] * 4,
-            old_duration=0.5,
-            new_pixels=[BLUE] * 4,
-            new_duration=0.5,
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error applying frame paste')
     def test_paste_of_malformed_pixels_fails(self, editor):
         """Pixel data that is not color tuples is reported as a failure."""
@@ -659,18 +612,6 @@ class TestFrameAddCommand:
         assert added_frame.get_size() == (FRAME_WIDTH, FRAME_HEIGHT)
         assert added_frame.duration == pytest.approx(1.0)
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for frame addition',
-    )
-    def test_add_without_canvas_fails(self, editor):
-        """Without a canvas the frame cannot be added."""
-        command = FrameAddCommand(editor, 0, 'idle', self._frame_data())
-        editor.canvas = None
-
-        assert command.execute() is False
-
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding frame')
     def test_add_with_missing_size_fails(self, editor, animated_sprite):
         """Frame data without a size is reported as a failure and adds nothing."""
@@ -678,18 +619,6 @@ class TestFrameAddCommand:
 
         assert command.execute() is False
         assert len(animated_sprite.animation_data['idle']) == 3
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for frame deletion',
-    )
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas the frame cannot be removed."""
-        command = FrameAddCommand(editor, 0, 'idle', self._frame_data())
-        editor.canvas = None
-
-        assert command.undo() is False
 
     @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
@@ -834,17 +763,6 @@ class TestFrameReorderCommand:
         assert _first_pixel_colors(animated_sprite, 'idle') == [BLUE, RED, GREEN]
 
     @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for frame reorder',
-    )
-    def test_reorder_without_canvas_fails(self, editor):
-        """Without a canvas nothing can be reordered."""
-        editor.canvas = None
-
-        assert FrameReorderCommand(editor, 0, 1, 'idle').execute() is False
-
-    @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
     )
     def test_reorder_of_unknown_animation_fails(self, editor):
@@ -942,34 +860,12 @@ class TestAnimationAddCommand:
             ('sprite_loaded', animated_sprite),
         ]
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for animation add',
-    )
-    def test_add_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be added."""
-        editor.canvas = None
-
-        assert AnimationAddCommand(editor, 'walk', self._animation_data()).execute() is False
-
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding animation')
     def test_add_with_missing_size_fails(self, editor):
         """Frame data without a size is reported as a failure."""
         command = AnimationAddCommand(editor, 'walk', {'frames': [{'pixels': [RED]}]})
 
         assert command.execute() is False
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for animation delete',
-    )
-    def test_delete_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be removed."""
-        editor.canvas = None
-
-        assert AnimationAddCommand(editor, 'walk', {}).undo() is False
 
     @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
@@ -1032,23 +928,20 @@ class TestAnimationDeleteCommand:
         assert command.undo() is True
         assert list(animated_sprite.animation_data) == ['idle', 'walk']
 
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error adding animation')
+    def test_undo_fails_when_the_animation_cannot_be_added_back(self, editor, animated_sprite):
+        """A capture whose frames have no size cannot be rebuilt: the undo fails, adds nothing."""
+        command = AnimationDeleteCommand(editor, 'walk', {'frames': [{'pixels': [RED]}]})
+
+        assert command.undo() is False
+        assert list(animated_sprite.animation_data) == ['idle']
+
     @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found"
     )
     def test_execute_of_unknown_animation_fails(self, editor):
         """Deleting an animation that does not exist fails."""
         assert AnimationDeleteCommand(editor, 'missing', {}).execute() is False
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for animation add',
-    )
-    def test_undo_without_canvas_fails(self, editor):
-        """Without a canvas the animation cannot be restored."""
-        editor.canvas = None
-
-        assert AnimationDeleteCommand(editor, 'idle', {'frames': []}).undo() is False
 
 
 class TestAnimationRenameCommand:
@@ -1062,17 +955,6 @@ class TestAnimationRenameCommand:
         assert list(animated_sprite.animation_data) == ['rest']
         assert command.undo() is True
         assert list(animated_sprite.animation_data) == ['idle']
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Canvas or animated sprite not available for animation rename',
-    )
-    def test_rename_without_canvas_fails(self, editor):
-        """Without a canvas there is nothing to rename."""
-        editor.canvas = None
-
-        assert AnimationRenameCommand(editor, 'idle', 'rest').execute() is False
 
     @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', "Cannot rename animation 'idle' to 'walk"
@@ -1119,17 +1001,6 @@ class TestControllerPositionCommand:
 
         assert command.execute() is True
         assert mode_switcher.get_controller_position(0).position == (3, 2)
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        'Mode switcher not available for controller position',
-    )
-    def test_position_without_mode_switcher_fails(self, editor):
-        """Without a mode switcher the position cannot be applied."""
-        command = ControllerPositionCommand(editor, 0, old_position=(0, 0), new_position=(1, 1))
-
-        assert command.execute() is False
 
     @pytest.mark.expected_log(
         'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
@@ -1189,13 +1060,6 @@ class TestControllerModeCommand:
 
         assert ControllerModeCommand(editor, 0, 'canvas', 'not_a_mode').execute() is False
         assert mode_switcher.get_controller_mode(0) == ControllerMode.CANVAS
-
-    @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', 'Mode switcher not available for controller mode'
-    )
-    def test_mode_without_mode_switcher_fails(self, editor):
-        """Without a mode switcher the mode cannot be applied."""
-        assert ControllerModeCommand(editor, 0, 'canvas', 'film_strip').execute() is False
 
     @pytest.mark.expected_log(
         'ERROR', 'bitmappy.history.commands', 'Error applying controller mode'
