@@ -68,8 +68,8 @@ class FakeCanvas:
         self.current_animation = 'idle'
         self.current_frame = 0
 
-    def force_redraw(self) -> None:
-        """Redraw requests need no work here."""
+    def request_redraw(self) -> None:
+        """Repaint requests need no work here."""
 
 
 class FakeSlider:

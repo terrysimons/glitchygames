@@ -212,9 +212,10 @@ class FakeCanvas:
         self.loaded_contents.append(Path(event.text).read_text(encoding='utf-8'))  # type: ignore[attr-defined]
         self.animated_sprite = SpriteFactory.load_sprite(filename=event.text)  # type: ignore[attr-defined]
 
-    def force_redraw(self) -> None:
-        """Count redraws."""
+    def request_redraw(self) -> None:
+        """Count repaint requests and mark the canvas, as the real canvas's request does."""
         self.redraw_count += 1
+        self.dirty = 1
 
 
 def _write_sprite(*, tmp_path: Path, name: str, content: str) -> str:

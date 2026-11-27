@@ -77,8 +77,8 @@ class InterfaceCanvas:
         self.current_frame: int | None = 0
         self.redraw_count = 0
 
-    def force_redraw(self) -> None:
-        """Count redraw requests."""
+    def request_redraw(self) -> None:
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
 

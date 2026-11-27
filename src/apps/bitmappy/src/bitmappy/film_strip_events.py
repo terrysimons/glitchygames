@@ -410,7 +410,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             and hasattr(self.widget.parent_scene, 'canvas')
             and self.widget.parent_scene.canvas
         ):
-            self.widget.parent_scene.canvas.force_redraw()
+            self.widget.parent_scene.canvas.request_redraw()
             LOG.debug('Forced canvas redraw for onion skinning toggle')
 
     def set_frame_index(self, frame_index: int) -> None:

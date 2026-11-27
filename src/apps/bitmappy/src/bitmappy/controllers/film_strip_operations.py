@@ -547,7 +547,7 @@ class FilmStripOperations:
 
         # Force redraw of the canvas to show the change
         if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
 
     def multi_controller_toggle_selected_frame_visibility(
         self,
@@ -576,7 +576,7 @@ class FilmStripOperations:
 
         # Force redraw of the canvas to show the change
         if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
 
     # ------------------------------------------------------------------
     # Frame selection

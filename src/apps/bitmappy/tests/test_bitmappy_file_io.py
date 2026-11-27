@@ -132,9 +132,10 @@ class FakeCanvasSprite:
         """Count border updates."""
         self.border_updates += 1
 
-    def force_redraw(self) -> None:
-        """Count redraws."""
+    def request_redraw(self) -> None:
+        """Count repaint requests and mark the canvas, as the real canvas's request does."""
         self.redraw_count += 1
+        self.dirty = 1
 
 
 def _two_by_one_frame() -> SpriteFrame:

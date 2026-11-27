@@ -137,6 +137,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # (rebuild_frame_painted_by_drag, from the editor's update)
         self._drag_frame_painted: bool = False
 
+        # True while a repaint is asked for and not yet done (request_redraw): the canvas's
+        # update() does it, or the editor's last step of the frame (repaint_if_requested) for a
+        # request made after the canvas updated
+        self._repaint_requested: bool = False
+
         # Mini view reference for synchronized pixel updates (set externally)
         self.mini_view: AnimatedCanvasSprite | None = None
 
@@ -418,7 +423,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Show the first frame
         self.show_frame(self.current_animation, self.current_frame)
 
-        # Force initial draw
+        # The first picture, painted now: the canvas has no image until it is
         self.dirty = 1
         self.force_redraw()
 
@@ -650,8 +655,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 parent_scene = required(self.parent_scene, what='the parent scene')
                 parent_scene.undo_redo_manager.set_current_frame(animation, frame)
 
-            # Force the canvas to redraw with the new frame
-            self.force_redraw()
+            # Repaint the canvas with the new frame
+            self.request_redraw()
 
             # Notify the parent scene about the frame change
             if hasattr(self, 'parent_scene') and self.parent_scene:
@@ -877,28 +882,37 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Rebuild the picture if dirty, and leave it marked: the group draws the new picture and
         # clears the mark (LayeredDirty.draw). Clearing it here kept the old picture on screen,
         # hidden while every scene marked every sprite dirty each frame
-        if self.dirty:
+        if self.dirty or self._repaint_requested:
             self.force_redraw()
 
     def force_redraw(self) -> None:
-        """Repaint the whole canvas and mark it to be drawn, so the new picture reaches the screen.
+        """Repaint the whole canvas now and mark it to be drawn, so its picture reaches the screen.
 
         The display draws only sprites marked dirty (LayeredDirty): a repaint left unmarked kept
         the old picture on the screen whenever nothing else marked the canvas that frame (holding
-        M, O, the onion fader). An "always dirty" mark (2) is kept as it is.
+        M, O, the onion fader). An "always dirty" mark (2) is kept as it is. Code that changes the
+        canvas asks with request_redraw() instead; this is the repaint itself, for the canvas's
+        update() and the editor's last step of the frame.
         """
+        self._repaint_requested = False
         self.image = self.canvas_renderer.force_redraw(self)
         mark_dirty_for_redraw(self)
 
     def request_redraw(self) -> None:
         """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
 
-        Only marks the canvas: its update() repaints a marked canvas before the group draws it,
-        so the change reaches the screen in the same frame. For a change that need not show in
-        the canvas's image at once (holding M, O, the onion fader); force_redraw() is for code
-        that reads the new image straight away.
+        Marks the canvas and notes the request. Asked before the canvas updates (from an event),
+        its update() repaints it; asked after (the editor's late steps: controller moves, the
+        click timer, AI responses), the editor's last step of the frame does
+        (repaint_if_requested). Either way the change reaches the screen in its own frame.
         """
+        self._repaint_requested = True
         mark_dirty_for_redraw(self)
+
+    def repaint_if_requested(self) -> None:
+        """Repaint now if a repaint was asked for and not yet done (the editor's last step)."""
+        if self._repaint_requested:
+            self.force_redraw()
 
     @override
     def on_left_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:
@@ -935,8 +949,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # Use the interface to set the pixel
                 self.canvas_interface.set_pixel_at(x, y, self.brush_color)
 
-            # Force redraw the canvas to show the changes
-            self.force_redraw()
+            # Repaint the canvas to show the changes
+            self.request_redraw()
 
             # Note: Live preview functionality is now integrated into the film strip
         else:
@@ -1648,12 +1662,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Now copy the sprite data to canvas with the correct animation
         self._copy_sprite_to_canvas()
-        self.dirty = 1
-        self.force_redraw()
-
-        # Force a complete redraw
-        self.dirty = 1
-        self.force_redraw()
+        self.request_redraw()
 
         self.log.info('Successfully loaded animated sprite from %s', filename)
 

@@ -251,7 +251,7 @@ class VisualIndicators:
         # Also force canvas redraw to ensure old canvas indicators are removed
         # This is needed because canvas visual indicators are drawn on the canvas surface
         if hasattr(self.handler.editor, 'canvas'):
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
             self.handler.log.debug('DEBUG: Forced canvas redraw to remove old indicators')
 
     def _mark_dirty_for_specific_mode(
@@ -270,7 +270,7 @@ class VisualIndicators:
 
         if location_type == LocationType.CANVAS:
             if hasattr(self.handler.editor, 'canvas'):
-                self.handler.editor.canvas.force_redraw()
+                self.handler.editor.canvas.request_redraw()
                 self.handler.log.debug(
                     'DEBUG: Forced canvas redraw for controller %s',
                     controller_id,
@@ -637,7 +637,7 @@ class VisualIndicators:
             return
 
         if self._has_controller_in_canvas_mode():
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
 
     def _has_controller_in_canvas_mode(self) -> bool:
         """Return True if an active, known controller is in canvas mode at a valid position.

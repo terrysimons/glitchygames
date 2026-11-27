@@ -250,8 +250,8 @@ class FrameOperationManager:
         self.editor.undo_redo_manager.push_frame_command(animation, frame, paste_command)
 
         # Update canvas display
-        if hasattr(self.editor.canvas, 'force_redraw'):
-            self.editor.canvas.force_redraw()
+        if hasattr(self.editor.canvas, 'request_redraw'):
+            self.editor.canvas.request_redraw()
 
         self.log.debug('Pasted frame from clipboard to %s[%s]', animation, frame)
 

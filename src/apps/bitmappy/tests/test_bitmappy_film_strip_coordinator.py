@@ -115,8 +115,8 @@ class _CanvasStandIn:
         self.current_animation = animation
         self.current_frame = frame
 
-    def force_redraw(self):
-        """Count redraw requests."""
+    def request_redraw(self):
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
     def _check_and_resize_canvas(self, loaded_sprite):

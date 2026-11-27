@@ -2024,6 +2024,8 @@ class TestSynchronizeCanvasStateAfterUndo:
         )
 
         mock_editor._synchronize_canvas_state_after_undo()
+        # The undo asks for a repaint; the canvas's update in that frame makes it
+        canvas.update()
 
         assert tuple(canvas.image.get_at((5, 5)))[:3] == (255, 0, 0)
         update_film_strips.assert_called()
@@ -2292,6 +2294,8 @@ class TestUpdateCanvasIndicators:
         image_before = canvas.image
 
         indicators._update_canvas_indicators()
+        # The controller step runs after the canvas updated: the frame's last step repaints
+        canvas.repaint_if_requested()
 
         assert canvas.image is not image_before
         # The marker sits in cell (3, 4) (screen x 30..39, y 40..49): a red ring, then

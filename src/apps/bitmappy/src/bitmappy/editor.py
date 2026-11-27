@@ -386,7 +386,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas.image = pygame.Surface((width * pixel_size, height * pixel_size))
         self.canvas.rect = self.canvas.image.get_rect(x=0, y=24)
         self.canvas._update_border_thickness()  # type: ignore[reportPrivateUsage]
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
 
     def on_new_file_event(self: Self, dimensions: str) -> None:
         """Handle the new file event.
@@ -964,6 +964,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Check for AI responses
         self._ai_integration.check_responses()
 
+        # A canvas change asked for after the canvas updated (the steps above) is repainted
+        # now, before the frame is drawn, so it shows in its own frame
+        if hasattr(self, 'canvas') and self.canvas:
+            self.canvas.repaint_if_requested()
+
     def _cleanup_voice_recognition(self) -> None:
         """Clean up voice recognition resources.
 
@@ -1323,7 +1328,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                     )
                     # Force canvas redraw to show the undone changes (a current frame
                     # was read from the canvas above, so there is one)
-                    self.canvas.force_redraw()
+                    self.canvas.request_redraw()
                     return
                 self.log.warning(
                     'Frame-specific undo failed for %s[%s]',
@@ -1344,7 +1349,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
                 # Force canvas redraw to show the undone changes
                 if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.force_redraw()
+                    self.canvas.request_redraw()
             else:
                 self.log.warning('Global undo failed')
         else:
@@ -1415,7 +1420,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         )
 
         # Force a complete canvas refresh to ensure everything is in sync
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
 
         # Update film strips to reflect the current state. Only the coordinator has this
         # method; the old hasattr(self, ...) guard was always False (BUGS.md #98)
@@ -1451,7 +1456,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                     )
                     # Force canvas redraw to show the redone changes (a current frame
                     # was read from the canvas above, so there is one)
-                    self.canvas.force_redraw()
+                    self.canvas.request_redraw()
                     return
                 self.log.warning(
                     'Frame-specific redo failed for %s[%s]',
@@ -1472,7 +1477,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
                 # Force canvas redraw to show the redone changes
                 if hasattr(self, 'canvas') and self.canvas:
-                    self.canvas.force_redraw()
+                    self.canvas.request_redraw()
             else:
                 self.log.warning('Global redo failed')
         else:

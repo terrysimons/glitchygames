@@ -75,8 +75,8 @@ class FakeCanvas:
         self.redraw_count = 0
         self.shown_frames: list[tuple[str, int]] = []
 
-    def force_redraw(self) -> None:
-        """Count a forced redraw."""
+    def request_redraw(self) -> None:
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
     def show_frame(self, animation: str, frame: int) -> None:

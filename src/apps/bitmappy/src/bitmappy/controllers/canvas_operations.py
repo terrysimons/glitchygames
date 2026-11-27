@@ -704,7 +704,7 @@ class CanvasOperations:
 
         # Force canvas redraw
         if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
 
         # Update controller position to the end of the line (clamped to canvas bounds)
         end_x = start_x + distance
@@ -780,7 +780,7 @@ class CanvasOperations:
 
         # Force canvas redraw
         if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.force_redraw()
+            self.handler.editor.canvas.request_redraw()
 
         # Update controller position to the end of the line (clamped to canvas bounds)
         end_y = start_y + distance

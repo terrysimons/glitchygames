@@ -69,8 +69,8 @@ class FakeCanvas:
         """Start with no redraws."""
         self.redraw_count = 0
 
-    def force_redraw(self) -> None:
-        """Count a forced redraw."""
+    def request_redraw(self) -> None:
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
 

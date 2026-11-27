@@ -960,7 +960,7 @@ class TestSynchronizeCanvasState:
             mock_editor.film_strip_coordinator, 'update_film_strips_for_frame'
         )
         mock_editor._synchronize_canvas_state_after_undo()
-        mock_editor.canvas.force_redraw.assert_called()
+        mock_editor.canvas.request_redraw.assert_called()
         # BUGS.md #98: the refresh was guarded by a hasattr on the editor, always False
         update_film_strips.assert_called_once_with('default', 0)
 
@@ -2477,7 +2477,7 @@ class TestNewCanvasCreation:
         assert fresh_sprite.frame_manager.current_animation == 'default'
         assert mock_editor.canvas.image.get_size() == (30, 20)
         assert mock_editor.canvas.rect.topleft == (0, 24)
-        mock_editor.canvas.force_redraw.assert_called_once()
+        mock_editor.canvas.request_redraw.assert_called_once()
 
     def test_new_file_without_ai_integration(self, mock_editor, mocker):
         """A new file still resets the canvas when no AI integration exists."""
@@ -3118,7 +3118,7 @@ class TestUndoRedoFallbacks:
 
         mock_editor.undo_redo_manager.undo.assert_called_once()
         synchronize.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
     def test_successful_global_undo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global undo synchronizes and redraws the canvas."""
@@ -3129,7 +3129,7 @@ class TestUndoRedoFallbacks:
 
         mock_editor.handle_undo()
 
-        mock_editor.canvas.force_redraw.assert_called_once()
+        mock_editor.canvas.request_redraw.assert_called_once()
 
     def test_redo_without_canvas_uses_global_redo(self, mock_editor):
         """With no canvas there is no current frame, so the global redo runs."""
@@ -3154,7 +3154,7 @@ class TestUndoRedoFallbacks:
 
         mock_editor.undo_redo_manager.redo.assert_called_once()
         synchronize.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
     def test_successful_global_redo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global redo synchronizes and redraws the canvas."""
@@ -3165,7 +3165,7 @@ class TestUndoRedoFallbacks:
 
         mock_editor.handle_redo()
 
-        mock_editor.canvas.force_redraw.assert_called_once()
+        mock_editor.canvas.request_redraw.assert_called_once()
 
     def test_redo_with_nothing_to_redo_changes_nothing(self, mock_editor):
         """With nothing to redo, nothing is redone or redrawn."""
@@ -3175,7 +3175,7 @@ class TestUndoRedoFallbacks:
         mock_editor.handle_redo()
 
         mock_editor.undo_redo_manager.redo.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
     def test_synchronize_with_no_animations_shows_nothing(self, mock_editor):
         """A sprite left with no animations is not switched to any frame."""
@@ -3184,7 +3184,7 @@ class TestUndoRedoFallbacks:
         mock_editor._synchronize_canvas_state_after_undo()
 
         mock_editor.canvas.show_frame.assert_not_called()
-        mock_editor.canvas.force_redraw.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 # ===========================================================================
@@ -3421,6 +3421,8 @@ def _drawn_rgb_at(editor, *, x, y):
 
     """
     canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
     center = (
         x * canvas.pixel_width + canvas.pixel_width // 2,
         y * canvas.pixel_height + canvas.pixel_height // 2,
@@ -3492,6 +3494,8 @@ def _cell_rgb_colors(editor, *, x, y):
 
     """
     canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
     left, top = x * canvas.pixel_width, y * canvas.pixel_height
     inset = canvas.border_thickness
     return {
@@ -3509,6 +3513,8 @@ def _cell_rgba_colors(editor, *, x, y):
 
     """
     canvas = editor.canvas
+    # A change asks for a repaint; the frame's last step does it (as the running editor does)
+    canvas.repaint_if_requested()
     left, top = x * canvas.pixel_width, y * canvas.pixel_height
     inset = canvas.border_thickness
     return {
@@ -4321,6 +4327,104 @@ def _right_half_checks(scene) -> tuple[tuple[int, int], tuple[int, int]]:
     _, right = _well_halves(scene)
     check = max(1, right.height // 2)
     return (right.x + 1, right.y + 1), (right.x + 1, right.y + check + 1)
+
+
+# A paint color no cell of the held-M sprite has
+PAINT_GREEN = (20, 220, 60)
+
+
+@pytest.mark.draws_frames
+class TestEveryCanvasChangeRepaintsOnce:
+    """Every change to the canvas asks for a repaint; the canvas repaints once in that frame.
+
+    A change made before the canvas updates (an event: a click, undo, redo, a load) is repainted
+    by the canvas's own update(); one asked for after it (the editor's late steps: controller
+    moves, the click timer, AI responses) by the editor's last step of the frame. Either way the
+    change reaches the screen in its own frame, with one repaint. Read on the screen.
+    """
+
+    def _paint_key_cell(self, editor) -> None:
+        """Click the key cell with an opaque green brush: one frame, a press and a release."""
+        canvas = editor.canvas
+        editor.scene.apply_color(
+            red=PAINT_GREEN[0], green=PAINT_GREEN[1], blue=PAINT_GREEN[2], alpha=255
+        )
+        editor.settle()
+        position = (
+            int(canvas.rect.x + KEY_CELL * canvas.pixel_width + canvas.pixel_width // 4),
+            int(canvas.rect.y + canvas.pixel_height // 4),
+        )
+        editor.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+            pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        )
+
+    def test_a_click_paints_the_screen_with_one_repaint(self, held_m_editor, mocker):
+        """A click's pixel is on the screen in its frame, repainted once."""
+        editor = held_m_editor
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        self._paint_key_cell(editor)
+
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+        assert redraws.call_count == REPAINTS_PER_CANVAS_CHANGE
+
+    def test_undo_and_redo_each_repaint_once(self, held_m_editor, mocker):
+        """Undo takes the pixel back and redo restores it, each in one frame with one repaint."""
+        editor = held_m_editor
+        before = editor.cell_rgb(KEY_CELL)
+        self._paint_key_cell(editor)
+        editor.settle()
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        editor.scene.handle_undo()
+        editor.run_frame()
+        undone, after_undo = editor.cell_rgb(KEY_CELL), redraws.call_count
+        editor.scene.handle_redo()
+        editor.run_frame()
+
+        assert undone == before
+        assert after_undo == REPAINTS_PER_CANVAS_CHANGE
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+        assert redraws.call_count == 2 * REPAINTS_PER_CANVAS_CHANGE
+
+    def test_a_change_asked_for_after_the_canvas_updates_reaches_the_screen(
+        self, held_m_editor, mocker
+    ):
+        """A late step (here the AI responses' check) changes a pixel: it shows in that frame."""
+        editor = held_m_editor
+        canvas = editor.canvas
+        editor.settle()
+
+        def paint_late() -> None:
+            canvas.canvas_interface.set_pixel_at(KEY_CELL, 0, (*PAINT_GREEN, 255))
+            canvas.request_redraw()
+
+        mocker.patch.object(editor.scene._ai_integration, 'check_responses', side_effect=paint_late)
+
+        editor.run_frame()
+
+        assert editor.cell_rgb(KEY_CELL) == PAINT_GREEN
+
+    def test_opening_a_sprite_repaints_once(self, held_m_editor, mocker, tmp_path):
+        """File > Load of a sprite repaints the canvas once in its frame."""
+        from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+        editor = held_m_editor
+        frame = pygame.Surface((2, 1), pygame.SRCALPHA)
+        frame.fill((*PAINT_GREEN, 255))
+        sprite_file = tmp_path / 'green.toml'
+        sprite_file.write_text(
+            sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='green'),
+            encoding='utf-8',
+        )
+        redraws = mocker.spy(type(editor.canvas), 'force_redraw')
+
+        editor.scene.load_opened_file(sprite_file)
+        editor.run_frame()
+
+        assert editor.cell_rgb(0) == PAINT_GREEN
+        assert redraws.call_count == REPAINTS_PER_CANVAS_CHANGE
 
 
 @pytest.mark.draws_frames

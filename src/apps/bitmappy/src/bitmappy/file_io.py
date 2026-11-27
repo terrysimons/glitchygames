@@ -381,7 +381,7 @@ class FileIOManager:
 
         # Force a complete redraw to apply the new border settings
         self.log.info('Forcing canvas redraw with new border settings...')
-        canvas_sprite.force_redraw()
+        canvas_sprite.request_redraw()
 
     def _transfer_loaded_sprite_pixels(self, canvas_sprite: AnimatedCanvasSprite) -> None:
         """Transfer pixel data from a loaded animated sprite to the canvas.
@@ -469,8 +469,7 @@ class FileIOManager:
         """
         # Force canvas redraw to show the new sprite
         self.log.info('Forcing canvas redraw after loading...')
-        canvas_sprite.dirty = 1
-        canvas_sprite.force_redraw()
+        canvas_sprite.request_redraw()
 
         # Update mini view if it exists
         if hasattr(canvas_sprite, 'mini_view') and canvas_sprite.mini_view is not None:

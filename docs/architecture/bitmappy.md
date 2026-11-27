@@ -422,11 +422,16 @@ flowchart TD
     RENDER --> FM
 ```
 
-The canvas redraws only when it is marked dirty: `AnimatedCanvasSprite.force_redraw` repaints
-it at once and marks it dirty, so every repaint reaches the screen, and
-`AnimatedCanvasSprite.request_redraw` only marks it, for the canvas's own `update()` to repaint
-once that frame before it is drawn, however many changes asked (holding M, O, the onion fader); an
-idle frame redraws nothing, and mouse
+The canvas redraws only when it is marked dirty. Every change to it (a click, undo and redo, a
+load or new canvas, a frame selection, controller painting, an AI sprite, holding M, O, the onion
+fader) asks with `AnimatedCanvasSprite.request_redraw`, which marks it and notes the request; it
+is repainted once that frame, however many changes asked, by `AnimatedCanvasSprite.force_redraw`
+(which repaints and marks it, so every repaint reaches the screen). A request made before the
+canvas updates (from an event) is repainted by the canvas's own `update()`; one made after it (the
+editor's late steps: controller moves, the click timer, AI responses) by the editor's last step
+of the frame, `AnimatedCanvasSprite.repaint_if_requested`, so it still shows in its own frame. Only
+the canvas's first picture, in its constructor, is painted at once. An idle frame redraws nothing,
+and mouse
 motion over the canvas marks it dirty only when the hovered pixel changes (or the mouse enters or
 leaves the canvas), for its hover outline. A drag writes each painted
 pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture

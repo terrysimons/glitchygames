@@ -855,8 +855,7 @@ class AIManager:
             # Note: Live preview functionality is now integrated into the film strip
 
         # Force canvas redraw to show the new sprite
-        self.editor.canvas.dirty = 1
-        self.editor.canvas.force_redraw()
+        self.editor.canvas.request_redraw()
 
         # Also force a scene update to ensure everything is redrawn
         if hasattr(self.editor, 'all_sprites'):

@@ -48,10 +48,10 @@ class _Canvas:
 
 
 class _RedrawingCanvas(_Canvas):
-    """Canvas stand-in that also counts forced redraws."""
+    """Canvas stand-in that also counts repaint requests."""
 
-    def force_redraw(self):
-        """Count redraws."""
+    def request_redraw(self):
+        """Count repaint requests (the canvas repaints them once in its frame)."""
         self.redraw_count += 1
 
 
@@ -294,7 +294,7 @@ class TestCopyPasteFrame:
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
 
     def test_paste_into_canvas_without_redraw(self, editor, manager):
-        """A canvas without force_redraw still gets the paste."""
+        """A canvas without request_redraw still gets the paste."""
         manager.handle_copy_frame()
         editor.selected_frame = 1
         editor.canvas = _Canvas(editor.canvas.animated_sprite)

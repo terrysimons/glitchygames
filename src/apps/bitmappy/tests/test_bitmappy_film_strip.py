@@ -2235,7 +2235,7 @@ class TestToggleOnionSkinning:
         mock_parent = mocker.Mock()
         widget.parent_scene = mock_parent
         widget._toggle_onion_skinning('idle', 0)
-        mock_parent.canvas.force_redraw.assert_called_once()
+        mock_parent.canvas.request_redraw.assert_called_once()
 
 
 class TestStopAnimationBeforeDeletion:
@@ -3060,7 +3060,7 @@ class TestFilmStripToggleOnionSkinning:
             widget._toggle_onion_skinning('idle', 0)
 
     def test_toggle_onion_skinning_with_parent_and_canvas(self, mocker):
-        """Test _toggle_onion_skinning with parent scene and canvas triggers force_redraw."""
+        """Test _toggle_onion_skinning with parent scene and canvas asks the canvas to repaint."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         widget.parent_scene = mocker.Mock()
         widget.parent_scene.canvas = mocker.Mock()
@@ -3077,7 +3077,7 @@ class TestFilmStripToggleOnionSkinning:
 
         widget._toggle_onion_skinning('idle', 0)
         assert widget.force_redraw is True
-        widget.parent_scene.canvas.force_redraw.assert_called_once()
+        widget.parent_scene.canvas.request_redraw.assert_called_once()
 
     def test_toggle_onion_skinning_exception_handled(self, mocker):
         """Test _toggle_onion_skinning handles exceptions gracefully (line 1624-1625)."""

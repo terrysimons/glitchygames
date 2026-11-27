@@ -813,8 +813,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.canvas.animated_sprite._update_surface_and_mark_dirty()  # type: ignore[reportPrivateUsage]
 
         # Force the canvas to redraw with the new frame
-        self.editor.canvas.dirty = 1
-        self.editor.canvas.force_redraw()
+        self.editor.canvas.request_redraw()
 
     def _delete_animation(self, animation_name: str, *, confirmed: bool = False) -> None:
         """Delete an animation (film strip).
@@ -1266,7 +1265,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 self.editor.canvas.canvas_interface.set_current_frame(first_animation, 0)
 
                 # Force the canvas to redraw with the new sprite
-                self.editor.canvas.force_redraw()
+                self.editor.canvas.request_redraw()
 
                 # Note: The loaded sprite will be configured to play by the film strip widgets
                 # The canvas should remain static for editing
