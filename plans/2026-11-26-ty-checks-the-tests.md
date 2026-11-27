@@ -256,3 +256,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   showed by missing planted errors. Proved by planting a type error in `tests/events`,
   `tests/scenes`, `tests/audio` and `tests/`: ty reported the first two only. The next folder
   that reaches zero adds its own `"!tests/<folder>/"` line and `include` entry.
+- 2026-11-27, the warning guard allows the machine's audio. A native run where CoreAudio did not
+  start (`AudioQueueStart -66681`) failed 112 guarded tests on undeclared audio warnings. The
+  guard now allows, undeclared, the four records the engine logs when the machine's audio does
+  not start (`expected_logs.MACHINE_AUDIO_RECORDS`) and the run's summary counts them ("N
+  warnings from the machine's audio allowed"); a test that declares one is still held to its
+  count. Simulated with an audio driver that cannot start: the guarded folders pass (6,221
+  passed, 1 skipped, 266 allowed); a planted undeclared warning still fails.
+  `test_a_game_whose_machine_has_no_audio_runs_silently_and_says_so` (`tests/scenes`) runs a
+  game in a child process without audio and checks the four records are exactly the allow list.
+  Folders later brought under the guard get the same allowance.

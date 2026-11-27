@@ -23,7 +23,14 @@ torn down after, the other fixtures there and those a test asks for (their recor
         yield from expected_logs.only_declared_warnings(request.node)
 
 The handler sits on the root logger, so it sees every record that propagates there, whatever
-``caplog`` or the live log settings do. Folders with the guard: Bitmappy's tests
+``caplog`` or the live log settings do.
+
+A few records come from the machine, not the test: the audio warnings logged when the machine's
+audio does not start (``MACHINE_AUDIO_RECORDS``; CoreAudio on a busy Mac, a headless runner with
+no device). A test that does not declare one is not failed for it: the record is still logged,
+and the run's summary counts every such record allowed, so a run where audio did not start says
+so. A test that declares one (one that stops the mixer on purpose) is held to its count as
+usual. Folders with the guard: Bitmappy's tests
 (``src/apps/bitmappy/tests``), ``tests/events`` and ``tests/scenes``
 (plans/2026-11-26-ty-checks-the-tests.md brings it to each folder in turn).
 """
@@ -85,15 +92,64 @@ class WarningRecords(logging.Handler):
         self.records.append(record)
 
 
+# The warnings the engine logs when the machine's audio does not start (the mixer cannot be
+# opened), whatever the test does: glitchygames/events/audio.py (AudioManager), audio/live.py
+# (the live voice pool) and audio/voices.py (library plays). Not here: warnings a test's own
+# setup causes, such as an audio engine made without a live pool (audio/engine.py)
+MACHINE_AUDIO_RECORDS: tuple[ExpectedLog, ...] = (
+    ExpectedLog(
+        level='WARNING', logger='game.audio', message_piece='Audio unavailable, running silently'
+    ),
+    ExpectedLog(
+        level='WARNING',
+        logger='game.audio',
+        message_piece='Mixer is not initialized; audio may be unavailable',
+    ),
+    ExpectedLog(
+        level='WARNING',
+        logger='game.audio.live',
+        message_piece='Audio unavailable; live voices are silent',
+    ),
+    ExpectedLog(
+        level='WARNING',
+        logger='game.audio.voices',
+        message_piece='no mixer: sound library plays are silent',
+    ),
+)
+# The test report property that counts a test's allowed machine records, summed for the summary
+MACHINE_RECORDS_PROPERTY = 'expected_logs_machine_records'
+
+
 def _describe(record: logging.LogRecord) -> str:
     first_line = record.getMessage().split('\n', 1)[0]
     return f'{record.levelname} {record.name}: {first_line}'
+
+
+def machine_records(
+    *, records: Iterable[logging.LogRecord], expected: Iterable[ExpectedLog]
+) -> list[logging.LogRecord]:
+    """Return the records no declaration describes that come from the machine's audio.
+
+    Returns:
+        list[logging.LogRecord]: The records ``problems_with`` allows.
+
+    """
+    declarations = list(expected)
+    return [
+        record
+        for record in records
+        if not any(declaration.matches(record) for declaration in declarations)
+        and any(machine.matches(record) for machine in MACHINE_AUDIO_RECORDS)
+    ]
 
 
 def problems_with(
     *, records: Iterable[logging.LogRecord], expected: Iterable[ExpectedLog]
 ) -> list[str]:
     """Return one line per record no declaration describes and per declaration not met exactly.
+
+    A record no declaration describes that comes from the machine's audio
+    (``MACHINE_AUDIO_RECORDS``) is allowed.
 
     Returns:
         list[str]: The problems (empty when the records are exactly the declared ones).
@@ -109,7 +165,8 @@ def problems_with(
             index for index, declaration in enumerate(by_specificity) if declaration.matches(record)
         ]
         if not matching:
-            lines.append(f'undeclared: {_describe(record)}')
+            if not any(machine.matches(record) for machine in MACHINE_AUDIO_RECORDS):
+                lines.append(f'undeclared: {_describe(record)}')
             continue
         not_full = [index for index in matching if found[index] < by_specificity[index].count]
         found[(not_full or matching)[0]] += 1
@@ -125,6 +182,23 @@ def problems_with(
 def pytest_configure(config: pytest.Config) -> None:
     """Register the expected_log marker."""
     config.addinivalue_line('markers', MARKER_HELP)
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """Say how many records from the machine's audio the guard allowed, when there were any."""
+    allowed = sum(
+        int(value)
+        for reports in terminalreporter.stats.values()
+        for report in reports
+        if getattr(report, 'when', None) == 'teardown'
+        for name, value in getattr(report, 'user_properties', ())
+        if name == MACHINE_RECORDS_PROPERTY
+    )
+    if allowed:
+        terminalreporter.write_line(
+            f"expected_logs: {allowed} warnings from the machine's audio allowed "
+            '(the audio device did not start on this run)'
+        )
 
 
 def only_declared_warnings(test: pytest.Item) -> Generator[None]:
@@ -156,6 +230,9 @@ def only_declared_warnings(test: pytest.Item) -> Generator[None]:
         )
         for marker in test.iter_markers(MARKER_NAME)
     ]
+    allowed = machine_records(records=handler.records, expected=expected)
+    if allowed:
+        test.user_properties.append((MACHINE_RECORDS_PROPERTY, len(allowed)))
     problems = problems_with(records=handler.records, expected=expected)
     if problems:
         pytest.fail('Logged warnings differ from the declared ones:\n' + '\n'.join(problems))

@@ -2,6 +2,8 @@
 
 import contextlib
 import re
+import sys
+import textwrap
 import types
 import weakref
 
@@ -15,6 +17,7 @@ from glitchygames.engine_context import EngineContext
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites import Sprite
+from glitchygames.testing.expected_logs import MACHINE_AUDIO_RECORDS
 from glitchygames.transitions import FadeTransition
 
 # Constants for magic values
@@ -571,6 +574,64 @@ class TestSceneManagerInternals:
         manager._pending_transition = None
 
 
+# A game whose machine's audio does not start: it plays a library sound and a live voice, runs
+# frames and ends, logging the engine's warnings to stderr
+GAME_WITHOUT_AUDIO = textwrap.dedent(
+    """
+    import logging
+
+    import pygame
+
+    from glitchygames.audio import Instrument
+    from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+    from glitchygames.scenes import Scene
+
+    logging.basicConfig(level=logging.WARNING, format='%(levelname)s %(name)s: %(message)s')
+
+
+    class Quiet(Scene):
+        NAME = 'Quiet'
+        VERSION = '1.0'
+
+
+    with golden_game(scene_class=Quiet, random_seed=1) as manager:
+        manager.audio.sound(Instrument(wave='square'), pitch='A4', length=0.1).play()
+        manager.audio.sound(Instrument(wave='sine', live=True), pitch=220.0).start(
+            owner=manager.active_scene
+        )
+        for _ in range(3):
+            manager.dt = FRAME_SECONDS
+            manager.run_frame()
+        manager.terminate()
+    print('mixer', pygame.mixer.get_init())
+    """
+)
+
+
+def test_a_game_whose_machine_has_no_audio_runs_silently_and_says_so(pytester, monkeypatch):
+    """No audio device: the game runs and ends, each sound is silent, and each warning is logged.
+
+    The warnings are exactly glitchygames.testing.expected_logs.MACHINE_AUDIO_RECORDS, the ones
+    the warning guard allows when a run's audio does not start. A child process with an audio
+    driver that cannot start is the machine without audio: in this process pygame.init() has
+    already started the mixer.
+    """
+    monkeypatch.setenv('SDL_AUDIODRIVER', 'no_such_audio_driver')
+    monkeypatch.setenv('SDL_VIDEODRIVER', 'dummy')
+
+    finished = pytester.run(sys.executable, '-c', GAME_WITHOUT_AUDIO, timeout=120)
+
+    assert finished.ret == 0, finished.errlines
+    assert finished.outlines[-1] == 'mixer None'
+    warnings = [line for line in finished.errlines if line.startswith('WARNING ')]
+    assert len(warnings) == len(MACHINE_AUDIO_RECORDS)
+    for machine in MACHINE_AUDIO_RECORDS:
+        assert any(
+            line.startswith(f'WARNING {machine.logger}: ') and machine.message_piece in line
+            for line in warnings
+        ), machine
+
+
 class TestSceneManagerLiveAudio:
     """The scene manager's live synth voices."""
 
@@ -599,6 +660,8 @@ class TestSceneManagerLiveAudio:
         is left to a finalizer (glitchygames/audio/live.py,
         bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md).
         """
+        if pygame.mixer.get_init() is None:
+            pytest.skip("the machine's audio did not start: no mixer channels to check")
         with golden_game(scene_class=_QuietScene, random_seed=1) as manager:
             live_sine = Instrument(wave='sine', live=True)
             voice = manager.audio.sound(live_sine, pitch=220.0).start(owner=manager.active_scene)

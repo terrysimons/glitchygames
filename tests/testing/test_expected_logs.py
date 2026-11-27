@@ -4,7 +4,12 @@ import logging
 
 import pytest
 
-from glitchygames.testing.expected_logs import ExpectedLog, problems_with
+from glitchygames.testing.expected_logs import (
+    MACHINE_AUDIO_RECORDS,
+    ExpectedLog,
+    machine_records,
+    problems_with,
+)
 
 
 def _record(
@@ -91,6 +96,64 @@ def test_overlapping_pieces_count_each_record_for_the_most_specific_declaration(
     assert problems_with(records=records, expected=expected) == []
 
 
+# What the engine logs when the machine's audio does not start (glitchygames/events/audio.py,
+# audio/live.py, audio/voices.py), one record each
+MACHINE_AUDIO_LOGS = [
+    ('game.audio', "Audio unavailable, running silently: Audio target 'coreaudio' not available"),
+    ('game.audio', 'Mixer is not initialized; audio may be unavailable'),
+    ('game.audio.live', 'Audio unavailable; live voices are silent'),
+    ('game.audio.voices', 'no mixer: sound library plays are silent'),
+]
+
+
+@pytest.mark.parametrize(('logger', 'message'), MACHINE_AUDIO_LOGS)
+def test_an_undeclared_warning_from_the_machines_audio_is_allowed_and_counted(logger, message):
+    """A machine whose audio did not start fails no test, but each record is counted."""
+    records = [_record(logger=logger, message=message)]
+
+    assert problems_with(records=records, expected=[]) == []
+    assert machine_records(records=records, expected=[]) == records
+
+
+def test_every_machine_audio_record_is_one_of_the_engines():
+    """The allow list is the four records the engine logs when audio does not start, no more."""
+    records = [_record(logger=logger, message=message) for logger, message in MACHINE_AUDIO_LOGS]
+
+    matches = [
+        [record for record in records if machine.matches(record)]
+        for machine in MACHINE_AUDIO_RECORDS
+    ]
+    assert [len(matched) for matched in matches] == [1] * len(MACHINE_AUDIO_LOGS)
+
+
+def test_a_declared_machine_audio_warning_is_held_to_its_count():
+    """A test that stops the mixer on purpose declares the warning; it counts, and is not extra."""
+    record = _record(logger='game.audio.live', message='Audio unavailable; live voices are silent')
+    declared = _declared('Audio unavailable; live voices are silent', logger='game.audio.live')
+
+    assert problems_with(records=[record], expected=[declared]) == []
+    assert machine_records(records=[record], expected=[declared]) == []
+    missing = (
+        'declared 1, logged 0: WARNING game.audio.live: '
+        '...Audio unavailable; live voices are silent...'
+    )
+    assert problems_with(records=[], expected=[declared]) == [missing]
+
+
+def test_a_warning_like_the_machines_from_another_logger_or_level_is_still_a_problem():
+    """Only the engine's own audio records are allowed: the same words elsewhere are not."""
+    records = [
+        _record(logger='game.tools', message='Audio unavailable; live voices are silent'),
+        _record(
+            level=logging.ERROR,
+            logger='game.audio.live',
+            message='Audio unavailable; live voices are silent',
+        ),
+    ]
+
+    assert len(problems_with(records=records, expected=[])) == len(records)
+
+
 # A folder that turns the guard on, as tests/events/conftest.py does
 GUARDED_FOLDER_CONFTEST = """
 import pytest
@@ -145,4 +208,37 @@ def test_a_guarded_folder_fails_a_test_whose_warnings_differ_from_its_declaratio
     result.stdout.fnmatch_lines([
         '*undeclared: WARNING inner: Disk nearly full: 2 MB left*',
         '*declared 1, logged 0: WARNING inner: ...Disk nearly full...*',
+    ])
+
+
+MACHINE_AUDIO_INNER_TESTS = """
+import logging
+
+
+def test_the_machines_audio_did_not_start():
+    logging.getLogger('game.audio').warning('Mixer is not initialized; audio may be unavailable')
+    logging.getLogger('game.audio.live').warning('Audio unavailable; live voices are silent')
+
+
+def test_and_a_real_warning_too():
+    logging.getLogger('game.audio').warning('Mixer is not initialized; audio may be unavailable')
+    logging.getLogger('inner').warning('Disk nearly full: 2 MB left')
+"""
+
+
+def test_a_guarded_folder_allows_and_counts_warnings_from_the_machines_audio(pytester):
+    """Through pytest: the machine's audio fails no test; the summary counts what was allowed."""
+    pytester.makeconftest(GUARDED_FOLDER_CONFTEST)
+    pytester.makepyfile(test_inner=MACHINE_AUDIO_INNER_TESTS)
+
+    result = pytester.runpytest_inprocess(
+        '-p', 'glitchygames.testing.expected_logs', '-p', 'no:randomly'
+    )
+
+    # Only the other warning fails its test; the audio records are allowed and counted
+    result.assert_outcomes(passed=2, errors=1)
+    result.stdout.fnmatch_lines(['*undeclared: WARNING inner: Disk nearly full: 2 MB left*'])
+    result.stdout.no_fnmatch_line('*undeclared: WARNING game.audio*')
+    result.stdout.fnmatch_lines([
+        "*expected_logs: 3 warnings from the machine's audio allowed*",
     ])
