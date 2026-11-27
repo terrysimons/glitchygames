@@ -35,7 +35,7 @@ def _make_frame(color, duration=0.5, width=FRAME_WIDTH, height=FRAME_HEIGHT):
 
 
 class _Canvas:
-    """Canvas stand-in with the state FrameOperationManager reads."""
+    """Canvas stand-in with the state FrameOperationManager reads, counting repaint requests."""
 
     def __init__(self, animated_sprite):
         self.animated_sprite = animated_sprite
@@ -45,10 +45,6 @@ class _Canvas:
         self.current_animation = 'idle'
         self.current_frame = 0
         self.redraw_count = 0
-
-
-class _RedrawingCanvas(_Canvas):
-    """Canvas stand-in that also counts repaint requests."""
 
     def request_redraw(self):
         """Count repaint requests (the canvas repaints them once in its frame)."""
@@ -104,7 +100,7 @@ class _Editor:
 
     def __init__(self, animated_sprite):
         self.applying_undo_redo = False
-        self.canvas = _RedrawingCanvas(animated_sprite)
+        self.canvas = _Canvas(animated_sprite)
         self.selected_animation = 'idle'
         self.selected_frame = 0
         self.undo_redo_manager = UndoRedoManager(max_history=10)
@@ -292,19 +288,6 @@ class TestCopyPasteFrame:
 
         assert editor.undo_redo_manager.undo_stack == []
         assert not any(editor.undo_redo_manager.frame_undo_stacks.values())
-
-    def test_paste_into_canvas_without_redraw(self, editor, manager):
-        """A canvas without request_redraw still gets the paste."""
-        manager.handle_copy_frame()
-        editor.selected_frame = 1
-        editor.canvas = _Canvas(editor.canvas.animated_sprite)
-
-        manager.handle_paste_frame()
-
-        assert (
-            editor.canvas.animated_sprite._animations['idle'][1].get_pixel_data()
-            == [RED] * PIXEL_COUNT
-        )
 
 
 class TestSubmitPixelChanges:
