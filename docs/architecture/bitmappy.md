@@ -446,7 +446,11 @@ While M is held, transparency shows as magenta instead of the checkerboard
 (`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
 `checkerboard_surface` reads): each press and release repaints the canvas (twice in its frame:
 the handler's repaint, then the canvas's own update repainting what is marked) and marks the color
-well and film strips for redrawing; a lost window focus shows the checkerboard again. To time the
+well and film strips for redrawing; a lost window focus shows the checkerboard again. The color
+well (`ColorWellSprite`) is a split swatch: its left half is the brush color opaque, whatever its
+alpha, so a light translucent color stays visible; its right half is the color blended over the
+checkerboard (or magenta), as painting it looks. The eraser fills both halves with the backdrop.
+To time the
 editor's frames (idle, hovering, clicking, dragging, hovering with two onion frames and holding M,
 on a typical and a translucent-heavy 64x64 sprite), run `scripts/benchmark_bitmappy_editor_loop.py`;
 its docstring says how to compare two commits.

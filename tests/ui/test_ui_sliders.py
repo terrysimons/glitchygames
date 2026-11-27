@@ -498,18 +498,28 @@ class TestColorWellSpriteFunctionality:
         assert self._well_interior_colors(color_well) == {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
 
     @pytest.mark.parametrize('alpha', [1, 128, 254])
-    def test_a_translucent_color_blends_over_the_checkerboard(self, alpha):
-        """A translucent color shows over the checks, opaque: nothing behind the well shows."""
+    def test_a_translucent_color_is_opaque_on_the_left_and_blended_on_the_right(self, alpha):
+        """The split swatch: the color itself on the left, over the checks on the right.
+
+        Both halves are opaque, so nothing behind the well shows.
+        """
         color = (10, 200, 10, alpha)
         color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
         color_well.active_color = color
         color_well.update()
+        half = 1 + (color_well.width - 2) // 2
 
-        drawn = {
+        left = {
             tuple(color_well.image.get_at((x, y)))
-            for x in range(1, color_well.width - 1)
+            for x in range(1, half)
             for y in range(1, color_well.height - 1)
         }
+        drawn = {
+            tuple(color_well.image.get_at((x, y)))
+            for x in range(half, color_well.width - 1)
+            for y in range(1, color_well.height - 1)
+        }
+        assert left == {(*color[:3], 255)}
         assert {rgba[3] for rgba in drawn} == {255}
         assert all(_is_drawn_over_a_check(rgba[:3], color) for rgba in drawn), drawn
         # Both checks show through, unless near alpha 255 they blend to the same color
@@ -628,8 +638,8 @@ class TestColorWellSpriteFunctionality:
             color_well.image, (TEST_COLOR_WELL_WIDTH // 2, TEST_COLOR_WELL_HEIGHT // 2)
         ) == (255, 0, 0)
 
-    def test_color_well_shows_its_alpha_over_the_checkerboard(self):
-        """A translucent colour shows over the checks: opaque, blended at the colour's alpha."""
+    def test_color_well_shows_its_alpha_over_the_checkerboard_on_its_right_half(self):
+        """A translucent color is itself on the left half, over the checks on the right half."""
         color_well = ColorWellSprite(
             x=TEST_COLOR_WELL_X,
             y=TEST_COLOR_WELL_Y,
@@ -641,7 +651,8 @@ class TestColorWellSpriteFunctionality:
 
         color_well.update()
 
-        drawn = tuple(color_well.image.get_at((5, 5)))
+        assert tuple(color_well.image.get_at((5, 5))) == (10, 20, 30, 255)
+        drawn = tuple(color_well.image.get_at((TEST_COLOR_WELL_WIDTH - 5, 5)))
         assert drawn[3] == 255
         assert _is_drawn_over_a_check(drawn[:3], (10, 20, 30, 128))
 

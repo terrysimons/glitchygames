@@ -13,7 +13,11 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 from pygame import Rect
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+from glitchygames.color import (
+    MAX_COLOR_CHANNEL_VALUE,
+    RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
+)
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.opacity import make_opaque
@@ -541,17 +545,27 @@ class ColorWellSprite(BitmappySprite):
         pygame.draw.rect(self.image, (128, 128, 255), Rect(0, 0, self.width, self.height), 1)
 
         interior = Rect(1, 1, self.width - 2, self.height - 2)
-        if self.alpha < MAX_COLOR_CHANNEL_VALUE:
-            # A color that is not opaque shows over the checkerboard: an alpha-0 one (the eraser,
-            # the transparency key) leaves only the checks, a translucent one blends over them
+        check = max(1, interior.height // 2)
+        if self.active_color == TRANSPARENCY_KEY_COLOR:
+            # The eraser (the transparency key) paints nothing visible: the whole well shows the
+            # backdrop, so neither half shows the key's magenta as if it were a color
             self.image.blit(
-                checkerboard_surface(
-                    size=interior.size,
-                    check_size=(max(1, interior.height // 2), max(1, interior.height // 2)),
-                ),
+                checkerboard_surface(size=interior.size, check_size=(check, check)),
                 interior.topleft,
             )
-        draw_color_over(self.image, color=self.active_color, rect=interior)
+            return
+        # A split swatch: the left half is the color itself, opaque whatever its alpha, so a
+        # light translucent color is never lost over the light checks; the right half is the
+        # color as painting it looks, blended over the checkerboard (magenta while M is held)
+        left = Rect(interior.x, interior.y, interior.width // 2, interior.height)
+        right = Rect(left.right, interior.y, interior.width - left.width, interior.height)
+        self.image.fill((self.red, self.green, self.blue, MAX_COLOR_CHANNEL_VALUE), left)
+        if self.alpha < MAX_COLOR_CHANNEL_VALUE:
+            self.image.blit(
+                checkerboard_surface(size=right.size, check_size=(check, check)),
+                right.topleft,
+            )
+        draw_color_over(self.image, color=self.active_color, rect=right)
 
 
 class TabControlSprite(BitmappySprite):

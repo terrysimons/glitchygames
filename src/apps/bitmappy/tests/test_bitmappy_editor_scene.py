@@ -4262,3 +4262,122 @@ class TestHoldingMShowsTransparencyAsMagenta:
 
         assert held == (canvas_pixels, frame_pixels)
         assert (list(editor.canvas.pixels), list(frame.read_only_pixels)) == held
+
+
+# Brush alphas the split color well is checked at: barely visible, the owner's nearly invisible
+# white (121), nearly opaque and opaque
+SPLIT_WELL_ALPHAS = (1, 121, 254, 255)
+# The owner's brush: white at alpha 121 was nearly invisible over the light checks
+OWNERS_WHITE = (255, 255, 255)
+
+
+def _well_halves(scene) -> tuple[pygame.Rect, pygame.Rect]:
+    """The color well's left and right interior halves, in screen coordinates.
+
+    Returns:
+        tuple[pygame.Rect, pygame.Rect]: The left half and the right half.
+
+    """
+    well = scene.color_well.rect
+    interior = pygame.Rect(well.x + 1, well.y + 1, well.width - 2, well.height - 2)
+    left = pygame.Rect(interior.x, interior.y, interior.width // 2, interior.height)
+    right = pygame.Rect(left.right, interior.y, interior.width - left.width, interior.height)
+    return left, right
+
+
+def _screen_rgb(position: tuple[int, int]) -> tuple[int, int, int]:
+    """The color on the screen at a point.
+
+    Returns:
+        tuple[int, int, int]: The color.
+
+    """
+    red, green, blue, _ = pygame.display.get_surface().get_at(position)
+    return (red, green, blue)
+
+
+def _right_half_checks(scene) -> tuple[tuple[int, int], tuple[int, int]]:
+    """A point on the right half's first (light) check and one on the check below it (dark).
+
+    Returns:
+        tuple[tuple[int, int], tuple[int, int]]: The light point and the dark point.
+
+    """
+    _, right = _well_halves(scene)
+    check = max(1, right.height // 2)
+    return (right.x + 1, right.y + 1), (right.x + 1, right.y + check + 1)
+
+
+@pytest.mark.draws_frames
+class TestTheColorWellIsSplit:
+    """The color well shows the brush color opaque on its left and as painted on its right.
+
+    The owner's screenshot: white at alpha 121 over the light checks was nearly invisible. The
+    left half shows the color itself whatever its alpha; the right half shows it blended over the
+    checkerboard (over magenta while M is held), as painting it would look. Read on the screen.
+    """
+
+    @pytest.mark.parametrize('alpha', SPLIT_WELL_ALPHAS)
+    def test_the_left_half_shows_the_color_opaque(self, held_m_editor, alpha):
+        """Left: the brush's red, green and blue, opaque, at every alpha."""
+        editor = held_m_editor
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=alpha)
+        editor.run_frame()
+        left, _ = _well_halves(editor.scene)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == OWNERS_WHITE
+        assert _screen_rgb((left.right - 1, left.bottom - 1)) == OWNERS_WHITE
+
+    @pytest.mark.parametrize('alpha', SPLIT_WELL_ALPHAS)
+    def test_the_right_half_shows_the_color_blended_over_each_check(self, held_m_editor, alpha):
+        """Right: the brush blended over the light check and over the dark one below it."""
+        editor = held_m_editor
+        color = (*OWNERS_WHITE, alpha)
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=alpha)
+        editor.run_frame()
+        light_point, dark_point = _right_half_checks(editor.scene)
+
+        assert _screen_rgb(light_point) == _blended(color, CHECKERBOARD_LIGHT)
+        assert _screen_rgb(dark_point) == _blended(color, CHECKERBOARD_DARK)
+
+    def test_holding_m_blends_the_right_half_over_magenta_and_leaves_the_left(self, held_m_editor):
+        """Held M: the right half blends over magenta; the left half is still the color."""
+        editor = held_m_editor
+        color = (*OWNERS_WHITE, 121)
+        editor.scene.apply_color(red=255, green=255, blue=255, alpha=121)
+        editor.run_frame()
+        left, _ = _well_halves(editor.scene)
+        light_point, dark_point = _right_half_checks(editor.scene)
+
+        editor.key_down(pygame.K_m)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == OWNERS_WHITE
+        assert _screen_rgb(light_point) == _blended(color, TRANSPARENCY_MAGENTA)
+        assert _screen_rgb(dark_point) == _blended(color, TRANSPARENCY_MAGENTA)
+
+    def test_the_eraser_shows_the_backdrop_on_both_halves(self, held_m_editor):
+        """The eraser paints nothing visible, so neither half shows the key's magenta."""
+        editor = held_m_editor
+        editor.press_key(pygame.K_e)
+        left, _ = _well_halves(editor.scene)
+        light_point, _ = _right_half_checks(editor.scene)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == CHECKERBOARD_LIGHT
+        assert _screen_rgb(light_point) in CHECKERBOARD_COLORS
+
+        editor.key_down(pygame.K_m)
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == TRANSPARENCY_MAGENTA
+        assert _screen_rgb(light_point) == TRANSPARENCY_MAGENTA
+
+    def test_the_well_reaches_the_screen_in_the_frame_its_color_changes(self, held_m_editor):
+        """After idle frames, a new color shows on the screen in the very next frame."""
+        editor = held_m_editor
+        editor.scene.apply_color(red=10, green=20, blue=30, alpha=255)
+        editor.settle()
+        left, _ = _well_halves(editor.scene)
+
+        editor.scene.apply_color(red=200, green=100, blue=50, alpha=90)
+        editor.run_frame()
+
+        assert _screen_rgb((left.x + 1, left.y + 1)) == (200, 100, 50)

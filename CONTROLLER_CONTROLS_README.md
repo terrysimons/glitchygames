@@ -89,6 +89,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 ### **Eraser**
 - Clicking the **right stick (R3)** turns the eraser on or off (the same as the **E** key): while it is on, painting leaves transparent pixels, and the color well shows the transparency checkerboard. Picking a color turns it off
 - Transparent pixels show as a gray checkerboard on the canvas, in the film strip and in the color well, and translucent pixels show their color blended over it; opaque magenta is a color like any other
+- The color well is split: its left half shows the brush color opaque, whatever its alpha, and its right half shows it as painting it looks, blended over the checkerboard (over magenta while **M** is held)
 
 ### **Visual Indicators**
 - 50% transparent colored squares show controller positions on canvas
