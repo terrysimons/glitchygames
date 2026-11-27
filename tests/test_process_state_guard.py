@@ -1405,6 +1405,12 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'sprite files the package ships, frozen, installed once (a later load is ignored).'
         ),
     },
+    'src/apps/bitmappy/src/bitmappy/film_strip_rendering.py': {
+        'onion_indicator_surface': (
+            "R10: Bitmappy's onion skinning indicator, one read-only surface built from constants "
+            'alone, only ever blitted (the owner, 2026-11-26: built once, then the cached copy).'
+        ),
+    },
     'src/apps/bitmappy/src/bitmappy/pixel_sprite.py': {
         'BitmapPixelSprite.PIXEL_CACHE': "R10: Bitmappy's pixel surfaces by colour and size.",
     },

@@ -523,6 +523,14 @@ WALK_FRAMES = 8
 WALK_COLOR = (200, 30, 40, 255)
 # The thumbnail corner the onion indicator is drawn in (a 12-pixel circle, 2 pixels in)
 INDICATOR_CORNER = 16
+# The indicator's square in a thumbnail: 12 pixels, 2 in from the top-right corner, holding a
+# circle of radius 6 drawn at INDICATOR_ALPHA in yellow (film_strip_rendering)
+INDICATOR_SIZE = 12
+INDICATOR_MARGIN = 2
+INDICATOR_YELLOW = (255, 255, 0)
+INDICATOR_ALPHA = 200
+# A blend rounds by at most this much per channel, here and on its way to the screen
+BLEND_TOLERANCE = 2
 # The indicator's yellow over any thumbnail: strong red and green, little blue (the checkerboard
 # is gray and the walk sprite's pixel red, so neither reads as yellow)
 INDICATOR_MINIMUM_RED_GREEN = 180
@@ -707,6 +715,24 @@ class _RunningEditor(RunningEditor):
                 indicated.add(frame)
         return indicated
 
+    def indicator_square_on_screen(self, index: int) -> dict[tuple[int, int], pygame.Color]:
+        """The screen pixels of a thumbnail's indicator square, 12 pixels 2 in from its corner.
+
+        Returns:
+            dict[tuple[int, int], pygame.Color]: Each pixel, by its place in the square.
+
+        """
+        sprite = self.scene.film_strip_sprites[self.animation]
+        thumbnail = sprite.film_strip_widget.frame_layouts[self.animation, index]
+        left = sprite.rect.x + thumbnail.x + thumbnail.width - INDICATOR_SIZE - INDICATOR_MARGIN
+        top = sprite.rect.y + thumbnail.y + INDICATOR_MARGIN
+        screen = pygame.display.get_surface()
+        return {
+            (x, y): screen.get_at((left + x, top + y))
+            for x in range(INDICATOR_SIZE)
+            for y in range(INDICATOR_SIZE)
+        }
+
     def onion_pixels_shown(self) -> int:
         """Count the screen pixels over the canvas the onion layers change.
 
@@ -784,6 +810,35 @@ class TestOnionSkinningStartsOff:
         assert editor.onion_pixels_shown() == 0
         assert editor.indicated_frames() == set()
         assert editor.marked_frames() == {0, 1, 2}
+
+    def test_the_indicator_on_the_screen_is_a_circle_with_nothing_around_it(
+        self, running_editor, tmp_path
+    ):
+        """The screen around the circle is the thumbnail as it is without the indicator.
+
+        The square's corners lie wholly outside the circle: they are unchanged. The circle's
+        center is the indicator's yellow blended at its alpha over the plain thumbnail.
+        """
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+        editor.press_o()
+        marked = editor.indicator_square_on_screen(1)
+        editor.press_o()
+        plain = editor.indicator_square_on_screen(1)
+
+        last = INDICATOR_SIZE - 1
+        for corner in ((0, 0), (last, 0), (0, last), (last, last), (1, 0), (0, 1)):
+            assert marked[corner] == plain[corner]
+        half = INDICATOR_SIZE // 2
+        center, under = marked[half, half], plain[half, half]
+        for shown, color, background in zip(
+            (center.r, center.g, center.b),
+            INDICATOR_YELLOW,
+            (under.r, under.g, under.b),
+            strict=True,
+        ):
+            blended = background + (color - background) * INDICATOR_ALPHA / 255
+            assert abs(shown - blended) <= BLEND_TOLERANCE
 
     def test_one_o_on_the_startup_canvas_shows_painted_frames(self, running_editor):
         """The owner's sequence: add painted frames to the startup canvas, then a single O."""

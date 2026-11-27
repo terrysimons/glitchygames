@@ -7,9 +7,11 @@ multi-controller indicators, and film sprockets.
 
 from __future__ import annotations
 
+import functools
 import logging
 from typing import TYPE_CHECKING, Any
 
+import numpy as np
 import pygame
 
 from bitmappy.film_strip_layout import render_label_text
@@ -24,6 +26,47 @@ if TYPE_CHECKING:
     from glitchygames.sprites import SpriteFrame
 
 LOG = logging.getLogger('game.tools.film_strip')
+
+# The onion skinning indicator: a yellow circle filling a 12-pixel square, 2 pixels in from a
+# thumbnail's top-right corner, drawn at ONION_INDICATOR_ALPHA so the thumbnail shows through
+ONION_INDICATOR_SIZE = 12
+ONION_INDICATOR_MARGIN = 2
+ONION_INDICATOR_COLOR = (255, 255, 0)
+ONION_INDICATOR_ALPHA = 200
+# Samples per pixel along each axis for the circle's edge coverage (4 x 4 = 16 per pixel)
+ONION_INDICATOR_SAMPLES = 4
+
+
+@functools.cache
+def onion_indicator_surface() -> pygame.Surface:
+    """Return the onion skinning indicator: a yellow circle with anti-aliased edges.
+
+    Built on the first call and cached: every later call returns the same surface, which is only
+    ever blitted, never changed.
+
+    The circle is centered in its square with a radius of half the square. Each pixel's alpha is
+    ONION_INDICATOR_ALPHA times the share of the pixel the circle covers (sampled on a 4 x 4
+    grid), so edge pixels carry partial alpha and pixels outside the circle are clear: the
+    indicator blends into any thumbnail with nothing drawn around it.
+
+    Returns:
+        pygame.Surface: A per-pixel alpha surface, ONION_INDICATOR_SIZE square.
+
+    """
+    size = ONION_INDICATOR_SIZE
+    radius = size / 2
+    offsets = (np.arange(ONION_INDICATOR_SAMPLES) + 0.5) / ONION_INDICATOR_SAMPLES
+    # Every sample point's distance from the center, per pixel: (size, size, samples, samples)
+    sample_x = np.arange(size)[:, None, None, None] + offsets[None, None, :, None]
+    sample_y = np.arange(size)[None, :, None, None] + offsets[None, None, None, :]
+    inside = (sample_x - radius) ** 2 + (sample_y - radius) ** 2 < radius**2
+    coverage = inside.mean(axis=(2, 3))
+    surface = pygame.Surface((size, size), pygame.SRCALPHA)
+    surface.fill((*ONION_INDICATOR_COLOR, 0))
+    alpha = pygame.surfarray.pixels_alpha(surface)
+    alpha[:] = np.rint(coverage * ONION_INDICATOR_ALPHA).astype(np.uint8)
+    del alpha  # releases the surface's lock
+    return surface
 
 
 def _counter_font(size: int) -> TextFont:
@@ -210,25 +253,9 @@ class FilmStripRendering:
         is_onion_skinned = onion_manager.is_frame_onion_skinned(animation_name, frame_index)
 
         if is_onion_skinned:
-            # Draw a small semi-transparent overlay in the top-right corner
-            overlay_size = 12
-            overlay_x = self.widget.frame_width - overlay_size - 2  # 2 pixels from right edge
-            overlay_y = 2  # 2 pixels from top edge
-
-            # Create semi-transparent surface for overlay
-            overlay_surface = pygame.Surface((overlay_size, overlay_size), pygame.SRCALPHA)
-            overlay_surface.fill((255, 255, 0, 128))  # Semi-transparent yellow
-
-            # Draw a small circle or square to indicate onion skinning
-            pygame.draw.circle(
-                overlay_surface,
-                (255, 255, 0, 200),
-                (overlay_size // 2, overlay_size // 2),
-                overlay_size // 2 - 1,
-            )
-
-            # Blit the overlay to the frame surface
-            surface.blit(overlay_surface, (overlay_x, overlay_y))
+            # A yellow circle in the top-right corner, blended over the thumbnail
+            overlay_x = self.widget.frame_width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
+            surface.blit(onion_indicator_surface(), (overlay_x, ONION_INDICATOR_MARGIN))
 
     def get_frame_image_for_rendering(
         self,

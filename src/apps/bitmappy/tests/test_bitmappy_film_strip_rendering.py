@@ -15,7 +15,7 @@ from bitmappy.controllers.manager import (
 from bitmappy.controllers.modes import ControllerMode
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmStripWidget
-from bitmappy.film_strip_rendering import _counter_font
+from bitmappy.film_strip_rendering import _counter_font, onion_indicator_surface
 from glitchygames import clock
 from glitchygames.fonts import FontManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
@@ -258,6 +258,27 @@ ONION_INDICATOR_SIZE = 12
 ONION_INDICATOR_MARGIN = 2
 
 
+def pixels_touching_the_circle() -> set[tuple[int, int]]:
+    """The pixels of the indicator's square that any part of its inscribed circle covers.
+
+    The circle is centered in the square with a radius of half the square; a pixel lies wholly
+    outside it when the pixel's nearest point to the center is farther than the radius.
+
+    Returns:
+        set[tuple[int, int]]: The pixels, relative to the square's top-left corner.
+
+    """
+    radius = ONION_INDICATOR_SIZE / 2
+    touching = set()
+    for x in range(ONION_INDICATOR_SIZE):
+        for y in range(ONION_INDICATOR_SIZE):
+            nearest_x = min(max(radius, x), x + 1)
+            nearest_y = min(max(radius, y), y + 1)
+            if (nearest_x - radius) ** 2 + (nearest_y - radius) ** 2 < radius**2:
+                touching.add((x, y))
+    return touching
+
+
 def render_idle_thumbnail(film_strip: FilmStripWidget, *, frame_index: int) -> pygame.Surface:
     """Render one 'idle' frame's film strip thumbnail.
 
@@ -303,10 +324,14 @@ class TestOnionSkinningIndicator:
         """Switch onion skinning on: marks show their indicator only while it is on."""
         onion_skinning.get_onion_skinning_manager().toggle_global_onion_skinning()
 
-    def test_a_switched_on_frame_shows_yellow_in_its_top_right_corner(
+    def test_a_switched_on_frame_shows_a_yellow_circle_in_its_top_right_corner(
         self, film_strip_with_two_frames
     ):
-        """Only the 12x12 square 2 pixels in from the top-right corner changes, toward yellow."""
+        """Only pixels touching the circle in the 12x12 square 2 pixels in change, toward yellow.
+
+        The square's corners lie wholly outside the circle and stay as they were (the owner,
+        2026-11-26: the indicator is a circle, nothing around it).
+        """
         film_strip = film_strip_with_two_frames
         plain = render_idle_thumbnail(film_strip, frame_index=0)
         onion_skinning.get_onion_skinning_manager().toggle_frame_onion_skinning('idle', 0)
@@ -314,13 +339,17 @@ class TestOnionSkinningIndicator:
         marked = render_idle_thumbnail(film_strip, frame_index=0)
 
         left = film_strip.frame_width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
-        square = {
-            (x, y)
-            for x in range(left, left + ONION_INDICATOR_SIZE)
-            for y in range(ONION_INDICATOR_MARGIN, ONION_INDICATOR_MARGIN + ONION_INDICATOR_SIZE)
+        changed = changed_pixels(before=plain, after=marked)
+        assert changed
+        assert changed <= {
+            (left + x, ONION_INDICATOR_MARGIN + y) for x, y in pixels_touching_the_circle()
         }
-        assert changed_pixels(before=plain, after=marked) == square
-        for position in square:
+        center = (
+            left + ONION_INDICATOR_SIZE // 2,
+            ONION_INDICATOR_MARGIN + ONION_INDICATOR_SIZE // 2,
+        )
+        assert center in changed
+        for position in changed:
             before, after = plain.get_at(position), marked.get_at(position)
             # Yellow over anything: red and green never fall, blue never rises, green rises
             assert after.r >= before.r
@@ -370,6 +399,49 @@ class TestOnionSkinningIndicator:
         assert (red, green, blue) == (255, 255, 0)
         assert alpha > 0
         assert surface.get_at((0, width - 1)).a == 0
+
+    def test_the_circle_has_soft_edges_and_nothing_outside_it(self, film_strip_with_two_frames):
+        """Drawn on a clear surface: the body at one alpha, edges between, outside it clear.
+
+        The edge pixels carry partial alpha (anti-aliased), so the circle blends into any
+        thumbnail; the circle is the same mirrored left to right and top to bottom.
+        """
+        film_strip = film_strip_with_two_frames
+        onion_skinning.get_onion_skinning_manager().toggle_frame_onion_skinning('idle', 0)
+        width = film_strip.frame_width
+        surface = pygame.Surface((width, width), pygame.SRCALPHA)
+        surface.fill((0, 0, 0, 0))
+
+        film_strip.renderer._draw_onion_skinning_indicator(surface, 'idle', 0)
+
+        left = width - ONION_INDICATOR_SIZE - ONION_INDICATOR_MARGIN
+        alphas = {
+            (x, y): surface.get_at((left + x, ONION_INDICATOR_MARGIN + y)).a
+            for x in range(ONION_INDICATOR_SIZE)
+            for y in range(ONION_INDICATOR_SIZE)
+        }
+        touching = pixels_touching_the_circle()
+        assert all(alpha == 0 for position, alpha in alphas.items() if position not in touching)
+        half = ONION_INDICATOR_SIZE // 2
+        body = alphas[half, half]
+        assert body > 0
+        assert any(0 < alpha < body for alpha in alphas.values())
+        assert all(alpha <= body for alpha in alphas.values())
+        last = ONION_INDICATOR_SIZE - 1
+        assert all(alphas[x, y] == alphas[last - x, y] == alphas[x, last - y] for x, y in alphas)
+
+
+class TestOnionIndicatorSurface:
+    """The indicator is built once; every later call returns the cached surface (the owner)."""
+
+    def test_a_second_call_returns_the_cached_surface(self, mocker):
+        """Two calls give the same surface, and the second builds nothing."""
+        onion_indicator_surface.cache_clear()
+        first = onion_indicator_surface()
+        alpha_writes = mocker.spy(pygame.surfarray, 'pixels_alpha')
+
+        assert onion_indicator_surface() is first
+        assert alpha_writes.call_count == 0
 
 
 class TestCounterFont:
