@@ -91,13 +91,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         """Create film strips for the current animated sprite - handles all loading scenarios."""
         self._log_film_strip_debug_state()
 
-        if (
-            not hasattr(self.editor, 'canvas')
-            or not self.editor.canvas
-            or not hasattr(self.editor.canvas, 'animated_sprite')
-            or not self.editor.canvas.animated_sprite
-        ):
-            LOG.debug('DEBUG: _create_film_strips returning early - conditions not met')
+        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
+            LOG.debug('DEBUG: _create_film_strips returning early - no canvas')
             return
 
         animated_sprite = self.editor.canvas.animated_sprite
@@ -290,33 +285,15 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip_sprite.force_redraw()
 
     def _log_film_strip_debug_state(self) -> None:
-        """Log debug state for film strip creation diagnostics."""
-        LOG.debug(f"DEBUG: hasattr(self.editor, 'canvas'): {hasattr(self.editor, 'canvas')}")
-        if not hasattr(self.editor, 'canvas'):
+        """Log the canvas sprite and its animations, for film strip creation diagnostics."""
+        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
+            LOG.debug('DEBUG: no canvas yet')
             return
-        LOG.debug(f'DEBUG: self.editor.canvas: {self.editor.canvas}')
-        if not self.editor.canvas:
-            return
+        animated_sprite = self.editor.canvas.animated_sprite
+        LOG.debug(f'DEBUG: self.editor.canvas.animated_sprite: {animated_sprite}')
         LOG.debug(
-            "DEBUG: hasattr(self.editor.canvas, 'animated_sprite'):"
-            f' {hasattr(self.editor.canvas, "animated_sprite")}',
+            f'DEBUG: self.editor.canvas.animated_sprite._animations: {animated_sprite._animations}',  # type: ignore[reportPrivateUsage]
         )
-        if not hasattr(self.editor.canvas, 'animated_sprite'):
-            return
-        LOG.debug(
-            f'DEBUG: self.editor.canvas.animated_sprite: {self.editor.canvas.animated_sprite}',
-        )
-        if not self.editor.canvas.animated_sprite:
-            return
-        LOG.debug(
-            "DEBUG: hasattr(self.editor.canvas.animated_sprite, '_animations'):"
-            f' {hasattr(self.editor.canvas.animated_sprite, "_animations")}',
-        )
-        if hasattr(self.editor.canvas.animated_sprite, '_animations'):
-            LOG.debug(
-                'DEBUG: self.editor.canvas.animated_sprite._animations:'
-                f' {self.editor.canvas.animated_sprite._animations}',  # type: ignore[reportPrivateUsage]
-            )
 
     def _ensure_default_animation_exists(self, animated_sprite: AnimatedSprite) -> None:
         """Ensure there's always at least one animation with one frame for film strip creation."""
@@ -1199,62 +1176,43 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.film_strips = {}
         self.editor.film_strip_sprites = {}
 
-        # Create film strips if we have an animated sprite
-        LOG.debug('DEBUG: Checking conditions for _create_film_strips')
-        LOG.debug(f'DEBUG: hasattr(animated_sprite): {hasattr(self, "animated_sprite")}')
-        if (
-            hasattr(self.editor, 'canvas')
-            and self.editor.canvas
-            and hasattr(self.editor.canvas, 'animated_sprite')
-            and self.editor.canvas.animated_sprite
-        ):
-            LOG.debug(
-                f'DEBUG: self.editor.canvas.animated_sprite: {self.editor.canvas.animated_sprite}',
-            )
-            has_anims = hasattr(self.editor.canvas.animated_sprite, '_animations')
-            LOG.debug(f'DEBUG: hasattr(_animations): {has_anims}')
-            if hasattr(self.editor.canvas.animated_sprite, '_animations'):
-                LOG.debug(f'DEBUG: _animations: {self.editor.canvas.animated_sprite._animations}')  # type: ignore[reportPrivateUsage]
-                if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-                    LOG.debug('DEBUG: About to call _create_film_strips (first call)')
-                    self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
-                    LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
+        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
+            return
+
+        # Create film strips for the canvas sprite's animations
+        if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+            LOG.debug('DEBUG: About to call _create_film_strips (first call)')
+            self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
+            LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
 
         # Set up parent scene reference for canvas
-        if hasattr(self.editor, 'canvas') and self.editor.canvas:
-            self.editor.canvas.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
+        self.editor.canvas.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
 
     def on_sprite_loaded(self, loaded_sprite: AnimatedSprite) -> None:
         """Handle when a new sprite is loaded - recreate film strips."""
         self.log.debug('=== _on_sprite_loaded called ===')
         LOG.debug(f'DEBUG: _on_sprite_loaded called with sprite: {loaded_sprite}')
-        LOG.debug(f'DEBUG: Sprite has animations: {hasattr(loaded_sprite, "_animations")}')
-        if hasattr(loaded_sprite, '_animations'):
-            LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
+        LOG.debug(f'DEBUG: Sprite animations: {list(loaded_sprite._animations.keys())}')  # type: ignore[reportPrivateUsage]
 
         # Preserve controller selections before clearing film strips
         preserved_controller_selections = {}
-        if hasattr(self.editor, 'controller_selections'):
-            for controller_id, controller_selection in self.editor.controller_selections.items():
-                if controller_selection.is_active():
-                    animation, frame = controller_selection.get_selection()
-                    preserved_controller_selections[controller_id] = (animation, frame)
+        for controller_id, controller_selection in self.editor.controller_selections.items():
+            if controller_selection.is_active():
+                animation, frame = controller_selection.get_selection()
+                preserved_controller_selections[controller_id] = (animation, frame)
 
         # Store preserved selections for use in _create_film_strips
         self._preserved_controller_selections = preserved_controller_selections
 
         # Clear existing film strips
-        LOG.debug(f'DEBUG: Checking film_strips - hasattr: {hasattr(self, "film_strips")}')
-        if hasattr(self.editor, 'film_strips') and self.editor.film_strips:
-            self.log.debug('Clearing %s existing film strips', len(self.editor.film_strips))
-            LOG.debug(f'DEBUG: Clearing {len(self.editor.film_strips)} existing film strips')
-            for film_strip_sprite in self.editor.film_strip_sprites.values():
-                film_strip_sprite.kill()
-            self.editor.film_strips.clear()
-            self.editor.film_strip_sprites.clear()
+        self.log.debug('Clearing %s existing film strips', len(self.editor.film_strips))
+        for film_strip_sprite in self.editor.film_strip_sprites.values():
+            film_strip_sprite.kill()
+        self.editor.film_strips.clear()
+        self.editor.film_strip_sprites.clear()
 
         # Create new film strips for the loaded sprite
-        if loaded_sprite and loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
             self.log.debug(
                 'Creating new film strips for loaded sprite with %s animations',
                 len(loaded_sprite.animation_data),
@@ -1287,25 +1245,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
                 # Note: The loaded sprite will be configured to play by the film strip widgets
                 # The canvas should remain static for editing
-
-                # Initialize pixels if needed (for mock sprites)
-                self.log.debug(
-                    'Checking canvas pixels: has_pixels=%s, is_list=%s',
-                    hasattr(self.editor.canvas, 'pixels'),
-                    isinstance(getattr(self.editor.canvas, 'pixels', None), list),
-                )
-                if not hasattr(self.editor.canvas, 'pixels') or not isinstance(
-                    self.editor.canvas.pixels,
-                    list,
-                ):  # type: ignore[reportUnnecessaryIsInstance]
-                    self.log.debug('Initializing canvas pixels')
-                    # Create a blank pixel array
-                    pixel_count = self.editor.canvas.pixels_across * self.editor.canvas.pixels_tall
-                    self.editor.canvas.pixels = [TRANSPARENCY_KEY_COLOR] * pixel_count
-                    self.log.debug(
-                        'Canvas pixels initialized: len=%s',
-                        len(self.editor.canvas.pixels),
-                    )
 
             LOG.debug('DEBUG: About to call _create_film_strips (second call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]
@@ -1479,14 +1418,12 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             # Recalculate layout to update animation_layouts with new name
             strip_widget.update_layout()
             # Update bounding box (rect) after layout recalculation
-            if hasattr(strip_widget, '_update_height'):
-                strip_widget._update_height()  # type: ignore[reportPrivateUsage]
+            strip_widget._update_height()  # type: ignore[reportPrivateUsage]
             self._resize_film_strip_sprite_to_widget(strip_widget, new_name)
         except (AttributeError, KeyError, TypeError, pygame.error) as e:
             self.log.warning('FilmStripWidget layout update failed after rename: %s', e)
         # Ensure redraw
-        if hasattr(strip_widget, 'mark_dirty'):
-            strip_widget.mark_dirty()
+        strip_widget.mark_dirty()
 
     def _resize_film_strip_sprite_to_widget(
         self,
@@ -2199,19 +2136,13 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         when the animation frame actually changes, so there is no need to
         blanket-dirty all strips here.
         """
-        if not (hasattr(self.editor, 'film_strips') and self.editor.film_strips):
-            return
-
-        film_strip_sprites = getattr(self.editor, 'film_strip_sprites', {})
-
         for strip_name, film_strip in self.editor.film_strips.items():
-            # Only update animations for visible strips
-            strip_sprite = film_strip_sprites.get(strip_name)
+            # Only update animations for visible strips (scrolled-off strips are hidden)
+            strip_sprite = self.editor.film_strip_sprites.get(strip_name)
             if strip_sprite and not strip_sprite.visible:
                 continue
 
-            if hasattr(film_strip, 'update_animations'):
-                film_strip.update_animations(self.editor.dt)
+            film_strip.update_animations(self.editor.dt)
 
     def refresh_all_film_strip_widgets(self, animation_name: str | None = None) -> None:
         """Refresh all film strip widgets to reflect current animation data.

@@ -6,13 +6,8 @@ written with the engine and opened the way File > Load does (``real_editor_suppo
 Each test checks the state the coordinator leaves behind in the editor: its selection, scroll
 offset, the canvas's animation and frame, the film strips and their sprites (and whether they are
 marked to redraw), the undo history, and, where the behavior is visual, the screen.
-
-A few tests at the end drive the coordinator against small stand-ins: they reach defensive
-branches that only an object that is not a real canvas, strip or sprite can reach (the owner
-decides whether those branches stay).
 """
 
-import contextlib
 import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -23,15 +18,12 @@ from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy.controllers.selection import ControllerSelection
-from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.history.commands import (
     AnimationAddCommand,
     AnimationDeleteCommand,
     AnimationRenameCommand,
     SelectionRestoringCommand,
 )
-from bitmappy.history.operations import FilmStripOperationTracker
-from bitmappy.history.undo_redo import UndoRedoManager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
@@ -308,6 +300,33 @@ class TestFrameImageRepair:
             'Failed to create default frame for frame 0' in record.message
             for record in caplog.records
         )
+
+    def test_frames_without_images_are_repaired(self, bitmap_editor):
+        """Missing frames are skipped; imageless frames get their pixels or a transparent image.
+
+        A real SpriteFrame always has an image, so these frames are stand-ins: the repair is kept
+        for the owner to decide on (plans/2026-11-26-ty-checks-the-tests.md, step 2).
+        """
+        frame_with_pixels = SimpleNamespace(
+            image=None,
+            get_pixel_data=lambda: [FRAME_COLOR] * 4,
+            get_size=lambda: (2, 2),
+        )
+        frame_without_pixels = SimpleNamespace(
+            image=None,
+            get_pixel_data=lambda: None,
+            get_size=lambda: (2, 2),
+            set_pixel_data=lambda pixels: setattr(frame_without_pixels, 'pixels', pixels),
+        )
+        animated_sprite = SimpleNamespace(
+            _animations={'idle': [None, frame_with_pixels, frame_without_pixels]},
+        )
+
+        bitmap_editor.film_strip_coordinator._ensure_frames_have_image_data(animated_sprite)
+
+        assert frame_with_pixels.image.get_at((1, 1)) == FRAME_COLOR
+        assert frame_without_pixels.image.get_at((1, 1)) == TRANSPARENCY_KEY_COLOR
+        assert frame_without_pixels.pixels == [TRANSPARENCY_KEY_COLOR] * 4
 
     def test_sprite_without_animations_is_left_alone(self, bitmap_editor):
         """A sprite with no animations is returned from without change."""
@@ -2036,380 +2055,3 @@ class TestOnTheScreen:
             running_editor.settle()
 
             assert _screen_digest(area=second_slot) != second_slot_before
-
-
-# ---------------------------------------------------------------------------
-# Defensive branches only a stand-in can reach
-#
-# These tests are the old ones, unchanged. Each reaches a branch for an object that the real
-# editor, canvas, film strips and sprites cannot be: a canvas without pixels typed away, a frame
-# with no image, a widget without update_animations, a sprite that has no animations attribute,
-# or an editor with no undo tracker (the real canvas needs it to show a frame). Whether those
-# branches stay is the owner's decision (plans/2026-11-26-ty-checks-the-tests.md, step 2).
-# ---------------------------------------------------------------------------
-
-
-def _make_animated_sprite(*, frame_counts):
-    """Create a real AnimatedSprite with the given animations.
-
-    Args:
-        frame_counts: Mapping of animation name to its number of frames.
-
-    Returns:
-        AnimatedSprite: The sprite, showing frame 0 of its first animation.
-
-    """
-    animated_sprite = AnimatedSprite()
-    animated_sprite._animations = {
-        animation_name: [_make_frame() for _ in range(frame_count)]
-        for animation_name, frame_count in frame_counts.items()
-    }
-    animated_sprite._animation_order = list(frame_counts)
-    animated_sprite.frame_manager.current_animation = next(iter(frame_counts))
-    animated_sprite.frame_manager.current_frame = 0
-    return animated_sprite
-
-
-class _CanvasInterfaceStandIn:
-    """Canvas interface stand-in that remembers the frame it was told to show."""
-
-    def __init__(self):
-        self.current_frame = None
-
-    def set_current_frame(self, animation, frame):
-        """Remember the frame the canvas interface now shows."""
-        self.current_frame = (animation, frame)
-
-
-class _CanvasStandIn:
-    """Canvas stand-in that shows frames of a real AnimatedSprite."""
-
-    def __init__(self, *, animated_sprite):
-        self.animated_sprite = animated_sprite
-        self.rect = pygame.Rect(0, 24, 320, 320)
-        self.pixels_across = FRAME_WIDTH
-        self.pixels_tall = FRAME_HEIGHT
-        self.current_animation = next(iter(animated_sprite._animations), '')
-        self.current_frame = 0
-        self.dirty = 0
-        self.redraw_count = 0
-        self.resize_checks = []
-        self.canvas_interface = _CanvasInterfaceStandIn()
-        self.pixels = [MAGENTA] * (FRAME_WIDTH * FRAME_HEIGHT)
-        self.shown_frames = []
-
-    def show_frame(self, animation, frame):
-        """Show a frame, raising like the real canvas for a missing one.
-
-        Raises:
-            IndexError: The frame index is out of range.
-
-        """
-        frames = self.animated_sprite._animations[animation]
-        if not 0 <= frame < len(frames):
-            raise IndexError(frame)
-        self.shown_frames.append((animation, frame))
-        self.current_animation = animation
-        self.current_frame = frame
-
-    def request_redraw(self):
-        """Count repaint requests (the canvas repaints them once in its frame)."""
-        self.redraw_count += 1
-
-    def _check_and_resize_canvas(self, loaded_sprite):
-        """Remember which sprite the canvas was asked to fit."""
-        self.resize_checks.append(loaded_sprite)
-
-
-class _ControllerHandlerStandIn:
-    """Controller handler stand-in that remembers the preserved selections."""
-
-    def __init__(self):
-        self.reinitialized_with = []
-        # The film strips read this when they render (no controller in film strip mode)
-        self.film_strip_controller_selections = {}
-
-    def reinitialize_multi_controller_system(self, preserved_selections):
-        """Remember each reinitialization."""
-        self.reinitialized_with.append(preserved_selections)
-
-
-class _EditorStandIn:
-    """Editor stand-in carrying the state the coordinator reads and writes."""
-
-    def __init__(self, *, animated_sprite=None):
-        self.canvas = (
-            _CanvasStandIn(animated_sprite=animated_sprite) if animated_sprite is not None else None
-        )
-        self.film_strips = {}
-        self.film_strip_sprites = {}
-        self.film_strip_scroll_offset = 0
-        self.max_visible_strips = 2
-        self.selected_animation = None
-        self.selected_frame = None
-        self.all_sprites = pygame.sprite.LayeredDirty()
-        self.controller_handler = _ControllerHandlerStandIn()
-        self.color_well = None
-        self.dt = 0.016
-        self.is_dragging_film_strips = False
-        self.film_strip_drag_start_y = None
-        self.film_strip_drag_start_offset = None
-        self.screenshot = None
-        self.selection_not_recorded = contextlib.nullcontext
-
-
-class _StripWidgetStandIn:
-    """Film strip widget stand-in that records what the coordinator asks of it."""
-
-    def __init__(self, *, animated_sprite=None, copy_result=True, paste_result=True):
-        self.animated_sprite = animated_sprite
-        self.rect = pygame.Rect(400, 0, 300, 145)
-        self.current_animation = ''
-        self.current_frame = 0
-        self.selected_frame = 0
-        self.is_selected = False
-        self.dirty_marks = 0
-        self.layout_updates = 0
-        self.tab_creations = 0
-        self.tab_resets = 0
-        self.hovered_removal_button = None
-        self.removed_frames = []
-        self.frame_index = None
-        self.animation_updates = []
-        self.copy_result = copy_result
-        self.paste_result = paste_result
-
-    def mark_dirty(self):
-        """Count redraw requests."""
-        self.dirty_marks += 1
-
-    def set_current_frame(self, animation, frame):
-        """Show a frame."""
-        self.current_animation = animation
-        self.current_frame = frame
-
-    def update_layout(self):
-        """Count layout updates."""
-        self.layout_updates += 1
-
-    def _create_film_tabs(self):
-        """Count tab rebuilds."""
-        self.tab_creations += 1
-
-    def _initialize_preview_animations(self):
-        """No preview animations to set up."""
-
-    def _calculate_layout(self):
-        """No layout to calculate."""
-
-    def reset_all_tab_states(self):
-        """Count tab state resets."""
-        self.tab_resets += 1
-
-    def _remove_frame(self, animation, frame_index):
-        """Remember the removed frame."""
-        self.removed_frames.append((animation, frame_index))
-
-    def set_frame_index(self, frame_index):
-        """Remember the frame index shown."""
-        self.frame_index = frame_index
-
-    def update_animations(self, dt):
-        """Remember each animation update."""
-        self.animation_updates.append(dt)
-
-
-def _strip_sprite(*, widget=None, visible=True):
-    """Create a film strip sprite stand-in.
-
-    Returns:
-        SimpleNamespace: An object with the film strip sprite attributes.
-
-    """
-    return SimpleNamespace(
-        film_strip_widget=widget,
-        visible=visible,
-        dirty=0,
-        rect=pygame.Rect(400, 0, 300, 145),
-        image=None,
-    )
-
-
-def _editor_with_strip_stand_ins(*, frame_counts):
-    """Create an editor whose strips are stand-ins, one per animation.
-
-    Returns:
-        _EditorStandIn: The editor, its strips and sprites keyed by animation.
-
-    """
-    editor = _EditorStandIn(animated_sprite=_make_animated_sprite(frame_counts=frame_counts))
-    for animation_name in frame_counts:
-        widget = _StripWidgetStandIn()
-        editor.film_strips[animation_name] = widget
-        editor.film_strip_sprites[animation_name] = _strip_sprite(widget=widget)
-    return editor
-
-
-def _editor_with_real_film_strips(*, frame_counts, with_undo_history=False):
-    """Create an editor and build its real film strips through the coordinator.
-
-    Returns:
-        tuple: (editor, coordinator).
-
-    """
-    editor = _EditorStandIn(animated_sprite=_make_animated_sprite(frame_counts=frame_counts))
-    if with_undo_history:
-        editor.undo_redo_manager = UndoRedoManager(max_history=50)
-        editor.film_strip_operation_tracker = FilmStripOperationTracker(
-            editor.undo_redo_manager,
-            editor=editor,
-        )
-    coordinator = FilmStripCoordinator(editor)
-    editor.film_strip_coordinator = coordinator
-    coordinator.setup_film_strips()
-    return editor, coordinator
-
-
-class TestStandInOnlyBranches:
-    """The old stand-in tests of branches a real editor cannot reach."""
-
-    @pytest.mark.parametrize(
-        'canvas',
-        [
-            pytest.param('missing', id='no_canvas_attribute'),
-            pytest.param(None, id='canvas_is_none'),
-            pytest.param(SimpleNamespace(), id='canvas_without_animated_sprite'),
-            pytest.param(SimpleNamespace(animated_sprite=None), id='animated_sprite_is_none'),
-        ],
-    )
-    def test_no_strips_are_created(self, canvas):
-        """Without a canvas sprite no strip is made and controllers are not reset."""
-        editor = _EditorStandIn()
-        if canvas == 'missing':
-            del editor.canvas
-        else:
-            editor.canvas = canvas
-        coordinator = FilmStripCoordinator(editor)
-
-        coordinator._create_film_strips(editor.all_sprites)
-
-        assert editor.film_strips == {}
-        assert editor.controller_handler.reinitialized_with == []
-
-    def test_frames_without_images_are_repaired(self):
-        """Missing frames are skipped; imageless frames get their pixels or a transparent image."""
-        frame_with_pixels = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [FRAME_COLOR] * 4,
-            get_size=lambda: (2, 2),
-        )
-        frame_without_pixels = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: None,
-            get_size=lambda: (2, 2),
-            set_pixel_data=lambda pixels: setattr(frame_without_pixels, 'pixels', pixels),
-        )
-        animated_sprite = SimpleNamespace(
-            _animations={'idle': [None, frame_with_pixels, frame_without_pixels]},
-        )
-        coordinator = FilmStripCoordinator(_EditorStandIn())
-
-        coordinator._ensure_frames_have_image_data(animated_sprite)
-
-        assert frame_with_pixels.image.get_at((1, 1)) == FRAME_COLOR
-        assert frame_without_pixels.image.get_at((1, 1)) == TRANSPARENCY_KEY_COLOR
-        assert frame_without_pixels.pixels == [TRANSPARENCY_KEY_COLOR] * 4
-
-    def test_loaded_sprite_replaces_strips_and_keeps_active_controllers(self):
-        """Old strips go, new ones come, and active controller selections are kept."""
-        editor, coordinator = _editor_with_real_film_strips(frame_counts={'old': 1})
-        old_strip_sprite = editor.film_strip_sprites['old']
-        editor.controller_selections = {
-            0: SimpleNamespace(is_active=lambda: True, get_selection=lambda: ('old', 0)),
-            1: SimpleNamespace(is_active=lambda: False, get_selection=lambda: ('old', 0)),
-        }
-        editor.canvas.pixels = None
-        loaded_sprite = _make_animated_sprite(frame_counts={'run': 2, 'jump': 1})
-
-        coordinator.on_sprite_loaded(loaded_sprite)
-
-        assert list(editor.film_strips) == ['run', 'jump']
-        assert not old_strip_sprite.alive()
-        assert editor.canvas.animated_sprite is loaded_sprite
-        assert editor.canvas.resize_checks == [loaded_sprite]
-        assert editor.canvas.canvas_interface.current_frame == ('run', 0)
-        assert editor.canvas.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
-        assert editor.selected_animation == 'run'
-        assert editor.selected_frame == 0
-        assert editor.controller_handler.reinitialized_with[-1] == {0: ('old', 0)}
-
-    def test_sprite_without_animation_attribute_is_ignored(self):
-        """A loaded object with no animations attribute and no truth makes no strips."""
-        editor = _EditorStandIn()
-        coordinator = FilmStripCoordinator(editor)
-
-        coordinator.on_sprite_loaded(None)
-
-        assert editor.film_strips == {}
-
-    def _editor_with_hidden_strip(self):
-        """Create an editor with one visible and one hidden strip.
-
-        Returns:
-            _EditorStandIn: The editor.
-
-        """
-        editor = _editor_with_strip_stand_ins(frame_counts={'shown': 1, 'hidden': 1})
-        editor.film_strip_sprites['hidden'].visible = False
-        return editor
-
-    def test_timing_update_skips_hidden_strips(self):
-        """Only the visible strip's animations advance, by the editor's dt."""
-        editor = self._editor_with_hidden_strip()
-        editor.film_strips['plain'] = SimpleNamespace()
-        coordinator = FilmStripCoordinator(editor)
-
-        coordinator.update_film_strip_animation_timing()
-
-        assert editor.film_strips['shown'].animation_updates == [editor.dt]
-        assert editor.film_strips['hidden'].animation_updates == []
-
-    def test_sprite_without_animations_attribute_makes_no_strips(self):
-        """A canvas sprite with no animations attribute makes no strips."""
-        editor = _EditorStandIn()
-        editor.canvas = SimpleNamespace(animated_sprite=SimpleNamespace())
-        coordinator = FilmStripCoordinator(editor)
-
-        coordinator.setup_film_strips()
-
-        assert editor.film_strips == {}
-        assert editor.canvas.parent_scene is editor
-
-    def test_widget_without_height_or_sprite_or_dirty_marking(self):
-        """A widget with only update_layout is updated without a strip sprite."""
-        editor = _EditorStandIn()
-        widget = SimpleNamespace(layout_updates=[])
-        widget.update_layout = lambda: widget.layout_updates.append(True)
-        coordinator = FilmStripCoordinator(editor)
-
-        coordinator._update_film_strip_layout_after_rename(widget, 'stroll')
-
-        assert widget.layout_updates == [True]
-
-    def test_sprite_without_animations_attribute_logs_no_animations(self, caplog):
-        """A canvas sprite with no _animations attribute is reported, but its animations are not."""
-        editor = _EditorStandIn()
-        editor.canvas = SimpleNamespace(animated_sprite=SimpleNamespace())
-        coordinator = FilmStripCoordinator(editor)
-
-        with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
-            coordinator._log_film_strip_debug_state()
-
-        messages = [record.getMessage() for record in caplog.records]
-        assert (
-            "DEBUG: hasattr(self.editor.canvas.animated_sprite, '_animations'): False" in messages
-        )
-        assert not any(
-            message.startswith('DEBUG: self.editor.canvas.animated_sprite._animations:')
-            for message in messages
-        )

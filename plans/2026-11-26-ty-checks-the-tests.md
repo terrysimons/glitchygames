@@ -119,11 +119,17 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
   - Coordinator coverage is unchanged: this file alone 99.59% (the same two lines other files cover),
     all of Bitmappy's tests 100.00%. Planted defects (scroll offset, selection, frame removal) each
     fail at least one new test.
-  - Eight old tests stay unchanged at the end of the file (`TestStandInOnlyBranches`), for the owner:
-    each reaches a defensive `hasattr` or truthiness guard for an object the real editor cannot be
-    (a frame with no image, a sprite with no `_animations`, `on_sprite_loaded(None)`, a strip widget
-    without `update_animations`, a canvas without pixels). Delete the guards the types make dead (as for
-    AIManager) and these tests with them, or keep both; the 18 remaining findings are all there.
+  - Eight old stand-in tests (`TestStandInOnlyBranches`) reached defensive `hasattr` or truthiness
+    guards for objects the real editor cannot be (a frame with no image, a sprite with no
+    `_animations`, `on_sprite_loaded(None)`, a strip widget without `update_animations`, a canvas
+    without pixels). The owner decided (2026-11-26) to delete those guards and the tests with them,
+    as for AIManager; the stand-ins they used went too. Two guards stay, because removing them would
+    take tests beyond those eight, for the owner to decide on: the no-canvas guards in
+    `setup_film_strips`, `_create_film_strips` and `_log_film_strip_debug_state` (15 tests build an
+    editor with `setup_canvas` patched out; the real `setup_canvas` always makes a canvas), and the
+    frame-image repair `_ensure_frames_have_image_data` with its helpers (a real `SpriteFrame` always
+    has an image; its 2 tests and the helpers' 5 tests use stand-in frames). The file's ty findings
+    are 0.
   - Seen, not changed: an out-of-range pixel channel raises `OverflowError` out of
     `_create_frame_image_from_pixels`, which catches other errors and logs; and after adding an animation
     the first undo only moves the selection back (a `FrameSelectionCommand` sits above the
