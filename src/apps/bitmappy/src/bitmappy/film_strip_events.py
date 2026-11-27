@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import pygame
 
 from glitchygames import clock
+from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from bitmappy.film_strip import (
@@ -562,6 +563,21 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         with parent_scene.selection_not_recorded():
             self._insert_and_select_frame_at_tab(tab)
 
+    def insert_frame_as_one_undo_step(self, new_frame: SpriteFrame, insert_index: int) -> None:
+        """Insert a made frame into the strip's animation and select it, as one undo step.
+
+        What a picture dropped on the strip does with the frame made from it; a click on a frame
+        tab does the same with a blank frame (``insert_frame_at_tab``).
+
+        Args:
+            new_frame: The frame to insert.
+            insert_index: Where it goes in the strip's animation.
+
+        """
+        parent_scene = required(self.widget.parent_scene, what="the film strip's editor")
+        with parent_scene.selection_not_recorded():
+            self._insert_and_select_frame(new_frame, insert_index)
+
     def _insert_and_select_frame_at_tab(self, tab: FilmTabWidget) -> None:
         """Insert a new frame and select it (``insert_frame_at_tab`` makes it one undo step).
 
@@ -598,24 +614,36 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         else:  # "after"
             insert_index = tab.target_frame_index + 1
 
-        # Insert the frame into the animated sprite
-        self.widget.animated_sprite.add_frame(current_animation, new_frame, insert_index)
+        self._insert_and_select_frame(new_frame, insert_index)
 
-        # Track frame addition for undo/redo
-        if (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'film_strip_operation_tracker')
-        ):
-            # Create frame data for undo/redo tracking
+    def _insert_and_select_frame(self, new_frame: SpriteFrame, insert_index: int) -> None:
+        """Insert a frame into the strip's animation, record the add and select the frame.
+
+        Called inside ``selection_not_recorded``, so the add is the action's one undo step.
+
+        Args:
+            new_frame: The frame to insert.
+            insert_index: Where it goes in the strip's animation.
+
+        """
+        animated_sprite = required(
+            self.widget.animated_sprite, what="the film strip's animated sprite"
+        )
+        current_animation = self.widget.current_animation
+        parent_scene = required(self.widget.parent_scene, what="the film strip's editor")
+
+        # Insert the frame into the animated sprite
+        animated_sprite.add_frame(current_animation, new_frame, insert_index)
+
+        # Record the add: the action's one undo step
+        if hasattr(parent_scene, 'film_strip_operation_tracker'):
             frame_data: dict[str, Any] = {
                 'width': new_frame.image.get_width(),
                 'height': new_frame.image.get_height(),
-                'pixels': (new_frame.pixels.copy() if hasattr(new_frame, 'pixels') else []),
+                'pixels': new_frame.pixels.copy(),
                 'duration': new_frame.duration,
             }
-
-            self.widget.parent_scene.film_strip_operation_tracker.add_frame_added(
+            parent_scene.film_strip_operation_tracker.add_frame_added(
                 insert_index,
                 current_animation,
                 frame_data,
@@ -626,13 +654,10 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         # if it was previously a single-frame animation
         self.widget.animation.initialize_preview_animations()
 
-        # Tell the editor's film strip coordinator about the insertion (it made the blank frame
-        # above, so it is there). The editor scene has no on_frame_inserted of its own, so
-        # asking the scene never reached it and the editor's selected frame was never updated
-        # (BUGS.md #119)
-        self.widget.parent_scene.film_strip_coordinator.on_frame_inserted(
-            current_animation, insert_index
-        )
+        # Tell the editor's film strip coordinator about the insertion. The editor scene has no
+        # on_frame_inserted of its own, so asking the scene never reached it and the editor's
+        # selected frame was never updated (BUGS.md #119)
+        parent_scene.film_strip_coordinator.on_frame_inserted(current_animation, insert_index)
 
         # Select the newly created frame so the user can immediately start editing it
         LOG.debug(
@@ -642,9 +667,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         )
         self.set_current_frame(current_animation, insert_index)
 
-        # Also update the canvas to show the new frame (the guard at the top of this
-        # method made sure the parent scene has a canvas, which sized the new frame)
-        self.widget.parent_scene.canvas.show_frame(current_animation, insert_index)
+        # Also update the canvas to show the new frame
+        parent_scene.canvas.show_frame(current_animation, insert_index)
         LOG.debug(
             'FilmStripWidget: Updated canvas to show new frame %s',
             insert_index,

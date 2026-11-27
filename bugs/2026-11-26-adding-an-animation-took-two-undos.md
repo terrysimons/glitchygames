@@ -34,15 +34,26 @@
   restored the animation without a film strip (`AnimationAddCommand` now rebuilds the strips, as
   the delete did); renaming an animation left the canvas showing the old name, and its redo then
   pushed a selection step (the canvas now follows the rename).
+- **Sibling, fixed (2026-11-27)**: a picture dropped on a film strip was not one undo step. Off
+  the frames it added a frame with no undo step for the add and selected it with a selection step,
+  so Ctrl+Z moved the selection and left the frame; on a frame's thumbnail it replaced the frame
+  with no undo step at all (`FilmStripSprite._insert_image_as_new_frame` and
+  `_replace_frame_with_image`, reproduced in the real editor: 1 step, a selection, and 0 steps).
+  The insert now goes through the frame tab's own insert-and-select step
+  (`FilmStripEventHandler.insert_frame_as_one_undo_step`, inside `selection_not_recorded`), and
+  the replace is a `FramePasteCommand` on that frame's own undo stack, as paste and paint are
+  (BUGS.md #151). A file dropped on the canvas is a load, which starts a new undo history on
+  purpose (BUGS.md #150), and is unchanged.
 - **Test gap**: The canvas's guard was tested with flags set on a mock editor, so the test never
   saw the writer set them on another object; the coordinator tests found the newest command of a
   type anywhere on the stack, not the top; no test checked that one action and one Ctrl+Z return
   the editor to where it was. Regression tests (seen failing before the fix):
   `src/apps/bitmappy/tests/test_bitmappy_film_strip_undo_redo.py::TestOneFilmStripActionIsOneUndoStep`
-  (the real editor through posted clicks and Ctrl+Z / Ctrl+Y, for add and delete animation, add
-  and delete frame, rename and a frame click, plus start-up with nothing to undo).
+  (the real editor through posted clicks, drops and Ctrl+Z / Ctrl+Y, for add and delete animation,
+  add and delete frame, rename, a frame click, and a picture dropped on the strip and on the
+  selected frame's thumbnail, plus start-up with nothing to undo; the state compared includes
+  every frame's pixels).
 - **Defect class**: state handed between objects by name, read with `getattr`, so a write to the
   wrong object passes every type check. Swept: every selection an action makes now goes through
-  the typed pause. Not covered: dropping a PNG onto a film strip
-  (`FilmStripSprite`'s insert from an image) adds a frame without any undo step and selects it
-  with a selection step; game controllers have no add or delete actions.
+  the typed pause, picture drops included. Not covered: game controllers have no add or delete
+  actions.

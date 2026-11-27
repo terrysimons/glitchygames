@@ -8,10 +8,12 @@ from src.apps.bitmappy.tests.film_strip_support import (
     frame_color_for_index,
     make_real_animated_sprite,
 )
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy import film_strip
 from bitmappy.film_strip_sprite import FilmStripSprite
 from glitchygames import events
+from glitchygames.checks import MissingValueError
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -725,24 +727,23 @@ class TestFilmStripSpriteImageDrops:
             (0, 0, 255, 255),
         ]
 
-    def test_dropped_png_replaces_the_frame(self, real_film_strip_sprite, tmp_path):
+    @pytest.mark.draws_frames
+    def test_dropped_png_replaces_the_frame(self, tmp_path):
         """A real dropped PNG (no mocked conversion) replaces the frame it was dropped on."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
-        sprite.parent_canvas = RecordingCanvas(pixels_across=2, pixels_tall=2)  # type: ignore[assignment]
-        image_path = write_png(
-            path=tmp_path / 'green.png',
-            size=(2, 2),
-            color=(0, 255, 0),
-            alpha=False,
-        )
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'green.png', color=(0, 255, 0))
+            canvas = editor.scene.canvas
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 0) is True
-        assert (
-            widget.animated_sprite.animations['idle'][0].get_pixel_data() == [(0, 255, 0, 255)] * 4
-        )
+            replaced = editor.strip_sprite('strip_1')._replace_frame_with_image(
+                str(image_path), 'strip_1', 0
+            )
+
+            assert replaced is True
+            assert canvas.animated_sprite.animations['strip_1'][0].get_pixel_data() == [
+                (0, 255, 0, 255)
+            ] * (canvas.pixels_across * canvas.pixels_tall)
 
     def test_replace_fails_when_the_image_cannot_be_converted(
         self,
@@ -781,36 +782,26 @@ class TestFilmStripSpriteImageDrops:
         assert sprite._replace_frame_with_image(image_path, 'idle', 5) is False
         assert sprite.film_strip_widget.animated_sprite.animations['idle'] == frames_before
 
-    def test_replacing_the_selected_frame_shows_it_on_the_canvas(
-        self,
-        real_film_strip_sprite,
-        tmp_path,
-    ):
-        """Replacing the frame the scene has selected shows the new frame on the canvas."""
+    @pytest.mark.draws_frames
+    def test_replacing_the_selected_frame_shows_it_on_the_canvas(self, tmp_path):
+        """Replacing the frame the editor has selected shows the new pixels on the screen."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'blue.png', color=BLUE)
+
+            editor.strip_sprite('strip_1')._replace_frame_with_image(str(image_path), 'strip_1', 0)
+            editor.settle()
+
+            assert editor.canvas_screen_rgb(x=1, y=1) == BLUE
+
+    def test_a_replace_needs_the_editor(self, real_film_strip_sprite, tmp_path):
+        """A strip with no editor has no undo history to put the replace on: it is refused."""
         sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
         image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
-        parent_scene = RecordingParentScene()
-        parent_scene.selected_animation = 'idle'  # type: ignore[attr-defined]
-        parent_scene.selected_frame = 1  # type: ignore[attr-defined]
-        canvas = RecordingCanvas()
-        parent_scene.canvas = canvas  # type: ignore[attr-defined]
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 1) is True
-        new_frame = widget.animated_sprite.animations['idle'][1]
-        # The image is scaled to the scene canvas's 4x3 pixels
-        assert new_frame.get_size() == (4, 3)
-        assert set(new_frame.get_pixel_data()) == {(*BLUE, 255)}
-        assert canvas.shown_frames == [('idle', 1)]
-
-    def test_canvas_is_not_updated_without_a_parent_scene(self, real_film_strip_sprite):
-        """Without a parent scene there is no canvas to update."""
-        sprite = real_film_strip_sprite
-
-        assert sprite._should_update_canvas_frame('idle', 0) is False
+        with pytest.raises(MissingValueError, match='parent scene'):
+            sprite._replace_frame_with_image(image_path, 'idle', 0)
 
     def test_insert_fails_when_the_image_cannot_be_converted(
         self, real_film_strip_sprite, tmp_path
@@ -836,19 +827,21 @@ class TestFilmStripSpriteImageDrops:
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
 
-    def test_insert_appends_the_frame_and_tells_the_scene(self, real_film_strip_sprite, tmp_path):
-        """An inserted frame goes at the end, is selected, and the scene is told."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        assert widget.animated_sprite is not None
-        sprite.parent_canvas = RecordingCanvas(pixels_across=2, pixels_tall=2)  # type: ignore[assignment]
-        image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
-        parent_scene = RecordingParentScene()
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
+    @pytest.mark.draws_frames
+    def test_insert_appends_the_frame_and_tells_the_scene(self, tmp_path):
+        """An inserted frame goes at the end and is selected, in the strip and the editor."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            image_path = editor.write_picture(tmp_path / 'blue.png', color=BLUE)
+            strip = editor.strip_sprite('strip_1')
+            canvas = editor.scene.canvas
 
-        assert sprite._insert_image_as_new_frame(image_path, 0, 0) is True
-        assert len(widget.animated_sprite.animations['idle']) == 3
-        assert widget.animated_sprite.animations['idle'][2].get_pixel_data() == [(*BLUE, 255)] * 4
-        assert parent_scene.inserted_frames == [('idle', 2)]
-        assert widget.selected_frame == 2
+            assert strip._insert_image_as_new_frame(str(image_path), 0, 0) is True
+            frames = canvas.animated_sprite.animations['strip_1']
+            assert len(frames) == 2
+            assert frames[1].get_pixel_data() == [(*BLUE, 255)] * (
+                canvas.pixels_across * canvas.pixels_tall
+            )
+            assert strip.film_strip_widget.selected_frame == 1
+            assert (editor.scene.selected_animation, editor.scene.selected_frame) == ('strip_1', 1)

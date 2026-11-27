@@ -13,6 +13,7 @@ from glitchygames.sprites import BitmappySprite
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
 from .constants import LOG
+from .history.commands import FramePasteCommand
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -694,29 +695,6 @@ class FilmStripSprite(BitmappySprite):
         frame.set_pixel_data(pixels)
         return frame
 
-    def _should_update_canvas_frame(self, animation: str, frame_idx: int) -> bool:
-        """Check if the canvas should be updated for a given animation frame.
-
-        Args:
-            animation: Animation name.
-            frame_idx: Frame index.
-
-        Returns:
-            True if the canvas should be updated.
-
-        """
-        if not (hasattr(self, 'parent_scene') and self.parent_scene):
-            return False
-        parent = self.parent_scene
-        return bool(
-            hasattr(parent, 'selected_animation')
-            and hasattr(parent, 'selected_frame')
-            and parent.selected_animation == animation
-            and parent.selected_frame == frame_idx
-            and hasattr(parent, 'canvas')
-            and parent.canvas,
-        )
-
     def _replace_frame_with_image(self, file_path: str, animation: str, frame_idx: int) -> bool:
         """Replace an existing frame with image content.
 
@@ -747,16 +725,26 @@ class FilmStripSprite(BitmappySprite):
             LOG.error(f'FilmStripSprite: Frame index {frame_idx} out of range')
             return False
 
-        # Replace the frame
-        frames[frame_idx] = new_frame
+        # The picture replaces the frame's pixels and duration, as a paste does, so it is one
+        # undo step on that frame's own stack, as paste and paint are (BUGS.md #151): the command
+        # also shows the new pixels on the canvas when the canvas shows that frame
+        parent_scene = required(self.parent_scene, what='the parent scene')
+        target_frame = frames[frame_idx]
+        replace_command = FramePasteCommand(
+            editor=parent_scene,
+            animation=animation,
+            frame=frame_idx,
+            old_pixels=target_frame.get_pixel_data(),
+            old_duration=target_frame.duration,
+            new_pixels=new_frame.get_pixel_data(),
+            new_duration=new_frame.duration,
+        )
+        replace_command.execute()
+        parent_scene.undo_redo_manager.push_frame_command(animation, frame_idx, replace_command)
 
         # Mark as dirty for redraw
         film_strip_widget.mark_dirty()
-
-        # Update canvas if this is the current frame
-        if self._should_update_canvas_frame(animation, frame_idx):
-            parent_scene = required(self.parent_scene, what='the parent scene')
-            parent_scene.canvas.show_frame(animation, frame_idx)
+        parent_scene.canvas.request_redraw()
 
         LOG.debug(f'FilmStripSprite: Successfully replaced frame {animation}[{frame_idx}]')
         return True
@@ -794,20 +782,8 @@ class FilmStripSprite(BitmappySprite):
         )
         insert_index = len(animated_sprite._animations[current_animation])  # type: ignore[reportPrivateUsage]
 
-        # Insert the frame
-        animated_sprite.add_frame(current_animation, new_frame, insert_index)
-
-        # Mark as dirty for redraw
-        film_strip_widget.mark_dirty()
-
-        # Tell the editor's film strip coordinator about the insertion (asking the scene, which
-        # has no on_frame_inserted, never reached it: BUGS.md #119)
-        coordinator = getattr(getattr(self, 'parent_scene', None), 'film_strip_coordinator', None)
-        if coordinator is not None:
-            coordinator.on_frame_inserted(current_animation, insert_index)
-
-        # Select the newly created frame
-        film_strip_widget.set_current_frame(current_animation, insert_index)
+        # Insert, record and select the frame as one undo step, as a frame tab's insert does
+        film_strip_widget.event_handler.insert_frame_as_one_undo_step(new_frame, insert_index)
 
         LOG.debug(
             'FilmStripSprite: Successfully inserted new frame at'

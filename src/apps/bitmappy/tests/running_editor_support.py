@@ -16,8 +16,12 @@ from typing import TYPE_CHECKING
 
 import pygame
 
+from glitchygames import events
+from glitchygames.input.state import InputSnapshot, set_current_input
+
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 # Idle frames that leave a running editor with nothing marked to redraw
 IDLE_FRAMES = 5
@@ -58,6 +62,82 @@ class RunningEditor:
         """Run idle frames, so whatever was marked to redraw has drawn and been cleared."""
         for _ in range(frames):
             self.run_frame()
+
+    def strip_sprite(self, animation: str):
+        """The film strip sprite showing an animation.
+
+        Returns:
+            The film strip sprite.
+
+        Raises:
+            LookupError: No film strip shows the animation.
+
+        """
+        for sprite in self.scene.film_strip_sprites.values():
+            if sprite.film_strip_widget.current_animation == animation:
+                return sprite
+        raise LookupError(animation)
+
+    def frame_position(self, *, animation: str, frame: int) -> tuple[int, int]:
+        """The screen position of a frame's thumbnail in its film strip.
+
+        Returns:
+            tuple[int, int]: The thumbnail's center.
+
+        """
+        sprite = self.strip_sprite(animation)
+        frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
+        return (sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery)
+
+    def strip_position_off_the_frames(self, animation: str) -> tuple[int, int]:
+        """A screen position on a film strip that is on none of its frames.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        Raises:
+            LookupError: Every position of the strip is on a frame.
+
+        """
+        sprite = self.strip_sprite(animation)
+        widget = sprite.film_strip_widget
+        for strip_y in range(sprite.rect.height // 2, sprite.rect.height):
+            for strip_x in range(sprite.rect.width - 1, 0, -1):
+                if widget.get_frame_at_position((strip_x, strip_y)) is None:
+                    return (sprite.rect.x + strip_x, sprite.rect.y + strip_y)
+        raise LookupError(animation)
+
+    def write_picture(self, path: Path, *, color: tuple[int, int, int]) -> Path:
+        """Write a PNG the canvas's size, all one color.
+
+        Returns:
+            Path: The PNG.
+
+        """
+        canvas = self.scene.canvas
+        picture = pygame.Surface((canvas.pixels_across, canvas.pixels_tall))
+        picture.fill(color)
+        pygame.image.save(picture, str(path))
+        return path
+
+    def drop_file_at(self, path: Path, *, position: tuple[int, int]) -> None:
+        """Drop a file at a screen position, as from the desktop, then settle.
+
+        A drop carries no position: the handler reads the frame's polled mouse position (on a
+        real driver a posted motion does not move the pointer), so the position is installed and
+        the scene's drop handler called, as the desktop's drop reaches it.
+        """
+        set_current_input(
+            snapshot=InputSnapshot(
+                pressed_scancodes=frozenset(),
+                modifiers=0,
+                mouse_position=position,
+                mouse_buttons=(False, False, False),
+                mouse_focused=True,
+            )
+        )
+        self.scene.on_drop_file_event(events.DropFileEvent(pygame.DROPFILE, file=str(path)))
+        self.settle()
 
     def canvas_screen_rgb(self, *, x: int, y: int) -> tuple[int, int, int]:
         """The color on the screen at a point of the canvas (canvas coordinates).

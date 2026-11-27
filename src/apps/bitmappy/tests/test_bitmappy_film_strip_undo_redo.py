@@ -9,7 +9,8 @@ Tests complex scenarios involving:
 - Mixed undo/redo operations
 """
 
-from typing import cast
+import hashlib
+from typing import TYPE_CHECKING, cast
 
 import pygame
 import pytest
@@ -21,6 +22,9 @@ from bitmappy.history.operations import (
 )
 from bitmappy.history.undo_redo import UndoRedoManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 class _FilmStripCanvasInterface:
@@ -561,11 +565,18 @@ class TestFilmStripUndoRedo:
 # One film strip action is one undo step: one Ctrl+Z takes the editor back to where it was before
 # the action, and one redo brings the action back (bugs/2026-11-26-adding-an-animation-took-two-
 # undos.md). Each action runs in the real editor through what the user does: a click on a film
-# strip's tab or frame, or the call a confirmation dialog makes when the user confirms.
+# strip's tab or frame, a file dropped on a film strip, or the call a confirmation dialog makes
+# when the user confirms.
+
+# The color of the picture dropped on a film strip: no frame of a new canvas has it
+DROPPED_PICTURE_COLOR = (200, 40, 90)
 
 
 class _UndoingEditor(RunningEditor):
-    """The running editor with the film strip clicks and the undo and redo keys."""
+    """The running editor with the film strip clicks and drops and the undo and redo keys."""
+
+    # Where a dropped picture is written (the test's temporary directory)
+    files_directory: Path
 
     def click(self, position: tuple[int, int]) -> None:
         """Click the left mouse button at a screen position, then let the editor settle."""
@@ -586,21 +597,6 @@ class _UndoingEditor(RunningEditor):
         )
         self.settle()
 
-    def strip_sprite(self, animation: str):
-        """The film strip sprite showing an animation.
-
-        Returns:
-            The film strip sprite.
-
-        Raises:
-            LookupError: No film strip shows the animation.
-
-        """
-        for sprite in self.scene.film_strip_sprites.values():
-            if sprite.film_strip_widget.current_animation == animation:
-                return sprite
-        raise LookupError(animation)
-
     def click_tab(self, *, animation: str, tab_class_name: str) -> None:
         """Click a film strip's tab: FilmStripTab adds an animation, FilmTabWidget a frame."""
         sprite = self.strip_sprite(animation)
@@ -613,9 +609,14 @@ class _UndoingEditor(RunningEditor):
 
     def click_frame(self, *, animation: str, frame: int) -> None:
         """Click a frame's thumbnail in its film strip."""
-        sprite = self.strip_sprite(animation)
-        frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
-        self.click((sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery))
+        self.click(self.frame_position(animation=animation, frame=frame))
+
+    def drop_picture(self, position: tuple[int, int]) -> None:
+        """Drop a PNG the canvas's size, of one color, at a screen position, then settle."""
+        picture = self.write_picture(
+            self.files_directory / 'dropped.png', color=DROPPED_PICTURE_COLOR
+        )
+        self.drop_file_at(picture, position=position)
 
     def undo_steps(self) -> int:
         """Every step undo can take: the global stack and every frame's own stack.
@@ -629,19 +630,22 @@ class _UndoingEditor(RunningEditor):
             len(stack) for stack in undo_redo.frame_undo_stacks.values()
         )
 
-    def state(self) -> tuple[dict[str, int], tuple[str, int]]:
-        """What one undo must restore: each animation's frame count, and the selected frame.
+    def state(self) -> tuple[dict[str, tuple[str, ...]], tuple[str, int]]:
+        """What one undo must restore: every frame's pixels, by animation, and the selection.
 
         Returns:
-            tuple: The frame counts by animation, in order, and the editor's selected
-            (animation, frame).
+            tuple: Each animation's frames, in order, as digests of their pixels, and the
+            editor's selected (animation, frame).
 
         """
-        frame_counts = {
-            name: len(frames)
+        frames_by_animation = {
+            name: tuple(
+                hashlib.sha256(repr(frame.get_pixel_data()).encode()).hexdigest()
+                for frame in frames
+            )
             for name, frames in self.scene.canvas.animated_sprite._animations.items()
         }
-        return frame_counts, (self.scene.selected_animation, self.scene.selected_frame)
+        return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
 
 
 def _add_animation(editor: _UndoingEditor) -> None:
@@ -675,6 +679,16 @@ def _click_the_other_frame(editor: _UndoingEditor) -> None:
     editor.click_frame(animation='strip_1', frame=1 - selected)
 
 
+def _drop_a_picture_on_the_strip(editor: _UndoingEditor) -> None:
+    # Off the frames: the picture is added as a new frame
+    editor.drop_picture(editor.strip_position_off_the_frames('strip_1'))
+
+
+def _drop_a_picture_on_the_selected_frame(editor: _UndoingEditor) -> None:
+    # On a frame's thumbnail: the picture replaces that frame's pixels
+    editor.drop_picture(editor.frame_position(animation='strip_1', frame=0))
+
+
 def _nothing(editor: _UndoingEditor) -> None:
     """No setup: the action works on the editor as it starts."""
 
@@ -686,6 +700,10 @@ FILM_STRIP_ACTIONS = [
     pytest.param(_add_frame, _delete_frame, id='delete frame'),
     pytest.param(_nothing, _rename_animation, id='rename animation'),
     pytest.param(_add_frame, _click_the_other_frame, id='click a frame'),
+    pytest.param(_nothing, _drop_a_picture_on_the_strip, id='drop a picture on the strip'),
+    pytest.param(
+        _nothing, _drop_a_picture_on_the_selected_frame, id='drop a picture on the selected frame'
+    ),
 ]
 
 
@@ -694,10 +712,13 @@ class TestOneFilmStripActionIsOneUndoStep:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(('setup', 'action'), FILM_STRIP_ACTIONS)
-    def test_one_undo_takes_the_editor_back_and_one_redo_repeats_the_action(self, setup, action):
+    def test_one_undo_takes_the_editor_back_and_one_redo_repeats_the_action(
+        self, setup, action, tmp_path
+    ):
         """Before the action, after it, after one Ctrl+Z and after one Ctrl+Y."""
         with running_editor_manager() as manager:
             editor = _UndoingEditor(manager)
+            editor.files_directory = tmp_path
             editor.settle()
             setup(editor)
             steps_before, state_before = editor.undo_steps(), editor.state()
