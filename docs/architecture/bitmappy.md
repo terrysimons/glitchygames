@@ -427,10 +427,12 @@ leaves the canvas), for its hover outline. A drag writes each painted
 pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
 once a frame, before anything draws (`AnimatedCanvasSprite.rebuild_frame_painted_by_drag`, from
 `BitmapEditorScene.update`): however many drag events a frame holds, the frame's film strip
-thumbnail and visible bounds show every painted pixel in the frame it was painted. To time the
-editor's frames (idle, hovering, clicking and dragging, on a typical and a translucent-heavy 64x64
-sprite), run `scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two
-commits.
+thumbnail and visible bounds show every painted pixel in the frame it was painted. Onion skinned
+frames draw over the checkerboard before the current frame, in frame order, each pixel at its own
+alpha times the onion translucency, by the same rule as every canvas pixel (`draw_color_over`), so
+overlapping onion frames blend in turn. To time the editor's frames (idle, hovering, clicking,
+dragging and hovering with two onion frames, on a typical and a translucent-heavy 64x64 sprite),
+run `scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two commits.
 
 ## Undo/Redo & Operations
 

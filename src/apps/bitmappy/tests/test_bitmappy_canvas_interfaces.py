@@ -1605,46 +1605,84 @@ class TestCanvasRendererDrawIndicatorsOnlyPath:
         assert _rgb_at(result, 12, 12) == (10, 10, 10)
 
 
-class TestCanvasRendererOnionSkinRGBA:
-    """Test onion skin pixel transparency."""
+ONION_UNDER_RGB = (40, 40, 40)
 
-    def test_render_onion_layer_rgba_pixels(self):
-        """Onion pixels combine their own alpha with the onion alpha; the key is skipped."""
-        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS)
+
+def _onion_over_gray(color, alpha):
+    """Return a color drawn over ONION_UNDER_RGB at an alpha, within SDL's rounding of it.
+
+    Returns:
+        set[tuple[int, int, int]]: Every RGB value SDL may draw (each channel one level either way).
+
+    """
+    exact = [
+        round((channel * alpha + under * (255 - alpha)) / 255)
+        for channel, under in zip(color[:3], ONION_UNDER_RGB, strict=True)
+    ]
+    return {
+        (red, green, blue)
+        for red in range(exact[0] - 1, exact[0] + 2)
+        for green in range(exact[1] - 1, exact[1] + 2)
+        for blue in range(exact[2] - 1, exact[2] + 2)
+    }
+
+
+class TestCanvasRendererOnionSkinRGBA:
+    """An onion frame draws over the canvas image, each pixel at its alpha times the onion's."""
+
+    def _drawn_onion(self, frame_pixels, onion_alpha):
+        """Draw an onion frame over an opaque gray 2x2 canvas image.
+
+        Returns:
+            pygame.Surface: The canvas image.
+
+        """
+        image = pygame.Surface((16, 16))
+        image.fill(ONION_UNDER_RGB)
+        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS, image=image)
         renderer = AnimatedCanvasRenderer(canvas_sprite)
+        renderer._draw_onion_frame(frame_pixels, onion_alpha)
+        return image
+
+    def test_onion_pixels_multiply_their_alpha_with_the_onion_alpha(self):
+        """Each pixel blends over what is under it at its alpha * onion alpha / 255; the key not."""
         frame_pixels = cast(
             'list[tuple[int, ...]]',
             [(255, 0, 0, 128), (0, 255, 0), TRANSPARENCY_KEY_COLOR, (255, 255, 0, 200)],
         )
-        alpha = 128  # 50% onion transparency
 
-        result = renderer._render_onion_frame(frame_pixels, alpha)
+        image = self._drawn_onion(frame_pixels, 128)
 
-        assert result.get_size() == (16, 16)
-        # RGBA pixel: 128 * 128 / 255 = 64
-        assert tuple(result.get_at((4, 4))) == (255, 0, 0, 64)
+        # RGBA pixel: 128 * 128 // 255 = 64
+        assert _rgb_at(image, 4, 4) in _onion_over_gray((255, 0, 0), 64)
         # RGB pixel: takes the onion alpha
-        assert tuple(result.get_at((12, 4))) == (0, 255, 0, 128)
-        # The key: left fully transparent
-        assert result.get_at((4, 12)).a == 0
-        # 200 * 128 / 255 = 100
-        assert tuple(result.get_at((12, 12))) == (255, 255, 0, 100)
+        assert _rgb_at(image, 12, 4) in _onion_over_gray((0, 255, 0), 128)
+        # The key: draws nothing, what is under it shows
+        assert _rgb_at(image, 4, 12) == ONION_UNDER_RGB
+        # 200 * 128 // 255 = 100
+        assert _rgb_at(image, 12, 12) in _onion_over_gray((255, 255, 0), 100)
 
-    def test_render_onion_layer_draws_opaque_magenta(self):
-        """Opaque magenta is a color (sprite format version 2): its onion pixel is drawn."""
-        canvas_sprite = _two_by_two_canvas_stand_in(pixels=TWO_BY_TWO_PIXELS)
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
+    def test_onion_layer_draws_opaque_magenta(self):
+        """Opaque magenta is a color (sprite format version 2); any alpha 0 pixel draws nothing."""
         frame_pixels = cast(
             'list[tuple[int, ...]]',
             [(255, 0, 255, 255), (255, 0, 255), TRANSPARENCY_KEY_COLOR, (10, 20, 30, 0)],
         )
 
-        result = renderer._render_onion_frame(frame_pixels, 128)
+        image = self._drawn_onion(frame_pixels, 128)
 
-        assert tuple(result.get_at((4, 4))) == (255, 0, 255, 128)
-        assert tuple(result.get_at((12, 4))) == (255, 0, 255, 128)
-        assert result.get_at((4, 12)).a == 0
-        assert result.get_at((12, 12)).a == 0
+        assert _rgb_at(image, 4, 4) in _onion_over_gray((255, 0, 255), 128)
+        assert _rgb_at(image, 12, 4) in _onion_over_gray((255, 0, 255), 128)
+        assert _rgb_at(image, 4, 12) == ONION_UNDER_RGB
+        assert _rgb_at(image, 12, 12) == ONION_UNDER_RGB
+
+    def test_an_opaque_onion_draws_its_colors_as_they_are(self):
+        """At onion alpha 255 an opaque pixel covers what is under it."""
+        frame_pixels = cast('list[tuple[int, ...]]', TWO_BY_TWO_PIXELS)
+
+        image = self._drawn_onion(frame_pixels, 255)
+
+        assert [_rgb_at(image, x, y) for y in (4, 12) for x in (4, 12)] == TWO_BY_TWO_PIXELS
 
 
 class TestCanvasControllerIndicatorForPixelSkipPaths:
@@ -2506,7 +2544,10 @@ def _golden_state_static_fallback_on_small_cells():
 # (it was RGB magenta, a color since version 2). Re-recorded again (2026-11-26) when translucent
 # pixels began to blend over the checkerboard (draw_color_over) instead of writing their alpha into
 # the image: with the old cell rule patched back in, every digest equals the earlier recording,
-# and only the states with translucent pixels showing changed
+# and only the states with translucent pixels showing changed. 'onion_skinned' re-recorded
+# (2026-11-26) when onion frames began to draw straight over the canvas in frame order instead of
+# through a transparent buffer: with the old rule patched back in its digest equals the earlier
+# one, and exactly its 18 cells where an onion pixel shows under a non-opaque current pixel changed
 CANVAS_REDRAW_GOLDEN_DIGESTS = {
     'empty': ('e51ce98bb3ac882ac39e9dbc428ef9f1dcd6a10e3df8e97e9fa3769303e42ba3'),
     'painted': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
@@ -2515,7 +2556,7 @@ CANVAS_REDRAW_GOLDEN_DIGESTS = {
     'narrow_cells': ('4aaf7a89e2a4a3cf1f73f191aa38e115cacd7970e6fcaab6545f8d19f8ec4b68'),
     'single_column_cells': ('5ad241ae8ec60f52ae011a795007f54da32ed408c6d2022e26e2a116df8fe8e2'),
     'without_grid': ('9bf147f6dd06e7924a60012ad5627ee5f0b2cc0628615faed4573aefa1c98b32'),
-    'onion_skinned': ('ecd858ca60d2233a0128bb69e4ba9ed407d284573b52916e42b4886f508efb3a'),
+    'onion_skinned': ('9f60ce158f2be23420ae2e2f9a58907f12a3f9b05c820a37e543f387a1850068'),
     'onion_skinning_off': ('85847410fd1e87c4070cc705e843dd6c6cb356a3adc208b712f8fdc0138cde44'),
     'controllers': ('2f0c614b2357c0a4f6434dcfb085d6dadb71fe2b1aada33bbf2566c99858469e'),
     'frame_hidden': ('c3990c50fca4114e76be71362242db674c8fc6b14735c89f896a805b8507c196'),

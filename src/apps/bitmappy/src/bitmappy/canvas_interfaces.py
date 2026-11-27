@@ -17,7 +17,6 @@ from pydantic import BaseModel
 from glitchygames import clock
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
-from glitchygames.sprites.pixel_utils import is_color_transparent
 from glitchygames.ui.checkerboard import checkerboard_surface, draw_color_over
 
 if TYPE_CHECKING:
@@ -754,28 +753,18 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         }
         LOG.debug('Rendering onion frames: %s', onion_frames)
         if not onion_frames:
-            # Nothing to blend: blitting an all-transparent accumulator would change no pixel
+            # No onion frame to draw
             return
 
-        # Create a temporary surface to accumulate onion layers (hardware accelerated)
-        onion_accumulator = pygame.Surface(
-            (self.canvas_sprite.width, self.canvas_sprite.height),
-            pygame.SRCALPHA,
-        )
-        onion_accumulator = onion_accumulator.convert_alpha()
-        onion_accumulator.fill((0, 0, 0, 0))  # Transparent background
-
-        # Blend each onion frame into the accumulator
-        alpha = int(255 * onion_manager.onion_transparency)
-        for frame_idx in onion_frames:
+        # Each onion frame draws straight onto the canvas image (opaque: the checkerboard is
+        # under it), in frame order, each pixel at its own alpha times the onion translucency,
+        # through the one drawing rule. A frame drawn first onto a transparent buffer instead
+        # blended every color with that buffer's transparent black, darkening the onion layer.
+        onion_alpha = int(255 * onion_manager.onion_transparency)
+        for frame_idx in sorted(onion_frames):
             # onion_frames comes from range(len(frames[current_animation])): always in bounds
             frame = frames[current_animation][frame_idx]
-            frame_pixels = self._get_frame_pixel_data(frame)
-            frame_surface = self._render_onion_frame(frame_pixels, alpha)
-            onion_accumulator.blit(frame_surface, (0, 0), special_flags=pygame.BLEND_ALPHA_SDL2)
-
-        # Blit the accumulated onion layers onto the main canvas
-        self.canvas_sprite.image.blit(onion_accumulator, (0, 0))
+            self._draw_onion_frame(self._get_frame_pixel_data(frame), onion_alpha)
 
     def _get_frame_pixel_data(
         self,
@@ -796,51 +785,27 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
         )
 
-    def _render_onion_frame(
-        self,
-        frame_pixels: list[tuple[int, ...]],
-        alpha: int,
-    ) -> pygame.Surface:
-        """Render a single onion skinning frame.
+    def _draw_onion_frame(self, frame_pixels: list[tuple[int, ...]], onion_alpha: int) -> None:
+        """Draw one onion frame over what the canvas image already shows.
 
-        Returns:
-            Surface with the onion frame drawn at the specified transparency.
+        Each pixel draws at its own alpha (255 for an RGB pixel) times ``onion_alpha`` / 255,
+        through ``draw_color_over``: alpha 0 draws nothing, so a transparent pixel leaves what is
+        under it showing. Onion layers are not panned: they stay in their original position.
+
+        Args:
+            frame_pixels: The onion frame's pixels, row by row.
+            onion_alpha: The onion translucency, 0 (invisible) to 255 (opaque).
 
         """
-        frame_surface = pygame.Surface(
-            (self.canvas_sprite.width, self.canvas_sprite.height),
-            pygame.SRCALPHA,
-        )
-        frame_surface = frame_surface.convert_alpha()
-        frame_surface.fill((0, 0, 0, 0))  # Transparent background
-
-        # Draw each pixel with onion transparency, skipping transparent (alpha 0) pixels.
-        # NOTE: Onion layers should NOT be panned - they stay in original position
-        for i, pixel in enumerate(frame_pixels):
-            # Only alpha 0 hides (opaque magenta is a color, sprite format version 2)
-            if is_color_transparent(pixel):
-                continue
-
-            x = (i % self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_width
-            y = (i // self.canvas_sprite.pixels_across) * self.canvas_sprite.pixel_height
-
-            # Handle both RGB and RGBA pixels
-            if len(pixel) == RGBA_COMPONENT_COUNT:
-                # Already RGBA - combine with onion transparency
-                r, g, b, pixel_alpha = pixel
-                combined_alpha = int((pixel_alpha * alpha) / 255)
-                transparent_pixel = (r, g, b, combined_alpha)
-            else:
-                # RGB pixel - add onion transparency
-                transparent_pixel = (*pixel, alpha)
-
-            pygame.draw.rect(
-                frame_surface,
-                transparent_pixel,
-                (x, y, self.canvas_sprite.pixel_width, self.canvas_sprite.pixel_height),
-            )
-
-        return frame_surface
+        image: pygame.Surface = self.canvas_sprite.image
+        cells = self._pixel_cells(len(frame_pixels))
+        for pixel_index, pixel in enumerate(frame_pixels):
+            pixel_alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else 255
+            alpha = pixel_alpha * onion_alpha // 255
+            if alpha:
+                draw_color_over(
+                    image, color=(pixel[0], pixel[1], pixel[2], alpha), rect=cells[pixel_index]
+                )
 
     def _get_current_frame_pixels(
         self,

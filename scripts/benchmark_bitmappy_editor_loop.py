@@ -15,7 +15,10 @@ it reaches the canvas the way a player's does. For each sprite it times:
 - ``click``: a click, button down on one frame and up on the next, at a new pixel each time;
 - ``drag 1/frame``: a drag across 63 pixels, one motion event per frame;
 - ``drag 4/frame``: the same drag, four motion events per frame (a fast mouse);
-- ``drag end``: the button-up frame that ends each drag (the stroke's flush and undo).
+- ``drag end``: the button-up frame that ends each drag (the stroke's flush and undo);
+- ``hover, onion``: the ``hover`` frames with two more frames of the same sprite in the
+  animation, both onion skinned at the default translucency (each redraw draws both onion frames
+  under the current one).
 
 Each drag kind starts from the sprite freshly loaded, so every drag paints pixels not yet painted.
 Two sprites: ``typical`` (half transparent, half opaque) and ``translucent`` (a third each
@@ -77,6 +80,7 @@ MILLISECONDS_PER_SECOND = 1000
 PERCENTILE_CUTS = 20
 NINETY_FIFTH_PERCENTILE_CUT = 18
 LEFT_BUTTON = 1
+ONION_FRAMES = 2
 
 
 def sprite_pixels(*, kind: str, transparent: tuple[int, ...]) -> list[tuple[int, ...]]:
@@ -177,6 +181,42 @@ class EditorLoop:
         canvas.dirty = 1
         for _ in range(WARM_UP_FRAMES):
             self.manager.run_frame()
+
+    def add_onion_frames(self, *, kind: str) -> None:
+        """Add ``ONION_FRAMES`` frames of the sprite after the current one, all onion skinned."""
+        import pygame
+
+        from bitmappy.onion_skinning import get_onion_skinning_manager
+        from glitchygames.color import TRANSPARENCY_KEY_COLOR
+        from glitchygames.sprites.frame import SpriteFrame
+
+        canvas = self.canvas
+        frames = canvas.animated_sprite.frames[canvas.current_animation]
+        size = frames[canvas.current_frame].read_only_image.get_size()
+        pixels = sprite_pixels(kind=kind, transparent=TRANSPARENCY_KEY_COLOR)
+        onion = get_onion_skinning_manager()
+        onion.global_onion_skinning_enabled = True
+        for _ in range(ONION_FRAMES):
+            frame = SpriteFrame(surface=pygame.Surface(size, pygame.SRCALPHA))
+            frame.set_pixel_data(pixels)
+            frames.append(frame)
+            onion.onion_skinning_enabled.setdefault(canvas.current_animation, {})[
+                len(frames) - 1
+            ] = True
+        canvas.dirty = 1
+        for _ in range(WARM_UP_FRAMES):
+            self.manager.run_frame()
+
+    def remove_onion_frames(self) -> None:
+        """Take the onion frames out again and turn their onion skinning off."""
+        from bitmappy.onion_skinning import get_onion_skinning_manager
+
+        canvas = self.canvas
+        frames = canvas.animated_sprite.frames[canvas.current_animation]
+        del frames[-ONION_FRAMES:]
+        get_onion_skinning_manager().onion_skinning_enabled.pop(canvas.current_animation, None)
+        canvas.dirty = 1
+        self.manager.run_frame()
 
     def cell_center(self, *, x: int, y: int) -> tuple[int, int]:
         """Return the screen position of a canvas pixel's center.
@@ -351,6 +391,10 @@ def time_phases(
             ),
         )
     phases['drag end'] = (drag_end_seconds, None)
+    loop.load(kind=kind)
+    loop.add_onion_frames(kind=kind)
+    timed('hover, onion', lambda: hover_frames(loop=loop))
+    loop.remove_onion_frames()
     return phases
 
 
