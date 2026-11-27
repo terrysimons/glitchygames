@@ -96,7 +96,35 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
     tests reach a fake through an accessor that narrows it (`_fake_requests(manager)`). Two
     product suppressions went (a `MockEvent` passed where an event or path is taken: the path is
     passed; the shutdown sentinel `None`, now in the queue's type), and 109 stale test ones.
-  - Left for the owner: `test_malformed_pixels_have_no_content` passes `[7]` (not a pixel) to
-    reach a defensive branch the types now rule out: delete the branch and its test, or keep it
-    with a per-line suppression.
+  - `test_malformed_pixels_have_no_content` passed `[7]` (not a pixel) to reach a defensive
+    branch the types rule out: the owner said yes, and the branch and its test were removed
+    (f5fe3c316).
   - Bitmappy's tests after AIManager: 589 -> 435.
+- 2026-11-26, step 2, FilmStripCoordinator's tests (`test_bitmappy_film_strip_coordinator.py`,
+  98 -> 18 findings; Bitmappy's tests 435 -> 354). The owner decided the coordinator stays on
+  `EditorContext` (a narrow protocol would copy the editor: it uses 21 editor members and 12 canvas
+  members), so its tests drive the real editor instead of `_EditorStandIn` and friends:
+  - The shared builder is conftest's `bitmap_editor` fixture; `real_editor_support.py` adds
+    `write_sprite_file` and `open_sprite` (a sprite with given animations, written with
+    `AnimatedSprite.save` and opened as File > Load does, so the editor builds real strips). The two
+    identical local `real_editor` fixtures (`test_bitmappy_editor_scene.py`,
+    `test_bitmappy_canvas_panning.py`) are gone, their tests use `bitmap_editor`; three other files
+    still keep their own `real_editor` (`test_bitmappy_slider_manager.py`,
+    `test_bitmappy_film_strip_rendering.py`, `test_bitmappy_film_strips.py`).
+  - Stand-in call records became state: the canvas's animation and frame, `force_redraw` and `dirty`
+    on strips and their sprites, tab objects rebuilt, frames gone from the strip, the dialog scene the
+    editor switches to. Two calls stay spies (a layout update, the controller reinitialization)
+    because no state shows them. "No canvas" is `del editor.canvas`, the state the editor is in while
+    it is built. Two tests read the screen (`TestOnTheScreen`).
+  - Coordinator coverage is unchanged: this file alone 99.59% (the same two lines other files cover),
+    all of Bitmappy's tests 100.00%. Planted defects (scroll offset, selection, frame removal) each
+    fail at least one new test.
+  - Eight old tests stay unchanged at the end of the file (`TestStandInOnlyBranches`), for the owner:
+    each reaches a defensive `hasattr` or truthiness guard for an object the real editor cannot be
+    (a frame with no image, a sprite with no `_animations`, `on_sprite_loaded(None)`, a strip widget
+    without `update_animations`, a canvas without pixels). Delete the guards the types make dead (as for
+    AIManager) and these tests with them, or keep both; the 18 remaining findings are all there.
+  - Seen, not changed: an out-of-range pixel channel raises `OverflowError` out of
+    `_create_frame_image_from_pixels`, which catches other errors and logs; and after adding an animation
+    the first undo only moves the selection back (a `FrameSelectionCommand` sits above the
+    `AnimationAddCommand`).
