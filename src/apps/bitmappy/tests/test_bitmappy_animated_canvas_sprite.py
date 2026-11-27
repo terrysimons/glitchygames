@@ -872,14 +872,14 @@ class TestCleanupDragState:
         canvas._cleanup_drag_state()
         assert canvas._drag_pixels == {}
 
-    def test_cleanup_removes_redraw_counter(self, mocker):
-        """Test _cleanup_drag_state removes _drag_redraw_counter."""
+    def test_cleanup_drops_a_pending_frame_rebuild(self, mocker):
+        """Ending a drag leaves no rebuild pending: the button-up flush has rebuilt the frame."""
         canvas, _ = _make_canvas(mocker)
         canvas._drag_active = True
         canvas._drag_pixels = {}
-        canvas._drag_redraw_counter = 5
+        canvas._drag_frame_painted = True
         canvas._cleanup_drag_state()
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert canvas._drag_frame_painted is False
 
 
 class TestGetCanvasSurface:
@@ -1481,7 +1481,11 @@ class TestMouseEditing:
             )
 
         assert set(canvas._drag_pixels) == {(0, 0), (1, 0), (2, 0)}
-        # Every third drag event redraws and tells the film strips
+        # The drag events only mark the frame painted; its once-a-frame rebuild tells the film
+        # strips, once
+        assert parent_scene.film_strip_coordinator.names() == []
+        canvas.rebuild_frame_painted_by_drag()
+        canvas.rebuild_frame_painted_by_drag()
         assert parent_scene.film_strip_coordinator.names() == ['pixel_update']
 
         canvas.on_left_mouse_button_up_event(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0)))
@@ -1684,20 +1688,48 @@ class TestDragFrameHelpers:
 
         assert canvas._drag_frame is None
 
-    def test_update_marks_the_frame_image_stale_until_rebuilt(self):
-        """A fast-path update marks the image stale; rebuilding redraws it and clears the flag."""
+    def test_update_writes_the_pixel_list_and_the_frame_rebuild_draws_it(self):
+        """A drag update writes the frame's pixel list; the once-a-frame rebuild draws it.
+
+        A pixel past the end of the list is ignored.
+        """
         canvas, animated_sprite = _make_real_canvas()
         frame = animated_sprite._animations['idle'][0]
         canvas._drag_frame = frame
+        canvas._drag_frame_painted = True
 
         canvas._update_drag_frame_pixel(0, RED_RGBA)
         canvas._update_drag_frame_pixel(PIXEL_COUNT + 1, RED_RGBA)
-        assert frame._image_stale is True
+        assert frame.pixels[0] == RED_RGBA
 
-        canvas._rebuild_frame_image_from_pixels(frame)
+        canvas.rebuild_frame_painted_by_drag()
 
         assert tuple(frame.image.get_at((0, 0))) == RED_RGBA
-        assert not hasattr(frame, '_image_stale')
+        assert canvas._drag_frame_painted is False
+
+    def test_a_drag_without_a_frame_still_tells_the_film_strips(self):
+        """A drag that painted only the canvas (no frame to paint) still updates the film strips."""
+        canvas, _ = _make_real_canvas()
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+        canvas._drag_frame = None
+        canvas._drag_frame_painted = True
+
+        canvas.rebuild_frame_painted_by_drag()
+
+        assert parent_scene.film_strip_coordinator.names() == ['pixel_update']
+        assert canvas._drag_frame_painted is False
+
+    def test_no_rebuild_without_a_painted_drag_frame(self, mocker):
+        """With nothing painted since the last frame, the frame is not rebuilt."""
+        canvas, animated_sprite = _make_real_canvas()
+        frame = animated_sprite._animations['idle'][0]
+        canvas._drag_frame = frame
+        rebuilds = mocker.spy(frame, 'set_pixel_data')
+
+        canvas.rebuild_frame_painted_by_drag()
+
+        assert rebuilds.call_count == 0
 
     def test_cache_drag_frame_without_the_animation_is_none(self):
         """Caching the drag frame of a missing animation stores None."""
@@ -2346,20 +2378,16 @@ class TestDragEdges:
         assert canvas._drag_active is False
         assert not hasattr(canvas, '_drag_frame')
 
-    def test_cleanup_redraws_a_stale_frame_and_clears_the_flag(self):
-        """A stale drag frame is redrawn from its pixels and stops being stale."""
+    def test_cleanup_forgets_the_drag_frame_and_its_pending_rebuild(self):
+        """Ending a drag forgets its frame and leaves no rebuild pending."""
         canvas, animated_sprite = _make_real_canvas()
-        frame = animated_sprite._animations['idle'][0]
-        frame.pixels[0] = RED_RGBA
-        frame._image_stale = True
-        canvas._drag_frame = frame
-        canvas._drag_redraw_counter = 2
+        canvas._drag_frame = animated_sprite._animations['idle'][0]
+        canvas._drag_frame_painted = True
 
         canvas._cleanup_drag_state()
 
-        assert tuple(frame.image.get_at((0, 0))) == RED_RGBA
-        assert not hasattr(frame, '_image_stale')
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame_painted is False
 
     def test_mouse_up_without_drag_pixels_or_scene_syncs_the_frame(self):
         """Releasing a drag with no batched pixels and no scene still updates the frame image."""
@@ -2488,3 +2516,175 @@ class TestSpriteStateEdges:
 
         assert not canvas.current_animation
         assert loaded_sprite.is_playing is False
+
+
+# A drag in the running editor, frame by frame (the engine's frame harness: real events, update,
+# draw and present): the new canvas is 64x64 and transparent, and the drag paints along one row
+EDITOR_CANVAS_SIZE = '64x64'
+DRAG_ROW = 20
+DRAG_PIXELS = 12
+DRAG_PAINT = (200, 10, 10, 255)
+RGBA_LENGTH = 4
+
+
+class _RunningEditor:
+    """The editor running in the frame harness, with helpers to drag on its canvas."""
+
+    def __init__(self, manager) -> None:
+        self.manager = manager
+        self.scene = manager.active_scene
+        self.scene.on_new_file_event(EDITOR_CANVAS_SIZE)
+        self.canvas = self.scene.canvas
+        self.canvas.active_color = DRAG_PAINT
+        self.manager.run_frame()
+
+    @property
+    def frame(self) -> SpriteFrame:
+        canvas = self.canvas
+        return canvas.animated_sprite.frames[canvas.current_animation][canvas.current_frame]
+
+    def cell_center(self, x: int, y: int = DRAG_ROW) -> tuple[int, int]:
+        canvas = self.canvas
+        return (
+            int(canvas.rect.x + x * canvas.pixel_width + canvas.pixel_width // 2),
+            int(canvas.rect.y + y * canvas.pixel_height + canvas.pixel_height // 2),
+        )
+
+    def run_frame(self, *events: pygame.event.Event) -> None:
+        for event in events:
+            pygame.event.post(event)
+        self.manager.run_frame()
+
+    def press(self, x: int) -> None:
+        self.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=self.cell_center(x), button=1)
+        )
+
+    def release(self, x: int) -> None:
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=self.cell_center(x), button=1))
+
+    def drag_motion(self, x: int) -> pygame.event.Event:
+        position = self.cell_center(x)
+        previous = self.cell_center(x - 1)
+        return pygame.event.Event(
+            pygame.MOUSEMOTION,
+            pos=position,
+            rel=(position[0] - previous[0], position[1] - previous[1]),
+            buttons=(1, 0, 0),
+        )
+
+
+@pytest.fixture
+def running_editor():
+    """The real editor in the engine's frame harness, a new 64x64 canvas open.
+
+    Yields:
+        The running editor.
+
+    """
+    from bitmappy.editor import BitmapEditorScene
+    from glitchygames.replay.tools.golden_traces import golden_game
+
+    # Lucid Circuit off: the editor would otherwise start its AI worker process for nothing
+    with golden_game(
+        scene_class=BitmapEditorScene, random_seed=1, extra_arguments=['--no-lucid-circuit']
+    ) as manager:
+        yield _RunningEditor(manager)
+
+
+def _visible_bounds_of(pixels, width: int) -> pygame.Rect:
+    """Return the bounds of the pixels that are not alpha 0 (what a default hitbox fits)."""
+    visible = [
+        (index % width, index // width)
+        for index, pixel in enumerate(pixels)
+        if len(pixel) < RGBA_LENGTH or pixel[3] != 0
+    ]
+    xs = [x for x, _ in visible]
+    ys = [y for _, y in visible]
+    return pygame.Rect(min(xs), min(ys), max(xs) - min(xs) + 1, max(ys) - min(ys) + 1)
+
+
+@pytest.mark.draws_frames
+class TestDragKeepsTheFrameCurrent:
+    """A drag never leaves the frame's picture behind its pixels at the end of a frame."""
+
+    def test_after_every_drag_frame_the_frame_draws_its_pixels(self, running_editor):
+        """Each drag frame ends with the frame's image and visible bounds showing its pixels."""
+        editor = running_editor
+        editor.press(0)
+
+        for x in range(1, DRAG_PIXELS + 1):
+            editor.run_frame(editor.drag_motion(x))
+
+            frame = editor.frame
+            assert tuple(frame.read_only_image.get_at((x, DRAG_ROW))) == DRAG_PAINT, x
+            assert frame.opaque_bounds() == _visible_bounds_of(
+                frame.read_only_pixels, frame.read_only_image.get_width()
+            ), x
+
+        editor.release(DRAG_PIXELS)
+
+    def test_the_film_strip_shows_the_new_pixels_in_the_same_frame(self, running_editor, mocker):
+        """Each drag frame redraws the film strip from a frame image holding the painted pixel."""
+        from bitmappy.film_strip_animation import FilmStripAnimation
+
+        editor = running_editor
+        editor.press(0)
+        frame_images = mocker.spy(FilmStripAnimation, 'get_frame_image')
+
+        for x in range(1, DRAG_PIXELS + 1):
+            calls_before = frame_images.call_count
+            editor.run_frame(editor.drag_motion(x))
+
+            drawn = [
+                image
+                for call, image in zip(
+                    frame_images.call_args_list[calls_before:],
+                    frame_images.spy_return_list[calls_before:],
+                    strict=True,
+                )
+                if call.args[0] is editor.frame and image is not None
+            ]
+            assert drawn, x
+            assert all(tuple(image.get_at((x, DRAG_ROW))) == DRAG_PAINT for image in drawn), x
+
+        editor.release(DRAG_PIXELS)
+
+    def test_many_drag_events_in_one_frame_rebuild_the_frame_once(self, running_editor, mocker):
+        """A fast mouse (four drag events a frame) rebuilds the frame's picture once a frame."""
+        editor = running_editor
+        editor.press(0)
+        rebuilds = mocker.spy(editor.frame, 'set_pixel_data')
+
+        for first in range(1, DRAG_PIXELS + 1, 4):
+            rebuilds.reset_mock()
+            editor.run_frame(*(editor.drag_motion(x) for x in range(first, first + 4)))
+
+            assert rebuilds.call_count == 1, first
+
+        editor.release(DRAG_PIXELS)
+
+    def test_undo_and_redo_take_back_and_put_back_the_whole_drag(self, running_editor):
+        """The press and the drag are one stroke: one undo clears it, one redo paints it again."""
+        editor = running_editor
+        transparent_row = [editor.frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)]
+        editor.press(0)
+        for x in range(1, DRAG_PIXELS + 1):
+            editor.run_frame(editor.drag_motion(x))
+        editor.release(DRAG_PIXELS)
+
+        editor.scene.handle_undo()
+        editor.manager.run_frame()
+        frame = editor.frame
+        assert [frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)] == transparent_row
+        assert [tuple(frame.read_only_image.get_at((x, DRAG_ROW)))[3] for x in range(13)] == (
+            [0] * 13
+        )
+
+        editor.scene.handle_redo()
+        editor.manager.run_frame()
+        frame = editor.frame
+        assert [frame.read_only_pixels[DRAG_ROW * 64 + x] for x in range(13)] == [DRAG_PAINT] * 13
+        assert [tuple(frame.read_only_image.get_at((x, DRAG_ROW))) for x in range(13)] == (
+            [DRAG_PAINT] * 13
+        )

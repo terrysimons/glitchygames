@@ -131,6 +131,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Initialize hover tracking for canvas border effect
         self.is_hovered: bool = False
 
+        # True when a drag has painted the frame's pixels this frame: its picture (and so its
+        # film strip thumbnail and visible bounds) is rebuilt once, before the frame is drawn
+        # (rebuild_frame_painted_by_drag, from the editor's update)
+        self._drag_frame_painted: bool = False
+
         # Mini view reference for synchronized pixel updates (set externally)
         self.mini_view: AnimatedCanvasSprite | None = None
 
@@ -974,12 +979,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self._drag_frame is None:
             return
 
-        # Fast path: directly modify frame.pixels (avoids array copies)
+        # The frame's pixel list is written in place; its picture is rebuilt once this frame,
+        # by rebuild_frame_painted_by_drag
         if hasattr(self._drag_frame, 'pixels'):
             if pixel_num < len(self._drag_frame.pixels):
                 self._drag_frame.pixels[pixel_num] = color
-                if not hasattr(self._drag_frame, '_image_stale'):
-                    self._drag_frame._image_stale = True  # type: ignore[reportPrivateUsage]
             return
 
         # Fallback: slower get/set_pixel_data path
@@ -1011,15 +1015,31 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # (see glitchygames/sprites/compiled_sprites.py)
         frame.set_pixel_data(frame.pixels)
 
-        # Clear stale flag since image is now up to date
-        if hasattr(frame, '_image_stale'):
-            del frame._image_stale  # type: ignore[reportPrivateUsage]
+    def rebuild_frame_painted_by_drag(self) -> None:
+        """Rebuild the dragged frame's picture once if a drag painted it since the last frame.
+
+        The editor calls this every frame before its sprites update and draw
+        (BitmapEditorScene.update), so however many drag events a frame holds, the frame's
+        picture is rebuilt once and nothing is drawn from a picture behind its pixels: the film
+        strip thumbnail and the frame's visible bounds show every painted pixel in the frame it
+        was painted.
+        """
+        if not self._drag_frame_painted:
+            return
+        self._drag_frame_painted = False
+        drag_frame = getattr(self, '_drag_frame', None)
+        if drag_frame is not None:
+            self._rebuild_frame_image_from_pixels(drag_frame)
+        if self.parent_scene is not None:
+            self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
 
     @override
     def on_left_mouse_drag_event(self, event: events.MouseMotionEvent, trigger: object) -> None:
         """Handle mouse drag events.
 
-        Optimized path that updates visuals but defers expensive ops.
+        Paints the pixel into the canvas and the frame's pixel list; the frame's picture is
+        rebuilt once a frame (rebuild_frame_painted_by_drag), and the stroke goes to undo as one
+        change on button up.
         """
         if not self.rect.collidepoint(event.pos):
             return
@@ -1052,18 +1072,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Update frame data immediately so renderer shows the change
         self._update_drag_frame_pixel(pixel_num, brush_color)
 
-        # Throttle full redraws during drag - only redraw every 3 drag events
-        if not hasattr(self, '_drag_redraw_counter'):
-            self._drag_redraw_counter = 0
-        self._drag_redraw_counter += 1
-
-        if self._drag_redraw_counter % 3 == 0:
-            if self._drag_frame is not None:
-                self._rebuild_frame_image_from_pixels(self._drag_frame)
-
-            self.dirty = 1
-            if hasattr(self, 'parent_scene') and self.parent_scene:
-                self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
+        # The canvas redraws this frame, and the frame's picture is rebuilt once before it is
+        # drawn, however many drag events this frame holds (rebuild_frame_painted_by_drag)
+        self._drag_frame_painted = True
+        self.dirty = 1
 
     def _flush_batched_drag_pixels(self) -> None:
         """Apply all batched pixel changes from a drag operation to the sprite frame."""
@@ -1129,15 +1141,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
 
     def _cleanup_drag_state(self) -> None:
-        """Clear all drag-related state and ensure frame image is up to date."""
+        """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
         self._drag_active = False
         self._drag_pixels = {}  # Already typed in on_left_mouse_button_down_event
-        if hasattr(self, '_drag_redraw_counter'):
-            del self._drag_redraw_counter
+        self._drag_frame_painted = False
         if hasattr(self, '_drag_frame'):
-            if self._drag_frame is not None:
-                # The rebuild clears the frame's _image_stale flag
-                self._rebuild_frame_image_from_pixels(self._drag_frame)
             del self._drag_frame
 
     @override

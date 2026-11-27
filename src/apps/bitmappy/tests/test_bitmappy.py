@@ -1699,14 +1699,12 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas._rebuild_frame_image_from_pixels(frame)
         # Should not raise
 
-    def test_rebuild_frame_image_clears_stale_flag(self, mock_groups, mocker):
-        """Clears _image_stale flag after rebuild."""
+    def test_rebuild_frame_image_draws_the_frame_pixels(self, mock_groups, mocker):
+        """The rebuilt image draws the pixels written into the frame's pixel list."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
         frame = SpriteFrame(pygame.Surface((4, 4)))
         frame.pixels = [(255, 0, 0, 255)] * 16
-        frame._image_stale = True
         canvas._rebuild_frame_image_from_pixels(frame)
-        assert not hasattr(frame, '_image_stale')
         assert tuple(frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
 
     def test_flush_batched_drag_pixels(self, mock_groups, mocker):
@@ -1845,20 +1843,15 @@ class TestAnimatedCanvasSpriteDragCleanup:
         """Cleans up all drag-related state."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
         frame = SpriteFrame(pygame.Surface((4, 4)))
-        frame.pixels = [(255, 0, 0, 255)] * 16
-        frame._image_stale = True
         canvas._drag_frame = frame
         canvas._drag_active = True
         canvas._drag_pixels = {(0, 0): (0, 0, (0, 0, 0), (255, 0, 0))}
-        canvas._drag_redraw_counter = 10
+        canvas._drag_frame_painted = True
         canvas._cleanup_drag_state()
         assert canvas._drag_active is False
         assert canvas._drag_pixels == {}
-        assert not hasattr(canvas, '_drag_redraw_counter')
+        assert canvas._drag_frame_painted is False
         assert not hasattr(canvas, '_drag_frame')
-        # The frame's image was rebuilt from its pixels
-        assert tuple(frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
-        assert not hasattr(frame, '_image_stale')
 
     def test_cleanup_drag_state_no_drag_frame(self, mock_groups, mocker):
         """Cleanup works even without a drag frame."""

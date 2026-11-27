@@ -2,7 +2,6 @@
 
 import math
 from types import SimpleNamespace
-from typing import cast
 
 import pygame
 import pytest
@@ -1190,20 +1189,6 @@ class TestFilmStripGetFrameImage:
         frame = SpriteFrame(surface)
         result = FilmStripWidget._get_frame_image(frame)
         assert result is surface
-
-    def test_get_frame_image_stale_with_pixels(self):
-        """Test _get_frame_image rebuilds from pixels when stale."""
-        surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
-        frame = SpriteFrame(surface)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        pixel_data = cast(
-            'list[tuple[int, ...]]',
-            [(255, 0, 0, 255)] * (SURFACE_SIZE * SURFACE_SIZE),
-        )
-        frame.pixels = pixel_data
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is not None
-        assert result.get_size() == (SURFACE_SIZE, SURFACE_SIZE)
 
     def test_get_frame_image_no_image_with_pixel_data(self):
         """Test _get_frame_image builds the image from get_pixel_data when there is none."""
@@ -3109,54 +3094,17 @@ class TestFilmStripToggleOnionSkinning:
         widget._toggle_onion_skinning('idle', 0)
 
 
-class TestFilmStripGetFrameImageStale:
-    """Test _get_frame_image with stale image path (lines 499-528)."""
-
-    def test_get_frame_image_stale_with_pixels_and_image(self):
-        """Test _get_frame_image returns surface from pixel data when image is stale."""
-        frame = SpriteFrame(pygame.Surface((2, 2), pygame.SRCALPHA), duration=0.5)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        frame.pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 0, 255)]
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_size() == (2, 2)
-
-    def test_get_frame_image_stale_without_image_uses_sqrt_fallback(self, mocker):
-        """Test _get_frame_image falls back to sqrt when no image (lines 506-516)."""
-        # Create a mock frame that has _image_stale=True, pixels, but no image/get_size
-        frame = mocker.Mock(spec=[])
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        frame.pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255), (255, 255, 0, 255)]
-        frame.image = None
-        frame._image = None
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
+class TestFilmStripGetFrameImageWithoutImage:
+    """Test _get_frame_image for a frame with no image."""
 
     def test_get_frame_image_normal_path_no_image(self, mocker):
         """Test _get_frame_image returns None when no image or pixel data (line 546)."""
         # Use a mock that has no image and no get_pixel_data
         frame = mocker.Mock(spec=[])
-        frame._image_stale = False
         frame.image = None
 
         result = FilmStripWidget._get_frame_image(frame)
         assert result is None
-
-    def test_get_frame_image_stale_with_internal_image(self):
-        """Test _get_frame_image uses _image when image is None but _image exists (line 503-504)."""
-        frame = SpriteFrame(pygame.Surface((3, 3), pygame.SRCALPHA), duration=0.5)
-        frame._image_stale = True  # type: ignore[unresolved-attribute]
-        pixel_data = cast('list[tuple[int, ...]]', [(255, 0, 0, 255)] * 9)
-        frame.pixels = pixel_data
-        # Set image to None but _image to a valid surface
-        frame.image = None  # type: ignore[invalid-assignment]
-        frame._image = pygame.Surface((3, 3), pygame.SRCALPHA)
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert isinstance(result, pygame.Surface)
-        assert result.get_size() == (3, 3)
 
 
 class TestFilmStripRenderEditingLabel:
@@ -3724,7 +3672,6 @@ class TestFilmStripRenderPreviewEdgeCases:
 
         # Create a mock frame with no image to trigger placeholder
         mock_frame = mocker.Mock(spec=[])
-        mock_frame._image_stale = False
         mock_frame.image = None
         mock_frame.duration = 0.5
         sprite._animations['idle'] = [mock_frame]
@@ -3766,7 +3713,6 @@ class TestFilmStripRenderFrameThumbnailEdgeCases:
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         # Use a mock frame that has no image and no pixel data
         frame = mocker.Mock(spec=[])
-        frame._image_stale = False
         frame.image = None
 
         result = widget.render_frame_thumbnail(frame)

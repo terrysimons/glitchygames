@@ -422,10 +422,14 @@ flowchart TD
 ```
 
 The canvas redraws only when it is marked dirty: an idle frame redraws nothing, while every
-mouse motion over the canvas marks it dirty for its hover outline. To time the editor's frames
-(idle, hovering, clicking and dragging, on a typical and a translucent-heavy 64x64 sprite), run
-`scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two commits and
-how to time the drag with its frame image rebuilt on every drag event.
+mouse motion over the canvas marks it dirty for its hover outline. A drag writes each painted
+pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
+once a frame, before anything draws (`AnimatedCanvasSprite.rebuild_frame_painted_by_drag`, from
+`BitmapEditorScene.update`): however many drag events a frame holds, the frame's film strip
+thumbnail and visible bounds show every painted pixel in the frame it was painted. To time the
+editor's frames (idle, hovering, clicking and dragging, on a typical and a translucent-heavy 64x64
+sprite), run `scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two
+commits.
 
 ## Undo/Redo & Operations
 

@@ -19,12 +19,11 @@ Each drag kind starts from the sprite freshly loaded, so every drag paints pixel
 Two sprites: ``typical`` (half transparent, half opaque) and ``translucent`` (a third each
 transparent, opaque and half-transparent pixels, the canvas's dearest redraw).
 
-``--drag-rebuild every-step`` replaces the drag's fast path for this run only (nothing is
-changed on disk): the editor's drag writes each pixel into the frame's pixel list and rebuilds
-the frame's image (so its film strip thumbnail and default hitbox) only on every third drag
-event and at the drag's end; ``every-step`` rebuilds on every drag event, so nothing is ever
-stale. In both modes the canvas's drag handler is timed per event, and each event records
-whether the frame's image already shows the painted pixel (``stale`` events).
+The canvas's drag handler is timed per event, and every drag frame records whether it ended
+with the frame's image (so its film strip thumbnail and default hitbox) behind its pixels: the
+frame's image not yet showing the last painted pixel (``stale`` frames). The editor rebuilds a
+painted frame's image once a frame, before drawing (``rebuild_frame_painted_by_drag``), so there
+are none; before that change the drag rebuilt it on every third drag event only.
 
 Run from a checkout (any commit with the frame harness); to compare commits, run it in each
 checkout, alternating, with ``--label`` naming each::
@@ -33,10 +32,10 @@ checkout, alternating, with ``--label`` naming each::
         uv run python -m scripts.benchmark_bitmappy_editor_loop --label after
     SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
         uv run python -m scripts.benchmark_bitmappy_editor_loop \
-        --label after --drag-rebuild every-step --json results.jsonl
+        --label after --json results.jsonl
 
 Prints one row per sprite and phase: frames timed, median and 95th percentile frame time in
-milliseconds, and canvas redraws; then the drag handler's per-event times and stale events.
+milliseconds, and canvas redraws; then the drag handler's per-event times and stale frames.
 ``--json PATH`` appends the same rows as JSON lines, for comparing runs.
 """
 
@@ -75,11 +74,6 @@ TRANSLUCENT_COLOR = (10, 200, 10, 128)
 MILLISECONDS_PER_SECOND = 1000
 PERCENTILE_CUTS = 20
 NINETY_FIFTH_PERCENTILE_CUT = 18
-# The drag's fast path rebuilds when its counter, just incremented, is a multiple of three
-# (animated_canvas.py, on_left_mouse_drag_event): set to two before each event, every event is one
-REBUILD_EVERY_STEP_COUNTER = 2
-# The canvas's drag counter (an attribute of the canvas's own), set by name: the benchmark's patch
-DRAG_COUNTER_ATTRIBUTE = '_drag_redraw_counter'
 LEFT_BUTTON = 1
 
 
@@ -122,12 +116,11 @@ def percentile_95(values: list[float]) -> float:
 class EditorLoop:
     """The running editor, its canvas instrumented, and the frames it times."""
 
-    def __init__(self, *, manager: GoldenTraceSceneManager, rebuild_every_step: bool) -> None:
+    def __init__(self, *, manager: GoldenTraceSceneManager) -> None:
         """Start a 64x64 canvas; count its redraws and time its drag handler.
 
         Args:
             manager: The frame harness's scene manager, the editor active.
-            rebuild_every_step: Rebuild the frame's image on every drag event.
 
         """
         import pygame
@@ -137,10 +130,9 @@ class EditorLoop:
         scene = cast('BitmapEditorScene', manager.active_scene)
         scene.on_new_file_event(CANVAS_SIZE)
         self.canvas: AnimatedCanvasSprite = scene.canvas
-        self.rebuild_every_step = rebuild_every_step
         self.redraws = 0
         self.drag_event_seconds: list[float] = []
-        self.stale_drag_events = 0
+        self.stale_drag_frames = 0
         renderer = self.canvas.canvas_renderer
         self._original_redraw = renderer.force_redraw
         self._original_drag = self.canvas.on_left_mouse_drag_event
@@ -158,18 +150,17 @@ class EditorLoop:
         return self._original_redraw(sprite)
 
     def _timed_drag(self, event: MouseMotionEvent, trigger: object) -> None:
-        """Run the canvas's drag handler, timing it and recording a stale frame image."""
-        if self.rebuild_every_step:
-            setattr(self.canvas, DRAG_COUNTER_ATTRIBUTE, REBUILD_EVERY_STEP_COUNTER)
+        """Run the canvas's drag handler, timing it."""
         start = time.perf_counter()
         self._original_drag(event, trigger)
         self.drag_event_seconds.append(time.perf_counter() - start)
+
+    def record_stale_frame(self, *, x: int, y: int) -> None:
+        """Count the frame just run as stale if the frame's image does not show a painted pixel."""
         canvas = self.canvas
-        x = (event.pos[0] - canvas.rect.x) // canvas.pixel_width
-        y = (event.pos[1] - canvas.rect.y) // canvas.pixel_height
         frame = canvas.animated_sprite.frames[canvas.current_animation][canvas.current_frame]
         if tuple(frame.read_only_image.get_at((x, y))) != PAINT_COLOR:
-            self.stale_drag_events += 1
+            self.stale_drag_frames += 1
 
     def load(self, *, kind: str) -> None:
         """Put a sprite's pixels on the canvas's frame and settle the display."""
@@ -287,11 +278,13 @@ def drag_frames(
         loop.frame(events=[loop.button(kind=pygame.MOUSEBUTTONDOWN, position=previous)])
         for first in range(1, DRAG_PIXELS + 1, events_per_frame):
             events: list[pygame.event.Event] = []
-            for x in range(first, min(first + events_per_frame, DRAG_PIXELS + 1)):
+            last = min(first + events_per_frame, DRAG_PIXELS + 1) - 1
+            for x in range(first, last + 1):
                 position = loop.cell_center(x=x, y=row)
                 events.append(loop.motion(position=position, previous=previous, held=True))
                 previous = position
             seconds.append(loop.frame(events=events))
+            loop.record_stale_frame(x=last, y=row)
         up = loop.button(kind=pygame.MOUSEBUTTONUP, position=previous)
         drag_end_seconds.append(loop.frame(events=[up]))
     return seconds
@@ -320,7 +313,7 @@ def time_phases(
     timed('click', lambda: click_frames(loop=loop, clicks=clicks))
     drag_end_seconds: list[float] = []
     loop.drag_event_seconds.clear()
-    loop.stale_drag_events = 0
+    loop.stale_drag_frames = 0
     for name, events_per_frame in (
         ('drag 1/frame', 1),
         ('drag 4/frame', FAST_DRAG_EVENTS_PER_FRAME),
@@ -339,9 +332,7 @@ def time_phases(
     return phases
 
 
-def frame_row(
-    *, label: str, drag_rebuild: str, sprite: str, phase: str, seconds: list[float]
-) -> dict[str, object]:
+def frame_row(*, label: str, sprite: str, phase: str, seconds: list[float]) -> dict[str, object]:
     """Return one printed (and saved) row: a phase's frame count, median and 95th percentile.
 
     Returns:
@@ -351,7 +342,6 @@ def frame_row(
     frame_milliseconds = [value * MILLISECONDS_PER_SECOND for value in seconds]
     return {
         'label': label,
-        'drag_rebuild': drag_rebuild,
         'sprite': sprite,
         'phase': phase,
         'frames': len(frame_milliseconds),
@@ -375,9 +365,7 @@ def run(arguments: argparse.Namespace) -> list[dict[str, object]]:
 
     rows: list[dict[str, object]] = []
     with golden_game(scene_class=BitmapEditorScene, random_seed=1) as manager:
-        loop = EditorLoop(
-            manager=manager, rebuild_every_step=arguments.drag_rebuild == 'every-step'
-        )
+        loop = EditorLoop(manager=manager)
         for sprite in arguments.sprites:
             phases = time_phases(
                 loop=loop,
@@ -386,11 +374,7 @@ def run(arguments: argparse.Namespace) -> list[dict[str, object]]:
                 clicks=arguments.clicks,
                 drags=arguments.drags,
             )
-            common = {
-                'label': arguments.label,
-                'drag_rebuild': arguments.drag_rebuild,
-                'sprite': sprite,
-            }
+            common = {'label': arguments.label, 'sprite': sprite}
             for phase, (seconds, redraws) in phases.items():
                 rows.append({
                     **frame_row(**common, phase=phase, seconds=seconds),
@@ -399,7 +383,7 @@ def run(arguments: argparse.Namespace) -> list[dict[str, object]]:
             handler_row = frame_row(
                 **common, phase='drag handler per event', seconds=loop.drag_event_seconds
             )
-            rows.append({**handler_row, 'stale_events': loop.stale_drag_events})
+            rows.append({**handler_row, 'stale_frames': loop.stale_drag_frames})
     return rows
 
 
@@ -407,11 +391,11 @@ def print_rows(*, rows: list[dict[str, object]]) -> None:
     """Write the rows as a table to standard output."""
     write = sys.stdout.write
     first = rows[0]
-    write(f'{first["label"]}, drag rebuild: {first["drag_rebuild"]}\n')
+    write(f'{first["label"]}\n')
     write(f'{"sprite":<12} {"phase":<24} {"frames":>6} {"median ms":>10} {"p95 ms":>8}  extra\n')
     for row in rows:
-        if 'stale_events' in row:
-            extra = f'stale {row["stale_events"]}, mean {row["mean_ms"]:.3f} ms'
+        if 'stale_frames' in row:
+            extra = f'stale frames {row["stale_frames"]}, mean {row["mean_ms"]:.3f} ms'
         elif row['redraws'] is not None:
             extra = f'redraws {row["redraws"]}'
         else:
@@ -439,12 +423,6 @@ def main() -> None:
         choices=('typical', 'translucent'),
         default=['typical', 'translucent'],
         help='the sprites to time (default: both)',
-    )
-    parser.add_argument(
-        '--drag-rebuild',
-        choices=('throttled', 'every-step'),
-        default='throttled',
-        help="throttled: the editor's own fast path; every-step: rebuild on every drag event",
     )
     parser.add_argument(
         '--json', type=Path, default=None, help='append the rows to this JSON lines file'

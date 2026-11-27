@@ -2572,7 +2572,7 @@ one grid share it until one is edited), and writes `depth_from` only at save, fr
 (section 2.3). So no edit can break a reference: references do not exist between saves.
 
 **Edits that bypass the API** (audit C2, round 2 N3 and M5). Bitmappy writes a frame's pixels in
-place in several places, outside `set_pixel_data`: `animated_canvas.py:964` (the drag fast path),
+place in several places, outside `set_pixel_data`: `animated_canvas.py:964` (the drag, which rebuilds the frame's picture once a frame),
 `:1035`, `:1193`; `canvas_interfaces.py:224`, `:421`, `:580`; `controllers/canvas_operations.py:347`,
 `:429`. All eight go through the one setter, `SpriteFrame.write_pixels` (section 3), which refreshes
 the frame's content fingerprint and marks its drawn surface stale, so every cache keyed by the

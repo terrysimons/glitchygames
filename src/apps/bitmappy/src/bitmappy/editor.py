@@ -941,6 +941,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             and hasattr(self.canvas, 'animated_sprite')
             and self.canvas.animated_sprite
         ):
+            # A frame a drag painted is rebuilt once, before anything draws it this frame
+            self.canvas.rebuild_frame_painted_by_drag()
             self._update_animated_canvas()
             self._mirror_canvas_to_masterhub()  # browser only: push the canvas to the hub
 

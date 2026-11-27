@@ -8,7 +8,6 @@ calculation, and debug state dumping.
 from __future__ import annotations
 
 import logging
-import math
 from typing import TYPE_CHECKING
 
 import pygame
@@ -230,44 +229,6 @@ class FilmStripAnimation:
         return max(0, len(frame_durations) - 1)
 
     @staticmethod
-    def get_stale_frame_surface(frame: SpriteFrame) -> pygame.Surface | None:
-        """Build a surface from pixel data when the cached image is stale.
-
-        Returns:
-            A new surface from pixel data, or None if the image is not stale.
-
-        """
-        if not (
-            hasattr(frame, '_image_stale')
-            and getattr(frame, '_image_stale', False)
-            and hasattr(frame, 'pixels')
-            and frame.pixels
-        ):
-            return None
-
-        # (not empty: the check above returned None for empty pixels)
-        pixel_data = frame.pixels
-
-        # Get dimensions from existing image if available, or calculate from pixels
-        if hasattr(frame, 'image') and frame.image:
-            width, height = frame.image.get_size()
-        else:
-            total_pixels = len(pixel_data)
-            try:
-                width, height = frame.get_size()
-            except AttributeError, TypeError:
-                # Last resort: assume square (not ideal but prevents crash)
-                width = height = int(math.sqrt(total_pixels))
-
-        frame_surface = pygame.Surface((width, height), pygame.SRCALPHA)
-        for i, color in enumerate(pixel_data):
-            if i < width * height:
-                x = i % width
-                y = i // width
-                frame_surface.set_at((x, y), color)
-        return frame_surface
-
-    @staticmethod
     def get_frame_image(frame: SpriteFrame) -> pygame.Surface | None:
         """Get the image surface for a frame.
 
@@ -275,13 +236,8 @@ class FilmStripAnimation:
             pygame.Surface: The frame image.
 
         """
-        # If frame.image is marked as stale (during drag), prefer pixels over cached image
-        # This ensures film strip sees real-time updates during drag operations
-        stale_surface = FilmStripAnimation.get_stale_frame_surface(frame)
-        if stale_surface is not None:
-            return stale_surface
-
-        # Normal path: use cached image if available
+        # The frame's own image: a drag rebuilds it once a frame before anything draws
+        # (AnimatedCanvasSprite.rebuild_frame_painted_by_drag), so it always shows the pixels
         if hasattr(frame, 'image') and frame.image:
             return frame.image
 

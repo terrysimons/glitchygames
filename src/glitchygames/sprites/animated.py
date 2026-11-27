@@ -1287,8 +1287,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """Create the sprite image for a frame (cached per frame by _get_current_surface).
 
         A frame with a pixels list (every TOML frame) is drawn from its pixels, which may be
-        ahead of the frame's image while Bitmappy edits it (see SpriteFrame._image_stale), in
-        a format that draws its transparency (see frame_surface.build_frame_surface). A frame
+        ahead of the frame's image while a Bitmappy drag paints it (its picture is rebuilt once
+        a frame, AnimatedCanvasSprite.rebuild_frame_painted_by_drag), in a format that draws its
+        transparency (see frame_surface.build_frame_surface). A frame
         without pixels (built in code) is drawn as a copy of its own image.
 
         Returns:

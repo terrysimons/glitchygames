@@ -47,24 +47,6 @@ class TestUpdateAnimations:
         assert film_strip.preview_animation_times['idle'] == pytest.approx(3.25)
 
 
-class TestGetStaleFrameSurface:
-    """Test FilmStripAnimation.get_stale_frame_surface."""
-
-    def test_pixels_beyond_the_image_size_are_ignored(self):
-        """Pixel data longer than width x height draws only the pixels that fit."""
-        frame = SpriteFrame(pygame.Surface((FRAME_SIZE, FRAME_SIZE), pygame.SRCALPHA))
-        frame.pixels = [(255, 0, 0, 255)] * (FRAME_SIZE * FRAME_SIZE) + [(0, 255, 0, 255)] * 3
-        frame._image_stale = True  # pyright: ignore[reportPrivateUsage]
-
-        stale_surface = FilmStripAnimation.get_stale_frame_surface(frame)
-
-        assert stale_surface is not None
-        assert stale_surface.get_size() == (FRAME_SIZE, FRAME_SIZE)
-        for pixel_y in range(FRAME_SIZE):
-            for pixel_x in range(FRAME_SIZE):
-                assert tuple(stale_surface.get_at((pixel_x, pixel_y))) == (255, 0, 0, 255)
-
-
 class TestGetFrameImage:
     """Test FilmStripAnimation.get_frame_image."""
 

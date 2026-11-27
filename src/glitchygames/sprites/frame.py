@@ -146,13 +146,6 @@ class SpriteFrame:
     never copy, so a sprite that is only played keeps sharing (``is_sharing``).
     """
 
-    # Presence-based "image is stale" flag used by an editor canvas's drag fast path (Bitmappy's
-    # animated canvas sets it while pixels are edited). It is intentionally declared without a
-    # value: the attribute only exists while ``pixels`` has been edited ahead of ``_image``,
-    # and callers test for it with ``hasattr`` and clear it with ``del``. Leaving it
-    # uninitialized is therefore deliberate.
-    _image_stale: bool  # pyright: ignore[reportUninitializedInstanceVariable]
-
     def __init__(
         self,
         surface: pygame.Surface,
@@ -335,8 +328,8 @@ class SpriteFrame:
         Animation frame images are treated as immutable, so the bounds are cached. The
         cached value is tied to the surface it was measured from: assigning a new ``image``
         (as Papyrus's prepare_papyrus_sprite does after loading) measures the new surface.
-        Drawing into a frame's surface in place is not detected (Bitmappy's editing fast path
-        does that, but never uses hitboxes).
+        Drawing into a frame's surface in place is not detected: change a frame's pixels with
+        ``set_pixel_data``, which gives it a new surface.
 
         Returns:
             pygame.Rect: A new rect (see glitchygames.collision.bounds.opaque_bounds).
