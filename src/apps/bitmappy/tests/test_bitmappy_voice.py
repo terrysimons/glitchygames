@@ -67,14 +67,6 @@ class TestBitmapEditorSceneVoiceIntegrationNegative:
     Tests behavior when speech recognition is NOT available.
     """
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy',
-        'Speech recognition not available - voice commands disabled',
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Voice recognition not available - microphone not found'
-    )
     def test_voice_recognition_setup_without_speech_recognition(self, editor_scene, mocker):
         """Test that voice recognition setup fails gracefully without speech recognition."""
         mocker.patch('glitchygames.events.voice.SPEECH_RECOGNITION_AVAILABLE', new=False)
@@ -127,14 +119,6 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         finally:
             editor_scene._cleanup_voice_recognition()
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy',
-        'Speech recognition not available - voice commands disabled',
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Voice recognition not available - microphone not found'
-    )
     def test_voice_recognition_setup_without_speech_recognition_expected(
         self, editor_scene, mocker
     ):
@@ -178,10 +162,7 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
         finally:
             editor_scene._cleanup_voice_recognition()
 
-    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Failed to initialize microphone')
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Voice recognition not available - microphone not found'
-    )
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Failed to initialize microphone')
     def test_voice_recognition_setup_no_microphone(self, editor_scene, mocker):
         """Test voice recognition setup when microphone is not available."""
         fake_speech_recognition(mocker, microphone_available=False)

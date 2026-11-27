@@ -1629,11 +1629,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     transition[end_key] = new_name
 
     def remove_transitions_for_animation(self: Self, animation_name: str) -> None:
-        """Drop the transitions from or to a deleted animation, logging a warning for each."""
+        """Drop the transitions from or to a deleted animation, logging each (undo restores)."""
         kept_transitions: list[dict[str, Any]] = []
         for transition in self.transition_data:
             if animation_name in {transition.get('from'), transition.get('to')}:
-                self.log.warning(
+                self.log.info(
                     "Dropping transition %s: animation '%s' was removed", transition, animation_name
                 )
             else:

@@ -459,7 +459,8 @@ class EditorSetup:
         try:
             self._start_voice_recognition()
         except ImportError, OSError, AttributeError, RuntimeError:
-            self.editor.log.exception('Failed to initialize voice recognition')
+            # Optional hardware: a warning that it is off, without a traceback
+            self.editor.log.warning('Voice recognition is off: it failed to start')
             self.editor.voice_manager = None
 
     def _start_voice_recognition(self) -> None:
@@ -506,7 +507,8 @@ class EditorSetup:
             self.editor.voice_manager.start_listening()
             self.editor.log.info('Voice recognition initialized and started')
         else:
-            self.editor.log.warning(
+            # No microphone is a supported setup: voice input is optional
+            self.editor.log.info(
                 'Voice recognition not available - microphone not found',
             )
             self.editor.voice_manager = None

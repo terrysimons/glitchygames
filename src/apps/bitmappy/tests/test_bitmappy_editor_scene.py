@@ -1079,9 +1079,6 @@ class TestHandleCopyPasteFrame:
         assert mock_editor._frame_operations._frame_clipboard['width'] == 32
         assert mock_editor._frame_operations._frame_clipboard['height'] == 32
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
-    )
     def test_paste_frame_no_clipboard(self, mock_editor):
         """Does nothing when clipboard is empty."""
         mock_editor._frame_operations._frame_clipboard = None
@@ -1632,7 +1629,7 @@ class TestVoiceRecognition:
     """Tests for EditorSetup.setup_voice_recognition."""
 
     @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy', 'Failed to initialize voice recognition'
+        'WARNING', 'game.tools.bitmappy', 'Voice recognition is off: it failed to start'
     )
     def test_voice_exception_handling(self, mock_editor, mocker):
         """Handles exceptions during voice setup."""
@@ -1661,7 +1658,7 @@ class TestOnNewFileEvent:
         mock_editor._reset_canvas_for_new_file.assert_called_once()
 
     @pytest.mark.expected_log(
-        'ERROR',
+        'WARNING',
         'game.tools.bitmappy',
         "Invalid dimensions format 'invalid': expected WxH (e.g., '32x32')",
     )
@@ -3893,7 +3890,7 @@ class TestCanvasRedrawInTheRealEditor:
 
         assert canvas_release.call_count == 1
 
-    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Invalid dimensions format')
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Invalid dimensions format')
     @pytest.mark.parametrize('dimensions', ['0x16', '16x0', '-4x4'])
     def test_non_positive_dimensions_keep_the_canvas(self, bitmap_editor, caplog, dimensions):
         """A zero or negative size is refused as invalid; the painted canvas stays as it was.
@@ -3910,7 +3907,7 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions format '{dimensions}'" in caplog.text
 
-    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'too large to fit the canvas area')
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area')
     @pytest.mark.parametrize('dimensions', ['351x16', '16x10000'])
     def test_dimensions_too_large_for_a_pixel_keep_the_canvas(
         self, bitmap_editor, caplog, dimensions
@@ -3929,17 +3926,18 @@ class TestCanvasRedrawInTheRealEditor:
         assert f"Invalid dimensions '{dimensions}': too large" in caplog.text
 
     @pytest.mark.expected_log(
-        'ERROR',
+        'WARNING',
         'game.tools.bitmappy',
         "Invalid dimensions format 'banana': expected WxH (e.g., '32x32')",
     )
-    def test_invalid_format_logs_one_traceback(self, bitmap_editor, caplog):
-        """A bad format logs one exception, not the same traceback twice (BUGS.md #176)."""
+    def test_invalid_format_logs_one_warning_without_a_traceback(self, bitmap_editor, caplog):
+        """A bad format is the user's typo: one warning, no traceback (BUGS.md #176 had two)."""
         bitmap_editor.on_new_file_event('banana')
 
-        exception_records = [record for record in caplog.records if record.exc_info]
-        assert len(exception_records) == 1
-        assert "expected WxH (e.g., '32x32')" in exception_records[0].getMessage()
+        (record,) = [record for record in caplog.records if record.levelno >= logging.WARNING]
+        assert record.levelname == 'WARNING'
+        assert record.exc_info is None
+        assert "expected WxH (e.g., '32x32')" in record.getMessage()
 
     def test_a_failure_building_the_canvas_is_not_reported_as_bad_dimensions(
         self,
@@ -4637,3 +4635,54 @@ class TestTheColorWellIsSplit:
         editor.run_frame()
 
         assert _screen_rgb((left.x + 1, left.y + 1)) == (200, 100, 50)
+
+
+def _debug_box_screen_digest(editor: RunningEditor) -> str:
+    """A digest of what the screen shows of the debug text box, where the editor tells the user."""
+    import hashlib
+
+    screen = pygame.display.get_surface()
+    area = editor.scene.debug_text.rect.clip(screen.get_rect())
+    return hashlib.sha256(pygame.image.tobytes(screen.subsurface(area), 'RGB')).hexdigest()
+
+
+@pytest.mark.draws_frames
+class TestTheNewDialogSaysWhyASizeIsRefused:
+    """A refused New size tells the user why and the format it wants, on the screen."""
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Invalid dimensions format 'banana'"
+    )
+    def test_a_size_that_is_not_width_x_height_shows_the_format(self):
+        """'banana' is refused: the debug box shows the size and an example of the format."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            before = _debug_box_screen_digest(editor)
+
+            editor.scene.on_new_file_event('banana')
+            editor.run_frame()
+
+            # The box wraps its text: compare the words
+            message = ' '.join(editor.scene.debug_text.text.split())
+            assert "'banana'" in message
+            assert 'e.g. 32x32' in message
+            assert _debug_box_screen_digest(editor) != before
+
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area')
+    def test_a_size_too_large_for_the_canvas_says_so(self):
+        """'351x16' is refused: the debug box says it is too large and suggests a size."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            before = _debug_box_screen_digest(editor)
+
+            editor.scene.on_new_file_event('351x16')
+            editor.run_frame()
+
+            # The box wraps its text: compare the words
+            message = ' '.join(editor.scene.debug_text.text.split())
+            assert "'351x16'" in message
+            assert 'too large' in message
+            assert 'e.g. 32x32' in message
+            assert _debug_box_screen_digest(editor) != before

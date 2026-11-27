@@ -217,9 +217,6 @@ class TestCopyPasteFrame:
 
         assert manager._frame_clipboard is None
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
-    )
     def test_paste_with_empty_clipboard_changes_nothing(self, editor, manager):
         """Pasting before anything was copied pushes no command."""
         manager.handle_paste_frame()

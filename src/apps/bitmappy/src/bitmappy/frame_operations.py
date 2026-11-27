@@ -184,7 +184,8 @@ class FrameOperationManager:
             return
 
         if not self._frame_clipboard:
-            self.log.warning('No frame data in clipboard to paste')
+            # Ctrl+V with nothing copied is a normal key press, not a problem
+            self.log.debug('No frame data in clipboard to paste')
             return
 
         animation = self.editor.selected_animation

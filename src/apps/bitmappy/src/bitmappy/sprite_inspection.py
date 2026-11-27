@@ -298,10 +298,10 @@ def _process_config_file(config_file: Path) -> dict[str, Any] | None:
         FileNotFoundError,
         PermissionError,
     ) as e:
-        LOG.warning(f'Could not create colorized output for {config_file.name}: {e}')
-        import traceback
-
-        LOG.warning(f'Traceback: {traceback.format_exc()}')
+        # One record, its traceback attached (it was a second WARNING built by hand)
+        LOG.warning(
+            'Could not create colorized output for %s: %s', config_file.name, e, exc_info=True
+        )
     return sprite_data
 
 

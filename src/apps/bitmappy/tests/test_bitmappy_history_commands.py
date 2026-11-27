@@ -993,11 +993,6 @@ class TestAnimationAddCommand:
 class TestAnimationDeleteCommand:
     """Test the animation-delete command."""
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.sprites.animated',
-        "Dropping transition {'from': 'idle', 'to': 'walk', 'on': 'move'}",
-    )
     def test_delete_drops_settings_and_undo_restores_them(self, editor, animated_sprite):
         """Execute drops the animation and its transitions; undo puts all of it back."""
         animated_sprite.add_animation('walk', [_make_frame(BLUE)])

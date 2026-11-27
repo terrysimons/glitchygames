@@ -392,6 +392,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas._update_border_thickness()  # type: ignore[reportPrivateUsage]
         self.canvas.request_redraw()
 
+    def _show_new_canvas_message(self: Self, message: str) -> None:
+        """Tell the user why the New dialog's size was refused, in the debug text box.
+
+        It is where a load reports too (``AnimatedCanvasSprite._show_load_message``).
+
+        Args:
+            message: The message to show.
+
+        """
+        self.debug_text.text = message
+
     def on_new_file_event(self: Self, dimensions: str) -> None:
         """Handle the new file event.
 
@@ -404,9 +415,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         try:
             width, height = self._parse_canvas_dimensions(dimensions)
         except ValueError:
-            # One log.exception: two printed the same traceback twice
-            self.log.exception(
+            # A typo in the New dialog is the user's input, not a failure: a warning without a
+            # traceback, and the user is told the format the dialog wants
+            self.log.warning(
                 "Invalid dimensions format '%s': expected WxH (e.g., '32x32')", dimensions
+            )
+            self._show_new_canvas_message(
+                f"Can't make a canvas of '{dimensions}': type width x height, e.g. 32x32"
             )
         else:
             self.log.info('Parsed dimensions: %sx%s', width, height)
@@ -423,8 +438,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             # canvas that can't be seen or drawn on, so it is refused and the canvas kept
             # (BUGS.md #176)
             if new_pixel_size < 1:
-                self.log.error(
+                self.log.warning(
                     "Invalid dimensions '%s': too large to fit the canvas area", dimensions
+                )
+                self._show_new_canvas_message(
+                    f"Can't make a canvas of '{dimensions}': too large to fit; try a smaller"
+                    ' size, e.g. 32x32'
                 )
                 self.dirty = 1
                 return

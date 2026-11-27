@@ -448,16 +448,6 @@ class TestFilmStripAnimationTransitions:
             {'from': 'sprint', 'to': 'idle', 'when': 'velocity_x <= 0.1'},
         ]
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.sprites.animated',
-        "Dropping transition {'from': 'idle', 'to': 'run', 'when': 'velocity_x",
-    )
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.sprites.animated',
-        "Dropping transition {'from': 'run', 'to': 'idle', 'when': 'velocity_x",
-    )
     def test_deleting_an_animation_drops_its_transitions(self, bitmap_editor, tmp_path):
         """Deleting an animation drops the transitions from or to it (with a warning)."""
         scene = self._scene_with_real_sprite(bitmap_editor, tmp_path)
@@ -468,18 +458,6 @@ class TestFilmStripAnimationTransitions:
         assert 'run' not in scene.canvas.animated_sprite._animations
         assert scene.canvas.animated_sprite.transition_data == []
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.sprites.animated',
-        "Dropping transition {'from': 'idle', 'to': 'run', 'when': 'velocity_x",
-        count=2,
-    )
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.sprites.animated',
-        "Dropping transition {'from': 'run', 'to': 'idle', 'when': 'velocity_x",
-        count=2,
-    )
     def test_undoing_an_animation_delete_restores_its_transitions_and_settings(
         self, bitmap_editor, tmp_path
     ):

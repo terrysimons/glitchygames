@@ -83,7 +83,8 @@ def _initialize_ai_client(log: logging.Logger) -> ChatClient | None:
     try:
         client = create_chat_client(timeout_seconds=AI_TIMEOUT)
     except LocalAIServiceNotInstalledError:
-        log.exception('AI features disabled')
+        # Lucid Circuit's local service is an optional install: without it AI is simply off
+        log.info('AI features disabled: the local AI service is not installed')
         return None
     log.info('AI client initialized')
     return client

@@ -109,9 +109,8 @@ class TestInitializeAiClient:
         assert ai_worker._initialize_ai_client(LOG) is client
         create_chat_client.assert_called_once_with(timeout_seconds=AI_TIMEOUT)
 
-    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'AI features disabled')
     def test_a_service_that_is_not_installed_gives_no_client(self, mocker, caplog):
-        """No installed service: the failure is logged and there is no client."""
+        """No installed service is a supported setup: AI is off, said at info, no traceback."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
 
         mocker.patch(
@@ -119,10 +118,14 @@ class TestInitializeAiClient:
             side_effect=LocalAIServiceNotInstalledError('not installed'),
         )
 
-        with caplog.at_level(logging.ERROR, logger=LOG.name):
+        with caplog.at_level(logging.INFO, logger=LOG.name):
             assert ai_worker._initialize_ai_client(LOG) is None
 
-        assert 'AI features disabled' in caplog.text
+        (record,) = [
+            record for record in caplog.records if 'AI features disabled' in record.message
+        ]
+        assert record.levelno == logging.INFO
+        assert record.exc_info is None
 
 
 class TestQueryModelCapabilities:

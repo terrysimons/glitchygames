@@ -340,15 +340,18 @@ class TestOnNewFileEvent:
         assert mock_editor.dirty == 1
 
     @pytest.mark.expected_log(
-        'ERROR',
+        'WARNING',
         'game.tools.bitmappy',
         "Invalid dimensions format 'invalid': expected WxH (e.g., '32x32')",
     )
     def test_invalid_dimensions_handled(self, mock_editor, mocker):
-        """Invalid dimensions don't crash."""
+        """Invalid dimensions don't crash, and the debug text box says the format."""
         mocker.patch.object(mock_editor, '_reset_canvas_for_new_file')
+        mock_editor.debug_text = mocker.Mock(text='')
         mock_editor.on_new_file_event('invalid')
         assert mock_editor.dirty == 1
+        assert 'e.g. 32x32' in mock_editor.debug_text.text
+        mock_editor._reset_canvas_for_new_file.assert_not_called()
 
 
 # ===========================================================================
@@ -1079,9 +1082,6 @@ class TestHandlePasteFrame:
         mock_editor.canvas = None
         mock_editor._frame_operations.handle_paste_frame()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
-    )
     def test_no_clipboard_warns(self, mock_editor):
         """Empty clipboard warns."""
         mock_editor._frame_operations._frame_clipboard = None

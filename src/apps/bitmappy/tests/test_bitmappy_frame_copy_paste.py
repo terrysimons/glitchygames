@@ -221,9 +221,6 @@ class TestFrameCopyPaste:
         # Frame should not be modified
         target_frame.set_pixel_data.assert_not_called()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
-    )
     def test_paste_frame_no_clipboard(self):
         """Test paste frame when no clipboard data is available."""
         scene = self.create_mock_scene()

@@ -171,9 +171,6 @@ class TestTheFrameClipboard:
 
         assert frame_pixels(editor, animation='idle', frame=1) == copied
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
-    )
     def test_a_paste_with_nothing_copied_changes_nothing(self, editor):
         """Ctrl+V before any Ctrl+C leaves the frame as it is and records no undo step."""
         before = frame_pixels(editor, animation='idle', frame=1)

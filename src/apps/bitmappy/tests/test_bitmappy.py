@@ -551,9 +551,6 @@ class TestProcessConfigFile:
         'game.tools.bitmappy',
         'Could not create colorized output for training_test.toml: mocked',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Traceback: Traceback (most recent call last)'
-    )
     def test_valid_toml_file_becomes_an_example(self, mocker, tmp_path):
         """A valid TOML sprite file is read as one example, named from the file."""
         sprite_file = tmp_path / 'training_test.toml'
@@ -578,9 +575,6 @@ class TestProcessConfigFile:
         'WARNING',
         'game.tools.bitmappy',
         'Could not create colorized output for vanishing.toml: gone',
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Traceback: Traceback (most recent call last)'
     )
     def test_file_vanishing_before_the_colorized_output_keeps_the_example(
         self,
@@ -774,7 +768,6 @@ class TestLoadAiTrainingData:
 class TestInitializeAiClient:
     """Tests for _initialize_ai_client function."""
 
-    @pytest.mark.expected_log('ERROR', 'test.ai_functions', 'AI features disabled')
     def test_service_not_installed(self, mock_logger, mocker):
         """Returns None when the local AI service is not installed."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
