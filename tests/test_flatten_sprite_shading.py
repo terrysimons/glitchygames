@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import textwrap
 
-from scripts.flatten_sprite_shading import flattened_document, flattened_text
+from scripts.flatten_sprite_shading import flattened_document, flattened_text, main
 
 from glitchygames.sprites import sprite_toml
 
@@ -175,3 +175,17 @@ def test_a_gradient_across_hues_keeps_its_far_hues():
     )
 
     assert drawn == {(230, 40, 20, 255), (245, 140, 28, 255), (255, 0, 255, 0)}
+
+
+def test_the_flattened_file_goes_to_the_output_directory_not_beside_the_sprite(tmp_path):
+    """A flattened copy beside a library sprite would ship in Bitmappy's package: it goes apart."""
+    library = tmp_path / 'library'
+    library.mkdir()
+    sprite_file = library / 'ramp.toml'
+    sprite_file.write_text(_sprite_text(pixels=RED_RAMP_PIXELS, colors=RED_RAMP), encoding='utf-8')
+    output = tmp_path / 'comparison' / 'flattened'
+
+    main(['--output-directory', str(output), str(sprite_file)])
+
+    assert sorted(path.name for path in library.iterdir()) == ['ramp.toml']
+    assert [path.name for path in output.iterdir()] == ['ramp.sprite.8-bit+-flattened.gg.toml']

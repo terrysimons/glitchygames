@@ -187,7 +187,6 @@ FRAME_INTERVALS_ARE_WHOLE_SIXTIETHS = KnownSpriteFailures(
     reason='frame_interval not whole 1/60 s ticks',
     removed_by="the physics plan's tick, not this plan",
     paths=frozenset({
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.sprite.8-bit+.gg.toml',
         'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/argent.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/athanor.toml',

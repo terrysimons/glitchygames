@@ -1,8 +1,11 @@
 """Flatten a shaded sprite: each material keeps a base tone and at most one shadow tone.
 
 The owner, 2026-11-27: Bitmappy's redrawn library (a7dc1b4f2) looks 3D, shaded as if lit from the
-upper left with highlights, shadows and smooth ramps. This writes a flat version of each sprite
-beside it, ``<stem>.sprite.8-bit+-flattened.gg.toml``, leaving the sprite itself as it is.
+upper left with highlights, shadows and smooth ramps. This writes a flat version of each sprite,
+``<stem>.sprite.8-bit+-flattened.gg.toml``, to ``OUTPUT_DIRECTORY``
+(``sprite-comparison/flattened``, kept out of git by the owner's ``.git/info/exclude``), never
+beside the sprite: a copy in Bitmappy's library folder would ship in its package. The sprite
+itself is left as it is.
 
 How a sprite is flattened, the same way every run:
 
@@ -26,6 +29,7 @@ Usage, from the repository root::
     uv run python -m scripts.flatten_sprite_shading              # every Bitmappy library sprite
     uv run python -m scripts.flatten_sprite_shading --dry-run    # colors in -> out, nothing written
     uv run python -m scripts.flatten_sprite_shading path/to/sprite.toml
+    uv run python -m scripts.flatten_sprite_shading --output-directory some/folder
 """
 
 from __future__ import annotations
@@ -42,6 +46,9 @@ from glitchygames.sprites import sprite_toml
 LIBRARY = Path('src/apps/bitmappy/src/bitmappy/resources/sprites')
 # What a flattened sprite's file name adds to its stem
 FLATTENED_SUFFIX = '.sprite.8-bit+-flattened.gg.toml'
+# Where the flattened copies go by default: apart from the library, which ships in Bitmappy's
+# package
+OUTPUT_DIRECTORY = Path('sprite-comparison/flattened')
 # OKLab lightness below which a color is near black: the outline and the deepest shadows
 NEAR_BLACK_LIGHTNESS = 0.25
 # OKLab chroma below which a color is a gray
@@ -308,14 +315,14 @@ def library_sprites(*, library: Path = LIBRARY) -> list[Path]:
     )
 
 
-def flattened_path(sprite_file: Path) -> Path:
-    """Return where a sprite's flattened version is written: beside it.
+def flattened_path(sprite_file: Path, *, output_directory: Path) -> Path:
+    """Return where a sprite's flattened version is written: in the output directory.
 
     Returns:
         Path: The path.
 
     """
-    return sprite_file.with_name(sprite_file.name.removesuffix('.toml') + FLATTENED_SUFFIX)
+    return output_directory / (sprite_file.name.removesuffix('.toml') + FLATTENED_SUFFIX)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -330,7 +337,15 @@ def main(argv: list[str] | None = None) -> int:
         'paths', nargs='*', type=Path, help="sprite files (default: Bitmappy's library)"
     )
     parser.add_argument('--dry-run', action='store_true', help='report only; write nothing')
+    parser.add_argument(
+        '--output-directory',
+        type=Path,
+        default=OUTPUT_DIRECTORY,
+        help=f'where the flattened copies are written (default: {OUTPUT_DIRECTORY})',
+    )
     arguments = parser.parse_args(argv)
+    if not arguments.dry_run:
+        arguments.output_directory.mkdir(parents=True, exist_ok=True)
     for sprite_file in arguments.paths or library_sprites():
         text = sprite_file.read_text(encoding='utf-8')
         before = sprite_toml.parse_sprite_toml(text=text, source_name=str(sprite_file))
@@ -338,7 +353,7 @@ def main(argv: list[str] | None = None) -> int:
         colors_in, colors_out = visible_color_count(before), visible_color_count(after)
         sys.stdout.write(f'{sprite_file.name}: {colors_in} -> {colors_out} colors\n')
         if not arguments.dry_run:
-            flattened_path(sprite_file).write_text(
+            flattened_path(sprite_file, output_directory=arguments.output_directory).write_text(
                 sprite_toml.write_sprite_toml(data=after), encoding='utf-8'
             )
     return 0
