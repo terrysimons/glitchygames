@@ -62,7 +62,7 @@ from .constants import (
     AI_VALIDATION_MAX_RETRIES,
     DEBUG_LOG_FIRST_N_PIXELS,
 )
-from .models import AIRequest, AIRequestState, AIResponse, MockEvent
+from .models import AIRequest, AIRequestState, AIResponse
 from .toml_processing import (
     normalize_toml_data,
     parse_toml_robustly,
@@ -71,11 +71,11 @@ from .toml_processing import (
 from .training_library import TRAINING_FORMAT, ai_training_library
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from glitchygames.sprites.animated import AnimatedSprite
 
-    from .protocols import EditorContext
+    from .protocols import AIEditorContext, WorkerProcess, WorkerQueue
 
 
 # How long cleanup waits for the worker to exit on its shutdown message before terminating it
@@ -164,7 +164,7 @@ class AIManager:
     sprite loading from AI-generated content, and AI worker lifecycle.
     """
 
-    def __init__(self, editor: EditorContext) -> None:
+    def __init__(self, editor: AIEditorContext) -> None:
         """Initialize the AIManager.
 
         Args:
@@ -176,9 +176,11 @@ class AIManager:
 
         # AI state
         self.pending_ai_requests: dict[str, Any] = {}
-        self.ai_request_queue: multiprocessing.Queue[AIRequest] | None = None
-        self.ai_response_queue: multiprocessing.Queue[tuple[str, AIResponse]] | None = None
-        self.ai_process: multiprocessing.Process | None = None
+        # The worker's queues and process (multiprocessing's; any WorkerQueue or WorkerProcess)
+        # None is the request queue's shutdown sentinel
+        self.ai_request_queue: WorkerQueue[AIRequest | None] | None = None
+        self.ai_response_queue: WorkerQueue[tuple[str, AIResponse]] | None = None
+        self.ai_process: WorkerProcess | None = None
         self.last_successful_sprite_content: str | None = None
         self.last_conversation_history: list[dict[str, str]] | None = None
 
@@ -267,13 +269,27 @@ class AIManager:
             True if the canvas has a single animation.
 
         """
-        if not (hasattr(self.editor, 'canvas') and self.editor.canvas):
-            return False
-        if not (
-            hasattr(self.editor.canvas, 'animated_sprite') and self.editor.canvas.animated_sprite
-        ):
-            return False
-        return len(self.editor.canvas.animated_sprite.animations) == 1
+        canvas_sprite = self._canvas_sprite()
+        return canvas_sprite is not None and len(canvas_sprite.animations) == 1
+
+    def _canvas_pixels(self) -> Sequence[tuple[int, ...]] | None:
+        """Return the editor's canvas pixels, or None while there is no canvas.
+
+        Returns:
+            The canvas's pixels, or None.
+
+        """
+        return getattr(getattr(self.editor, 'canvas', None), 'pixels', None)
+
+    def _canvas_sprite(self) -> AnimatedSprite | None:
+        """Return the sprite the editor's canvas edits, or None while there is none.
+
+        Returns:
+            The canvas's sprite, or None (no canvas yet, or a canvas with no sprite).
+
+        """
+        canvas = getattr(self.editor, 'canvas', None)
+        return getattr(canvas, 'animated_sprite', None) or None
 
     def _gather_training_examples_from_frame(self, text: str) -> list[dict[str, Any]]:
         """Gather training examples from the current frame and strip.
@@ -328,7 +344,8 @@ class AIManager:
             len(examples) == AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT
             and self._has_single_animation_canvas()
         ):
-            single_animation = next(iter(self.editor.canvas.animated_sprite.animations.values()))
+            canvas_sprite = required(self._canvas_sprite(), what="the canvas's sprite")
+            single_animation = next(iter(canvas_sprite.animations.values()))
             frame_count = len(single_animation)
 
             if frame_count == 1:
@@ -347,12 +364,7 @@ class AIManager:
             Tuple of (is_refinement, last_sprite_content, conversation_history).
 
         """
-        if not (
-            hasattr(self.editor, 'canvas')
-            and self.editor.canvas
-            and hasattr(self.editor.canvas, 'animated_sprite')
-            and self.editor.canvas.animated_sprite
-        ):
+        if self._canvas_sprite() is None:
             return (False, None, None)
 
         try:
@@ -384,7 +396,7 @@ class AIManager:
             The sprite's TOML text.
 
         """
-        canvas_sprite = self.editor.canvas.animated_sprite
+        canvas_sprite = required(self._canvas_sprite(), what="the canvas's sprite")
         temporary_path = _write_temporary_toml_file(
             prefix='bitmappy_refinement_',
             write=lambda path: canvas_sprite.save(path, DEFAULT_FILE_FORMAT),
@@ -423,8 +435,7 @@ class AIManager:
             ai_request_queue.put(request)
         except AttributeError, OSError, ValueError:
             self.log.exception('Error submitting AI request')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'Error: Failed to submit AI request'
+            self._show_ai_text('Error: Failed to submit AI request')
             return
 
         self.pending_ai_requests[request_id] = AIRequestState(
@@ -435,8 +446,17 @@ class AIManager:
             last_sprite_content=last_sprite_content,
         )
 
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = f'Processing AI request... (ID: {request_id})'
+        self._show_ai_text(f'Processing AI request... (ID: {request_id})')
+
+    def _show_ai_text(self, text: str) -> None:
+        """Show a message in the editor's AI text box, when the editor has one.
+
+        Every path works on an editor with no text box (one being built, or a test's): the
+        message is then only in the log.
+        """
+        text_box = getattr(self.editor, 'debug_text', None)
+        if text_box is not None:
+            text_box.text = text
 
     def _refuse_while_the_ai_is_off(self) -> bool:
         """Ask ``ai_off_reason``, and log and show why when the AI is off.
@@ -449,8 +469,7 @@ class AIManager:
         if off_reason is None:
             return False
         log_lucid_circuit_off(reason=off_reason)
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = lucid_circuit_off_message(reason=off_reason)
+        self._show_ai_text(lucid_circuit_off_message(reason=off_reason))
         return True
 
     def on_text_submit_event(self, text: str) -> None:
@@ -464,14 +483,12 @@ class AIManager:
 
         if not self.ai_request_queue:
             self.log.error('AI request queue is not available')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'AI processing not available'
+            self._show_ai_text('AI processing not available')
             return
 
         if hasattr(self, 'ai_process') and self.ai_process and not self.ai_process.is_alive():
             self.log.error('AI process is not alive')
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = 'AI process not available'
+            self._show_ai_text('AI process not available')
             return
 
         relevant_examples = self._gather_training_examples_from_frame(text)
@@ -515,10 +532,7 @@ class AIManager:
         self.log.error('AI response content is None, cannot save sprite')
         if error:
             self.log.error('AI worker reported error: %s', error)
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                f'AI request failed: {error}' if error else 'AI response was empty'
-            )
+        self._show_ai_text(f'AI request failed: {error}' if error else 'AI response was empty')
         # Clean up
         if request_id in self.pending_ai_requests:
             del self.pending_ai_requests[request_id]
@@ -562,11 +576,10 @@ class AIManager:
                 AI_VALIDATION_MAX_RETRIES,
                 validation_error,
             )
-            if hasattr(self.editor, 'debug_text'):
-                self.editor.debug_text.text = (
-                    f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:\n{validation_error}\n\n'
-                    f'The sprite was not loaded.'
-                )
+            self._show_ai_text(
+                f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:\n{validation_error}\n\n'
+                f'The sprite was not loaded.'
+            )
             # Show the answer (and the original prompt) below the notice, then drop the request
             self._handle_ai_error_message(request_id, response.content)
             return
@@ -669,12 +682,11 @@ class AIManager:
         ai_request_queue.put(retry_request)
 
         # Update UI
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                f'Retrying with corrections... (attempt'
-                f' {request_state.retry_count + 1}/{AI_VALIDATION_MAX_RETRIES + 1})\n'
-                f'Error: {validation_error}'
-            )
+        self._show_ai_text(
+            f'Retrying with corrections... (attempt'
+            f' {request_state.retry_count + 1}/{AI_VALIDATION_MAX_RETRIES + 1})\n'
+            f'Error: {validation_error}'
+        )
         return True
 
     def _log_ai_response_content(self, content: str) -> None:
@@ -823,8 +835,7 @@ class AIManager:
         """Load animated AI sprite into canvas."""
         self.log.info('Loading animated sprite into existing animated canvas...')
 
-        mock_event = MockEvent(text=tmp_path)
-        self.editor.canvas.on_load_file_event(mock_event)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        required(self.editor.canvas, what='the canvas').on_load_file_event(tmp_path)
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
@@ -834,28 +845,24 @@ class AIManager:
         self.log.info('Loading static sprite into animated canvas...')
 
         # Load the static sprite into the current animated canvas
-        mock_event = MockEvent(text=tmp_path)
-        self.editor.canvas.on_load_file_event(mock_event)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        canvas = required(self.editor.canvas, what='the canvas')
+        canvas.on_load_file_event(tmp_path)
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
-        if hasattr(self.editor.canvas, 'animated_sprite') and self.editor.canvas.animated_sprite:
+        canvas_sprite = self._canvas_sprite()
+        if canvas_sprite is not None:
             self.log.debug(
                 "AI sprite loaded - animated_sprite state: current_animation='%s', is_playing=%s",
-                self.editor.canvas.animated_sprite.current_animation,
-                self.editor.canvas.animated_sprite.is_playing,
+                canvas_sprite.current_animation,
+                canvas_sprite.is_playing,
             )
-            animations = (
-                list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
-                if hasattr(self.editor.canvas.animated_sprite, '_animations')
-                else 'No _animations'
-            )
-            self.log.debug('AI sprite animations: %s', animations)
+            self.log.debug('AI sprite animations: %s', list(canvas_sprite.animations))
 
             # Note: Live preview functionality is now integrated into the film strip
 
         # Force canvas redraw to show the new sprite
-        self.editor.canvas.request_redraw()
+        canvas.request_redraw()
 
         # Also force a scene update to ensure everything is redrawn
         if hasattr(self.editor, 'all_sprites'):
@@ -867,17 +874,16 @@ class AIManager:
 
     def _update_ui_after_ai_load(self, request_id: str) -> None:
         """Update UI components after AI sprite load."""
-        if hasattr(self.editor, 'debug_text'):
-            # Restore the original prompt text that was submitted
-            if request_id in self.pending_ai_requests:
-                request_state = self.pending_ai_requests[request_id]
-                original_prompt = request_state.original_prompt
-            else:
-                original_prompt = 'Enter a description of the sprite you want to create:'
+        # Restore the original prompt text that was submitted
+        if request_id in self.pending_ai_requests:
+            request_state = self.pending_ai_requests[request_id]
+            original_prompt = request_state.original_prompt
+        else:
+            original_prompt = 'Enter a description of the sprite you want to create:'
 
-            # The canvas's own load notice is replaced along with its text, so it goes back too
-            canvas_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
-            self.editor.debug_text.text = original_prompt + pixel_row_repair_notice(canvas_sprite)
+        # The canvas's own load notice is replaced along with its text, so it goes back too
+        canvas_sprite = getattr(getattr(self.editor, 'canvas', None), 'animated_sprite', None)
+        self._show_ai_text(original_prompt + pixel_row_repair_notice(canvas_sprite))
 
     def _cleanup_ai_request(self, request_id: str) -> None:
         """Clean up pending AI request."""
@@ -894,11 +900,11 @@ class AIManager:
             True if the frame has a visible pixel, False if every pixel is transparent
 
         """
-        if not (hasattr(self.editor, 'canvas') and hasattr(self.editor.canvas, 'pixels')):
+        pixels = self._canvas_pixels()
+        if pixels is None:
             self.log.debug('No canvas or canvas.pixels found, returning False')
             return False
 
-        pixels = self.editor.canvas.pixels
         try:
             self.log.debug('Checking frame content: %s pixels', len(pixels))
             if not pixels:
@@ -912,7 +918,7 @@ class AIManager:
         else:
             return visible_count > 0
 
-    def _count_visible_pixels(self, pixels: list[tuple[int, ...]]) -> int:
+    def _count_visible_pixels(self, pixels: Sequence[Sequence[int]]) -> int:
         """Count the pixels that are not transparent (is_color_transparent: alpha 0).
 
         Args:
@@ -941,10 +947,7 @@ class AIManager:
 
         """
         # Get current frame data
-        if not hasattr(self.editor, 'canvas') or not hasattr(self.editor.canvas, 'pixels'):
-            return None
-
-        pixels = self.editor.canvas.pixels
+        pixels = self._canvas_pixels()
         if not pixels:
             return None
 
@@ -996,14 +999,8 @@ class AIManager:
 
         """
         # Get current animation data
-        if not hasattr(self.editor, 'canvas') or not hasattr(
-            self.editor.canvas,
-            'animated_sprite',
-        ):
-            return None
-
-        animated_sprite = self.editor.canvas.animated_sprite
-        if not animated_sprite or not hasattr(animated_sprite, '_animations'):
+        animated_sprite = self._canvas_sprite()
+        if animated_sprite is None or not hasattr(animated_sprite, '_animations'):
             return None
 
         current_animation = getattr(self.editor.canvas, 'current_animation', None)
@@ -1030,7 +1027,7 @@ class AIManager:
 
     def _generate_frame_toml_content(
         self,
-        pixels: list[tuple[int, ...]],
+        pixels: Sequence[Sequence[int]],
         *,
         force_single_char_glyphs: bool = False,
     ) -> str:
@@ -1057,7 +1054,7 @@ class AIManager:
 
     def _build_frame_toml_content(
         self,
-        pixels: list[tuple[int, ...]],
+        pixels: Sequence[Sequence[int]],
         *,
         force_single_char_glyphs: bool,
     ) -> str:
@@ -1070,13 +1067,21 @@ class AIManager:
         Returns:
             TOML content string
 
+        Raises:
+            AttributeError: When the editor has no canvas (the caller then gives empty content).
+
         """
+        # No canvas is an AttributeError, as reading its size was: the caller gives empty content
+        canvas = self.editor.canvas
+        if canvas is None:
+            message = 'the editor has no canvas to size the frame by'
+            raise AttributeError(message)
         # The one path from pixels to sprite text, shared with the PNG import: only alpha 0
         # becomes the key, every other pixel keeps its color and alpha
         return sprite_text_from_pixels(
             pixels,
-            width=self.editor.canvas.pixels_across,
-            height=self.editor.canvas.pixels_tall,
+            width=canvas.pixels_across,
+            height=canvas.pixels_tall,
             name='current_frame',
             force_single_char_glyphs=force_single_char_glyphs,
             log=self.log,
@@ -1263,10 +1268,7 @@ class AIManager:
 
         """
         self.log.warning('AI returned error message, cannot load sprite')
-        if hasattr(self.editor, 'debug_text'):
-            self.editor.debug_text.text = (
-                'AI features not available. Please check your AI configuration.'
-            )
+        self._show_ai_text('AI features not available. Please check your AI configuration.')
         self._cleanup_ai_request(request_id)
 
     def _handle_ai_error_message(self, request_id: str, content: str) -> None:
@@ -1282,16 +1284,17 @@ class AIManager:
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        if hasattr(self.editor, 'debug_text'):
+        text_box = getattr(self.editor, 'debug_text', None)
+        if text_box is not None:
             # Append the error message to the input box, with original prompt at the bottom
-            current_text = getattr(self.editor.debug_text, 'text', '')
+            current_text = text_box.text
             error_text = current_text + '\n\n' + content if current_text else content
 
             # Add original prompt at the bottom if we have it
             if original_prompt:
                 error_text = error_text + '\n\n--- Original Prompt ---\n' + original_prompt
 
-            self.editor.debug_text.text = error_text
+            text_box.text = error_text
             self.log.info('Appended error message to debug_text input box')
 
         self._cleanup_ai_request(request_id)
@@ -1391,7 +1394,7 @@ class AIManager:
 
         original_prompt = self._get_original_prompt_for_request(request_id)
 
-        if not hasattr(self.editor, 'debug_text'):
+        if getattr(self.editor, 'debug_text', None) is None:
             return
 
         # Show error with original prompt at the bottom
@@ -1402,7 +1405,7 @@ class AIManager:
         # Also include the AI response content for debugging
         error_text = error_text + '\n\n--- AI Response ---\n' + content
 
-        self.editor.debug_text.text = error_text
+        self._show_ai_text(error_text)
 
     def _load_ai_sprite(self, request_id: str, content: str) -> None:
         """Load sprite from AI content using SpriteFactory APIs."""
@@ -1481,7 +1484,7 @@ class AIManager:
         if hasattr(self, 'ai_request_queue') and self.ai_request_queue:
             try:
                 self.log.info('Sending shutdown signal to AI worker...')
-                self.ai_request_queue.put(None, timeout=1.0)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]  # Sentinel for shutdown
+                self.ai_request_queue.put(None, timeout=1.0)  # Sentinel for shutdown
                 self.log.info('Shutdown signal sent successfully')
             except OSError, ValueError:
                 self.log.exception('Error sending shutdown signal')
@@ -1504,7 +1507,7 @@ class AIManager:
             except OSError, AttributeError, RuntimeError:
                 self.log.debug('Error during final AI process cleanup (ignored)')
 
-    def _stop_ai_process(self, ai_process: multiprocessing.Process) -> None:
+    def _stop_ai_process(self, ai_process: WorkerProcess) -> None:
         """Join the worker, terminating and then killing it only if it does not exit.
 
         Args:

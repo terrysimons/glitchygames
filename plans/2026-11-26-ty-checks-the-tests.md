@@ -83,3 +83,20 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
   Left `HashableEvent` on purpose: `load_file_event` (a `USEREVENT`) and Mr. Muncher's gamepad
   test, which sends joystick and controller events through one handler name. The changed test
   files pass on both drivers (5,441), and the Zombies suite and repository guards (1,483).
+- 2026-11-26, step 2 started: Bitmappy's tests, 589 diagnostics in 54 files. The pattern, shown
+  on AIManager first (`test_bitmappy_ai_manager.py`, 154 -> 1):
+  - A manager declares the narrow protocol of what it uses, not the whole `EditorContext`:
+    `protocols.AIEditorContext` (canvas, debug_text, all_sprites), `AICanvas`, `TextBox`,
+    `WorkerQueue[ItemT]`, `WorkerProcess`. The editor and multiprocessing satisfy them
+    structurally (both type checkers, repo-wide); members only read are properties.
+  - Optional members are None, read through one helper each (`_show_ai_text`,
+    `_canvas_sprite`, `_canvas_pixels`), which replaced the repeated `hasattr` chains; behavior
+    is unchanged (the tests pinning "works without a text box" pass).
+  - Stand-ins are typed to the protocol (`StandInEditor`, `FakeQueue[ItemT]`, `FakeCanvas`), and
+    tests reach a fake through an accessor that narrows it (`_fake_requests(manager)`). Two
+    product suppressions went (a `MockEvent` passed where an event or path is taken: the path is
+    passed; the shutdown sentinel `None`, now in the queue's type), and 109 stale test ones.
+  - Left for the owner: `test_malformed_pixels_have_no_content` passes `[7]` (not a pixel) to
+    reach a defensive branch the types now rule out: delete the branch and its test, or keep it
+    with a per-line suppression.
+  - Bitmappy's tests after AIManager: 589 -> 435.

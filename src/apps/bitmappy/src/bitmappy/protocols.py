@@ -1,8 +1,14 @@
 """Protocols for the Bitmappy editor subsystem interfaces.
 
 Defines the EditorContext protocol that captures what extracted subsystem managers
-(ControllerEventHandler, AIManager, FileIOManager, FilmStripCoordinator, etc.)
+(ControllerEventHandler, FileIOManager, FilmStripCoordinator, etc.)
 need from the editor. This makes cross-class dependencies explicit and type-safe.
+
+A manager that needs only a few of the editor's members declares a narrower protocol of just
+those (``AIEditorContext`` for AIManager): the editor satisfies it structurally, and a test's
+stand-in can too, without standing in for the whole editor
+(plans/2026-11-26-ty-checks-the-tests.md, step 2). Members a manager only reads are properties,
+so a class that keeps them as attributes, or as narrower types, still satisfies the protocol.
 """
 
 from __future__ import annotations
@@ -11,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import logging
+    from collections.abc import Iterable, Sequence
 
     import pygame
 
@@ -30,6 +37,7 @@ if TYPE_CHECKING:
     from bitmappy.indicators.collision import VisualCollisionManager
     from bitmappy.scroll_arrow import ScrollArrowSprite
     from glitchygames.events import HashableEvent
+    from glitchygames.sprites import AnimatedSprite
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
 
 
@@ -193,3 +201,114 @@ class EditorContext(Protocol):
         ...
 
     # Note: undo/redo system initialization is handled by EditorSetup delegate
+
+
+class TextBox(Protocol):
+    """A text box whose text a manager reads and replaces (the editor's MultiLineTextBox)."""
+
+    @property
+    def text(self) -> str:
+        """The box's text."""
+        ...
+
+    @text.setter
+    def text(self, value: str) -> None: ...
+
+
+class AICanvas(Protocol):
+    """What AIManager reads from the editor's canvas (AnimatedCanvasSprite satisfies it)."""
+
+    @property
+    def animated_sprite(self) -> AnimatedSprite | None:
+        """The sprite the canvas edits."""
+        ...
+
+    @property
+    def pixels(self) -> Sequence[tuple[int, ...]]:
+        """The canvas's pixels, row by row."""
+        ...
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+    def on_load_file_event(self, event: HashableEvent | str) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+        ...
+
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame."""
+        ...
+
+
+class AIEditorContext(Protocol):
+    """What AIManager needs from the editor: its canvas, its debug text box and its sprites.
+
+    The canvas and the text box may be absent while the editor is being built.
+    """
+
+    @property
+    def canvas(self) -> AICanvas | None:
+        """The canvas, or None before it exists."""
+        ...
+
+    @property
+    def debug_text(self) -> TextBox | None:
+        """The AI's text box, or None before it exists."""
+        ...
+
+    @property
+    def all_sprites(self) -> Iterable[Any]:
+        """The scene's sprites (marked to redraw after a sprite loads)."""
+        ...
+
+
+class WorkerQueue[ItemT](Protocol):
+    """A queue between the editor and the AI worker (multiprocessing.Queue satisfies it)."""
+
+    def put(self, obj: ItemT, *, block: bool = True, timeout: float | None = None) -> None:
+        """Put an item on the queue."""
+        ...
+
+    def get_nowait(self) -> ItemT:
+        """Take an item without waiting (queue.Empty when there is none)."""
+        ...
+
+    def close(self) -> None:
+        """Close the queue: nothing more is put on it from this process."""
+        ...
+
+
+class WorkerProcess(Protocol):
+    """The AI worker process (multiprocessing.Process satisfies it)."""
+
+    @property
+    def pid(self) -> int | None:
+        """The process id, once started."""
+        ...
+
+    def start(self) -> None:
+        """Start the process."""
+        ...
+
+    def is_alive(self) -> bool:
+        """Whether the process is running."""
+        ...
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for the process to end, at most ``timeout`` seconds."""
+        ...
+
+    def terminate(self) -> None:
+        """Ask the process to stop (SIGTERM)."""
+        ...
+
+    def kill(self) -> None:
+        """Stop the process (SIGKILL)."""
+        ...
