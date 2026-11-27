@@ -92,9 +92,10 @@ LEGACY_FIXTURE_FILES = frozenset(legacy_sprite_fixture_files())
 # sprite files besides the 3 legacy fixtures, one of them untracked (the Zombies demo's, which a
 # tracked-files discovery does not find), so 180 tracked, less Bitmappy's slime_jump.toml, a copy of
 # slime-jump.toml the owner had deleted (2026-11-26): 179, and 249 with Bitmappy's 70 pre-redraw
-# sprites (<stem>.sprite.8-bit+.gg.toml, 2026-11-27); QuickLook's 12 edge-case files among
-# them are listed here, so not actual
-TRACKED_SPRITE_FILES_IN_THE_AUDIT = 249
+# sprites (<stem>.sprite.8-bit+.gg.toml, 2026-11-27), 247 after the owner deleted Bitmappy's
+# static.toml and its pre-redraw copy (2026-11-27); QuickLook's 12 edge-case files among them are
+# listed here, so not actual
+TRACKED_SPRITE_FILES_IN_THE_AUDIT = 247
 KNOWN_FAILURE_STATUSES = frozenset({'TO FIX', 'OWNER DECISION', 'LATER'})
 # Bitmappy's colors.toml and its copy: frame 4 is all B, opaque magenta, a color demo the owner
 # wants drawn magenta under the alpha rule (2026-11-25): visible magenta, not a key stand-in
