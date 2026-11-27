@@ -959,23 +959,6 @@ class TestOnAnimationRename:
         # The other animation stays, in its place (BUGS.md #178 item 21)
         assert other_current_sprite.animation_order == ['idle', 'stroll']
 
-    def test_layout_failure_after_rename_is_logged(self, bitmap_editor, tmp_path, mocker, caplog):
-        """A widget whose layout update fails is still marked dirty."""
-        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
-        widget = _widget(bitmap_editor, 'walk')
-        # An injected failure: a widget missing layout data
-        mocker.patch.object(widget, 'update_layout', side_effect=KeyError('layout'))
-        _clear_redraw_marks(bitmap_editor)
-
-        with caplog.at_level(logging.WARNING):
-            coordinator._update_film_strip_layout_after_rename(widget, 'stroll')
-
-        assert widget.force_redraw
-        assert any(
-            'FilmStripWidget layout update failed after rename' in record.message
-            for record in caplog.records
-        )
-
     def test_rename_tracking_needs_a_tracker(self, bitmap_editor, tmp_path):
         """With no tracker, a rename records nothing and does not fail."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})

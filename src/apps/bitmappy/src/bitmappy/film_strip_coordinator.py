@@ -1306,14 +1306,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             new_name: The new animation name.
 
         """
-        try:
-            # Recalculate layout to update animation_layouts with new name
-            strip_widget.update_layout()
-            # Update bounding box (rect) after layout recalculation
-            strip_widget._update_height()  # type: ignore[reportPrivateUsage]
-            self._resize_film_strip_sprite_to_widget(strip_widget, new_name)
-        except (AttributeError, KeyError, TypeError, pygame.error) as e:
-            self.log.warning('FilmStripWidget layout update failed after rename: %s', e)
+        # Recalculate layout to update animation_layouts with new name
+        strip_widget.update_layout()
+        # Update bounding box (rect) after layout recalculation
+        strip_widget._update_height()  # type: ignore[reportPrivateUsage]
+        self._resize_film_strip_sprite_to_widget(strip_widget, new_name)
         # Ensure redraw
         strip_widget.mark_dirty()
 
