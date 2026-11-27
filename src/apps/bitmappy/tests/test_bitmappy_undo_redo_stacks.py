@@ -336,24 +336,25 @@ def _frame_selected(animation: str, frame: int) -> RecordedCommand:
     )
 
 
-class TestFrameCreateSelectCollapse:
-    """Creating a frame selects it: that selection is no undo step of its own."""
+class TestEveryPushedSelectionIsAStep:
+    """The manager keeps every selection it is given as a step of its own.
 
-    def test_the_editors_own_commands_collapse(self, manager):
-        """The real commands, so the attribute names the collapse reads are theirs."""
+    Adding a frame selects it without giving the manager a selection at all (the editor's
+    ``selection_not_recorded``), so there is nothing to collapse: the manager no longer drops a
+    selection that follows a frame add (bugs/2026-11-26-adding-an-animation-took-two-undos.md).
+    """
+
+    def test_a_selection_pushed_after_a_frame_add_is_kept(self, manager):
+        """The real commands: the manager no longer drops the selection after an add."""
         editor = cast('EditorContext', object())
         manager.push_command(FrameAddCommand(editor, 1, 'idle', {}))
 
         manager.push_command(FrameSelectionCommand(editor, 'idle', 0, 'idle', 1))
 
-        assert [type(command) for command in manager.undo_stack] == [FrameAddCommand]
-
-    def test_the_new_frames_own_selection_is_dropped(self, manager):
-        manager.push_command(_frame_added('idle', 1))
-
-        manager.push_command(_frame_selected('idle', 1))
-
-        assert [command.description for command in manager.undo_stack] == ['add frame']
+        assert [type(command) for command in manager.undo_stack] == [
+            FrameAddCommand,
+            FrameSelectionCommand,
+        ]
 
     def test_selecting_another_frame_is_kept(self, manager):
         manager.push_command(_frame_added('idle', 1))

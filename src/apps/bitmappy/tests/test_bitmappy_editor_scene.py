@@ -154,6 +154,7 @@ def _setup_editor_state(editor, mocker):
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
+    editor.selection_recording_paused = False
     editor.pixel_change_timer = None
 
     editor.controller_handler = ControllerEventHandler(editor)
@@ -1126,43 +1127,91 @@ class TestBrushStrokeCommandUndoRedo:
 # ===========================================================================
 
 
+class TestSelectionNotRecorded:
+    """An action that selects as part of itself is one undo step, its selections remembered."""
+
+    def _push_during_the_action(self, editor, *, selection_after):
+        from bitmappy.history.undo_redo import UndoRedoManager
+
+        editor.undo_redo_manager = UndoRedoManager(max_history=10)
+        action = SimpleNamespace(operation_type='action', timestamp=0.0, description='the action')
+        with editor.selection_not_recorded():
+            assert editor.selection_recording_paused is True
+            editor.undo_redo_manager.undo_stack.append(action)
+            editor.selected_animation, editor.selected_frame = selection_after
+        assert editor.selection_recording_paused is False
+        return action
+
+    def test_the_actions_step_remembers_the_selections_around_it(self, mock_editor):
+        """The step the action pushed is wrapped with the selection before and after it."""
+        from bitmappy.history.commands import SelectionRestoringCommand
+
+        mock_editor.selected_animation, mock_editor.selected_frame = ('idle', 0)
+
+        action = self._push_during_the_action(mock_editor, selection_after=('walk', 2))
+
+        (step,) = mock_editor.undo_redo_manager.undo_stack
+        assert isinstance(step, SelectionRestoringCommand)
+        assert (step.action, step.selection_before, step.selection_after) == (
+            action,
+            ('idle', 0),
+            ('walk', 2),
+        )
+
+    def test_with_nothing_selected_before_the_step_is_left_as_it_is(self, mock_editor):
+        """No selection to go back to: the action's own step stays on the stack."""
+        mock_editor.selected_animation, mock_editor.selected_frame = (None, None)
+
+        action = self._push_during_the_action(mock_editor, selection_after=('walk', 2))
+
+        assert mock_editor.undo_redo_manager.undo_stack == [action]
+
+    def test_an_editor_without_undo_history_pauses_too(self, mock_editor):
+        """Without an undo manager there is no step to wrap; selections are still paused."""
+        if hasattr(mock_editor, 'undo_redo_manager'):
+            del mock_editor.undo_redo_manager
+
+        with mock_editor.selection_not_recorded():
+            assert mock_editor.selection_recording_paused is True
+
+        assert mock_editor.selection_recording_paused is False
+
+
 class TestFrameSelectionCommandUndoRedo:
-    """Tests for FrameSelectionCommand (replaces _apply_frame_selection_for_undo_redo)."""
+    """Tests for FrameSelectionCommand: it selects through the film strip coordinator."""
 
-    def test_execute_applies_selection(self, mock_editor):
-        """Execute switches to new frame via canvas."""
+    def test_execute_and_undo_select_through_the_coordinator(self, mock_editor, mocker):
+        """Execute selects the new frame, undo the old one, while applying_undo_redo is set."""
         from bitmappy.history.commands import FrameSelectionCommand
 
+        applying_while_selecting = []
+        select = mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            side_effect=lambda _animation, _frame: (
+                applying_while_selecting.append(mock_editor.applying_undo_redo) or True
+            ),
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 1)
 
-    def test_undo_resets_flag_after_operation(self, mock_editor):
-        """Resets applying_undo_redo flag after undo."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        command.undo()
+        assert command.execute() is True
+        assert command.undo() is True
+        assert select.call_args_list == [mocker.call('default', 1), mocker.call('default', 0)]
+        assert applying_while_selecting == [True, True]
         assert mock_editor.applying_undo_redo is False
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """Returns False when canvas is not available."""
+    def test_a_selection_the_coordinator_cannot_make_fails(self, mock_editor, mocker):
+        """A frame that does not exist is not selected, and the command reports failure."""
         from bitmappy.history.commands import FrameSelectionCommand
 
-        mock_editor.canvas = None
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is False
-
-    def test_handles_exception(self, mock_editor):
-        """Returns False on exception."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        mock_editor.canvas.show_frame.side_effect = IndexError('test')
+        mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            return_value=False,
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 99)
-        result = command.execute()
-        assert result is False
+
+        assert command.execute() is False
 
 
 # ===========================================================================

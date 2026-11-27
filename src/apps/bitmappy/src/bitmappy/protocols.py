@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     import logging
     from collections.abc import Iterable, Sequence
+    from contextlib import AbstractContextManager
 
     import pygame
 
@@ -99,6 +100,9 @@ class EditorContext(Protocol):
     pixel_change_timer: float | None
     # True while an undo or redo applies its change, so the change is not tracked as a new one
     applying_undo_redo: bool
+    # True while an action (adding or deleting an animation, adding a frame, start-up) selects a
+    # frame as part of itself: that selection is not an undo step of its own
+    selection_recording_paused: bool
 
     # ── Selection state ──────────────────────────────────────────────────
 
@@ -173,6 +177,10 @@ class EditorContext(Protocol):
 
     def update_scroll_arrows(self) -> None:
         """Update scroll arrow visibility based on scroll position."""
+        ...
+
+    def selection_not_recorded(self) -> AbstractContextManager[None]:
+        """Pause recording frame selections as undo steps for the length of a ``with`` block."""
         ...
 
     def on_film_strip_frame_selected(

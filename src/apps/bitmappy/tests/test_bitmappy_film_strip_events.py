@@ -1,5 +1,6 @@
 """Tests for bitmappy.film_strip_events: clicks, tabs, paste and selection colours."""
 
+import contextlib
 from types import SimpleNamespace
 
 import pygame
@@ -263,14 +264,47 @@ class TestInsertFrameAtTab:
 
         assert len(film_strip.animated_sprite.animations['idle']) == 2
 
+    def test_a_scene_without_a_canvas_gets_no_frame(self):
+        """Without a canvas there are no frame dimensions, so no frame is made."""
+        film_strip = make_film_strip()
+        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+
+        film_strip.event_handler.insert_frame_at_tab(
+            make_tab(insertion_type='before', target_frame_index=0),
+        )
+
+        assert len(film_strip.animated_sprite.animations['idle']) == 2
+
+    def test_a_strip_on_an_animation_the_sprite_lacks_gets_no_frame(self):
+        """A strip showing an animation the sprite does not have inserts nothing."""
+        film_strip = make_film_strip()
+        film_strip.current_animation = 'missing'
+        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+
+        film_strip.event_handler.insert_frame_at_tab(
+            make_tab(insertion_type='before', target_frame_index=0),
+        )
+
+        assert len(film_strip.animated_sprite.animations['idle']) == 2
+
     def test_scene_without_undo_tracking_still_gets_the_new_frame(self):
         """A scene with no operation tracker gets the blank frame, shown on its canvas."""
         film_strip = make_film_strip()
         canvas = CanvasStandIn(animated_sprite=film_strip.animated_sprite)
         selected_frames = []
+        recording = []
+
+        @contextlib.contextmanager
+        def selection_not_recorded():
+            recording.append('paused')
+            try:
+                yield
+            finally:
+                recording.append('resumed')
+
         parent_scene = SimpleNamespace(
             canvas=canvas,
-            _creating_frame=False,
+            selection_not_recorded=selection_not_recorded,
             # The coordinator now hears of the insertion (BUGS.md #119) and reads this, which
             # the real editor sets in __init__ ('' until an animation is selected)
             selected_animation='',
@@ -289,7 +323,8 @@ class TestInsertFrameAtTab:
         assert len(frames) == 3
         assert frames[1].pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_SIZE * FRAME_SIZE)
         assert canvas.shown_frames == [('idle', 1)]
-        assert parent_scene._creating_frame is False
+        # Selecting the new frame is part of adding it: not an undo step of its own
+        assert recording == ['paused', 'resumed']
         assert film_strip.selected_frame == 1
         assert selected_frames == [('idle', 1)]
 

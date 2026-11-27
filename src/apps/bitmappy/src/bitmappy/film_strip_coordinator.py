@@ -55,8 +55,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.log = FILM_STRIP_COORDINATOR_LOG
 
         # Internal state
-        self._creating_animation = False
-        self._creating_frame = False
         self._preserved_controller_selections: dict[int, Any] | None = None
         self.selected_strip: FilmStripWidget | None = None
 
@@ -139,9 +137,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # No need to force_redraw() all strips here.
         self.update_film_strip_visibility()
 
-        # Select the first film strip and set its frame 0 as active
+        # Select the first film strip and set its frame 0 as active: no undo step, as a load
+        # selects (there is nothing to go back to)
         LOG.debug('DEBUG: About to call _select_initial_film_strip')
-        self._select_initial_film_strip()
+        with self.editor.selection_not_recorded():
+            self._select_initial_film_strip()
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
 
@@ -621,7 +621,19 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         return f'strip_{strip_number}'
 
     def _add_new_animation(self, insert_after_index: int | None = None) -> None:
-        """Add a new animation (film strip) and scroll to it.
+        """Add a new animation (film strip), select its first frame and scroll to it.
+
+        One undo step: selecting the new animation is part of adding it, not a step of its own.
+
+        Args:
+            insert_after_index: Index to insert the new strip after (None for end)
+
+        """
+        with self.editor.selection_not_recorded():
+            self._add_and_select_new_animation(insert_after_index)
+
+    def _add_and_select_new_animation(self, insert_after_index: int | None) -> None:
+        """Add a new animation and select it (``_add_new_animation`` makes it one undo step).
 
         Args:
             insert_after_index: Index to insert the new strip after (None for end)
@@ -675,31 +687,26 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Track animation creation for undo/redo
         if hasattr(self.editor, 'film_strip_operation_tracker'):
-            # Set flag to prevent frame selection tracking during animation creation
-            self._creating_animation = True
-            try:
-                # Create animation data for undo/redo
-                animation_data = {
-                    'frames': [
-                        {
-                            'width': animated_frame.image.get_width(),
-                            'height': animated_frame.image.get_height(),
-                            'pixels': animated_frame.pixels.copy()
-                            if hasattr(animated_frame, 'pixels')
-                            else [],
-                            'duration': animated_frame.duration,
-                        },
-                    ],
-                    'frame_count': 1,
-                }
+            # Create animation data for undo/redo
+            animation_data = {
+                'frames': [
+                    {
+                        'width': animated_frame.image.get_width(),
+                        'height': animated_frame.image.get_height(),
+                        'pixels': animated_frame.pixels.copy()
+                        if hasattr(animated_frame, 'pixels')
+                        else [],
+                        'duration': animated_frame.duration,
+                    },
+                ],
+                'frame_count': 1,
+            }
 
-                # Track animation addition for undo/redo
-                self.editor.film_strip_operation_tracker.add_animation_added(
-                    new_animation_name,
-                    animation_data,
-                )
-            finally:
-                self._creating_animation = False
+            # Track animation addition for undo/redo
+            self.editor.film_strip_operation_tracker.add_animation_added(
+                new_animation_name,
+                animation_data,
+            )
 
         # Add just the new strip incrementally instead of rebuilding all strips
         self._add_single_film_strip(new_animation_name, [animated_frame])
@@ -755,20 +762,16 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             'BitmapEditorScene: Selecting frame 0 of newly created animation'
             f" '{new_animation_name}'",
         )
-        # Set flag to prevent frame selection tracking during animation creation
-        self._creating_frame = True
-        try:
-            self.editor.canvas.show_frame(new_animation_name, 0)
+        # Not an undo step of its own (_add_new_animation pauses recording)
+        self.editor.canvas.show_frame(new_animation_name, 0)
 
-            # Update the undo/redo manager with the current frame for frame-specific operations
-            if hasattr(self.editor, 'undo_redo_manager'):
-                self.editor.undo_redo_manager.set_current_frame(new_animation_name, 0)
-                LOG.debug(
-                    'BitmapEditorScene: Updated undo/redo manager to track frame 0 of'
-                    f" '{new_animation_name}'",
-                )
-        finally:
-            self._creating_frame = False
+        # Update the undo/redo manager with the current frame for frame-specific operations
+        if hasattr(self.editor, 'undo_redo_manager'):
+            self.editor.undo_redo_manager.set_current_frame(new_animation_name, 0)
+            LOG.debug(
+                'BitmapEditorScene: Updated undo/redo manager to track frame 0 of'
+                f" '{new_animation_name}'",
+            )
 
         # Scroll to the new animation (last one)
         total_animations = len(self.editor.canvas.animated_sprite._animations)  # type: ignore[reportPrivateUsage]
@@ -816,7 +819,20 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.canvas.request_redraw()
 
     def _delete_animation(self, animation_name: str, *, confirmed: bool = False) -> None:
-        """Delete an animation (film strip).
+        """Delete an animation (film strip), and select a frame of one that remains.
+
+        One undo step: the selection is part of the delete, not a step of its own.
+
+        Args:
+            animation_name: The name of the animation to delete
+            confirmed: If True, skip confirmation dialog and delete immediately
+
+        """
+        with self.editor.selection_not_recorded():
+            self._delete_animation_and_select(animation_name, confirmed=confirmed)
+
+    def _delete_animation_and_select(self, animation_name: str, *, confirmed: bool) -> None:
+        """Delete an animation and select another (``_delete_animation`` makes it one step).
 
         Args:
             animation_name: The name of the animation to delete
@@ -861,6 +877,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Switch to the first remaining animation and select the previous frame (one always
         # remains: the last animation is never deleted, see the check above)
+        # The selection is part of the delete (_delete_animation): one undo step brings the
+        # animation back
         remaining_animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
         self._select_animation_after_deletion(remaining_animations, animation_name)
 
@@ -1339,6 +1357,29 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
 
+    def select_frame_without_an_undo_step(self, animation: str, frame: int) -> bool:
+        """Select a frame as part of an action or of an undo: no undo step of its own.
+
+        The canvas, the editor's selection and the film strips all move to the frame, as a click
+        on it does (``on_film_strip_frame_selected``), and the undo manager's current frame
+        follows, so the next selection goes back to this one.
+
+        Args:
+            animation: The animation's name.
+            frame: The frame's index.
+
+        Returns:
+            True if the frame exists and is selected, False if it does not exist.
+
+        """
+        frames = self.editor.canvas.animated_sprite.animation_data.get(animation)
+        if frames is None or not 0 <= frame < len(frames):
+            LOG.warning('Cannot select %s[%s]: no such frame', animation, frame)
+            return False
+        with self.editor.selection_not_recorded():
+            self.on_film_strip_frame_selected(self.editor.film_strips[animation], animation, frame)
+        return True
+
     def _get_sprite_to_update_for_rename(self) -> AnimatedSprite | None:
         """Determine which sprite object to update for animation rename.
 
@@ -1525,7 +1566,15 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 strip_widget.animated_sprite.dirty = 1
 
     def on_animation_rename(self, old_name: str, new_name: str) -> None:
-        """Handle animation name changes from film strip editing."""
+        """Handle animation name changes from film strip editing.
+
+        One undo step: the canvas moving to the renamed animation is part of the rename.
+        """
+        with self.editor.selection_not_recorded():
+            self._rename_animation_and_follow_it(old_name, new_name)
+
+    def _rename_animation_and_follow_it(self, old_name: str, new_name: str) -> None:
+        """Rename an animation; the canvas and the selection follow it to its new name."""
         self.log.debug("BitmapEditorScene: Animation renamed from '%s' to '%s'", old_name, new_name)
 
         sprite_to_update = self._get_sprite_to_update_for_rename()
@@ -1554,6 +1603,12 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                     and self.editor.selected_animation == old_name
                 ):
                     self.editor.selected_animation = new_name
+
+                # The canvas shows the animation by name: follow it to its new name, or it keeps
+                # showing a name no animation has
+                canvas = self.editor.canvas
+                if canvas.current_animation == old_name:
+                    canvas.show_frame(new_name, canvas.current_frame)
 
                 self._rename_in_film_strips_dict(old_name, new_name)
 

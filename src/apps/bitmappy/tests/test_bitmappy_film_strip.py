@@ -1,5 +1,6 @@
 """Tests for film strip tool functionality, coverage, and edge cases."""
 
+import contextlib
 import math
 from types import SimpleNamespace
 
@@ -1503,6 +1504,7 @@ class TestFilmStripRemoveFrame:
         # accesses self.parent_scene.canvas.animated_sprite.animations.keys()
         parent_scene = mocker.Mock()
         parent_scene.canvas.animated_sprite.animations = {'idle': []}
+        parent_scene.selection_not_recorded = contextlib.nullcontext
         widget_with_multi_frame_sprite.parent_scene = parent_scene
         widget_with_multi_frame_sprite._remove_frame('idle', 2)
         assert widget_with_multi_frame_sprite.current_frame < 2
@@ -3475,7 +3477,10 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 100  # Set a large scroll offset
 
-        widget.parent_scene = mocker.Mock(spec=[])
+        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
+        widget.parent_scene = mocker.Mock(
+            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
+        )
 
         widget._remove_frame('idle', 0)
         # After removal, 5 frames remain (> 4), scroll should be clamped
@@ -3491,7 +3496,10 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 50
 
-        widget.parent_scene = mocker.Mock(spec=[])
+        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
+        widget.parent_scene = mocker.Mock(
+            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
+        )
 
         widget._remove_frame('idle', 0)
         # After removal, 2 frames remain (<= 4), scroll resets to 0

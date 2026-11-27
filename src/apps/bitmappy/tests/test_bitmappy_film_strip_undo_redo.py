@@ -13,6 +13,7 @@ from typing import cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy.history.operations import (
     CanvasOperationTracker,
@@ -32,6 +33,19 @@ class _FilmStripCanvasInterface:
 
 class _FilmStripCoordinator:
     """Stub coordinator so command objects don't raise AttributeError."""
+
+    def __init__(self, scene):
+        self.scene = scene
+
+    def select_frame_without_an_undo_step(self, animation, frame):
+        """Show the frame on the scene's canvas, as the real coordinator selects it.
+
+        Returns:
+            bool: True.
+
+        """
+        self.scene.canvas.show_frame(animation, frame)
+        return True
 
     def refresh_all_film_strip_widgets(self, animation_name):
         """No-op."""
@@ -87,6 +101,7 @@ class _FilmStripMockScene:
 
     def __init__(self):
         self.applying_undo_redo = False
+        self.selection_recording_paused = False
         self.canvas = _FilmStripCanvas(scene=self)
         self.undo_redo_manager = UndoRedoManager(max_history=50)
         self.canvas_operation_tracker = CanvasOperationTracker(
@@ -100,7 +115,7 @@ class _FilmStripMockScene:
 
         # Stub film_strip_coordinator so FrameAddCommand/AnimationAddCommand
         # don't raise AttributeError during undo/redo operations
-        self.film_strip_coordinator = _FilmStripCoordinator()
+        self.film_strip_coordinator = _FilmStripCoordinator(scene=self)
 
         # Track current state
         self.current_animation = 'strip_1'
@@ -325,10 +340,6 @@ class TestFilmStripUndoRedo:
         mock_scene.create_frame('strip_1', 1)
         assert mock_scene.get_undo_count() == 1
 
-        # Switch to the new frame (optimized: collapsed with preceding frame create)
-        mock_scene.switch_to_frame('strip_1', 1)
-        assert mock_scene.get_undo_count() == 1
-
         # Edit the new frame
         mock_scene.edit_pixel(20, 20, (0, 255, 0), (255, 0, 255))
         assert mock_scene.get_undo_count() == 2
@@ -355,10 +366,6 @@ class TestFilmStripUndoRedo:
         mock_scene.create_frame('strip_2', 1)
         assert mock_scene.get_undo_count() == 3
 
-        # Switch to the new frame (optimized: collapsed with preceding frame create)
-        mock_scene.switch_to_frame('strip_2', 1)
-        assert mock_scene.get_undo_count() == 3
-
         # Edit the frame
         mock_scene.edit_pixel(25, 25, (0, 0, 255), (255, 255, 255))
         assert mock_scene.get_undo_count() == 4
@@ -369,7 +376,6 @@ class TestFilmStripUndoRedo:
         mock_scene.create_animation('strip_2')
         mock_scene.switch_to_frame('strip_2', 0)
         mock_scene.create_frame('strip_2', 1)
-        mock_scene.switch_to_frame('strip_2', 1)
         mock_scene.edit_pixel(25, 25, (0, 0, 255), (255, 255, 255))
 
         initial_undo_count = mock_scene.get_undo_count()
@@ -417,7 +423,6 @@ class TestFilmStripUndoRedo:
         mock_scene.create_animation('strip_2')
         mock_scene.switch_to_frame('strip_2', 0)
         mock_scene.create_frame('strip_2', 1)
-        mock_scene.switch_to_frame('strip_2', 1)
         mock_scene.edit_pixel(25, 25, (0, 0, 255), (255, 255, 255))
 
         # Switch back to strip_1
@@ -425,7 +430,6 @@ class TestFilmStripUndoRedo:
 
         # Create another frame in strip_1
         mock_scene.create_frame('strip_1', 2)
-        mock_scene.switch_to_frame('strip_1', 2)
         mock_scene.edit_pixel(30, 30, (255, 0, 0), (0, 255, 255))
 
         # Switch back to strip_2
@@ -438,14 +442,12 @@ class TestFilmStripUndoRedo:
     def test_edge_case_multiple_rapid_operations(self, mock_scene):
         """Test edge case with multiple rapid operations."""
         # Rapid frame creation and switching
-        # Each create+switch pair is collapsed by the optimizer
+        # Adding a frame selects it as part of the add: no selection step of its own
         mock_scene.create_frame('strip_1', 3)
-        mock_scene.switch_to_frame('strip_1', 3)  # collapsed with create
         mock_scene.create_frame('strip_1', 4)
-        mock_scene.switch_to_frame('strip_1', 4)  # collapsed with create
         mock_scene.edit_pixel(1, 1, (255, 0, 0), (0, 0, 0))
 
-        # 3 operations after optimization: create_frame x2 + edit_pixel
+        # 3 operations: create_frame x2 + edit_pixel
         assert mock_scene.get_undo_count() == 3
 
         # Undo all operations
@@ -459,7 +461,6 @@ class TestFilmStripUndoRedo:
         mock_scene.create_animation('strip_3')
         mock_scene.switch_to_frame('strip_3', 0)
         mock_scene.create_frame('strip_3', 1)
-        mock_scene.switch_to_frame('strip_3', 1)
         mock_scene.edit_pixel(10, 10, (0, 0, 255), (255, 255, 0))
 
         initial_undo_count = mock_scene.get_undo_count()
@@ -478,13 +479,12 @@ class TestFilmStripUndoRedo:
 
     def test_stress_test_many_operations(self, mock_scene):
         """Test stress test with many operations."""
-        # Create many operations (create+switch pairs are collapsed by optimizer)
+        # Create many operations (adding a frame selects it without a step of its own)
         for i in range(10):
             mock_scene.create_frame('strip_1', i + 5)
-            mock_scene.switch_to_frame('strip_1', i + 5)  # collapsed with create
             mock_scene.edit_pixel(i, i, (255, 0, 0), (i * 25, i * 25, i * 25))
 
-        # Should have 20 operations (2 per iteration: create + edit, switch is collapsed)
+        # Should have 20 operations (2 per iteration: create + edit)
         assert mock_scene.get_undo_count() == 20
 
         # Undo all operations
@@ -547,13 +547,178 @@ class TestFilmStripUndoRedo:
         # Create different types of operations
         mock_scene.edit_pixel(10, 10, (255, 0, 0), (255, 255, 0))  # Canvas operation
         mock_scene.create_frame('strip_1', 1)  # Film strip operation
-        mock_scene.switch_to_frame('strip_1', 1)  # Frame selection (collapsed with create)
         mock_scene.create_animation('strip_2')  # Film strip operation
 
-        # 3 operations after optimization (create+switch collapsed)
+        # 3 operations: adding a frame selects it without a step of its own
         assert mock_scene.get_undo_count() == 3
 
         # Undo all operations
         for i in range(3):
             assert mock_scene.undo()
             assert mock_scene.get_undo_count() == 2 - i
+
+
+# One film strip action is one undo step: one Ctrl+Z takes the editor back to where it was before
+# the action, and one redo brings the action back (bugs/2026-11-26-adding-an-animation-took-two-
+# undos.md). Each action runs in the real editor through what the user does: a click on a film
+# strip's tab or frame, or the call a confirmation dialog makes when the user confirms.
+
+
+class _UndoingEditor(RunningEditor):
+    """The running editor with the film strip clicks and the undo and redo keys."""
+
+    def click(self, position: tuple[int, int]) -> None:
+        """Click the left mouse button at a screen position, then let the editor settle."""
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
+        self.settle()
+
+    def press_with_control(self, key: int) -> None:
+        """Press a key with Control held (Ctrl+Z undoes, Ctrl+Y redoes), then settle."""
+        held = {
+            'key': key,
+            'mod': pygame.KMOD_LCTRL,
+            'unicode': pygame.key.name(key),
+            'scancode': 0,
+        }
+        self.run_frame(
+            pygame.event.Event(pygame.KEYDOWN, **held), pygame.event.Event(pygame.KEYUP, **held)
+        )
+        self.settle()
+
+    def strip_sprite(self, animation: str):
+        """The film strip sprite showing an animation.
+
+        Returns:
+            The film strip sprite.
+
+        Raises:
+            LookupError: No film strip shows the animation.
+
+        """
+        for sprite in self.scene.film_strip_sprites.values():
+            if sprite.film_strip_widget.current_animation == animation:
+                return sprite
+        raise LookupError(animation)
+
+    def click_tab(self, *, animation: str, tab_class_name: str) -> None:
+        """Click a film strip's tab: FilmStripTab adds an animation, FilmTabWidget a frame."""
+        sprite = self.strip_sprite(animation)
+        (tab,) = [
+            tab
+            for tab in sprite.film_strip_widget.film_tabs
+            if type(tab).__name__ == tab_class_name
+        ][:1]
+        self.click((sprite.rect.x + tab.rect.centerx, sprite.rect.y + tab.rect.centery))
+
+    def click_frame(self, *, animation: str, frame: int) -> None:
+        """Click a frame's thumbnail in its film strip."""
+        sprite = self.strip_sprite(animation)
+        frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
+        self.click((sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery))
+
+    def undo_steps(self) -> int:
+        """Every step undo can take: the global stack and every frame's own stack.
+
+        Returns:
+            int: The count.
+
+        """
+        undo_redo = self.scene.undo_redo_manager
+        return len(undo_redo.undo_stack) + sum(
+            len(stack) for stack in undo_redo.frame_undo_stacks.values()
+        )
+
+    def state(self) -> tuple[dict[str, int], tuple[str, int]]:
+        """What one undo must restore: each animation's frame count, and the selected frame.
+
+        Returns:
+            tuple: The frame counts by animation, in order, and the editor's selected
+            (animation, frame).
+
+        """
+        frame_counts = {
+            name: len(frames)
+            for name, frames in self.scene.canvas.animated_sprite._animations.items()
+        }
+        return frame_counts, (self.scene.selected_animation, self.scene.selected_frame)
+
+
+def _add_animation(editor: _UndoingEditor) -> None:
+    editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+
+
+def _add_frame(editor: _UndoingEditor) -> None:
+    editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+
+
+def _delete_animation(editor: _UndoingEditor) -> None:
+    # What the delete confirmation dialog calls when the user confirms
+    editor.scene.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+    editor.settle()
+
+
+def _delete_frame(editor: _UndoingEditor) -> None:
+    # What the delete confirmation dialog calls when the user confirms
+    editor.strip_sprite('strip_1').film_strip_widget._remove_frame('strip_1', 1)
+    editor.settle()
+
+
+def _rename_animation(editor: _UndoingEditor) -> None:
+    editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'walk')
+    editor.settle()
+
+
+def _click_the_other_frame(editor: _UndoingEditor) -> None:
+    # The added frame is selected; click the one beside it
+    selected = editor.scene.selected_frame
+    editor.click_frame(animation='strip_1', frame=1 - selected)
+
+
+def _nothing(editor: _UndoingEditor) -> None:
+    """No setup: the action works on the editor as it starts."""
+
+
+FILM_STRIP_ACTIONS = [
+    pytest.param(_nothing, _add_animation, id='add animation'),
+    pytest.param(_add_animation, _delete_animation, id='delete animation'),
+    pytest.param(_nothing, _add_frame, id='add frame'),
+    pytest.param(_add_frame, _delete_frame, id='delete frame'),
+    pytest.param(_nothing, _rename_animation, id='rename animation'),
+    pytest.param(_add_frame, _click_the_other_frame, id='click a frame'),
+]
+
+
+class TestOneFilmStripActionIsOneUndoStep:
+    """Each film strip action pushes one undo step; one undo reverts it and one redo repeats it."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('setup', 'action'), FILM_STRIP_ACTIONS)
+    def test_one_undo_takes_the_editor_back_and_one_redo_repeats_the_action(self, setup, action):
+        """Before the action, after it, after one Ctrl+Z and after one Ctrl+Y."""
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+            setup(editor)
+            steps_before, state_before = editor.undo_steps(), editor.state()
+
+            action(editor)
+            state_after = editor.state()
+
+            assert state_after != state_before
+            assert editor.undo_steps() == steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == state_before
+            assert editor.undo_steps() == steps_before
+            editor.press_with_control(pygame.K_y)
+            assert editor.state() == state_after
+            assert editor.undo_steps() == steps_before + 1
+
+    @pytest.mark.draws_frames
+    def test_the_editor_starts_with_nothing_to_undo(self):
+        """Selecting the first frame at start-up is not a step: Ctrl+Z at launch does nothing."""
+        with running_editor_manager() as manager:
+            editor = _UndoingEditor(manager)
+            editor.settle()
+
+            assert editor.undo_steps() == 0

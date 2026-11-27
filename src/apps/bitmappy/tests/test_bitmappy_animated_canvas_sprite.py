@@ -491,41 +491,27 @@ class TestShouldTrackFrameSelection:
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = True
-        parent._creating_frame = False
-        parent._creating_animation = False
+        parent.selection_recording_paused = False
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is False
 
-    def test_returns_false_when_creating_frame(self, mocker):
-        """Test returns False when _creating_frame is True."""
+    def test_returns_false_while_the_editor_pauses_selection_recording(self, mocker):
+        """An action that selects as part of itself (BitmapEditorScene.selection_not_recorded)."""
         canvas, _ = _make_canvas(mocker)
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = False
-        parent._creating_frame = True
-        parent._creating_animation = False
-        canvas.parent_scene = parent
-        assert canvas._should_track_frame_selection() is False
-
-    def test_returns_false_when_creating_animation(self, mocker):
-        """Test returns False when _creating_animation is True."""
-        canvas, _ = _make_canvas(mocker)
-        parent = mocker.Mock()
-        parent.undo_redo_manager = mocker.Mock()
-        parent.applying_undo_redo = False
-        parent._creating_frame = False
-        parent._creating_animation = True
+        parent.selection_recording_paused = True
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is False
 
     def test_returns_true_when_all_conditions_met(self, mocker):
-        """Test returns True when parent has undo manager and no flags set."""
+        """Test returns True when parent has undo manager and recording is not paused."""
         canvas, _ = _make_canvas(mocker)
         parent = mocker.Mock()
         parent.undo_redo_manager = mocker.Mock()
         parent.applying_undo_redo = False
-        parent._creating_frame = False
-        parent._creating_animation = False
+        parent.selection_recording_paused = False
         canvas.parent_scene = parent
         assert canvas._should_track_frame_selection() is True
 
@@ -1105,6 +1091,7 @@ class ParentSceneStandIn:
         self.debug_text = type('DebugText', (), {'text': ''})()
         self.ai_sprite_position_updates = 0
         self.new_undo_histories = 0
+        self.selection_recording_paused = False
 
     def _update_ai_sprite_position(self) -> None:
         """Count AI sprite position updates."""

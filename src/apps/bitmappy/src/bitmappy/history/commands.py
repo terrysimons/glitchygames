@@ -374,19 +374,77 @@ class FrameSelectionCommand(_ApplyingUndoRedoGuard):
         return self._switch_to(self.old_animation, self.old_frame)
 
     def _switch_to(self, animation: str, frame: int) -> bool:
-        def _apply() -> bool:
-            try:
-                if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                    self.editor.canvas.show_frame(animation, frame)
-                    LOG.debug('Applied frame selection: %s[%s]', animation, frame)
-                    return True
-                LOG.warning('Canvas not available for frame selection')
-                return False  # ruff: ignore[try-consider-else]
-            except AttributeError, IndexError, KeyError, TypeError, ValueError:
-                LOG.exception('Error applying frame selection')
-                return False
+        # The whole selection moves, the editor's and the film strips' too, not only the canvas
+        return self._guard_execute(
+            self.editor,
+            lambda: self.editor.film_strip_coordinator.select_frame_without_an_undo_step(
+                animation, frame
+            ),
+        )
 
-        return self._guard_execute(self.editor, _apply)
+
+class SelectionRestoringCommand:
+    """One action's command, with the selection before the action and after it.
+
+    An action that selects a frame as part of itself (adding or deleting an animation or a
+    frame, renaming an animation) is one undo step: undoing it reverses the change and selects
+    the frame selected before it; redoing it repeats the change and selects the frame it
+    selected (bugs/2026-11-26-adding-an-animation-took-two-undos.md). The editor wraps the
+    action's command in this when the action ends (``BitmapEditorScene.selection_not_recorded``).
+    """
+
+    def __init__(
+        self,
+        *,
+        action: UndoRedoCommand,
+        editor: EditorContext,
+        selection_before: tuple[str, int],
+        selection_after: tuple[str, int],
+    ) -> None:
+        """Wrap an action's command with the selections before and after it.
+
+        Args:
+            action: The action's own command.
+            editor: The editor context.
+            selection_before: The (animation, frame) selected before the action.
+            selection_after: The (animation, frame) the action selected.
+
+        """
+        self.action = action
+        self.editor = editor
+        self.selection_before = selection_before
+        self.selection_after = selection_after
+        self.operation_type = action.operation_type
+        self.timestamp = action.timestamp
+        self.description = action.description
+
+    def execute(self) -> bool:
+        """Repeat the action, then select what it selected.
+
+        Returns:
+            True if the action was repeated, False otherwise.
+
+        """
+        if not self.action.execute():
+            return False
+        self._select(self.selection_after)
+        return True
+
+    def undo(self) -> bool:
+        """Reverse the action, then select what was selected before it.
+
+        Returns:
+            True if the action was reversed, False otherwise.
+
+        """
+        if not self.action.undo():
+            return False
+        self._select(self.selection_before)
+        return True
+
+    def _select(self, selection: tuple[str, int]) -> None:
+        animation, frame = selection
+        self.editor.film_strip_coordinator.select_frame_without_an_undo_step(animation, frame)
 
 
 # ---------------------------------------------------------------------------
@@ -1007,6 +1065,10 @@ class AnimationAddCommand:
             animations[self.animation_name].append(new_frame)
 
         _refresh_film_strip_widgets(self.editor)
+
+        # Recreate film strips to show the added animation, as _remove_animation does for a
+        # removed one: refreshing the existing strips gave the restored animation none
+        self.editor.film_strip_coordinator.on_sprite_loaded(self.editor.canvas.animated_sprite)
 
         LOG.debug("Added animation '%s'", self.animation_name)
         return True

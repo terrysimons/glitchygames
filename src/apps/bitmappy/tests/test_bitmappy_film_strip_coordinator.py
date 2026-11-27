@@ -12,6 +12,7 @@ branches that only an object that is not a real canvas, strip or sprite can reac
 decides whether those branches stay).
 """
 
+import contextlib
 import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -27,6 +28,7 @@ from bitmappy.history.commands import (
     AnimationAddCommand,
     AnimationDeleteCommand,
     AnimationRenameCommand,
+    SelectionRestoringCommand,
 )
 from bitmappy.history.operations import FilmStripOperationTracker
 from bitmappy.history.undo_redo import UndoRedoManager
@@ -132,22 +134,21 @@ def _clear_redraw_marks(editor: BitmapEditorScene) -> None:
         strip_sprite.dirty = 0
 
 
-def _newest_undo_command(editor: BitmapEditorScene, command_type):
-    """Return the newest command of a type on the editor's undo stack.
+def _top_undo_command(editor: BitmapEditorScene, command_type):
+    """Return the action's command on top of the editor's undo stack, checking its type.
 
-    The real editor tracks the frame selection that follows an animation add or delete as a
-    command of its own on top, so the command under test is not always the top one.
+    An action that selects a frame as part of itself (adding, deleting or renaming an
+    animation) is one undo step: its command is on top, wrapped with the selections around it
+    (SelectionRestoringCommand), never under a selection step of its own.
 
     Returns:
-        The newest command of that type.
+        The action's own command.
 
     """
-    commands = [
-        command
-        for command in editor.undo_redo_manager.undo_stack
-        if isinstance(command, command_type)
-    ]
-    return commands[-1]
+    top = editor.undo_redo_manager.undo_stack[-1]
+    assert isinstance(top, SelectionRestoringCommand)
+    assert isinstance(top.action, command_type)
+    return top.action
 
 
 def _screen_digest(*, area: pygame.Rect | pygame.FRect) -> bytes:
@@ -491,7 +492,7 @@ class TestAddNewAnimation:
         assert bitmap_editor.canvas.current_animation == 'strip_3'
         assert bitmap_editor.film_strip_scroll_offset == 1
         assert 'strip_3' in bitmap_editor.film_strips
-        assert _newest_undo_command(bitmap_editor, AnimationAddCommand).animation_name == 'strip_3'
+        assert _top_undo_command(bitmap_editor, AnimationAddCommand).animation_name == 'strip_3'
 
     def test_add_without_history_still_adds(self, bitmap_editor, tmp_path):
         """An editor with no undo history still adds the animation and selects it."""
@@ -582,7 +583,7 @@ class TestDeleteAnimation:
         assert _animation_names(bitmap_editor) == ['idle']
         assert bitmap_editor.selected_animation == 'idle'
         assert list(bitmap_editor.film_strips) == ['idle']
-        assert _newest_undo_command(bitmap_editor, AnimationDeleteCommand).animation_name == 'walk'
+        assert _top_undo_command(bitmap_editor, AnimationDeleteCommand).animation_name == 'walk'
         # BUGS.md #99: rebuilding the strips reset the selection to frame 0 afterwards
         assert bitmap_editor.selected_frame == 1
         assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
@@ -952,7 +953,7 @@ class TestOnAnimationRename:
         assert walk_sprite.frame_manager.current_animation == 'stroll'
         assert bitmap_editor.selected_animation == 'stroll'
         assert _sprite_of(bitmap_editor, 'stroll').rect.size == walk_widget.rect.size
-        assert _newest_undo_command(bitmap_editor, AnimationRenameCommand).new_name == 'stroll'
+        assert _top_undo_command(bitmap_editor, AnimationRenameCommand).new_name == 'stroll'
 
     def test_rename_of_an_unselected_animation_keeps_the_selection(self, bitmap_editor, tmp_path):
         """Renaming an animation that is not selected leaves the selection where it is."""
@@ -2154,6 +2155,7 @@ class _EditorStandIn:
         self.film_strip_drag_start_y = None
         self.film_strip_drag_start_offset = None
         self.screenshot = None
+        self.selection_not_recorded = contextlib.nullcontext
 
 
 class _StripWidgetStandIn:

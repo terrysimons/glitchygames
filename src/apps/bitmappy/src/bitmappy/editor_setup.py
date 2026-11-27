@@ -542,6 +542,7 @@ class EditorSetup:
         self.editor._is_drag_operation = False  # pyright: ignore[reportPrivateUsage]
         self.editor.pixel_change_timer = None
         self.editor.applying_undo_redo = False
+        self.editor.selection_recording_paused = False
 
         # These are set up in the GameEngine class.
         if not hasattr(self.editor, '_initialized'):

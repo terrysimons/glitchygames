@@ -548,7 +548,22 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             tab.is_hovered = False
 
     def insert_frame_at_tab(self, tab: FilmTabWidget) -> None:
-        """Insert a new frame at the position specified by the tab.
+        """Insert a new frame at the position specified by the tab, and select it.
+
+        One undo step: selecting the new frame is part of adding it, not a step of its own.
+
+        Args:
+            tab: The film tab that was clicked
+
+        """
+        parent_scene = getattr(self.widget, 'parent_scene', None)
+        if not parent_scene:
+            return  # Cannot create frame without parent scene canvas dimensions
+        with parent_scene.selection_not_recorded():
+            self._insert_and_select_frame_at_tab(tab)
+
+    def _insert_and_select_frame_at_tab(self, tab: FilmTabWidget) -> None:
+        """Insert a new frame and select it (``insert_frame_at_tab`` makes it one undo step).
 
         Args:
             tab: The film tab that was clicked
@@ -629,16 +644,11 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
 
         # Also update the canvas to show the new frame (the guard at the top of this
         # method made sure the parent scene has a canvas, which sized the new frame)
-        # Set flag to prevent frame selection tracking during frame creation
-        self.widget.parent_scene._creating_frame = True
-        try:
-            self.widget.parent_scene.canvas.show_frame(current_animation, insert_index)
-            LOG.debug(
-                'FilmStripWidget: Updated canvas to show new frame %s',
-                insert_index,
-            )
-        finally:
-            self.widget.parent_scene._creating_frame = False
+        self.widget.parent_scene.canvas.show_frame(current_animation, insert_index)
+        LOG.debug(
+            'FilmStripWidget: Updated canvas to show new frame %s',
+            insert_index,
+        )
 
         # Recalculate layouts to include the new frame
         self.widget.layout.update_layout()
@@ -814,7 +824,24 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         self.widget.animated_sprite.dirty = 1
 
     def remove_frame(self, animation_name: str, frame_index: int) -> None:
-        """Remove a frame from the animated sprite.
+        """Remove a frame from the animated sprite, and select the frame that takes its place.
+
+        One undo step: the selection is part of the delete, not a step of its own.
+
+        Args:
+            animation_name: Name of the animation
+            frame_index: Index of the frame to remove
+
+        """
+        parent_scene = getattr(self.widget, 'parent_scene', None)
+        if not parent_scene:
+            self._remove_frame_and_select(animation_name, frame_index)
+            return
+        with parent_scene.selection_not_recorded():
+            self._remove_frame_and_select(animation_name, frame_index)
+
+    def _remove_frame_and_select(self, animation_name: str, frame_index: int) -> None:
+        """Remove a frame and select another (``remove_frame`` makes it one undo step).
 
         Args:
             animation_name: Name of the animation

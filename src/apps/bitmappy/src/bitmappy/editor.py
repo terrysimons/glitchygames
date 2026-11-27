@@ -44,6 +44,7 @@ from .editor_setup import EditorSetup
 from .file_io import FileIOManager
 from .film_strip_coordinator import FilmStripCoordinator
 from .frame_operations import FrameOperationManager
+from .history.commands import SelectionRestoringCommand
 from .indicators.collision import VisualCollisionManager
 from .masterhub import installed_masterhub
 from .panning import PAN_GESTURE_KEYS
@@ -52,6 +53,7 @@ from .sprite_inspection import load_ai_training_data
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Generator
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
@@ -113,6 +115,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
+    # See selection_not_recorded
+    selection_recording_paused: bool
     _initialized: bool
 
     # The MasterHUB display mirror (browser only): wired lazily on the first frame, then fed the
@@ -1300,6 +1304,73 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         canvas = getattr(self, 'canvas', None)
         if canvas and canvas.pan_session is not None:
             self._frame_operations.finish_canvas_panning()
+
+    @contextlib.contextmanager
+    def selection_not_recorded(self) -> Generator[None]:
+        """Pause recording frame selections as undo steps for the length of a ``with`` block.
+
+        An action that selects a frame as part of itself (adding or deleting an animation, adding
+        a frame, the first selection at start-up) is one undo step, not that step plus a
+        selection: one Ctrl+Z takes the editor back to where it was before the action
+        (bugs/2026-11-26-adding-an-animation-took-two-undos.md). The canvas reads
+        ``selection_recording_paused`` before recording a selection. Blocks nest.
+
+        Yields:
+            None: Inside the block, selections are not recorded.
+
+        """
+        paused_before = self.selection_recording_paused
+        # An editor built without undo history (some tests) records no steps to wrap
+        steps_before = (
+            len(self.undo_redo_manager.undo_stack) if hasattr(self, 'undo_redo_manager') else 0
+        )
+        selection_before = self._selected_frame_or_none()
+        self.selection_recording_paused = True
+        try:
+            yield
+        finally:
+            self.selection_recording_paused = paused_before
+        # The outermost block is the action: its step remembers the selections around it
+        if not paused_before and not self.applying_undo_redo:
+            self._remember_the_selections_around_the_action(
+                steps_before=steps_before, selection_before=selection_before
+            )
+
+    def _selected_frame_or_none(self) -> tuple[str, int] | None:
+        """The editor's selected (animation, frame), or None while nothing is selected.
+
+        Returns:
+            tuple[str, int] | None: The selection.
+
+        """
+        if self.selected_animation is None or self.selected_frame is None:
+            return None
+        return (self.selected_animation, self.selected_frame)
+
+    def _remember_the_selections_around_the_action(
+        self, *, steps_before: int, selection_before: tuple[str, int] | None
+    ) -> None:
+        """Wrap the step an action pushed so undo and redo also restore the selection.
+
+        Only when the action pushed exactly one step to the global stack and something was
+        selected before and after it.
+        """
+        if not hasattr(self, 'undo_redo_manager'):
+            return
+        undo_stack = self.undo_redo_manager.undo_stack
+        selection_after = self._selected_frame_or_none()
+        if (
+            len(undo_stack) != steps_before + 1
+            or selection_before is None
+            or selection_after is None
+        ):
+            return
+        undo_stack[-1] = SelectionRestoringCommand(
+            action=undo_stack[-1],
+            editor=self,
+            selection_before=selection_before,
+            selection_after=selection_after,
+        )
 
     def handle_undo(self) -> None:
         """Handle undo operation."""

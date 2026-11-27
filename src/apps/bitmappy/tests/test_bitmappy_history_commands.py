@@ -24,6 +24,7 @@ from bitmappy.history.commands import (
     FramePasteCommand,
     FrameReorderCommand,
     FrameSelectionCommand,
+    SelectionRestoringCommand,
 )
 from bitmappy.history.undo_redo import OperationType
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
@@ -107,6 +108,19 @@ class _FilmStripCoordinator:
     def on_animation_rename(self, old_name, new_name):
         """Rename the animation in the sprite, as the real coordinator does."""
         self.animated_sprite.rename_animation(old_name=old_name, new_name=new_name)
+
+    def select_frame_without_an_undo_step(self, animation, frame):
+        """Record a selection; a frame the sprite does not have is not selected.
+
+        Returns:
+            bool: Whether the frame exists.
+
+        """
+        frames = self.animated_sprite.animation_data.get(animation)
+        if frames is None or not 0 <= frame < len(frames):
+            return False
+        self.notifications.append(('selected', animation, frame))
+        return True
 
 
 class _FilmStripWidget:
@@ -307,8 +321,8 @@ class TestFloodFillCommand:
 class TestFrameSelectionCommand:
     """Test the frame-selection command."""
 
-    def test_execute_and_undo_switch_frames(self, editor):
-        """Execute shows the new frame; undo shows the old one."""
+    def test_execute_and_undo_select_through_the_coordinator(self, editor):
+        """Execute selects the new frame, undo the old one: the whole selection, no new step."""
         command = FrameSelectionCommand(
             editor=editor,
             old_animation='idle',
@@ -319,23 +333,14 @@ class TestFrameSelectionCommand:
 
         assert command.execute() is True
         assert command.undo() is True
-        assert editor.canvas.shown_frames == [('idle', 2), ('idle', 0)]
+        assert editor.film_strip_coordinator.notifications == [
+            ('selected', 'idle', 2),
+            ('selected', 'idle', 0),
+        ]
+        assert editor.applying_undo_redo is False
 
-    def test_selection_without_canvas_fails(self, editor):
-        """Without a canvas the selection cannot be shown."""
-        command = FrameSelectionCommand(
-            editor=editor,
-            old_animation='idle',
-            old_frame=0,
-            new_animation='idle',
-            new_frame=1,
-        )
-        editor.canvas = None
-
-        assert command.execute() is False
-
-    def test_show_frame_error_fails_the_selection(self, editor, mocker):
-        """An error from show_frame makes the selection report failure."""
+    def test_a_frame_that_does_not_exist_fails_the_selection(self, editor):
+        """A selection of a missing animation or frame reports failure."""
         command = FrameSelectionCommand(
             editor=editor,
             old_animation='idle',
@@ -343,9 +348,91 @@ class TestFrameSelectionCommand:
             new_animation='missing',
             new_frame=1,
         )
-        mocker.patch.object(editor.canvas, 'show_frame', side_effect=KeyError('missing'))
 
         assert command.execute() is False
+
+
+class _RecordedAction:
+    """An action's command that records its steps and answers each with a given outcome."""
+
+    def __init__(self, *, succeeds=True):
+        self.operation_type = OperationType.FILM_STRIP_ANIMATION_ADD
+        self.timestamp = 1.5
+        self.description = 'Added animation'
+        self.succeeds = succeeds
+        self.steps = []
+
+    def execute(self):
+        """Record a repeat.
+
+        Returns:
+            bool: The outcome it was given.
+
+        """
+        self.steps.append('execute')
+        return self.succeeds
+
+    def undo(self):
+        """Record a reversal.
+
+        Returns:
+            bool: The outcome it was given.
+
+        """
+        self.steps.append('undo')
+        return self.succeeds
+
+
+class TestSelectionRestoringCommand:
+    """One action's step: undo and redo restore the selection around the action too."""
+
+    def test_undo_reverses_then_selects_what_was_selected_before(self, editor):
+        """Undo selects the frame selected before the action, after reversing it."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert command.undo() is True
+        assert action.steps == ['undo']
+        assert editor.film_strip_coordinator.notifications == [('selected', 'idle', 0)]
+
+    def test_redo_repeats_then_selects_what_the_action_selected(self, editor):
+        """Redo selects the frame the action selected, after repeating it."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert command.execute() is True
+        assert action.steps == ['execute']
+        assert editor.film_strip_coordinator.notifications == [('selected', 'idle', 2)]
+
+    @pytest.mark.parametrize('step', ['execute', 'undo'])
+    def test_a_failed_action_selects_nothing(self, editor, step):
+        """When the action's own step fails, the selection stays as it is."""
+        command = SelectionRestoringCommand(
+            action=_RecordedAction(succeeds=False),
+            editor=editor,
+            selection_before=('idle', 0),
+            selection_after=('idle', 2),
+        )
+
+        assert getattr(command, step)() is False
+        assert editor.film_strip_coordinator.notifications == []
+
+    def test_it_is_named_and_timed_as_its_action(self, editor):
+        """The undo and redo labels and the operation type are the action's."""
+        action = _RecordedAction()
+        command = SelectionRestoringCommand(
+            action=action, editor=editor, selection_before=('idle', 0), selection_after=('idle', 2)
+        )
+
+        assert (command.operation_type, command.timestamp, command.description) == (
+            action.operation_type,
+            action.timestamp,
+            action.description,
+        )
 
 
 class TestFramePasteCommand:
@@ -790,14 +877,18 @@ class TestAnimationAddCommand:
             GREEN,
         ]
 
-    def test_undo_deletes_animation_and_reloads_film_strips(self, editor, animated_sprite):
-        """Undo removes the animation and tells the coordinator to rebuild."""
+    def test_execute_and_undo_each_rebuild_the_film_strips(self, editor, animated_sprite):
+        """Adding the animation and removing it again each tell the coordinator to rebuild.
+
+        A restored animation (the add's redo, or a delete's undo) gets its own film strip.
+        """
         command = AnimationAddCommand(editor, 'walk', self._animation_data())
         command.execute()
 
         assert command.undo() is True
         assert 'walk' not in animated_sprite.animation_data
         assert editor.film_strip_coordinator.notifications == [
+            ('sprite_loaded', animated_sprite),
             ('sprite_loaded', animated_sprite),
         ]
 

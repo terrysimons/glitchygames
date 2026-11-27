@@ -616,9 +616,20 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return not (
             self._loading_sprite
             or getattr(parent, 'applying_undo_redo', False)
-            or getattr(parent, '_creating_frame', False)
-            or getattr(parent, '_creating_animation', False)
+            or parent.selection_recording_paused
         )
+
+    def _selection_is_part_of_an_action(self) -> bool:
+        """Whether a selection not recorded belongs to a load or an action (not to an undo).
+
+        Returns:
+            True while a sprite loads or the editor's selection recording is paused.
+
+        """
+        parent = self.parent_scene
+        if parent is None or not hasattr(parent, 'undo_redo_manager'):
+            return False
+        return self._loading_sprite or parent.selection_recording_paused
 
     def show_frame(self, animation: str, frame: int) -> None:
         """Show a specific frame of the animated sprite."""
@@ -649,9 +660,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # Track frame selection as a film strip operation instead of global
                 parent_scene = required(self.parent_scene, what='the parent scene')
                 parent_scene.film_strip_operation_tracker.add_frame_selection(animation, frame)
-            elif self._loading_sprite and hasattr(self.parent_scene, 'undo_redo_manager'):
-                # No undo step, but the next selection must go back to this frame of the loaded
-                # sprite, not to a frame of the previous one (BUGS.md #211 item 5)
+            elif self._selection_is_part_of_an_action():
+                # No undo step, but the next selection must go back to this frame (of the loaded
+                # sprite, the new animation or frame, or the start-up selection), not to the frame
+                # before it (BUGS.md #211 item 5)
                 parent_scene = required(self.parent_scene, what='the parent scene')
                 parent_scene.undo_redo_manager.set_current_frame(animation, frame)
 

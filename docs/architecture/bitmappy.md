@@ -509,6 +509,16 @@ flowchart LR
     STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z"| STACK_U
 ```
 
+One user action is one undo step. Adding, deleting or renaming an animation, and adding or
+deleting a frame, select a frame as part of themselves: they run inside
+`BitmapEditorScene.selection_not_recorded()`, so the canvas records no selection step of its own,
+and the action's step is wrapped in a `SelectionRestoringCommand` that remembers the selection
+before and after it. One Ctrl+Z then reverses the action and selects what was selected before it;
+one redo repeats it and selects what it selected. The first selection at start-up is no step at
+all. Undoing a frame selection moves the whole selection (canvas, editor and film strips) through
+`FilmStripCoordinator.select_frame_without_an_undo_step`
+(bugs/2026-11-26-adding-an-animation-took-two-undos.md).
+
 ## Sprite Load/Save Pipeline
 
 How sprites are loaded from TOML files, saved back, and imported via drag-and-drop. Inside each

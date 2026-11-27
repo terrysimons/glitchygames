@@ -1,5 +1,6 @@
 """Tests for film strip frame addition functionality."""
 
+import contextlib
 import math
 
 import pygame
@@ -49,6 +50,8 @@ def _mock_parent_scene(animated_sprite, mocker):
     # The coordinator's on_frame_inserted walks these: real, empty ones (a Mock can't be iterated)
     parent_scene.selected_animation = None
     parent_scene.film_strips = {}
+    # Adding a frame pauses selection recording, so the selection is not a step of its own
+    parent_scene.selection_not_recorded = contextlib.nullcontext
     parent_scene.film_strip_sprites = {}
     parent_scene.canvas = mocker.Mock()
     parent_scene.canvas.pixels_across = CANVAS_WIDTH
@@ -192,6 +195,7 @@ class TestFilmStripFrameAddition:
         # Create film strip widget without animated sprite
         film_strip = FilmStripWidget(x=0, y=0, width=100, height=50)
         film_strip.parent_scene = mocker.Mock()
+        film_strip.parent_scene.selection_not_recorded = contextlib.nullcontext
 
         # Create tab
         tab = FilmTabWidget(x=0, y=0, width=20, height=20)

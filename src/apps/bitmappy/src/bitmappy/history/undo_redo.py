@@ -21,8 +21,6 @@ if TYPE_CHECKING:
 
 LOG = logging.getLogger(__name__)
 
-MIN_UNDO_STACK_SIZE_FOR_COLLAPSE = 2
-
 
 class OperationType(Enum):
     """Types of operations that can be undone/redone."""
@@ -206,9 +204,6 @@ class UndoRedoManager:
             self.redo_stack.clear()
 
         self.undo_stack.append(command)
-
-        # Collapse redundant frame-create + frame-select pairs
-        self._optimize_frame_create_select_commands()
 
         # Maintain history limit
         if len(self.undo_stack) > self.max_history:
@@ -427,35 +422,3 @@ class UndoRedoManager:
         self.frame_undo_stacks.clear()
         self.frame_redo_stacks.clear()
         self.at_head_of_history = True
-
-    def _optimize_frame_create_select_commands(self) -> None:
-        """Collapse redundant frame-create + frame-select pairs.
-
-        If the last two commands are a FILM_STRIP_FRAME_ADD followed by a
-        FRAME_SELECTION for the same frame, remove the selection since the
-        creation implies it.
-        """
-        if len(self.undo_stack) < MIN_UNDO_STACK_SIZE_FOR_COLLAPSE:
-            return
-
-        last_command = self.undo_stack[-1]
-        second_last_command = self.undo_stack[-2]
-
-        if (
-            last_command.operation_type == OperationType.FRAME_SELECTION
-            and second_last_command.operation_type == OperationType.FILM_STRIP_FRAME_ADD
-        ):
-            # Each command names its frame: FrameSelectionCommand the frame selected,
-            # FrameAddCommand the frame added
-            last_animation = getattr(last_command, 'new_animation', None)
-            last_frame = getattr(last_command, 'new_frame', None)
-            second_animation = getattr(second_last_command, 'animation_name', None)
-            second_frame = getattr(second_last_command, 'frame_index', None)
-
-            if last_animation == second_animation and last_frame == second_frame:
-                self.undo_stack.pop()
-                LOG.debug(
-                    'Optimized: removed redundant frame select for %s[%s]',
-                    last_animation,
-                    last_frame,
-                )

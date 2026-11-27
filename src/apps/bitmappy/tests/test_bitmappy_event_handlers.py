@@ -152,6 +152,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
+    editor.selection_recording_paused = False
 
     # -- Controller handler (extracted subsystem) --
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -1897,34 +1898,40 @@ class TestBrushStrokeCommandUndoRedo:
 
 
 class TestFrameSelectionCommandUndoRedo:
-    """Tests for FrameSelectionCommand (replaces _apply_frame_selection_for_undo_redo)."""
+    """Tests for FrameSelectionCommand: it selects through the film strip coordinator."""
 
-    def test_execute_applies_selection(self, mock_editor):
-        """Execute switches to new frame."""
+    def test_execute_and_undo_select_through_the_coordinator(self, mock_editor, mocker):
+        """Execute selects the new frame, undo the old one, while applying_undo_redo is set."""
         from bitmappy.history.commands import FrameSelectionCommand
 
+        applying_while_selecting = []
+        select = mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            side_effect=lambda _animation, _frame: (
+                applying_while_selecting.append(mock_editor.applying_undo_redo) or True
+            ),
+        )
         command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 1)
 
-    def test_undo_restores_selection(self, mock_editor):
-        """Undo switches back to old frame."""
+        assert command.execute() is True
+        assert command.undo() is True
+        assert select.call_args_list == [mocker.call('default', 1), mocker.call('default', 0)]
+        assert applying_while_selecting == [True, True]
+        assert mock_editor.applying_undo_redo is False
+
+    def test_a_selection_the_coordinator_cannot_make_fails(self, mock_editor, mocker):
+        """A frame that does not exist is not selected, and the command reports failure."""
         from bitmappy.history.commands import FrameSelectionCommand
 
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.undo()
-        assert result is True
-        mock_editor.canvas.show_frame.assert_called_once_with('default', 0)
+        mocker.patch.object(
+            mock_editor.film_strip_coordinator,
+            'select_frame_without_an_undo_step',
+            return_value=False,
+        )
+        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 99)
 
-    def test_no_canvas_returns_false(self, mock_editor):
-        """No canvas returns False."""
-        from bitmappy.history.commands import FrameSelectionCommand
-
-        mock_editor.canvas = None
-        command = FrameSelectionCommand(mock_editor, 'default', 0, 'default', 1)
-        result = command.execute()
-        assert result is False
+        assert command.execute() is False
 
 
 # ===========================================================================

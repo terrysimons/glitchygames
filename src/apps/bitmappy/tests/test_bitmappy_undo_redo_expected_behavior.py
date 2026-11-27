@@ -21,6 +21,19 @@ from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 class _UndoRedoFilmStripCoordinator:
     """Stub coordinator so command objects don't raise AttributeError."""
 
+    def __init__(self, scene):
+        self.scene = scene
+
+    def select_frame_without_an_undo_step(self, animation, frame):
+        """Show the frame on the scene's canvas, as the real coordinator selects it.
+
+        Returns:
+            bool: True.
+
+        """
+        self.scene.canvas.show_frame(animation, frame)
+        return True
+
     def refresh_all_film_strip_widgets(self, animation_name):
         """No-op."""
 
@@ -87,6 +100,7 @@ class _UndoRedoMockScene:
 
     def __init__(self):
         self.applying_undo_redo = False
+        self.selection_recording_paused = False
         self.canvas = _UndoRedoCanvas(scene=self)
         self.undo_redo_manager = UndoRedoManager(max_history=50)
         self.canvas_operation_tracker = CanvasOperationTracker(
@@ -100,7 +114,7 @@ class _UndoRedoMockScene:
 
         # Stub film_strip_coordinator so command objects don't raise
         # AttributeError during undo/redo operations
-        self.film_strip_coordinator = _UndoRedoFilmStripCoordinator()
+        self.film_strip_coordinator = _UndoRedoFilmStripCoordinator(scene=self)
 
         # Track current state
         self.current_animation = 'strip_1'
@@ -591,10 +605,9 @@ class TestExpectedUndoRedoBehavior:
         mock_scene.switch_to_frame('strip_1', 1)  # Operation 2
         mock_scene.edit_pixel(2, 2, (255, 0, 0), (200, 200, 200))  # Operation 3
         mock_scene.create_frame('strip_1', 2)  # Operation 4
-        mock_scene.switch_to_frame('strip_1', 2)  # Collapsed with create (optimization)
         mock_scene.edit_pixel(3, 3, (255, 0, 0), (300, 300, 300))  # Operation 5
 
-        # 5 operations after optimization (create+switch collapsed)
+        # 5 operations: adding a frame selects it without a step of its own
         assert mock_scene.get_undo_count() == 5
 
         # Undo all operations
@@ -619,8 +632,7 @@ class TestExpectedUndoRedoBehavior:
 
         # Verify we're back to edited state
         assert mock_scene.current_animation == 'strip_1'
-        # Frame 1 is the last explicit selection (frame 2 select was collapsed
-        # with the preceding frame create by the optimizer)
+        # Frame 1 is the last selection step (adding frame 2 records no selection step)
         assert mock_scene.current_frame == 1
         assert mock_scene.get_pixel_state(1, 1) == (100, 100, 100)
         assert mock_scene.get_pixel_state(2, 2) == (200, 200, 200)
