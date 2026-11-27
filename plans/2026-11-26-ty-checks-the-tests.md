@@ -1,0 +1,73 @@
+# ty Checks the Tests
+
+The owner, 2026-11-26: own plan file; start with the typed events. Branch `feature/mascot-demo`.
+
+## Why
+
+ty checks the source but not the tests: `pyproject.toml`'s `[tool.ty.src] exclude` lists
+`tests`, `src/games/*/tests`, `src/demos/*/tests` and `src/apps/*/tests`, because "ty doesn't
+understand pytest-mock's mocker.patch semantics, generating hundreds of false positives". That
+reason no longer holds: run over every test file (`git ls-files 'tests/*.py' 'src/*/tests/*.py' |
+xargs uv run ty check --output-format concise`), ty reports 2,320 diagnostics in 266 files, and
+only 2 involve mocks. basedpyright already checks the tests and passes. The findings are real
+typing gaps a type checker would catch in tests the way it does in source.
+
+## What the 2,320 are (measured 2026-11-26 at c6fc60c74)
+
+| Kind | Count | Example |
+|---|---|---|
+| A plain `HashableEvent` passed where a handler declares a typed event | 428 | `on_key_down_event` expects `KeyEvent`, found `HashableEvent` |
+| Other wrong-type arguments (stand-ins, data) | ~1,195 | `AIManager(SimpleNamespace(...))` where `EditorContext` is declared |
+| An optional value used unchecked (`missing-union-attribute`) | 243 | `Surface \| None` (82), `FRect \| Rect \| None` (68) |
+| Unresolved attributes (`missing-attribute`) | 216 | attributes set on stand-ins or scenes ad hoc |
+| Assignments of the wrong type (`invalid-assignment`) | 147 | `FakeQueue` into `Queue[AIRequest] \| None`; read-only properties |
+| Everything else | ~90 | overrides, operators, private module members |
+
+The largest files: `tests/audio/test_voices.py` (335, parametrized cases typed `object`),
+`test_bitmappy_ai_manager.py` (154), `test_bitmappy_film_strip_coordinator.py` (98).
+
+## Decisions
+
+1. **A ratchet, one folder at a time.** A folder whose tests reach zero diagnostics leaves ty's
+   `exclude` list in the same commit, so it can never regress. Each removal is a type-checker
+   configuration change and needs the owner's yes; it only makes checking stricter.
+2. **Fix the tests, never silence them.** No new `# ty: ignore`, no `cast` to hide a stand-in;
+   the per-line pydantic import suppression is the only standing exception (see memory). A
+   finding that is a real bug in the code under test is reported as a bug first.
+3. **Order by impact:**
+   1. Typed events (below): the biggest single kind, one mechanical rewrite.
+   2. Bitmappy's tests (`src/apps/bitmappy/tests`): the largest member folder.
+   3. `tests/events`, `tests/scenes`: event-heavy engine tests.
+   4. `tests/audio/test_voices.py`: typed case models.
+   5. Everything else, folder by folder.
+
+## Step 1: typed events
+
+At run time `HashableEvent(pygame.KEYDOWN, ...)` already returns a `KeyEvent` (the constructor
+picks the class from `EVENT_CLASSES`, `src/glitchygames/events/base.py`), but a type checker sees
+`HashableEvent`. Each typed class can be constructed directly: `KeyEvent(pygame.KEYDOWN, key=...)`.
+
+- **Change:** every test construction `HashableEvent(pygame.<TYPE>, ...)` (915 sites name the
+  type directly; 1,119 constructions in all) becomes the class `EVENT_CLASSES` gives that type.
+  A script does the rewrite from `EVENT_CLASSES` itself, so it can't disagree with the engine;
+  the remaining constructions (type in a variable) are done by hand or left as `HashableEvent`
+  where the handler takes any event.
+- **Tool:** `scripts/rewrite_typed_test_events.py`, kept in the tree (a triage tool worth
+  keeping), with a `--check` mode that fails when a test still builds a typed event through
+  `HashableEvent(pygame.<TYPE>, ...)`.
+- **Tests:** the rewrite changes no behavior (runtime classes are identical), so the existing
+  suite is the check: the targeted folders pass before and after on both drivers. A test of the
+  script: a planted `HashableEvent(pygame.KEYDOWN, ...)` is rewritten to `KeyEvent(...)` and
+  `--check` fails on it; an event type with no typed class is left alone.
+- **Done when:** the 428 `found HashableEvent` diagnostics are gone, counted by the same ty run.
+
+## Step 2 onward
+
+Each folder step: fix its diagnostics (optional values through `required(value, what=...)`,
+stand-ins given the protocol they stand in for or a real object, parametrized data as pydantic
+case models), run its tests on both drivers, ask the owner to take the folder off the exclude
+list, and run `nox -s static-analysis`. Record each step's before and after counts here.
+
+## Progress
+
+- 2026-11-26: plan written; step 1 started.
