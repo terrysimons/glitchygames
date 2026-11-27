@@ -1129,6 +1129,19 @@ def _make_real_canvas(frame_count=3, animation_name='idle'):
     return canvas, animated_sprite
 
 
+def _canvas_event(canvas, *, pixel_x, pixel_y, offset):
+    """Build a mouse event inside one canvas pixel, ``offset`` screen pixels into its cell.
+
+    Returns:
+        The event.
+
+    """
+    return _event_at(
+        x=canvas.rect.x + pixel_x * canvas.pixel_width + offset,
+        y=canvas.rect.y + pixel_y * canvas.pixel_height + offset,
+    )
+
+
 def _event_at(*, x, y):
     """Build a mouse event at a screen position.
 
@@ -2424,6 +2437,41 @@ class TestHoverEdges:
         assert canvas.hovered_pixel is None
         assert canvas.dirty == 0
 
+    def test_motion_within_the_hovered_pixel_does_not_redraw(self, restore_mouse_cursor):
+        """Moving inside the pixel already outlined changes nothing, so nothing is redrawn."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=5))
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=9))
+
+        assert canvas.hovered_pixel == (1, 2)
+        assert canvas.dirty == 0
+
+    def test_moving_to_a_new_pixel_redraws(self, restore_mouse_cursor):
+        """Moving onto another pixel outlines it, and the canvas redraws once."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=2, pixel_y=2, offset=1))
+
+        assert canvas.hovered_pixel == (2, 2)
+        assert canvas.dirty == 1
+
+    def test_leaving_the_canvas_clears_the_outline(self, restore_mouse_cursor):
+        """Leaving the canvas clears the hovered pixel and redraws without the outline."""
+        canvas, _ = _make_real_canvas()
+        canvas.on_mouse_motion_event(_canvas_event(canvas, pixel_x=1, pixel_y=2, offset=1))
+        canvas.dirty = 0
+
+        canvas.on_mouse_motion_event(_event_at(x=0, y=0))
+
+        assert canvas.hovered_pixel is None
+        assert canvas.is_hovered is False
+        assert canvas.dirty == 1
+
     def test_moving_elsewhere_while_not_hovering_changes_nothing(self, restore_mouse_cursor):
         """Outside the canvas, with no hover state to clear, nothing is redrawn."""
         canvas, _ = _make_real_canvas()
@@ -2663,6 +2711,20 @@ class TestDragKeepsTheFrameCurrent:
             assert rebuilds.call_count == 1, first
 
         editor.release(DRAG_PIXELS)
+
+    def test_hovering_within_one_pixel_redraws_the_canvas_once(self, running_editor, mocker):
+        """Mouse motion over the canvas redraws it only when the hovered pixel changes."""
+        editor = running_editor
+        redraws = mocker.spy(editor.canvas.canvas_renderer, 'force_redraw')
+        cell_x, cell_y = editor.cell_center(5)
+        for offset in (-2, -1, 0, 1, 2):
+            position = (cell_x + offset, cell_y)
+            editor.run_frame(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(1, 0), buttons=(0, 0, 0))
+            )
+
+        assert redraws.call_count == 1
+        assert editor.canvas.hovered_pixel == (5, DRAG_ROW)
 
     def test_undo_and_redo_take_back_and_put_back_the_whole_drag(self, running_editor):
         """The press and the drag are one stroke: one undo clears it, one redo paints it again."""

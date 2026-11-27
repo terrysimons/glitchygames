@@ -1187,9 +1187,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Check if the coordinates are within valid range
             if 0 <= x < self.pixels_across and 0 <= y < self.pixels_tall:
-                # Update hovered pixel for white border effect
-                self.hovered_pixel = (x, y)
-                self.dirty = 1  # Mark for redraw to show hover effect
+                # Outline the hovered pixel; motion within the pixel already outlined changes
+                # nothing, so it does not redraw the canvas
+                if self.hovered_pixel != (x, y):
+                    self.hovered_pixel = (x, y)
+                    self.dirty = 1
 
             # Mouse is over canvas but outside pixel grid - clear pixel hover
             elif hasattr(self, 'hovered_pixel') and self.hovered_pixel is not None:

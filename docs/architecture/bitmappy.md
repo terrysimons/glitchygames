@@ -421,8 +421,9 @@ flowchart TD
     RENDER --> FM
 ```
 
-The canvas redraws only when it is marked dirty: an idle frame redraws nothing, while every
-mouse motion over the canvas marks it dirty for its hover outline. A drag writes each painted
+The canvas redraws only when it is marked dirty: an idle frame redraws nothing, and mouse
+motion over the canvas marks it dirty only when the hovered pixel changes (or the mouse enters or
+leaves the canvas), for its hover outline. A drag writes each painted
 pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
 once a frame, before anything draws (`AnimatedCanvasSprite.rebuild_frame_painted_by_drag`, from
 `BitmapEditorScene.update`): however many drag events a frame holds, the frame's film strip

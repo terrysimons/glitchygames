@@ -8,8 +8,10 @@ it reaches the canvas the way a player's does. For each sprite it times:
 
 - ``idle``: frames with no input (the canvas redraws only when marked dirty, so these show
   whether anything redraws it every frame; the redraw count is printed);
-- ``hover``: the mouse moving over the canvas with no button held, one pixel per frame (every
-  motion over the canvas marks it dirty for its hover outline, so each such frame redraws it);
+- ``hover``: the mouse moving over the canvas with no button held, one pixel per frame (each
+  frame outlines a new pixel, so each redraws the canvas);
+- ``hover in a pixel``: the mouse moving inside one canvas pixel, one screen pixel per frame (the
+  outlined pixel does not change, so these frames redraw nothing);
 - ``click``: a click, button down on one frame and up on the next, at a new pixel each time;
 - ``drag 1/frame``: a drag across 63 pixels, one motion event per frame;
 - ``drag 4/frame``: the same drag, four motion events per frame (a fast mouse);
@@ -227,6 +229,25 @@ class EditorLoop:
         )
 
 
+def hover_in_a_pixel_frames(*, loop: EditorLoop) -> list[float]:
+    """Move the mouse to and fro inside one canvas pixel, no button held, one step per frame.
+
+    Returns:
+        The frames' times in seconds.
+
+    """
+    seconds: list[float] = []
+    center_x, center_y = loop.cell_center(x=1, y=DRAG_ROW)
+    offsets = [-1, 0, 1, 0]
+    previous = (center_x, center_y)
+    for frame in range(DRAG_PIXELS):
+        position = (center_x + offsets[frame % len(offsets)], center_y)
+        motion = loop.motion(position=position, previous=previous, held=False)
+        seconds.append(loop.frame(events=[motion]))
+        previous = position
+    return seconds
+
+
 def hover_frames(*, loop: EditorLoop) -> list[float]:
     """Move the mouse across a canvas row, no button held, one pixel per frame.
 
@@ -310,6 +331,7 @@ def time_phases(
     loop.load(kind=kind)
     timed('idle', lambda: [loop.frame(events=[]) for _ in range(idle_frames)])
     timed('hover', lambda: hover_frames(loop=loop))
+    timed('hover in a pixel', lambda: hover_in_a_pixel_frames(loop=loop))
     timed('click', lambda: click_frames(loop=loop, clicks=clicks))
     drag_end_seconds: list[float] = []
     loop.drag_event_seconds.clear()
