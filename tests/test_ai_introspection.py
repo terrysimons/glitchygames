@@ -19,7 +19,7 @@ from glitchygames import ai_introspection
 from glitchygames.ai_introspection import MAXIMUM_ITEMS, ReadOptions, plain_value, read_object
 from glitchygames.camera import ParallaxLayer
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME
+from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, bundled_font
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
 from glitchygames.movement import Horizontal
@@ -28,6 +28,7 @@ from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprit
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseOverlay
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.bitmappy_sprite import BitmappySprite
+from glitchygames.sprites.hud_label import HudLabel, HudLabelStyle
 from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.sprites.spawned import SpawnedSprite
 from glitchygames.testing import ai_reads
@@ -582,6 +583,12 @@ SPRITE_FACTORIES: dict[str, Callable[[], object]] = {
     ),
     'glitchygames.scenes.builtin_scenes.pause_scene.PauseOverlay': lambda: PauseOverlay(
         types.SimpleNamespace(screen_width=16, screen_height=16), pygame.Surface((16, 16))
+    ),
+    'glitchygames.sprites.hud_label.HudLabel': lambda: HudLabel(
+        groups=pygame.sprite.LayeredDirty(),
+        text='Score: 0',
+        position=(0, 0),
+        style=HudLabelStyle(font=bundled_font(bold=True, size=16), color=(255, 255, 255)),
     ),
     'glitchygames.ui.inputs.ConfirmDialog': lambda: ConfirmDialog(
         text='Sure?', confirm_callback=None, cancel_callback=None
