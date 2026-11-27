@@ -866,10 +866,10 @@ class TestThumbnailsShowTransparencyByAlpha:
                     canvas.rect.y + y * canvas.pixel_height + 1,
                 )
                 editor.on_left_mouse_button_down_event(
-                    events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+                    events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
                 )
                 editor.on_mouse_button_up_event(
-                    events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+                    events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
                 )
 
     @staticmethod

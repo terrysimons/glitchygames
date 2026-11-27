@@ -23,7 +23,7 @@ import mascot_demo
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import current_context
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT, FontManager, bundled_font
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.screen_fit import FitScreen
@@ -223,7 +223,7 @@ def hold(*scancodes: int, fly: bool = False, shift: bool = False) -> None:
     )
 
 
-def key_down(scancode: int, *, shift: bool = False) -> HashableEvent:
+def key_down(scancode: int, *, shift: bool = False) -> KeyEvent:
     """Return a key down event for a physical key (with Shift held, when asked).
 
     Returns:
@@ -231,7 +231,7 @@ def key_down(scancode: int, *, shift: bool = False) -> HashableEvent:
 
     """
     modifiers = pygame.KMOD_LSHIFT if shift else 0
-    return HashableEvent(pygame.KEYDOWN, key=0, mod=modifiers, unicode='', scancode=scancode)
+    return KeyEvent(pygame.KEYDOWN, key=0, mod=modifiers, unicode='', scancode=scancode)
 
 
 def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:

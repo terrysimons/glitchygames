@@ -15,7 +15,7 @@ from glitchygames.debug import DebugFrameInfo
 from glitchygames.debug.overlay import DebugOverlay, DebugPanel
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine import GameEngine
-from glitchygames.events import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.display_canvas import show_canvas_on_new_display
@@ -119,7 +119,7 @@ def key_down(key):
         A HashableEvent.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='')
 
 
 def pixels_of(surface):

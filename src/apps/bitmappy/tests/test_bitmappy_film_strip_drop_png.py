@@ -34,14 +34,14 @@ def install_mouse_position(position: tuple[int, int]) -> None:
     )
 
 
-def drop_file_event(path) -> events.HashableEvent:
+def drop_file_event(path) -> events.DropFileEvent:
     """Build a real DROPFILE event for a file.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.DROPFILE, file=str(path))
+    return events.DropFileEvent(pygame.DROPFILE, file=str(path))
 
 
 def frame_rgba_pixels(frame) -> set[tuple[int, int, int, int]]:

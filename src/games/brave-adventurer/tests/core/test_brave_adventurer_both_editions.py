@@ -45,6 +45,7 @@ from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
+from glitchygames.events import JoyAxisEvent, KeyEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
@@ -503,7 +504,7 @@ class TestOneDeathPerHit:
 
 def _press_key(scene, key):
     scene.on_key_down_event(
-        HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+        KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
     )
 
 
@@ -739,14 +740,14 @@ class TestPitGapsMatchTheGround:
         assert pit_fill_rect[0] + pit_fill_rect[2] == right_segment.rect.left
 
 
-def key_at(*, key: int, scancode: int) -> HashableEvent:
+def key_at(*, key: int, scancode: int) -> KeyEvent:
     """Return a key press reporting ``key`` at physical position ``scancode`` (another layout).
 
     Returns:
         The KEYDOWN event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
 
 
 class TestPositionalKeys:
@@ -1140,7 +1141,7 @@ class TestButtonsAndAxesHoldMovement:
     def test_a_joystick_axis_moves_nothing(self, real_scene):
         """No action is bound to an axis: tilting the stick holds no action."""
         real_scene.on_joy_axis_motion_event(
-            HashableEvent(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=1.0)
+            JoyAxisEvent(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=1.0)
         )
 
         for action in ('move_right', 'move_left', 'jump'):

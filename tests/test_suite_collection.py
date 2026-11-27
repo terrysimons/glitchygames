@@ -1404,6 +1404,10 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/ai_behaviour/tools.py',
     ),
     'tests/test_ai_model_comparison.py': ('scripts/ai_model_comparison.py',),
+    'tests/test_rewrite_typed_test_events.py': (
+        'scripts/git_checkout.py',
+        'scripts/rewrite_typed_test_events.py',
+    ),
     'tests/replay/test_record_scripted_session.py': ('scripts/record_scripted_session.py',),
     'tests/sprites/test_animated_sprite.py': ('scripts/sprite_stack.py',),
     'tests/sprites/test_legacy_sprite_glyphs.py': ('scripts/raw_sprite_loader.py',),

@@ -111,14 +111,14 @@ def _engine_for(game: Scene) -> types.SimpleNamespace:
     )
 
 
-def _key_event(*, event_type: int, key: int) -> events.HashableEvent:
+def _key_event(*, event_type: int, key: int) -> events.KeyEvent:
     """Return a real key event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The KEYDOWN or KEYUP event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
@@ -363,7 +363,7 @@ class TestPauseSceneBehaviour:
         pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=Scene())
         pause_scene.dt_timer = 0.5
 
-        pause_scene.on_window_focus_gained_event(events.HashableEvent(pygame.WINDOWFOCUSGAINED))
+        pause_scene.on_window_focus_gained_event(events.WindowEvent(pygame.WINDOWFOCUSGAINED))
 
         assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
@@ -374,7 +374,7 @@ class TestPauseSceneBehaviour:
         pause_scene = self._pause_scene_after(isolated_scene_manager, previous_scene=paused_game)
         pause_scene.dt_timer = 0.51
 
-        pause_scene.on_window_focus_gained_event(events.HashableEvent(pygame.WINDOWFOCUSGAINED))
+        pause_scene.on_window_focus_gained_event(events.WindowEvent(pygame.WINDOWFOCUSGAINED))
 
         assert isolated_scene_manager.active_scene is paused_game
 

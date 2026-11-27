@@ -12,7 +12,7 @@ import json
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import ControllerButtonEvent, ControllerDeviceEvent, JoyButtonEvent
 from glitchygames.fonts import font_manager
 from glitchygames.sprites import AnimatedSprite
 from tests.input.stand_in_devices import STAND_IN_PAD
@@ -135,13 +135,13 @@ def test_a_pads_back_button_on_the_card_goes_back_to_the_title(layer):
     card = card_for(roster)
     if layer == 'controller':
         card.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, instance_id=7, button=pygame.CONTROLLER_BUTTON_BACK
             )
         )
     else:
         card.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, instance_id=7, joy=7, button=pygame.CONTROLLER_BUTTON_BACK
             )
         )
@@ -214,7 +214,9 @@ def test_the_card_handles_raw_device_events(input_mode):
     ) as (engine, _card):
         support.plug_in_the_pad(engine)
         engine.process_controller_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id)
+            ControllerDeviceEvent(
+                pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+            )
         )
         support.unplug_the_pad(engine)
 

@@ -71,3 +71,15 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
 ## Progress
 
 - 2026-11-26: plan written; step 1 started.
+- 2026-11-26, step 1 done. `scripts/rewrite_typed_test_events.py` rewrote 903 constructions in
+  65 test files (also the keyword form, `HashableEvent(type=pygame.KEYUP, ...)`); 27 test helpers
+  annotated `HashableEvent` now name the class they return, and four that take the type in a
+  variable build `KeyEvent` (text-input demo, Mr. Muncher, the pause screen, Zombies'
+  `screen_support.key_event`). ty over the tests: 2,320 diagnostics before, 1,925 after; the
+  "found `HashableEvent`" kind 428 before, 21 after. The 21 left are for the folder steps:
+  events built once and dispatched to a handler chosen by type (`test_game_over_scene.py`,
+  `test_pause_screen.py`, `test_instant_replay.py`, Zombies' title test), and the engine's own
+  types (`FPSEVENT`, `GAMEEVENT`), which the script does not match (not `pygame.` constants).
+  Left `HashableEvent` on purpose: `load_file_event` (a `USEREVENT`) and Mr. Muncher's gamepad
+  test, which sends joystick and controller events through one handler name. The changed test
+  files pass on both drivers (5,441), and the Zombies suite and repository guards (1,483).

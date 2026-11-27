@@ -7,7 +7,7 @@ slider dragging, text input, value validation, and color well display.
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import ColorChannel, ColorWellSprite, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 
@@ -43,7 +43,7 @@ def _mouse_event(position):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+    return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def _key_down(key, *, unicode=''):
@@ -52,7 +52,7 @@ def _key_down(key, *, unicode=''):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
 
 
 def _is_drawn_over_a_check(rgb, color):

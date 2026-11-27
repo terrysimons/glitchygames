@@ -17,7 +17,7 @@ import pytest
 
 import text_input_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.process import OutputCapture, run_command
 from tests.demo_runs import engine_run_environment, run_demo_main
@@ -110,14 +110,14 @@ def scene() -> text_input_demo.Game:
     return game
 
 
-def _key(event_type: int, key: int, *, unicode: str = '') -> HashableEvent:
+def _key(event_type: int, key: int, *, unicode: str = '') -> KeyEvent:
     """Return a key event.
 
     Returns:
         The event.
 
     """
-    return HashableEvent(event_type, key=key, mod=0, unicode=unicode, scancode=0)
+    return KeyEvent(event_type, key=key, mod=0, unicode=unicode, scancode=0)
 
 
 def _expected_box(*, text: str, text_rgb: tuple[int, int, int]) -> pygame.Surface:
@@ -208,7 +208,7 @@ def test_typing_before_a_click_changes_nothing(scene: text_input_demo.Game) -> N
 @pytest.mark.draws_frames
 def test_a_click_gives_the_box_the_keyboard(scene: text_input_demo.Game) -> None:
     """After a click, typed characters appear in the box (redrawn in white)."""
-    scene.on_mouse_button_up_event(HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1))
+    scene.on_mouse_button_up_event(MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1))
     _type(scene, 'ab')
 
     assert _shows_box(_draw_frame(scene), text=f'{STARTING_TEXT}ab', text_rgb=WHITE_RGB)

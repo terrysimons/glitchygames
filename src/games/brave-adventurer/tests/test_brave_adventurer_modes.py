@@ -26,6 +26,7 @@ from brave_adventurer_modes import GAMES_BY_NAME, game_for_recording, launcher, 
 from brave_adventurer_modes.title import GAME_CHOICES, GameChoiceCard, TitleScene
 from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
+from glitchygames.events import ControllerButtonEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import bundled_font
@@ -433,7 +434,7 @@ class TestTheTitleScreen:
         pygame.event.clear()
 
         scene.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
         )
 
         assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
@@ -445,7 +446,7 @@ class TestTheTitleScreen:
         images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
 
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=0,
                 button=pygame.CONTROLLER_BUTTON_DPAD_UP,
@@ -462,12 +463,12 @@ class TestTheTitleScreen:
         pygame.event.clear()
 
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
             )
         )
         scene.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
             )
         )

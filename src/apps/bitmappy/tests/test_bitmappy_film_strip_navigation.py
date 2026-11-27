@@ -14,14 +14,14 @@ SCROLL_OFFSET_1 = 1
 SCROLL_OFFSET_0 = 0
 
 
-def key_down_event(*, key: int) -> events.HashableEvent:
+def key_down_event(*, key: int) -> events.KeyEvent:
     """Build a real KEYDOWN event with no modifiers held.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
+    return events.KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
 
 
 class TestFilmStripNavigation(FilmStripTestBase):

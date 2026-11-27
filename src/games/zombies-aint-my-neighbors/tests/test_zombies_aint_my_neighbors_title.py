@@ -15,6 +15,16 @@ from typing import TYPE_CHECKING, Any
 import pygame
 import pytest
 
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    ControllerDeviceEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyDeviceRemovedEvent,
+    JoyHatEvent,
+)
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import font_manager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
@@ -217,10 +227,10 @@ def test_space_escape_and_other_keys_never_join(scene, key):
 def test_other_pad_buttons_never_join(scene, button):
     """Only START joins from a pad, on either layer."""
     scene.on_controller_button_down_event(
-        HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=2, button=button)
+        ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=2, button=button)
     )
     scene.on_joy_button_down_event(
-        HashableEvent(pygame.JOYBUTTONDOWN, instance_id=3, joy=3, button=button)
+        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=3, joy=3, button=button)
     )
 
     assert joined_devices(scene) == [None, None, None, None]
@@ -274,9 +284,11 @@ def test_unplugging_a_pad_frees_its_slot_and_its_slot_blinks_again():
         controller_start(title, instance_id=pad_id)
         assert joined_devices(title) == [gamepad(pad_id), None, None, None]
 
-        engine.process_joystick_event(HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id))
+        engine.process_joystick_event(
+            JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
+        )
         engine.process_controller_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
         )
         tick_to(title, seconds=0.75)
 
@@ -292,11 +304,13 @@ def test_raw_device_events_are_handled_under_no_unhandled_events(input_mode):
         pad_id = STAND_IN_PAD.instance_id
         plug_in_the_pad(engine)
         engine.process_controller_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
         )
-        engine.process_joystick_event(HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id))
+        engine.process_joystick_event(
+            JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
+        )
         engine.process_controller_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
         )
 
         assert joined_devices(title) == [None, None, None, None]
@@ -308,16 +322,16 @@ def test_sticks_hats_trackballs_touchpads_and_sensors_are_ignored():
     title.setup()
 
     title.on_joy_axis_motion_event(
-        HashableEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=0.5)
+        JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=0.5)
     )
     title.on_joy_ball_motion_event(
-        HashableEvent(pygame.JOYBALLMOTION, instance_id=1, joy=1, ball=0, rel=(1, 0))
+        JoyBallEvent(pygame.JOYBALLMOTION, instance_id=1, joy=1, ball=0, rel=(1, 0))
     )
     title.on_joy_hat_motion_event(
-        HashableEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
     )
     title.on_controller_axis_motion_event(
-        HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
+        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
     )
     for event_type, handler in (
         (pygame.CONTROLLERTOUCHPADDOWN, title.on_controller_touchpad_down_event),
@@ -620,10 +634,12 @@ def test_a_title_owing_the_intro_replays_owing_it():
 PRESSES = {
     'a-key': lambda title: press_key(title, pygame.K_a),
     'pad-button': lambda title: title.on_controller_button_down_event(
-        HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A)
+        ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
+        )
     ),
     'joystick-button': lambda title: title.on_joy_button_down_event(
-        HashableEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
     ),
 }
 
@@ -650,10 +666,10 @@ def test_stick_movement_is_not_activity(scene):
 
     tick_to(scene, seconds=15.0)
     scene.on_controller_axis_motion_event(
-        HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=900)
+        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=900)
     )
     scene.on_joy_hat_motion_event(
-        HashableEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
     )
     tick_to(scene, seconds=20.0)
 

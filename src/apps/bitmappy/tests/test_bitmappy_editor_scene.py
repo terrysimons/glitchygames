@@ -3389,10 +3389,10 @@ def _paint_pixel(editor, *, x, y, color):
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
     editor.on_mouse_button_up_event(
-        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
     )
 
 
@@ -3406,10 +3406,10 @@ def _click_pixel(editor, *, x, y):
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
     editor.on_mouse_button_up_event(
-        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
     )
 
 
@@ -3550,7 +3550,7 @@ def _press_key(editor, key):
     """Press one key, with no modifier, in the editor."""
     from glitchygames import events
 
-    editor.on_key_down_event(events.HashableEvent(pygame.KEYDOWN, key=key, mod=0))
+    editor.on_key_down_event(events.KeyEvent(pygame.KEYDOWN, key=key, mod=0))
 
 
 class TestErasing:
@@ -3722,11 +3722,11 @@ class TestCanvasRedrawInTheRealEditor:
             return (canvas.rect.x + x * canvas.pixel_width + 1, canvas.rect.y + 1)
 
         real_editor.on_left_mouse_button_down_event(
-            events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=pixel_position(0), button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=pixel_position(0), button=1),
         )
         for pixel_x in (1, 2):
             real_editor.on_left_mouse_drag_event(
-                events.HashableEvent(
+                events.MouseMotionEvent(
                     pygame.MOUSEMOTION, pos=pixel_position(pixel_x), buttons=(1, 0, 0)
                 ),
                 None,
@@ -3736,10 +3736,10 @@ class TestCanvasRedrawInTheRealEditor:
         assert not canvas.rect.collidepoint(outside_the_canvas)
 
         real_editor.on_left_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
         )
         real_editor.on_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
         )
 
         assert canvas._drag_active is False
@@ -3762,7 +3762,7 @@ class TestCanvasRedrawInTheRealEditor:
         canvas_release = mocker.spy(canvas, 'on_left_mouse_button_up_event')
 
         real_editor.on_left_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=on_canvas, button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=on_canvas, button=1),
         )
 
         assert canvas_release.call_count == 1
@@ -4020,12 +4020,12 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         canvas.active_color = (*PAINT_RGB, 255)
         position = (canvas.rect.x + 1, canvas.rect.y + 1)
         real_editor.on_left_mouse_button_down_event(
-            events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
         )
 
         real_editor.canvas.on_load_file_event(second_sprite)
         real_editor.on_mouse_button_up_event(
-            events.HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1),
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1),
         )
 
         assert not real_editor.undo_redo_manager.frame_undo_stacks

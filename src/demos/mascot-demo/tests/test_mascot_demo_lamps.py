@@ -26,7 +26,7 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import LightSteps
@@ -74,8 +74,8 @@ FLOOR_LIGHT_RADIUS_NATIVE = 100
 TEST_SEED = 20261125
 # Frames run in the choices' comparison, walking and flying
 COMPARED_FRAMES = 30
-C_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_C)
-TAB_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
+C_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_C)
+TAB_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def hold(*scancodes: int) -> None:

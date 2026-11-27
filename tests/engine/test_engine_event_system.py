@@ -16,7 +16,7 @@ import pytest
 from glitchygames import events
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import HashableEvent
+from glitchygames.events import HashableEvent, KeyEvent
 from glitchygames.input.devices import (
     JOYSTICK_KIND,
     MIDI_READ_BATCH,
@@ -361,7 +361,7 @@ class TestEngineEventSystem:
 
     def test_game_engine_quit_key_handling(self, engine, scene):
         """Q with no focused sprite asks the scene manager to stop, through handle_event."""
-        engine.handle_event(HashableEvent(type=pygame.KEYDOWN, key=pygame.K_q, mod=0))
+        engine.handle_event(KeyEvent(type=pygame.KEYDOWN, key=pygame.K_q, mod=0))
 
         assert engine.scene_manager.quit_requested is True
         assert scene.received == []

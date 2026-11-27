@@ -62,7 +62,12 @@ from glitchygames.engine_context import (
     declared_context_slots,
     default_context,
 )
-from glitchygames.events import HashableEvent, ResourceManager, unhandled_event
+from glitchygames.events import (
+    KeyEvent,
+    MouseMotionEvent,
+    ResourceManager,
+    unhandled_event,
+)
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
 from glitchygames.fonts import FontManager
@@ -1154,9 +1159,9 @@ def check_unhandled_event_types(*, first: EngineContext, second: EngineContext) 
     """Each context keeps its own logged unhandled event types, the default context none (C17)."""
     game = StandInDebugEventsGame()
     with first.active():
-        unhandled_event(game, HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE))
+        unhandled_event(game, KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE))
     with second.active():
-        unhandled_event(game, HashableEvent(pygame.MOUSEMOTION, pos=(0, 0)))
+        unhandled_event(game, MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0)))
 
     assert first.value(slot=UNHANDLED_EVENT_TYPES_SLOT) == {pygame.KEYDOWN}
     assert second.value(slot=UNHANDLED_EVENT_TYPES_SLOT) == {pygame.MOUSEMOTION}

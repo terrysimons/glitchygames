@@ -18,7 +18,18 @@ import pytest
 
 import joystick_demo
 from glitchygames.color import BLACK, WHITE, YELLOW
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    ControllerDeviceAddedEvent,
+    ControllerDeviceEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyDeviceAddedEvent,
+    JoyDeviceRemovedEvent,
+    JoyHatEvent,
+)
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.input.devices import ReplayJoystick
 from glitchygames.input.input_devices import CONTROLLER_INPUT_EVENT_TYPES, ConnectedInputDevice
@@ -488,13 +499,13 @@ class TestGauges:
                 devices, 'is_controller', side_effect=pygame.error('cannot say yet')
             )
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+                JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
             )
             joystick_layer_readout = scene.device_readouts[pad_id]
             assert joystick_layer_readout.text_lines[3].text == 'Events: joystick layer'
             mocker.stopall()
             engine.process_controller_event(
-                HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
+                ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
             )
             pad = next(device for device in engine.input_devices if device.instance_id == pad_id)
             assert pad.event_layer.kind == 'controller'
@@ -522,7 +533,7 @@ class TestGauges:
         with running_demo(plugged_in_at_start=False) as (engine, scene):
             assert scene.device_readouts == {}
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
+                JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
             )
             readout = scene.device_readouts[STAND_IN_STICK.instance_id]
             sprites = readout.sprites()
@@ -535,7 +546,9 @@ class TestGauges:
             assert all(sprite in scene.all_sprites for sprite in sprites)
 
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id)
+                JoyDeviceRemovedEvent(
+                    pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id
+                )
             )
 
             assert scene.device_readouts == {}
@@ -590,7 +603,7 @@ class TestHotPlug:
         with running_demo(plugged_in_at_start=False) as (engine, scene):
             stick_id = STAND_IN_STICK.instance_id
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
+                JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
             )
             _draw_frame(scene)
             assert scene.screen is not None
@@ -602,7 +615,7 @@ class TestHotPlug:
             assert _shows(scene.screen, text='Devices: 1', topleft=_header_line_topleft(2))
 
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=stick_id)
+                JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=stick_id)
             )
             _draw_frame(scene)
 
@@ -621,22 +634,22 @@ class TestHotPlug:
         with running_demo(plugged_in_at_start=False) as (engine, scene):
             pad_id = STAND_IN_PAD.instance_id
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+                JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
             )
             assert scene.last_device_change == joystick_demo.NO_DEVICE_CHANGE
             engine.process_controller_event(
-                HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
+                ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
             )
             assert scene.last_device_change == 'Connected: Stand-in Game Pad'
             engine.process_controller_event(
-                HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
+                ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
             )
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
+                JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
             )
             assert scene.last_device_change == 'Connected: Stand-in Game Pad'
             engine.process_controller_event(
-                HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
+                ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
             )
 
             _draw_frame(scene)
@@ -652,35 +665,35 @@ class TestHotPlug:
 # One input event of each kind the demo reports, from the device whose event layer sends it
 REPORTED_EVENTS = [
     (
-        HashableEvent(pygame.JOYAXISMOTION, instance_id=5, axis=0, value=0.5),
+        JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=5, axis=0, value=0.5),
         'on_joy_axis_motion_event from instance 5',
     ),
     (
-        HashableEvent(pygame.JOYBALLMOTION, instance_id=5, ball=0, rel=(1, 1)),
+        JoyBallEvent(pygame.JOYBALLMOTION, instance_id=5, ball=0, rel=(1, 1)),
         'on_joy_ball_motion_event from instance 5',
     ),
     (
-        HashableEvent(pygame.JOYHATMOTION, instance_id=5, hat=0, value=(0, 1)),
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=5, hat=0, value=(0, 1)),
         'on_joy_hat_motion_event from instance 5',
     ),
     (
-        HashableEvent(pygame.JOYBUTTONDOWN, instance_id=5, button=2),
+        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=5, button=2),
         'on_joy_button_down_event from instance 5',
     ),
     (
-        HashableEvent(pygame.JOYBUTTONUP, instance_id=5, button=2),
+        JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=5, button=2),
         'on_joy_button_up_event from instance 5',
     ),
     (
-        HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=9, axis=0, value=1000),
+        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=9, axis=0, value=1000),
         'on_controller_axis_motion_event from instance 9',
     ),
     (
-        HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0),
+        ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0),
         'on_controller_button_down_event from instance 9',
     ),
     (
-        HashableEvent(pygame.CONTROLLERBUTTONUP, instance_id=9, button=0),
+        ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, instance_id=9, button=0),
         'on_controller_button_up_event from instance 9',
     ),
 ]
@@ -710,12 +723,12 @@ class TestInputEvents:
         """The pad's joystick-layer copy of a press is dropped: only its controller one shows."""
         with running_demo() as (engine, scene):
             engine.process_joystick_event(
-                HashableEvent(pygame.JOYBUTTONDOWN, instance_id=STAND_IN_PAD.instance_id, button=0)
+                JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=STAND_IN_PAD.instance_id, button=0)
             )
             assert scene.last_input_event == joystick_demo.NO_INPUT_EVENT
 
             engine.process_controller_event(
-                HashableEvent(
+                ControllerButtonEvent(
                     pygame.CONTROLLERBUTTONDOWN, instance_id=STAND_IN_PAD.instance_id, button=0
                 )
             )

@@ -21,7 +21,14 @@ from bitmappy.controllers.manager import (
 )
 from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
 from bitmappy.controllers.selection import ControllerSelection
-from glitchygames.events import HashableEvent
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+)
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sources import advance_frame_clock
 
@@ -252,7 +259,7 @@ class TestOnControllerButtonDownEvent:
         handler, editor = _make_handler()
 
         handler.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=99, button=0),
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=99, button=0),
         )
 
         assert editor.controller_selections == {}
@@ -265,7 +272,7 @@ class TestOnControllerButtonDownEvent:
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -290,7 +297,7 @@ class TestOnControllerButtonDownEvent:
         advance_frame_clock(seconds=0.5)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -308,7 +315,7 @@ class TestOnControllerButtonDownEvent:
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -324,7 +331,7 @@ class TestOnControllerButtonDownEvent:
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -340,7 +347,7 @@ class TestOnControllerButtonDownEvent:
         _connect_controller(editor)
 
         handler.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_B,
@@ -361,7 +368,7 @@ class TestOnControllerButtonUpEvent:
         stop = mocker.patch.object(handler, 'stop_canvas_continuous_movement')
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -377,7 +384,7 @@ class TestOnControllerButtonUpEvent:
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 0}
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -395,7 +402,7 @@ class TestOnControllerButtonUpEvent:
         del editor.controller_position_operation_tracker
 
         handler.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP,
                 instance_id=INSTANCE_ID,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
@@ -414,7 +421,7 @@ class TestJoystickEvents:
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
 
         handler.on_joy_button_down_event(
-            HashableEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=0),
+            JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=0),
         )
 
         select.assert_called_once_with(INSTANCE_ID)
@@ -424,7 +431,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=0))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0))
 
         select.assert_called_once_with(0)
 
@@ -433,7 +440,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
         cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=1))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=1))
 
         cancel.assert_called_once_with()
 
@@ -444,8 +451,8 @@ class TestJoystickEvents:
         select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
         cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
 
-        handler.on_joy_button_down_event(HashableEvent(pygame.JOYBUTTONDOWN, button=button))
-        handler.on_joy_button_up_event(HashableEvent(pygame.JOYBUTTONUP, button=button))
+        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button))
+        handler.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, button=button))
 
         select.assert_not_called()
         cancel.assert_not_called()
@@ -456,7 +463,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=(0, 0)),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(0, 0)),
         )
 
         assert 'DEBUG: Joystick hat motion below threshold, ignoring' in _debug_messages(caplog)
@@ -475,7 +482,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=hat_value),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=hat_value),
         )
 
         assert (
@@ -489,7 +496,7 @@ class TestJoystickEvents:
         handler, _editor = _make_handler()
 
         handler.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=(1, 1)),
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(1, 1)),
         )
 
         assert not any('DISABLED' in message for message in _debug_messages(caplog))
@@ -499,9 +506,9 @@ class TestJoystickEvents:
         """Joystick stick axes and balls change no mode."""
         handler, editor = _make_handler()
 
-        handler.on_joy_axis_motion_event(HashableEvent(pygame.JOYAXISMOTION, axis=0, value=1.0))
+        handler.on_joy_axis_motion_event(JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=1.0))
         handler.on_joy_ball_motion_event(
-            HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, 1)),
+            JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, 1)),
         )
 
         assert editor.mode_switcher.controller_modes == {}
@@ -517,7 +524,7 @@ class TestJoystickEvents:
         _snapshot_with_axes({3: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_joy_axis_motion_event(
-            HashableEvent(pygame.JOYAXISMOTION, joy=3, axis=4, value=1.0),
+            JoyAxisEvent(pygame.JOYAXISMOTION, joy=3, axis=4, value=1.0),
         )
 
         assert editor.mode_switcher.get_controller_mode(3) == ControllerMode.CANVAS
@@ -539,7 +546,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -556,7 +563,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -576,7 +583,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, -1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
@@ -593,7 +600,7 @@ class TestControllerTriggerAxisMotion:
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
@@ -609,7 +616,7 @@ class TestControllerTriggerAxisMotion:
         _connect_controller(editor, assigned=True)
 
         handler.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=INSTANCE_ID,
                 axis=pygame.CONTROLLER_AXIS_LEFTX,
@@ -624,7 +631,7 @@ class TestControllerTriggerAxisMotion:
         handler, editor = _make_handler()
         del editor.multi_controller_manager
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
 
         assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
 
@@ -632,14 +639,14 @@ class TestControllerTriggerAxisMotion:
         """An instance the manager does not know reads both triggers as released."""
         handler, _editor = _make_handler()
         _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
 
         assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
 
     def test_a_none_instance_id_falls_back_to_the_joystick_index(self):
         """An event whose instance id is None is identified by its ``joy`` index."""
         handler, _editor = _make_handler()
-        event = HashableEvent(pygame.JOYAXISMOTION, instance_id=None, joy=2, axis=4)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=None, joy=2, axis=4)
 
         assert handler._get_controller_id_from_event(event) == 2
 
@@ -693,14 +700,14 @@ class TestStickAxisMotion:
     """The (currently disabled) left stick handling: deadzone, cooldown and direction."""
 
     @staticmethod
-    def _axis_event(*, axis: int, value: int) -> HashableEvent:
+    def _axis_event(*, axis: int, value: int) -> ControllerAxisEvent:
         """Return a controller axis event.
 
         Returns:
             The event.
 
         """
-        return HashableEvent(
+        return ControllerAxisEvent(
             pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=axis, value=value
         )
 

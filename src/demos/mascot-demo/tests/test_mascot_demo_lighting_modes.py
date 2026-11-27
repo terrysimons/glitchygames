@@ -34,7 +34,7 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import FontManager, bundled_font
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -91,9 +91,9 @@ TEST_SEED = 20261125
 BESIDE_NATIVE = 6
 # Times L is pressed in the stale-state test, one press per frame across a throb
 REPEATED_PRESSES = 7
-L_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_L)
-F_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
-TAB_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
+L_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_L)
+F_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
+TAB_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def hold(*scancodes: int) -> None:

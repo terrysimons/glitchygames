@@ -17,10 +17,14 @@ import pytest
 
 from glitchygames.engine import GameEventManager
 from glitchygames.events import (
+    ActiveEvent,
     GameEvents,
     GameEventStubs,
     HashableEvent,
+    KeyEvent,
+    MouseButtonEvent,
     UnhandledEventError,
+    VideoResizeEvent,
 )
 from glitchygames.scenes import Scene
 
@@ -350,8 +354,8 @@ class TestGameManager:
         manager = GameEventManager.GameEventProxy(game=game)
         events = [
             HashableEvent(pygame.QUIT),
-            HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE),
-            HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100)),
+            KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100)),
         ]
 
         manager.process_events(events)
@@ -371,7 +375,7 @@ class TestGameManager:
         """Each handler delivers its real event to the game."""
         game = GameEventRecorder()
         manager = GameEventManager.GameEventProxy(game=game)
-        active_event = HashableEvent(pygame.ACTIVEEVENT, gain=1, state=1)
+        active_event = ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)
         fps_event = HashableEvent(pygame.USEREVENT + 1)  # FPSEVENT
         game_event = HashableEvent(pygame.USEREVENT + 2)  # GAMEEVENT
         menu_event = HashableEvent(pygame.USEREVENT + 3)  # MENUEVENT
@@ -469,7 +473,7 @@ class TestGameEvents:
         ('handler_name', 'tag', 'event'),
         [
             ('on_quit_event', 'quit', HashableEvent(pygame.QUIT)),
-            ('on_active_event', 'active', HashableEvent(pygame.ACTIVEEVENT, gain=1, state=1)),
+            ('on_active_event', 'active', ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)),
             ('on_fps_event', 'fps', HashableEvent(pygame.USEREVENT + 1)),
             ('on_game_event', 'game', HashableEvent(pygame.USEREVENT + 2)),
             ('on_menu_item_event', 'menu_item', HashableEvent(pygame.USEREVENT + 3)),
@@ -479,7 +483,7 @@ class TestGameEvents:
             (
                 'on_video_resize_event',
                 'video_resize',
-                HashableEvent(pygame.VIDEORESIZE, w=800, h=600),
+                VideoResizeEvent(pygame.VIDEORESIZE, w=800, h=600),
             ),
             (
                 'on_render_device_reset_event',
@@ -523,7 +527,7 @@ class TestGameEvents:
         ]
 
         for gain, state in gain_states:
-            event = HashableEvent(pygame.ACTIVEEVENT, gain=gain, state=state)
+            event = ActiveEvent(pygame.ACTIVEEVENT, gain=gain, state=state)
             _route_through_manager(scene, 'on_active_event', event)
 
             assert len(scene.game_events_received) == 1
@@ -561,7 +565,7 @@ class TestGameEvents:
         ]
 
         for width, height in dimensions:
-            event = HashableEvent(pygame.VIDEORESIZE, w=width, h=height)
+            event = VideoResizeEvent(pygame.VIDEORESIZE, w=width, h=height)
             _route_through_manager(scene, 'on_video_resize_event', event)
 
             assert len(scene.game_events_received) == 1

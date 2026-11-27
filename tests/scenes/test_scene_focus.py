@@ -45,26 +45,26 @@ class ActiveSpriteWithoutKeyHandler(pygame.sprite.DirtySprite):
         self.is_active = True
 
 
-def _key_down(key: int) -> events.HashableEvent:
+def _key_down(key: int) -> events.KeyEvent:
     """Return a real KEYDOWN event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYDOWN, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
 
-def _key_up(key: int) -> events.HashableEvent:
+def _key_up(key: int) -> events.KeyEvent:
     """Return a real KEYUP event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYUP, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 

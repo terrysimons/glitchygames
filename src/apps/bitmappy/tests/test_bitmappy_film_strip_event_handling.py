@@ -20,14 +20,14 @@ BASE_FRAME_COLOR = (200, 40, 10)
 OPAQUE_ALPHA = 255
 
 
-def right_click_event(*, position: tuple[int, int]) -> events.HashableEvent:
+def right_click_event(*, position: tuple[int, int]) -> events.MouseButtonEvent:
     """Build a real right MOUSEBUTTONUP event.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=3)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=3)
 
 
 class TestFilmStripEventHandling:

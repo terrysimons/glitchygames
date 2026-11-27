@@ -15,7 +15,7 @@ import pytest
 
 import dt_demo
 from glitchygames.color import WHITE
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -62,14 +62,14 @@ def _hold_keys(*keys: int) -> None:
     )
 
 
-def _key_down(key: int) -> HashableEvent:
+def _key_down(key: int) -> KeyEvent:
     """Return a KEYDOWN event for ``key``.
 
     Returns:
         The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
 
 
 def _demo_text(text: str) -> pygame.Surface:

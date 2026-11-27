@@ -482,7 +482,7 @@ def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
     engine.scene_manager.active_scene = EngineTestGame(options={})
     engine.window_manager = WindowEventManager(game=engine.scene_manager)
     engine.process_window_event(
-        events.HashableEvent(pygame.WINDOWSIZECHANGED, x=size[0], y=size[1])
+        events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=size[0], y=size[1])
     )
 
 
@@ -580,7 +580,7 @@ class TestTheWindowLargerThanTheDesktopWarning:
                 engine.scene_manager.active_scene = EngineTestGame(options={})
                 engine.window_manager = WindowEventManager(game=engine.scene_manager)
                 engine.process_window_event(
-                    events.HashableEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
+                    events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED, x=800, y=600)
                 )
         finally:
             set_render_target(surface=None)
@@ -716,7 +716,7 @@ class TestGameEngineHandleEvent:
         # Mock handle_event on scene_manager since it's a real method
         mock_handle = mocker.patch.object(engine.scene_manager, 'handle_event')
 
-        key_event = events.HashableEvent(pygame.KEYDOWN)
+        key_event = events.KeyEvent(pygame.KEYDOWN)
         engine.handle_event(key_event)
         mock_handle.assert_called_once_with(key_event)
 
@@ -896,7 +896,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWSIZECHANGED)
+        event = events.WindowGeometryEvent(pygame.WINDOWSIZECHANGED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -907,7 +907,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWRESTORED)
+        event = events.WindowEvent(pygame.WINDOWRESTORED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -917,7 +917,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWHIDDEN)
+        event = events.WindowEvent(pygame.WINDOWHIDDEN)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -927,7 +927,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMINIMIZED)
+        event = events.WindowEvent(pygame.WINDOWMINIMIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -937,7 +937,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMAXIMIZED)
+        event = events.WindowEvent(pygame.WINDOWMAXIMIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -947,7 +947,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWMOVED)
+        event = events.WindowGeometryEvent(pygame.WINDOWMOVED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -957,7 +957,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWCLOSE)
+        event = events.WindowEvent(pygame.WINDOWCLOSE)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -967,7 +967,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWEXPOSED)
+        event = events.WindowEvent(pygame.WINDOWEXPOSED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -977,7 +977,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWRESIZED)
+        event = events.WindowGeometryEvent(pygame.WINDOWRESIZED)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -987,7 +987,7 @@ class TestProcessWindowEvent:
         engine = _make_engine(mocker)
         engine.window_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.WINDOWHITTEST)
+        event = events.WindowEvent(pygame.WINDOWHITTEST)
 
         result = engine.process_window_event(event)
         assert result is True
@@ -1079,7 +1079,7 @@ class TestProcessGameEvent:
         engine = _make_engine(mocker)
         engine.game_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.ACTIVEEVENT)
+        event = events.ActiveEvent(pygame.ACTIVEEVENT)
 
         result = engine.process_game_event(event)
         assert result is True
@@ -1101,7 +1101,7 @@ class TestProcessGameEvent:
         engine = _make_engine(mocker)
         engine.game_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.VIDEORESIZE)
+        event = events.VideoResizeEvent(pygame.VIDEORESIZE)
 
         result = engine.process_game_event(event)
         assert result is True
@@ -1222,10 +1222,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         advance_frame_clock(seconds=0.25)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
         advance_frame_clock(seconds=1.75)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
-        engine.process_unimplemented_event(events.HashableEvent(pygame.DROPBEGIN))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.DropEvent(pygame.DROPBEGIN))
 
         joystick_record = engine.unhandled_events[pygame.JOYDEVICEADDED]
         assert joystick_record.count == 2
@@ -1240,7 +1240,7 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         advance_frame_clock(seconds=0.5)
-        engine.process_unimplemented_event(events.HashableEvent(pygame.JOYDEVICEADDED))
+        engine.process_unimplemented_event(events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
 
         assert engine.unhandled_events[pygame.JOYDEVICEADDED].first_seen_seconds == pytest.approx(
             0.5
@@ -1251,10 +1251,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
 
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, guid='secret-guid', device_index=3)
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, guid='secret-guid', device_index=3)
         )
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, instance_id=9)
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, instance_id=9)
         )
 
         assert engine.unhandled_events[pygame.JOYDEVICEADDED].attribute_names == (
@@ -1270,10 +1270,10 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
         advance_frame_clock(seconds=0.3)
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
         )
         for _ in range(3):
-            engine.process_unimplemented_event(events.HashableEvent(pygame.DROPBEGIN))
+            engine.process_unimplemented_event(events.DropEvent(pygame.DROPBEGIN))
 
         report = engine.unhandled_event_report()
 
@@ -1302,7 +1302,7 @@ class TestUnhandledEventTracking:
         mocker.patch('pygame.display.quit')
         mocker.patch('pygame.quit')
         engine.process_unimplemented_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='a')
         )
 
         with caplog.at_level('INFO', logger='game.engine'):
@@ -1736,7 +1736,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene = None
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_q)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_q)
 
         engine.handle_event(event)
         assert engine.scene_manager.quit_requested is True
@@ -1750,7 +1750,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene.all_sprites = [mock_sprite]
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)
@@ -1765,7 +1765,7 @@ class TestHandleEventAdditionalPaths:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONDOWN)
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)
@@ -1959,7 +1959,7 @@ class TestProcessAudioEvent:
         engine = _make_engine(mocker)
         engine.audio_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.AUDIODEVICEADDED)
+        event = events.AudioDeviceEvent(pygame.AUDIODEVICEADDED)
 
         result = engine.process_audio_event(event)
         assert result is True
@@ -1970,7 +1970,7 @@ class TestProcessAudioEvent:
         engine = _make_engine(mocker)
         engine.audio_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.AUDIODEVICEREMOVED)
+        event = events.AudioDeviceEvent(pygame.AUDIODEVICEREMOVED)
 
         result = engine.process_audio_event(event)
         assert result is True
@@ -2073,7 +2073,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPBEGIN)
+        event = events.DropEvent(pygame.DROPBEGIN)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2084,7 +2084,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPCOMPLETE)
+        event = events.DropEvent(pygame.DROPCOMPLETE)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2094,7 +2094,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPFILE)
+        event = events.DropFileEvent(pygame.DROPFILE)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2104,7 +2104,7 @@ class TestProcessDropEvent:
         engine = _make_engine(mocker)
         engine.drop_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.DROPTEXT)
+        event = events.DropTextEvent(pygame.DROPTEXT)
 
         result = engine.process_drop_event(event)
         assert result is True
@@ -2128,7 +2128,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERDOWN)
+        event = events.TouchFingerEvent(pygame.FINGERDOWN)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2139,7 +2139,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERUP)
+        event = events.TouchFingerEvent(pygame.FINGERUP)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2149,7 +2149,7 @@ class TestProcessTouchEvent:
         engine = _make_engine(mocker)
         engine.touch_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.FINGERMOTION)
+        event = events.TouchFingerEvent(pygame.FINGERMOTION)
 
         result = engine.process_touch_event(event)
         assert result is True
@@ -2173,7 +2173,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEMOTION)
+        event = events.MouseMotionEvent(pygame.MOUSEMOTION)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2184,7 +2184,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONUP)
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONUP)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2194,7 +2194,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+        event = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2204,7 +2204,7 @@ class TestProcessMouseEvent:
         engine = _make_engine(mocker)
         engine.mouse_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEWHEEL)
+        event = events.MouseWheelEvent(pygame.MOUSEWHEEL)
 
         result = engine.process_mouse_event(event)
         assert result is True
@@ -2228,7 +2228,7 @@ class TestProcessKeyboardEvent:
         engine = _make_engine(mocker)
         engine.keyboard_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN)
+        event = events.KeyEvent(pygame.KEYDOWN)
 
         result = engine.process_keyboard_event(event)
         assert result is True
@@ -2239,7 +2239,7 @@ class TestProcessKeyboardEvent:
         engine = _make_engine(mocker)
         engine.keyboard_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYUP)
+        event = events.KeyEvent(pygame.KEYUP)
 
         result = engine.process_keyboard_event(event)
         assert result is True
@@ -2377,11 +2377,11 @@ def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True)
 # One input event of each joystick-layer type, as pygame delivers them, by instance id
 def _joystick_input_events(instance_id):
     return [
-        events.HashableEvent(pygame.JOYAXISMOTION, instance_id=instance_id, axis=0, value=0.5),
-        events.HashableEvent(pygame.JOYBALLMOTION, instance_id=instance_id, ball=0, rel=(1, 2)),
-        events.HashableEvent(pygame.JOYHATMOTION, instance_id=instance_id, hat=0, value=(0, 1)),
-        events.HashableEvent(pygame.JOYBUTTONDOWN, instance_id=instance_id, button=1),
-        events.HashableEvent(pygame.JOYBUTTONUP, instance_id=instance_id, button=1),
+        events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=instance_id, axis=0, value=0.5),
+        events.JoyBallEvent(pygame.JOYBALLMOTION, instance_id=instance_id, ball=0, rel=(1, 2)),
+        events.JoyHatEvent(pygame.JOYHATMOTION, instance_id=instance_id, hat=0, value=(0, 1)),
+        events.JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=instance_id, button=1),
+        events.JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=instance_id, button=1),
     ]
 
 
@@ -2389,14 +2389,22 @@ def _joystick_input_events(instance_id):
 def _controller_input_events(instance_id):
     touch = {'touch_id': 0, 'finger_id': 0, 'x': 0.5, 'y': 0.5, 'pressure': 1.0}
     return [
-        events.HashableEvent(
+        events.ControllerAxisEvent(
             pygame.CONTROLLERAXISMOTION, instance_id=instance_id, axis=0, value=1000
         ),
-        events.HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=0),
-        events.HashableEvent(pygame.CONTROLLERBUTTONUP, instance_id=instance_id, button=0),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADDOWN, instance_id=instance_id, **touch),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADMOTION, instance_id=instance_id, **touch),
-        events.HashableEvent(pygame.CONTROLLERTOUCHPADUP, instance_id=instance_id, **touch),
+        events.ControllerButtonEvent(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=0
+        ),
+        events.ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, instance_id=instance_id, button=0),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADDOWN, instance_id=instance_id, **touch
+        ),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADMOTION, instance_id=instance_id, **touch
+        ),
+        events.ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADUP, instance_id=instance_id, **touch
+        ),
         events.HashableEvent(
             pygame.CONTROLLERSENSORUPDATE, instance_id=instance_id, sensor=1, data=(0.0, 0.0, 0.0)
         ),
@@ -2457,7 +2465,7 @@ class TestProcessJoystickEvent:
         engine, scene = _engine_with_devices(mocker)
 
         assert engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYBUTTONDOWN, instance_id=77, button=0)
+            events.JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=77, button=0)
         )
         assert scene.received == []
 
@@ -2495,11 +2503,13 @@ class TestProcessJoystickEvent:
         assert list(engine.input_devices) == []
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='g')
         )
         added = engine.input_devices.get(instance_id=STAND_IN_STICK.instance_id)
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id)
+            events.JoyDeviceRemovedEvent(
+                pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id
+            )
         )
 
         assert added is not None
@@ -2553,22 +2563,24 @@ class TestProcessControllerEvent:
         pad_id = STAND_IN_PAD.instance_id
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
         )
         announced_after_joystick = list(scene.devices_added)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g')
+            events.ControllerDeviceAddedEvent(
+                pygame.CONTROLLERDEVICEADDED, device_index=1, guid='g'
+            )
         )
         pad = engine.input_devices.get(instance_id=pad_id)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=pad_id)
         )
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
+            events.JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
         )
         removed_after_joystick = list(scene.devices_removed)
         engine.process_controller_event(
-            events.HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
         )
 
         assert announced_after_joystick == []
@@ -2592,7 +2604,7 @@ class TestProcessControllerEvent:
         assert engine.controller_manager is None
         assert (
             engine.process_controller_event(
-                events.HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0)
+                events.ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=9, button=0)
             )
             is False
         )
@@ -2733,7 +2745,7 @@ class TestPlaybackDevices:
         )
 
         engine.process_joystick_event(
-            events.HashableEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=1, guid='g')
         )
         assert [device.instance_id for device in engine.input_devices] == [40, 42]
 
@@ -2992,7 +3004,7 @@ class TestProcessMidiEvent:
         engine = _make_engine(mocker)
         engine.midi_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MIDIIN)
+        event = events.MidiEvent(pygame.MIDIIN)
 
         result = engine.process_midi_event(event)
         assert result is True
@@ -3003,7 +3015,7 @@ class TestProcessMidiEvent:
         engine = _make_engine(mocker)
         engine.midi_manager = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MIDIOUT)
+        event = events.MidiEvent(pygame.MIDIOUT)
 
         result = engine.process_midi_event(event)
         assert result is True
@@ -3028,7 +3040,7 @@ class TestProcessTextEvent:
         engine.scene_manager = mocker.Mock()
         mocker.patch.object(engine, 'process_unimplemented_event')
 
-        event = events.HashableEvent(pygame.TEXTEDITING)
+        event = events.TextEditingEvent(pygame.TEXTEDITING)
 
         result = engine.process_text_event(event)
         assert result is True
@@ -3041,7 +3053,7 @@ class TestProcessTextEvent:
         engine.scene_manager = mocker.Mock()
         mocker.patch.object(engine, 'process_unimplemented_event')
 
-        event = events.HashableEvent(pygame.TEXTINPUT)
+        event = events.TextInputEvent(pygame.TEXTINPUT)
 
         result = engine.process_text_event(event)
         assert result is True
@@ -3062,7 +3074,7 @@ class TestGameEngineHandleEventDeeper:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_q)
+        event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_q)
 
         engine.handle_event(event)
         assert engine.scene_manager.quit_requested is True
@@ -3077,7 +3089,7 @@ class TestGameEngineHandleEventDeeper:
         engine.scene_manager.active_scene.all_sprites = []
         engine.scene_manager.handle_event = mocker.Mock()
 
-        event = events.HashableEvent(pygame.MOUSEMOTION)
+        event = events.MouseMotionEvent(pygame.MOUSEMOTION)
 
         engine.handle_event(event)
         engine.scene_manager.handle_event.assert_called_once_with(event)

@@ -24,6 +24,12 @@ import pytest
 
 from glitchygames.events import (
     HashableEvent,
+    JoyAxisEvent,
+    JoyBallEvent,
+    JoyButtonEvent,
+    JoyDeviceAddedEvent,
+    JoyDeviceRemovedEvent,
+    JoyHatEvent,
     JoystickEvents,
     UnhandledEventError,
 )
@@ -392,7 +398,7 @@ class TestJoystickDeviceAddedExceptionPaths:
             opens=[pygame.error('cannot open'), ScriptedJoystick(instance_id=42)],
         )
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0)
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
         manager.on_joy_device_added_event(event)
 
         assert 0 in manager.joysticks
@@ -410,7 +416,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         )
         _fake_joystick_hardware(mocker, joystick_count=0, joysticks=joystick)
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         assert 10 in manager.joysticks
 
@@ -425,7 +433,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         )
         _fake_joystick_hardware(mocker, joystick_count=0, joysticks=joystick)
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         assert 11 in manager.joysticks
 
@@ -443,7 +453,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         )
         _fake_joystick_hardware(mocker, joystick_count=0, joysticks=joystick)
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         assert 12 in manager.joysticks
         assert 'init' not in joystick.call_counts
@@ -458,7 +470,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         joystick = ScriptedJoystick(always_failing={'get_instance_id': pygame.error('no instance')})
         _fake_joystick_hardware(mocker, joystick_count=0, joysticks=joystick)
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         # The devices door cannot describe the device, so the instance id lookup's open
         # fails (falling back to event.device_index as the key) and so does the proxy's:
@@ -480,7 +494,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         _fake_joystick_hardware(mocker, joystick_count=0, joysticks=joystick)
 
         with caplog.at_level('DEBUG', logger='game.joysticks'):
-            manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+            manager.on_joy_device_added_event(
+                JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+            )
 
         assert 'DEVICEADDED index=0 instance_id=None' in caplog.text
         assert 7 in manager.joysticks
@@ -492,7 +508,7 @@ class TestJoystickDeviceAddedExceptionPaths:
         joystick_constructor = _fake_joystick_hardware(mocker, joystick_count=0)
 
         with caplog.at_level('DEBUG', logger='game.joysticks'):
-            manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED))
+            manager.on_joy_device_added_event(JoyDeviceAddedEvent(pygame.JOYDEVICEADDED))
 
         assert 'DEVICEADDED event has no device_index attribute' in caplog.text
         joystick_constructor.assert_not_called()
@@ -516,7 +532,7 @@ class TestJoystickDeviceAddedFallbackNotification:
         scene = JoystickRecordingScene()
         manager = JoystickEventManager(game=scene)
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0)
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
         manager.on_joy_device_added_event(event)
 
         assert 99 in manager.joysticks
@@ -561,7 +577,7 @@ class TestJoystickEventProxyDirectMethods:
         """Axis motion should update axes state and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYAXISMOTION, axis=1, value=0.75)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, axis=1, value=0.75)
         proxy.on_joy_axis_motion_event(event)
 
         assert math.isclose(proxy._axes[1], 0.75)
@@ -571,7 +587,7 @@ class TestJoystickEventProxyDirectMethods:
         """Button down should set button state to 1 and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYBUTTONDOWN, button=3)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, button=3)
         proxy.on_joy_button_down_event(event)
 
         assert proxy._buttons[3] == 1
@@ -582,7 +598,7 @@ class TestJoystickEventProxyDirectMethods:
         proxy, scene = _create_proxy()
         buttons_before = list(proxy._buttons)
 
-        event = HashableEvent(pygame.JOYBUTTONDOWN, button=-1)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, button=-1)
         proxy.on_joy_button_down_event(event)
 
         assert _received(scene) == []
@@ -593,7 +609,7 @@ class TestJoystickEventProxyDirectMethods:
         proxy, _scene = _create_proxy()
 
         original_length = len(proxy._buttons)
-        event = HashableEvent(pygame.JOYBUTTONDOWN, button=original_length + 5)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, button=original_length + 5)
         proxy.on_joy_button_down_event(event)
 
         assert len(proxy._buttons) > original_length
@@ -605,7 +621,7 @@ class TestJoystickEventProxyDirectMethods:
 
         proxy._buttons[3] = 1
 
-        event = HashableEvent(pygame.JOYBUTTONUP, button=3)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=3)
         proxy.on_joy_button_up_event(event)
 
         assert proxy._buttons[3] == 0
@@ -615,7 +631,7 @@ class TestJoystickEventProxyDirectMethods:
         """Button up with negative index should return early."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYBUTTONUP, button=-1)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=-1)
         proxy.on_joy_button_up_event(event)
 
         assert _received(scene) == []
@@ -625,7 +641,7 @@ class TestJoystickEventProxyDirectMethods:
         proxy, _scene = _create_proxy()
 
         original_length = len(proxy._buttons)
-        event = HashableEvent(pygame.JOYBUTTONUP, button=original_length + 3)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=original_length + 3)
         proxy.on_joy_button_up_event(event)
 
         assert len(proxy._buttons) > original_length
@@ -635,7 +651,7 @@ class TestJoystickEventProxyDirectMethods:
         """Hat motion should update hats state and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0))
+        event = JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0))
         proxy.on_joy_hat_motion_event(event)
 
         assert proxy._hats[0] == (1, 0)
@@ -645,7 +661,7 @@ class TestJoystickEventProxyDirectMethods:
         """Ball motion should update balls state and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3))
+        event = JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3))
         proxy.on_joy_ball_motion_event(event)
 
         assert proxy._balls[0] == (5, -3)
@@ -655,7 +671,7 @@ class TestJoystickEventProxyDirectMethods:
         """Device added should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='test')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='test')
         proxy.on_joy_device_added_event(event)
 
         assert _received(scene) == [('device_added', event)]
@@ -664,7 +680,7 @@ class TestJoystickEventProxyDirectMethods:
         """Device removed should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, device_index=0)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, device_index=0)
         proxy.on_joy_device_removed_event(event)
 
         assert _received(scene) == [('device_removed', event)]
@@ -840,7 +856,7 @@ class TestJoystickEventManagerRouting:
         """Axis motion event should route to the correct joystick via instance_id."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
         manager.on_joy_axis_motion_event(event)
 
         assert _received(scene) == [('axis_motion', event)]
@@ -850,7 +866,7 @@ class TestJoystickEventManagerRouting:
         """Axis motion should fall back to event.joy when instance_id is missing."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, joy=0)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, joy=0)
         manager.on_joy_axis_motion_event(event)
 
         assert _received(scene) == [('axis_motion', event)]
@@ -859,7 +875,7 @@ class TestJoystickEventManagerRouting:
         """Button down event should route to the correct joystick."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBUTTONDOWN, button=0, instance_id=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0, instance_id=0)
         manager.on_joy_button_down_event(event)
 
         assert _received(scene) == [('button_down', event)]
@@ -869,7 +885,7 @@ class TestJoystickEventManagerRouting:
         """Button down should fall back to event.joy when instance_id is missing."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBUTTONDOWN, button=0, joy=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0, joy=0)
         manager.on_joy_button_down_event(event)
 
         assert _received(scene) == [('button_down', event)]
@@ -878,7 +894,7 @@ class TestJoystickEventManagerRouting:
         """Button up event should route to the correct joystick."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBUTTONUP, button=0, instance_id=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=0, instance_id=0)
         manager.on_joy_button_up_event(event)
 
         assert _received(scene) == [('button_up', event)]
@@ -887,7 +903,7 @@ class TestJoystickEventManagerRouting:
         """Button up should fall back to event.joy when instance_id is missing."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBUTTONUP, button=0, joy=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=0, joy=0)
         manager.on_joy_button_up_event(event)
 
         assert _received(scene) == [('button_up', event)]
@@ -896,7 +912,7 @@ class TestJoystickEventManagerRouting:
         """Hat motion event should route to the correct joystick."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0), instance_id=0)
+        event = JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0), instance_id=0)
         manager.on_joy_hat_motion_event(event)
 
         assert _received(scene) == [('hat_motion', event)]
@@ -906,7 +922,7 @@ class TestJoystickEventManagerRouting:
         """Hat motion should fall back to event.joy when instance_id is missing."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0), joy=0)
+        event = JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(1, 0), joy=0)
         manager.on_joy_hat_motion_event(event)
 
         assert _received(scene) == [('hat_motion', event)]
@@ -915,7 +931,7 @@ class TestJoystickEventManagerRouting:
         """Ball motion event should route to the correct joystick."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3), instance_id=0)
+        event = JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3), instance_id=0)
         manager.on_joy_ball_motion_event(event)
 
         assert _received(scene) == [('ball_motion', event)]
@@ -925,7 +941,7 @@ class TestJoystickEventManagerRouting:
         """Ball motion should fall back to event.joy when instance_id is missing."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3), joy=0)
+        event = JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(5, -3), joy=0)
         manager.on_joy_ball_motion_event(event)
 
         assert _received(scene) == [('ball_motion', event)]
@@ -939,7 +955,7 @@ class TestJoystickEventManagerRouting:
         scene = JoystickRecordingScene()
         manager = JoystickEventManager(game=scene)
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='guid')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='guid')
         manager.on_joy_device_added_event(event)
 
         assert 42 in manager.joysticks
@@ -951,7 +967,7 @@ class TestJoystickEventManagerRouting:
         manager, scene = _manager_with_joystick(instance_id=42)
         existing_proxy = manager.joysticks[42]
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=0, guid='guid')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0, guid='guid')
         manager.on_joy_device_added_event(event)
 
         # The existing proxy is not replaced, and the game is not told again
@@ -962,7 +978,7 @@ class TestJoystickEventManagerRouting:
         """Device removed should notify proxy then remove it."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=0)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=0)
         manager.on_joy_device_removed_event(event)
 
         assert _received(scene) == [('device_removed', event)]
@@ -972,7 +988,7 @@ class TestJoystickEventManagerRouting:
         """Device removed for unknown instance_id should not crash."""
         manager, scene = _manager_without_joysticks()
 
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=999)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=999)
         manager.on_joy_device_removed_event(event)
 
         assert _received(scene) == []
@@ -998,7 +1014,7 @@ class TestJoystickEventManagerRouting:
             ],
         )
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=7, guid='guid')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=7, guid='guid')
         manager.on_joy_device_added_event(event)
 
         # Should have created a proxy with device_index as key
@@ -1089,7 +1105,7 @@ class TestJoystickEventManagerDeviceAddedFallbackIndex:
         )
         manager = JoystickEventManager(game=JoystickRecordingScene())
 
-        event = HashableEvent(pygame.JOYDEVICEADDED, device_index=5, guid='guid-new')
+        event = JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=5, guid='guid-new')
         manager.on_joy_device_added_event(event)
 
         # Should have created proxy using instance_id as key
@@ -1102,21 +1118,21 @@ class TestJoystickEventManagerRoutingFallbacks:
     def test_hat_motion_routes_via_joy(self):
         """Test hat motion falls back to event.joy."""
         manager, scene = _manager_with_joystick()
-        event = HashableEvent(pygame.JOYHATMOTION, hat=0, value=(0, 1), joy=0)
+        event = JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(0, 1), joy=0)
         manager.on_joy_hat_motion_event(event)
         assert _received(scene) == [('hat_motion', event)]
 
     def test_ball_motion_routes_via_joy(self):
         """Test ball motion falls back to event.joy."""
         manager, scene = _manager_with_joystick()
-        event = HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, -1), joy=0)
+        event = JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, -1), joy=0)
         manager.on_joy_ball_motion_event(event)
         assert _received(scene) == [('ball_motion', event)]
 
     def test_button_up_routes_via_joy(self):
         """Test button up falls back to event.joy."""
         manager, scene = _manager_with_joystick()
-        event = HashableEvent(pygame.JOYBUTTONUP, button=2, joy=0)
+        event = JoyButtonEvent(pygame.JOYBUTTONUP, button=2, joy=0)
         manager.on_joy_button_up_event(event)
         assert _received(scene) == [('button_up', event)]
 
@@ -1128,7 +1144,7 @@ class TestJoystickEventManagerDeviceRemovedEdge:
         """Test device removed properly clears the proxy from joysticks dict."""
         manager, scene = _manager_with_joystick(instance_id=42)
 
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=42)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=42)
         manager.on_joy_device_removed_event(event)
 
         assert _received(scene) == [('device_removed', event)]
@@ -1138,7 +1154,7 @@ class TestJoystickEventManagerDeviceRemovedEdge:
         """Test device removed for nonexistent instance_id does not crash."""
         manager, scene = _manager_without_joysticks()
 
-        event = HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=12345)
+        event = JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=12345)
         manager.on_joy_device_removed_event(event)
 
         assert _received(scene) == []
@@ -1171,7 +1187,7 @@ class TestJoystickEvents:
         _install_joysticks(descriptors=[_joystick_descriptor(device_index=0, instance_id=0)])
         manager = JoystickEventManager(game=Scene(options=dict(NO_UNHANDLED_EVENTS_OPTIONS)))
 
-        event = HashableEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
@@ -1181,7 +1197,7 @@ class TestJoystickEvents:
         """Test joystick axis motion event handling."""
         manager, scene = _manager_with_joystick()
 
-        event = HashableEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=0.5, instance_id=0)
         manager.on_joy_axis_motion_event(event)
 
         assert len(_received(scene)) == 1
@@ -1193,7 +1209,7 @@ class TestJoystickEvents:
         manager, scene = _manager_with_joystick()
 
         manager.on_joy_button_down_event(
-            HashableEvent(pygame.JOYBUTTONDOWN, button=0, instance_id=0)
+            JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0, instance_id=0)
         )
 
         assert len(_received(scene)) == 1
@@ -1203,7 +1219,7 @@ class TestJoystickEvents:
         """Test joystick button up event handling."""
         manager, scene = _manager_with_joystick()
 
-        manager.on_joy_button_up_event(HashableEvent(pygame.JOYBUTTONUP, button=0, instance_id=0))
+        manager.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, button=0, instance_id=0))
 
         assert len(_received(scene)) == 1
         assert _received(scene)[0][1].button == 0
@@ -1213,7 +1229,7 @@ class TestJoystickEvents:
         manager, scene = _manager_with_joystick()
 
         manager.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, hat=0, value=(0, 1), instance_id=0)
+            JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=(0, 1), instance_id=0)
         )
 
         assert len(_received(scene)) == 1
@@ -1225,7 +1241,7 @@ class TestJoystickEvents:
         manager, scene = _manager_with_joystick()
 
         manager.on_joy_ball_motion_event(
-            HashableEvent(pygame.JOYBALLMOTION, ball=0, rel=(10, 10), instance_id=0)
+            JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(10, 10), instance_id=0)
         )
 
         assert len(_received(scene)) == 1
@@ -1242,7 +1258,9 @@ class TestJoystickEvents:
         scene = JoystickRecordingScene()
         manager = JoystickEventManager(game=scene)
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         assert len(_received(scene)) == 1
         assert _received(scene)[0][0] == 'device_added'
@@ -1252,7 +1270,9 @@ class TestJoystickEvents:
         """Test joystick device removed event handling."""
         manager, scene = _manager_with_joystick()
 
-        manager.on_joy_device_removed_event(HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=0))
+        manager.on_joy_device_removed_event(
+            JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=0)
+        )
 
         assert len(_received(scene)) == 1
         assert _received(scene)[0][0] == 'device_removed'
@@ -1269,7 +1289,7 @@ class TestJoystickEvents:
 
         for axis in range(4):  # Test first 4 axes
             manager.on_joy_axis_motion_event(
-                HashableEvent(pygame.JOYAXISMOTION, axis=axis, value=0.5, instance_id=0)
+                JoyAxisEvent(pygame.JOYAXISMOTION, axis=axis, value=0.5, instance_id=0)
             )
 
         assert [(received.type, received.axis) for _kind, received in _received(scene)] == [
@@ -1283,11 +1303,11 @@ class TestJoystickEvents:
 
         for button in range(8):  # Test first 8 buttons
             manager.on_joy_button_down_event(
-                HashableEvent(pygame.JOYBUTTONDOWN, button=button, instance_id=0)
+                JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button, instance_id=0)
             )
             assert manager.joysticks[0]._buttons[button] is True
             manager.on_joy_button_up_event(
-                HashableEvent(pygame.JOYBUTTONUP, button=button, instance_id=0)
+                JoyButtonEvent(pygame.JOYBUTTONUP, button=button, instance_id=0)
             )
             assert manager.joysticks[0]._buttons[button] is False
 
@@ -1319,7 +1339,7 @@ class TestJoystickEvents:
 
         for direction in hat_directions:
             manager.on_joy_hat_motion_event(
-                HashableEvent(pygame.JOYHATMOTION, hat=0, value=direction, instance_id=0)
+                JoyHatEvent(pygame.JOYHATMOTION, hat=0, value=direction, instance_id=0)
             )
             assert manager.joysticks[0]._hats[0] == direction
 
@@ -1341,9 +1361,9 @@ class TestJoystickManager:
         """Test joystick event handling through manager (events naming the joystick by joy)."""
         manager, scene = _manager_with_joystick()
 
-        axis_event = HashableEvent(pygame.JOYAXISMOTION, joy=0, axis=0, value=0.5)
-        down_event = HashableEvent(pygame.JOYBUTTONDOWN, joy=0, button=0)
-        up_event = HashableEvent(pygame.JOYBUTTONUP, joy=0, button=0)
+        axis_event = JoyAxisEvent(pygame.JOYAXISMOTION, joy=0, axis=0, value=0.5)
+        down_event = JoyButtonEvent(pygame.JOYBUTTONDOWN, joy=0, button=0)
+        up_event = JoyButtonEvent(pygame.JOYBUTTONUP, joy=0, button=0)
         manager.on_joy_axis_motion_event(axis_event)
         manager.on_joy_button_down_event(down_event)
         manager.on_joy_button_up_event(up_event)
@@ -1428,7 +1448,9 @@ class TestJoystickDevicesDoor:
         real_joystick = mocker.patch('pygame.joystick.Joystick')
         open_spy = mocker.spy(registry, 'open_joystick')
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=0))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0)
+        )
 
         real_joystick.assert_not_called()
         assert open_spy.call_count == 1
@@ -1444,7 +1466,9 @@ class TestJoystickDevicesDoor:
         manager.joysticks = {}
         manager.game = JoystickRecordingScene()
 
-        manager.on_joy_device_removed_event(HashableEvent(pygame.JOYDEVICEREMOVED, instance_id=9))
+        manager.on_joy_device_removed_event(
+            JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=9)
+        )
 
         assert registry.joystick_for_instance(instance_id=9) is None
 
@@ -1468,6 +1492,8 @@ class TestJoystickDevicesDoor:
         manager.joysticks = {}
         manager.game = JoystickRecordingScene()
 
-        manager.on_joy_device_added_event(HashableEvent(pygame.JOYDEVICEADDED, device_index=3))
+        manager.on_joy_device_added_event(
+            JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=3)
+        )
 
         assert manager.joysticks[3].joystick is device_b

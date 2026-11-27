@@ -20,7 +20,7 @@ from bitmappy.film_strip import (
     FilmTabWidget,
 )
 from glitchygames import clock, sources
-from glitchygames.events import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
@@ -76,7 +76,7 @@ def key_down_event(*, key, unicode=''):
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0, scancode=0)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0, scancode=0)
 
 
 def drawn_tab_colors(*, surface, tab):

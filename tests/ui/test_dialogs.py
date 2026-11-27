@@ -21,7 +21,7 @@ from pathlib import Path, PureWindowsPath
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent, MouseButtonEvent, TextInputEvent
 from glitchygames.fonts import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.scenes import Scene
@@ -156,7 +156,7 @@ def _key_down(key, unicode='', mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
 
 
 def _key_up(key, mod=0):
@@ -165,7 +165,7 @@ def _key_up(key, mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYUP, key=key, mod=mod)
+    return KeyEvent(pygame.KEYUP, key=key, mod=mod)
 
 
 def _mouse_up(position):
@@ -174,7 +174,7 @@ def _mouse_up(position):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
+    return MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
 
 
 def _type_text(scene, text):
@@ -370,7 +370,7 @@ class TestSaveDialogScene:
         scene = SaveDialogScene(previous_scene=previous_scene)
 
         for character in 'new_file':
-            scene.on_text_input_event(HashableEvent(pygame.TEXTINPUT, text=character))
+            scene.on_text_input_event(TextInputEvent(pygame.TEXTINPUT, text=character))
 
         assert not scene.dialog.input_box.text
 

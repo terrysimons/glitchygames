@@ -18,6 +18,7 @@ import pytest
 from glitchygames import clock, events
 from glitchygames.clipboard import ClipboardUnavailableError, install_clipboard
 from glitchygames.color import WHITE
+from glitchygames.events import KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import (
@@ -132,7 +133,7 @@ def _key_down(*, key, unicode='', mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
 
 
 def _key_up(*, key, mod=0):
@@ -141,7 +142,7 @@ def _key_up(*, key, mod=0):
     Returns:
         HashableEvent: The event.
     """
-    return HashableEvent(pygame.KEYUP, key=key, mod=mod)
+    return KeyEvent(pygame.KEYUP, key=key, mod=mod)
 
 
 def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
@@ -970,7 +971,7 @@ class TestMenuBarEventHandlers:
         menubar = _menubar()
         state_before = _menubar_state(menubar)
 
-        menubar.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        menubar.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert _menubar_state(menubar) == state_before
 
@@ -1065,7 +1066,7 @@ class TestMenuItemEventHandlers:
         item.on_mouse_drop_event(event, trigger)
         item.on_right_mouse_drag_event(event)
         item.on_right_mouse_drop_event(event)
-        item.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        item.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert (item.is_active, item.dirty, item.rect, _rgb_bytes(item.image)) == state_before
 
@@ -2692,7 +2693,7 @@ class TestTextSpriteProperties:
         text_sprite.dirty = 0
         image_before = text_sprite.image
 
-        text_sprite.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(15, 25)))
+        text_sprite.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(15, 25)))
 
         assert text_sprite.dirty == 0
         assert text_sprite.image is image_before
@@ -3696,7 +3697,7 @@ class TestSliderTextClickOutside:
     def test_text_click_outside_returns_false(self):
         """Clicking away from the slider's text box does not start editing it."""
         slider = _channel_slider(parent=_RecordingParent('on_slider_event'))
-        offscreen_event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
+        offscreen_event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
 
         result = slider.text_sprite.on_left_mouse_button_down_event(offscreen_event)
 
@@ -4186,10 +4187,10 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(TEST_X + 5, TEST_Y + 5))
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=-1))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=-1))
         assert textbox.scroll_offset == 8
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=10))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=10))
         assert textbox.scroll_offset == 0
 
     def test_mouse_wheel_away_from_the_box_does_not_scroll(self):
@@ -4198,7 +4199,7 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(700, 500))
 
-        textbox.on_mouse_wheel_event(HashableEvent(pygame.MOUSEWHEEL, x=0, y=1))
+        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1))
 
         assert textbox.scroll_offset == 5
 
@@ -4298,14 +4299,14 @@ class _RecordingSliderParent:
         self.slider_events.append((trigger.name, trigger.value))
 
 
-def _key_event(*, key: int, unicode: str) -> HashableEvent:
+def _key_event(*, key: int, unicode: str) -> KeyEvent:
     """Build a key down event.
 
     Returns:
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0)
+    return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=0)
 
 
 class TestChannelFormatAndParse:
@@ -4385,7 +4386,7 @@ class TestSliderSpriteOnTheRealDisplay:
         parent = _RecordingSliderParent()
         slider = self._slider(parent=parent)
         slider.text_sprite.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
         )
 
         for character in '42':
@@ -4429,13 +4430,13 @@ class TestSliderSpriteOnTheRealDisplay:
         slider = self._slider(parent=parent)
 
         slider.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
         )
-        slider.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(0, 24)))
+        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 24)))
         slider.on_left_mouse_button_up_event(
-            HashableEvent(pygame.MOUSEBUTTONUP, pos=(0, 24), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 24), button=1),
         )
-        slider.on_mouse_motion_event(HashableEvent(pygame.MOUSEMOTION, pos=(200, 24)))
+        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(200, 24)))
 
         assert parent.slider_events == [('R', 255), ('R', 0)]
         assert slider.value == 0
@@ -4447,7 +4448,7 @@ class TestSliderSpriteOnTheRealDisplay:
         slider = self._slider(parent=parent)
 
         slider.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(5, 5), button=1),
         )
 
         assert slider.dragging is False
@@ -4481,7 +4482,7 @@ class TestColorWellSpriteOnTheRealDisplay:
         color_well.active_color = (1, 2, 3, 4)
 
         color_well.on_left_mouse_button_down_event(
-            HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(35, 35), button=1),
+            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(35, 35), button=1),
         )
 
         assert color_well.active_color == (1, 2, 3, 4)

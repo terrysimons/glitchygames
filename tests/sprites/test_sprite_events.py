@@ -2,7 +2,7 @@
 
 import pygame
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
 from glitchygames.sprites import Sprite
 
 
@@ -38,10 +38,10 @@ class TestSpriteEventHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
 
         # Test mouse button event handlers
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
         sprite.on_mouse_button_down_event(event)
 
-        event = HashableEvent(pygame.MOUSEBUTTONUP, button=1, pos=(5, 5))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=1, pos=(5, 5))
         sprite.on_mouse_button_up_event(event)
 
     def test_mouse_button_event_handlers_with_callbacks(self, mocker):
@@ -91,7 +91,7 @@ class TestSpriteEventHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
 
         # Test mouse drag event handlers
-        event = HashableEvent(pygame.MOUSEMOTION, buttons=(1, 0, 0), pos=(5, 5))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, buttons=(1, 0, 0), pos=(5, 5))
         sprite.on_mouse_motion_event(event)
 
     def test_mouse_scroll_event_handlers(self):
@@ -99,7 +99,7 @@ class TestSpriteEventHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
 
         # Test mouse scroll event handlers
-        event = HashableEvent(pygame.MOUSEWHEEL, x=1, y=1)
+        event = MouseWheelEvent(pygame.MOUSEWHEEL, x=1, y=1)
         sprite.on_mouse_wheel_event(event)
 
     def test_mouse_chord_event_handlers(self):
@@ -107,7 +107,7 @@ class TestSpriteEventHandlers:
         sprite = Sprite(x=0, y=0, width=10, height=10)
 
         # Test mouse chord event handlers
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
         sprite.on_mouse_button_down_event(event)
 
     def test_mouse_drag_drop_event_handlers(self):

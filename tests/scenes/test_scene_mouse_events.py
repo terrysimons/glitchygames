@@ -88,14 +88,14 @@ class SpriteWithoutHandlers(pygame.sprite.DirtySprite):
         self.rect = pygame.Rect(rect)
 
 
-def _mouse_event(pos: tuple[int, int], *, button: int = 1) -> events.HashableEvent:
+def _mouse_event(pos: tuple[int, int], *, button: int = 1) -> events.MouseButtonEvent:
     """Return a real mouse-button event at pos.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=pos, button=button)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=pos, button=button)
 
 
 def _sprite_around(pos: tuple[int, int], *, layer: int = 0) -> MouseSprite:

@@ -59,7 +59,13 @@ from glitchygames.camera import FollowAxes, ParallaxLayer
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    KeyEvent,
+    WindowEvent,
+)
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font, bundled_font_path
@@ -114,7 +120,7 @@ def _stand_on_first_elevator(scene):
 
 def _press_key(scene, key):
     scene.on_key_down_event(
-        HashableEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+        KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
     )
 
 
@@ -138,7 +144,7 @@ class TestElevatorActivation:
         """Even if on_ground is restored before the check, jump alone never rides."""
         _stand_on_first_elevator(clockwork_scene)
         clockwork_scene.actions.handle_event(
-            HashableEvent(
+            KeyEvent(
                 pygame.KEYDOWN,
                 key=pygame.K_SPACE,
                 mod=0,
@@ -806,14 +812,14 @@ def test_world_shake_on_a_set_up_floor_does_not_warn(clockwork_scene, mocker, ca
     assert all('WORLD shake on' not in record.getMessage() for record in caplog.records)
 
 
-def key_at(*, key: int, scancode: int) -> HashableEvent:
+def key_at(*, key: int, scancode: int) -> KeyEvent:
     """Return a key press reporting ``key`` at physical position ``scancode`` (another layout).
 
     Returns:
         The KEYDOWN event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
 
 
 class TestPositionalKeys:
@@ -906,7 +912,7 @@ def _jump_height(*, jump_velocity):
 
 def _release_key(scene, key):
     scene.on_key_up_event(
-        HashableEvent(pygame.KEYUP, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+        KeyEvent(pygame.KEYUP, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
     )
 
 
@@ -1252,13 +1258,13 @@ class TestFloorInput:
 
     def test_losing_window_focus_pauses_through_scene_pause(self, clockwork_scene, mocker):
         pause = mocker.spy(clockwork_scene, 'pause')
-        clockwork_scene.on_window_focus_lost_event(HashableEvent(pygame.WINDOWFOCUSLOST))
+        clockwork_scene.on_window_focus_lost_event(WindowEvent(pygame.WINDOWFOCUSLOST))
         pause.assert_called_once_with()
         assert isinstance(clockwork_scene.next_scene, PauseScene)
 
     def test_losing_window_focus_after_game_over_does_not_pause(self, clockwork_scene):
         clockwork_scene.game_over_triggered = True
-        clockwork_scene.on_window_focus_lost_event(HashableEvent(pygame.WINDOWFOCUSLOST))
+        clockwork_scene.on_window_focus_lost_event(WindowEvent(pygame.WINDOWFOCUSLOST))
         assert clockwork_scene.next_scene is None
 
     def test_the_pause_key_pauses_through_scene_pause(self, clockwork_scene, mocker):
@@ -1286,7 +1292,7 @@ class TestFloorInput:
     def test_joystick_interact_button_is_held_and_does_not_jump(self, clockwork_scene):
         _stand_on_first_elevator(clockwork_scene)
         clockwork_scene.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_Y, joy=0, instance_id=0
             )
         )
@@ -1297,7 +1303,7 @@ class TestFloorInput:
         scene = ClockworkKeepScene(options={'input_mode': 'controller'})
         _stand_on_first_elevator(scene)
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_Y, instance_id=0
             )
         )
@@ -1317,21 +1323,21 @@ class TestFloorInput:
         button = pygame.CONTROLLER_BUTTON_A
 
         clockwork_scene.on_joy_button_down_event(
-            HashableEvent(pygame.JOYBUTTONDOWN, button=button, joy=0, instance_id=0)
+            JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button, joy=0, instance_id=0)
         )
         assert clockwork_scene.player.velocity_y < 0
         assert clockwork_scene.actions.is_held('jump')
         played.assert_any_call('jump')
 
         clockwork_scene.on_joy_button_up_event(
-            HashableEvent(pygame.JOYBUTTONUP, button=button, joy=0, instance_id=0)
+            JoyButtonEvent(pygame.JOYBUTTONUP, button=button, joy=0, instance_id=0)
         )
         assert not clockwork_scene.actions.is_held('jump')
 
     def test_joystick_axis_motion_moves_nothing(self, clockwork_scene):
         """The floor binds no stick axis: the D-pad and keys move the Tinker."""
         clockwork_scene.on_joy_axis_motion_event(
-            HashableEvent(pygame.JOYAXISMOTION, axis=0, value=1.0, joy=0, instance_id=0)
+            JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=1.0, joy=0, instance_id=0)
         )
         clockwork_scene.dt_tick(FRAME_TIME)
         assert not clockwork_scene.actions.is_held('move_right')
@@ -1344,14 +1350,14 @@ class TestFloorInput:
         button = pygame.CONTROLLER_BUTTON_A
 
         scene.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0)
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0)
         )
         assert scene.player.velocity_y < 0
         assert scene.actions.is_held('jump')
         played.assert_any_call('jump')
 
         scene.on_controller_button_up_event(
-            HashableEvent(pygame.CONTROLLERBUTTONUP, button=button, instance_id=0)
+            ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=button, instance_id=0)
         )
         assert not scene.actions.is_held('jump')
 

@@ -153,7 +153,7 @@ def press_key(editor: BitmapEditorScene, *, key: int, modifiers: int) -> None:
 
     """
     editor.on_key_down_event(
-        events.HashableEvent(
+        events.KeyEvent(
             pygame.KEYDOWN,
             key=key,
             mod=modifiers,
@@ -173,7 +173,7 @@ def release_key(editor: BitmapEditorScene, *, key: int, modifiers: int) -> None:
 
     """
     editor.on_key_up_event(
-        events.HashableEvent(
+        events.KeyEvent(
             pygame.KEYUP,
             key=key,
             mod=modifiers,
@@ -218,10 +218,10 @@ def paint_pixel(
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
     editor.on_mouse_button_up_event(
-        events.HashableEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
     )
 
 

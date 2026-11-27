@@ -601,7 +601,7 @@ class _RunningEditor(RunningEditor):
             )
         )
         self.scene.on_drop_file_event(
-            events.HashableEvent(pygame.DROPFILE, file=str(path.resolve()))
+            events.DropFileEvent(pygame.DROPFILE, file=str(path.resolve()))
         )
         self.run_frame()
 

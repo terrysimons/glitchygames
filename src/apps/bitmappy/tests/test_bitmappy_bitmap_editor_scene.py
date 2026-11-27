@@ -22,7 +22,7 @@ from bitmappy.editor_setup import EditorSetup
 from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import HashableEvent
+from glitchygames.events import ControllerAxisEvent
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -438,7 +438,9 @@ class TestTriggerValuesFromSnapshot:
             snapshot=_snapshot_with_devices(device_axes={12: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
         )
         # HashableEvent: the editor fixture's pygame mocks replace pygame.event.Event
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=12, axis=4, value=32767)
+        event = ControllerAxisEvent(
+            pygame.CONTROLLERAXISMOTION, instance_id=12, axis=4, value=32767
+        )
 
         left_trigger, right_trigger = mock_editor.controller_handler._read_trigger_values(event, 12)
 

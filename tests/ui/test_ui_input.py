@@ -8,7 +8,7 @@ import numpy as np
 import pygame
 import pytest
 
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import InputBox
 
 # Test constants to avoid magic values
@@ -82,7 +82,7 @@ def _key_down(key, *, unicode='', mod=pygame.KMOD_NONE):
         HashableEvent: The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, mod=mod, unicode=unicode)
+    return KeyEvent(pygame.KEYDOWN, key=key, mod=mod, unicode=unicode)
 
 
 def _type_text(box, text):
@@ -154,7 +154,7 @@ class TestInputBoxFunctionality:
         """Releasing Escape deactivates the box and stops it redrawing."""
         input_box.activate()
 
-        input_box.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_ESCAPE))
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_ESCAPE))
 
         assert input_box.is_active is False
         assert input_box.dirty == 0
@@ -162,7 +162,7 @@ class TestInputBoxFunctionality:
     def test_inputbox_focus_handling(self, input_box):
         """A mouse up activates the box; deactivate clears it."""
         input_box.on_mouse_up_event(
-            HashableEvent(pygame.MOUSEBUTTONUP, pos=input_box.rect.center, button=1)
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=input_box.rect.center, button=1)
         )
         assert input_box.is_active is True
         assert input_box.dirty == 2
@@ -298,7 +298,7 @@ class TestInputBoxKeyHandling:
     """InputBox key events while active and inactive."""
 
     def test_key_up_while_inactive_changes_nothing(self, input_box, key_repeat_off):
-        input_box.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_TAB))
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_TAB))
 
         assert pygame.key.get_repeat() == (0, 0)
         assert input_box.is_active is False
@@ -306,7 +306,7 @@ class TestInputBoxKeyHandling:
     def test_key_up_of_an_ordinary_key_keeps_the_box_active(self, input_box, key_repeat_off):
         input_box.activate()
 
-        input_box.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_a))
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a))
 
         assert pygame.key.get_repeat()[0] == KEY_REPEAT_DELAY_MILLISECONDS
         assert input_box.is_active is True
@@ -314,7 +314,7 @@ class TestInputBoxKeyHandling:
     def test_key_up_of_tab_deactivates_the_box(self, input_box, key_repeat_off):
         input_box.activate()
 
-        input_box.on_key_up_event(HashableEvent(pygame.KEYUP, key=pygame.K_TAB))
+        input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_TAB))
 
         assert input_box.is_active is False
 
@@ -325,7 +325,7 @@ class TestInputBoxKeyHandling:
         input_box.parent = object()
 
         input_box.on_key_down_event(
-            HashableEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r')
+            KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r')
         )
 
         assert input_box.text == 'sprite.toml'

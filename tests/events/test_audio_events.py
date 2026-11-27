@@ -11,6 +11,7 @@ import pygame
 import pytest
 
 from glitchygames.events import (
+    AudioDeviceEvent,
     AudioEvents,
     AudioEventStubs,
     HashableEvent,
@@ -91,14 +92,14 @@ class TestAudioEventProxy:
 
     def test_on_audio_device_added_event(self):
         game = AudioRecordingScene()
-        event = HashableEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=False)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=False)
         proxy = AudioEventManager.AudioEventProxy(game=game)
         proxy.on_audio_device_added_event(event)
         assert game.audio_events_received == [('added', event)]
 
     def test_on_audio_device_removed_event(self):
         game = AudioRecordingScene()
-        event = HashableEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False)
         proxy = AudioEventManager.AudioEventProxy(game=game)
         proxy.on_audio_device_removed_event(event)
         assert game.audio_events_received == [('removed', event)]
@@ -156,14 +157,14 @@ class TestAudioEvents:
         """Test AudioEventStubs implementation."""
         stub = stub_with_strict_options()
 
-        event = HashableEvent(pygame.AUDIODEVICEADDED, which=1)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1)
         # Silence the "Unhandled Event" log during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
             stub.on_audio_device_added_event(event)
         with pytest.raises(UnhandledEventError):
             stub.on_audio_device_removed_event(
-                HashableEvent(pygame.AUDIODEVICEREMOVED, which=1),
+                AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1),
             )
 
     def test_audio_device_added_event(self):
@@ -171,7 +172,7 @@ class TestAudioEvents:
         scene = AudioRecordingScene()
         manager = AudioEventManager(game=scene)
 
-        event = HashableEvent(pygame.AUDIODEVICEADDED, which=1)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1)
         manager.on_audio_device_added_event(event)
 
         assert scene.audio_events_received == [('added', event)]
@@ -182,7 +183,7 @@ class TestAudioEvents:
         scene = AudioRecordingScene()
         manager = AudioEventManager(game=scene)
 
-        event = HashableEvent(pygame.AUDIODEVICEREMOVED, which=1)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1)
         manager.on_audio_device_removed_event(event)
 
         assert scene.audio_events_received == [('removed', event)]
@@ -195,10 +196,10 @@ class TestAudioEvents:
 
         for device_id in range(5):
             manager.on_audio_device_added_event(
-                HashableEvent(pygame.AUDIODEVICEADDED, which=device_id),
+                AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=device_id),
             )
             manager.on_audio_device_removed_event(
-                HashableEvent(pygame.AUDIODEVICEREMOVED, which=device_id),
+                AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=device_id),
             )
 
         assert len(scene.audio_events_received) == 10  # 5 added + 5 removed
@@ -212,16 +213,16 @@ class TestAudioEvents:
         manager = AudioEventManager(game=scene)
 
         manager.on_audio_device_added_event(
-            HashableEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=True),
+            AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=True),
         )
         manager.on_audio_device_added_event(
-            HashableEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=False),
+            AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=False),
         )
         manager.on_audio_device_removed_event(
-            HashableEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=True),
+            AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=True),
         )
         manager.on_audio_device_removed_event(
-            HashableEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False),
+            AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False),
         )
 
         assert [(kind, event.iscapture) for kind, event in scene.audio_events_received] == [
@@ -265,7 +266,7 @@ class TestAudioEventFlow:
         """Test that unhandled audio events fall back to stubs and cause UnhandledEventError."""
         stub = stub_with_strict_options()
 
-        event = HashableEvent(pygame.AUDIODEVICEADDED, which=1)
+        event = AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1)
 
         # Silence the "Unhandled Event" log during testing
         mocker.patch('glitchygames.events.base.LOG.error')
@@ -287,10 +288,10 @@ class TestAudioEventFlow:
         manager = AudioEventManager(game=scene)
 
         manager.on_audio_device_added_event(
-            HashableEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=True),
+            AudioDeviceEvent(pygame.AUDIODEVICEADDED, which=1, iscapture=True),
         )
         manager.on_audio_device_removed_event(
-            HashableEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False),
+            AudioDeviceEvent(pygame.AUDIODEVICEREMOVED, which=1, iscapture=False),
         )
 
 

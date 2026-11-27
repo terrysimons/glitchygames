@@ -15,7 +15,12 @@ import pygame
 import pytest
 
 from glitchygames.effects.shake import ShakeTarget
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+)
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import capture_stream_states, reset_streams
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
@@ -421,15 +426,13 @@ def test_replay_arguments_rebuild_the_neighborhood_through_json():
 
 def test_unused_pad_events_are_handled():
     """Sticks and hats on the neighborhood raise nothing, even with unhandled events on."""
-    from glitchygames.events.base import HashableEvent
-
     scene = neighborhood()
 
     scene.on_controller_axis_motion_event(
-        HashableEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
+        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
     )
     scene.on_joy_hat_motion_event(
-        HashableEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
+        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
     )
 
 
@@ -1368,13 +1371,15 @@ def pad_button(scene: NeighborhoodScene, *, instance_id: int, button: int, joyst
     """Press a pad button on the controller layer, or the joystick layer."""
     if joystick:
         scene.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, instance_id=instance_id, joy=instance_id, button=button
             )
         )
     else:
         scene.on_controller_button_down_event(
-            HashableEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=button)
+            ControllerButtonEvent(
+                pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=button
+            )
         )
 
 

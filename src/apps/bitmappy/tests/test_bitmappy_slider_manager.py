@@ -381,7 +381,7 @@ class TestSliderEvents:
 class TestCommitSliderTextBoxes:
     """Test committing typed text when a slider's text box loses focus (a click elsewhere)."""
 
-    CLICK = events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=1)
+    CLICK = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(1, 1), button=1)
 
     @staticmethod
     def _activate_with_text(slider, text):
@@ -506,7 +506,7 @@ class TestInteraction:
 
     def test_text_input_returns_false_when_no_text_box_active(self, editor):
         """No active text box means the key is not consumed."""
-        key_event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_1, unicode='1')
+        key_event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_1, unicode='1')
 
         assert editor.slider_manager.handle_slider_text_input(key_event) is False
 
@@ -515,7 +515,7 @@ class TestInteraction:
         slider = editor.alpha_slider
         slider.text_sprite.is_active = True
         slider.text_sprite.text = ''
-        key_event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_7, unicode='7', mod=0)
+        key_event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_7, unicode='7', mod=0)
 
         result = editor.slider_manager.handle_slider_text_input(key_event)
 
@@ -529,7 +529,7 @@ class TestInteraction:
         slider.original_value = 33
         slider.text_sprite.is_active = True
         slider.text_sprite.text = '1'
-        key_event = events.HashableEvent(pygame.KEYDOWN, key=pygame.K_ESCAPE, unicode='', mod=0)
+        key_event = events.KeyEvent(pygame.KEYDOWN, key=pygame.K_ESCAPE, unicode='', mod=0)
 
         result = editor.slider_manager.handle_slider_text_input(key_event)
 
@@ -713,7 +713,7 @@ def real_editor(screen, mocker):
 def _click(editor, position: tuple[int, int]) -> None:
     """Press the left mouse button on the editor at a screen position."""
     editor.on_left_mouse_button_down_event(
-        events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
+        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
     )
 
 
@@ -723,7 +723,7 @@ def _type_into_text_box(editor, slider, text: str) -> None:
     assert slider.text_sprite.is_active is True
     for character in text:
         editor.on_key_down_event(
-            events.HashableEvent(
+            events.KeyEvent(
                 pygame.KEYDOWN,
                 key=pygame.key.key_code(character),
                 unicode=character,

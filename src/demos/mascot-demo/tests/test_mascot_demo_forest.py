@@ -16,7 +16,7 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.world import position_world_sprites
 from mascot_demo import forest
@@ -65,14 +65,14 @@ def hold(*scancodes: int) -> None:
     )
 
 
-def tab_down() -> HashableEvent:
+def tab_down() -> KeyEvent:
     """Return a key down event for Tab.
 
     Returns:
         The event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
+    return KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def scene_on(size: tuple[int, int]) -> mascot_demo.Game:

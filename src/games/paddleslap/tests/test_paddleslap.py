@@ -16,6 +16,13 @@ import pytest
 
 import paddleslap
 from glitchygames.collision.layers import get_sprite_collision_rect
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    KeyEvent,
+)
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.game_objects.ball import (
@@ -650,14 +657,14 @@ def test_bundled_demo_exists_and_is_small():
     assert PADDLESLAP_DEMO_PATH.stat().st_size < 100_000
 
 
-def key_at(*, key: int, scancode: int) -> HashableEvent:
+def key_at(*, key: int, scancode: int) -> KeyEvent:
     """Return a key press reporting ``key`` at physical position ``scancode`` (another layout).
 
     Returns:
         The KEYDOWN event.
 
     """
-    return HashableEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
+    return KeyEvent(pygame.KEYDOWN, key=key, scancode=scancode, mod=0, unicode='')
 
 
 class TestPositionalKeys:
@@ -1123,12 +1130,12 @@ class TestPaddleslapGamepads:
         game = Game(options={**PADDLESLAP_TEST_OPTIONS, 'input_mode': 'controller'})
 
         game.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_UP, instance_id=0
             )
         )
         game.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 axis=pygame.CONTROLLER_AXIS_LEFTY,
                 value=-32767,
@@ -1139,7 +1146,7 @@ class TestPaddleslapGamepads:
         assert game.p2_actions.is_held('up')
 
         game.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_UP, instance_id=0
             )
         )
@@ -1149,12 +1156,12 @@ class TestPaddleslapGamepads:
         game = Game(options={**PADDLESLAP_TEST_OPTIONS, 'input_mode': 'joystick'})
 
         game.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_UP, joy=0, instance_id=0
             )
         )
         game.on_joy_axis_motion_event(
-            HashableEvent(
+            JoyAxisEvent(
                 pygame.JOYAXISMOTION,
                 axis=pygame.CONTROLLER_AXIS_LEFTY,
                 value=-1.0,
@@ -1166,7 +1173,7 @@ class TestPaddleslapGamepads:
         assert game.p2_actions.is_held('up')
 
         game.on_joy_button_up_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_UP, joy=0, instance_id=0
             )
         )
@@ -1178,7 +1185,7 @@ def test_a_space_release_without_its_press_neither_pauses_nor_quits():
     game = Game(options=dict(PADDLESLAP_TEST_OPTIONS))
 
     game.on_key_up_event(
-        HashableEvent(pygame.KEYUP, key=pygame.K_SPACE, scancode=pygame.KSCAN_SPACE, mod=0)
+        KeyEvent(pygame.KEYUP, key=pygame.K_SPACE, scancode=pygame.KSCAN_SPACE, mod=0)
     )
 
     assert game.next_scene is None

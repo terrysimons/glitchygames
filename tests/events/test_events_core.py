@@ -85,12 +85,12 @@ class TestHashableEvent:
     def test_hashable_event_initialization(self):
         """Test HashableEvent initialization with various parameters."""
         # Test basic initialization
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
         assert event.type == pygame.KEYDOWN
         assert event['key'] == pygame.K_SPACE
 
         # Test with multiple attributes
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100), extra='test')
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100), extra='test')
         assert event.type == pygame.MOUSEBUTTONDOWN
         assert event['button'] == 1
         assert event['pos'] == (100, 100)
@@ -98,7 +98,7 @@ class TestHashableEvent:
 
     def test_hashable_event_dict_property(self):
         """The dict property is a read-only view of the type and fields."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL)
         event_dict = event.dict
         assert isinstance(event_dict, Mapping)
         assert event_dict == {
@@ -112,7 +112,7 @@ class TestHashableEvent:
 
     def test_hashable_event_item_access(self):
         """Test HashableEvent item access methods."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(200, 200), rel=(10, 10))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(200, 200), rel=(10, 10))
 
         # Test __getitem__
         assert event['pos'] == (200, 200)
@@ -129,7 +129,7 @@ class TestHashableEvent:
 
     def test_hashable_event_length(self):
         """Test HashableEvent length."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
         # The type and the fields, nothing else
         assert len(event) == MIN_ATTRIBUTES_2
 
@@ -137,7 +137,7 @@ class TestHashableEvent:
 
     def test_hashable_event_clear(self):
         """clear() is refused: the event keeps its fields."""
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
 
         with pytest.raises(TypeError, match='immutable'):
             event.clear()
@@ -145,7 +145,7 @@ class TestHashableEvent:
 
     def test_hashable_event_copy(self):
         """Test HashableEvent copy method."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL)
         event_copy = event.copy()
 
         assert event_copy['key'] == pygame.K_SPACE
@@ -162,9 +162,9 @@ class TestHashableEvent:
 
     def test_hashable_event_hash(self):
         """Test HashableEvent hash functionality."""
-        event1 = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
-        event2 = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
-        event3 = HashableEvent(pygame.KEYDOWN, key=pygame.K_RETURN)
+        event1 = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event2 = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event3 = KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN)
 
         # Same events should have same hash
         assert hash(event1) == hash(event2)
@@ -177,7 +177,7 @@ class TestHashableEvent:
 
     def test_hashable_event_getstate_setstate(self):
         """Test HashableEvent __getstate__ and __setstate__ methods."""
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
 
         # Test __getstate__
         state = event.__getstate__()
@@ -262,18 +262,18 @@ class TestHashableEventHasKey:
 
     def test_has_key_returns_true_for_existing_attribute(self):
         """has_key should return True for attributes set at construction."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
         assert event.has_key('pos') is True
         assert event.has_key('rel') is True
 
     def test_has_key_returns_true_for_type_attribute(self):
         """has_key should return True for the 'type' attribute."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         assert event.has_key('type') is True
 
     def test_has_key_returns_false_for_missing_attribute(self):
         """has_key should return False for attributes that were never set."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20))
         assert event.has_key('nonexistent_key') is False
 
     def test_has_key_after_with_fields(self):
@@ -313,19 +313,19 @@ class TestHashableEventUpdate:
 
     def test_with_fields_keeps_the_class_and_the_field_order(self):
         """The copy is the same class, its fields in the original's order, new ones last."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         changed = event.with_fields(mod=pygame.KMOD_SHIFT, unicode='A')
         assert type(changed) is KeyEvent
         assert list(changed) == ['type', 'key', 'mod', 'unicode']
 
     def test_with_fields_accepts_the_unchanged_type(self):
         """Naming the same type is allowed; the copy equals the original."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         assert event.with_fields(type=pygame.KEYDOWN) == event
 
     def test_with_fields_refuses_another_type(self):
         """An event's type cannot change: the class follows from it."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         with pytest.raises(TypeError, match='type cannot change'):
             event.with_fields(type=pygame.KEYUP)
 
@@ -335,13 +335,13 @@ class TestHashableEventKeys:
 
     def test_keys_includes_type(self):
         """keys() should include 'type' in the returned keys."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         event_keys = event.keys()
         assert 'type' in event_keys
 
     def test_keys_includes_all_constructor_attributes(self):
         """keys() should include all attributes passed at construction."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
         event_keys = list(event.keys())
         assert 'pos' in event_keys
         assert 'rel' in event_keys
@@ -358,13 +358,13 @@ class TestHashableEventValues:
 
     def test_values_contains_event_type(self):
         """values() should contain the event type integer."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         event_values = list(event.values())
         assert pygame.KEYDOWN in event_values
 
     def test_values_contains_constructor_attribute_values(self):
         """values() should contain the values passed at construction."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20))
         event_values = list(event.values())
         assert (10, 20) in event_values
 
@@ -374,7 +374,7 @@ class TestHashableEventIdentity:
 
     def test_an_event_holds_only_its_type_and_fields(self):
         """No bookkeeping (such as a stored hash) appears among the event's attributes."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0)
 
         assert list(event) == ['type', 'key', 'mod']
         assert len(event) == 3
@@ -382,8 +382,10 @@ class TestHashableEventIdentity:
 
     def test_an_event_filled_in_by_with_fields_equals_one_built_whole(self):
         """Equal content means equal events with equal hashes, however they were built."""
-        built_whole = HashableEvent(pygame.MOUSEMOTION, pos=(1, 2), rel=(0, 0), buttons=(0, 0, 0))
-        filled_in = HashableEvent(pygame.MOUSEMOTION).with_fields(
+        built_whole = MouseMotionEvent(
+            pygame.MOUSEMOTION, pos=(1, 2), rel=(0, 0), buttons=(0, 0, 0)
+        )
+        filled_in = MouseMotionEvent(pygame.MOUSEMOTION).with_fields(
             pos=(1, 2), rel=(0, 0), buttons=(0, 0, 0)
         )
 
@@ -392,8 +394,8 @@ class TestHashableEventIdentity:
 
     def test_events_differing_only_in_a_value_hash_differently(self):
         """The hash covers the values, not only the attribute names."""
-        here = HashableEvent(pygame.MOUSEMOTION, pos=(1, 2))
-        there = HashableEvent(pygame.MOUSEMOTION, pos=(9, 9))
+        here = MouseMotionEvent(pygame.MOUSEMOTION, pos=(1, 2))
+        there = MouseMotionEvent(pygame.MOUSEMOTION, pos=(9, 9))
 
         assert hash(here) != hash(there)
 
@@ -433,11 +435,11 @@ class TestHashableEventIdentity:
 
     def test_a_changed_copy_hashes_like_one_built_with_the_change(self):
         """with_fields's copy hashes by its own content, not the original's cached hash."""
-        original = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        original = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         original_hash = hash(original)
         changed = original.with_fields(key=pygame.K_b)
 
-        assert hash(changed) == hash(HashableEvent(pygame.KEYDOWN, key=pygame.K_b))
+        assert hash(changed) == hash(KeyEvent(pygame.KEYDOWN, key=pygame.K_b))
         assert hash(changed) != original_hash
         assert hash(original) == original_hash
 
@@ -447,20 +449,20 @@ class TestHashableEventEquality:
 
     def test_equal_events_are_equal(self):
         """Two events with the same type and attributes should be equal."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         assert event_a == event_b
 
     def test_different_type_events_are_not_equal(self):
         """Events with different types should not be equal."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
-        event_b = HashableEvent(pygame.KEYUP, key=pygame.K_a)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event_b = KeyEvent(pygame.KEYUP, key=pygame.K_a)
         assert event_a != event_b
 
     def test_different_attribute_values_are_not_equal(self):
         """Events with different attribute values should not be equal."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_b)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_b)
         assert event_a != event_b
 
     def test_different_attribute_keys_are_not_equal(self):
@@ -471,14 +473,14 @@ class TestHashableEventEquality:
 
     def test_ne_returns_true_for_unequal_events(self):
         """__ne__ should return True for events that differ."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
-        event_b = HashableEvent(pygame.KEYUP, key=pygame.K_a)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event_b = KeyEvent(pygame.KEYUP, key=pygame.K_a)
         assert (event_a != event_b) is True
 
     def test_ne_returns_false_for_equal_events(self):
         """__ne__ should return False for identical events."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         assert (event_a != event_b) is False
 
     def test_event_equals_itself(self):
@@ -488,7 +490,7 @@ class TestHashableEventEquality:
 
     def test_comparison_with_a_non_event_is_not_implemented(self):
         """Python then falls back to identity, so an event never equals a plain dict."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         assert event.__eq__({'type': pygame.KEYDOWN, 'key': pygame.K_a}) is NotImplemented
         assert event != {'type': pygame.KEYDOWN, 'key': pygame.K_a}
 
@@ -511,24 +513,24 @@ class TestHashableEventStringRepresentations:
 
     def test_repr_contains_class_name(self):
         """__repr__ should include the class name: the type's class, or HashableEvent."""
-        assert repr(HashableEvent(pygame.KEYDOWN, key=pygame.K_a)).startswith('KeyEvent(')
+        assert repr(KeyEvent(pygame.KEYDOWN, key=pygame.K_a)).startswith('KeyEvent(')
         assert repr(HashableEvent(pygame.USEREVENT, score=1)).startswith('HashableEvent(')
 
     def test_repr_contains_attributes(self):
         """__repr__ should include attribute information."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         representation = repr(event)
         assert 'type' in representation
         assert 'key' in representation
 
     def test_str_contains_class_name(self):
         """__str__ should include the class name: the type's class, or HashableEvent."""
-        assert str(HashableEvent(pygame.KEYDOWN, key=pygame.K_a)).startswith('KeyEvent(')
+        assert str(KeyEvent(pygame.KEYDOWN, key=pygame.K_a)).startswith('KeyEvent(')
         assert str(HashableEvent(pygame.USEREVENT, score=1)).startswith('HashableEvent(')
 
     def test_str_matches_repr(self):
         """__str__ and __repr__ should produce the same output."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
         assert str(event) == repr(event)
 
 
@@ -537,7 +539,7 @@ class TestHashableEventMappingAccess:
 
     def test_hashable_event_get_reads_attributes(self):
         """HashableEvent.get answers from the event's attributes (BUGS.md #88)."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL)
 
         assert event.get('mod', 0) == pygame.KMOD_CTRL
         assert event.get('key') == pygame.K_c
@@ -546,7 +548,7 @@ class TestHashableEventMappingAccess:
 
     def test_hashable_event_in_tests_attributes(self):
         """`in` on a HashableEvent tests the event's attributes (BUGS.md #88)."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_c)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_c)
 
         assert 'key' in event
         assert 'type' in event
@@ -557,7 +559,7 @@ class TestHashableEventMappingAccess:
 
     def test_hashable_event_keys_iteration_and_items_agree(self):
         """keys(), iteration and items() all list the event's attributes (BUGS.md #88)."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(1, 2), rel=(3, 4))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(1, 2), rel=(3, 4))
 
         assert {'type', 'pos', 'rel'} <= set(event.keys())
         assert list(event) == list(event.keys())
@@ -578,13 +580,13 @@ class TestHashableEventGetSetContains:
 
     def test_getitem_retrieves_constructor_attribute(self):
         """__getitem__ should retrieve attributes set at construction."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         assert event['key'] == pygame.K_a
         assert event['mod'] == 0
 
     def test_getitem_retrieves_type(self):
         """__getitem__ should retrieve the 'type' attribute."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         assert event['type'] == pygame.KEYDOWN
 
     def test_getitem_raises_keyerror_for_missing_key(self):
@@ -602,20 +604,20 @@ class TestHashableEventGetSetContains:
 
     def test_setitem_of_an_existing_attribute_is_refused(self):
         """__setitem__ raises; the attribute keeps its value."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         with pytest.raises(TypeError, match='immutable'):
             event['key'] = pygame.K_b
         assert event['key'] == pygame.K_a
 
     def test_contains_tests_attributes(self):
         """The 'in' operator tests the event's attributes (it raised before BUGS.md #88)."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20))
         assert 'pos' in event
         assert 'nonexistent_key' not in event
 
     def test_has_key_agrees_with_contains(self):
         """has_key() answers as the 'in' operator does."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20))
         assert event.has_key('pos') is True
         assert event.has_key('nonexistent_key') is False
 
@@ -625,7 +627,7 @@ class TestHashableEventMiscMethods:
 
     def test_len_counts_all_internal_attributes(self):
         """__len__ should count all internal attributes including type and hash."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         length = len(event)
         # Should include type, key, mod, and the private __hash attribute
         assert length >= 3
@@ -647,7 +649,7 @@ class TestHashableEventMiscMethods:
 
     def test_copy_returns_dict_copy(self):
         """copy() should return a shallow copy as a HashableEvent."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         copied = event.copy()
         assert isinstance(copied, HashableEvent)
         assert hasattr(copied, 'key')
@@ -655,27 +657,27 @@ class TestHashableEventMiscMethods:
 
     def test_hash_is_consistent(self):
         """hash() should return a consistent value for the same event."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         hash_value_first = hash(event)
         hash_value_second = hash(event)
         assert hash_value_first == hash_value_second
 
     def test_hash_same_for_same_type_and_content(self):
         """Events with the same type and attribute values have the same hash."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
-        event_b = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event_b = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         assert hash(event_a) == hash(event_b)
 
     def test_hash_differs_for_different_types(self):
         """Events with different types should typically have different hashes."""
-        event_a = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
-        event_b = HashableEvent(pygame.KEYUP, key=pygame.K_a)
+        event_a = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event_b = KeyEvent(pygame.KEYUP, key=pygame.K_a)
         # Different types should produce different hashes
         assert hash(event_a) != hash(event_b)
 
     def test_dict_property_returns_internal_dict(self):
         """Dict property should return the internal __dict__."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         event_dict = event.dict
         assert event_dict['type'] == pygame.KEYDOWN
         assert event_dict['key'] == pygame.K_a
@@ -683,7 +685,7 @@ class TestHashableEventMiscMethods:
 
     def test_hashable_event_usable_as_dict_key(self):
         """HashableEvent should be usable as a dictionary key."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         test_dict = {event: 'test_value'}
         assert test_dict[event] == 'test_value'
 
@@ -693,21 +695,21 @@ class TestHashableEventCopyAndPickle:
 
     def test_shallow_copy(self):
         """__copy__ should return a new HashableEvent with the same attributes."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         copied_event = copy.copy(event)
         assert copied_event['key'] == pygame.K_a
         assert copied_event['mod'] == 0
 
     def test_deep_copy(self):
         """__deepcopy__ should return a new HashableEvent (delegates to __copy__)."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2))
         deep_copied_event = copy.deepcopy(event)
         assert deep_copied_event['pos'] == (10, 20)
         assert deep_copied_event['rel'] == (1, 2)
 
     def test_reduce_returns_tuple(self):
         """__reduce__ should return a picklable tuple."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         reduced = event.__reduce__()
         assert isinstance(reduced, tuple)
         # The event's own class: a KEYDOWN is a KeyEvent however it was built
@@ -723,7 +725,7 @@ class TestHashableEventCopyAndPickle:
         __reduce__ rebuilt the event without its type and __setstate__ hashed a dict, so
         unpickling raised TypeError.
         """
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
 
         # What pickle.loads does with what pickle.dumps took from __reduce__
         rebuild, arguments, state = event.__reduce__()
@@ -740,7 +742,7 @@ class TestHashableEventCopyAndPickle:
     def test_setstate_replaces_the_events_attributes(self):
         """__setstate__ makes the event the one the state describes, hash included."""
         event = HashableEvent(pygame.USEREVENT, stale='gone')
-        expected_event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        expected_event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
 
         event.__setstate__({'type': pygame.KEYDOWN, 'key': pygame.K_a, 'mod': 0})
 
@@ -754,7 +756,7 @@ class TestHashableEventWithVariousTypes:
 
     def test_mouse_motion_event(self):
         """HashableEvent should work with MOUSEMOTION type."""
-        event = HashableEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(5, -3), buttons=(1, 0, 0))
+        event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 200), rel=(5, -3), buttons=(1, 0, 0))
         assert event.type == pygame.MOUSEMOTION
         assert event.pos == (100, 200)
         assert event.rel == (5, -3)
@@ -762,7 +764,7 @@ class TestHashableEventWithVariousTypes:
 
     def test_keyboard_event(self):
         """HashableEvent should work with KEYDOWN type."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL, unicode=' ')
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=pygame.KMOD_CTRL, unicode=' ')
         assert event.type == pygame.KEYDOWN
         assert event.key == pygame.K_SPACE
         assert event.mod == pygame.KMOD_CTRL
@@ -946,7 +948,7 @@ class TestEventManager:
         """EventProxy.unhandled_event logs its caller, the source, the event and the trigger."""
         event_source = EventSource()
         proxy = EventManager.EventProxy(event_source)
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         with caplog.at_level(logging.DEBUG, logger='game.events'):
             proxy.unhandled_event(event=event, trigger='test_trigger')
@@ -1347,7 +1349,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event raises when no_unhandled_events is True."""
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': True})
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         # Should raise UnhandledEventError immediately (no logging before raise)
         with pytest.raises(UnhandledEventError):
@@ -1357,7 +1359,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event raises UnhandledEventError when enabled."""
         game = GameWithOptions(options={'debug_events': False, 'no_unhandled_events': True})
 
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         # Should raise UnhandledEventError
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
@@ -1368,7 +1370,7 @@ class TestEventSystemUtilities:
         game_without_options = object()
         mock_log = mocker.patch('glitchygames.events.base.LOG')
 
-        unhandled_event(game_without_options, HashableEvent(pygame.KEYDOWN, key=pygame.K_a))
+        unhandled_event(game_without_options, KeyEvent(pygame.KEYDOWN, key=pygame.K_a))
 
         assert mock_log.mock_calls == []
 
@@ -1376,7 +1378,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event with missing options."""
         game = GameWithOptions(options={})  # Missing options
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
         unhandled_event(game, event_to_report)
@@ -1388,7 +1390,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event with debug_events=True logs once per event type."""
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': False})
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
 
@@ -1405,7 +1407,7 @@ class TestEventSystemUtilities:
     def test_each_context_logs_an_unhandled_event_type_once(self, caplog):
         """--debug-events logs each type once per context: a second game logs its own (C17)."""
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': False})
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
         with caplog.at_level(logging.WARNING, logger='game.events'):
             with EngineContext(name='first').active():
                 unhandled_event(game, event_to_report)
@@ -1422,7 +1424,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event with debug_events=None logs error about missing option."""
         game = GameWithOptions(options={'debug_events': None, 'no_unhandled_events': False})
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
         unhandled_event(game, event_to_report)
@@ -1435,7 +1437,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event with both options False does not log."""
         game = GameWithOptions(options={'debug_events': False, 'no_unhandled_events': False})
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
         unhandled_event(game, event_to_report)
@@ -1451,7 +1453,7 @@ class TestEventSystemUtilities:
         unhandled (MOUSEMOTION) pays no slot read per event.
         """
         game = GameWithOptions(options={'debug_events': False, 'no_unhandled_events': False})
-        event_to_report = HashableEvent(pygame.MOUSEMOTION, pos=(1, 2), rel=(0, 0), buttons=())
+        event_to_report = MouseMotionEvent(pygame.MOUSEMOTION, pos=(1, 2), rel=(0, 0), buttons=())
         context_lookup = mocker.spy(events_base, 'current_context')
 
         unhandled_event(game, event_to_report)
@@ -1462,7 +1464,7 @@ class TestEventSystemUtilities:
         """Test unhandled_event logs error when no_unhandled_events is None."""
         game = GameWithOptions(options={'debug_events': False, 'no_unhandled_events': None})
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
         unhandled_event(game, event_to_report)
@@ -1479,7 +1481,7 @@ class TestEventSystemUtilities:
         """
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': False})
 
-        event_to_report = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event_to_report = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         mock_log = mocker.patch('glitchygames.events.base.LOG')
         unhandled_event(game, event_to_report)
@@ -1492,7 +1494,7 @@ class TestEventSystemUtilities:
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': True})
 
         # Use a proper HashableEvent instead of Mock
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE)
 
         # Should raise UnhandledEventError (no_unhandled_events takes precedence)
         with pytest.raises(UnhandledEventError, match='Unhandled event'):
@@ -1601,7 +1603,7 @@ class TestEventSystemEdgeCases:
         handler = proxy.some_unknown_handler
         assert callable(handler)
         # Call handler; should not raise
-        handler(event=HashableEvent(pygame.KEYDOWN, key=pygame.K_a), trigger=None)
+        handler(event=KeyEvent(pygame.KEYDOWN, key=pygame.K_a), trigger=None)
 
 
 class TestTypedEventClasses:
@@ -1655,7 +1657,7 @@ class TestTypedEventClasses:
         event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
         assert type(event) is KeyEvent
-        assert event == HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        assert event == KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
     def test_a_family_class_builds_its_subclass_for_a_subclass_type(self):
         """WindowEvent(pygame.WINDOWMOVED) is a WindowGeometryEvent, as the base would build."""
@@ -1670,7 +1672,7 @@ class TestTypedEventClasses:
         event = GameKeyEvent(pygame.KEYUP, key=pygame.K_a)
 
         assert type(event) is GameKeyEvent
-        assert event == HashableEvent(pygame.KEYUP, key=pygame.K_a)
+        assert event == KeyEvent(pygame.KEYUP, key=pygame.K_a)
 
     def test_a_games_own_subclass_holds_its_custom_type(self):
         """A subclass of HashableEvent for a custom type is built as itself."""
@@ -1699,7 +1701,7 @@ class TestTypedEventClasses:
 
     def test_an_event_built_as_the_base_equals_its_class_built_directly(self):
         """Equality and hashing are by type and fields, never by Python class."""
-        through_base = HashableEvent(pygame.MOUSEMOTION, pos=(4, 5))
+        through_base = MouseMotionEvent(pygame.MOUSEMOTION, pos=(4, 5))
         direct = MouseMotionEvent(pygame.MOUSEMOTION, pos=(4, 5))
 
         assert through_base == direct
@@ -1711,7 +1713,7 @@ class TestTypedEventClasses:
 
         A field a test leaves out is simply absent.
         """
-        event = HashableEvent(pygame.MOUSEBUTTONDOWN, pos=(3, 4))
+        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(3, 4))
 
         assert event.pos == (3, 4)
         assert 'button' not in event
@@ -1754,7 +1756,7 @@ class TestHashableEventImmutability:
     )
     def test_every_mutator_raises_and_changes_nothing(self, mutation):
         """Each mutator raises TypeError naming with_fields; the event and its hash stay."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         original_hash = hash(event)
 
         with pytest.raises(
@@ -1763,30 +1765,30 @@ class TestHashableEventImmutability:
             mutation(event)
 
         assert dict(event) == {'type': pygame.KEYDOWN, 'key': pygame.K_a}
-        assert hash(event) == original_hash == hash(HashableEvent(pygame.KEYDOWN, key=pygame.K_a))
+        assert hash(event) == original_hash == hash(KeyEvent(pygame.KEYDOWN, key=pygame.K_a))
 
     def test_or_builds_a_changed_copy(self):
         """Or-ing changes into an event is with_fields(**changes) (UserDict's own | raised)."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
         changed = event | {'key': pygame.K_b, 'mod': 0}
 
-        assert changed == HashableEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0)
+        assert changed == KeyEvent(pygame.KEYDOWN, key=pygame.K_b, mod=0)
         assert type(changed) is KeyEvent
         assert event.key == pygame.K_a
 
     def test_reflected_or_adds_only_missing_fields(self):
         """Mapping | event keeps the event's own fields and adds the mapping's others."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
 
         combined = {'key': pygame.K_z, 'mod': 0} | event
 
-        assert combined == HashableEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
+        assert combined == KeyEvent(pygame.KEYDOWN, key=pygame.K_a, mod=0)
         assert type(combined) is KeyEvent
 
     def test_or_with_a_non_mapping_is_not_implemented(self):
         """| with anything but a mapping is left to Python (TypeError)."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         assert event.__or__(3) is NotImplemented
         assert event.__ror__(3) is NotImplemented
         with pytest.raises(TypeError):
@@ -1798,7 +1800,7 @@ class TestHashableEventCachedHash:
 
     def test_the_cached_hash_is_never_a_field(self):
         """After hashing, iteration, len, dict(), keys, the state and JSON hold only fields."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_SPACE, mod=0)
         hash(event)
         fields = {'type': pygame.KEYDOWN, 'key': pygame.K_SPACE, 'mod': 0}
 
@@ -1826,7 +1828,7 @@ class TestHashableEventCachedHash:
 
     def test_a_pickled_copy_hashes_by_its_own_content(self):
         """The cache is not pickled: the copy computes the same hash from its fields."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         original_hash = hash(event)
 
         restored = pickle_round_trip(event)
@@ -1836,7 +1838,7 @@ class TestHashableEventCachedHash:
 
     def test_a_with_fields_copy_starts_without_a_cached_hash(self):
         """with_fields never carries the original's hash into the changed copy."""
-        event = HashableEvent(pygame.KEYDOWN, key=pygame.K_a)
+        event = KeyEvent(pygame.KEYDOWN, key=pygame.K_a)
         hash(event)
 
         unchanged_copy = event.with_fields()
@@ -1845,7 +1847,7 @@ class TestHashableEventCachedHash:
         assert unchanged_copy._content_hash is None
         assert changed_copy._content_hash is None
         assert hash(unchanged_copy) == hash(event)
-        assert hash(changed_copy) == hash(HashableEvent(pygame.KEYDOWN, key=pygame.K_b))
+        assert hash(changed_copy) == hash(KeyEvent(pygame.KEYDOWN, key=pygame.K_b))
 
     def test_setstate_clears_the_cached_hash(self):
         """An event given another state hashes by that state, not by a hash it cached."""
@@ -1895,7 +1897,7 @@ class TestHashableEventJson:
         """A pygame Window is not JSON: it is written as None, as a replay serves it."""
         window = pygame.Window(size=(8, 8), hidden=True)
         try:
-            event = HashableEvent(pygame.WINDOWSHOWN, window=window)
+            event = WindowEvent(pygame.WINDOWSHOWN, window=window)
 
             assert event.to_json() == {'type': pygame.WINDOWSHOWN, 'attributes': {'window': None}}
             assert HashableEvent.from_json(event.to_json()).window is None
@@ -1914,11 +1916,11 @@ class TestHashableEventJson:
         event = HashableEvent.from_json(record)
 
         assert type(event) is KeyEvent
-        assert event == HashableEvent(pygame.KEYDOWN, key=pygame.K_a, window=None)
+        assert event == KeyEvent(pygame.KEYDOWN, key=pygame.K_a, window=None)
 
     def test_from_json_on_a_class_builds_the_types_class(self):
         """KeyEvent.from_json builds a KeyEvent; a mismatched class is refused."""
-        description = HashableEvent(pygame.KEYUP, key=pygame.K_a).to_json()
+        description = KeyEvent(pygame.KEYUP, key=pygame.K_a).to_json()
 
         assert type(KeyEvent.from_json(description)) is KeyEvent
         with pytest.raises(ValueError, match='MouseMotionEvent cannot hold'):

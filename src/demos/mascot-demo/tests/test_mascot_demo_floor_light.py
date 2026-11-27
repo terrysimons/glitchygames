@@ -26,7 +26,7 @@ import pygame
 import pytest
 
 import mascot_demo
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import point_identity
@@ -531,7 +531,7 @@ def test_the_f_key_turns_the_floor_light_off_and_on(
     scene: mascot_demo.Game, mocker: MockerFixture
 ) -> None:
     """F leaves the patch in place but unlit (its stored pixels), F again lights it again."""
-    event = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
+    event = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
     patch = the_patch(scene)
     light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
     assert patch.lighting is not None

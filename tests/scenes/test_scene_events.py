@@ -43,26 +43,26 @@ class RecordingScene(Scene):
         super().on_fps_event(event)
 
 
-def _key_down(key: int) -> events.HashableEvent:
+def _key_down(key: int) -> events.KeyEvent:
     """Return a real KEYDOWN event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYDOWN, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
 
-def _key_up(key: int) -> events.HashableEvent:
+def _key_up(key: int) -> events.KeyEvent:
     """Return a real KEYUP event for the key, with its US QWERTY scancode.
 
     Returns:
         events.HashableEvent: The event.
 
     """
-    return events.HashableEvent(
+    return events.KeyEvent(
         pygame.KEYUP, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
@@ -120,7 +120,7 @@ class TestSceneEvents:
         scene1 = RecordingScene()
         manager.switch_to_scene(scene1)
         assert manager.active_scene == scene1
-        motion = events.HashableEvent(
+        motion = events.MouseMotionEvent(
             pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2), buttons=(0, 0, 0)
         )
 
@@ -184,7 +184,7 @@ class TestSceneEvents:
         manager = self.scene_manager
         scene = CustomScene()
         manager.switch_to_scene(scene)
-        wheel = events.HashableEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
+        wheel = events.MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
 
         manager.on_mouse_wheel_event(wheel)
 

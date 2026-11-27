@@ -24,7 +24,7 @@ import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import HashableEvent, KeyboardEvents, MouseEvents
+from glitchygames.events import KeyboardEvents, MouseEvents, MouseMotionEvent
 from glitchygames.lighting import scene as scene_lighting_module
 from glitchygames.lighting.lights import DirectionalLight, LightSet
 from glitchygames.lighting.scene import SpriteLighting, default_lighting_settings
@@ -4820,7 +4820,7 @@ def test_every_input_handler_of_an_animated_sprite_is_silent():
     None raises, even where unhandled events raise (``--no-unhandled-events``, on in every test).
     """
     sprite = AnimatedSprite(groups=pygame.sprite.LayeredDirty())
-    event = HashableEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0), buttons=(0, 0, 0))
+    event = MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 0), rel=(0, 0), buttons=(0, 0, 0))
     handler_names = sorted(MouseEvents.__abstractmethods__ | KeyboardEvents.__abstractmethods__)
 
     for name in handler_names:

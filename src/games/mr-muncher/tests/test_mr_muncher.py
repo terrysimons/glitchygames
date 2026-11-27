@@ -21,6 +21,15 @@ import mr_muncher
 from glitchygames.audio.live import LiveAudio
 from glitchygames.camera import Camera2D
 from glitchygames.display_mode import set_display_mode
+from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    JoyAxisEvent,
+    JoyButtonEvent,
+    JoyHatEvent,
+    KeyEvent,
+    WindowEvent,
+)
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
@@ -153,8 +162,8 @@ def _tick(scene: MrMuncherScene, *, seconds: float) -> None:
         scene.dt_tick(FRAME_SECONDS)
 
 
-def _key_event(event_type: int, key: int) -> HashableEvent:
-    return HashableEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+def _key_event(event_type: int, key: int) -> KeyEvent:
+    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
 
 
 def _press(scene: MrMuncherScene, key: int) -> None:
@@ -456,7 +465,7 @@ class TestInput:
 
     def test_losing_focus_pauses_but_not_once_the_game_is_over(self, scene, mocker):
         pause = mocker.spy(scene, 'pause')
-        focus_lost = HashableEvent(pygame.WINDOWFOCUSLOST, window=None)
+        focus_lost = WindowEvent(pygame.WINDOWFOCUSLOST, window=None)
         scene.on_window_focus_lost_event(focus_lost)
         pause.assert_called_once_with()
         assert isinstance(scene.next_scene, PauseScene)
@@ -466,7 +475,7 @@ class TestInput:
         assert scene.next_scene is None
 
     def test_joystick_buttons_steer_and_start_pauses(self, scene):
-        dpad_up = HashableEvent(
+        dpad_up = JoyButtonEvent(
             pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
         )
         scene.player.wanted_direction = None
@@ -474,13 +483,13 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.UP
         scene.on_joy_button_up_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONUP, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
             )
         )
         assert scene.next_scene is None
         scene.on_joy_button_down_event(
-            HashableEvent(
+            JoyButtonEvent(
                 pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_START
             )
         )
@@ -488,7 +497,7 @@ class TestInput:
 
     def test_a_joystick_stick_steers(self, scene):
         scene.on_joy_axis_motion_event(
-            HashableEvent(
+            JoyAxisEvent(
                 pygame.JOYAXISMOTION,
                 instance_id=0,
                 joy=0,
@@ -511,14 +520,14 @@ class TestInput:
     )
     def test_a_joystick_hat_steers(self, scene, value, direction):
         scene.on_joy_hat_motion_event(
-            HashableEvent(pygame.JOYHATMOTION, instance_id=0, joy=0, hat=0, value=value)
+            JoyHatEvent(pygame.JOYHATMOTION, instance_id=0, joy=0, hat=0, value=value)
         )
         assert scene.player.wanted_direction is direction
 
     def test_controller_mode_steers_with_the_dpad_and_stick(self, save_directory):
         scene = MrMuncherScene(options={'input_mode': 'controller'})
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN,
                 instance_id=0,
                 button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
@@ -527,12 +536,12 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.DOWN
         scene.on_controller_button_up_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN
             )
         )
         scene.on_controller_axis_motion_event(
-            HashableEvent(
+            ControllerAxisEvent(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=0,
                 axis=pygame.CONTROLLER_AXIS_LEFTY,
@@ -542,7 +551,7 @@ class TestInput:
         _tick(scene, seconds=FRAME_SECONDS)
         assert scene.player.wanted_direction is Direction.UP
         scene.on_controller_button_down_event(
-            HashableEvent(
+            ControllerButtonEvent(
                 pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_START
             )
         )

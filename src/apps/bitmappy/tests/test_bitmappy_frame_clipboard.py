@@ -111,7 +111,7 @@ def press_control(editor: BitmapEditorScene, *, key: int) -> None:
 
     """
     editor.on_key_down_event(
-        events.HashableEvent(
+        events.KeyEvent(
             pygame.KEYDOWN,
             key=key,
             mod=pygame.KMOD_CTRL,

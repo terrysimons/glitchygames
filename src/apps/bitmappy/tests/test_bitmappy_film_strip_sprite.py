@@ -29,14 +29,14 @@ STRIP_WIDTH = 400
 STRIP_HEIGHT = 120
 
 
-def left_click_event(position: tuple[int, int]) -> events.HashableEvent:
+def left_click_event(position: tuple[int, int]) -> events.MouseButtonEvent:
     """Build a real left MOUSEBUTTONDOWN event.
 
     Returns:
         The event.
 
     """
-    return events.HashableEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
+    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def make_strip_sprite(*, with_animation: bool = True) -> FilmStripSprite:

@@ -29,7 +29,7 @@ import pygame
 import pytest
 
 import mascot_demo
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import LightSet, lights_for_sprite
@@ -107,7 +107,7 @@ OTHER_SEED = 20261126
 # Frames of flight the path tests compare: 20 seconds at 0.1 s
 FLIGHT_FRAMES = 200
 # The flight key, and its labels as the demo words them
-G_EVENT = HashableEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_G)
+G_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_G)
 FLYING_LABEL = 'G: fireflies flying'
 STANDING_LABEL = 'G: fireflies still'
 # The recorded run with the flight key: G on frame 2, an emote on the last scripted frame

@@ -19,8 +19,13 @@ import pygame._sdl2.controller
 import pytest
 
 from glitchygames.events import (
+    ControllerAxisEvent,
+    ControllerButtonEvent,
+    ControllerDeviceAddedEvent,
+    ControllerDeviceEvent,
     ControllerEvents,
     ControllerEventStubs,
+    ControllerTouchpadEvent,
     HashableEvent,
     UnhandledEventError,
 )
@@ -218,7 +223,7 @@ class TestControllerEventProxyMethods:
         """Axis motion event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
         manager.on_controller_axis_motion_event(event)
 
         assert _received(scene) == [('axis_motion', event)]
@@ -228,7 +233,7 @@ class TestControllerEventProxyMethods:
         """Button down event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
         manager.on_controller_button_down_event(event)
 
         assert _received(scene) == [('button_down', event)]
@@ -238,7 +243,7 @@ class TestControllerEventProxyMethods:
         """Button up event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
         manager.on_controller_button_up_event(event)
 
         assert _received(scene) == [('button_up', event)]
@@ -252,7 +257,9 @@ class TestControllerEventProxyMethods:
         manager = ControllerEventManager(game=scene)
         assert manager.controllers == {}
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test-guid')
+        event = ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test-guid'
+        )
         manager.on_controller_device_added_event(event)
 
         assert 0 in manager.controllers
@@ -271,7 +278,9 @@ class TestControllerEventProxyMethods:
         manager = ControllerEventManager(game=scene)
         tracked = manager.controllers[0]
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test-guid')
+        event = ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test-guid'
+        )
         manager.on_controller_device_added_event(event)
 
         assert manager.controllers[0] is tracked
@@ -282,7 +291,7 @@ class TestControllerEventProxyMethods:
         manager, scene = _manager_with_controller()
 
         # A remapped event carries the instance id (pygame's event docs)
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=0)
         manager.on_controller_device_remapped_event(event)
 
         assert _received(scene) == [('device_remapped', event)]
@@ -291,7 +300,7 @@ class TestControllerEventProxyMethods:
         """Device removed event should forward to proxy, then delete it."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
         manager.on_controller_device_removed_event(event)
 
         assert _received(scene) == [('device_removed', event)]
@@ -301,7 +310,7 @@ class TestControllerEventProxyMethods:
         """Device removed for unknown instance_id should not crash or reach the game."""
         manager, scene = _manager_without_controllers()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=999)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=999)
         manager.on_controller_device_removed_event(event)
 
         assert _received(scene) == []
@@ -310,7 +319,7 @@ class TestControllerEventProxyMethods:
         """Touchpad down event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADDOWN,
             touchpad=0,
             finger=0,
@@ -326,7 +335,7 @@ class TestControllerEventProxyMethods:
         """Touchpad motion event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADMOTION,
             touchpad=0,
             finger=0,
@@ -342,7 +351,7 @@ class TestControllerEventProxyMethods:
         """Touchpad up event should be routed to the correct controller proxy."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADUP,
             touchpad=0,
             finger=0,
@@ -375,7 +384,7 @@ class TestControllerEventProxyDirectMethods:
         """Axis motion should update internal state and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=12345)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=12345)
         proxy.on_controller_axis_motion_event(event)
 
         assert proxy._axes[0] == 12345
@@ -385,7 +394,7 @@ class TestControllerEventProxyDirectMethods:
         """Button down should set button state to 1 and forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=2)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=2)
         proxy.on_controller_button_down_event(event)
 
         assert proxy._buttons[2] == 1
@@ -396,7 +405,7 @@ class TestControllerEventProxyDirectMethods:
         proxy, scene = _create_proxy()
         buttons_before = list(proxy._buttons)
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=-1)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=-1)
         proxy.on_controller_button_down_event(event)
 
         assert _received(scene) == []
@@ -407,7 +416,7 @@ class TestControllerEventProxyDirectMethods:
         proxy, scene = _create_proxy()
 
         original_length = len(proxy._buttons)
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=original_length + 5)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=original_length + 5)
         proxy.on_controller_button_down_event(event)
 
         assert len(proxy._buttons) > original_length
@@ -421,7 +430,7 @@ class TestControllerEventProxyDirectMethods:
         # First press button down
         proxy._buttons[2] = 1
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=2)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=2)
         proxy.on_controller_button_up_event(event)
 
         assert proxy._buttons[2] == 0
@@ -431,7 +440,7 @@ class TestControllerEventProxyDirectMethods:
         """Button up with negative button index should return early."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=-1)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=-1)
         proxy.on_controller_button_up_event(event)
 
         assert _received(scene) == []
@@ -441,7 +450,7 @@ class TestControllerEventProxyDirectMethods:
         proxy, scene = _create_proxy()
 
         original_length = len(proxy._buttons)
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=original_length + 3)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=original_length + 3)
         proxy.on_controller_button_up_event(event)
 
         assert len(proxy._buttons) > original_length
@@ -452,7 +461,9 @@ class TestControllerEventProxyDirectMethods:
         """Device added should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test')
+        event = ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=0, guid='test'
+        )
         proxy.on_controller_device_added_event(event)
 
         assert _received(scene) == [('device_added', event)]
@@ -461,7 +472,7 @@ class TestControllerEventProxyDirectMethods:
         """Device remapped should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, device_index=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, device_index=0)
         proxy.on_controller_device_remapped_event(event)
 
         assert _received(scene) == [('device_remapped', event)]
@@ -470,7 +481,7 @@ class TestControllerEventProxyDirectMethods:
         """Device removed should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
         proxy.on_controller_device_removed_event(event)
 
         assert _received(scene) == [('device_removed', event)]
@@ -479,7 +490,9 @@ class TestControllerEventProxyDirectMethods:
         """Touchpad down should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADDOWN, touchpad=0, finger=0, x=50, y=50)
+        event = ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADDOWN, touchpad=0, finger=0, x=50, y=50
+        )
         proxy.on_controller_touchpad_down_event(event)
 
         assert _received(scene) == [('touchpad_down', event)]
@@ -488,7 +501,9 @@ class TestControllerEventProxyDirectMethods:
         """Touchpad motion should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADMOTION, touchpad=0, finger=0, x=60, y=60)
+        event = ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADMOTION, touchpad=0, finger=0, x=60, y=60
+        )
         proxy.on_controller_touchpad_motion_event(event)
 
         assert _received(scene) == [('touchpad_motion', event)]
@@ -497,7 +512,9 @@ class TestControllerEventProxyDirectMethods:
         """Touchpad up should forward to game."""
         proxy, scene = _create_proxy()
 
-        event = HashableEvent(pygame.CONTROLLERTOUCHPADUP, touchpad=0, finger=0, x=70, y=70)
+        event = ControllerTouchpadEvent(
+            pygame.CONTROLLERTOUCHPADUP, touchpad=0, finger=0, x=70, y=70
+        )
         proxy.on_controller_touchpad_up_event(event)
 
         assert _received(scene) == [('touchpad_up', event)]
@@ -624,7 +641,7 @@ class TestControllerEvents:
         # The stub reads the options unhandled_event checks from itself
         stub.options = dict(NO_UNHANDLED_EVENTS_OPTIONS)  # type: ignore[attr-defined]
 
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5)
 
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
@@ -635,7 +652,7 @@ class TestControllerEvents:
         """Test controller axis motion event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
         manager.on_controller_axis_motion_event(event)
 
         assert len(_received(scene)) == 1
@@ -646,7 +663,7 @@ class TestControllerEvents:
         """Test controller button down event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
         manager.on_controller_button_down_event(event)
 
         assert len(_received(scene)) == 1
@@ -656,7 +673,7 @@ class TestControllerEvents:
         """Test controller button up event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
+        event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
         manager.on_controller_button_up_event(event)
 
         assert len(_received(scene)) == 1
@@ -668,7 +685,7 @@ class TestControllerEvents:
         scene = ControllerRecordingScene()
         manager = ControllerEventManager(game=scene)
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0)
+        event = ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=0)
         manager.on_controller_device_added_event(event)
 
         assert len(_received(scene)) == 1
@@ -678,7 +695,7 @@ class TestControllerEvents:
         """Test controller device removed event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=0)
         manager.on_controller_device_removed_event(event)
 
         assert len(_received(scene)) == 1
@@ -688,7 +705,7 @@ class TestControllerEvents:
         """Test controller device remapped event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=0)
+        event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=0)
         manager.on_controller_device_remapped_event(event)
 
         assert len(_received(scene)) == 1
@@ -698,7 +715,7 @@ class TestControllerEvents:
         """Test controller touchpad down event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADDOWN, touchpad=0, finger=0, x=100, y=100, instance_id=0
         )
         manager.on_controller_touchpad_down_event(event)
@@ -711,7 +728,7 @@ class TestControllerEvents:
         """Test controller touchpad motion event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADMOTION, touchpad=0, finger=0, x=100, y=100, instance_id=0
         )
         manager.on_controller_touchpad_motion_event(event)
@@ -724,7 +741,7 @@ class TestControllerEvents:
         """Test controller touchpad up event handling."""
         manager, scene = _manager_with_controller()
 
-        event = HashableEvent(
+        event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADUP, touchpad=0, finger=0, x=100, y=100, instance_id=0
         )
         manager.on_controller_touchpad_up_event(event)
@@ -739,7 +756,9 @@ class TestControllerEvents:
 
         axis_values = [-1.0, -0.5, 0.0, 0.5, 1.0]
         for value in axis_values:
-            event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=value, instance_id=0)
+            event = ControllerAxisEvent(
+                pygame.CONTROLLERAXISMOTION, axis=0, value=value, instance_id=0
+            )
             manager.on_controller_axis_motion_event(event)
 
         assert [received.value for _kind, received in _received(scene)] == axis_values
@@ -770,11 +789,11 @@ class TestControllerEvents:
 
         for button in controller_buttons:
             manager.on_controller_button_down_event(
-                HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0)
+                ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0)
             )
             assert manager.controllers[0]._buttons[button] is True
             manager.on_controller_button_up_event(
-                HashableEvent(pygame.CONTROLLERBUTTONUP, button=button, instance_id=0)
+                ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=button, instance_id=0)
             )
             assert manager.controllers[0]._buttons[button] is False
 
@@ -797,7 +816,9 @@ class TestControllerEvents:
         ]
 
         for axis in controller_axes:
-            event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=axis, value=0.5, instance_id=0)
+            event = ControllerAxisEvent(
+                pygame.CONTROLLERAXISMOTION, axis=axis, value=0.5, instance_id=0
+            )
             manager.on_controller_axis_motion_event(event)
 
         assert [received.axis for _kind, received in _received(scene)] == controller_axes
@@ -872,7 +893,7 @@ class TestControllerEventFlow:
         scene = Scene(options=dict(NO_UNHANDLED_EVENTS_OPTIONS))
         manager = ControllerEventManager(game=scene)
 
-        event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
+        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
 
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
@@ -891,9 +912,11 @@ class TestControllerEventFlow:
         """Test ControllerEventManager in isolation: each event reaches the game in order."""
         manager, scene = _manager_with_controller()
 
-        axis_event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0)
-        down_event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
-        up_event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
+        axis_event = ControllerAxisEvent(
+            pygame.CONTROLLERAXISMOTION, axis=0, value=0.5, instance_id=0
+        )
+        down_event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=0, instance_id=0)
+        up_event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=0, instance_id=0)
         manager.on_controller_axis_motion_event(axis_event)
         manager.on_controller_button_down_event(down_event)
         manager.on_controller_button_up_event(up_event)
@@ -1070,7 +1093,7 @@ class TestControllerDevicesDoor:
         manager.game = ControllerRecordingScene()
 
         manager.on_controller_device_removed_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
         )
 
         assert registry.joystick_for_instance(instance_id=7) is None
@@ -1119,8 +1142,10 @@ class TestControllersKeyedByInstanceId:
         scene = ControllerRecordingScene()
         manager = ControllerEventManager(game=scene)
 
-        axis_event = HashableEvent(pygame.CONTROLLERAXISMOTION, axis=0, value=10, instance_id=7)
-        button_event = HashableEvent(pygame.CONTROLLERBUTTONDOWN, button=1, instance_id=7)
+        axis_event = ControllerAxisEvent(
+            pygame.CONTROLLERAXISMOTION, axis=0, value=10, instance_id=7
+        )
+        button_event = ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=1, instance_id=7)
         manager.on_controller_axis_motion_event(axis_event)
         manager.on_controller_button_down_event(button_event)
 
@@ -1133,11 +1158,13 @@ class TestControllersKeyedByInstanceId:
         scene = ControllerRecordingScene()
         manager = ControllerEventManager(game=scene)
 
-        added_event = HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g')
+        added_event = ControllerDeviceAddedEvent(
+            pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g'
+        )
         manager.on_controller_device_added_event(added_event)
-        button_event = HashableEvent(pygame.CONTROLLERBUTTONUP, button=2, instance_id=9)
+        button_event = ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=2, instance_id=9)
         manager.on_controller_button_up_event(button_event)
-        touch_event = HashableEvent(
+        touch_event = ControllerTouchpadEvent(
             pygame.CONTROLLERTOUCHPADDOWN, touchpad=0, finger=0, x=0.5, y=0.5, instance_id=9
         )
         manager.on_controller_touchpad_down_event(touch_event)
@@ -1157,7 +1184,7 @@ class TestControllersKeyedByInstanceId:
         scene = ControllerRecordingScene()
         manager = ControllerEventManager(game=scene)
 
-        remapped_event = HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=7)
+        remapped_event = ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=7)
         manager.on_controller_device_remapped_event(remapped_event)
 
         assert _received(scene) == [('device_remapped', remapped_event)]
@@ -1167,7 +1194,7 @@ class TestControllersKeyedByInstanceId:
         manager, scene = _manager_without_controllers()
 
         manager.on_controller_device_remapped_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=3)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMAPPED, instance_id=3)
         )
 
         assert _received(scene) == []
@@ -1178,7 +1205,7 @@ class TestControllersKeyedByInstanceId:
         scene = ControllerRecordingScene()
         manager = ControllerEventManager(game=scene)
         manager.on_controller_device_removed_event(
-            HashableEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
+            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
         )
         # Plugged in again: SDL gives it instance id 8 at device index 0
         registry.add_descriptors(
@@ -1189,10 +1216,10 @@ class TestControllersKeyedByInstanceId:
         )
 
         manager.on_controller_device_added_event(
-            HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g')
+            ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g')
         )
         manager.on_controller_axis_motion_event(
-            HashableEvent(pygame.CONTROLLERAXISMOTION, axis=1, value=5, instance_id=8)
+            ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, axis=1, value=5, instance_id=8)
         )
 
         assert list(manager.controllers) == [8]
@@ -1217,7 +1244,7 @@ class TestControllersKeyedByInstanceId:
 
         with caplog.at_level('WARNING', logger='game.controllers'):
             manager.on_controller_device_added_event(
-                HashableEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g')
+                ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, guid='g')
             )
 
         assert manager.controllers == {}
