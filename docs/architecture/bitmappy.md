@@ -422,7 +422,9 @@ flowchart TD
     RENDER --> FM
 ```
 
-The canvas redraws only when it is marked dirty: an idle frame redraws nothing, and mouse
+The canvas redraws only when it is marked dirty: `AnimatedCanvasSprite.force_redraw` repaints
+it and marks it dirty, so every repaint (holding M, O, the onion fader) reaches the screen; an idle
+frame redraws nothing, and mouse
 motion over the canvas marks it dirty only when the hovered pixel changes (or the mouse enters or
 leaves the canvas), for its hover outline. A drag writes each painted
 pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
@@ -437,7 +439,8 @@ onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: every frame 
 marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too.
 While M is held, transparency shows as magenta instead of the checkerboard
 (`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
-`checkerboard_surface` reads): each press and release redraws the canvas once and marks the color
+`checkerboard_surface` reads): each press and release repaints the canvas (twice in its frame:
+the handler's repaint, then the canvas's own update repainting what is marked) and marks the color
 well and film strips for redrawing; a lost window focus shows the checkerboard again. To time the
 editor's frames (idle, hovering, clicking, dragging, hovering with two onion frames and holding M,
 on a typical and a translucent-heavy 64x64 sprite), run `scripts/benchmark_bitmappy_editor_loop.py`;

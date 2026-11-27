@@ -453,7 +453,7 @@ class _RunningEditor(RunningEditor):
     def open_file(self, path: Path) -> None:
         """Open a sprite as File > Load does (the opened file's handler), then run a frame."""
         self.scene.load_opened_file(path)
-        self.run_frame()
+        self.settle()
 
     def drop_file(self, path: Path) -> None:
         """Drop a file on the canvas, as from the desktop, then run a frame.
@@ -477,7 +477,9 @@ class _RunningEditor(RunningEditor):
         self.run_frame()
 
     def press_o(self) -> None:
+        """Press O, then let the editor go idle (what O changed is on the screen by then)."""
         self.press_key(pygame.K_o)
+        self.settle()
 
     def select_frame(self, frame_index: int) -> None:
         """Show a frame on the canvas, as selecting it in the film strip does, then run a frame.
@@ -501,20 +503,24 @@ class _RunningEditor(RunningEditor):
         return {frame for frame, marked in state.items() if marked}
 
     def onion_pixels_shown(self) -> int:
-        """Count the canvas pixels the onion layers change (the canvas drawn without them)."""
-        shown = pygame.image.tobytes(self.scene.canvas.image, 'RGBA')
+        """Count the screen pixels over the canvas the onion layers change.
+
+        The screen, not the canvas's image: a repaint that never reaches the screen shows nothing.
+        The comparison is the canvas drawn without onion layers, through the same redraw.
+        """
+        shown = self.canvas_screen_bytes()
         onion = get_onion_skinning_manager()
         saved = onion.global_onion_skinning_enabled
         onion.global_onion_skinning_enabled = False
         self.scene.canvas.force_redraw()
-        self.run_frame()
-        plain = pygame.image.tobytes(self.scene.canvas.image, 'RGBA')
+        self.settle()
+        plain = self.canvas_screen_bytes()
         onion.global_onion_skinning_enabled = saved
         self.scene.canvas.force_redraw()
-        self.run_frame()
+        self.settle()
         return sum(
-            shown[index : index + 4] != plain[index : index + 4]
-            for index in range(0, len(shown), 4)
+            shown[index : index + 3] != plain[index : index + 3]
+            for index in range(0, len(shown), 3)
         )
 
 
@@ -595,6 +601,30 @@ class TestOpeningASpriteInTheEditor:
         editor.run_frame()
 
         assert get_onion_skinning_manager().onion_skinning_enabled == {editor.animation: {0: False}}
+
+    def test_o_changes_the_screen_and_o_again_changes_it_back(self, running_editor):
+        """What O shows or hides reaches the screen, not only the canvas's image."""
+        editor = running_editor
+        editor.open_file(FLAME)
+        with_layers = editor.canvas_screen_bytes()
+
+        editor.press_o()
+        without_layers = editor.canvas_screen_bytes()
+        editor.press_o()
+
+        assert without_layers != with_layers
+        assert editor.canvas_screen_bytes() == with_layers
+
+    def test_the_onion_fader_changes_the_screen(self, running_editor):
+        """The MasterHUB onion fader's new translucency reaches the screen in its frame."""
+        editor = running_editor
+        editor.open_file(FLAME)
+        half = editor.canvas_screen_bytes()
+
+        editor.scene.set_onion_skin_transparency(1.0)
+        editor.run_frame()
+
+        assert editor.canvas_screen_bytes() != half
 
     def test_o_with_frames_marked_leaves_the_marks(self, running_editor):
         """Off then on again: the loaded sprite's marks are as they were."""

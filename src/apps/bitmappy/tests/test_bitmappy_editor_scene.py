@@ -4073,6 +4073,9 @@ HELD_M_PIXELS = (
     (200, 30, 40, 255),
 )
 KEY_CELL, TRANSLUCENT_CELL, OPAQUE_MAGENTA_CELL, OPAQUE_RED_CELL = range(4)
+# A change made from an event repaints the canvas twice in its frame: the handler's force_redraw,
+# then the canvas's update() repainting what is marked dirty
+REPAINTS_PER_CANVAS_CHANGE = 2
 
 
 class _HeldMEditor(RunningEditor):
@@ -4081,16 +4084,18 @@ class _HeldMEditor(RunningEditor):
     def __init__(self, manager, sprite_file: Path) -> None:
         super().__init__(manager)
         self.scene.load_opened_file(sprite_file)
-        self.run_frame()
+        # Idle frames first: the canvas starts with nothing marked to redraw, so a change shows
+        # on the screen only if it marks the canvas itself
+        self.settle()
         self.canvas = self.scene.canvas
 
     def cell_rgb(self, cell: int) -> tuple[int, int, int]:
-        """The canvas's drawn color inside a cell's top-left check (clear of the grid lines)."""
+        """The color on the screen inside a canvas cell's top-left check (clear of the grid)."""
         canvas = self.canvas
-        x = int(cell * canvas.pixel_width + canvas.pixel_width // 4)
-        y = int(canvas.pixel_height // 4)
-        red, green, blue, _ = canvas.image.get_at((x, y))
-        return (red, green, blue)
+        return self.canvas_screen_rgb(
+            x=int(cell * canvas.pixel_width + canvas.pixel_width // 4),
+            y=int(canvas.pixel_height // 4),
+        )
 
     def color_well_interior_rgb(self) -> tuple[int, int, int]:
         """The color shown on the screen at the top-left of the color well's interior."""
@@ -4150,6 +4155,8 @@ class TestHoldingMShowsTransparencyAsMagenta:
         """Released: the key's cell shows its check and the translucent one blends over it."""
         editor = held_m_editor
         editor.key_down(pygame.K_m)
+        editor.settle()
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
 
         editor.key_up(pygame.K_m)
 
@@ -4164,6 +4171,8 @@ class TestHoldingMShowsTransparencyAsMagenta:
         """A key-up the window never gets (focus lost while held) still ends the magenta."""
         editor = held_m_editor
         editor.key_down(pygame.K_m)
+        editor.settle()
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
 
         editor.run_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
 
@@ -4216,10 +4225,15 @@ class TestHoldingMShowsTransparencyAsMagenta:
         assert backdrops
         assert set(backdrops) == {TRANSPARENCY_MAGENTA}
 
-    def test_each_change_redraws_the_canvas_once_and_a_repeated_key_not_at_all(
+    def test_each_change_redraws_the_canvas_alike_and_a_repeated_key_not_at_all(
         self, held_m_editor, mocker
     ):
-        """M down and M up each redraw the canvas once; a key repeat while held changes nothing."""
+        """M down and M up each repaint the canvas in their frame; a key repeat adds nothing.
+
+        Two repaints each: M's handler repaints and marks the canvas, then the canvas's own
+        update() repaints the marked canvas again before it is drawn. update() cannot tell that
+        mark from one set by a pixel change without intercepting every write to dirty.
+        """
         editor = held_m_editor
         # The frame after a load redraws the canvas once of its own: settle it first
         editor.run_frame()
@@ -4231,9 +4245,9 @@ class TestHoldingMShowsTransparencyAsMagenta:
         after_repeat = redraws.call_count
         editor.key_up(pygame.K_m)
 
-        assert after_down == 1
-        assert after_repeat == 1
-        assert redraws.call_count == 2
+        assert after_down == REPAINTS_PER_CANVAS_CHANGE
+        assert after_repeat == after_down
+        assert redraws.call_count == 2 * REPAINTS_PER_CANVAS_CHANGE
 
     def test_holding_m_changes_no_pixel(self, held_m_editor):
         """The canvas's pixels and the frame's are the same while M is held and after."""

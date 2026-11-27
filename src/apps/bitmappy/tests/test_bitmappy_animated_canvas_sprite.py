@@ -636,6 +636,16 @@ class TestForceRedraw:
         # _make_animated_sprite_with_frames colours frame 1 (50, 30, 20)
         assert _rgb_at(canvas.image, 8, 8) == (50, 30, 20)
 
+    @pytest.mark.parametrize(('dirty_before', 'dirty_after'), [(0, 1), (1, 1), (2, 2)])
+    def test_force_redraw_marks_the_canvas_to_be_drawn(self, mocker, dirty_before, dirty_after):
+        """A repaint is marked dirty, so the display draws it; "always dirty" (2) stays as it is."""
+        canvas, _ = _make_canvas(mocker)
+        canvas.dirty = dirty_before
+
+        canvas.force_redraw()
+
+        assert canvas.dirty == dirty_after
+
 
 class TestUpdate:
     """Test update method."""

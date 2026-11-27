@@ -11,6 +11,7 @@ from glitchygames.color import (
     RGBA_COMPONENT_COUNT,
     TRANSPARENCY_KEY_COLOR,
 )
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.input.state import current_input
 from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
@@ -880,9 +881,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.force_redraw()
 
     def force_redraw(self) -> None:
-        """Force a complete redraw of the canvas."""
-        # Use the interface-based rendering while maintaining existing behavior
+        """Repaint the whole canvas and mark it to be drawn, so the new picture reaches the screen.
+
+        The display draws only sprites marked dirty (LayeredDirty): a repaint left unmarked kept
+        the old picture on the screen whenever nothing else marked the canvas that frame (holding
+        M, O, the onion fader). An "always dirty" mark (2) is kept as it is.
+        """
         self.image = self.canvas_renderer.force_redraw(self)
+        mark_dirty_for_redraw(self)
 
     @override
     def on_left_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:

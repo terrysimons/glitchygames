@@ -18,6 +18,9 @@ import pygame
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+# Idle frames that leave a running editor with nothing marked to redraw
+IDLE_FRAMES = 5
+
 
 class RunningEditor:
     """The running editor: its frame manager and scene, and posting events to a frame."""
@@ -47,6 +50,30 @@ class RunningEditor:
             _key_event(event_type=pygame.KEYDOWN, key=key),
             _key_event(event_type=pygame.KEYUP, key=key),
         )
+
+    def settle(self, frames: int = IDLE_FRAMES) -> None:
+        """Run idle frames, so whatever was marked to redraw has drawn and been cleared."""
+        for _ in range(frames):
+            self.run_frame()
+
+    def canvas_screen_rgb(self, *, x: int, y: int) -> tuple[int, int, int]:
+        """The color on the screen at a point of the canvas (canvas coordinates).
+
+        What the player sees, not the canvas's own image: a canvas repainted but never marked to
+        redraw keeps its old picture on the screen, and only the screen shows that.
+        """
+        canvas = self.scene.canvas
+        red, green, blue, _ = pygame.display.get_surface().get_at((
+            canvas.rect.x + x,
+            canvas.rect.y + y,
+        ))
+        return (red, green, blue)
+
+    def canvas_screen_bytes(self) -> bytes:
+        """The screen's RGB bytes over the canvas's rectangle (what the player sees of it)."""
+        screen = pygame.display.get_surface()
+        area = self.scene.canvas.rect.clip(screen.get_rect())
+        return pygame.image.tobytes(screen.subsurface(area), 'RGB')
 
 
 def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
