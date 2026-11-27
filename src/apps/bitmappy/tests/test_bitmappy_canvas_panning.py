@@ -502,13 +502,15 @@ class TestPanningGesturesInTheRealEditor:
     def test_a_pan_that_ends_where_it_began_records_no_undo_step(self, bitmap_editor):
         """Panning right then left in one gesture changes nothing, so nothing is undoable."""
         paint_pixel(bitmap_editor, x=3, y=3, color=PAINT_RED)
-        undo_steps_before = list(bitmap_editor.undo_redo_manager.frame_undo_stacks['strip_1', 0])
+        # A frame's own stacks are kept by the frame itself
+        frame = bitmap_editor.canvas.animated_sprite.animation_data['strip_1'][0]
+        undo_steps_before = list(bitmap_editor.undo_redo_manager.frame_undo_stacks[frame])
 
         press_key(bitmap_editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
         press_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
         release_key(bitmap_editor, key=pygame.K_LEFT, modifiers=CONTROL_AND_SHIFT)
 
-        assert bitmap_editor.undo_redo_manager.frame_undo_stacks['strip_1', 0] == undo_steps_before
+        assert bitmap_editor.undo_redo_manager.frame_undo_stacks[frame] == undo_steps_before
 
     def test_a_pan_stops_ten_pixels_from_where_it_began(self, bitmap_editor):
         """Steps past ten pixels from the gesture's start are ignored."""
@@ -693,32 +695,11 @@ class TestCanvasPanMethods:
 
         assert real_canvas.pan_session is None
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame idle[5] not found - pixels not replaced'
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame missing[0] not found - pixels not replaced'
-    )
-    def test_replacing_pixels_of_a_missing_frame_is_refused(self, real_canvas, caplog):
-        """A frame that does not exist is left alone, with a warning."""
-        assert real_canvas.replace_frame_pixels(animation='idle', frame_index=5, pixels=[]) is False
-        assert (
-            real_canvas.replace_frame_pixels(animation='missing', frame_index=0, pixels=[]) is False
-        )
-        assert 'not found - pixels not replaced' in caplog.text
-
     def test_replacing_pixels_of_a_frame_not_shown_leaves_the_canvas(self, real_canvas):
         """Another frame's pixels change; the canvas keeps showing its own frame."""
         canvas_pixels_before = list(real_canvas.pixels)
 
-        assert (
-            real_canvas.replace_frame_pixels(
-                animation='idle',
-                frame_index=1,
-                pixels=[BLUE_RGBA] * 6,
-            )
-            is True
-        )
+        real_canvas.replace_frame_pixels(animation='idle', frame_index=1, pixels=[BLUE_RGBA] * 6)
 
         assert real_canvas.animated_sprite.animations['idle'][1].get_pixel_data() == (
             [BLUE_RGBA] * 6
@@ -727,10 +708,35 @@ class TestCanvasPanMethods:
 
 
 class TestCanvasPanCommand:
-    """CanvasPanCommand when its canvas or frame is gone."""
+    """CanvasPanCommand when its canvas or frame is gone, or its frame has moved."""
+
+    def test_undo_acts_on_the_panned_frame_after_a_frame_goes_in_before_it(
+        self, real_canvas, mocker
+    ):
+        """A frame inserted before the panned one: undo restores the panned frame, now at 2."""
+        editor = mocker.Mock(canvas=real_canvas, applying_undo_redo=False)
+        frames = real_canvas.animated_sprite.animation_data['idle']
+        panned, first = frames[1], frames[0]
+        pan_command = CanvasPanCommand(
+            editor,
+            animation='idle',
+            frame=1,
+            old_pixels=[GREEN_RGBA] * 6,
+            new_pixels=[MAGENTA_RGBA] * 6,
+        )
+        assert pan_command.execute() is True
+        inserted = SpriteFrame(pygame.Surface((3, 2), pygame.SRCALPHA))
+        inserted.set_pixel_data([BLUE_RGBA] * 6)
+        frames.insert(0, inserted)
+
+        assert pan_command.undo() is True
+
+        assert panned.get_pixel_data() == [GREEN_RGBA] * 6
+        assert first.get_pixel_data() == [RED_RGBA] * 6
+        assert inserted.get_pixel_data() == [BLUE_RGBA] * 6
 
     @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame idle[7] not found - pixels not replaced'
+        'WARNING', 'bitmappy.history.commands', 'The panned frame is no longer in the sprite'
     )
     def test_redo_on_a_deleted_frame_fails(self, real_canvas, mocker):
         """A pan of a frame that was deleted since cannot be redone."""
@@ -738,10 +744,11 @@ class TestCanvasPanCommand:
         pan_command = CanvasPanCommand(
             editor,
             animation='idle',
-            frame=7,
+            frame=1,
             old_pixels=[RED_RGBA] * 6,
             new_pixels=[MAGENTA_RGBA] * 6,
         )
+        real_canvas.animated_sprite.animation_data['idle'].pop(1)
 
         assert pan_command.execute() is False
 

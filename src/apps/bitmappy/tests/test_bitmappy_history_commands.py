@@ -445,6 +445,33 @@ class TestFramePasteCommand:
         assert frame.duration == pytest.approx(0.5)
         assert editor.canvas.pixels == old_pixels
 
+    def test_undo_acts_on_the_pasted_frame_after_a_frame_goes_in_before_it(self, editor):
+        """A frame inserted before the pasted one: undo restores the pasted frame, now at 2.
+
+        The frame now at 1 (the old frame 0) is left alone.
+        """
+        frames = editor.canvas.animated_sprite.animation_data['idle']
+        pasted_into, old_first = frames[1], frames[0]
+        old_pixels = pasted_into.get_pixel_data()
+        command = FramePasteCommand(
+            editor,
+            animation='idle',
+            frame=1,
+            old_pixels=old_pixels,
+            old_duration=0.5,
+            new_pixels=[BLUE] * (FRAME_WIDTH * FRAME_HEIGHT),
+            new_duration=0.5,
+        )
+        assert command.execute() is True
+        old_first_pixels = old_first.get_pixel_data()
+        frames.insert(0, _make_frame(GREEN))
+
+        assert command.undo() is True
+
+        assert pasted_into.get_pixel_data() == old_pixels
+        assert frames[1] is old_first
+        assert old_first.get_pixel_data() == old_first_pixels
+
     def test_paste_into_other_frame_leaves_canvas_alone(self, editor):
         """Pasting into a frame that is not shown changes only that frame."""
         canvas_pixels_before = list(editor.canvas.pixels)
@@ -481,34 +508,37 @@ class TestFramePasteCommand:
         assert command.execute() is False
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found for frame paste"
+        'WARNING',
+        'bitmappy.history.commands',
+        'The pasted-into frame is no longer in the sprite',
+        count=2,
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', "Frame 3 not found in animation 'idle"
-    )
-    def test_paste_into_unknown_animation_or_frame_fails(self, editor):
-        """A paste aimed at a missing animation or frame index fails."""
-        unknown_animation = FramePasteCommand(
+    def test_paste_into_a_deleted_frame_or_animation_fails(self, editor):
+        """A paste into a frame deleted since, alone or with its animation, fails."""
+        animations = editor.canvas.animated_sprite.animation_data
+        into_a_frame_deleted = FramePasteCommand(
             editor,
-            animation='missing',
+            animation='idle',
+            frame=2,
+            old_pixels=[RED] * 4,
+            old_duration=0.5,
+            new_pixels=[BLUE] * 4,
+            new_duration=0.5,
+        )
+        into_an_animation_deleted = FramePasteCommand(
+            editor,
+            animation='idle',
             frame=0,
             old_pixels=[RED] * 4,
             old_duration=0.5,
             new_pixels=[BLUE] * 4,
             new_duration=0.5,
         )
-        unknown_frame = FramePasteCommand(
-            editor,
-            animation='idle',
-            frame=3,
-            old_pixels=[RED] * 4,
-            old_duration=0.5,
-            new_pixels=[BLUE] * 4,
-            new_duration=0.5,
-        )
 
-        assert unknown_animation.execute() is False
-        assert unknown_frame.execute() is False
+        animations['idle'].pop(2)
+        assert into_a_frame_deleted.execute() is False
+        del animations['idle']
+        assert into_an_animation_deleted.execute() is False
 
     def test_paste_into_canvas_without_dirty_tracking(self, editor):
         """A canvas with no dirty flags still gets the pasted pixels."""

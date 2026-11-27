@@ -1638,13 +1638,13 @@ class TestFramePasteCommandUndoRedo:
         assert abs(mock_frame.duration - 0.3) < 1e-9
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found for frame paste"
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
     )
-    def test_animation_not_found(self, mock_editor):
-        """Returns False when animation is not found."""
+    def test_animation_not_found(self, mock_editor, mocker):
+        """Returns False when the frame's animation was deleted since."""
         from bitmappy.history.commands import FramePasteCommand
 
-        mock_editor.canvas.animated_sprite.animation_data = {}
+        mock_editor.canvas.animated_sprite.animation_data = {'missing': [mocker.Mock()]}
         command = FramePasteCommand(
             editor=mock_editor,
             animation='missing',
@@ -1654,26 +1654,28 @@ class TestFramePasteCommandUndoRedo:
             new_pixels=[],
             new_duration=0.5,
         )
+        mock_editor.canvas.animated_sprite.animation_data = {}
         result = command.execute()
         assert result is False
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', "Frame 5 not found in animation 'default"
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
     )
     def test_frame_index_out_of_range(self, mock_editor, mocker):
-        """Returns False when frame index is out of range."""
+        """Returns False when the frame was deleted since (its index is past the frames)."""
         from bitmappy.history.commands import FramePasteCommand
 
         mock_editor.canvas.animated_sprite.animation_data = {'default': [mocker.Mock()]}
         command = FramePasteCommand(
             editor=mock_editor,
             animation='default',
-            frame=5,
+            frame=0,
             old_pixels=[],
             old_duration=0.1,
             new_pixels=[],
             new_duration=0.5,
         )
+        mock_editor.canvas.animated_sprite.animation_data['default'].pop(0)
         result = command.execute()
         assert result is False
 

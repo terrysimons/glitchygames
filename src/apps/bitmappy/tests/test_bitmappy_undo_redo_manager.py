@@ -172,3 +172,102 @@ class TestFailedCommandsStayInTheHistory:
         manager.undo()
 
         assert 'Error undoing failing command' in caplog.text
+
+
+class _Frame:
+    """A frame: only its identity matters to the manager."""
+
+
+class _Step:
+    """A frame command that does nothing: only where it is kept matters here."""
+
+    description = 'a step'
+
+    def execute(self) -> bool:
+        return True
+
+    def undo(self) -> bool:
+        return True
+
+
+def _following(animations: dict[str, list[_Frame]]) -> UndoRedoManager:
+    manager = UndoRedoManager()
+    manager.follow_frames(frames=lambda: animations)
+    return manager
+
+
+def _changes():
+    """Each way frames move (insert before, delete before, move, rename), as (name, change).
+
+    The change takes the animations and the stepped frame and returns where that frame is now.
+
+    Returns:
+        list: The parameters.
+
+    """
+
+    def insert_before(animations, frame):
+        animations['idle'].insert(0, _Frame())
+        return 'idle', 2
+
+    def delete_before(animations, frame):
+        animations['idle'].pop(0)
+        return 'idle', 0
+
+    def move_to_the_end(animations, frame):
+        animations['idle'].remove(frame)
+        animations['idle'].append(frame)
+        return 'idle', 2
+
+    def rename(animations, frame):
+        animations['walk'] = animations.pop('idle')
+        return 'walk', 1
+
+    return [
+        pytest.param(insert_before, id='insert before'),
+        pytest.param(delete_before, id='delete before'),
+        pytest.param(move_to_the_end, id='move'),
+        pytest.param(rename, id='rename'),
+    ]
+
+
+class TestAFramesStacksFollowTheFrame:
+    """Following the sprite's frames, a frame's stacks are the frame's, wherever it goes."""
+
+    @pytest.mark.parametrize('change', _changes())
+    def test_the_step_is_where_its_frame_is_and_nowhere_else(self, change):
+        """After the change, only the stepped frame's new place has the step to undo."""
+        animations = {'idle': [_Frame(), _Frame(), _Frame()]}
+        manager = _following(animations)
+        stepped = animations['idle'][1]
+        manager.push_frame_command('idle', 1, _Step())
+
+        animation, index = change(animations, stepped)
+
+        assert [
+            (name, place)
+            for name, frames in animations.items()
+            for place in range(len(frames))
+            if manager.can_undo_frame(name, place)
+        ] == [(animation, index)]
+        assert manager.undo_frame(animation, index)
+        assert manager.can_redo_frame(animation, index)
+
+    def test_a_deleted_frame_put_back_has_its_step_again(self):
+        """The same frame object put back (an undone delete) has its own stack again."""
+        animations = {'idle': [_Frame(), _Frame()]}
+        manager = _following(animations)
+        manager.push_frame_command('idle', 1, _Step())
+
+        deleted = animations['idle'].pop(1)
+        assert not manager.can_undo_frame('idle', 0)
+        animations['idle'].insert(1, deleted)
+
+        assert manager.can_undo_frame('idle', 1)
+
+    def test_a_place_with_no_frame_has_nothing_to_undo(self):
+        """Asked about an animation or index the sprite does not have, there is nothing to undo."""
+        manager = _following({'idle': [_Frame()]})
+
+        assert not manager.can_undo_frame('idle', 5)
+        assert not manager.can_undo_frame('missing', 0)

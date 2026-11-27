@@ -519,6 +519,12 @@ all. Undoing a frame selection moves the whole selection (canvas, editor and fil
 `FilmStripCoordinator.select_frame_without_an_undo_step`
 (bugs/2026-11-26-adding-an-animation-took-two-undos.md).
 
+A frame's own undo history (its paints, pans and pastes) belongs to the frame, not to its place:
+`UndoRedoManager.follow_frames` reads an animation and index as the frame object there now, the
+pan and paste commands act on their frame wherever it is, and undoing a frame delete puts the same
+frame back, so inserting, deleting or moving frames, or renaming the animation, never hands one
+frame's history to another (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md).
+
 ## Sprite Load/Save Pipeline
 
 How sprites are loaded from TOML files, saved back, and imported via drag-and-drop. Inside each

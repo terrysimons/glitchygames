@@ -641,6 +641,9 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             'height': new_frame.image.get_height(),
             'pixels': new_frame.pixels.copy(),
             'duration': new_frame.duration,
+            # The frame itself: an undo and redo take out and put back this frame, so its own
+            # history (paints on it) stays with it
+            'frame': new_frame,
         }
         parent_scene.film_strip_operation_tracker.add_frame_added(
             insert_index,
@@ -796,6 +799,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             'hitbox': (
                 tuple(frame_to_remove.hitbox) if frame_to_remove.has_explicit_hitbox else None
             ),
+            # The frame itself: undoing the delete puts this frame back, with its own history
+            'frame': frame_to_remove,
         }
         self.widget.parent_scene.film_strip_operation_tracker.add_frame_deleted(
             frame_index,

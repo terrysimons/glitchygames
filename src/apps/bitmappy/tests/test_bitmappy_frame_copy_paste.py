@@ -407,12 +407,10 @@ class TestFrameCopyPaste:
         assert math.isclose(target_frame.duration, 1.0)
 
     @pytest.mark.expected_log(
-        'WARNING',
-        'bitmappy.history.commands',
-        "Animation 'nonexistent_anim' not found for frame paste",
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
     )
     def test_frame_paste_command_invalid_animation(self):
-        """Test FramePasteCommand with invalid animation."""
+        """A paste into a frame whose animation was deleted since fails."""
         from bitmappy.history.commands import FramePasteCommand
 
         scene = self.create_mock_scene()
@@ -420,9 +418,9 @@ class TestFrameCopyPaste:
         # Set up scene state
         scene.canvas = self._mocker.Mock()
         scene.canvas.animated_sprite = AnimatedSprite()
-        scene.canvas.animated_sprite.animation_data = {}
+        scene.canvas.animated_sprite.animation_data = {'nonexistent_anim': [self._mocker.Mock()]}
 
-        # Test executing a paste command to non-existent animation
+        # A paste made into the animation's frame, which is then deleted with its animation
         command = FramePasteCommand(
             editor=scene,
             animation='nonexistent_anim',
@@ -432,16 +430,17 @@ class TestFrameCopyPaste:
             new_pixels=[(255, 0, 0)] * 64,
             new_duration=1.0,
         )
+        scene.canvas.animated_sprite.animation_data = {}
         result = command.execute()
 
         # Verify failure
         assert result is False
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.commands', "Frame 0 not found in animation 'test_anim"
+        'WARNING', 'bitmappy.history.commands', 'The pasted-into frame is no longer in the sprite'
     )
     def test_frame_paste_command_invalid_frame(self):
-        """Test FramePasteCommand with invalid frame index."""
+        """A paste into a frame deleted since fails."""
         from bitmappy.history.commands import FramePasteCommand
 
         scene = self.create_mock_scene()
@@ -449,11 +448,9 @@ class TestFrameCopyPaste:
         # Set up scene state
         scene.canvas = self._mocker.Mock()
         scene.canvas.animated_sprite = AnimatedSprite()
-        scene.canvas.animated_sprite.animation_data = {
-            'test_anim': [],  # Empty frames list
-        }
+        scene.canvas.animated_sprite.animation_data = {'test_anim': [self._mocker.Mock()]}
 
-        # Test executing a paste command to non-existent frame
+        # A paste made into frame 0, which is then deleted
         command = FramePasteCommand(
             editor=scene,
             animation='test_anim',
@@ -463,6 +460,7 @@ class TestFrameCopyPaste:
             new_pixels=[(255, 0, 0)] * 64,
             new_duration=1.0,
         )
+        scene.canvas.animated_sprite.animation_data['test_anim'].pop(0)
         result = command.execute()
 
         # Verify failure

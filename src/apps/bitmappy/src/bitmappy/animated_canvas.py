@@ -357,24 +357,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         animation: str,
         frame_index: int,
         pixels: Sequence[tuple[int, ...]],
-    ) -> bool:
+    ) -> None:
         """Replace all of a frame's pixels, keeping the canvas and film strips in step.
+
+        The frame is one there now: the canvas's own (a pan in progress) or where a pan command
+        found its frame (``CanvasPanCommand``, which refuses a frame no longer in the sprite).
 
         Args:
             animation: The frame's animation.
             frame_index: The frame's index.
             pixels: The new pixels, row by row.
 
-        Returns:
-            True if the frame exists and was changed, False otherwise.
-
         """
-        frames = self.animated_sprite.animations
-        if animation not in frames or not 0 <= frame_index < len(frames[animation]):
-            self.log.warning('Frame %s[%s] not found - pixels not replaced', animation, frame_index)
-            return False
-
-        frames[animation][frame_index].set_pixel_data(pixels)
+        self.animated_sprite.animation_data[animation][frame_index].set_pixel_data(pixels)
         self.animated_sprite.clear_surface_cache()
 
         if animation == self.current_animation and frame_index == self.current_frame:
@@ -383,7 +378,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         if self.parent_scene:
             self.parent_scene.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
-        return True
 
     def _initialize_canvas_surface(
         self,

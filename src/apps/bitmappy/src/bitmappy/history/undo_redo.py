@@ -15,7 +15,7 @@ from enum import Enum
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Hashable, Mapping, Sequence
 
     from bitmappy.history.commands import UndoRedoCommand
 
@@ -65,6 +65,14 @@ class UndoRedoManager:
     Commands are objects that implement the ``UndoRedoCommand`` protocol
     (``execute()`` and ``undo()`` methods).  The manager pushes and pops
     commands from the undo/redo stacks and invokes the appropriate method.
+
+    A frame's own stacks are asked for by animation name and frame index, but belong to the
+    frame: once the manager follows the edited sprite's frames (``follow_frames``), the index is
+    read as the frame object there now (``_frame_key``), so inserting, deleting or moving frames,
+    or renaming the animation, never hands one frame's history to another, and a deleted frame
+    put back (the same object) has its history again
+    (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md). Without a sprite to
+    follow, a frame's stacks are kept by (animation, index).
     """
 
     def __init__(self, max_history: int = 50) -> None:
@@ -85,14 +93,43 @@ class UndoRedoManager:
         self.is_redoing = False
         self.at_head_of_history = True
 
-        # Frame-specific command stacks for per-frame canvas edits
-        self.frame_undo_stacks: dict[tuple[str, int], list[UndoRedoCommand]] = {}
-        self.frame_redo_stacks: dict[tuple[str, int], list[UndoRedoCommand]] = {}
+        # Frame-specific command stacks for per-frame canvas edits, by frame (``_frame_key``)
+        self.frame_undo_stacks: dict[Hashable, list[UndoRedoCommand]] = {}
+        self.frame_redo_stacks: dict[Hashable, list[UndoRedoCommand]] = {}
+
+        # The edited sprite's frames, by animation, read when a frame's stacks are asked for
+        self._frames_of: Callable[[], Mapping[str, Sequence[Hashable]]] | None = None
 
         # Current frame being edited — used by frame selection tracking
         self.current_frame: tuple[str, int] | None = None
 
         LOG.debug('UndoRedoManager initialized with max_history=%s', max_history)
+
+    # -- Frames -------------------------------------------------------------
+
+    def follow_frames(self, *, frames: Callable[[], Mapping[str, Sequence[Hashable]]]) -> None:
+        """Keep each frame's own stacks with the frame: read an index as the frame there now.
+
+        Args:
+            frames: Returns the edited sprite's frames, by animation, as they are when called
+                (the live lists, so a frame inserted, deleted or moved is seen at once).
+
+        """
+        self._frames_of = frames
+
+    def _frame_key(self, animation: str, frame: int) -> Hashable:
+        """The key of a frame's own stacks: the frame object at that place, when one is there.
+
+        Returns:
+            Hashable: The frame object, or (animation, frame) without a sprite to follow or a
+            frame at that place.
+
+        """
+        if self._frames_of is not None:
+            frames = self._frames_of().get(animation)
+            if frames is not None and 0 <= frame < len(frames):
+                return frames[frame]
+        return (animation, frame)
 
     # -- Query methods ------------------------------------------------------
 
@@ -125,7 +162,7 @@ class UndoRedoManager:
             True if undo is available for this frame, False otherwise.
 
         """
-        frame_key = (animation, frame)
+        frame_key = self._frame_key(animation, frame)
         return (
             frame_key in self.frame_undo_stacks
             and len(self.frame_undo_stacks[frame_key]) > 0
@@ -143,7 +180,7 @@ class UndoRedoManager:
             True if redo is available for this frame, False otherwise.
 
         """
-        frame_key = (animation, frame)
+        frame_key = self._frame_key(animation, frame)
         return (
             frame_key in self.frame_redo_stacks
             and len(self.frame_redo_stacks[frame_key]) > 0
@@ -226,7 +263,7 @@ class UndoRedoManager:
             command: The command to push.
 
         """
-        frame_key = (animation, frame)
+        frame_key = self._frame_key(animation, frame)
 
         if frame_key not in self.frame_undo_stacks:
             self.frame_undo_stacks[frame_key] = []
@@ -341,7 +378,7 @@ class UndoRedoManager:
             True if undo was successful, False otherwise.
 
         """
-        frame_key = (animation, frame)
+        frame_key = self._frame_key(animation, frame)
 
         if frame_key not in self.frame_undo_stacks or not self.frame_undo_stacks[frame_key]:
             LOG.debug('No undo commands available for %s[%s]', animation, frame)
@@ -379,7 +416,7 @@ class UndoRedoManager:
             True if redo was successful, False otherwise.
 
         """
-        frame_key = (animation, frame)
+        frame_key = self._frame_key(animation, frame)
 
         if frame_key not in self.frame_redo_stacks or not self.frame_redo_stacks[frame_key]:
             LOG.debug('No redo commands available for %s[%s]', animation, frame)
@@ -411,9 +448,10 @@ class UndoRedoManager:
     def clear_history(self) -> None:
         """Clear all undo/redo history: the global stacks and every frame's stacks.
 
-        The frame stacks are keyed by animation name and frame index only, so a stroke kept
-        there would be undone (or redone) into any later sprite with the same names
-        (BUGS.md #150). The current frame is kept: it is where the editor is, not a step, and
+        A frame's stacks kept past a new sprite would be undone (or redone) into a later sprite
+        with the same names, when they were kept by animation name and frame index
+        (BUGS.md #150), and a frame no longer in the sprite has nothing left to undo. The current
+        frame is kept: it is where the editor is, not a step, and
         the next frame selection records it as the frame to go back to.
         """
         LOG.debug('Clearing undo/redo history')

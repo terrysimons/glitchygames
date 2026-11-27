@@ -10,7 +10,8 @@ Tests complex scenarios involving:
 """
 
 import hashlib
-from typing import TYPE_CHECKING, cast
+from pathlib import Path
+from typing import cast
 
 import pygame
 import pytest
@@ -22,9 +23,6 @@ from bitmappy.history.operations import (
 )
 from bitmappy.history.undo_redo import UndoRedoManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 
 class _FilmStripCanvasInterface:
@@ -756,3 +754,188 @@ class TestOneFilmStripActionIsOneUndoStep:
             editor.settle()
 
             assert editor.undo_steps() == 0
+
+
+# A frame's own history (a paint, a pan, a paste on it) belongs to the frame, not to its place in
+# the film strip: inserting, deleting, moving frames or renaming the animation never hands one
+# frame's history to another (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md).
+# The sprite is flame.toml, whose frames differ, so a paint undone onto the wrong frame shows.
+
+FLAME = Path(__file__).parents[1] / 'src' / 'bitmappy' / 'resources' / 'sprites' / 'flame.toml'
+# The paint color: no frame of flame.toml has it
+PAINT_COLOR = (1, 2, 3)
+
+
+class _PaintingEditor(_UndoingEditor):
+    """The undoing editor that also paints one pixel and inserts a frame before the first."""
+
+    # The animation and the pixel painted (one where frames 1 and 2 differ)
+    animation: str
+    pixel: int
+
+    def paint_pixel(self) -> None:
+        """Paint the chosen pixel of the selected frame with PAINT_COLOR, by clicking the canvas."""
+        self.scene.apply_color(
+            red=PAINT_COLOR[0], green=PAINT_COLOR[1], blue=PAINT_COLOR[2], alpha=255
+        )
+        canvas = self.scene.canvas
+        column, row = self.pixel % canvas.pixels_across, self.pixel // canvas.pixels_across
+        self.click((
+            canvas.rect.x + column * canvas.pixel_width + canvas.pixel_width // 2,
+            canvas.rect.y + row * canvas.pixel_height + canvas.pixel_height // 2,
+        ))
+
+    def insert_frame_before_the_first(self) -> None:
+        """Click the tab before the strip's first frame (a blank frame goes in at 0)."""
+        sprite = self.strip_sprite(self.animation)
+        (tab,) = [
+            tab
+            for tab in sprite.film_strip_widget.film_tabs
+            if type(tab).__name__ == 'FilmTabWidget' and tab.insertion_type == 'before'
+        ]
+        self.click((sprite.rect.x + tab.rect.centerx, sprite.rect.y + tab.rect.centery))
+
+    def frames(self, animation: str | None = None) -> list[SpriteFrame]:
+        """An animation's frames, in order (the live objects): the painted one by default.
+
+        Returns:
+            list[SpriteFrame]: The frames.
+
+        """
+        return self.scene.canvas.animated_sprite._animations[animation or self.animation]
+
+    def painted(self, frame: SpriteFrame) -> bool:
+        """Whether a frame has the paint at the chosen pixel.
+
+        Returns:
+            bool: True when it does.
+
+        """
+        return tuple(frame.get_pixel_data()[self.pixel])[:3] == PAINT_COLOR
+
+
+@pytest.fixture
+def middle_frame_painted(tmp_path):
+    """flame.toml open, its frame 1 painted at a pixel where frames 1 and 2 differ.
+
+    Yields:
+        tuple: The editor, the painted frame and the frame after it.
+
+    """
+    with running_editor_manager() as manager:
+        editor = _PaintingEditor(manager)
+        editor.files_directory = tmp_path
+        editor.settle()
+        editor.scene.load_opened_file(FLAME)
+        editor.settle()
+        editor.animation = next(iter(editor.scene.canvas.animated_sprite._animations))
+        one, two = editor.frames()[1].get_pixel_data(), editor.frames()[2].get_pixel_data()
+        editor.pixel = next(index for index, (a, b) in enumerate(zip(one, two)) if a != b)
+        editor.click_frame(animation=editor.animation, frame=1)
+        editor.paint_pixel()
+        painted, after = editor.frames()[1], editor.frames()[2]
+        assert editor.painted(painted)
+        assert not editor.painted(after)
+        yield editor, painted, after
+
+
+def _delete_frame_one(editor: _PaintingEditor) -> None:
+    # What the delete confirmation dialog calls when the user confirms
+    editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 1)
+    editor.settle()
+
+
+class TestAFramesOwnHistoryFollowsTheFrame:
+    """A paint is undone on the frame it was made on, wherever that frame is now."""
+
+    @pytest.mark.draws_frames
+    def test_deleting_the_painted_frame_hands_its_paint_to_no_other_frame(
+        self, middle_frame_painted
+    ):
+        """Delete frame 1, select the frame now at 1 and Ctrl+Z: it is not given frame 1's undo.
+
+        That frame has nothing of its own to undo, so the Ctrl+Z undoes the click, and the next
+        the delete; the restored frame keeps its own history, so a Ctrl+Z on it takes its paint
+        back.
+        """
+        editor, painted, after = middle_frame_painted
+        after_before = list(after.get_pixel_data())
+
+        _delete_frame_one(editor)
+        editor.click_frame(animation=editor.animation, frame=1)
+        assert editor.frames()[1] is after
+        editor.press_with_control(pygame.K_z)
+
+        assert list(after.get_pixel_data()) == after_before
+        editor.press_with_control(pygame.K_z)
+        assert editor.frames()[1] is painted
+        assert editor.painted(painted)
+        editor.click_frame(animation=editor.animation, frame=1)
+        editor.press_with_control(pygame.K_z)
+        assert not editor.painted(painted)
+        assert list(after.get_pixel_data()) == after_before
+
+    @pytest.mark.draws_frames
+    def test_a_frame_inserted_before_the_painted_one_takes_none_of_its_undo(
+        self, middle_frame_painted
+    ):
+        """Insert a frame at 0: the frame now at 1 (the old frame 0) has nothing to undo.
+
+        The painted frame, now at 2, still has its paint to undo.
+        """
+        editor, painted, _after = middle_frame_painted
+        editor.insert_frame_before_the_first()
+        assert editor.frames()[2] is painted
+
+        editor.click_frame(animation=editor.animation, frame=1)
+        assert not editor.scene.undo_redo_manager.can_undo_frame(editor.animation, 1)
+        editor.click_frame(animation=editor.animation, frame=2)
+        editor.press_with_control(pygame.K_z)
+
+        assert not editor.painted(painted)
+
+    @pytest.mark.draws_frames
+    def test_a_moved_frame_keeps_its_paint_to_undo(self, middle_frame_painted):
+        """Move the painted frame to 0 (the editor's frame move): Ctrl+Z on it there undoes it."""
+        from bitmappy.history.commands import FrameReorderCommand
+
+        editor, painted, _after = middle_frame_painted
+        assert FrameReorderCommand(editor.scene, 1, 0, editor.animation).execute()
+        editor.settle()
+        assert editor.frames()[0] is painted
+
+        editor.click_frame(animation=editor.animation, frame=1)
+        assert not editor.scene.undo_redo_manager.can_undo_frame(editor.animation, 1)
+        editor.click_frame(animation=editor.animation, frame=0)
+        editor.press_with_control(pygame.K_z)
+
+        assert not editor.painted(painted)
+
+    @pytest.mark.draws_frames
+    def test_renaming_the_animation_keeps_its_frames_paint_to_undo(self, middle_frame_painted):
+        """Rename the animation: Ctrl+Z on the painted frame under its new name undoes it."""
+        editor, painted, _after = middle_frame_painted
+        editor.scene.film_strip_coordinator.on_animation_rename(editor.animation, 'renamed')
+        editor.settle()
+        editor.click_frame(animation='renamed', frame=1)
+
+        editor.press_with_control(pygame.K_z)
+
+        assert not editor.painted(painted)
+
+    @pytest.mark.draws_frames
+    def test_the_restored_frames_undone_paint_shows_on_the_screen(self, middle_frame_painted):
+        """Delete frame 1, undo the delete, select it and Ctrl+Z: the screen shows the old color."""
+        editor, painted, _after = middle_frame_painted
+        _delete_frame_one(editor)
+        editor.press_with_control(pygame.K_z)
+        editor.click_frame(animation=editor.animation, frame=1)
+        canvas = editor.scene.canvas
+        column, row = editor.pixel % canvas.pixels_across, editor.pixel // canvas.pixels_across
+        cell = (column * canvas.pixel_width + 1, row * canvas.pixel_height + 1)
+        assert editor.canvas_screen_rgb(x=cell[0], y=cell[1]) == PAINT_COLOR
+
+        editor.press_with_control(pygame.K_z)
+
+        assert editor.canvas_screen_rgb(x=cell[0], y=cell[1]) != PAINT_COLOR
+        assert not editor.painted(painted)
