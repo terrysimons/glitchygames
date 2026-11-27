@@ -8,7 +8,7 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, MAX_PER_PIXEL_ALPHA, RGB
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
 
-from .alpha import convert_sprite_to_alpha_format, parse_toml_sprite_data
+from .alpha import parse_toml_sprite_data
 from .constants import LOG
 from .pixel_ops import render_frame_to_ascii, render_frames_side_by_side
 from .training_library import (
@@ -278,7 +278,6 @@ def _process_config_file(config_file: Path) -> dict[str, Any] | None:
     # An unreadable or malformed sprite file is skipped: it adds no training data
     try:
         config_data, sprite_data = parse_toml_sprite_data(config_file)
-        converted_sprite_data = convert_sprite_to_alpha_format(sprite_data)
     except (FileNotFoundError, PermissionError, ValueError, KeyError) as e:
         LOG.warning(f'Error loading sprite config {config_file}: {e}')
         return None
@@ -303,7 +302,7 @@ def _process_config_file(config_file: Path) -> dict[str, Any] | None:
         import traceback
 
         LOG.warning(f'Traceback: {traceback.format_exc()}')
-    return converted_sprite_data
+    return sprite_data
 
 
 def load_ai_training_data() -> TrainingLibrary:

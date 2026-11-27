@@ -33,8 +33,10 @@
   - Covered: the film strip's PNG drop, `surface_rgba_pixels`, the engine save's `_color_entry`.
   - Uncovered: the terminal preview (`pixel_ops._build_color_to_glyph_map` and the ASCII renderer
     helpers) gives colors differing only in alpha one glyph; `AIManager._check_current_frame_has_content`
-    counts an all-opaque-magenta frame as empty; `alpha.py _convert_colors_to_rgba` still keys opaque
-    magenta whatever the file's version (being checked with the AI prompt's move to version 2).
+    counts an all-opaque-magenta frame as empty (fixed 2026-11-26 with the Bitmappy eraser);
+    `alpha.py _convert_colors_to_rgba` still keyed opaque magenta whatever the file's version
+    (fixed with the AI prompt's move to version 2; the conversion was removed with the AI
+    examples' `has_alpha` fix).
   - Invariant: `TestSpriteTextFromPixels::test_every_pixel_draws_as_its_source_color` checks, over
     many pixel sets, that what is drawn equals the source pixels.
 - **Not verified**: a palette PNG with a transparent palette entry; pygame would not write one.

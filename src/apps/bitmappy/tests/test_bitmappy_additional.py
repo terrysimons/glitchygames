@@ -1,8 +1,7 @@
 """Additional tests for uncovered module-level functions and smaller classes in bitmappy.py.
 
-Covers: normalize_toml_data, _detect_alpha_channel, _detect_alpha_channel_in_animation,
-_parse_capabilities_response, AI scoring functions, _parse_toml_value, _fix_color_entry,
-FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
+Covers: normalize_toml_data, _parse_capabilities_response, AI scoring functions, _parse_toml_value,
+_fix_color_entry, FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
 """
 
 import logging
@@ -23,13 +22,6 @@ from bitmappy.ai_worker import (
     _score_training_example,
     build_retry_prompt,
     select_relevant_training_examples,
-)
-from bitmappy.alpha import (
-    _convert_animation_colors_to_rgba,
-    _convert_colors_to_rgba,
-    _detect_alpha_channel,
-    _detect_alpha_channel_in_animation,
-    convert_sprite_to_alpha_format,
 )
 from bitmappy.models import AIRequest, AIResponse
 from bitmappy.pixel_ops import (
@@ -159,137 +151,6 @@ class TestNormalizeTomlData:
         result = normalize_toml_data(config_data)
         # Should return the original data since 'pixels' access on a string will fail
         assert result == config_data
-
-
-# ---------------------------------------------------------------------------
-# _detect_alpha_channel tests
-# ---------------------------------------------------------------------------
-
-
-class TestDetectAlphaChannelAdditional:
-    """Additional tests for _detect_alpha_channel not covered in existing suite."""
-
-    def test_empty_colors_dict(self):
-        """Test detection with empty colors dictionary."""
-        assert _detect_alpha_channel({}) is False
-
-    def test_non_dict_color_data_skipped(self):
-        """Test that non-dict color data values are skipped."""
-        colors = {'#': 'not_a_dict', '.': 123}
-        assert _detect_alpha_channel(colors) is False
-
-    def test_three_component_rgb_no_alpha(self):
-        """Test that 3-component RGB dict without magenta returns False."""
-        colors = {
-            '#': {'red': 100, 'green': 100, 'blue': 100},
-        }
-        assert _detect_alpha_channel(colors) is False
-
-    def test_magenta_with_full_keys(self):
-        """Test that magenta with full key names is detected."""
-        colors = {'.': {'red': 255, 'green': 0, 'blue': 255}}
-        assert _detect_alpha_channel(colors) is True
-
-    def test_mixed_colors_one_has_alpha(self):
-        """Test that alpha is detected when only one color has it."""
-        colors = {
-            '#': {'red': 0, 'green': 0, 'blue': 0},
-            '.': {'red': 255, 'green': 255, 'blue': 255, 'alpha': 128},
-        }
-        assert _detect_alpha_channel(colors) is True
-
-
-# ---------------------------------------------------------------------------
-# _detect_alpha_channel_in_animation tests
-# ---------------------------------------------------------------------------
-
-
-class TestDetectAlphaChannelInAnimation:
-    """Tests for _detect_alpha_channel_in_animation function."""
-
-    def test_dict_animation_with_alpha(self):
-        """Test dict-based animation data with alpha colors."""
-        animation_data = {
-            'walk': {
-                'colors': {
-                    '#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 128},
-                },
-            },
-        }
-        assert _detect_alpha_channel_in_animation(animation_data) is True
-
-    def test_dict_animation_without_alpha(self):
-        """Test dict-based animation data without alpha."""
-        animation_data = {
-            'walk': {
-                'colors': {
-                    '#': {'red': 0, 'green': 0, 'blue': 0},
-                },
-            },
-        }
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_animation_with_alpha(self):
-        """Test list-based animation data with alpha."""
-        animation_data = [
-            {
-                'colors': {
-                    '#': {'red': 255, 'green': 0, 'blue': 255},
-                },
-            },
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is True
-
-    def test_list_animation_without_alpha(self):
-        """Test list-based animation data without alpha."""
-        animation_data = [
-            {
-                'colors': {
-                    '#': {'red': 100, 'green': 100, 'blue': 100},
-                },
-            },
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_empty_dict_animation(self):
-        """Test empty dict animation data."""
-        assert _detect_alpha_channel_in_animation({}) is False
-
-    def test_empty_list_animation(self):
-        """Test empty list animation data."""
-        assert _detect_alpha_channel_in_animation([]) is False
-
-    def test_dict_animation_no_colors_key(self):
-        """Test dict animation data without colors key."""
-        animation_data = {'walk': {'pixels': '##..'}}
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_animation_no_colors_key(self):
-        """Test list animation data without colors key."""
-        animation_data = [{'pixels': '##..'}]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_dict_with_non_dict_frame_data(self):
-        """Test dict animation where frame data is not a dict."""
-        animation_data = {'walk': 'not_a_dict'}
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_list_with_non_dict_frame_data(self):
-        """Test list animation where frame data is not a dict."""
-        animation_data = ['not_a_dict', 42]
-        assert _detect_alpha_channel_in_animation(animation_data) is False
-
-    def test_animation_value_that_is_neither_table_nor_array_has_no_alpha(self):
-        """A TOML 'animation' key holding a plain string (e.g. animation = "walk") has no alpha."""
-        assert _detect_alpha_channel_in_animation('walk') is False  # type: ignore[arg-type]
-
-    def test_multiple_frames_alpha_in_second(self):
-        """Test that alpha is found in the second frame of a list."""
-        animation_data = [
-            {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}},
-            {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 50}}},
-        ]
-        assert _detect_alpha_channel_in_animation(animation_data) is True
 
 
 # ---------------------------------------------------------------------------
@@ -1003,123 +864,6 @@ class TestNormalizeAnimationPixels:
         animation_list = [{'frame': [{'pixels': 12345}]}]
         _normalize_animation_pixels(animation_list)
         assert animation_list[0]['frame'][0]['pixels'] == 12345
-
-
-# ---------------------------------------------------------------------------
-# _convert_colors_to_rgba tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertColorsToRgba:
-    """Tests for _convert_colors_to_rgba function."""
-
-    def test_standard_color_gets_full_alpha(self):
-        """Test that a standard color gets alpha=255."""
-        colors = {'#': {'red': 0, 'green': 0, 'blue': 0}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['alpha'] == 255
-
-    def test_opaque_magenta_stays_opaque(self):
-        """The colors are version 2 data (parse_sprite_toml upgrades them): magenta is a color.
-
-        Only the key (the block glyph at alpha 0) hides; turning opaque magenta to alpha 0 here
-        erased it from the AI's training examples.
-        """
-        colors = {
-            'M': {'red': 255, 'green': 0, 'blue': 255},
-            '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
-        }
-        result = _convert_colors_to_rgba(colors)
-        assert result['M']['alpha'] == 255
-        assert result['█']['alpha'] == 0
-
-    def test_existing_alpha_preserved(self):
-        """Test that existing alpha value is preserved."""
-        colors = {'#': {'red': 0, 'green': 0, 'blue': 0, 'alpha': 128}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['alpha'] == 128
-
-    def test_short_key_names(self):
-        """Test with short key names (r, g, b)."""
-        colors = {'#': {'r': 100, 'g': 200, 'b': 50}}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#']['red'] == 100
-        assert result['#']['green'] == 200
-        assert result['#']['blue'] == 50
-        assert result['#']['alpha'] == 255
-
-    def test_non_dict_color_data_unchanged(self):
-        """Test that non-dict color data is left unchanged."""
-        colors = {'#': 'not_a_dict'}
-        result = _convert_colors_to_rgba(colors)
-        assert result['#'] == 'not_a_dict'
-
-
-# ---------------------------------------------------------------------------
-# _convert_animation_colors_to_rgba tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertAnimationColorsToRgba:
-    """Tests for _convert_animation_colors_to_rgba function."""
-
-    def test_frame_with_colors(self):
-        """Test conversion of frames with colors."""
-        animations = {
-            'walk': {
-                'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-                'pixels': '##',
-            },
-        }
-        result = _convert_animation_colors_to_rgba(animations)
-        assert result['walk']['colors']['#']['alpha'] == 255
-
-    def test_frame_without_colors(self):
-        """Test that frames without colors are left unchanged."""
-        animations = {'walk': 'not_a_dict'}
-        result = _convert_animation_colors_to_rgba(animations)
-        assert result['walk'] == 'not_a_dict'
-
-
-# ---------------------------------------------------------------------------
-# convert_sprite_to_alpha_format tests
-# ---------------------------------------------------------------------------
-
-
-class TestConvertSpriteToAlphaFormat:
-    """Tests for convert_sprite_to_alpha_format function."""
-
-    def test_sprite_with_alpha(self):
-        """Test converting sprite with has_alpha=True."""
-        sprite_data = {
-            'has_alpha': True,
-            'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        assert result['colors']['#']['alpha'] == 255
-
-    def test_sprite_without_alpha(self):
-        """Test that sprite without has_alpha is unchanged."""
-        sprite_data = {
-            'has_alpha': False,
-            'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}},
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        # Colors should not have alpha added
-        assert 'alpha' not in result['colors']['#']
-
-    def test_sprite_with_animations(self):
-        """Test converting sprite with animations and alpha."""
-        sprite_data = {
-            'has_alpha': True,
-            'animations': {
-                'walk': {
-                    'colors': {'#': {'red': 100, 'green': 100, 'blue': 100}},
-                },
-            },
-        }
-        result = convert_sprite_to_alpha_format(sprite_data)
-        assert result['animations']['walk']['colors']['#']['alpha'] == 255
 
 
 # ---------------------------------------------------------------------------

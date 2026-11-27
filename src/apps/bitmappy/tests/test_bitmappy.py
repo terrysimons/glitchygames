@@ -8,6 +8,12 @@ from typing import cast
 import pydantic
 import pygame
 import pytest
+from src.apps.bitmappy.tests.training_library_support import (
+    HAS_ALPHA_ANIMATED,
+    HAS_ALPHA_STATIC,
+    HAS_ALPHA_VERSION_ONE,
+    OPAQUE_MAGENTA_COLOR,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy.ai_worker import (
@@ -20,6 +26,7 @@ from bitmappy.models import AIRequest
 from bitmappy.pixel_sprite import BitmapPixelSprite
 from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.sprite_inspection import (
+    SPRITE_CONFIG_DIR,
     _get_sprite_color_count,
     _pixels_have_alpha,
     _process_config_file,
@@ -31,8 +38,10 @@ from bitmappy.training_library import (
     ai_training_library,
     install_training_library,
 )
+from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.exit_codes import ExitCode
+from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.file_format import detect_file_format
 from glitchygames.sprites.frame import SpriteFrame
 
@@ -465,6 +474,40 @@ blue = 0
         assert sprite_data['has_alpha'] is True
         Path(temp_file.name).unlink()
 
+    @pytest.mark.parametrize(
+        ('text', 'expected'),
+        [
+            (HAS_ALPHA_STATIC.format(colors=''), False),
+            (HAS_ALPHA_STATIC.format(colors=OPAQUE_MAGENTA_COLOR), False),
+            (HAS_ALPHA_STATIC.format(colors='[colors."a"]\nred = 10\nalpha = 128\n'), True),
+            (HAS_ALPHA_STATIC.format(colors='[colors."a"]\nred = 10\nalpha = 0\n'), True),
+            (HAS_ALPHA_ANIMATED.format(colors=''), False),
+            (HAS_ALPHA_ANIMATED.format(colors='[colors."a"]\nred = 10\nalpha = 137\n'), True),
+            (HAS_ALPHA_VERSION_ONE.format(colors=''), False),
+            (HAS_ALPHA_VERSION_ONE.format(colors='[colors."a"]\nred = 10\nalpha = 128\n'), True),
+        ],
+        ids=[
+            'only the key',
+            'opaque magenta is a color',
+            'a translucent color',
+            'a glyph other than the key at alpha 0',
+            'animated, only the key',
+            'animated, a translucent color',
+            'version 1, its magenta key',
+            'version 1, a translucent color',
+        ],
+    )
+    def test_has_alpha_means_a_color_other_than_the_key_is_not_opaque(
+        self, tmp_path, text, expected
+    ):
+        """The key alone, every sprite's since version 2, is not alpha; static or animated."""
+        path = tmp_path / 'example.toml'
+        path.write_text(text, encoding='utf-8')
+
+        _config_data, sprite_data = parse_toml_sprite_data(path)
+
+        assert sprite_data['has_alpha'] is expected
+
     def test_parse_missing_sprite_section(self):
         """TOML without [sprite] section still parses."""
         toml_content = b"""
@@ -668,14 +711,32 @@ class TestLoadAiTrainingData:
         copies[0]['colors']['#'] = {}
 
         assert library.examples[0]['name'] == 'block'
-        # Every palette declares the key now, which the training format reads as alpha: each
-        # color is given its alpha (as every library sprite with the key always was)
-        assert dict(library.examples[0]['colors']['#']) == {
-            'red': 0,
-            'green': 0,
-            'blue': 0,
-            'alpha': 255,
-        }
+        # The color as the file has it
+        assert dict(library.examples[0]['colors']['#']) == {'red': 0, 'green': 0, 'blue': 0}
+
+    def test_every_shipped_example_loads_with_has_alpha_as_its_frames_draw(self):
+        """The packaged library: no file is lost, and has_alpha matches the drawn pixels.
+
+        Has alpha means some pixel is translucent (alpha 1-254) or invisible without being the
+        transparency key; the key, which every sprite declares since version 2, is not alpha.
+        The pixels come from the engine's own load, not from the colors has_alpha is read from.
+        """
+        sprite_files = sorted(SPRITE_CONFIG_DIR.glob('*.toml'))
+
+        library = load_ai_training_data()
+
+        assert len(library.examples) == len(sprite_files)
+        for sprite_file, example in zip(sprite_files, library.examples, strict=True):
+            sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
+            draws_alpha = any(
+                pixel != TRANSPARENCY_KEY_COLOR
+                and len(pixel) == RGBA_COMPONENT_COUNT
+                and pixel[3] != MAX_COLOR_CHANNEL_VALUE
+                for frames in sprite.animations.values()
+                for frame in frames
+                for pixel in frame.read_only_pixels
+            )
+            assert example['has_alpha'] is draws_alpha, sprite_file.name
 
     def test_a_library_refuses_examples_that_are_not_frozen(self):
         """Built directly, a library refuses plain dicts: only TrainingLibrary.of freezes them."""

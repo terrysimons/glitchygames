@@ -3,7 +3,11 @@
 import logging
 
 import pytest
-from src.apps.bitmappy.tests.training_library_support import use_training_library
+from src.apps.bitmappy.tests.training_library_support import (
+    HAS_ALPHA_STATIC,
+    OPAQUE_MAGENTA_COLOR,
+    use_training_library,
+)
 
 from bitmappy.ai_worker import (
     _create_ai_retry_decorator,
@@ -13,6 +17,7 @@ from bitmappy.ai_worker import (
     _setup_ai_worker_logging,
     select_relevant_training_examples,
 )
+from bitmappy.alpha import parse_toml_sprite_data
 from bitmappy.constants import AI_TIMEOUT
 from bitmappy.models import AIRequest, AIResponse
 from bitmappy.sprite_inspection import load_ai_training_data
@@ -157,6 +162,29 @@ class TestSelectRelevantTrainingExamples:
         )
         result = select_relevant_training_examples('create a sprite', max_examples=3)
         assert len(result) == 3
+
+    def test_a_request_for_transparency_prefers_a_translucent_example(self, mocker, tmp_path):
+        """Examples read from files: only the translucent one has alpha, so it is chosen first.
+
+        Every sprite declares the transparency key since version 2; the key alone is not alpha.
+        """
+        texts = {
+            'opaque.toml': HAS_ALPHA_STATIC.format(colors=''),
+            'magenta.toml': HAS_ALPHA_STATIC.format(colors=OPAQUE_MAGENTA_COLOR),
+            'translucent.toml': HAS_ALPHA_STATIC.format(
+                colors='[colors."a"]\nred = 10\nalpha = 128\n'
+            ),
+        }
+        examples = []
+        for file_name, text in texts.items():
+            path = tmp_path / file_name
+            path.write_text(text.replace('"example"', f'"{path.stem}"'), encoding='utf-8')
+            examples.append(parse_toml_sprite_data(path)[1])
+        use_training_library(mocker, examples=examples)
+
+        (chosen,) = select_relevant_training_examples('a transparent thing', max_examples=1)
+
+        assert chosen['name'] == 'translucent'
 
     def test_empty_training_data(self, mocker):
         """Test with empty training data."""

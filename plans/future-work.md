@@ -804,16 +804,6 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
-- **TODO: an AI training example's `has_alpha` is true for every sprite** (found 2026-11-26, the
-  AI prompt's move to sprite format version 2). `alpha.py` `_detect_alpha_channel` counts any
-  `alpha` key, any four-value color and any magenta as "has alpha"; since version 2 every sprite
-  declares the key `█` as magenta at `alpha = 0`, so every example is marked. `ai_worker.py`
-  scores examples by `has_alpha` against a request for transparency, so that score no longer tells
-  examples apart, and `alpha.py` runs its RGBA conversion on every example. Fix: "has alpha"
-  means some visible color is translucent (alpha 1-254), or a pixel other than the key's is at
-  alpha 0; the key alone does not count. Tests: a version 2 sprite with only the key is false; one
-  with a translucent color is true; a version 1 example migrated at load gives the same answer;
-  the example ranking prefers a translucent example when transparency is asked for.
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
