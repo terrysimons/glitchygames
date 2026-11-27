@@ -467,26 +467,9 @@ class FilmStripRendering:
                 # Get the current frame index based on animation timing
                 current_frame_idx = self.widget.animation.get_current_preview_frame(anim_name)
 
-                # CRITICAL: Add bounds checking to prevent index out of range errors
+                # In range: the preview's durations are rebuilt from the frames whenever they
+                # change (an add, a delete and their undo all do)
                 frames = self.widget.animated_sprite.animations[anim_name]
-                if current_frame_idx >= len(frames) or current_frame_idx < 0:
-                    LOG.error(
-                        'FilmStripWidget: CRITICAL - Invalid preview '
-                        'frame index %s for animation '
-                        "'%s' with %s frames",
-                        current_frame_idx,
-                        anim_name,
-                        len(frames),
-                    )
-                    # Reset to frame 0 if invalid
-                    current_frame_idx = 0
-                    # Also reset the preview animation time to prevent future issues
-                    if (
-                        hasattr(self.widget, 'preview_animation_times')
-                        and anim_name in self.widget.preview_animation_times
-                    ):
-                        self.widget.preview_animation_times[anim_name] = 0.0
-
                 frame = frames[current_frame_idx]
 
                 # Get the frame image for the current animation frame

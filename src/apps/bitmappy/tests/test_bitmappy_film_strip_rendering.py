@@ -1,10 +1,12 @@
 """Tests for bitmappy.film_strip_rendering: frames, labels and the preview panel."""
 
 import logging
+from pathlib import Path
 from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy import onion_skinning
 from bitmappy.controllers.manager import (
@@ -59,49 +61,6 @@ def film_strip_with_two_frames() -> FilmStripWidget:
 
 class TestRenderPreview:
     """Test FilmStripRendering.render_preview."""
-
-    @pytest.mark.expected_log(
-        'ERROR',
-        'game.tools.film_strip',
-        'FilmStripWidget: CRITICAL - Invalid preview frame index 7 for',
-    )
-    def test_out_of_range_preview_frame_falls_back_to_the_first_frame(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """An out-of-range preview index shows frame 0 and restarts the preview clock."""
-        film_strip = film_strip_with_two_frames
-        film_strip.preview_animation_times['idle'] = 0.75
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=7)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        assert film_strip.preview_animation_times['idle'] == pytest.approx(0.0)
-        preview_rect = film_strip.preview_rects['idle']
-        center_color = tuple(surface.get_at(preview_rect.center))
-        assert center_color[:3] == (255, 0, 0)
-
-    @pytest.mark.expected_log(
-        'ERROR',
-        'game.tools.film_strip',
-        'FilmStripWidget: CRITICAL - Invalid preview frame index -1 for',
-    )
-    def test_negative_preview_frame_falls_back_to_the_first_frame(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """A negative preview index is also replaced by frame 0."""
-        film_strip = film_strip_with_two_frames
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=-1)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        preview_rect = film_strip.preview_rects['idle']
-        assert tuple(surface.get_at(preview_rect.center))[:3] == (255, 0, 0)
 
     def test_valid_preview_frame_is_shown(self, film_strip_with_two_frames, mocker):
         """A valid preview index shows that frame and keeps the preview clock."""
@@ -551,28 +510,6 @@ class TestRenderPreviewEdges:
         center_color = tuple(surface.get_at((preview_rect.centerx, preview_rect.top + 8)))
         assert center_color[:3] == tuple(film_strip.background_color)[:3]
 
-    @pytest.mark.expected_log(
-        'ERROR',
-        'game.tools.film_strip',
-        'FilmStripWidget: CRITICAL - Invalid preview frame index 9 for',
-    )
-    def test_invalid_index_without_preview_time_falls_back_to_frame_zero(
-        self,
-        film_strip_with_two_frames,
-        mocker,
-    ):
-        """An invalid index for an animation with no preview time shows frame 0 and adds none."""
-        film_strip = film_strip_with_two_frames
-        film_strip.preview_animation_times.pop('idle', None)
-        mocker.patch.object(film_strip.animation, 'get_current_preview_frame', return_value=9)
-        surface = pygame.Surface(film_strip.rect.size, pygame.SRCALPHA)
-
-        film_strip.renderer.render_preview(surface)
-
-        assert 'idle' not in film_strip.preview_animation_times
-        preview_rect = film_strip.preview_rects['idle']
-        assert tuple(surface.get_at(preview_rect.center))[:3] == (255, 0, 0)
-
 
 class TestRenderFrameThumbnails:
     """Test FilmStripRendering._render_frame_thumbnails with stale layouts."""
@@ -1002,11 +939,6 @@ class TestTheFramePictureIsCentered:
     @pytest.mark.parametrize('size', [32, 16, 8])
     def test_the_thumbnail_and_the_preview_center_the_picture(self, tmp_path, size):
         """Left and right margins match, and top and bottom, in both places."""
-        from src.apps.bitmappy.tests.running_editor_support import (
-            RunningEditor,
-            running_editor_manager,
-        )
-
         with running_editor_manager() as manager:
             editor = RunningEditor(manager)
             editor.scene.load_opened_file(_edges_sprite_file(tmp_path, size=size))
@@ -1020,3 +952,41 @@ class TestTheFramePictureIsCentered:
                 left, right, top, bottom = _red_margins(area.move(strip.rect.topleft))
                 assert 0 <= right - left <= 1
                 assert 0 <= bottom - top <= 1
+
+
+FLAME_SPRITE = (
+    Path(__file__).parents[1] / 'src' / 'bitmappy' / 'resources' / 'sprites' / 'flame.toml'
+)
+
+
+@pytest.mark.draws_frames
+class TestThePreviewStaysInRangeWhenFramesGo:
+    """The preview's frame index follows the frames: a removed last frame is never shown."""
+
+    @staticmethod
+    def _preview_on_the_last_frame(editor: RunningEditor):
+        editor.scene.load_opened_file(FLAME_SPRITE)
+        editor.settle()
+        animation = next(iter(editor.scene.canvas.animated_sprite.animations))
+        widget = editor.strip_sprite(animation).film_strip_widget
+        widget.animation.update_animations(sum(widget.preview_frame_durations[animation]) - 0.01)
+        frame_count = len(editor.scene.canvas.animated_sprite.animations[animation])
+        assert widget.animation.get_current_preview_frame(animation) == frame_count - 1
+        return animation, widget
+
+    def test_deleting_the_previewed_last_frame(self):
+        """The preview shows the last frame; deleting it leaves the index inside the frames."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            animation, widget = self._preview_on_the_last_frame(editor)
+            frame_count = len(editor.scene.canvas.animated_sprite.animations[animation])
+
+            # What the delete confirmation dialog calls when the user confirms
+            widget._remove_frame(animation, frame_count - 1)
+            editor.settle()
+
+            frames = editor.scene.canvas.animated_sprite.animations[animation]
+            assert len(frames) == frame_count - 1
+            assert len(widget.preview_frame_durations[animation]) == len(frames)
+            assert 0 <= widget.animation.get_current_preview_frame(animation) < len(frames)
