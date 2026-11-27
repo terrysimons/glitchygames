@@ -24,6 +24,18 @@ from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.sprite_text import sprite_text_from_frames
 
 
+def switched_on_manager() -> OnionSkinningManager:
+    """Return a new manager with onion skinning switched on (it starts off), for marks to show.
+
+    Returns:
+        OnionSkinningManager: The manager.
+
+    """
+    manager = OnionSkinningManager()
+    manager.toggle_global_onion_skinning()
+    return manager
+
+
 class TestOnionSkinningManager:
     """Test cases for OnionSkinningManager."""
 
@@ -32,12 +44,12 @@ class TestOnionSkinningManager:
         manager = OnionSkinningManager()
 
         assert manager.onion_skinning_enabled == {}
-        assert manager.global_onion_skinning_enabled is True
+        assert manager.global_onion_skinning_enabled is False
         assert math.isclose(manager.onion_transparency, 0.5)
 
     def test_toggle_frame_onion_skinning(self):
         """Test toggling onion skinning for a specific frame."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Initially disabled
         assert not manager.is_frame_onion_skinned('animation1', 0)
@@ -54,7 +66,7 @@ class TestOnionSkinningManager:
 
     def test_multiple_frames_same_animation(self):
         """Test onion skinning for multiple frames in the same animation."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Enable onion skinning for frames 0 and 2
         manager.toggle_frame_onion_skinning('animation1', 0)
@@ -66,7 +78,7 @@ class TestOnionSkinningManager:
 
     def test_multiple_animations(self):
         """Test onion skinning across multiple animations."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Enable onion skinning for different animations
         manager.toggle_frame_onion_skinning('animation1', 0)
@@ -79,7 +91,7 @@ class TestOnionSkinningManager:
 
     def test_get_onion_skinned_frames_old_approach(self):
         """Test the old approach for getting onion skinned frames (deprecated)."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Enable onion skinning for frames 0, 2, and 4
         manager.toggle_frame_onion_skinning('animation1', 0)
@@ -95,7 +107,7 @@ class TestOnionSkinningManager:
 
     def test_global_onion_skinning_toggle(self):
         """Test global onion skinning toggle."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Enable a frame
         manager.toggle_frame_onion_skinning('animation1', 0)
@@ -111,19 +123,19 @@ class TestOnionSkinningManager:
         assert manager.global_onion_skinning_enabled
         assert manager.is_frame_onion_skinned('animation1', 0)
 
-    def test_global_onion_skinning_is_reported_on_at_startup_and_follows_its_toggle(self):
-        """is_global_onion_skinning_enabled reports the startup True, then each toggle's state.
+    def test_global_onion_skinning_is_reported_off_at_startup_and_follows_its_toggle(self):
+        """is_global_onion_skinning_enabled reports the startup False, then each toggle's state.
 
         Covered on purpose: the suite once reached it only from other files' tests, so this file
         alone left it uncovered (coverage that followed the test order).
         """
         manager = OnionSkinningManager()
 
-        assert manager.is_global_onion_skinning_enabled() is True
-        manager.toggle_global_onion_skinning()
         assert manager.is_global_onion_skinning_enabled() is False
         manager.toggle_global_onion_skinning()
         assert manager.is_global_onion_skinning_enabled() is True
+        manager.toggle_global_onion_skinning()
+        assert manager.is_global_onion_skinning_enabled() is False
 
     def test_set_transparency(self):
         """Test setting onion skinning transparency."""
@@ -145,7 +157,7 @@ class TestOnionSkinningManager:
 
     def test_clear_animation_onion_skinning(self):
         """Test clearing onion skinning for an animation."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Enable onion skinning for multiple frames
         manager.toggle_frame_onion_skinning('animation1', 0)
@@ -189,7 +201,7 @@ class TestOnionSkinningManager:
 
     def test_set_animation_onion_state(self):
         """Test setting onion skinning state for an animation."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Set state for animation1
         state = {0: True, 1: False, 2: True}
@@ -201,7 +213,7 @@ class TestOnionSkinningManager:
 
     def test_get_onion_skinned_frames_new_approach(self):
         """Test the new get_onion_skinned_frames method that returns all non-current frames."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         # Test with global onion skinning enabled
         assert manager.global_onion_skinning_enabled is True
@@ -234,6 +246,7 @@ class TestOnionSkinningIntegration:
     def test_manager_state_persistence(self):
         """Test that manager state persists across calls."""
         manager = get_onion_skinning_manager()
+        manager.toggle_global_onion_skinning()
 
         # Enable onion skinning for a frame
         manager.toggle_frame_onion_skinning('test_animation', 0)
@@ -264,7 +277,7 @@ class TestEveryTestGetsAFreshSharedManager:
     """The conftest's autouse ``fresh_onion_skinning_manager`` resets the default context's."""
 
     def test_the_shared_manager_starts_in_its_startup_state(self):
-        """No frame is on, global onion skinning is on and transparency is 0.5, for every test.
+        """No frame is on, global onion skinning is off and transparency is 0.5, for every test.
 
         Then it leaves state behind on purpose: any later test on this worker that saw it would
         fail this same check, as the film strip tests once drew the indicator from leftovers.
@@ -272,7 +285,7 @@ class TestEveryTestGetsAFreshSharedManager:
         manager = get_onion_skinning_manager()
 
         assert manager.onion_skinning_enabled == {}
-        assert manager.global_onion_skinning_enabled is True
+        assert manager.global_onion_skinning_enabled is False
         assert math.isclose(manager.onion_transparency, 0.5)
         manager.toggle_frame_onion_skinning('left_behind', 0)
         manager.toggle_global_onion_skinning()
@@ -288,9 +301,9 @@ def check_onion_skinning_manager(*, first: EngineContext, second: EngineContext)
     """
     with first.active():
         get_onion_skinning_manager().toggle_frame_onion_skinning('walk', 0)
+        get_onion_skinning_manager().toggle_global_onion_skinning()
     with second.active():
         get_onion_skinning_manager().toggle_frame_onion_skinning('walk', 1)
-        get_onion_skinning_manager().toggle_global_onion_skinning()
 
     with first.active():
         first_manager = get_onion_skinning_manager()
@@ -326,7 +339,7 @@ class _Frames:
 
 def _following_manager(*, count: int, marked: set[int]) -> tuple[OnionSkinningManager, _Frames]:
     """Return a manager following a stand-in sprite's frames, the given frames marked by hand."""
-    manager = OnionSkinningManager()
+    manager = switched_on_manager()
     frames = _Frames(count)
     manager.follow_frames(source=frames)
     for frame in sorted(marked):
@@ -397,7 +410,7 @@ class TestMarksFollowTheirFrames:
 
     def test_a_manager_following_no_sprite_keeps_marks_by_index(self):
         """Without follow_frames (no edited sprite) marks stay where they were set."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
         manager.toggle_frame_onion_skinning('walk', 2)
 
         assert _marked(manager) == {2}
@@ -432,7 +445,6 @@ class TestTheDefaultOnionWindow:
     def test_turning_on_with_no_frame_marked_marks_the_window(self, frame_count, current_frame):
         """O turning onion skinning on over an unmarked animation marks the window, only."""
         manager = OnionSkinningManager()
-        manager.toggle_global_onion_skinning()
 
         assert manager.toggle_global_onion_skinning_at_frame(
             animation='walk', current_frame=current_frame, frame_count=frame_count
@@ -447,7 +459,6 @@ class TestTheDefaultOnionWindow:
         """A frame already marked: O only turns onion skinning on."""
         manager = OnionSkinningManager()
         manager.toggle_frame_onion_skinning('walk', 6)
-        manager.toggle_global_onion_skinning()
 
         assert manager.toggle_global_onion_skinning_at_frame(
             animation='walk', current_frame=0, frame_count=8
@@ -457,7 +468,7 @@ class TestTheDefaultOnionWindow:
 
     def test_turning_off_leaves_the_marks(self):
         """O turning onion skinning off changes no mark, even with none marked."""
-        manager = OnionSkinningManager()
+        manager = switched_on_manager()
 
         assert not manager.toggle_global_onion_skinning_at_frame(
             animation='walk', current_frame=3, frame_count=8
@@ -469,7 +480,6 @@ class TestTheDefaultOnionWindow:
         """Only the current animation's marks decide whether O marks the window."""
         manager = OnionSkinningManager()
         manager.toggle_frame_onion_skinning('run', 1)
-        manager.toggle_global_onion_skinning()
 
         manager.toggle_global_onion_skinning_at_frame(
             animation='walk', current_frame=0, frame_count=4
@@ -479,20 +489,20 @@ class TestTheDefaultOnionWindow:
 
 
 class TestResetForASprite:
-    """Opening a sprite starts its onion skinning afresh: every frame but the first, global on."""
+    """Opening a sprite starts its onion skinning afresh: nothing marked, onion skinning off."""
 
-    def test_every_frame_but_the_first_is_marked_and_onion_skinning_is_on(self):
-        """Each animation of the sprite: frames after the first marked; global turned on."""
-        manager = OnionSkinningManager()
-        manager.toggle_global_onion_skinning()
+    def test_no_frame_is_marked_and_onion_skinning_is_off(self):
+        """Each animation of the sprite: no frame marked; onion skinning turned off."""
+        manager = switched_on_manager()
+        manager.toggle_frame_onion_skinning('walk', 1)
 
         manager.reset_for_sprite(frame_counts={'walk': 3, 'idle': 1})
 
         assert manager.onion_skinning_enabled == {
-            'walk': {0: False, 1: True, 2: True},
+            'walk': {0: False, 1: False, 2: False},
             'idle': {0: False},
         }
-        assert manager.is_global_onion_skinning_enabled()
+        assert not manager.is_global_onion_skinning_enabled()
 
     def test_the_previous_sprites_marks_are_gone(self):
         """Marks of animations the new sprite lacks, and of ones it shares, do not carry over."""
@@ -502,7 +512,7 @@ class TestResetForASprite:
 
         manager.reset_for_sprite(frame_counts={'walk': 3})
 
-        assert manager.onion_skinning_enabled == {'walk': {0: False, 1: True, 2: True}}
+        assert manager.onion_skinning_enabled == {'walk': {0: False, 1: False, 2: False}}
 
 
 SPRITES = Path(__file__).parent.parent / 'src' / 'bitmappy' / 'resources' / 'sprites'
@@ -511,6 +521,26 @@ FLAME = SPRITES / 'flame.toml'
 BOMB = SPRITES / 'bomb.toml'
 WALK_FRAMES = 8
 WALK_COLOR = (200, 30, 40, 255)
+# The thumbnail corner the onion indicator is drawn in (a 12-pixel circle, 2 pixels in)
+INDICATOR_CORNER = 16
+# The indicator's yellow over any thumbnail: strong red and green, little blue (the checkerboard
+# is gray and the walk sprite's pixel red, so neither reads as yellow)
+INDICATOR_MINIMUM_RED_GREEN = 180
+INDICATOR_MAXIMUM_BLUE = 100
+
+
+def _is_indicator_yellow(pixel: pygame.Color) -> bool:
+    """Whether a screen pixel is the onion indicator's yellow.
+
+    Returns:
+        bool: True for the indicator's yellow.
+
+    """
+    return (
+        pixel.r >= INDICATOR_MINIMUM_RED_GREEN
+        and pixel.g >= INDICATOR_MINIMUM_RED_GREEN
+        and pixel.b <= INDICATOR_MAXIMUM_BLUE
+    )
 
 
 def walk_sprite_file(directory: Path) -> Path:
@@ -642,6 +672,41 @@ class _RunningEditor(RunningEditor):
         state = get_onion_skinning_manager().get_animation_onion_state(self.animation)
         return {frame for frame, marked in state.items() if marked}
 
+    def shown_thumbnails(self) -> set[int]:
+        """The frames whose thumbnails the current animation's film strip shows now."""
+        layouts = self.scene.film_strip_sprites[self.animation].film_strip_widget.frame_layouts
+        return {frame for animation, frame in layouts if animation == self.animation}
+
+    def indicated_frames(self) -> set[int]:
+        """The frames whose thumbnail shows the yellow onion indicator on the screen.
+
+        Read from the screen at each shown thumbnail's top-right corner, where the indicator is
+        drawn (``film_strip_rendering._render_onion_skinning_indicator``): a film strip told
+        nothing keeps its old thumbnails on the screen, and only the screen shows that. A sprite
+        with yellow of its own in that corner reads as marked (bomb.toml's frame 1 does), so
+        the tests that read it use the walk sprite, red on transparent.
+        """
+        sprite = self.scene.film_strip_sprites[self.animation]
+        screen = pygame.display.get_surface()
+        indicated = set()
+        for (animation, frame), thumbnail in sprite.film_strip_widget.frame_layouts.items():
+            if animation != self.animation:
+                continue
+            corner = pygame.Rect(
+                sprite.rect.x + thumbnail.right - INDICATOR_CORNER,
+                sprite.rect.y + thumbnail.y,
+                INDICATOR_CORNER,
+                INDICATOR_CORNER,
+            ).clip(screen.get_rect())
+            pixels = (
+                screen.get_at((x, y))
+                for x in range(corner.left, corner.right)
+                for y in range(corner.top, corner.bottom)
+            )
+            if any(_is_indicator_yellow(pixel) for pixel in pixels):
+                indicated.add(frame)
+        return indicated
+
     def onion_pixels_shown(self) -> int:
         """Count the screen pixels over the canvas the onion layers change.
 
@@ -677,16 +742,77 @@ def running_editor():
 
 
 @pytest.mark.draws_frames
+class TestOnionSkinningStartsOff:
+    """Onion skinning starts off, so the first O always shows it: one press, never two."""
+
+    def test_it_is_off_at_launch_with_no_indicator(self, running_editor):
+        """The editor opens with onion skinning off and no thumbnail marked on the screen."""
+        editor = running_editor
+        editor.settle()
+
+        assert not get_onion_skinning_manager().is_global_onion_skinning_enabled()
+        assert editor.indicated_frames() == set()
+
+    def test_a_loaded_sprite_shows_no_onion_layers_until_o(self, running_editor, tmp_path):
+        """File > Load: no layer on the canvas, no indicator on the film strip."""
+        editor = running_editor
+
+        editor.open_file(walk_sprite_file(tmp_path))
+
+        assert editor.onion_pixels_shown() == 0
+        assert editor.indicated_frames() == set()
+
+    def test_one_o_after_a_load_shows_the_window_and_its_indicators(self, running_editor, tmp_path):
+        """The first O marks three frames, draws their layers and shows their indicators."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+
+        editor.press_o()
+
+        assert editor.marked_frames() == {0, 1, 2}
+        assert editor.onion_pixels_shown() > 0
+        assert editor.indicated_frames() == editor.marked_frames() & editor.shown_thumbnails()
+
+    def test_a_second_o_hides_the_layers_and_the_indicators(self, running_editor, tmp_path):
+        """O again: no layer and no indicator on the screen; the marks stay for the next O."""
+        editor = running_editor
+        editor.open_file(walk_sprite_file(tmp_path))
+        editor.press_o()
+
+        editor.press_o()
+
+        assert editor.onion_pixels_shown() == 0
+        assert editor.indicated_frames() == set()
+        assert editor.marked_frames() == {0, 1, 2}
+
+    def test_one_o_on_the_startup_canvas_shows_painted_frames(self, running_editor):
+        """The owner's sequence: add painted frames to the startup canvas, then a single O."""
+        editor = running_editor
+        editor.settle()
+        for added in range(3):
+            editor.add_frame_after(added, pixel=added + 1)
+        editor.select_frame(0)
+
+        editor.press_o()
+
+        assert editor.marked_frames() == {0, 1, 2}
+        assert editor.onion_pixels_shown() > 0
+        assert editor.indicated_frames() == {0, 1, 2}
+
+
+@pytest.mark.draws_frames
 class TestOpeningASpriteInTheEditor:
     """Every way of opening a sprite gives it the same onion skinning, and O shows and hides it."""
 
-    def test_file_load_shows_onion_layers_and_o_hides_and_shows_them(self, running_editor):
-        """File > Load marks every frame but the first; O hides the layers, O again shows them."""
+    def test_after_file_load_o_shows_hides_and_shows_the_layers(self, running_editor):
+        """File > Load shows no layer; O shows them, O again hides them, a third O shows them."""
         editor = running_editor
 
         editor.open_file(FLAME)
 
-        assert editor.marked_frames() == {1, 2, 3}
+        assert editor.marked_frames() == set()
+        assert editor.onion_pixels_shown() == 0
+        editor.press_o()
         assert editor.onion_pixels_shown() > 0
         editor.press_o()
         assert editor.onion_pixels_shown() == 0
@@ -702,21 +828,23 @@ class TestOpeningASpriteInTheEditor:
         editor.open_file(BOMB)
 
         assert get_onion_skinning_manager().onion_skinning_enabled == {
-            'burn': {0: False, 1: True, 2: True, 3: True}
+            'burn': {0: False, 1: False, 2: False, 3: False}
         }
+        assert not get_onion_skinning_manager().is_global_onion_skinning_enabled()
 
-    def test_a_dropped_sprite_file_gets_the_same_onion_skinning(self, running_editor):
-        """A sprite file dropped on the canvas: the same marks as File > Load, layers drawn."""
+    def test_a_dropped_sprite_file_gets_the_same_onion_skinning(self, running_editor, tmp_path):
+        """A sprite file dropped on the canvas: as File > Load, nothing marked, onion off."""
         editor = running_editor
         editor.open_file(FLAME)
-        get_onion_skinning_manager().set_animation_onion_state('burn', {0: True})
+        editor.press_o()
 
-        editor.drop_file(BOMB)
+        editor.drop_file(walk_sprite_file(tmp_path))
 
         assert get_onion_skinning_manager().onion_skinning_enabled == {
-            'burn': {0: False, 1: True, 2: True, 3: True}
+            'walk': dict.fromkeys(range(WALK_FRAMES), False)
         }
-        assert editor.onion_pixels_shown() > 0
+        assert editor.onion_pixels_shown() == 0
+        assert editor.indicated_frames() == set()
 
     def test_a_dropped_png_keeps_no_marks_of_the_last_sprite(self, running_editor, tmp_path):
         """A PNG dropped on the canvas becomes a sprite with its own state only."""
@@ -746,19 +874,20 @@ class TestOpeningASpriteInTheEditor:
         """What O shows or hides reaches the screen, not only the canvas's image."""
         editor = running_editor
         editor.open_file(FLAME)
-        with_layers = editor.canvas_screen_digest()
-
-        editor.press_o()
         without_layers = editor.canvas_screen_digest()
+
+        editor.press_o()
+        with_layers = editor.canvas_screen_digest()
         editor.press_o()
 
-        assert without_layers != with_layers
-        assert editor.canvas_screen_digest() != without_layers
+        assert with_layers != without_layers
+        assert editor.canvas_screen_digest() != with_layers
 
     def test_the_onion_fader_changes_the_screen(self, running_editor):
         """The MasterHUB onion fader's new translucency reaches the screen in its frame."""
         editor = running_editor
         editor.open_file(FLAME)
+        editor.press_o()
         half = editor.canvas_screen_digest()
 
         editor.scene.set_onion_skin_transparency(1.0)
@@ -771,7 +900,7 @@ class TestOpeningASpriteInTheEditor:
         """O asks for one repaint, which the canvas makes before it is drawn, turning off or on."""
         editor = running_editor
         editor.open_file(FLAME)
-        if turns == 'on':
+        if turns == 'off':
             editor.press_o()
         redraws = mocker.spy(type(editor.scene.canvas.canvas_renderer), 'force_redraw')
 
@@ -783,6 +912,7 @@ class TestOpeningASpriteInTheEditor:
         """Fader moves made before a frame are one repaint in that frame, none before it."""
         editor = running_editor
         editor.open_file(FLAME)
+        editor.press_o()
         redraws = mocker.spy(type(editor.scene.canvas.canvas_renderer), 'force_redraw')
 
         editor.scene.set_onion_skin_transparency(0.8)
@@ -794,28 +924,27 @@ class TestOpeningASpriteInTheEditor:
         assert redraws.call_count == 1
 
     def test_o_with_frames_marked_by_hand_leaves_the_marks(self, running_editor):
-        """Off then on again: frames the user marked are as they were, the window not applied."""
+        """On, off and on again: frames the user marked stay, the window never applied."""
         editor = running_editor
         editor.open_file(FLAME)
-        get_onion_skinning_manager().set_animation_onion_state(editor.animation, {})
         editor.shift_click(3)
 
         editor.press_o()
         editor.press_o()
+        editor.press_o()
 
         assert editor.marked_frames() == {3}
+        assert editor.indicated_frames() == {3} & editor.shown_thumbnails()
 
     @pytest.mark.parametrize('current_frame', range(8))
     def test_o_with_no_frame_marked_marks_three_frames_and_shows_them(
         self, running_editor, current_frame, tmp_path
     ):
-        """On an 8-frame sprite with nothing marked, O (off, then on) marks the window and draws."""
+        """On an 8-frame sprite with nothing marked, one O marks the window and draws it."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
         editor.select_frame(current_frame)
-        get_onion_skinning_manager().set_animation_onion_state(editor.animation, {})
 
-        editor.press_o()
         editor.press_o()
 
         assert editor.marked_frames() == default_onion_window(
@@ -830,10 +959,9 @@ class TestOnionMarksFollowTheirFrames:
     """Marks stay on their frames, and O recomputes marks it or a load made, never the user's."""
 
     def test_o_on_the_startup_canvas_then_three_frames_added_marks_three(self, running_editor):
-        """The owner's case: O, O on the 1-frame canvas, add 3 frames, O, O: three marked, shown."""
+        """O on the 1-frame canvas, add 3 frames, O off and on: three marked, shown."""
         editor = running_editor
         editor.settle()
-        editor.press_o()
         editor.press_o()
         for added in range(3):
             editor.add_frame_after(added, pixel=added + 1)
@@ -849,12 +977,13 @@ class TestOnionMarksFollowTheirFrames:
         assert editor.onion_pixels_shown() > 0
 
     def test_a_loaded_sprites_marks_are_replaced_by_the_window_on_o(self, running_editor, tmp_path):
-        """A load's marks are defaults: O off and on marks the 3-frame window at this frame."""
+        """O's marks are defaults: O off, a frame switch, O on marks the window at the new frame."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
+        editor.press_o()
+        editor.press_o()
         editor.select_frame(4)
 
-        editor.press_o()
         editor.press_o()
 
         assert editor.marked_frames() == {3, 4, 5}
@@ -862,39 +991,42 @@ class TestOnionMarksFollowTheirFrames:
     def test_inserting_a_frame_before_marked_frames_keeps_the_marks_on_them(
         self, running_editor, tmp_path
     ):
-        """Every frame but the first marked; a frame inserted first: the same frames stay marked."""
+        """O's window marked; a frame inserted first: the same frames stay marked."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
+        editor.press_o()
         marked_before = {id(editor.frame_at(index)) for index in editor.marked_frames()}
 
         editor.insert_frame(0)
 
-        assert editor.marked_frames() == set(range(2, WALK_FRAMES + 1))
+        assert editor.marked_frames() == {1, 2, 3}
         assert {id(editor.frame_at(index)) for index in editor.marked_frames()} == marked_before
 
     def test_deleting_a_frame_keeps_the_other_frames_marks(self, running_editor, tmp_path):
-        """The unmarked first frame deleted: every frame left was marked, and still is."""
+        """O's window at frame 4 (3-5); unmarked frame 0 deleted: the same frames, now 2-4."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
+        editor.select_frame(4)
+        editor.press_o()
 
         editor.delete_frame(0)
 
-        assert editor.marked_frames() == set(range(WALK_FRAMES - 1))
+        assert editor.marked_frames() == {2, 3, 4}
 
     def test_moving_a_frame_moves_its_mark(self, running_editor, tmp_path):
-        """The unmarked first frame moved to index 3: index 3 is unmarked, every other marked."""
+        """O's window 0-2; marked frame 0 moved to index 3: marks 0-2 become 0, 1 and 3."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
+        editor.press_o()
 
         editor.move_frame(0, 3)
 
-        assert editor.marked_frames() == set(range(WALK_FRAMES)) - {3}
+        assert editor.marked_frames() == {0, 1, 3}
 
     def test_a_frame_marked_by_hand_is_never_replaced_by_the_window(self, running_editor, tmp_path):
         """A hand mark on frame 6 survives O off and on at frame 0, and frames moving under it."""
         editor = running_editor
         editor.open_file(walk_sprite_file(tmp_path))
-        get_onion_skinning_manager().set_animation_onion_state(editor.animation, {})
         editor.shift_click(6)
 
         editor.press_o()

@@ -89,8 +89,8 @@ uv run bitmappy --target-fps=120
 | Control+click | Flood fill |
 | E | Eraser on/off: painting leaves transparent pixels (picking a color turns it off) |
 | M (hold) | Show transparent pixels as magenta instead of the checkerboard while held (display only; nothing is painted) |
-| O | Onion skinning on/off. Turning it on with no frame of the animation marked by hand marks three frames, in place of the marks opening a sprite or O made: the current one and the next two (first frame), the one before and after (middle) or the two before (last frame); an animation of fewer frames marks all of them. Marks stay on their frames when frames are added, deleted or moved |
-| Shift+click a film strip frame | Mark or unmark that frame as an onion layer by hand: O keeps hand marks (opening a sprite marks every frame but the first) |
+| O | Onion skinning on/off. It starts off, at launch and for every opened or new sprite, so the first O always shows it. Turning it on with no frame of the animation marked by hand marks three frames, in place of the marks O made before: the current one and the next two (first frame), the one before and after (middle) or the two before (last frame); an animation of fewer frames marks all of them. Marked frames show a yellow dot on their film strip thumbnail while onion skinning is on. Marks stay on their frames when frames are added, deleted or moved |
+| Shift+click a film strip frame | Mark or unmark that frame as an onion layer by hand: O keeps hand marks (opening a sprite marks none) |
 | Right-click a film strip frame | Pick up that frame's color |
 | Control+Shift+Arrow | Move the current frame's pixels one pixel that way (hold to repeat, up to 10 pixels per press-and-hold; pixels moved past the edge are dropped when the keys come up; Control+Z undoes the whole move) |
 | B (controller) | Undo |

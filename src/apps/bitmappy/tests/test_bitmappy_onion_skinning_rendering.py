@@ -209,9 +209,10 @@ class TestOnionSkinningIntegration:
         # Create a real onion skinning manager
         manager = OnionSkinningManager()
 
-        # Test default settings
-        assert manager.global_onion_skinning_enabled is True
+        # Test default settings: off until the O key turns it on
+        assert manager.global_onion_skinning_enabled is False
         assert math.isclose(manager.onion_transparency, 0.5)
+        manager.toggle_global_onion_skinning()
 
         # Test transparency setting
         manager.set_transparency(0.25)
@@ -340,6 +341,8 @@ def _show_onion_frames(editor, *, onion_colors, current_color, transparency):
     canvas.pixels = [current_color] * count
     onion = get_onion_skinning_manager()
     onion.set_transparency(transparency)
+    # A new canvas starts with onion skinning off: on, as the O key turns it
+    onion.toggle_global_onion_skinning()
     for color in onion_colors:
         frame = SpriteFrame(surface=pygame.Surface(size, pygame.SRCALPHA))
         frame.set_pixel_data([color] * count)

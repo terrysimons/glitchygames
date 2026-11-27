@@ -1617,9 +1617,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def reset_onion_skinning(self) -> None:
         """Start the canvas sprite's onion skinning afresh, as every opened or new sprite does.
 
-        Every frame but the first of each animation is marked and onion skinning is turned on;
-        no mark of a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``), and the
-        marks follow this sprite's frames (``follow_frames``). File >
+        No frame is marked and onion skinning is turned off, so the first O shows it; no mark of
+        a previous sprite is kept (``OnionSkinningManager.reset_for_sprite``), and the marks
+        follow this sprite's frames (``follow_frames``). File >
         Load, the Load dialog, a dropped file or PNG and an AI sprite all finish here
         (``_finalize_sprite_loading``); a new canvas calls it too.
         """

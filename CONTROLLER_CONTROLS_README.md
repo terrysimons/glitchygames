@@ -137,15 +137,16 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **Ctrl+Shift+Z** or **Ctrl+Y**: Redo operation
 - **Ctrl+C / Ctrl+V**: Copy / paste the selected frame
 - **Ctrl+Shift+Arrow Keys**: Pan the canvas
-- **O**: Toggle onion skinning on/off. Turning it on with no frame of the current animation
-  marked by hand marks three frames holding the current one, in place of the marks opening a
-  sprite or O made (the current and next two on the first frame, the one before and after in the
-  middle, the two before on the last); fewer than three frames marks them all. With frames marked
-  by hand, O only shows or hides them. Marks stay on their frames when frames are added, deleted
-  or moved
+- **O**: Toggle onion skinning on/off. It starts off (at launch and for every opened or new
+  sprite), so the first O always shows it. Turning it on with no frame of the current animation
+  marked by hand marks three frames holding the current one, in place of the marks O made before
+  (the current and next two on the first frame, the one before and after in the middle, the two
+  before on the last); fewer than three frames marks them all. With frames marked by hand, O only
+  shows or hides them. Marked frames show a yellow dot on their thumbnail while onion skinning is
+  on. Marks stay on their frames when frames are added, deleted or moved
 - **Shift+click** a film strip frame: mark or unmark it as an onion layer by hand, which O keeps
-  (Y in Film Strip Mode does the same for the selected frame; opening or dropping a
-  sprite marks every frame but the first; a new canvas marks none). Right-click picks up the
+  (Y in Film Strip Mode does the same for the selected frame; opening or dropping a sprite and a
+  new canvas mark none). Right-click picks up the
   frame's color instead
 - **E**: Toggle the eraser (painting leaves transparent pixels)
 - **M** (hold): Show transparent pixels as magenta instead of the checkerboard while held, on the

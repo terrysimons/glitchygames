@@ -2433,6 +2433,8 @@ def _golden_state_onion_skinned():
     onion_manager = onion_skinning.get_onion_skinning_manager()
     onion_manager.onion_skinning_enabled = {'golden': {0: True, 1: True, 2: True}}
     onion_manager.onion_transparency = 0.3
+    # Onion skinning starts off: on, as the O key turns it (the recorded digest is drawn on)
+    onion_manager.global_onion_skinning_enabled = True
     return canvas
 
 

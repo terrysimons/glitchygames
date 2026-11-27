@@ -632,13 +632,18 @@ class TestOnionSkinningToggle:
 
     @pytest.fixture
     def onion_manager(self) -> OnionSkinningManager:
-        """Return the test's own onion skinning manager (fresh: the conftest resets it).
+        """Return the test's own onion skinning manager, switched on as the O key leaves it.
+
+        Fresh (the conftest resets it), and onion skinning starts off: switched on here so a
+        frame's mark reads as onion-skinned.
 
         Returns:
             OnionSkinningManager: The manager.
 
         """
-        return onion_skinning.get_onion_skinning_manager()
+        manager = onion_skinning.get_onion_skinning_manager()
+        manager.toggle_global_onion_skinning()
+        return manager
 
     def test_unknown_controller_toggles_nothing(self, handler, editor, onion_manager):
         """A controller without a selection toggles nothing."""

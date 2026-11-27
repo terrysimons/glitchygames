@@ -652,6 +652,8 @@ class TestOnKeyDownEvent:
             second_frame_color=(255, 255, 255, 255),
         )
         onion_manager.toggle_frame_onion_skinning('idle', 1)
+        # Onion skinning starts off: on here, as a first O leaves it, so this O turns it off
+        onion_manager.toggle_global_onion_skinning()
         canvas.force_redraw()
         checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
         # Frame 0 is transparent (the key), so frame 1 shows through as an onion layer

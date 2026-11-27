@@ -437,8 +437,10 @@ frames draw over the checkerboard before the current frame, in frame order, each
 alpha times the onion translucency, by the same rule as every canvas pixel (`draw_color_over`), so
 overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
 dialog, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
-onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: every frame but the first
-marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too. The
+onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: nothing marked and onion
+skinning off, so the first O shows it; no mark of the previous sprite kept); a new canvas resets
+it too, and onion skinning starts off at launch. O redraws the canvas and the film strips, whose
+thumbnails show the yellow onion indicator on marked frames only while onion skinning is on. The
 onion manager then follows the sprite's frames (`OnionSkinningManager.follow_frames`): before every
 read or change it moves the marks to where their frames are now, so a frame inserted, deleted or
 moved by any code keeps its own mark and takes no other's. Each mark knows whether the user set it

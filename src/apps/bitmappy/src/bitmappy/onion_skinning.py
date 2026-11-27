@@ -84,8 +84,10 @@ class OnionSkinningManager:
         self._frame_source: FrameSource | None = None
         self._frames_seen: dict[str, list[object]] = {}
 
-        # Global onion skinning toggle
-        self.global_onion_skinning_enabled = True
+        # Global onion skinning toggle: off until the O key turns it on, so the first press
+        # always shows the layers (on at startup, the first press hid nothing and the second
+        # was needed to see any)
+        self.global_onion_skinning_enabled = False
 
         # Transparency level for onion frames (0.0 = transparent, 1.0 = opaque)
         self.onion_transparency = 0.5
@@ -266,25 +268,26 @@ class OnionSkinningManager:
         return enabled
 
     def reset_for_sprite(self, *, frame_counts: Mapping[str, int]) -> None:
-        """Start a newly opened sprite's onion skinning: every frame but the first, global on.
+        """Start a newly opened sprite's onion skinning: nothing marked, onion skinning off.
 
         Every mark of the previous sprite goes, whatever its animations were named, so a sprite
-        never inherits another's marks. The marks are defaults (none by hand), and the manager
-        stops following the previous sprite's frames: the caller follows the new one's
-        (``follow_frames``).
+        never inherits another's marks, and the manager stops following the previous sprite's
+        frames: the caller follows the new one's (``follow_frames``). No frame is marked: the
+        first O turns onion skinning on and marks its window around the frame being edited
+        (``toggle_global_onion_skinning_at_frame``), which would replace default marks anyway.
 
         Args:
             frame_counts: Each of the sprite's animations and its number of frames.
 
         """
         self.onion_skinning_enabled = {
-            animation: {frame: frame != 0 for frame in range(frame_count)}
+            animation: dict.fromkeys(range(frame_count), False)
             for animation, frame_count in frame_counts.items()
         }
         self._hand_marked = {}
         self._frame_source = None
         self._frames_seen = {}
-        self.global_onion_skinning_enabled = True
+        self.global_onion_skinning_enabled = False
         LOG.debug('Onion skinning reset for a sprite of %s', dict(frame_counts))
 
     def is_global_onion_skinning_enabled(self) -> bool:

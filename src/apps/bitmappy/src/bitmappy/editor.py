@@ -1226,10 +1226,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self._route_to_canvas_or_parent(event)
 
     def _toggle_onion_skinning_from_keyboard(self) -> None:
-        """Turn onion skinning on or off (the O key) and redraw the canvas.
+        """Turn onion skinning on or off (the O key) and redraw the canvas and the film strips.
 
         Turning it on with no frame of the current animation marked marks three frames around
-        the current one.
+        the current one. The film strips draw again too: their thumbnails show the onion
+        indicator on marked frames only while onion skinning is on.
         """
         self.log.debug('O key pressed - toggling global onion skinning')
         from .onion_skinning import get_onion_skinning_manager
@@ -1247,6 +1248,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
         # Repainted once this frame, before the canvas is drawn, to show or hide the layers
         canvas.request_redraw()
+        self._redraw_film_strips()
 
     def _handle_eraser_and_backdrop_keys(self, event: events.KeyEvent) -> bool:
         """Toggle the eraser (E), or show transparency as magenta while M is held.
@@ -1637,7 +1639,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.log.debug('Transparency shows as %s', 'magenta' if magenta else 'the checkerboard')
         self.canvas.request_redraw()
         mark_dirty_for_redraw(self.color_well)
-        # Each animation's film strip (a strip being removed has no widget left)
+        self._redraw_film_strips()
+
+    def _redraw_film_strips(self) -> None:
+        """Mark each animation's film strip to draw again (a strip being removed has none)."""
         widgets = (sprite.film_strip_widget for sprite in self.film_strip_sprites.values())
         for widget in filter(None, widgets):
             widget.mark_dirty()

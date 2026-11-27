@@ -294,8 +294,14 @@ class TestOnionSkinningIndicator:
     Each test starts from the shared manager's startup state (the conftest's autouse
     ``fresh_onion_skinning_manager``), so the indicator is drawn here on purpose, not because an
     earlier test left a frame switched on
-    (bugs/2026-11-20-onion-skin-indicator-covered-only-by-leaked-state.md).
+    (bugs/2026-11-20-onion-skin-indicator-covered-only-by-leaked-state.md). Onion skinning
+    starts off, so each test switches it on first, as the O key does.
     """
+
+    @pytest.fixture(autouse=True)
+    def onion_skinning_switched_on(self) -> None:
+        """Switch onion skinning on: marks show their indicator only while it is on."""
+        onion_skinning.get_onion_skinning_manager().toggle_global_onion_skinning()
 
     def test_a_switched_on_frame_shows_yellow_in_its_top_right_corner(
         self, film_strip_with_two_frames
