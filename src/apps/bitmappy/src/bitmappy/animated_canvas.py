@@ -890,6 +890,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.image = self.canvas_renderer.force_redraw(self)
         mark_dirty_for_redraw(self)
 
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
+
+        Only marks the canvas: its update() repaints a marked canvas before the group draws it,
+        so the change reaches the screen in the same frame. For a change that need not show in
+        the canvas's image at once (holding M, O, the onion fader); force_redraw() is for code
+        that reads the new image straight away.
+        """
+        mark_dirty_for_redraw(self)
+
     @override
     def on_left_mouse_button_down_event(self, event: events.MouseButtonEvent) -> None:
         """Handle the left mouse button down event."""

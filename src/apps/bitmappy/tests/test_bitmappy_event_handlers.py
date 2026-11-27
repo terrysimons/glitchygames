@@ -639,7 +639,10 @@ class TestOnKeyDownEvent:
         assert result is None
 
     def test_onion_skinning_toggle(self, mock_editor, mocker):
-        """O key toggles onion skinning and redraws the canvas without the onion layer."""
+        """O key toggles onion skinning; the canvas's next update redraws it without the layer.
+
+        O only asks for the repaint (marks the canvas): its update() makes it, once a frame.
+        """
         from bitmappy import onion_skinning
 
         # The test's own manager (fresh: the conftest resets it), so the toggle does not leak
@@ -665,11 +668,15 @@ class TestOnKeyDownEvent:
         mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
         event = mocker.Mock()
         event.key = pygame.K_o
+        # Drawn already: nothing is marked until O asks for the repaint
+        canvas.dirty = 0
 
         result = mock_editor.on_key_down_event(event)
 
         assert result is None
         assert onion_manager.is_global_onion_skinning_enabled() is False
+        assert canvas.dirty == 1
+        canvas.update()
         # Redrawn without the onion layer: only the checkerboard remains
         assert tuple(canvas.image.get_at((5, 5)))[:3] in checkerboard_colors
 

@@ -766,6 +766,33 @@ class TestOpeningASpriteInTheEditor:
 
         assert editor.canvas_screen_digest() != half
 
+    @pytest.mark.parametrize('turns', ['off', 'on'])
+    def test_o_repaints_the_canvas_once_in_its_frame(self, running_editor, mocker, turns):
+        """O asks for one repaint, which the canvas makes before it is drawn, turning off or on."""
+        editor = running_editor
+        editor.open_file(FLAME)
+        if turns == 'on':
+            editor.press_o()
+        redraws = mocker.spy(type(editor.scene.canvas.canvas_renderer), 'force_redraw')
+
+        editor.press_key(pygame.K_o)
+
+        assert redraws.call_count == 1
+
+    def test_the_onion_fader_repaints_the_canvas_once_in_its_frame(self, running_editor, mocker):
+        """Fader moves made before a frame are one repaint in that frame, none before it."""
+        editor = running_editor
+        editor.open_file(FLAME)
+        redraws = mocker.spy(type(editor.scene.canvas.canvas_renderer), 'force_redraw')
+
+        editor.scene.set_onion_skin_transparency(0.8)
+        editor.scene.set_onion_skin_transparency(1.0)
+        before_the_frame = redraws.call_count
+        editor.run_frame()
+
+        assert before_the_frame == 0
+        assert redraws.call_count == 1
+
     def test_o_with_frames_marked_by_hand_leaves_the_marks(self, running_editor):
         """Off then on again: frames the user marked are as they were, the window not applied."""
         editor = running_editor

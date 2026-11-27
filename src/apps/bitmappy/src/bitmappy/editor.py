@@ -1245,8 +1245,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             frame_count=len(canvas.animated_sprite.animations.get(canvas.current_animation, [])),
         )
         self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
-        # Force canvas redraw to show/hide onion skinning
-        canvas.force_redraw()
+        # Repainted once this frame, before the canvas is drawn, to show or hide the layers
+        canvas.request_redraw()
 
     def _handle_eraser_and_backdrop_keys(self, event: events.KeyEvent) -> bool:
         """Toggle the eraser (E), or show transparency as magenta while M is held.
@@ -1635,7 +1635,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if not show_transparency_as_magenta(magenta=magenta):
             return
         self.log.debug('Transparency shows as %s', 'magenta' if magenta else 'the checkerboard')
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
         mark_dirty_for_redraw(self.color_well)
         # Each animation's film strip (a strip being removed has no widget left)
         widgets = (sprite.film_strip_widget for sprite in self.film_strip_sprites.values())
@@ -1645,8 +1645,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def set_onion_skin_transparency(self, transparency: float) -> None:
         """Set the global onion-skin translucency (0.0 transparent .. 1.0 opaque) and redraw.
 
-        A MasterHUB fader drives this. It redraws the canvas so the new translucency shows at once,
-        the way the 'O' toggle does.
+        A MasterHUB fader drives this. It asks for the canvas to be repainted, so the new
+        translucency shows in this frame, the way the 'O' toggle does (once, however many moves).
 
         Args:
             transparency: The onion-skin translucency, 0.0 (transparent) to 1.0 (opaque).
@@ -1655,7 +1655,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         from .onion_skinning import get_onion_skinning_manager
 
         get_onion_skinning_manager().set_transparency(transparency)
-        self.canvas.force_redraw()
+        self.canvas.request_redraw()
 
     # ──────────────────────────────────────────────────────────────────────
     # Controller event delegation (methods extracted to controllers/event_handler.py)

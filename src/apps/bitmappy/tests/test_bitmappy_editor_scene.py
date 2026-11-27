@@ -4073,9 +4073,9 @@ HELD_M_PIXELS = (
     (200, 30, 40, 255),
 )
 KEY_CELL, TRANSLUCENT_CELL, OPAQUE_MAGENTA_CELL, OPAQUE_RED_CELL = range(4)
-# A change made from an event repaints the canvas twice in its frame: the handler's force_redraw,
-# then the canvas's update() repainting what is marked dirty
-REPAINTS_PER_CANVAS_CHANGE = 2
+# A change made from an event repaints the canvas once in its frame: the handler only asks for a
+# repaint, and the canvas's update() repaints what is marked, before it is drawn
+REPAINTS_PER_CANVAS_CHANGE = 1
 
 
 class _HeldMEditor(RunningEditor):
@@ -4228,11 +4228,10 @@ class TestHoldingMShowsTransparencyAsMagenta:
     def test_each_change_redraws_the_canvas_alike_and_a_repeated_key_not_at_all(
         self, held_m_editor, mocker
     ):
-        """M down and M up each repaint the canvas in their frame; a key repeat adds nothing.
+        """M down and M up each repaint the canvas once in their frame; a key repeat adds nothing.
 
-        Two repaints each: M's handler repaints and marks the canvas, then the canvas's own
-        update() repaints the marked canvas again before it is drawn. update() cannot tell that
-        mark from one set by a pixel change without intercepting every write to dirty.
+        M's handler only asks for the repaint (it marks the canvas); the canvas's own update()
+        repaints it once before it is drawn.
         """
         editor = held_m_editor
         # The frame after a load redraws the canvas once of its own: settle it first
@@ -4248,6 +4247,22 @@ class TestHoldingMShowsTransparencyAsMagenta:
         assert after_down == REPAINTS_PER_CANVAS_CHANGE
         assert after_repeat == after_down
         assert redraws.call_count == 2 * REPAINTS_PER_CANVAS_CHANGE
+
+    def test_m_and_o_in_one_frame_repaint_the_canvas_once(self, held_m_editor, mocker):
+        """Two changes asked for in one frame are one repaint, and both reach the screen."""
+        editor = held_m_editor
+        editor.run_frame()
+        key_cell_before = editor.cell_rgb(KEY_CELL)
+        redraws = mocker.spy(type(editor.canvas.canvas_renderer), 'force_redraw')
+
+        editor.run_frame(
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_m, mod=0, unicode='m', scancode=0),
+            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_o, mod=0, unicode='o', scancode=0),
+        )
+
+        assert redraws.call_count == 1
+        assert key_cell_before != TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
 
     def test_holding_m_changes_no_pixel(self, held_m_editor):
         """The canvas's pixels and the frame's are the same while M is held and after."""

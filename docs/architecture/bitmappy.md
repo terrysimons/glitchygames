@@ -423,8 +423,10 @@ flowchart TD
 ```
 
 The canvas redraws only when it is marked dirty: `AnimatedCanvasSprite.force_redraw` repaints
-it and marks it dirty, so every repaint (holding M, O, the onion fader) reaches the screen; an idle
-frame redraws nothing, and mouse
+it at once and marks it dirty, so every repaint reaches the screen, and
+`AnimatedCanvasSprite.request_redraw` only marks it, for the canvas's own `update()` to repaint
+once that frame before it is drawn, however many changes asked (holding M, O, the onion fader); an
+idle frame redraws nothing, and mouse
 motion over the canvas marks it dirty only when the hovered pixel changes (or the mouse enters or
 leaves the canvas), for its hover outline. A drag writes each painted
 pixel into the canvas and the frame's pixel list, and the editor rebuilds the frame's picture
@@ -444,9 +446,8 @@ moved by any code keeps its own mark and takes no other's. Each mark knows wheth
 3-frame window only when no mark is the user's.
 While M is held, transparency shows as magenta instead of the checkerboard
 (`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
-`checkerboard_surface` reads): each press and release repaints the canvas (twice in its frame:
-the handler's repaint, then the canvas's own update repainting what is marked) and marks the color
-well and film strips for redrawing; a lost window focus shows the checkerboard again. The color
+`checkerboard_surface` reads): each press and release asks for one repaint of the canvas in its
+frame and marks the color well and film strips for redrawing; a lost window focus shows the checkerboard again. The color
 well (`ColorWellSprite`) is a split swatch: its left half is the brush color opaque, whatever its
 alpha, so a light translucent color stays visible; its right half is the color blended over the
 checkerboard (or magenta), as painting it looks. The eraser fills both halves with the backdrop.
