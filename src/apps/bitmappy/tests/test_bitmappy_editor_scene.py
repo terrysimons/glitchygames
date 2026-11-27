@@ -19,6 +19,10 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_manager,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy import editor_setup as bitmappy_setup
@@ -34,7 +38,11 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite
-from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+from glitchygames.ui.checkerboard import (
+    CHECKERBOARD_DARK,
+    CHECKERBOARD_LIGHT,
+    TRANSPARENCY_MAGENTA,
+)
 
 
 def _make_event(**kwargs):
@@ -4054,3 +4062,189 @@ def test_making_an_editor_delegate_adds_no_handler_to_its_shared_logger(delegate
         delegate_class(SimpleNamespace())
 
     assert first.log.handlers == handlers_after_the_first
+
+
+# The held-M sprite: a 4x1 frame of the key, a half-transparent green, an opaque magenta and an
+# opaque red, so each kind of pixel shows in its own canvas cell
+HELD_M_PIXELS = (
+    TRANSPARENCY_KEY_COLOR,
+    (10, 200, 10, 128),
+    (255, 0, 255, 255),
+    (200, 30, 40, 255),
+)
+KEY_CELL, TRANSLUCENT_CELL, OPAQUE_MAGENTA_CELL, OPAQUE_RED_CELL = range(4)
+
+
+class _HeldMEditor(RunningEditor):
+    """The real editor with the held-M sprite open."""
+
+    def __init__(self, manager, sprite_file: Path) -> None:
+        super().__init__(manager)
+        self.scene.load_opened_file(sprite_file)
+        self.run_frame()
+        self.canvas = self.scene.canvas
+
+    def cell_rgb(self, cell: int) -> tuple[int, int, int]:
+        """The canvas's drawn color inside a cell's top-left check (clear of the grid lines)."""
+        canvas = self.canvas
+        x = int(cell * canvas.pixel_width + canvas.pixel_width // 4)
+        y = int(canvas.pixel_height // 4)
+        red, green, blue, _ = canvas.image.get_at((x, y))
+        return (red, green, blue)
+
+    def color_well_interior_rgb(self) -> tuple[int, int, int]:
+        """The color shown on the screen at the top-left of the color well's interior."""
+        well = self.scene.color_well.rect
+        red, green, blue, _ = pygame.display.get_surface().get_at((well.x + 1, well.y + 1))
+        return (red, green, blue)
+
+
+def _blended(color: tuple[int, int, int, int], background: tuple[int, int, int]):
+    """Return a color drawn over an opaque background by the canvas's rule."""
+    from glitchygames.ui.checkerboard import color_over
+
+    return color_over(color=color, background=background)
+
+
+@pytest.fixture
+def held_m_editor(tmp_path):
+    """The real editor, the held-M sprite opened through File > Load.
+
+    Yields:
+        The running editor.
+
+    """
+    from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+    frame = pygame.Surface((len(HELD_M_PIXELS), 1), pygame.SRCALPHA)
+    for column, pixel in enumerate(HELD_M_PIXELS):
+        frame.set_at((column, 0), pixel)
+    sprite_file = tmp_path / 'held_m.toml'
+    sprite_file.write_text(
+        sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='held_m'),
+        encoding='utf-8',
+    )
+    with running_editor_manager() as manager:
+        yield _HeldMEditor(manager, sprite_file)
+
+
+@pytest.mark.draws_frames
+class TestHoldingMShowsTransparencyAsMagenta:
+    """While M is held, transparency shows as magenta instead of the checkerboard (display only)."""
+
+    def test_holding_m_shows_transparent_and_translucent_pixels_over_magenta(self, held_m_editor):
+        """Held: the key's cell is magenta and the translucent one blends over magenta."""
+        editor = held_m_editor
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+
+        editor.key_down(pygame.K_m)
+
+        assert editor.cell_rgb(KEY_CELL) == TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(TRANSLUCENT_CELL) == _blended(
+            HELD_M_PIXELS[TRANSLUCENT_CELL], TRANSPARENCY_MAGENTA
+        )
+        assert editor.cell_rgb(OPAQUE_MAGENTA_CELL) == TRANSPARENCY_MAGENTA
+        assert editor.cell_rgb(OPAQUE_RED_CELL) == HELD_M_PIXELS[OPAQUE_RED_CELL][:3]
+
+    def test_releasing_m_brings_the_checkerboard_back(self, held_m_editor):
+        """Released: the key's cell shows its check and the translucent one blends over it."""
+        editor = held_m_editor
+        editor.key_down(pygame.K_m)
+
+        editor.key_up(pygame.K_m)
+
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+        assert editor.cell_rgb(TRANSLUCENT_CELL) == _blended(
+            HELD_M_PIXELS[TRANSLUCENT_CELL], CHECKERBOARD_LIGHT
+        )
+
+    def test_losing_the_window_focus_while_m_is_held_brings_the_checkerboard_back(
+        self, held_m_editor
+    ):
+        """A key-up the window never gets (focus lost while held) still ends the magenta."""
+        editor = held_m_editor
+        editor.key_down(pygame.K_m)
+
+        editor.run_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+
+        assert editor.cell_rgb(KEY_CELL) == CHECKERBOARD_LIGHT
+
+    def test_the_color_well_shows_magenta_under_a_transparent_color_while_m_is_held(
+        self, held_m_editor
+    ):
+        """With the eraser on, the color well's interior is magenta while M is held."""
+        editor = held_m_editor
+        editor.press_key(pygame.K_e)
+        assert editor.color_well_interior_rgb() == CHECKERBOARD_LIGHT
+
+        editor.key_down(pygame.K_m)
+
+        assert editor.color_well_interior_rgb() == TRANSPARENCY_MAGENTA
+
+    def test_the_film_strip_thumbnails_are_drawn_over_magenta_while_m_is_held(
+        self, held_m_editor, mocker
+    ):
+        """In M's frame every film strip is told to redraw and draws its thumbnails over magenta."""
+        from bitmappy import film_strip_rendering
+        from bitmappy.film_strip import FilmStripWidget
+
+        backdrops: list[tuple[int, int, int]] = []
+        real_checkerboard_surface = film_strip_rendering.checkerboard_surface
+
+        def recording_checkerboard_surface(**arguments):
+            backdrop = real_checkerboard_surface(**arguments)
+            red, green, blue, _ = backdrop.get_at((0, 0))
+            backdrops.append((red, green, blue))
+            return backdrop
+
+        mocker.patch.object(
+            film_strip_rendering, 'checkerboard_surface', recording_checkerboard_surface
+        )
+
+        marked = mocker.spy(FilmStripWidget, 'mark_dirty')
+        scene = held_m_editor.scene
+        widgets = {
+            id(sprite.film_strip_widget)
+            for sprite in scene.film_strip_sprites.values()
+            if sprite.film_strip_widget
+        }
+
+        held_m_editor.key_down(pygame.K_m)
+
+        assert widgets
+        assert widgets <= {id(call.args[0]) for call in marked.call_args_list}
+        assert backdrops
+        assert set(backdrops) == {TRANSPARENCY_MAGENTA}
+
+    def test_each_change_redraws_the_canvas_once_and_a_repeated_key_not_at_all(
+        self, held_m_editor, mocker
+    ):
+        """M down and M up each redraw the canvas once; a key repeat while held changes nothing."""
+        editor = held_m_editor
+        # The frame after a load redraws the canvas once of its own: settle it first
+        editor.run_frame()
+        redraws = mocker.spy(type(editor.canvas.canvas_renderer), 'force_redraw')
+
+        editor.key_down(pygame.K_m)
+        after_down = redraws.call_count
+        editor.key_down(pygame.K_m)
+        after_repeat = redraws.call_count
+        editor.key_up(pygame.K_m)
+
+        assert after_down == 1
+        assert after_repeat == 1
+        assert redraws.call_count == 2
+
+    def test_holding_m_changes_no_pixel(self, held_m_editor):
+        """The canvas's pixels and the frame's are the same while M is held and after."""
+        editor = held_m_editor
+        canvas_pixels = list(editor.canvas.pixels)
+        frame = editor.canvas.animated_sprite.frames[editor.canvas.current_animation][0]
+        frame_pixels = list(frame.read_only_pixels)
+
+        editor.key_down(pygame.K_m)
+        held = (list(editor.canvas.pixels), list(frame.read_only_pixels))
+        editor.key_up(pygame.K_m)
+
+        assert held == (canvas_pixels, frame_pixels)
+        assert (list(editor.canvas.pixels), list(frame.read_only_pixels)) == held

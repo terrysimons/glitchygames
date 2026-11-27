@@ -18,10 +18,12 @@ from glitchygames.color import (
     RGBA_COMPONENT_COUNT,
     TRANSPARENCY_KEY_COLOR,
 )
+from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.ui.checkerboard import show_transparency_as_magenta
 from glitchygames.ui.dialogs import (
     LoadDialogScene,
     NewCanvasDialogScene,
@@ -1019,8 +1021,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.log.debug('Pan key released - finishing the pan')
             self._frame_operations.finish_canvas_panning()
 
+        if event.key == pygame.K_m:
+            self.show_transparency_as_magenta(magenta=False)
+
         # Call parent class handler
         super().on_key_up_event(event)
+
+    @override
+    def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
+        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        self.show_transparency_as_magenta(magenta=False)
+        super().on_window_focus_lost_event(event)
 
     def _handle_film_strip_text_input(self, event: events.KeyEvent) -> bool | None:
         """Handle text input for film strips in text editing mode.
@@ -1185,25 +1196,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         # Handle onion skinning keyboard shortcuts
         if event.key == pygame.K_o:
-            self.log.debug('O key pressed - toggling global onion skinning')
-            from .onion_skinning import get_onion_skinning_manager
-
-            onion_manager = get_onion_skinning_manager()
-            canvas = getattr(self, 'canvas', None)
-            if not canvas:
-                onion_manager.toggle_global_onion_skinning()
-                return
-            # Turning it on with no frame marked marks three frames around the current one
-            new_state = onion_manager.toggle_global_onion_skinning_at_frame(
-                animation=canvas.current_animation,
-                current_frame=canvas.current_frame,
-                frame_count=len(
-                    canvas.animated_sprite.animations.get(canvas.current_animation, [])
-                ),
-            )
-            self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
-            # Force canvas redraw to show/hide onion skinning
-            canvas.force_redraw()
+            self._toggle_onion_skinning_from_keyboard()
             return
 
         # Handle undo/redo and Ctrl-based keyboard shortcuts
@@ -1211,9 +1204,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self._handle_ctrl_key_shortcuts(event, mod):
             return
 
-        if event.key == pygame.K_e:
-            self.log.debug('E key pressed - toggling the eraser')
-            self.toggle_eraser()
+        if self._handle_eraser_and_backdrop_keys(event):
             return
 
         # Handle slider mode navigation with arrow keys
@@ -1233,6 +1224,49 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Route to canvas or parent (only if not in slider mode)
         if not self._slider_manager.is_any_controller_in_slider_mode():
             self._route_to_canvas_or_parent(event)
+
+    def _toggle_onion_skinning_from_keyboard(self) -> None:
+        """Turn onion skinning on or off (the O key) and redraw the canvas.
+
+        Turning it on with no frame of the current animation marked marks three frames around
+        the current one.
+        """
+        self.log.debug('O key pressed - toggling global onion skinning')
+        from .onion_skinning import get_onion_skinning_manager
+
+        onion_manager = get_onion_skinning_manager()
+        canvas = getattr(self, 'canvas', None)
+        if not canvas:
+            onion_manager.toggle_global_onion_skinning()
+            return
+        new_state = onion_manager.toggle_global_onion_skinning_at_frame(
+            animation=canvas.current_animation,
+            current_frame=canvas.current_frame,
+            frame_count=len(canvas.animated_sprite.animations.get(canvas.current_animation, [])),
+        )
+        self.log.debug('Onion skinning %s', 'enabled' if new_state else 'disabled')
+        # Force canvas redraw to show/hide onion skinning
+        canvas.force_redraw()
+
+    def _handle_eraser_and_backdrop_keys(self, event: events.KeyEvent) -> bool:
+        """Toggle the eraser (E), or show transparency as magenta while M is held.
+
+        Args:
+            event: The key down event.
+
+        Returns:
+            bool: True when the key was one of them.
+
+        """
+        if event.key == pygame.K_e:
+            self.log.debug('E key pressed - toggling the eraser')
+            self.toggle_eraser()
+            return True
+        if event.key == pygame.K_m:
+            # Held: transparency shows as magenta until M's key-up (a repeat changes nothing)
+            self.show_transparency_as_magenta(magenta=True)
+            return True
+        return False
 
     def start_new_undo_history(self) -> None:
         """Forget the undo/redo history and any paint not yet recorded in it.
@@ -1586,6 +1620,27 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         and the color well shows the checkerboard; picking a color turns it off.
         """
         self._slider_manager.set_erasing(erasing=not self.canvas.erasing)
+
+    def show_transparency_as_magenta(self, *, magenta: bool) -> None:
+        """Show transparency as magenta (while M is held) or as the checkerboard, and redraw.
+
+        Display only: no pixel changes. When what shows changes, everything that shows
+        transparency draws again over the new backdrop: the canvas, the color well and the film
+        strips (their thumbnails and animation preview).
+
+        Args:
+            magenta: Whether transparency shows as magenta.
+
+        """
+        if not show_transparency_as_magenta(magenta=magenta):
+            return
+        self.log.debug('Transparency shows as %s', 'magenta' if magenta else 'the checkerboard')
+        self.canvas.force_redraw()
+        mark_dirty_for_redraw(self.color_well)
+        # Each animation's film strip (a strip being removed has no widget left)
+        widgets = (sprite.film_strip_widget for sprite in self.film_strip_sprites.values())
+        for widget in filter(None, widgets):
+            widget.mark_dirty()
 
     def set_onion_skin_transparency(self, transparency: float) -> None:
         """Set the global onion-skin translucency (0.0 transparent .. 1.0 opaque) and redraw.

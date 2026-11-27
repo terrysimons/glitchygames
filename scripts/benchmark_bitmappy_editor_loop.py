@@ -19,6 +19,9 @@ it reaches the canvas the way a player's does. For each sprite it times:
 - ``hover, onion``: the ``hover`` frames with two more frames of the same sprite in the
   animation, both onion skinned at the default translucency (each redraw draws both onion frames
   under the current one).
+- ``hold M``: M pressed on one frame and released on the next, again and again (each press and
+  each release shows transparency as magenta or as the checkerboard again: one canvas redraw
+  each).
 
 Each drag kind starts from the sprite freshly loaded, so every drag paints pixels not yet painted.
 Two sprites: ``typical`` (half transparent, half opaque) and ``translucent`` (a third each
@@ -81,6 +84,7 @@ PERCENTILE_CUTS = 20
 NINETY_FIFTH_PERCENTILE_CUT = 18
 LEFT_BUTTON = 1
 ONION_FRAMES = 2
+HOLD_M_PRESSES = 20
 
 
 def sprite_pixels(*, kind: str, transparent: tuple[int, ...]) -> list[tuple[int, ...]]:
@@ -288,6 +292,22 @@ def hover_in_a_pixel_frames(*, loop: EditorLoop) -> list[float]:
     return seconds
 
 
+def hold_m_frames(*, loop: EditorLoop) -> list[float]:
+    """Press M on one frame and release it on the next, ``HOLD_M_PRESSES`` times.
+
+    Returns:
+        The press and release frames' times in seconds.
+
+    """
+    pygame = loop.pygame
+    seconds: list[float] = []
+    for _ in range(HOLD_M_PRESSES):
+        for kind in (pygame.KEYDOWN, pygame.KEYUP):
+            key = pygame.event.Event(kind, key=pygame.K_m, mod=0, unicode='m', scancode=0)
+            seconds.append(loop.frame(events=[key]))
+    return seconds
+
+
 def hover_frames(*, loop: EditorLoop) -> list[float]:
     """Move the mouse across a canvas row, no button held, one pixel per frame.
 
@@ -395,6 +415,7 @@ def time_phases(
     loop.add_onion_frames(kind=kind)
     timed('hover, onion', lambda: hover_frames(loop=loop))
     loop.remove_onion_frames()
+    timed('hold M', lambda: hold_m_frames(loop=loop))
     return phases
 
 

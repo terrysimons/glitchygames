@@ -144,6 +144,8 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
   sprite marks every frame but the first; a new canvas marks none). Right-click picks up the
   frame's color instead
 - **E**: Toggle the eraser (painting leaves transparent pixels)
+- **M** (hold): Show transparent pixels as magenta instead of the checkerboard while held, on the
+  canvas, the color well and the film strips (display only)
 - **Space**: Toggle animation play/pause
 
 ### **Navigation Controls**

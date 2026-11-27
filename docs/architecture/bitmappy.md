@@ -296,6 +296,7 @@ flowchart TD
         BES -->|"Arrow keys, 0-9, Space"| CANVAS["AnimatedCanvasSprite.handle_keyboard_event()"]
         BES -->|"O key"| ONION["toggle_global_onion_skinning_at_frame(): on with none marked marks 3 frames"]
         BES -->|"E key"| ERASER["toggle_eraser(): painting leaves the transparency key"]
+        BES -->|"M held"| BACKDROP["show_transparency_as_magenta(): magenta, not checks (display only)"]
 
         BES2 -->|"Canvas area"| PIXEL["canvas.canvas_interface.set_pixel_at(x, y, color)"]
         BES2 -->|"Ctrl+click"| FLOOD["canvas._flood_fill(x, y, color)"]
@@ -433,9 +434,14 @@ alpha times the onion translucency, by the same rule as every canvas pixel (`dra
 overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
 dialog, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
 onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: every frame but the first
-marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too. To time the editor's frames (idle, hovering, clicking,
-dragging and hovering with two onion frames, on a typical and a translucent-heavy 64x64 sprite),
-run `scripts/benchmark_bitmappy_editor_loop.py`; its docstring says how to compare two commits.
+marked, onion skinning on, no mark of the previous sprite kept); a new canvas resets it too.
+While M is held, transparency shows as magenta instead of the checkerboard
+(`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
+`checkerboard_surface` reads): each press and release redraws the canvas once and marks the color
+well and film strips for redrawing; a lost window focus shows the checkerboard again. To time the
+editor's frames (idle, hovering, clicking, dragging, hovering with two onion frames and holding M,
+on a typical and a translucent-heavy 64x64 sprite), run `scripts/benchmark_bitmappy_editor_loop.py`;
+its docstring says how to compare two commits.
 
 ## Undo/Redo & Operations
 

@@ -1162,6 +1162,21 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
             'design (the owner, 2026-11-18, "like we did with sounds"; CLAUDE.md).'
         ),
     },
+    'ui/checkerboard.py': {
+        '_backdrop_surface': (
+            'R17: read-only transparency backdrops (a checkerboard, or all magenta) by size, check '
+            "size and backdrop, only ever blitted; which backdrop shows is the context's "
+            '(TRANSPARENCY_BACKDROP_SLOT), part of the cache key.'
+        ),
+        'color_over': (
+            'R17: the color a color draws as over an opaque background, computed from its '
+            'arguments alone (a tuple, immutable).'
+        ),
+        '_translucent_fill': (
+            'R17: read-only one-color per-pixel alpha surfaces by color and size, only ever '
+            'blitted (draw_color_over).'
+        ),
+    },
     'lighting/pipeline.py': {
         'SHAPE_CACHE': (
             "R17: a frame's read-only maps before lighting (frozen pydantic maps whose arrays are "

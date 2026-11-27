@@ -17,7 +17,11 @@ from pydantic import BaseModel
 from glitchygames import clock
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
-from glitchygames.ui.checkerboard import checkerboard_surface, draw_color_over
+from glitchygames.ui.checkerboard import (
+    checkerboard_surface,
+    draw_color_over,
+    transparency_shows_as_magenta,
+)
 
 if TYPE_CHECKING:
     from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -640,9 +644,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         # height) it was built for: the cells only change when the canvas geometry does
         self._pixel_cells_geometry: tuple[int, int, int, int] | None = None
         self._pixel_cells_cache: list[tuple[int, int, int, int]] = []
-        # The last _canvas_checkerboard answer and the (width, height, pixel width, pixel height)
-        # it was built for
-        self._checkerboard_geometry: tuple[int, int, int, int] | None = None
+        # The last _canvas_checkerboard answer and the (width, height, pixel width, pixel height,
+        # magenta backdrop) it was built for
+        self._checkerboard_geometry: tuple[int, int, int, int, bool] | None = None
         self._checkerboard: pygame.Surface | None = None
 
     @override
@@ -849,7 +853,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         """Return the checkerboard under the canvas: two by two checks in every pixel's cell.
 
         It covers the pixels' cells (pixels across and tall times the pixel size), built once per
-        canvas geometry and only ever blitted.
+        canvas geometry and backdrop (all magenta while transparency shows as magenta) and only
+        ever blitted.
 
         Returns:
             pygame.Surface: The checkerboard.
@@ -859,7 +864,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         pixel_height: int = self.canvas_sprite.pixel_height
         width = self.canvas_sprite.pixels_across * pixel_width
         height = self.canvas_sprite.pixels_tall * pixel_height
-        geometry = (width, height, pixel_width, pixel_height)
+        # The backdrop is part of the key: held M shows transparency as magenta instead
+        geometry = (width, height, pixel_width, pixel_height, transparency_shows_as_magenta())
         if geometry != self._checkerboard_geometry or self._checkerboard is None:
             cell = checkerboard_surface(
                 size=(pixel_width, pixel_height),

@@ -70,6 +70,7 @@ from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
+from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
 from tests.ai_service_stand_in import CONTROL_SCRIPT_NAME, python_twin
 from tests.child_process_guard import ChildProcessGuard, controller_sweep_lines
@@ -428,6 +429,10 @@ def _reset_all_singleton_instances():
 
     # The default context's singletons (glitchygames.sprites.bitmappy_sprite; audit C15)
     default_context().reset_value(slot=SINGLETONS_SLOT)
+
+    # Transparency shows as the checkerboard again (glitchygames.ui.checkerboard; an editor's
+    # held key may have asked for magenta)
+    default_context().reset_value(slot=TRANSPARENCY_BACKDROP_SLOT)
 
 
 # What an inner pytest run (pytester) gets, whatever the outer run's options: pytest-randomly

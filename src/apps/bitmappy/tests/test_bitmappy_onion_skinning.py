@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_manager,
+)
 
 from bitmappy.onion_skinning import (
     DEFAULT_ONION_WINDOW_FRAMES,
@@ -443,17 +447,8 @@ def walk_sprite_file(directory: Path) -> Path:
     return sprite_file
 
 
-class _RunningEditor:
-    """The real editor in the engine's frame harness, driven by posted pygame events."""
-
-    def __init__(self, manager) -> None:
-        self.manager = manager
-        self.scene = manager.active_scene
-
-    def run_frame(self, *frame_events: pygame.event.Event) -> None:
-        for event in frame_events:
-            pygame.event.post(event)
-        self.manager.run_frame()
+class _RunningEditor(RunningEditor):
+    """The real editor, opening, dropping and showing sprites and pressing O."""
 
     def open_file(self, path: Path) -> None:
         """Open a sprite as File > Load does (the opened file's handler), then run a frame."""
@@ -482,10 +477,7 @@ class _RunningEditor:
         self.run_frame()
 
     def press_o(self) -> None:
-        self.run_frame(
-            pygame.event.Event(pygame.KEYDOWN, key=pygame.K_o, mod=0, unicode='o', scancode=0),
-            pygame.event.Event(pygame.KEYUP, key=pygame.K_o, mod=0, unicode='o', scancode=0),
-        )
+        self.press_key(pygame.K_o)
 
     def select_frame(self, frame_index: int) -> None:
         """Show a frame on the canvas, as selecting it in the film strip does, then run a frame.
@@ -534,13 +526,7 @@ def running_editor():
         The running editor.
 
     """
-    from bitmappy.editor import BitmapEditorScene
-    from glitchygames.replay.tools.golden_traces import golden_game
-
-    # Lucid Circuit off: the editor would otherwise start its AI worker process for nothing
-    with golden_game(
-        scene_class=BitmapEditorScene, random_seed=1, extra_arguments=['--no-lucid-circuit']
-    ) as manager:
+    with running_editor_manager() as manager:
         yield _RunningEditor(manager)
 
 

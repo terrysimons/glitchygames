@@ -24,6 +24,12 @@ Something that cannot blit, such as a terminal preview, shows the same thing one
 as over one, by the same rule::
 
     shown = color_over(color=(10, 200, 10, 128), background=check_color(column=0, row=0))
+
+An editor can show transparency as plain magenta instead for a moment (Bitmappy, while M is held):
+``show_transparency_as_magenta(magenta=True)`` makes ``checkerboard_surface`` return all magenta,
+so everything drawn over it (``draw_color_over``) blends over magenta by the same rule, until it is
+switched off again. The switch is the current engine context's, and display only: no pixel
+changes. ``check_color`` and ``color_over`` keep the checks (a terminal preview has no such key).
 """
 
 from __future__ import annotations
@@ -32,31 +38,102 @@ import functools
 from typing import TYPE_CHECKING, Final
 
 import pygame
+from pydantic import BaseModel, ConfigDict
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT
+from glitchygames.color import (
+    MAGENTA_TRANSPARENCY_KEY,
+    MAX_COLOR_CHANNEL_VALUE,
+    RGBA_COMPONENT_COUNT,
+)
+from glitchygames.engine_context import ContextSlot, current_context
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
 CHECKERBOARD_LIGHT: Final = (204, 204, 204)
 CHECKERBOARD_DARK: Final = (153, 153, 153)
+# What transparency shows as while an editor asks for magenta (show_transparency_as_magenta)
+TRANSPARENCY_MAGENTA: Final = MAGENTA_TRANSPARENCY_KEY
 
 
-@functools.lru_cache(maxsize=32)
+class TransparencyBackdrop(BaseModel):
+    """What shows through transparent pixels: the checkerboard, or magenta while asked for."""
+
+    model_config = ConfigDict(extra='forbid', validate_assignment=True)
+
+    magenta: bool = False
+
+
+# Each engine context's backdrop, made on first use there (the checkerboard)
+TRANSPARENCY_BACKDROP_SLOT: ContextSlot[TransparencyBackdrop] = ContextSlot(
+    name='glitchygames.ui.checkerboard.transparency_backdrop', factory=TransparencyBackdrop
+)
+
+
+def transparency_shows_as_magenta() -> bool:
+    """Return whether transparency shows as magenta instead of the checkerboard just now.
+
+    Returns:
+        bool: True while magenta is asked for.
+
+    """
+    return current_context().value(slot=TRANSPARENCY_BACKDROP_SLOT).magenta
+
+
+def show_transparency_as_magenta(*, magenta: bool) -> bool:
+    """Show transparency as magenta (True) or as the checkerboard (False), from now on.
+
+    Display only: what is drawn over the backdrop afterwards shows it; nothing already drawn is
+    redrawn, so a caller redraws what shows transparency when this returns True.
+
+    Args:
+        magenta: Whether transparency shows as magenta.
+
+    Returns:
+        bool: True when this changed what shows (False when it already showed so).
+
+    """
+    backdrop = current_context().value(slot=TRANSPARENCY_BACKDROP_SLOT)
+    if backdrop.magenta == magenta:
+        return False
+    backdrop.magenta = magenta
+    return True
+
+
 def checkerboard_surface(*, size: tuple[int, int], check_size: tuple[int, int]) -> pygame.Surface:
-    """Return an opaque checkerboard of the given size, its top-left check light.
+    """Return the opaque backdrop for transparency: a checkerboard, its top-left check light.
+
+    While transparency shows as magenta (``show_transparency_as_magenta``) it is all magenta.
 
     Args:
         size: The surface's (width, height), in screen pixels.
         check_size: Each check's (width, height); a size under 1 is drawn as 1.
 
     Returns:
-        pygame.Surface: The checkerboard (shared: blit it, never draw on it).
+        pygame.Surface: The backdrop (shared: blit it, never draw on it).
+
+    """
+    return _backdrop_surface(
+        size=size, check_size=check_size, magenta=transparency_shows_as_magenta()
+    )
+
+
+@functools.lru_cache(maxsize=32)
+def _backdrop_surface(
+    *, size: tuple[int, int], check_size: tuple[int, int], magenta: bool
+) -> pygame.Surface:
+    """Return the checkerboard, or all magenta, of a size (cached by its arguments).
+
+    Returns:
+        pygame.Surface: The backdrop (shared: blit it, never draw on it).
 
     """
     width, height = size
     check_width, check_height = max(1, check_size[0]), max(1, check_size[1])
     surface = pygame.Surface((max(1, width), max(1, height)))
+    if magenta:
+        surface.fill(TRANSPARENCY_MAGENTA)
+        return surface
     surface.fill(CHECKERBOARD_LIGHT)
     for row, top in enumerate(range(0, height, check_height)):
         for column, left in enumerate(range(0, width, check_width)):

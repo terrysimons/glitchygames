@@ -9,6 +9,10 @@ from typing import NamedTuple, cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_manager,
+)
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.canvas_interfaces import (
@@ -2575,12 +2579,11 @@ DRAG_PAINT = (200, 10, 10, 255)
 RGBA_LENGTH = 4
 
 
-class _RunningEditor:
+class _RunningEditor(RunningEditor):
     """The editor running in the frame harness, with helpers to drag on its canvas."""
 
     def __init__(self, manager) -> None:
-        self.manager = manager
-        self.scene = manager.active_scene
+        super().__init__(manager)
         self.scene.on_new_file_event(EDITOR_CANVAS_SIZE)
         self.canvas = self.scene.canvas
         self.canvas.active_color = DRAG_PAINT
@@ -2597,11 +2600,6 @@ class _RunningEditor:
             int(canvas.rect.x + x * canvas.pixel_width + canvas.pixel_width // 2),
             int(canvas.rect.y + y * canvas.pixel_height + canvas.pixel_height // 2),
         )
-
-    def run_frame(self, *events: pygame.event.Event) -> None:
-        for event in events:
-            pygame.event.post(event)
-        self.manager.run_frame()
 
     def press(self, x: int) -> None:
         self.run_frame(
@@ -2630,13 +2628,7 @@ def running_editor():
         The running editor.
 
     """
-    from bitmappy.editor import BitmapEditorScene
-    from glitchygames.replay.tools.golden_traces import golden_game
-
-    # Lucid Circuit off: the editor would otherwise start its AI worker process for nothing
-    with golden_game(
-        scene_class=BitmapEditorScene, random_seed=1, extra_arguments=['--no-lucid-circuit']
-    ) as manager:
+    with running_editor_manager() as manager:
         yield _RunningEditor(manager)
 
 
