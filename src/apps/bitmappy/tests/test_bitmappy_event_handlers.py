@@ -947,9 +947,6 @@ class TestHandleUndo:
         mock_editor.handle_undo()
         mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_falls_back_to_global_undo(self, mock_editor, mocker):
         """Falls back to global undo when frame-specific is unavailable."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -960,9 +957,6 @@ class TestHandleUndo:
         mock_editor.undo_redo_manager.undo.assert_called_once()
         mock_editor._synchronize_canvas_state_after_undo.assert_called_once()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_no_operations_to_undo(self, mock_editor):
         """No undo when nothing is available."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -987,9 +981,6 @@ class TestHandleRedo:
         mock_editor.handle_redo()
         mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_falls_back_to_global_redo(self, mock_editor, mocker):
         """Falls back to global redo when frame-specific is unavailable."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -999,9 +990,6 @@ class TestHandleRedo:
         mock_editor.handle_redo()
         mock_editor.undo_redo_manager.redo.assert_called_once()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_no_operations_to_redo(self, mock_editor):
         """No redo when nothing is available."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False

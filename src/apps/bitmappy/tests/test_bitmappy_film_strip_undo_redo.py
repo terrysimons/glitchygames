@@ -693,44 +693,25 @@ def _nothing(editor: _UndoingEditor) -> None:
     """No setup: the action works on the editor as it starts."""
 
 
-# Ctrl+Z and Ctrl+Y try the frame's own history first; a film strip step is in the global one,
-# and the editor logs that the frame had none before it falls back
-FALLS_BACK_TO_THE_GLOBAL_HISTORY = [
-    pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    ),
-    pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    ),
-]
 FILM_STRIP_ACTIONS = [
-    pytest.param(
-        _nothing, _add_animation, id='add animation', marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY
-    ),
+    pytest.param(_nothing, _add_animation, id='add animation'),
     pytest.param(
         _add_animation,
         _delete_animation,
         id='delete animation',
-        marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY,
     ),
-    pytest.param(_nothing, _add_frame, id='add frame', marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY),
-    pytest.param(
-        _add_frame, _delete_frame, id='delete frame', marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY
-    ),
-    pytest.param(
-        _nothing, _rename_animation, id='rename animation', marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY
-    ),
+    pytest.param(_nothing, _add_frame, id='add frame'),
+    pytest.param(_add_frame, _delete_frame, id='delete frame'),
+    pytest.param(_nothing, _rename_animation, id='rename animation'),
     pytest.param(
         _add_frame,
         _click_the_other_frame,
         id='click a frame',
-        marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY,
     ),
     pytest.param(
         _nothing,
         _drop_a_picture_on_the_strip,
         id='drop a picture on the strip',
-        marks=FALLS_BACK_TO_THE_GLOBAL_HISTORY,
     ),
     # Its step is on the frame's own history
     pytest.param(

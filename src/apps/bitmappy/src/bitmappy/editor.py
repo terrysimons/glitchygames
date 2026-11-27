@@ -1407,7 +1407,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                     current_frame,
                 )
             else:
-                self.log.warning('No frame-specific undo operations available')
+                self.log.debug('No frame-specific undo operations available')
 
         # Fall back to global undo for film strip operations
         if self.undo_redo_manager.can_undo():
@@ -1535,7 +1535,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                     current_frame,
                 )
             else:
-                self.log.warning('No frame-specific redo operations available')
+                self.log.debug('No frame-specific redo operations available')
 
         # Fall back to global redo for film strip operations
         if self.undo_redo_manager.can_redo():

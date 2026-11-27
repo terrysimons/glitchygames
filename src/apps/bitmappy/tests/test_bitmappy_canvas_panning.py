@@ -572,9 +572,6 @@ class TestPanningGesturesInTheRealEditor:
         bitmap_editor.handle_undo()
         assert frame_pixels(bitmap_editor) == first_frame_before
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_redo_pressed_mid_pan_finishes_the_pan_first(self, bitmap_editor):
         """Redo with an arrow still held records the pan and finds nothing to redo (BUGS.md #152).
 

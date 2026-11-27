@@ -735,12 +735,6 @@ class TestFilmStripFrameDeleteUndo:
         assert frames[1].duration == pytest.approx(0.7)
         assert frames[1].has_explicit_hitbox is False
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_editor_undo_and_redo_restore_and_delete_the_frame(self, bitmap_editor, tmp_path):
         """The editor's undo and redo actions (Ctrl+Z / Ctrl+Y) undo and redo a frame delete."""
         scene, widget = self._scene_with_film_strip(bitmap_editor, tmp_path)

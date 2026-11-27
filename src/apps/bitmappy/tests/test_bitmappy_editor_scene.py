@@ -882,9 +882,6 @@ class TestUndoRedo:
         mock_editor.handle_undo()
         mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_handle_undo_global_fallback(self, mock_editor, mocker):
         """Falls back to global undo when frame-specific is not available."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -894,9 +891,6 @@ class TestUndoRedo:
         mock_editor.handle_undo()
         mock_editor.undo_redo_manager.undo.assert_called_once()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_handle_undo_nothing_to_undo(self, mock_editor):
         """Does nothing when there is nothing to undo."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -916,9 +910,6 @@ class TestUndoRedo:
         mock_editor.handle_redo()
         mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_handle_redo_global_fallback(self, mock_editor, mocker):
         """Falls back to global redo when frame-specific is not available."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -3252,9 +3243,6 @@ class TestUndoRedoFallbacks:
         synchronize.assert_not_called()
         mock_editor.canvas.request_redraw.assert_not_called()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_successful_global_undo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global undo synchronizes and redraws the canvas."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -3298,9 +3286,6 @@ class TestUndoRedoFallbacks:
         synchronize.assert_not_called()
         mock_editor.canvas.request_redraw.assert_not_called()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_successful_global_redo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global redo synchronizes and redraws the canvas."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -3312,9 +3297,6 @@ class TestUndoRedoFallbacks:
 
         mock_editor.canvas.request_redraw.assert_called_once()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_redo_with_nothing_to_redo_changes_nothing(self, mock_editor):
         """With nothing to redo, nothing is redone or redrawn."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -4033,9 +4015,6 @@ def _frame_pixel_data(editor):
 class TestUndoHistoryStartsOverInTheRealEditor:
     """A loaded sprite or a new canvas never receives the previous sprite's undo or redo."""
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A, load B with the same animation names, Ctrl+Z: B keeps its pixels.
 
@@ -4058,9 +4037,6 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
-    )
     def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A and undo it, load B, Ctrl+Shift+Z: A's stroke is not redone onto B."""
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
@@ -4080,9 +4056,6 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_redo_stacks
         assert not bitmap_editor.undo_redo_manager.can_redo()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_undoing_a_film_strip_change_of_the_old_sprite_is_not_applied(
         self,
         bitmap_editor,
@@ -4113,9 +4086,6 @@ class TestUndoHistoryStartsOverInTheRealEditor:
 
         assert list(bitmap_editor.canvas.animated_sprite.animations) == ['idle', 'strip_3']
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_undoing_the_first_selection_after_a_load_returns_to_the_loaded_frame(
         self,
         bitmap_editor,
@@ -4198,9 +4168,6 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
-    )
     def test_undo_after_a_new_canvas_leaves_it_blank(self, bitmap_editor):
         """Paint, start a new canvas of the same size, Ctrl+Z: the new canvas stays blank."""
         _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
