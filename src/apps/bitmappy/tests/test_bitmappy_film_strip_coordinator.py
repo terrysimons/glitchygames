@@ -9,7 +9,6 @@ marked to redraw), the undo history, and, where the behavior is visual, the scre
 """
 
 import logging
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pygame
@@ -155,25 +154,41 @@ def _screen_digest(*, area: pygame.Rect | pygame.FRect) -> bytes:
 # ---------------------------------------------------------------------------
 
 
-class TestCreateFilmStripsWithoutSprite:
-    """_create_film_strips makes nothing until the canvas exists."""
+class TestSelectFrameWithoutAnUndoStep:
+    """select_frame_without_an_undo_step selects an existing frame and refuses any other."""
 
-    def test_no_strips_are_made_without_a_canvas(self, bitmap_editor, tmp_path, mocker):
-        """The editor before its canvas exists keeps its strips and does not reset controllers."""
-        coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
-        strips_before = dict(bitmap_editor.film_strips)
-        sprites_before = list(bitmap_editor.all_sprites)
-        # A call is the only trace of resetting the controllers: no state of theirs shows it
-        reinitialize = mocker.spy(
-            bitmap_editor.controller_handler, 'reinitialize_multi_controller_system'
+    @pytest.mark.parametrize(
+        ('animation', 'frame'),
+        [('missing', 0), ('idle', 2), ('idle', -1)],
+        ids=['no such animation', 'past the last frame', 'negative frame'],
+    )
+    def test_a_frame_that_does_not_exist_is_refused(
+        self, bitmap_editor, tmp_path, caplog, animation, frame
+    ):
+        """No such frame: False, a warning, and the selection and undo history are unchanged."""
+        coordinator = _open(bitmap_editor, tmp_path, {'idle': 2})
+        selection_before = (bitmap_editor.selected_animation, bitmap_editor.selected_frame)
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
+
+        with caplog.at_level(logging.WARNING):
+            selected = coordinator.select_frame_without_an_undo_step(animation, frame)
+
+        assert selected is False
+        assert f'Cannot select {animation}[{frame}]: no such frame' in caplog.text
+        assert (bitmap_editor.selected_animation, bitmap_editor.selected_frame) == (
+            selection_before
         )
-        del bitmap_editor.canvas
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before
 
-        coordinator._create_film_strips(bitmap_editor.all_sprites)
+    def test_an_existing_frame_is_selected_without_an_undo_step(self, bitmap_editor, tmp_path):
+        """An existing frame is selected; the undo history is unchanged."""
+        coordinator = _open(bitmap_editor, tmp_path, {'idle': 2})
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        assert bitmap_editor.film_strips == strips_before
-        assert list(bitmap_editor.all_sprites) == sprites_before
-        reinitialize.assert_not_called()
+        assert coordinator.select_frame_without_an_undo_step('idle', 1) is True
+
+        assert (bitmap_editor.selected_animation, bitmap_editor.selected_frame) == ('idle', 1)
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before
 
 
 class TestSetupFilmStrips:
@@ -237,104 +252,6 @@ class TestCreateScrollArrows:
 
         assert bitmap_editor.scroll_up_arrow is arrow_before
         assert list(bitmap_editor.all_sprites) == sprites_before
-
-
-class TestFrameImageRepair:
-    """Frames without an image get one built from their pixels or a transparent fill."""
-
-    def test_image_is_built_from_pixel_data(self, bitmap_editor):
-        """The new image holds the frame's pixels in row-major order; extras are dropped."""
-        frame = _make_frame(color=MAGENTA)
-        frame.pixels = [(index, 0, 0, 255) for index in range(FRAME_WIDTH * FRAME_HEIGHT + 1)]
-
-        bitmap_editor.film_strip_coordinator._create_frame_image_from_pixels(frame, 0)
-
-        assert frame.image.get_at((1, 0)) == (1, 0, 0, 255)
-        assert frame.image.get_at((0, 1)) == (FRAME_WIDTH, 0, 0, 255)
-
-    def test_empty_pixel_data_keeps_the_old_image(self, bitmap_editor):
-        """A frame with no pixels at all (no area) keeps its image."""
-        frame = SpriteFrame(surface=pygame.Surface((0, 0), pygame.SRCALPHA))
-        original_image = frame.image
-
-        bitmap_editor.film_strip_coordinator._create_frame_image_from_pixels(frame, 0)
-
-        assert frame.image is original_image
-
-    def test_invalid_pixel_data_is_logged_not_raised(self, bitmap_editor, caplog):
-        """A pixel that is not a color (two channels) is logged and the image is left alone."""
-        frame = _make_frame()
-        frame.pixels = [(1, 2)] * (FRAME_WIDTH * FRAME_HEIGHT)
-        original_image = frame.image
-
-        with caplog.at_level(logging.ERROR):
-            bitmap_editor.film_strip_coordinator._create_frame_image_from_pixels(frame, 0)
-
-        assert frame.image is original_image
-        assert any(
-            'Failed to create image for frame 0' in record.message for record in caplog.records
-        )
-
-    def test_default_frame_is_transparent(self, bitmap_editor):
-        """The default frame's pixels are all the key, and its image is transparent."""
-        frame = _make_frame()
-
-        bitmap_editor.film_strip_coordinator._create_default_transparent_frame(frame, 0)
-
-        # Nothing visible, whatever kind of surface the frame draws from
-        assert frame.image.get_bounding_rect().size == (0, 0)
-        assert frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
-
-    def test_default_frame_failure_is_logged_not_raised(self, bitmap_editor, mocker, caplog):
-        """A frame that cannot report its size is logged and left without a new image."""
-        frame = _make_frame()
-        original_image = frame.image
-        # An injected failure: a real frame always has a size
-        mocker.patch.object(frame, 'get_size', side_effect=AttributeError('no size'))
-
-        with caplog.at_level(logging.ERROR):
-            bitmap_editor.film_strip_coordinator._create_default_transparent_frame(frame, 0)
-
-        assert frame.image is original_image
-        assert any(
-            'Failed to create default frame for frame 0' in record.message
-            for record in caplog.records
-        )
-
-    def test_frames_without_images_are_repaired(self, bitmap_editor):
-        """Missing frames are skipped; imageless frames get their pixels or a transparent image.
-
-        A real SpriteFrame always has an image, so these frames are stand-ins: the repair is kept
-        for the owner to decide on (plans/2026-11-26-ty-checks-the-tests.md, step 2).
-        """
-        frame_with_pixels = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [FRAME_COLOR] * 4,
-            get_size=lambda: (2, 2),
-        )
-        frame_without_pixels = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: None,
-            get_size=lambda: (2, 2),
-            set_pixel_data=lambda pixels: setattr(frame_without_pixels, 'pixels', pixels),
-        )
-        animated_sprite = SimpleNamespace(
-            _animations={'idle': [None, frame_with_pixels, frame_without_pixels]},
-        )
-
-        bitmap_editor.film_strip_coordinator._ensure_frames_have_image_data(animated_sprite)
-
-        assert frame_with_pixels.image.get_at((1, 1)) == FRAME_COLOR
-        assert frame_without_pixels.image.get_at((1, 1)) == TRANSPARENCY_KEY_COLOR
-        assert frame_without_pixels.pixels == [TRANSPARENCY_KEY_COLOR] * 4
-
-    def test_sprite_without_animations_is_left_alone(self, bitmap_editor):
-        """A sprite with no animations is returned from without change."""
-        animated_sprite = AnimatedSprite()
-
-        bitmap_editor.film_strip_coordinator._ensure_frames_have_image_data(animated_sprite)
-
-        assert animated_sprite.animation_data == {}
 
 
 # ---------------------------------------------------------------------------
@@ -898,18 +815,6 @@ class TestOnSpriteLoaded:
         assert bitmap_editor.film_strips == {}
         assert not old_strip_sprite.alive()
         assert bitmap_editor.canvas.animated_sprite is not empty_sprite
-
-    def test_loading_without_a_canvas_still_makes_strips_state(self, bitmap_editor, tmp_path):
-        """With no canvas the strips cannot be built, but the selection is set."""
-        coordinator = _open(bitmap_editor, tmp_path, {'old': 1})
-        loaded_sprite = AnimatedSprite()
-        loaded_sprite.add_animation('run', [_make_frame()])
-        del bitmap_editor.canvas
-
-        coordinator.on_sprite_loaded(loaded_sprite)
-
-        assert bitmap_editor.film_strips == {}
-        assert bitmap_editor.selected_animation == 'run'
 
 
 # ---------------------------------------------------------------------------
@@ -1735,19 +1640,6 @@ class TestEnsureDefaultAnimationExists:
         coordinator._ensure_default_animation_exists(animated_sprite)
 
         assert list(animated_sprite.animation_data) == ['walk']
-
-
-class TestSetupWithoutCanvasSprite:
-    """setup_film_strips without a usable canvas sprite only resets the strips."""
-
-    def test_no_canvas_resets_the_strips(self, bitmap_editor, tmp_path):
-        """Without a canvas, old strips are dropped and none are made."""
-        coordinator = _open(bitmap_editor, tmp_path, {'old': 1})
-        del bitmap_editor.canvas
-
-        coordinator.setup_film_strips()
-
-        assert bitmap_editor.film_strips == {}
 
 
 class TestSelectInitialFilmStripWithoutStrips:

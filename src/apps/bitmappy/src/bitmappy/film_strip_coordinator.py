@@ -15,7 +15,6 @@ import pygame
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.render_target import display_surface
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
-from glitchygames.sprites.frame_surface import build_frame_surface, filled_with_transparency
 
 from .constants import (
     LOG,
@@ -90,10 +89,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
     def _create_film_strips(self, groups: pygame.sprite.LayeredDirty | None) -> None:  # type: ignore[type-arg]
         """Create film strips for the current animated sprite - handles all loading scenarios."""
         self._log_film_strip_debug_state()
-
-        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
-            LOG.debug('DEBUG: _create_film_strips returning early - no canvas')
-            return
 
         animated_sprite = self.editor.canvas.animated_sprite
         LOG.debug(f'DEBUG: _create_film_strips proceeding with animated_sprite: {animated_sprite}')
@@ -222,10 +217,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip.set_animated_sprite(single_anim_sprite)
         film_strip.strip_index = strip_index  # type: ignore[attr-defined] # ty: ignore[missing-attribute]  # Track which strip this is
 
-        # CRITICAL FIX: Ensure all frames in the single animation sprite have proper image data
-        # This fixes the issue where film strips show empty gray squares
-        self._ensure_frames_have_image_data(single_anim_sprite)
-
         # Update the layout to calculate frame positions
         LOG.debug(f'Updating layout for film strip {strip_index} ({anim_name})')
         film_strip.update_layout()
@@ -286,9 +277,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
     def _log_film_strip_debug_state(self) -> None:
         """Log the canvas sprite and its animations, for film strip creation diagnostics."""
-        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
-            LOG.debug('DEBUG: no canvas yet')
-            return
         animated_sprite = self.editor.canvas.animated_sprite
         LOG.debug(f'DEBUG: self.editor.canvas.animated_sprite: {animated_sprite}')
         LOG.debug(
@@ -346,98 +334,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip_width = max(300, available_width)
 
         return int(film_strip_x), int(film_strip_width)
-
-    def _create_frame_image_from_pixels(self, frame: SpriteFrame, frame_idx: int) -> None:
-        """Create a frame's image surface from its pixel data.
-
-        Args:
-            frame: The sprite frame object.
-            frame_idx: Frame index for debug logging.
-
-        """
-        try:
-            surface = self._surface_from_frame_pixel_data(frame)
-        except pygame.error, AttributeError, TypeError, ValueError, IndexError:
-            LOG.exception(f'DEBUG: Failed to create image for frame {frame_idx}')
-            return
-
-        if surface is None:
-            return
-
-        frame.image = surface
-        LOG.debug(f'DEBUG: Created image for frame {frame_idx} from pixel data')
-
-    @staticmethod
-    def _surface_from_frame_pixel_data(frame: SpriteFrame) -> pygame.Surface | None:
-        """Paint a frame's pixel data onto a new surface of the frame's size.
-
-        Args:
-            frame: The sprite frame object.
-
-        Returns:
-            The painted surface, or None when the frame has no pixel data.
-
-        """
-        pixel_data = frame.get_pixel_data()
-        if not pixel_data:
-            return None
-
-        width, height = frame.get_size()
-        # Built as a loaded frame's surface is, so it draws exactly the pixels
-        drawn = filled_with_transparency(pixels=pixel_data, count=width * height)
-        return build_frame_surface(width=width, height=height, pixels=drawn)
-
-    def _create_default_transparent_frame(self, frame: SpriteFrame, frame_idx: int) -> None:
-        """Create a default transparent frame image and pixel data (every pixel the key).
-
-        Args:
-            frame: The sprite frame object.
-            frame_idx: Frame index for debug logging.
-
-        """
-        try:
-            width, height = frame.get_size()
-            surface = pygame.Surface((width, height), pygame.SRCALPHA)
-            surface.fill(TRANSPARENCY_KEY_COLOR)  # Transparent, like the frame's pixels
-            frame.image = surface
-            frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
-        except pygame.error, AttributeError, TypeError, ValueError:
-            LOG.exception(f'DEBUG: Failed to create default frame for frame {frame_idx}')
-        else:
-            LOG.debug(f'DEBUG: Created default transparent frame for frame {frame_idx}')
-
-    def _ensure_frames_have_image_data(self, animated_sprite: AnimatedSprite) -> None:
-        """Ensure all frames in the animated sprite have proper image data.
-
-        This fixes the issue where film strips show empty gray squares because
-        frames don't have their image property properly set.
-        """
-        if not hasattr(animated_sprite, '_animations') or not animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-            return
-
-        LOG.debug('DEBUG: Ensuring frames have image data')
-
-        for anim_name, frames in animated_sprite._animations.items():  # type: ignore[reportPrivateUsage]
-            LOG.debug(f"DEBUG: Checking animation '{anim_name}' with {len(frames)} frames")
-
-            for frame_idx, frame in enumerate(frames):
-                if not frame:
-                    continue
-
-                has_image = hasattr(frame, 'image') and frame.image is not None  # type: ignore[reportUnnecessaryComparison]
-                has_pixel_data = (
-                    hasattr(frame, 'get_pixel_data') and frame.get_pixel_data() is not None  # type: ignore[reportUnnecessaryComparison]
-                )
-
-                LOG.debug(
-                    f'DEBUG: Frame {frame_idx}: has_image={has_image},'
-                    f' has_pixel_data={has_pixel_data}',
-                )
-
-                if not has_image and has_pixel_data:
-                    self._create_frame_image_from_pixels(frame, frame_idx)
-                elif not has_image and not has_pixel_data:
-                    self._create_default_transparent_frame(frame, frame_idx)
 
     def _select_initial_film_strip(self) -> None:
         """Select the first film strip and set its frame 0 as active on initialization."""
@@ -1176,9 +1072,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.film_strips = {}
         self.editor.film_strip_sprites = {}
 
-        if not hasattr(self.editor, 'canvas') or not self.editor.canvas:
-            return
-
         # Create film strips for the canvas sprite's animations
         if self.editor.canvas.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
             LOG.debug('DEBUG: About to call _create_film_strips (first call)')
@@ -1222,29 +1115,28 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             )
 
             # Update the canvas to use the loaded sprite's animations
-            if hasattr(self.editor, 'canvas') and self.editor.canvas:
-                self.editor.canvas.animated_sprite = loaded_sprite
+            self.editor.canvas.animated_sprite = loaded_sprite
 
-                # CRITICAL FIX: Update the scene's animated_sprite reference to the loaded sprite
-                # This ensures film strips use the correct sprite data
-                self.editor.canvas.animated_sprite = loaded_sprite
+            # CRITICAL FIX: Update the scene's animated_sprite reference to the loaded sprite
+            # This ensures film strips use the correct sprite data
+            self.editor.canvas.animated_sprite = loaded_sprite
 
-                # Check if canvas needs resizing and resize if necessary
-                self.editor.canvas._check_and_resize_canvas(loaded_sprite)  # type: ignore[reportPrivateUsage]
+            # Check if canvas needs resizing and resize if necessary
+            self.editor.canvas._check_and_resize_canvas(loaded_sprite)  # type: ignore[reportPrivateUsage]
 
-                # Set the canvas to show the first frame of the first animation
-                first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
-                self.editor.canvas.current_animation = first_animation
-                self.editor.canvas.current_frame = 0
+            # Set the canvas to show the first frame of the first animation
+            first_animation = next(iter(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+            self.editor.canvas.current_animation = first_animation
+            self.editor.canvas.current_frame = 0
 
-                # Update the canvas interface to sync with the new sprite
-                self.editor.canvas.canvas_interface.set_current_frame(first_animation, 0)
+            # Update the canvas interface to sync with the new sprite
+            self.editor.canvas.canvas_interface.set_current_frame(first_animation, 0)
 
-                # Force the canvas to redraw with the new sprite
-                self.editor.canvas.request_redraw()
+            # Force the canvas to redraw with the new sprite
+            self.editor.canvas.request_redraw()
 
-                # Note: The loaded sprite will be configured to play by the film strip widgets
-                # The canvas should remain static for editing
+            # Note: The loaded sprite will be configured to play by the film strip widgets
+            # The canvas should remain static for editing
 
             LOG.debug('DEBUG: About to call _create_film_strips (second call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]

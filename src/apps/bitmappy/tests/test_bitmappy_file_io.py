@@ -10,7 +10,6 @@ from __future__ import annotations
 import logging
 import tomllib
 from pathlib import Path
-from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pygame
@@ -225,53 +224,6 @@ def _two_by_one_frame() -> SpriteFrame:
     surface.set_at((0, 0), (255, 0, 255, 0))
     surface.set_at((1, 0), (255, 0, 0, 255))
     return SpriteFrame(surface)
-
-
-class RgbColor(tuple):
-    """A three-component color with r, g and b attributes, like an RGB surface's colors."""
-
-    __slots__ = ()
-
-    @property
-    def r(self) -> int:
-        """Red component."""
-        return self[0]
-
-    @property
-    def g(self) -> int:
-        """Green component."""
-        return self[1]
-
-    @property
-    def b(self) -> int:
-        """Blue component."""
-        return self[2]
-
-
-class RgbSurface:
-    """A one-pixel surface whose get_at returns a three-component color."""
-
-    def __init__(self, *, color: RgbColor) -> None:
-        """Hold the single pixel's color."""
-        self.color = color
-
-    def get_size(self) -> tuple[int, int]:
-        """Return the one-pixel size.
-
-        Returns:
-            (1, 1).
-
-        """
-        return (1, 1)
-
-    def get_at(self, position: tuple[int, int]) -> RgbColor:
-        """Return the pixel's color.
-
-        Returns:
-            The color.
-
-        """
-        return self.color
 
 
 @pytest.fixture
@@ -711,75 +663,3 @@ class TestPngConversionSaveIsWholeOrNothing:
 
         assert toml_path.read_text(encoding='utf-8') == 'the earlier file, whole\n'
         assert sorted(path.name for path in tmp_path.iterdir()) == ['two.png', 'two.toml']
-
-
-class TestStandInOnlyBranches:
-    """Guards that only a stand-in reaches: the real editor's objects always have these members.
-
-    Kept for the owner to decide (plans/2026-11-26-ty-checks-the-tests.md): a film strip without
-    a drop handler, a loaded sprite without animations, a canvas sprite without an animated
-    sprite, a frame without an image, and a surface whose colors have no alpha (a pygame
-    Surface's get_at always returns four components).
-    """
-
-    def test_strip_without_a_drop_handler_is_skipped(self, tmp_path):
-        """A film strip with no drop handler is passed over; the next strip gets the drop."""
-        dropped_file = tmp_path / 'sprite.toml'
-        dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        handled_events: list[events.DropFileEvent] = []
-
-        def handle(event: events.DropFileEvent) -> bool:
-            handled_events.append(event)
-            return True
-
-        editor = StandInEditor(
-            film_strip_sprites={
-                'no handler': object(),  # type: ignore[dict-item]
-                'handles': StandInStrip(handler=handle),
-            },
-        )
-        event = _drop_event(file_path=dropped_file)
-
-        FileIOManager(editor).on_drop_file_event(event)
-
-        assert handled_events == [event]
-
-    def test_animated_sprite_without_animations_attribute_transfers_nothing(self):
-        """A loaded object with no _animations attribute is not an animation source."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        canvas_sprite.animated_sprite = SimpleNamespace()  # type: ignore[assignment]
-        canvas_sprite.pixels = [(1, 2, 3, 255)]
-
-        FileIOManager(StandInEditor())._transfer_loaded_sprite_pixels(canvas_sprite)
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-
-    def test_canvas_without_an_animated_sprite_attribute_transfers_nothing(self):
-        """A canvas sprite with no animated_sprite attribute has nothing to transfer."""
-        canvas_sprite = SimpleNamespace(pixels=[(1, 2, 3, 255)])
-
-        FileIOManager(StandInEditor())._transfer_loaded_sprite_pixels(canvas_sprite)  # type: ignore[arg-type]
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-
-    def test_frame_without_an_image_changes_nothing(self):
-        """A frame with no image has no pixels to transfer."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-
-        FileIOManager(StandInEditor())._apply_frame_pixels_to_canvas(
-            canvas_sprite,
-            SimpleNamespace(image=None),  # type: ignore[arg-type]
-        )
-
-        assert canvas_sprite.pixels == []
-
-    def test_three_component_colors_become_opaque_rgba(self):
-        """A surface whose colors have no alpha component yields opaque RGBA pixels."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-
-        FileIOManager(StandInEditor())._apply_frame_pixels_to_canvas(
-            canvas_sprite,
-            SimpleNamespace(image=RgbSurface(color=RgbColor((7, 8, 9)))),  # type: ignore[arg-type]
-        )
-
-        assert canvas_sprite.pixels == [(7, 8, 9, 255)]

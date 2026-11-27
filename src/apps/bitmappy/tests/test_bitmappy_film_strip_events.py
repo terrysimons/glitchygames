@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.controllers.manager import (
     ControllerInfo,
@@ -13,7 +14,6 @@ from bitmappy.controllers.manager import (
 )
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
-from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -287,46 +287,29 @@ class TestInsertFrameAtTab:
 
         assert len(film_strip.animated_sprite.animations['idle']) == 2
 
-    def test_scene_without_undo_tracking_still_gets_the_new_frame(self):
-        """A scene with no operation tracker gets the blank frame, shown on its canvas."""
-        film_strip = make_film_strip()
-        canvas = CanvasStandIn(animated_sprite=film_strip.animated_sprite)
-        selected_frames = []
-        recording = []
-
-        @contextlib.contextmanager
-        def selection_not_recorded():
-            recording.append('paused')
-            try:
-                yield
-            finally:
-                recording.append('resumed')
-
-        parent_scene = SimpleNamespace(
-            canvas=canvas,
-            selection_not_recorded=selection_not_recorded,
-            # The coordinator now hears of the insertion (BUGS.md #119) and reads this, which
-            # the real editor sets in __init__ ('' until an animation is selected)
-            selected_animation='',
-            on_film_strip_frame_selected=lambda _strip, animation, frame: selected_frames.append(
-                (animation, frame),
-            ),
-        )
-        parent_scene.film_strip_coordinator = FilmStripCoordinator(parent_scene)  # type: ignore[arg-type]
-        film_strip.parent_scene = parent_scene
+    def test_a_tab_click_inserts_a_blank_frame_shown_and_selected_as_one_step(
+        self, bitmap_editor, tmp_path
+    ):
+        """The real editor gets a blank frame after frame 0, shown and selected: one undo step."""
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 2})
+        film_strip = bitmap_editor.film_strips['idle']
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
         film_strip.event_handler.insert_frame_at_tab(
             make_tab(insertion_type='after', target_frame_index=0),
         )
 
-        frames = film_strip.animated_sprite.animations['idle']
+        frames = bitmap_editor.canvas.animated_sprite.animations['idle']
         assert len(frames) == 3
-        assert frames[1].pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_SIZE * FRAME_SIZE)
-        assert canvas.shown_frames == [('idle', 1)]
-        # Selecting the new frame is part of adding it: not an undo step of its own
-        assert recording == ['paused', 'resumed']
+        assert frames[1].pixels == [TRANSPARENCY_KEY_COLOR] * len(frames[0].pixels)
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
+            'idle',
+            1,
+        )
         assert film_strip.selected_frame == 1
-        assert selected_frames == [('idle', 1)]
+        assert (bitmap_editor.selected_animation, bitmap_editor.selected_frame) == ('idle', 1)
+        # Selecting the new frame is part of adding it: not an undo step of its own
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before + 1
 
 
 class TestHandleRemovalButtonClick:

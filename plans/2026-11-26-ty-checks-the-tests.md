@@ -123,17 +123,12 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
     guards for objects the real editor cannot be (a frame with no image, a sprite with no
     `_animations`, `on_sprite_loaded(None)`, a strip widget without `update_animations`, a canvas
     without pixels). The owner decided (2026-11-26) to delete those guards and the tests with them,
-    as for AIManager; the stand-ins they used went too. Two guards stay, because removing them would
-    take tests beyond those eight, for the owner to decide on: the no-canvas guards in
-    `setup_film_strips`, `_create_film_strips` and `_log_film_strip_debug_state` (15 tests build an
-    editor with `setup_canvas` patched out; the real `setup_canvas` always makes a canvas), and the
-    frame-image repair `_ensure_frames_have_image_data` with its helpers (a real `SpriteFrame` always
-    has an image; its 2 tests and the helpers' 5 tests use stand-in frames). The file's ty findings
-    are 0.
+    as for AIManager; the stand-ins they used went too. The no-canvas guards and the frame-image
+    repair went next (2026-11-27, below). The file's ty findings are 0.
   - Seen, not changed: an out-of-range pixel channel raises `OverflowError` out of
-    `_create_frame_image_from_pixels`, which catches other errors and logs; and after adding an animation
-    the first undo only moves the selection back (a `FrameSelectionCommand` sits above the
-    `AnimationAddCommand`).
+    `_create_frame_image_from_pixels`, which catches other errors and logs (moot: the repair went on
+    2026-11-27); and after adding an animation the first undo only moved the selection back (fixed
+    in 8a9062f03, bugs/2026-11-26-adding-an-animation-took-two-undos.md).
 - 2026-11-27, step 2, FileIOManager's tests (`test_bitmappy_file_io.py`, 48 -> 5 findings;
   Bitmappy's tests 336 -> 292). The AIManager pattern, since FileIOManager reads only three editor
   members:
@@ -152,8 +147,29 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
     out of a test that mixed a stand-in-only strip into a typed list. Planted defects in each new
     helper (no canvas, no strips, no canvas sprite found, the wrong file loaded) fail 3 to 7
     tests each; `file_io.py` stays at 100% coverage.
-  - The 5 findings left are in `TestStandInOnlyBranches`, guards only a stand-in reaches, kept
-    for the owner: a film strip without `on_drop_file_event`, a loaded sprite without
-    `animations`, a canvas sprite without `animated_sprite`, a frame without an image, and a
-    surface whose colors have three components (`_apply_frame_pixels_to_canvas`'s RGB branch;
-    pygame's `get_at` always returns four).
+  - The 5 findings left were in `TestStandInOnlyBranches`, guards only a stand-in reaches; they
+    went on 2026-11-27 (below), and the file's findings are 0.
+- 2026-11-27, step 2, guards only stand-ins reach, removed with the tests that existed only for
+  them (the owner's yes, 2026-11-27; Bitmappy's tests 292 -> 284 findings):
+  - FileIOManager: a film strip without `on_drop_file_event` (`DropTarget` declares it), a loaded
+    sprite without `animations` and a canvas sprite without `animated_sprite` (`LoadingCanvas` and
+    `AnimationSource` declare them; a `None` animated sprite is still handled), a frame without an
+    image (`SpriteFrame.image` is always a surface) and three-component colors
+    (`Surface.get_at` returns four). Its 5 `TestStandInOnlyBranches` tests went.
+  - FilmStripCoordinator: the no-canvas checks in `_create_film_strips`, `setup_film_strips`,
+    `on_sprite_loaded` and `_log_film_strip_debug_state` (the editor makes its canvas in
+    `__init__` before the film strips, and `EditorContext.canvas` is not optional), and the
+    frame-image repair `_ensure_frames_have_image_data` with `_create_frame_image_from_pixels`,
+    `_surface_from_frame_pixel_data` and `_create_default_transparent_frame` (added in #67 for
+    frames without an image; a `SpriteFrame` always has one, so it did nothing). Three tests that
+    deleted the canvas and the repair's 7 tests went. The 11 tests in `test_bitmappy_film_strips.py`
+    that reached the setup check through a patched-out `setup_canvas` and a mock canvas test
+    real behavior (renames, deletes and undo), so they now open the sprite in the real editor;
+    "no such frame" in `select_frame_without_an_undo_step`, which only their mock canvas had
+    reached, has its own real-editor tests.
+  - The shared frame insert (`_insert_and_select_frame`): the check for an editor without
+    `film_strip_operation_tracker` (the editor makes it in `__init__`). Its test, which used a
+    tracker-less stand-in scene, now checks the same behavior on the real editor, with the add
+    as one undo step.
+  - Planted defects: the insert recording no add fails 3 tests (the converted one and both
+    one-step invariants); an out-of-range frame not refused fails 2.

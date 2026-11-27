@@ -636,18 +636,17 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         animated_sprite.add_frame(current_animation, new_frame, insert_index)
 
         # Record the add: the action's one undo step
-        if hasattr(parent_scene, 'film_strip_operation_tracker'):
-            frame_data: dict[str, Any] = {
-                'width': new_frame.image.get_width(),
-                'height': new_frame.image.get_height(),
-                'pixels': new_frame.pixels.copy(),
-                'duration': new_frame.duration,
-            }
-            parent_scene.film_strip_operation_tracker.add_frame_added(
-                insert_index,
-                current_animation,
-                frame_data,
-            )
+        frame_data: dict[str, Any] = {
+            'width': new_frame.image.get_width(),
+            'height': new_frame.image.get_height(),
+            'pixels': new_frame.pixels.copy(),
+            'duration': new_frame.duration,
+        }
+        parent_scene.film_strip_operation_tracker.add_frame_added(
+            insert_index,
+            current_animation,
+            frame_data,
+        )
 
         # CRITICAL: Reinitialize preview animations after adding a frame
         # This ensures the film strip picks up the new frame count and starts animating

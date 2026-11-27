@@ -12,9 +12,6 @@ from typing import TYPE_CHECKING, TypeIs
 
 import pygame
 
-from glitchygames.color import (
-    RGBA_COMPONENT_COUNT,
-)
 from glitchygames.input.state import current_input
 from glitchygames.output_files import write_text_whole
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
@@ -123,8 +120,6 @@ class FileIOManager:
 
         """
         for strip_name, film_strip_sprite in self._film_strip_sprites().items():
-            if not hasattr(film_strip_sprite, 'on_drop_file_event'):
-                continue
             try:
                 if film_strip_sprite.on_drop_file_event(event):
                     self.log.info("Film strip '%s' handled the drop", strip_name)
@@ -416,20 +411,12 @@ class FileIOManager:
 
         """
         self.log.info('Canvas sprite type: %s', type(canvas_sprite))
-        self.log.info(
-            'Canvas sprite has animated_sprite: %s',
-            hasattr(canvas_sprite, 'animated_sprite'),
-        )
-        if hasattr(canvas_sprite, 'animated_sprite'):
-            self.log.info('animated_sprite value: %s', canvas_sprite.animated_sprite)
-        if not (hasattr(canvas_sprite, 'animated_sprite') and canvas_sprite.animated_sprite):
+        animated_sprite = canvas_sprite.animated_sprite
+        if animated_sprite is None:
             return
 
-        self.log.info('Animated sprite loaded: %s', canvas_sprite.animated_sprite)
-        if not hasattr(canvas_sprite.animated_sprite, 'animations'):
-            return
-
-        loaded_animations = canvas_sprite.animated_sprite.animations
+        self.log.info('Animated sprite loaded: %s', animated_sprite)
+        loaded_animations = animated_sprite.animations
         animations = list(loaded_animations.keys())
         self.log.info('Animations: %s', animations)
         if not animations:
@@ -458,9 +445,6 @@ class FileIOManager:
 
         """
         self.log.info('Transferring pixel data from loaded sprite to canvas...')
-        if not (hasattr(first_frame, 'image') and first_frame.image):
-            return
-
         frame_surface = first_frame.image
         frame_width, frame_height = frame_surface.get_size()
         self.log.info('Frame surface size: %sx%s', frame_width, frame_height)
@@ -469,13 +453,10 @@ class FileIOManager:
         pixel_data: list[tuple[int, ...]] = []
         for y in range(frame_height):
             for x in range(frame_width):
-                color = frame_surface.get_at((x, y))
-                # A transparent pixel stays the key, magenta at alpha 0, as the canvas holds it
-                if len(color) == RGBA_COMPONENT_COUNT:
-                    r, g, b, a = color
-                    pixel_data.append((r, g, b, a))
-                else:
-                    pixel_data.append((color.r, color.g, color.b, 255))
+                # get_at gives all four components: a transparent pixel stays the key, magenta
+                # at alpha 0, as the canvas holds it
+                red, green, blue, alpha = frame_surface.get_at((x, y))
+                pixel_data.append((red, green, blue, alpha))
 
         # Update canvas pixels
         canvas_sprite.pixels = pixel_data
