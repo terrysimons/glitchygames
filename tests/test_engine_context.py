@@ -1359,6 +1359,23 @@ def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
 
 # Every engine slot, with the check that proves its values never leak between contexts. Each
 # check takes keyword-only first= and second= contexts, which Callable[..., None] cannot spell
+def check_transparency_backdrop(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own transparency backdrop (held M); the default context its own."""
+    from glitchygames.ui.checkerboard import (
+        show_transparency_as_magenta,
+        transparency_shows_as_magenta,
+    )
+
+    default_magenta = transparency_shows_as_magenta()
+    with first.active():
+        show_transparency_as_magenta(magenta=True)
+    with second.active():
+        assert transparency_shows_as_magenta() is False
+    with first.active():
+        assert transparency_shows_as_magenta() is True
+    assert transparency_shows_as_magenta() is default_magenta
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
     'glitchygames.backgrounds.default_pattern': check_default_background,
@@ -1385,6 +1402,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.lighting.ambient.ambient_declarations': check_ambient_declarations,
     'glitchygames.feature_flags.options': check_flag_options,
     'glitchygames.audio.live.live_streams': check_live_streams,
+    'glitchygames.ui.checkerboard.transparency_backdrop': check_transparency_backdrop,
 }
 
 
