@@ -923,3 +923,80 @@ class TestThumbnailsShowTransparencyByAlpha:
         real_editor.on_new_file_event('2x2')
 
         assert self._thumbnail_center_color(real_editor) in {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
+
+
+# A sprite whose picture marks its own edges: a red border, opaque, one pixel wide
+EDGE_RED = (255, 0, 0)
+
+
+def _edges_sprite_file(directory, *, size: int):
+    """Write a square sprite drawn as a one-pixel red border on transparent pixels.
+
+    Returns:
+        The file.
+
+    """
+    from glitchygames.sprites.sprite_text import sprite_text_from_frames
+
+    frame = pygame.Surface((size, size), pygame.SRCALPHA)
+    frame.fill((0, 0, 0, 0))
+    pygame.draw.rect(frame, (*EDGE_RED, 255), frame.get_rect(), 1)
+    sprite_file = directory / 'edges.toml'
+    sprite_file.write_text(
+        sprite_text_from_frames(frames=[frame], frame_intervals=[0.5], name='edges'),
+        encoding='utf-8',
+    )
+    return sprite_file
+
+
+def _red_margins(area: pygame.Rect) -> tuple[int, int, int, int]:
+    """Return the screen's margins around the red border inside an area: left, right, top, bottom.
+
+    Returns:
+        tuple[int, int, int, int]: The margins, in screen pixels.
+
+    """
+    screen = pygame.display.get_surface()
+    red = [
+        (x, y)
+        for x in range(area.left, area.right)
+        for y in range(area.top, area.bottom)
+        if tuple(screen.get_at((x, y)))[:3] == EDGE_RED
+    ]
+    left = min(x for x, _ in red) - area.left
+    right = area.right - 1 - max(x for x, _ in red)
+    top = min(y for _, y in red) - area.top
+    bottom = area.bottom - 1 - max(y for _, y in red)
+    return left, right, top, bottom
+
+
+@pytest.mark.draws_frames
+class TestTheFramePictureIsCentered:
+    """A thumbnail and the preview each show the frame's picture centered (the owner, 2026-11-26).
+
+    The thumbnail's picture was nudged one pixel right, so its gray bevel showed on the left and
+    the picture ran into the selection border on the right. Read on the screen: the margins
+    around the picture match, the odd pixel (if any) on the right or the bottom.
+    """
+
+    @pytest.mark.parametrize('size', [32, 16, 8])
+    def test_the_thumbnail_and_the_preview_center_the_picture(self, tmp_path, size):
+        """Left and right margins match, and top and bottom, in both places."""
+        from src.apps.bitmappy.tests.running_editor_support import (
+            RunningEditor,
+            running_editor_manager,
+        )
+
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.scene.load_opened_file(_edges_sprite_file(tmp_path, size=size))
+            editor.settle()
+            (strip,) = editor.scene.film_strip_sprites.values()
+            widget = strip.film_strip_widget
+            (thumbnail,) = widget.frame_layouts.values()
+            (preview,) = widget.preview_rects.values()
+
+            for area in (thumbnail, preview):
+                left, right, top, bottom = _red_margins(area.move(strip.rect.topleft))
+                assert 0 <= right - left <= 1
+                assert 0 <= bottom - top <= 1

@@ -33,6 +33,8 @@ ONION_INDICATOR_SIZE = 12
 ONION_INDICATOR_MARGIN = 2
 ONION_INDICATOR_COLOR = (255, 255, 0)
 ONION_INDICATOR_ALPHA = 200
+# Space between a thumbnail's edge and its picture, on every side
+THUMBNAIL_PADDING = 4
 # Samples per pixel along each axis for the circle's edge coverage (4 x 4 = 16 per pixel)
 ONION_INDICATOR_SAMPLES = 4
 
@@ -123,7 +125,10 @@ class FilmStripRendering:
         frame_img = self.get_frame_image_for_rendering(frame, is_selected=is_selected)
 
         if frame_img:
-            self._draw_scaled_image(frame_surface, frame_img)
+            # Inside the thumbnail's 2-pixel bevel, with 4 pixels of padding
+            self._draw_fitted_image(
+                frame_surface, frame_img, area=frame_surface.get_rect(), padding=THUMBNAIL_PADDING
+            )
         else:
             self.draw_placeholder(frame_surface)
 
@@ -283,26 +288,32 @@ class FilmStripRendering:
 
         return frame_img
 
-    def _draw_scaled_image(self, frame_surface: pygame.Surface, frame_img: pygame.Surface) -> None:
-        """Draw a scaled image onto the frame surface."""
-        # Calculate scaling to fit within the frame area (leaving some padding)
-        max_width = self.widget.frame_width - 8  # Leave 4px padding on each side
-        max_height = self.widget.frame_height - 8  # Leave 4px padding on top/bottom
+    def _draw_fitted_image(
+        self,
+        surface: pygame.Surface,
+        frame_img: pygame.Surface,
+        *,
+        area: pygame.Rect,
+        padding: int,
+    ) -> None:
+        """Draw a frame's picture scaled to fit an area less its padding, centered in the area.
 
-        # Calculate scale factor to fit the image
-        scale = min(max_width / frame_img.get_width(), max_height / frame_img.get_height())
-
-        # Scale the image
+        The one rule for a thumbnail and the preview (the owner, 2026-11-26: the thumbnail's
+        copy had drifted one pixel right of center). An odd pixel of margin goes to the right or
+        the bottom. Drawn over the checkerboard, which shows through transparent pixels.
+        """
+        scale = min(
+            (area.width - 2 * padding) / frame_img.get_width(),
+            (area.height - 2 * padding) / frame_img.get_height(),
+        )
         new_width = int(frame_img.get_width() * scale)
         new_height = int(frame_img.get_height() * scale)
         scaled_image = pygame.transform.scale(frame_img, (new_width, new_height))
-
-        # Center the scaled image within the frame, nudged right by 1 pixel
-        x_offset = (self.widget.frame_width - new_width) // 2 + 1
-        y_offset = (self.widget.frame_height - new_height) // 2
-
-        # Over the checkerboard, which shows through the transparent (alpha 0) pixels
-        self._blit_over_checkerboard(frame_surface, scaled_image, (x_offset, y_offset), scale)
+        position = (
+            area.x + (area.width - new_width) // 2,
+            area.y + (area.height - new_height) // 2,
+        )
+        self._blit_over_checkerboard(surface, scaled_image, position, scale)
 
     @staticmethod
     def _blit_over_checkerboard(
@@ -484,7 +495,15 @@ class FilmStripRendering:
                 frame_img = FilmStripAnimation.get_frame_image(frame)
 
                 if frame_img:
-                    self._draw_scaled_preview_image(surface, frame_img, preview_rect)
+                    self._draw_fitted_image(
+                        surface,
+                        frame_img,
+                        area=pygame.Rect(
+                            preview_rect.topleft,
+                            (self.widget.preview_width, self.widget.preview_height),
+                        ),
+                        padding=self.widget.preview_padding,
+                    )
                 else:
                     # Draw placeholder if no frame data
                     placeholder_rect = pygame.Rect(
@@ -501,33 +520,6 @@ class FilmStripRendering:
 
             # Draw current frame index on the animation preview
             self._draw_preview_frame_index(surface, preview_rect, anim_name)
-
-    def _draw_scaled_preview_image(
-        self,
-        surface: pygame.Surface,
-        frame_img: pygame.Surface,
-        preview_rect: pygame.Rect,
-    ) -> None:
-        """Draw a scaled and centered image within a preview area."""
-        # Calculate scaling to fit within the preview area
-        preview_inner_width = self.widget.preview_width - (self.widget.preview_padding * 2)
-        preview_inner_height = self.widget.preview_height - (self.widget.preview_padding * 2)
-
-        # Calculate scale factor
-        scale_x = preview_inner_width / frame_img.get_width()
-        scale_y = preview_inner_height / frame_img.get_height()
-        scale = min(scale_x, scale_y)
-
-        # Scale the image
-        new_width = int(frame_img.get_width() * scale)
-        new_height = int(frame_img.get_height() * scale)
-        scaled_image = pygame.transform.scale(frame_img, (new_width, new_height))
-
-        # Center the scaled image within the preview area
-        center_x = preview_rect.x + (self.widget.preview_width - new_width) // 2
-        center_y = preview_rect.y + (self.widget.preview_height - new_height) // 2
-
-        self._blit_over_checkerboard(surface, scaled_image, (center_x, center_y), scale)
 
     def render_vertical_divider(self, surface: pygame.Surface) -> None:
         """Render a vertical divider between the frames and preview area."""
