@@ -905,24 +905,17 @@ class AIManager:
             self.log.debug('No canvas or canvas.pixels found, returning False')
             return False
 
-        try:
-            self.log.debug('Checking frame content: %s pixels', len(pixels))
-            if not pixels:
-                self.log.debug('No pixels found, returning False')
-                return False
-
-            visible_count = self._count_visible_pixels(pixels)
-        except AttributeError, TypeError, IndexError:
-            self.log.exception('Error checking frame content')
+        self.log.debug('Checking frame content: %s pixels', len(pixels))
+        if not pixels:
+            self.log.debug('No pixels found, returning False')
             return False
-        else:
-            return visible_count > 0
+        return self._count_visible_pixels(pixels) > 0
 
     def _count_visible_pixels(self, pixels: Sequence[Sequence[int]]) -> int:
         """Count the pixels that are not transparent (is_color_transparent: alpha 0).
 
         Args:
-            pixels: The frame's pixels; a pixel that is not a sequence raises TypeError.
+            pixels: The frame's pixels.
 
         Returns:
             The number of visible pixels.

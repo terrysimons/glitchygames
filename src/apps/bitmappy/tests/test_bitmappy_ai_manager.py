@@ -1565,12 +1565,6 @@ class TestCheckCurrentFrameHasContent:
         """No canvas means no content."""
         assert AIManager(_editor())._check_current_frame_has_content() is False
 
-    def test_malformed_pixels_have_no_content(self):
-        """Pixels that are not sequences are treated as an empty frame."""
-        manager = AIManager(_editor(canvas=FakeCanvas(pixels=[7])))  # type: ignore[arg-type]
-
-        assert manager._check_current_frame_has_content() is False
-
 
 class TestSaveCurrentFrameToTempToml:
     """Test AIManager._save_current_frame_to_temp_toml."""
