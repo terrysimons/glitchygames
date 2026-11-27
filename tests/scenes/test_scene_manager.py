@@ -10,7 +10,7 @@ import pytest
 
 from glitchygames import events
 from glitchygames.audio import Instrument
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.engine_context import EngineContext
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 from glitchygames.scenes import Scene, SceneManager
@@ -19,6 +19,8 @@ from glitchygames.transitions import FadeTransition
 
 # Constants for magic values
 FPS_REFRESH_RATE = 1000
+# A game event subtype a test registers (register_game_event takes an int)
+TEST_GAME_EVENT_SUBTYPE = 4242
 
 
 def _take_events(event_type: int) -> list[pygame.event.Event]:
@@ -212,7 +214,7 @@ class TestSceneManager:
         scene = Scene()
         scene_manager.switch_to_scene(scene)
 
-        scene_manager.on_fps_event(events.HashableEvent(events.FPSEVENT, fps=60.0))
+        scene_manager.on_fps_event(events.FpsEvent(events.FPSEVENT, fps=60.0))
 
         assert scene.fps == 60.0
 
@@ -252,9 +254,9 @@ class TestSceneManager:
         scene_manager.game_engine = mock_engine
 
         # Test registering game event
-        scene_manager.register_game_event('test_event', mock_callback)  # type: ignore[invalid-argument-type]
+        scene_manager.register_game_event(TEST_GAME_EVENT_SUBTYPE, mock_callback)
         mock_engine.register_game_event.assert_called_once_with(
-            event_type='test_event',
+            event_type=TEST_GAME_EVENT_SUBTYPE,
             callback=mock_callback,
         )
 
@@ -411,11 +413,11 @@ class TestSceneManagerInternals:
     def test_scene_manager_render_scene_draws_the_active_scene(self):
         """A real active scene's background and sprites reach the real display."""
         scene_manager = self.scene_manager
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         scene = Scene()
         scene.background_color = (10, 20, 30)
         sprite = Sprite(x=40, y=50, width=6, height=4)
-        sprite.image.fill((0, 255, 0))
+        required(sprite.image, what="the sprite's image").fill((0, 255, 0))
         scene.all_sprites.add(sprite)
         scene_manager.switch_to_scene(scene)
         display.fill((123, 45, 67))
@@ -681,6 +683,11 @@ class TestSceneShake:
         scene = Scene()
         assert scene.camera.apply(5.0, 7.0) == (5, 7)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'WORLD shake on Scene has no effect: no sprites are positioned through',
+    )
     def test_world_shake_on_unapplied_camera_warns_once(self, caplog):
         scene = Scene()
         scene.scene_manager.active_scene = scene
@@ -709,6 +716,11 @@ class TestSceneShake:
         with pytest.raises(RuntimeError, match='active'):
             scene.shake(self._shake())
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'WORLD shake on Scene has no effect: no sprites are positioned through',
+    )
     def test_world_on_active_scene_shakes_camera(self):
         from glitchygames.camera import Camera2D
 

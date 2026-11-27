@@ -97,7 +97,7 @@ class TestSceneEvents:
         """A scene stores the FPS an FPS event carries."""
         scene = Scene()
 
-        scene.on_fps_event(events.HashableEvent(FPSEVENT, fps=59.5))
+        scene.on_fps_event(events.FpsEvent(FPSEVENT, fps=59.5))
 
         assert scene.fps == pytest.approx(59.5)
 
@@ -134,7 +134,7 @@ class TestSceneEvents:
         scene = RecordingScene()
         manager.switch_to_scene(scene)
         assert manager.active_scene == scene
-        fps_event = events.HashableEvent(FPSEVENT, fps=30.0)
+        fps_event = events.FpsEvent(FPSEVENT, fps=30.0)
 
         manager.on_fps_event(fps_event)
 
@@ -212,6 +212,9 @@ class TestSceneEvents:
 
         assert _take_quit_events() == []
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', "Unregistered Event: GameEvent({'type': 32867, 'subtype': 12345})"
+    )
     def test_scene_event_handling_with_exceptions(self, caplog, mocker):
         """A game event of an unregistered subtype is logged as an error, not raised."""
         manager = self.scene_manager
@@ -231,7 +234,7 @@ class TestSceneEvents:
         manager.game_engine = EngineWithoutGameEvents()
 
         with caplog.at_level('ERROR'):
-            manager.on_game_event(events.HashableEvent(GAMEEVENT, subtype=12345))
+            manager.on_game_event(events.GameEvent(GAMEEVENT, subtype=12345))
 
         assert 'Unregistered Event' in caplog.text
 

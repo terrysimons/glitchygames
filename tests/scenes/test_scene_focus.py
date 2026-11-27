@@ -18,8 +18,9 @@ class FocusSprite(pygame.sprite.DirtySprite):
     def __init__(self, *, is_active: bool = False, focusable: bool = True):
         """Make an 8x8 sprite, focused or not."""
         super().__init__()
-        self.image = pygame.Surface((8, 8))
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        self.image = image
+        self.rect = image.get_rect()
         self.is_active = is_active
         self.focusable = focusable
         self.key_down_events: list[events.HashableEvent] = []
@@ -40,8 +41,9 @@ class ActiveSpriteWithoutKeyHandler(pygame.sprite.DirtySprite):
     def __init__(self):
         """Make an active 8x8 sprite."""
         super().__init__()
-        self.image = pygame.Surface((8, 8))
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        self.image = image
+        self.rect = image.get_rect()
         self.is_active = True
 
 

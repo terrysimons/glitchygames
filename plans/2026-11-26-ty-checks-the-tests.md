@@ -205,3 +205,29 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     required argument (206, 1037: Python's own TypeError), `unhandled_event` given an object
     without `options` (1374: the "standalone stub" branch, `events/base.py` ~337), and a second
     proxy of another class put in `GameEventManager.proxies` (`list[GameEventProxy]`, 214).
+- 2026-11-27, step 3, `tests/scenes` (59 -> 7 findings), with the warning guard on
+  (`tests/scenes/conftest.py`):
+  - 10 tests declare their warnings: the pause scene set up with no scene under it (one test
+    checks that warning; four others reach it only because they build the pause scene alone,
+    which play never does), WORLD shake with nothing on the camera, unregistered game events.
+    None is a normal action logging a warning. (A first pass declared four of them twice, from
+    a probe file holding duplicate records; the guard failed them, the counts were fixed.)
+  - Fixed: optional surfaces and rects read through `required` or built as locals before they
+    are assigned; real `ControllerButtonEvent`, `JoyButtonEvent`, `FpsEvent`, `GameEvent` and
+    `MouseMotionEvent` (a drag's event is a motion, its trigger the button press) instead of
+    `HashableEvent` or button events; scene subclasses that declare the handler or attribute a
+    test adds (`on_custom_test_event`, `custom_data`) instead of setting undeclared ones;
+    `focusable` declared on the test's mouse sprite; an int game event subtype; pygame's own
+    `LayeredDirty` state read through `vars()`.
+  - The 7 left, for the owner:
+    - Four stand-in engines given to `SceneManager.game_engine` (`GameEngine | None`):
+      `_engine_for`'s `SimpleNamespace` in `test_pause_screen.py` (178, 282, 411) and
+      `EngineWithoutGameEvents` in `test_scene_events.py` (234). The plan's rule is a real object:
+      a `GoldenTraceEngine` with the game installed, as `tests/events/test_audio_events.py` does;
+      the pause tests then use the engine's own running game instead of the scene they build.
+    - `scene.game_engine` (`test_pause_screen.py` 234, `test_scene.py` 2977): `_setup_new_scene`
+      sets an attribute `Scene` never declares (with a type suppression, `scenes/scene.py`
+      ~3012), and no product code reads it: scenes read `scene_manager.game_engine`. A
+      leftover; removing it would change those two tests.
+    - `fps_log_interval_ms = 'invalid'` (`test_scene.py` 1770): a defensive branch in
+      `_log_jitter_stats` for an int that is a string.

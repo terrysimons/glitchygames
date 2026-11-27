@@ -6,6 +6,7 @@ from __future__ import annotations
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.engine.game_engine import DEFAULT_TARGET_FPS
 from glitchygames.scenes import Scene, SceneManager
 
@@ -120,7 +121,7 @@ def test_scene_manager_uses_timer_for_pacing(monkeypatch, mocker):
 
     scene = PacedScene()
     sm.switch_to_scene(scene)
-    display = pygame.display.get_surface()
+    display = required(pygame.display.get_surface(), what='the display')
     display.fill((0, 0, 0))
     sm.start()
 

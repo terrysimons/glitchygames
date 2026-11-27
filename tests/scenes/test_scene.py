@@ -14,7 +14,7 @@ from glitchygames.backgrounds import (
     background_pattern_surface,
     set_active_default_background_pattern,
 )
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.color import BLUE, RED
 from glitchygames.engine_context import EngineContext
 from glitchygames.events import ALL_EVENTS, FPSEVENT
@@ -90,9 +90,10 @@ class RecordingSprite(pygame.sprite.DirtySprite):
 
         """
         super().__init__()
-        self.image = pygame.Surface((8, 8))
-        self.image.fill(RED)
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        image.fill(RED)
+        self.image = image
+        self.rect = image.get_rect()
         self.dirty = dirty
         self.is_active = is_active
         self.name = name
@@ -1474,6 +1475,7 @@ class TestScenePauseAndResume:
 
         scene.scene_manager.switch_to_scene.assert_called_once_with(previous)
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'No previous scene found to resume')
     def test_resume_without_previous_scene(self, mocker):
         """Test resume() when no previous scene exists."""
         scene = Scene()
@@ -2366,15 +2368,19 @@ class TestSceneManagerQuitGame:
 class TestSceneManagerGetattrDeeper:
     """Test SceneManager.__getattr__ proxy method."""
 
-    def test_getattr_proxies_event_method_to_active_scene(self, mocker):
+    def test_getattr_proxies_event_method_to_active_scene(self):
         """Test __getattr__ proxies on_*_event calls to active scene."""
+
+        class CustomEventScene(Scene):
+            def on_custom_test_event(self, event: object) -> None:
+                """A handler only this scene has."""
+
         manager = SceneManager()
-        scene = Scene()
-        scene.on_custom_test_event = mocker.Mock()  # type: ignore[unresolved-attribute]
+        scene = CustomEventScene()
         manager.active_scene = scene
 
         handler = manager.on_custom_test_event
-        assert handler is scene.on_custom_test_event  # type: ignore[unresolved-attribute]
+        assert handler == scene.on_custom_test_event
 
     def test_getattr_raises_for_non_event_attributes(self, mocker):
         """Test __getattr__ raises AttributeError for non-event attributes."""
@@ -2775,7 +2781,8 @@ class TestSceneRender:
         """render() clears to the background, draws the sprites, and keeps the changed rects."""
         scene = Scene()
         sprite = RecordingSprite(dirty=1)
-        sprite.rect.topleft = (40, 30)
+        sprite_rect = required(sprite.rect, what="the sprite's rect")
+        sprite_rect.topleft = (40, 30)
         scene.all_sprites.add(sprite)
         screen = pygame.display.get_surface()
         assert screen is not None
@@ -2790,7 +2797,7 @@ class TestSceneRender:
         del drawn_pixels  # release the display's pixel lock
         # The changed rects cover the sprite (a group's first draw reports the whole screen)
         assert scene.rects is not None
-        assert any(pygame.Rect(rect).contains(sprite.rect) for rect in scene.rects)
+        assert any(pygame.Rect(rect).contains(sprite_rect) for rect in scene.rects)
 
 
 class TestSceneOnKeyDownEventDeeper:
@@ -3164,6 +3171,9 @@ class TestSceneManagerGameEvents:
         manager.on_game_event(event)
         callback.assert_called_once_with(event)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', '(call self.register_game_event(<event subtype>, <event data>))'
+    )
     def test_on_game_event_unregistered(self, mocker):
         """Test on_game_event logs error for unregistered event."""
         manager = SceneManager()
