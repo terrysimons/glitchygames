@@ -250,3 +250,9 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     One test still deliberately reaches that warning
     (`test_setup_without_a_previous_scene_warns_and_uses_a_black_backdrop`): PauseScene's
     fallback for no paused scene, which real play never reaches either, kept for the owner.
+- 2026-11-27, `tests/events` and `tests/scenes` leave ty's exclude list (the owner's yes). The
+  setting is `exclude = ["tests/*", "!tests/events/", "!tests/scenes/", ...]` with both folders in
+  `include`: a plain `"tests"` exclude cannot be re-included (gitignore rules), which a first try
+  showed by missing planted errors. Proved by planting a type error in `tests/events`,
+  `tests/scenes`, `tests/audio` and `tests/`: ty reported the first two only. The next folder
+  that reaches zero adds its own `"!tests/<folder>/"` line and `include` entry.
