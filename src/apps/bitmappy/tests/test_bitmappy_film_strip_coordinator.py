@@ -157,6 +157,7 @@ def _screen_digest(*, area: pygame.Rect | pygame.FRect) -> bytes:
 class TestSelectFrameWithoutAnUndoStep:
     """select_frame_without_an_undo_step selects an existing frame and refuses any other."""
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'no such frame')
     @pytest.mark.parametrize(
         ('animation', 'frame'),
         [('missing', 0), ('idle', 2), ('idle', -1)],
@@ -479,6 +480,11 @@ class TestDeleteAnimation:
         assert bitmap_editor.selected_animation == selected_before
         assert list(bitmap_editor.film_strips) == ['idle', 'walk']
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        'Cannot delete the last remaining animation',
+    )
     def test_last_animation_is_kept(self, bitmap_editor, tmp_path):
         """The only animation cannot be deleted."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
@@ -889,6 +895,11 @@ class TestOnAnimationRename:
         assert bitmap_editor.selected_animation == 'idle'
         assert list(bitmap_editor.film_strips) == ['idle', 'stroll']
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        "BitmapEditorScene: Cannot rename 'walk' to 'idle': that animation",
+    )
     def test_rename_onto_an_existing_animation_is_refused(self, bitmap_editor, tmp_path):
         """Renaming onto a taken name keeps both animations."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 2})
@@ -898,6 +909,11 @@ class TestOnAnimationRename:
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
         assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        "BitmapEditorScene: Animation 'missing' not found for renaming",
+    )
     def test_rename_of_a_missing_animation_changes_nothing(self, bitmap_editor, tmp_path):
         """Renaming an unknown animation keeps the strips."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})

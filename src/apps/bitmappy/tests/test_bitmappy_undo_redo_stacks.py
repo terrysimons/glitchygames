@@ -217,7 +217,20 @@ class TestUndoAndRedo:
         assert not manager.undo()
         assert not manager.redo()
 
-    @pytest.mark.parametrize('outcome', [False, RuntimeError('broken')], ids=['false', 'raises'])
+    @pytest.mark.expected_log('WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: paint')
+    @pytest.mark.parametrize(
+        'outcome',
+        [
+            pytest.param(False, id='false'),
+            pytest.param(
+                RuntimeError('broken'),
+                id='raises',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Error undoing paint'
+                ),
+            ),
+        ],
+    )
     def test_a_failed_undo_keeps_the_step_to_undo(self, manager, outcome):
         command = RecordedCommand('paint', undo_outcome=outcome)
         manager.push_command(command)
@@ -227,7 +240,20 @@ class TestUndoAndRedo:
         assert manager.undo_stack == [command]
         assert not manager.is_undoing
 
-    @pytest.mark.parametrize('outcome', [False, RuntimeError('broken')], ids=['false', 'raises'])
+    @pytest.mark.expected_log('WARNING', 'bitmappy.history.undo_redo', 'Failed to redo: paint')
+    @pytest.mark.parametrize(
+        'outcome',
+        [
+            pytest.param(False, id='false'),
+            pytest.param(
+                RuntimeError('broken'),
+                id='raises',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Error redoing paint'
+                ),
+            ),
+        ],
+    )
     def test_a_failed_redo_keeps_the_step_to_redo(self, manager, outcome):
         command = RecordedCommand('paint', execute_outcome=outcome)
         manager.push_command(command)
@@ -268,7 +294,22 @@ class TestFrameUndoAndRedo:
         assert not manager.redo_frame('idle', 0)
         assert command.steps == ['undo']
 
-    @pytest.mark.parametrize('outcome', [False, RuntimeError('broken')], ids=['false', 'raises'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo frame command for idle[0]'
+    )
+    @pytest.mark.parametrize(
+        'outcome',
+        [
+            pytest.param(False, id='false'),
+            pytest.param(
+                RuntimeError('broken'),
+                id='raises',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Error undoing stroke'
+                ),
+            ),
+        ],
+    )
     def test_a_failed_frame_undo_keeps_the_step(self, manager, outcome):
         command = RecordedCommand('stroke', undo_outcome=outcome)
         manager.push_frame_command('idle', 0, command)
@@ -277,7 +318,22 @@ class TestFrameUndoAndRedo:
 
         assert manager.frame_undo_stacks['idle', 0] == [command]
 
-    @pytest.mark.parametrize('outcome', [False, RuntimeError('broken')], ids=['false', 'raises'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo frame command for idle[0]'
+    )
+    @pytest.mark.parametrize(
+        'outcome',
+        [
+            pytest.param(False, id='false'),
+            pytest.param(
+                RuntimeError('broken'),
+                id='raises',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Error redoing stroke'
+                ),
+            ),
+        ],
+    )
     def test_a_failed_frame_redo_keeps_the_step(self, manager, outcome):
         command = RecordedCommand('stroke', execute_outcome=outcome)
         manager.push_frame_command('idle', 0, command)

@@ -349,12 +349,18 @@ class TestClearAiSpriteBox:
         mock_editor.clear_ai_sprite_box()
         assert not mock_editor.debug_text.text
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Cannot clear AI sprite box - debug_text not available'
+    )
     def test_no_debug_text_attribute(self, mock_editor):
         """Handles missing debug_text gracefully."""
         del mock_editor.debug_text
         # Should not raise
         mock_editor.clear_ai_sprite_box()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Cannot clear AI sprite box - debug_text not available'
+    )
     def test_debug_text_is_none(self, mock_editor):
         """Handles None debug_text gracefully."""
         mock_editor.debug_text = None
@@ -862,6 +868,7 @@ class TestFrameInsertedRemoved:
 class TestUndoRedo:
     """Tests for handle_undo and _handle_redo."""
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'manager not initialized')
     def test_handle_undo_no_manager(self, mock_editor):
         """Warns when undo/redo manager is not initialized."""
         del mock_editor.undo_redo_manager
@@ -875,6 +882,9 @@ class TestUndoRedo:
         mock_editor.handle_undo()
         mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_handle_undo_global_fallback(self, mock_editor, mocker):
         """Falls back to global undo when frame-specific is not available."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -884,12 +894,16 @@ class TestUndoRedo:
         mock_editor.handle_undo()
         mock_editor.undo_redo_manager.undo.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_handle_undo_nothing_to_undo(self, mock_editor):
         """Does nothing when there is nothing to undo."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
         mock_editor.undo_redo_manager.can_undo.return_value = False
         mock_editor.handle_undo()
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'manager not initialized')
     def test_handle_redo_no_manager(self, mock_editor):
         """Warns when undo/redo manager is not initialized."""
         del mock_editor.undo_redo_manager
@@ -902,6 +916,9 @@ class TestUndoRedo:
         mock_editor.handle_redo()
         mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
     def test_handle_redo_global_fallback(self, mock_editor, mocker):
         """Falls back to global redo when frame-specific is not available."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -920,16 +937,27 @@ class TestUndoRedo:
 class TestSynchronizeCanvasState:
     """Tests for _synchronize_canvas_state_after_undo."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No canvas available for state synchronization'
+    )
     def test_no_canvas(self, mock_editor):
         """Does nothing when canvas is missing."""
         mock_editor.canvas = None
         mock_editor._synchronize_canvas_state_after_undo()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No animated sprite available for state synchronization'
+    )
     def test_no_animated_sprite(self, mock_editor):
         """Does nothing when animated sprite is missing."""
         mock_editor.canvas.animated_sprite = None
         mock_editor._synchronize_canvas_state_after_undo()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current animation 'deleted_anim' no longer exists, switching to first",
+    )
     def test_current_animation_missing_switches_to_first(self, mock_editor, mocker):
         """Switches to first animation when current one is missing."""
         mock_editor.canvas.current_animation = 'deleted_anim'
@@ -939,6 +967,11 @@ class TestSynchronizeCanvasState:
         mock_editor._synchronize_canvas_state_after_undo()
         mock_editor.canvas.show_frame.assert_called_with('walk', 0)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current frame 5 is invalid for animation 'default' with 2 frames",
+    )
     def test_frame_index_out_of_bounds(self, mock_editor, mocker):
         """Adjusts frame index when it's out of bounds."""
         mock_editor.canvas.current_animation = 'default'
@@ -1021,11 +1054,19 @@ class TestAxisCooldown:
 class TestHandleCopyPasteFrame:
     """Tests for FrameOperationManager.handle_copy_frame and handle_paste_frame."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for frame copying'
+    )
     def test_copy_frame_no_canvas(self, mock_editor):
         """Does nothing when canvas is not available."""
         mock_editor.canvas = None
         mock_editor._frame_operations.handle_copy_frame()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'No animation or frame selected for copying',
+    )
     def test_copy_frame_no_selection(self, mock_editor):
         """Does nothing when no animation/frame is selected."""
         mock_editor.selected_animation = None
@@ -1047,11 +1088,19 @@ class TestHandleCopyPasteFrame:
         assert mock_editor._frame_operations._frame_clipboard['width'] == 32
         assert mock_editor._frame_operations._frame_clipboard['height'] == 32
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
+    )
     def test_paste_frame_no_clipboard(self, mock_editor):
         """Does nothing when clipboard is empty."""
         mock_editor._frame_operations._frame_clipboard = None
         mock_editor._frame_operations.handle_paste_frame()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 16x16, target',
+    )
     def test_paste_frame_dimension_mismatch(self, mock_editor, mocker):
         """Does nothing when clipboard dimensions do not match target."""
         mock_editor._frame_operations._frame_clipboard = {
@@ -1107,6 +1156,9 @@ class TestBrushStrokeCommandUndoRedo:
         command.execute()
         assert mock_editor.applying_undo_redo is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'Canvas not available for pixel change'
+    )
     def test_no_canvas_returns_false(self, mock_editor):
         """Returns False when canvas is not available."""
         from bitmappy.history.commands import BrushStrokeCommand
@@ -1395,6 +1447,11 @@ class TestAnimationRename:
         assert 'new_name' in mock_editor.film_strips
         assert mock_editor.selected_animation == 'new_name'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        "BitmapEditorScene: Animation 'nonexistent' not found for renaming",
+    )
     def test_rename_nonexistent_animation(self, mock_editor, mocker):
         """Warns when trying to rename nonexistent animation."""
         mock_editor.canvas.animated_sprite._animations = {'default': [mocker.Mock()]}
@@ -1583,6 +1640,9 @@ class TestUpdateAiSpritePosition:
 class TestVoiceRecognition:
     """Tests for EditorSetup.setup_voice_recognition."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Failed to initialize voice recognition'
+    )
     def test_voice_exception_handling(self, mock_editor, mocker):
         """Handles exceptions during voice setup."""
         mocker.patch.object(bitmappy_setup, 'VoiceEventManager', side_effect=ImportError)
@@ -1609,6 +1669,11 @@ class TestOnNewFileEvent:
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy',
+        "Invalid dimensions format 'invalid': expected WxH (e.g., '32x32')",
+    )
     def test_invalid_dimensions(self, mock_editor, mocker):
         """Handles invalid dimensions format."""
         mocker.patch.object(mock_editor, '_reset_canvas_for_new_file')
@@ -1656,6 +1721,11 @@ class TestFramePasteCommandUndoRedo:
         mock_frame.set_pixel_data.assert_called_once_with(new_pixels)
         assert abs(mock_frame.duration - 0.3) < 1e-9
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'bitmappy.history.commands',
+        'Canvas or animated sprite not available for frame paste',
+    )
     def test_no_canvas_returns_false(self, mock_editor):
         """Returns False when canvas is not available."""
         from bitmappy.history.commands import FramePasteCommand
@@ -1673,6 +1743,9 @@ class TestFramePasteCommandUndoRedo:
         result = command.execute()
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Animation 'missing' not found for frame paste"
+    )
     def test_animation_not_found(self, mock_editor):
         """Returns False when animation is not found."""
         from bitmappy.history.commands import FramePasteCommand
@@ -1690,6 +1763,9 @@ class TestFramePasteCommandUndoRedo:
         result = command.execute()
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Frame 5 not found in animation 'default"
+    )
     def test_frame_index_out_of_range(self, mock_editor, mocker):
         """Returns False when frame index is out of range."""
         from bitmappy.history.commands import FramePasteCommand
@@ -3144,6 +3220,9 @@ class TestKeyboardHandling:
 class TestUndoRedoFallbacks:
     """Tests for the failure and no-canvas paths of handle_undo and handle_redo."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No canvas available for state synchronization'
+    )
     def test_undo_without_canvas_uses_global_undo(self, mock_editor, mocker):
         """With no canvas there is no current frame, so the global undo runs."""
         mock_editor.canvas = None
@@ -3155,6 +3234,10 @@ class TestUndoRedoFallbacks:
         mock_editor.undo_redo_manager.can_undo_frame.assert_not_called()
         mock_editor.undo_redo_manager.undo.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame-specific undo failed for default[0]'
+    )
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Global undo failed')
     def test_failed_frame_undo_falls_back_to_failed_global_undo(self, mock_editor, mocker):
         """A failed frame undo falls back to the global undo, which may fail too."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = True
@@ -3169,6 +3252,9 @@ class TestUndoRedoFallbacks:
         synchronize.assert_not_called()
         mock_editor.canvas.request_redraw.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_successful_global_undo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global undo synchronizes and redraws the canvas."""
         mock_editor.undo_redo_manager.can_undo_frame.return_value = False
@@ -3180,6 +3266,9 @@ class TestUndoRedoFallbacks:
 
         mock_editor.canvas.request_redraw.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No canvas available for state synchronization'
+    )
     def test_redo_without_canvas_uses_global_redo(self, mock_editor):
         """With no canvas there is no current frame, so the global redo runs."""
         mock_editor.canvas = None
@@ -3191,6 +3280,10 @@ class TestUndoRedoFallbacks:
         mock_editor.undo_redo_manager.can_redo_frame.assert_not_called()
         mock_editor.undo_redo_manager.redo.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame-specific redo failed for default[0]'
+    )
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Global redo failed')
     def test_failed_frame_redo_falls_back_to_failed_global_redo(self, mock_editor, mocker):
         """A failed frame redo falls back to the global redo, which may fail too."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = True
@@ -3205,6 +3298,9 @@ class TestUndoRedoFallbacks:
         synchronize.assert_not_called()
         mock_editor.canvas.request_redraw.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
     def test_successful_global_redo_redraws_the_canvas(self, mock_editor, mocker):
         """A successful global redo synchronizes and redraws the canvas."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -3216,6 +3312,9 @@ class TestUndoRedoFallbacks:
 
         mock_editor.canvas.request_redraw.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
     def test_redo_with_nothing_to_redo_changes_nothing(self, mock_editor):
         """With nothing to redo, nothing is redone or redrawn."""
         mock_editor.undo_redo_manager.can_redo_frame.return_value = False
@@ -3226,6 +3325,14 @@ class TestUndoRedoFallbacks:
         mock_editor.undo_redo_manager.redo.assert_not_called()
         mock_editor.canvas.request_redraw.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'No animations available - this should not happen'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Current animation 'default' no longer exists, switching to first",
+    )
     def test_synchronize_with_no_animations_shows_nothing(self, mock_editor):
         """A sprite left with no animations is not switched to any frame."""
         mock_editor.canvas.animated_sprite._animations = {}
@@ -3804,6 +3911,7 @@ class TestCanvasRedrawInTheRealEditor:
 
         assert canvas_release.call_count == 1
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Invalid dimensions format')
     @pytest.mark.parametrize('dimensions', ['0x16', '16x0', '-4x4'])
     def test_non_positive_dimensions_keep_the_canvas(self, bitmap_editor, caplog, dimensions):
         """A zero or negative size is refused as invalid; the painted canvas stays as it was.
@@ -3820,6 +3928,7 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions format '{dimensions}'" in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'too large to fit the canvas area')
     @pytest.mark.parametrize('dimensions', ['351x16', '16x10000'])
     def test_dimensions_too_large_for_a_pixel_keep_the_canvas(
         self, bitmap_editor, caplog, dimensions
@@ -3837,6 +3946,11 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions '{dimensions}': too large" in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy',
+        "Invalid dimensions format 'banana': expected WxH (e.g., '32x32')",
+    )
     def test_invalid_format_logs_one_traceback(self, bitmap_editor, caplog):
         """A bad format logs one exception, not the same traceback twice (BUGS.md #176)."""
         bitmap_editor.on_new_file_event('banana')
@@ -3919,6 +4033,9 @@ def _frame_pixel_data(editor):
 class TestUndoHistoryStartsOverInTheRealEditor:
     """A loaded sprite or a new canvas never receives the previous sprite's undo or redo."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A, load B with the same animation names, Ctrl+Z: B keeps its pixels.
 
@@ -3941,6 +4058,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
     def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
         """Paint on A and undo it, load B, Ctrl+Shift+Z: A's stroke is not redone onto B."""
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
@@ -3960,6 +4080,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_redo_stacks
         assert not bitmap_editor.undo_redo_manager.can_redo()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_undoing_a_film_strip_change_of_the_old_sprite_is_not_applied(
         self,
         bitmap_editor,
@@ -3990,6 +4113,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
 
         assert list(bitmap_editor.canvas.animated_sprite.animations) == ['idle', 'strip_3']
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_undoing_the_first_selection_after_a_load_returns_to_the_loaded_frame(
         self,
         bitmap_editor,
@@ -4009,6 +4135,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_a_load_that_fails_keeps_the_history(self, bitmap_editor, tmp_path):
         """A file that cannot be loaded leaves the sprite, so its undo history stays too."""
         _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
@@ -4019,6 +4146,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         bitmap_editor.canvas.force_redraw()
         assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == CHECKERBOARD_COLORS
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_a_load_that_fails_after_replacing_the_sprite_still_clears_the_history(
         self,
         bitmap_editor,
@@ -4068,6 +4198,9 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_undo_after_a_new_canvas_leaves_it_blank(self, bitmap_editor):
         """Paint, start a new canvas of the same size, Ctrl+Z: the new canvas stays blank."""
         _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))

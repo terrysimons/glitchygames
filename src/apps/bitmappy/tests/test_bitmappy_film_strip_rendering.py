@@ -60,6 +60,11 @@ def film_strip_with_two_frames() -> FilmStripWidget:
 class TestRenderPreview:
     """Test FilmStripRendering.render_preview."""
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.film_strip',
+        'FilmStripWidget: CRITICAL - Invalid preview frame index 7 for',
+    )
     def test_out_of_range_preview_frame_falls_back_to_the_first_frame(
         self,
         film_strip_with_two_frames,
@@ -78,6 +83,11 @@ class TestRenderPreview:
         center_color = tuple(surface.get_at(preview_rect.center))
         assert center_color[:3] == (255, 0, 0)
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.film_strip',
+        'FilmStripWidget: CRITICAL - Invalid preview frame index -1 for',
+    )
     def test_negative_preview_frame_falls_back_to_the_first_frame(
         self,
         film_strip_with_two_frames,
@@ -187,6 +197,7 @@ def surface_pixels(surface: pygame.Surface) -> list[tuple[int, ...]]:
 class TestDecorationFailuresAreLogged:
     """Test that a failing frame number or onion skin indicator is logged, not raised."""
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Font rendering failed')
     def test_frame_number_font_failure_draws_nothing(
         self, film_strip_with_two_frames, mocker, caplog
     ):
@@ -200,6 +211,9 @@ class TestDecorationFailuresAreLogged:
         assert surface_pixels(surface) == pixels_before
         assert 'Font rendering failed' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.film_strip', 'Onion skinning indicator rendering failed'
+    )
     def test_onion_skin_lookup_failure_draws_nothing(
         self, film_strip_with_two_frames, mocker, caplog
     ):
@@ -217,6 +231,7 @@ class TestDecorationFailuresAreLogged:
         assert surface_pixels(surface) == pixels_before
         assert 'Onion skinning indicator rendering failed' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Font rendering failed')
     def test_preview_frame_index_font_failure_draws_nothing(
         self,
         film_strip_with_two_frames,
@@ -536,6 +551,11 @@ class TestRenderPreviewEdges:
         center_color = tuple(surface.get_at((preview_rect.centerx, preview_rect.top + 8)))
         assert center_color[:3] == tuple(film_strip.background_color)[:3]
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.film_strip',
+        'FilmStripWidget: CRITICAL - Invalid preview frame index 9 for',
+    )
     def test_invalid_index_without_preview_time_falls_back_to_frame_zero(
         self,
         film_strip_with_two_frames,

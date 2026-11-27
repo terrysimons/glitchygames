@@ -179,6 +179,11 @@ class TestParseTomlRobustly:
         result = parse_toml_robustly(content, log=log)
         assert result['sprite']['name'] == 'test'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Fixed comma-separated color format for '#': 255, 128, 64 -> separate",
+    )
     def test_parse_fixes_comma_separated_colors(self):
         """Test that comma-separated color values are fixed."""
         content = '[sprite]\nname = "test"\n\n[colors."#"]\nred = "255, 128, 64"\n'
@@ -291,6 +296,11 @@ class TestNormalizeTomlData:
         result = normalize_toml_data(config_data)
         assert result['sprite']['pixels'] == 42
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Error normalizing TOML data: argument of type 'NoneType' is not a",
+    )
     def test_error_returns_original_data(self):
         """Test that errors return original data unchanged."""
         config_data = None
@@ -301,6 +311,9 @@ class TestNormalizeTomlData:
 class TestFixCommaSeparatedColorField:
     """Test _fix_comma_separated_color_field function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_fix_red_with_three_values(self):
         """Test parsing comma-separated RGB from red field."""
         fixed_color = {}
@@ -310,6 +323,9 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['green'] == 128
         assert fixed_color['blue'] == 64
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 200, 100 -> separate"
+    )
     def test_fix_red_with_two_values(self):
         """Test parsing two comma-separated values from red field."""
         fixed_color = {}
@@ -319,6 +335,9 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['green'] == 100
         assert 'blue' not in fixed_color
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 200 -> separate fields"
+    )
     def test_fix_red_with_single_value(self):
         """Test parsing single comma-separated value from red field."""
         fixed_color = {}
@@ -340,6 +359,9 @@ class TestFixCommaSeparatedColorField:
         _fix_comma_separated_color_field('blue', '64', fixed_color, '.', log)
         assert fixed_color['blue'] == 64
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Failed to parse comma-separated color value 'not_a_number' for '#'"
+    )
     def test_invalid_value_stored_as_is(self):
         """Test that unparseable values are stored as-is."""
         fixed_color = {}
@@ -351,6 +373,9 @@ class TestFixCommaSeparatedColorField:
 class TestFixColorEntry:
     """Test _fix_color_entry function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_fix_comma_separated_entry(self):
         """Test fixing a color entry with comma-separated values."""
         color_data = {'red': '255, 128, 64'}
@@ -392,6 +417,9 @@ class TestFixColorFormatInTomlData:
         result = _fix_color_format_in_toml_data(data, log)
         assert result == data
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_fix_comma_separated_colors(self):
         """Test fixing comma-separated color values."""
         data = {

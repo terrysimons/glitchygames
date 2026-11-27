@@ -519,6 +519,9 @@ class TestParseCapabilitiesResponse:
         result = _parse_capabilities_response(log, '4096')
         assert result['max_tokens'] == 4096
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'Could not parse max tokens from response: I can handle up to 8192'
+    )
     def test_parse_non_numeric_response(self):
         """Test parsing a non-numeric response."""
         log = logging.getLogger('test')
@@ -552,6 +555,7 @@ class TestExtractResponseContent:
         assert result.content == '[sprite]\nname = "test"'
         assert result.error is None
 
+    @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
     def test_empty_choices(self, mocker):
         """Test response with empty choices list."""
         log = logging.getLogger('test')
@@ -562,6 +566,7 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error is not None
 
+    @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
     def test_no_choices_attribute(self, mocker):
         """Test response without choices attribute."""
         log = logging.getLogger('test')
@@ -571,6 +576,7 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error is not None
 
+    @pytest.mark.expected_log('ERROR', 'test', "No 'message' attribute in choice")
     def test_no_message_attribute(self, mocker):
         """Test choice without message attribute."""
         log = logging.getLogger('test')
@@ -582,6 +588,7 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error is not None
 
+    @pytest.mark.expected_log('ERROR', 'test', "No 'content' attribute in message")
     def test_no_content_attribute(self, mocker):
         """Test message without content attribute."""
         log = logging.getLogger('test')

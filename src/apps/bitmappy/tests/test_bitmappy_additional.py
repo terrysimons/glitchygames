@@ -173,18 +173,31 @@ class TestParseCapabilitiesResponse:
         result = _parse_capabilities_response(logger, '4096')
         assert result['max_tokens'] == 4096
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        'Could not parse max tokens from response: I am a language model',
+    )
     def test_non_numeric_response(self, logger):
         """Test parsing a non-numeric response returns None max_tokens."""
         result = _parse_capabilities_response(logger, 'I am a language model')
         assert result['max_tokens'] is None
         assert result['raw_response'] == 'I am a language model'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        'Could not parse max tokens from response: 100, 200, 300',
+    )
     def test_comma_separated_more_than_two_values(self, logger):
         """Test parsing comma-separated with more than 2 values falls through."""
         result = _parse_capabilities_response(logger, '100, 200, 300')
         # More than 2 parts, so comma branch not taken, tries int() on full string, fails
         assert result['max_tokens'] is None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'Could not parse max tokens from response: abc, def'
+    )
     def test_comma_separated_non_numeric_values(self, logger):
         """Test comma-separated with non-numeric values."""
         result = _parse_capabilities_response(logger, 'abc, def')
@@ -230,6 +243,9 @@ class TestExtractResponseContent:
         assert result.content == 'Hello world'
         assert result.error is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
+    )
     def test_no_choices_attribute(self, logger):
         """Test response without choices attribute."""
 
@@ -240,6 +256,9 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error == 'No choices in response'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
+    )
     def test_empty_choices_list(self, logger):
         """Test response with empty choices list."""
 
@@ -251,6 +270,9 @@ class TestExtractResponseContent:
         assert result.content is None
         assert result.error == 'No choices in response'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', "No 'message' attribute in choice"
+    )
     def test_choice_without_message(self, logger):
         """Test response where choice has no message attribute."""
 
@@ -267,6 +289,9 @@ class TestExtractResponseContent:
         assert result.error is not None
         assert 'No message' in result.error
 
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', "No 'content' attribute in message"
+    )
     def test_message_without_content(self, logger):
         """Test response where message has no content attribute."""
 
@@ -520,6 +545,11 @@ class TestFixColorEntry:
         result = _fix_color_entry(color_data, '#', logger)
         assert result == {'red': 100, 'green': 200, 'blue': 50}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        "Fixed comma-separated color format for '#': 100, 200, 50 -> separate",
+    )
     def test_comma_separated_red_field(self, logger):
         """Test fixing comma-separated values in red field."""
         color_data = {'red': '100, 200, 50'}
@@ -555,6 +585,11 @@ class TestFixColorEntry:
 class TestFixCommaSeparatedColorField:
     """Tests for _fix_comma_separated_color_field function."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        "Fixed comma-separated color format for '#': 100, 200, 50 -> separate",
+    )
     def test_red_with_three_values(self, logger):
         """Test parsing red field with three comma-separated values."""
         fixed_color = {}
@@ -563,6 +598,11 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['green'] == 200
         assert fixed_color['blue'] == 50
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        "Fixed comma-separated color format for '#': 100, 200 -> separate",
+    )
     def test_red_with_two_values(self, logger):
         """Test parsing red field with two comma-separated values."""
         fixed_color = {}
@@ -571,6 +611,11 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['green'] == 200
         assert 'blue' not in fixed_color
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        "Fixed comma-separated color format for '#': 100 -> separate fields",
+    )
     def test_red_with_one_value(self, logger):
         """Test parsing red field with one value."""
         fixed_color = {}
@@ -589,6 +634,11 @@ class TestFixCommaSeparatedColorField:
         _fix_comma_separated_color_field('blue', '255', fixed_color, '#', logger)
         assert fixed_color['blue'] == 255
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        "Failed to parse comma-separated color value 'not_a_number' for '#'",
+    )
     def test_invalid_value_stored_as_string(self, logger):
         """Test that invalid values are stored as the original string."""
         fixed_color = {}
@@ -986,12 +1036,24 @@ class TestDetectFileFormat:
 class TestProcessAiRequest:
     """Tests for _process_ai_request function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'AI client not available, returning empty response'
+    )
     def test_none_client_returns_unavailable(self, logger):
         """Test that None client returns AI unavailable response."""
         request = AIRequest(prompt='test', request_id='1', messages=[])
         result = _process_ai_request(request, None, logger)
         assert result.content == 'AI features not available'
 
+    @pytest.mark.expected_log('ERROR', 'test.bitmappy_additional', 'AI request failed permanently')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'test.bitmappy_additional',
+        'AI request failed permanently (not retryable): Your credit balance is',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'test.bitmappy_additional', 'API call failed after 0.00 seconds'
+    )
     def test_api_exception_returns_error_response(self, logger, mocker):
         """Test that a provider exception becomes an error response instead of propagating.
 
@@ -1027,6 +1089,11 @@ class TestCreateAiRetryDecorator:
         decorator = _create_ai_retry_decorator(logger)
         assert callable(decorator)
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'test.bitmappy_additional',
+        'AI request failed permanently (not retryable): Your credit balance is',
+    )
     def test_does_not_retry_client_errors(self, logger, mocker):
         """Test that 4xx errors like billing/auth failures are not retried."""
         # The retry waits between attempts with the sleep it is given (the engine's raw sleep)
@@ -1046,6 +1113,9 @@ class TestCreateAiRetryDecorator:
         assert call_count == 1
         sleep.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.bitmappy_additional', 'AI request failed (attempt 1), retrying in'
+    )
     def test_retries_rate_limit_errors(self, logger, mocker):
         """Test that 429 rate-limit errors are still retried."""
         sleep = mocker.Mock()
@@ -1237,6 +1307,16 @@ class TestParseTomlRobustly:
         with pytest.raises(ValueError, match='newer than this engine reads'):
             parse_toml_robustly('[glitchygames]\nkind = "sprite"\nversion = 3\n', logger)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        'Duplicate key found: name in [sprite], keeping last value',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.bitmappy_additional',
+        'Standard TOML parsing failed: Cannot overwrite a value (at line 3',
+    )
     def test_invalid_toml_falls_back(self, logger):
         """Test that invalid TOML falls back to permissive parser."""
         # Duplicate keys cause standard TOML parsing to fail

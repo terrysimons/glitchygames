@@ -111,6 +111,9 @@ class TestFrameCopyPaste:
         assert scene._frame_operations._frame_clipboard['animation'] == 'test_anim'
         assert scene._frame_operations._frame_clipboard['frame'] == 0
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for frame copying'
+    )
     def test_copy_frame_no_canvas(self):
         """Test copy frame when no canvas is available."""
         scene = self.create_mock_scene()
@@ -122,6 +125,9 @@ class TestFrameCopyPaste:
         # Clipboard should remain None
         assert scene._frame_operations._frame_clipboard is None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'not found for copying'
+    )
     def test_copy_frame_no_selection(self):
         """Test copy frame when no frame is selected."""
         scene = self.create_mock_scene()
@@ -178,6 +184,11 @@ class TestFrameCopyPaste:
         # Verify undo/redo command was pushed
         scene.undo_redo_manager.push_frame_command.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.frame_operations',
+        'Cannot paste frame: dimension mismatch (clipboard: 8x8, target: 16x16)',
+    )
     def test_paste_frame_dimension_mismatch(self):
         """Test paste frame with dimension mismatch."""
         scene = self.create_mock_scene()
@@ -210,6 +221,9 @@ class TestFrameCopyPaste:
         # Frame should not be modified
         target_frame.set_pixel_data.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'No frame data in clipboard to paste'
+    )
     def test_paste_frame_no_clipboard(self):
         """Test paste frame when no clipboard data is available."""
         scene = self.create_mock_scene()
@@ -409,6 +423,11 @@ class TestFrameCopyPaste:
         assert tuple(target_frame.image.get_at((3, 3)))[:3] == (255, 0, 0)
         assert math.isclose(target_frame.duration, 1.0)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'bitmappy.history.commands',
+        "Animation 'nonexistent_anim' not found for frame paste",
+    )
     def test_frame_paste_command_invalid_animation(self):
         """Test FramePasteCommand with invalid animation."""
         from bitmappy.history.commands import FramePasteCommand
@@ -435,6 +454,9 @@ class TestFrameCopyPaste:
         # Verify failure
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', "Frame 0 not found in animation 'test_anim"
+    )
     def test_frame_paste_command_invalid_frame(self):
         """Test FramePasteCommand with invalid frame index."""
         from bitmappy.history.commands import FramePasteCommand

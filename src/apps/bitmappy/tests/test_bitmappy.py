@@ -539,10 +539,21 @@ blue = 0
 class TestProcessConfigFile:
     """Tests for _process_config_file function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', '[Errno 2] No such file or directory'
+    )
     def test_file_not_found_handled(self):
         """A missing file gives no example."""
         assert _process_config_file(Path('/nonexistent/sprite.toml')) is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Could not create colorized output for training_test.toml: mocked',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Traceback: Traceback (most recent call last)'
+    )
     def test_valid_toml_file_becomes_an_example(self, mocker, tmp_path):
         """A valid TOML sprite file is read as one example, named from the file."""
         sprite_file = tmp_path / 'training_test.toml'
@@ -563,6 +574,14 @@ class TestProcessConfigFile:
         assert example['name'] == 'training_test'
         assert example['format'] == 'toml'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Could not create colorized output for vanishing.toml: gone',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Traceback: Traceback (most recent call last)'
+    )
     def test_file_vanishing_before_the_colorized_output_keeps_the_example(
         self,
         mocker,
@@ -587,6 +606,7 @@ class TestProcessConfigFile:
         assert example['name'] == 'vanishing'
         assert 'Could not create colorized output for vanishing.toml: gone' in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Error loading sprite config')
     def test_malformed_file_gives_no_example(self, mocker, tmp_path, caplog):
         """A file that is not valid TOML is skipped with a warning."""
         sprite_file = tmp_path / 'broken.toml'
@@ -613,6 +633,7 @@ BLOCK_SPRITE_TOML = (
 class TestLoadAiTrainingData:
     """Tests for load_ai_training_data function: one frozen library, installed once."""
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Sprite config directory not found')
     def test_missing_directory_installs_an_empty_library(self, mocker):
         """No sprite directory: an empty library with no format is installed."""
         mocker.patch(
@@ -626,6 +647,7 @@ class TestLoadAiTrainingData:
         assert library.training_format is None
         assert ai_training_library() is library
 
+    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'No sprite config files found')
     def test_empty_directory_installs_an_empty_library(self, mocker, tmp_path):
         """A directory without sprite files gives no examples and no format."""
         mocker.patch('bitmappy.sprite_inspection.SPRITE_CONFIG_DIR', tmp_path)
@@ -752,6 +774,7 @@ class TestLoadAiTrainingData:
 class TestInitializeAiClient:
     """Tests for _initialize_ai_client function."""
 
+    @pytest.mark.expected_log('ERROR', 'test.ai_functions', 'AI features disabled')
     def test_service_not_installed(self, mock_logger, mocker):
         """Returns None when the local AI service is not installed."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError

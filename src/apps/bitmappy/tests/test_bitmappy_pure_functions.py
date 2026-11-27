@@ -288,6 +288,9 @@ class TestParseTomlRobustly:
         result = parse_toml_robustly(content, log=None)
         assert result['sprite']['name'] == 'test'
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 128, 64, 32 -> separate"
+    )
     def test_fixes_color_format_in_parsed_data(self):
         """Test that color format is fixed after parsing."""
         content = '[colors."#"]\nred = "128, 64, 32"\ngreen = 100\nblue = 200\n'
@@ -296,6 +299,12 @@ class TestParseTomlRobustly:
         # The comma-separated value should be fixed
         assert result['colors']['#']['red'] == 128
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'Duplicate key found: name in [sprite], keeping last value'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'Standard TOML parsing failed: Cannot overwrite a value (at line 3'
+    )
     def test_fallback_to_permissive_on_invalid_toml(self):
         """Test that invalid TOML falls back to permissive parsing."""
         # Duplicate keys in same section cause tomllib.TOMLDecodeError
@@ -308,6 +317,9 @@ class TestParseTomlRobustly:
 class TestParseTomlPermissively:
     """Test _parse_toml_permissively function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'Duplicate key found: name in [sprite], keeping last value'
+    )
     def test_handles_duplicate_keys(self):
         """Test that duplicate keys are handled by keeping last value."""
         content = '[sprite]\nname = "first"\nname = "second"\n'
@@ -440,6 +452,9 @@ class TestParseTomlValue:
 class TestFixCommaSeparatedColorField:
     """Test _fix_comma_separated_color_field function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_red_field_with_three_values(self):
         """Test fixing red field with three comma-separated values."""
         fixed_color = {}
@@ -449,6 +464,9 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['green'] == 128
         assert fixed_color['blue'] == 64
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255 -> separate fields"
+    )
     def test_red_field_with_one_value(self):
         """Test fixing red field with a single value."""
         fixed_color = {}
@@ -457,6 +475,9 @@ class TestFixCommaSeparatedColorField:
         assert fixed_color['red'] == 255
         assert 'green' not in fixed_color
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128 -> separate"
+    )
     def test_red_field_with_two_values(self):
         """Test fixing red field with two comma-separated values."""
         fixed_color = {}
@@ -480,6 +501,9 @@ class TestFixCommaSeparatedColorField:
         _fix_comma_separated_color_field('blue', '64', fixed_color, '@', log)
         assert fixed_color['blue'] == 64
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Failed to parse comma-separated color value 'not_a_number' for '#'"
+    )
     def test_invalid_value_stored_as_string(self):
         """Test that unparseable values are stored as the original string."""
         fixed_color = {}
@@ -498,6 +522,9 @@ class TestFixColorEntry:
         result = _fix_color_entry(color_data, '#', log)
         assert result == {'red': 255, 'green': 128, 'blue': 64}
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_comma_separated_red_is_fixed(self):
         """Test that comma-separated red field is split into rgb fields."""
         color_data = {'red': '255, 128, 64'}
@@ -533,6 +560,9 @@ class TestFixColorFormatInTomlData:
         result = _fix_color_format_in_toml_data(data, log)
         assert result == data
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', "Fixed comma-separated color format for '#': 255, 128, 64 -> separate"
+    )
     def test_fixes_comma_separated_colors(self):
         """Test that comma-separated color values are fixed."""
         data = {

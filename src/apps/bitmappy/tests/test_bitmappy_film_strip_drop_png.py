@@ -183,6 +183,9 @@ class TestFilmStripDropPNG:
         assert frame_rgba_pixels(new_frame) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
         assert new_frame.duration == pytest.approx(0.1)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_unreadable_image_is_not_dropped(self, tmp_path):
         """Test that a file with an image name but no image in it is refused."""
         broken_path = tmp_path / 'broken.png'

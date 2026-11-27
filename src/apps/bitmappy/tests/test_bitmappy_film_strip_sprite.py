@@ -561,6 +561,9 @@ class TestFilmStripSpriteColorSampling:
 
         assert parent_scene.slider_values == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Error sampling color from frame'
+    )
     def test_malformed_pixel_is_logged_not_raised(self, real_film_strip_sprite, caplog):
         """A pixel that is not RGB or RGBA is logged and the sliders are left alone."""
         sprite = real_film_strip_sprite
@@ -680,6 +683,9 @@ class TestFilmStripSpriteCanvasDimensions:
 class TestFilmStripSpriteImageDrops:
     """Test replacing and inserting frames from dropped image files."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_unreadable_file_converts_to_nothing(self, real_film_strip_sprite, tmp_path):
         """A file that is not an image gives no frame."""
         sprite = real_film_strip_sprite
@@ -745,6 +751,9 @@ class TestFilmStripSpriteImageDrops:
                 (0, 255, 0, 255)
             ] * (canvas.pixels_across * canvas.pixels_tall)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_replace_fails_when_the_image_cannot_be_converted(
         self,
         real_film_strip_sprite,
@@ -762,6 +771,9 @@ class TestFilmStripSpriteImageDrops:
         assert sprite._replace_frame_with_image(str(broken_path), 'idle', 0) is False
         assert widget.animated_sprite.animations['idle'][0] is original_frame
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: No animated sprite available'
+    )
     def test_replace_fails_without_an_animated_sprite(self, real_film_strip_sprite, tmp_path):
         """A widget with no sprite cannot have a frame replaced."""
         sprite = real_film_strip_sprite
@@ -771,6 +783,9 @@ class TestFilmStripSpriteImageDrops:
 
         assert sprite._replace_frame_with_image(image_path, 'idle', 0) is False
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Frame index 5 out of range'
+    )
     def test_replace_fails_for_a_frame_that_does_not_exist(self, real_film_strip_sprite, tmp_path):
         """A frame index past the animation's end is refused."""
         sprite = real_film_strip_sprite
@@ -803,6 +818,9 @@ class TestFilmStripSpriteImageDrops:
         with pytest.raises(MissingValueError, match='parent scene'):
             sprite._replace_frame_with_image(image_path, 'idle', 0)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
+    )
     def test_insert_fails_when_the_image_cannot_be_converted(
         self, real_film_strip_sprite, tmp_path
     ):
@@ -816,6 +834,9 @@ class TestFilmStripSpriteImageDrops:
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: No current animation selected'
+    )
     def test_insert_fails_without_a_current_animation(self, real_film_strip_sprite, tmp_path):
         """A widget with no current animation cannot take a new frame."""
         sprite = real_film_strip_sprite

@@ -618,6 +618,9 @@ class TestSampleColorFromScreen:
 
         assert editor.color_well.active_color == (9, 8, 7, 255)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.slider_manager', 'Error sampling color from screen'
+    )
     def test_sampling_without_screen_leaves_sliders_unchanged(self, editor, caplog):
         """With no screen the error is logged and the sliders keep their values."""
         editor.screen = None
@@ -629,6 +632,9 @@ class TestSampleColorFromScreen:
         # The logged error is the explicit check's, which names what was missing
         assert 'MissingValueError: the editor screen is missing' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.slider_manager', 'Error sampling color from screen'
+    )
     def test_sampling_off_the_screen_leaves_sliders_unchanged(self, editor, screen, caplog):
         """A position outside the screen is logged and samples nothing."""
         off_screen = (screen.get_width() + 10, screen.get_height() + 10)

@@ -542,6 +542,9 @@ class TestGetCurrentFramePixels:
             assert len(pixel) == 4
             assert pixel[3] == 255  # Full opacity
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_fallback_to_canvas_pixels(self, mocker):
         """Test falls back to canvas pixels when no animated sprite data."""
         canvas, _ = _make_canvas(mocker)
@@ -1464,6 +1467,9 @@ class TestMouseEditing:
             for y in range(CANVAS_SIZE)
         )
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Flood fill coordinates out of bounds: (-1, 0)'
+    )
     def test_flood_fill_out_of_bounds_and_same_colour_change_nothing(self):
         """Flood fill outside the canvas, or with the colour already there, does nothing."""
         canvas, _ = _make_real_canvas()
@@ -1903,6 +1909,7 @@ class TestSaving:
         loaded.load(str(save_path))
         assert len(loaded._animations['idle']) == 2
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
     def test_save_failure_is_raised(self, tmp_path):
         """A save into a missing directory raises the OSError."""
         canvas, _ = _make_real_canvas(frame_count=2)
@@ -2004,6 +2011,11 @@ class TestLoading:
 
         assert parent_scene.debug_text.text == 'A tiny red dot'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
     def test_load_with_repairs_shows_the_notice(self, tmp_path):
         """A file whose pixel rows needed repair says so below the AI text box's text."""
         canvas, _ = _make_real_canvas()
@@ -2023,6 +2035,9 @@ class TestLoading:
             'Saving writes the repaired rows.'
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_loading_a_blank_static_sprite_does_not_crash(self, tmp_path):
         """A sprite with no pixels to draw is reported as a load error, not a crash."""
         canvas, _ = _make_real_canvas()
@@ -2121,6 +2136,7 @@ class TestLoading:
         with pytest.raises(RuntimeError, match='Bitmappy has no screen'):
             canvas._resize_canvas_to_sprite_size(8, 6)
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_missing_file_is_reported_without_raising(self, tmp_path):
         """A missing file is reported in the editor's debug text, where a load reports too."""
         canvas, _ = _make_real_canvas()
@@ -2131,6 +2147,9 @@ class TestLoading:
 
         assert parent_scene.debug_text.text.startswith('Error: File not found')
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_unreadable_file_is_reported_without_raising(self, tmp_path):
         """A malformed file is reported in the editor's debug text instead of raising."""
         canvas, _ = _make_real_canvas()
@@ -2143,6 +2162,7 @@ class TestLoading:
 
         assert parent_scene.debug_text.text.startswith('Error loading sprite')
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_load_error_without_an_editor_is_only_logged(self, tmp_path):
         """With no editor to show it in, a load error is logged and nothing raises."""
         canvas, _ = _make_real_canvas()
@@ -2226,6 +2246,11 @@ class TestLoading:
 
         assert resize.call_args.args == (8, 6)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Cannot access parent or debug_text - description not updated',
+    )
     def test_finalize_without_a_parent_scene_keeps_going(self):
         """Finalizing a load with no parent scene still copies the frame to the canvas."""
         canvas, animated_sprite = _make_real_canvas()
@@ -2240,6 +2265,9 @@ class TestLoading:
 class TestCurrentFramePixels:
     """Test _get_current_frame_pixels fallbacks."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_sprite_without_animations_supplies_its_own_pixels(self):
         """A sprite with no animations supplies its pixel data directly."""
         canvas, _ = _make_real_canvas()
@@ -2251,6 +2279,9 @@ class TestCurrentFramePixels:
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
+    )
     def test_sprite_without_animations_supplies_its_pixel_list(self):
         """A sprite with no animations and no get_pixel_data supplies its pixels list."""
         canvas, _ = _make_real_canvas()
@@ -2260,6 +2291,9 @@ class TestCurrentFramePixels:
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame has no get_pixel_data method'
+    )
     def test_frame_without_pixel_data_falls_back_to_canvas_pixels(self):
         """A frame without get_pixel_data leaves the canvas pixels as the answer."""
         canvas, animated_sprite = _make_real_canvas()
@@ -2268,6 +2302,9 @@ class TestCurrentFramePixels:
 
         assert canvas._get_current_frame_pixels() == [GREEN_RGBA] * PIXEL_COUNT
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No current frame pixels to copy to canvas'
+    )
     def test_copy_without_frame_pixels_keeps_the_canvas(self, mocker):
         """When there are no frame pixels, the canvas keeps what it has."""
         canvas, _ = _make_real_canvas()

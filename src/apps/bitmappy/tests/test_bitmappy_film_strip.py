@@ -782,6 +782,11 @@ class TestFilmStripGetCurrentPreviewFrame:
         widget.preview_frame_durations['walk'] = [FRAME_DURATION, FRAME_DURATION]
         assert widget.get_current_preview_frame('walk') == 1
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.film_strip',
+        "FilmStripWidget: CRITICAL - No frame durations for animation 'walk",
+    )
     def test_empty_durations_returns_zero(self):
         """Test empty frame durations returns frame 0."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -1418,6 +1423,11 @@ class TestFilmStripHandleKeyboardInput:
         assert result is False
         assert len(widget.editing_text) == 50
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.film_strip',
+        'FilmStripWidget: No parent_scene found! Cannot rename animation.',
+    )
     def test_keyboard_enter_without_parent_scene(self):
         """Test Enter key with new name but no parent scene just clears edit mode."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
@@ -3081,6 +3091,7 @@ class TestFilmStripToggleOnionSkinning:
         assert widget.force_redraw is True
         widget.parent_scene.canvas.request_redraw.assert_called_once()
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.film_strip', 'Failed to toggle onion skinning')
     def test_toggle_onion_skinning_exception_handled(self, mocker):
         """Test _toggle_onion_skinning handles exceptions gracefully (line 1624-1625)."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)

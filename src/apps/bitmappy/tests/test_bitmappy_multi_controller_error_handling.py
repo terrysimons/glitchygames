@@ -92,6 +92,9 @@ class TestMultiControllerErrorHandler:
         assert self.handler.max_recovery_attempts == 3
         assert self.handler.auto_recovery_enabled is True
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller 0: ValueError - test error'
+    )
     def test_handle_error_records_in_history(self):
         """Test that handling an error adds it to history."""
         error = ValueError('test error')
@@ -104,6 +107,9 @@ class TestMultiControllerErrorHandler:
         assert recorded.controller_id == 0
         assert recorded.operation == 'paint'
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - test', count=2
+    )
     def test_handle_error_updates_counts(self):
         """Test that error counts are tracked."""
         error = ValueError('test')
@@ -112,6 +118,18 @@ class TestMultiControllerErrorHandler:
 
         assert self.handler.error_counts['ValueError_paint'] == 2
 
+    @pytest.mark.expected_log(
+        'CRITICAL', 'multi_controller', 'Controller None: ValueError - test critical'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'multi_controller', 'Controller None: ValueError - test high'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'multi_controller', 'Max recovery attempts exceeded for ValueError_None'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - test medium'
+    )
     def test_handle_error_with_severity_levels(self):
         """Test handling errors at different severity levels."""
         for severity in ErrorSeverity:
@@ -120,6 +138,39 @@ class TestMultiControllerErrorHandler:
 
         assert len(self.handler.error_history) == 4
 
+    @pytest.mark.expected_log(
+        'ERROR', 'multi_controller', 'Max recovery attempts exceeded for ValueError_None', count=7
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 0'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 1'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 2'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 3'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 4'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 5'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 6'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 7'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 8'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - error 9'
+    )
     def test_error_history_truncation(self):
         """Test that error history is bounded to max_error_history."""
         self.handler.max_error_history = 5
@@ -129,6 +180,7 @@ class TestMultiControllerErrorHandler:
 
         assert len(self.handler.error_history) == 5
 
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller None: ValueError - test')
     def test_handle_error_auto_recovery_disabled(self):
         """Test error handling with auto recovery disabled."""
         self.handler.auto_recovery_enabled = False
@@ -136,6 +188,12 @@ class TestMultiControllerErrorHandler:
         result = self.handler.handle_error(error)
         assert result is False
 
+    @pytest.mark.expected_log(
+        'ERROR', 'multi_controller', 'Max recovery attempts exceeded for ValueError_op'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - test', count=3
+    )
     def test_recovery_attempt_limit(self):
         """Test that recovery attempts are limited."""
         self.handler.max_recovery_attempts = 2
@@ -149,24 +207,36 @@ class TestMultiControllerErrorHandler:
         result = self.handler.handle_error(error, operation='op')
         assert result is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', "Controller None: KeyError - 'missing_key"
+    )
     def test_default_recovery_key_error(self):
         """Test default recovery for KeyError."""
         error = KeyError('missing_key')
         result = self.handler.handle_error(error, operation='lookup')
         assert result is True
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: AttributeError - no such attribute'
+    )
     def test_default_recovery_attribute_error(self):
         """Test default recovery for AttributeError."""
         error = AttributeError('no such attribute')
         result = self.handler.handle_error(error, operation='access')
         assert result is True
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: ValueError - invalid'
+    )
     def test_default_recovery_value_error(self):
         """Test default recovery for ValueError."""
         error = ValueError('invalid')
         result = self.handler.handle_error(error, operation='validate')
         assert result is True
 
+    @pytest.mark.expected_log(
+        'WARNING', 'multi_controller', 'Controller None: RuntimeError - unknown'
+    )
     def test_default_recovery_unknown_type(self):
         """Test default recovery for unknown error types returns False."""
         error = RuntimeError('unknown')
@@ -191,6 +261,7 @@ class TestMultiControllerErrorHandler:
         self.handler.register_recovery_handler('ValueError_validate', recovery_func)
         assert 'ValueError_validate' in self.handler.recovery_handlers
 
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller None: ValueError - test')
     def test_custom_recovery_handler_called(self):
         """Test that custom recovery handler is invoked."""
         called_with = []
@@ -206,6 +277,8 @@ class TestMultiControllerErrorHandler:
         assert result is True
         assert len(called_with) == 1
 
+    @pytest.mark.expected_log('ERROR', 'multi_controller', 'Recovery handler failed')
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller None: ValueError - test')
     def test_custom_recovery_handler_failure(self):
         """Test that failing recovery handlers are handled gracefully."""
 
@@ -219,6 +292,8 @@ class TestMultiControllerErrorHandler:
         result = self.handler.handle_error(error, operation='validate')
         assert result is False
 
+    @pytest.mark.expected_log('WARNING', 'multi_controller', "Controller None: KeyError - 'b")
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller None: ValueError - a')
     def test_get_error_statistics(self):
         """Test getting error statistics."""
         self.handler.handle_error(ValueError('a'), operation='op1')
@@ -230,6 +305,7 @@ class TestMultiControllerErrorHandler:
         assert 'KeyError_op2' in stats['error_counts']
         assert len(stats['recent_errors']) == 2
 
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller None: ValueError - test')
     def test_clear_error_history(self):
         """Test clearing error history."""
         self.handler.handle_error(ValueError('test'), operation='op')
@@ -239,6 +315,9 @@ class TestMultiControllerErrorHandler:
         assert self.handler.error_counts == {}
         assert self.handler.recovery_attempts == {}
 
+    @pytest.mark.expected_log('CRITICAL', 'multi_controller', 'Controller 0: TestError - test')
+    @pytest.mark.expected_log('ERROR', 'multi_controller', 'Controller 0: TestError - test')
+    @pytest.mark.expected_log('WARNING', 'multi_controller', 'Controller 0: TestError - test')
     def test_log_error_severity_levels(self):
         """Test that errors are logged at appropriate levels."""
         for severity in ErrorSeverity:
@@ -306,6 +385,11 @@ class TestMultiControllerConfig:
         assert (config.max_controllers, config.visual_indicator_shape) == (8, 'circle')
         assert config.visual_indicator_shape == 'circle'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'bitmappy.controllers.error_handling',
+        'Expecting value: line 1 column 1 (char 0)',
+    )
     def test_from_file_invalid_json(self, tmp_path):
         """Test loading config from an invalid JSON file returns defaults."""
         config_file = tmp_path / 'config.json'
@@ -328,6 +412,9 @@ class TestMultiControllerConfig:
         assert saved_data['max_controllers'] == 8
         assert saved_data['visual_indicator_shape'] == 'circle'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.controllers.error_handling', 'Failed to save config to'
+    )
     def test_save_to_file_failure(self, mocker):
         """Test save_to_file returns False on failure."""
         config = MultiControllerConfig()

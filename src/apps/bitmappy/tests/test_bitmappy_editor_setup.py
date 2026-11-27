@@ -4,6 +4,7 @@ import logging
 from types import SimpleNamespace
 
 import pygame
+import pytest
 
 from bitmappy import editor_setup
 from bitmappy.editor_setup import EditorSetup
@@ -190,6 +191,9 @@ class TestSetupVoiceRecognition:
         voice_manager.commands['clear ai box']()
         assert cleared == [True]
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.editor_setup', 'Voice recognition not available - microphone not found'
+    )
     def test_voice_manager_without_microphone_is_dropped(self, mocker):
         """A voice manager that reports no microphone is discarded and never listens."""
         mocker.patch.object(editor_setup, 'VoiceEventManager', UnavailableVoiceEventManager)

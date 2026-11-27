@@ -5,6 +5,23 @@ import pytest
 
 from bitmappy.history.undo_redo import OperationType, UndoRedoManager
 
+# A command that raises also logs the error it raised, as well as the failure
+RAISES_OR_RETURNS_FALSE = [
+    pytest.param(
+        True,
+        id='raises',
+        marks=[
+            pytest.mark.expected_log(
+                'ERROR', 'bitmappy.history.undo_redo', 'Error undoing failing command'
+            ),
+            pytest.mark.expected_log(
+                'ERROR', 'bitmappy.history.undo_redo', 'Error redoing failing command'
+            ),
+        ],
+    ),
+    pytest.param(False, id='returns_false'),
+]
+
 
 class TestUndoRedoManager:
     """Test the core undo/redo manager functionality."""
@@ -99,7 +116,13 @@ class _FailingCommand:
 class TestFailedCommandsStayInTheHistory:
     """A command that fails its undo or redo is put back, raised or not (BUGS.md #178.11)."""
 
-    @pytest.mark.parametrize('raises', [True, False], ids=['raises', 'returns_false'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: failing command'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo: failing command'
+    )
+    @pytest.mark.parametrize('raises', RAISES_OR_RETURNS_FALSE)
     def test_a_failed_global_undo_and_redo_keep_the_command(self, raises):
         manager = UndoRedoManager()
         command = _FailingCommand(raises=raises)
@@ -115,7 +138,13 @@ class TestFailedCommandsStayInTheHistory:
         assert manager.redo_stack == [command]
         assert not manager.is_redoing
 
-    @pytest.mark.parametrize('raises', [True, False], ids=['raises', 'returns_false'])
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo frame command for idle[0]'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo frame command for idle[0]'
+    )
+    @pytest.mark.parametrize('raises', RAISES_OR_RETURNS_FALSE)
     def test_a_failed_frame_undo_and_redo_keep_the_command(self, raises):
         manager = UndoRedoManager()
         command = _FailingCommand(raises=raises)
@@ -130,6 +159,12 @@ class TestFailedCommandsStayInTheHistory:
         assert manager.frame_redo_stacks['idle', 0] == [command]
         assert not (manager.is_undoing or manager.is_redoing)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.undo_redo', 'Error undoing failing command'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: failing command'
+    )
     def test_a_raising_undo_is_logged(self, caplog):
         manager = UndoRedoManager()
         manager.push_command(_FailingCommand(raises=True))

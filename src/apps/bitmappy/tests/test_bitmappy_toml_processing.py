@@ -59,6 +59,11 @@ class TestParseTomlWithRegexEdgeCases:
 
         assert data == {'animation': [{'namespace': 'idle'}], 'colors': {'count': 1}}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        "Failed to parse line 4: c = 2 - 'int' object does not support item",
+    )
     def test_key_under_a_scalar_section_is_skipped_with_a_warning(self, caplog):
         """A key whose section path runs through a scalar value cannot be stored."""
         content = '[a]\nb = 1\n[a.b]\nc = 2\n'
@@ -77,6 +82,10 @@ class TestParseTomlWithRegexEdgeCases:
 
         assert data == {'sprite': {'pixels': '\n##\n..'}}
 
+    @pytest.mark.expected_log('WARNING', 'test.toml_processing', 'Skipped section header at line 3')
+    @pytest.mark.expected_log(
+        'WARNING', 'test.toml_processing', 'Skipped line 4 under a skipped section header'
+    )
     @pytest.mark.parametrize(
         ('header', 'expected_data'),
         [
@@ -103,6 +112,16 @@ class TestParseTomlWithRegexEdgeCases:
         assert any('Skipped section header at line 3' in message for message in caplog.messages)
         assert any('Skipped line 4' in message for message in caplog.messages)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        'Skipped line 4 under a skipped section header: pixels = """',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        "Skipped section header at line 3: [a.b] - argument of type 'int' is",
+    )
     def test_multiline_string_under_a_skipped_section_is_skipped_whole(self):
         """A skipped section's triple-quoted value is read and dropped, not parsed as lines."""
         content = 'a = 1\na = 2\n[a.b]\npixels = """\n[fake]\nx = 1\n"""\n[kept]\nd = 3\n'
@@ -111,6 +130,7 @@ class TestParseTomlWithRegexEdgeCases:
 
         assert data == {'a': 2, 'kept': {'d': 3}}
 
+    @pytest.mark.expected_log('WARNING', 'test.toml_processing', 'Unrecognized line 2: junk')
     def test_unrecognized_line_is_ignored(self, caplog):
         """A line that is neither a header nor key = value is reported and skipped."""
         with caplog.at_level(logging.WARNING, logger=LOG.name):
@@ -204,6 +224,11 @@ class TestFixCommaSeparatedColorFieldBranches:
 
         assert fixed_color == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        "Failed to parse comma-separated color value '7,' for 'x': invalid",
+    )
     def test_unparseable_value_keeps_the_raw_string(self):
         """'7,' has an empty second value, so red keeps the raw string."""
         fixed_color: dict = {}
@@ -216,6 +241,11 @@ class TestFixCommaSeparatedColorFieldBranches:
 class TestFixListColorField:
     """Test _fix_list_color_field."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        "Fixed list color format for 'x': [255, 128, 0] -> separate fields",
+    )
     def test_red_with_three_values_splits_into_all_fields(self):
         """[255, 128, 0] under red becomes red, green and blue."""
         fixed_color: dict = {}
@@ -224,6 +254,9 @@ class TestFixListColorField:
 
         assert fixed_color == {'red': 255, 'green': 128, 'blue': 0}
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test.toml_processing', "Fixed list color format for 'x': [9] -> separate fields"
+    )
     def test_red_with_one_value_sets_only_red(self):
         """[9] under red sets red alone."""
         fixed_color: dict = {}
@@ -232,6 +265,11 @@ class TestFixListColorField:
 
         assert fixed_color == {'red': 9}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'test.toml_processing',
+        "Fixed list color format for 'x': [9, 8] -> separate fields",
+    )
     def test_red_with_two_values_sets_red_and_green(self):
         """[9, 8] under red sets red and green."""
         fixed_color: dict = {}
@@ -267,6 +305,11 @@ class TestFixListColorField:
 class TestNormalizeTomlDataErrors:
     """Error handling of normalize_toml_data."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Error normalizing TOML data: argument of type 'NoneType' is not a",
+    )
     def test_malformed_sprite_section_returns_the_input_unchanged(self):
         """A sprite section that is not a table cannot be normalized."""
         config_data = {'sprite': None}
@@ -291,6 +334,11 @@ class TestNormalizeTomlDataLeavesTheInputAlone:
         assert config_data['sprite']['pixels'] == 'ab\\ncd'
         assert config_data['animation'][0]['frame'][0]['pixels'] == 'ef\\ngh'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        "Error normalizing TOML data: 'NoneType' object is not iterable",
+    )
     def test_an_error_part_way_leaves_the_input_unnormalized(self):
         """Sprite pixels normalized before an animation error do not leak into the input."""
         config_data: dict[str, Any] = {

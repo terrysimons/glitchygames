@@ -69,6 +69,7 @@ class TestInitializeAIClient:
         assert result is client
         create_chat_client.assert_called_once_with(timeout_seconds=AI_TIMEOUT)
 
+    @pytest.mark.expected_log('ERROR', 'test', 'AI features disabled')
     def test_returns_none_when_the_service_is_not_installed(self, mocker):
         """Test returns None when the local AI service is not installed."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
@@ -84,6 +85,9 @@ class TestInitializeAIClient:
 class TestProcessAIRequest:
     """Test _process_ai_request function."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'test', 'AI client not available, returning empty response'
+    )
     def test_returns_unavailable_when_client_is_none(self):
         """Test returns 'AI features not available' when client is None."""
         log = logging.getLogger('test')
@@ -196,6 +200,12 @@ class TestSelectRelevantTrainingExamples:
 class TestAITrainingLibraryState:
     """The installed training library, reset per test by the conftest."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Could not create colorized output for left_behind.toml'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Traceback: Traceback (most recent call last)'
+    )
     def test_every_test_starts_with_no_library_installed(self, mocker, tmp_path):
         """Readers see the empty library and a load installs, for every test.
 

@@ -572,6 +572,9 @@ class TestPanningGesturesInTheRealEditor:
         bitmap_editor.handle_undo()
         assert frame_pixels(bitmap_editor) == first_frame_before
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
     def test_redo_pressed_mid_pan_finishes_the_pan_first(self, bitmap_editor):
         """Redo with an arrow still held records the pan and finds nothing to redo (BUGS.md #152).
 
@@ -614,6 +617,9 @@ class TestPanningGesturesInTheRealEditor:
 
         assert bitmap_editor.undo_redo_manager.frame_undo_stacks == undo_frames_before
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.frame_operations', 'No canvas available for panning'
+    )
     def test_panning_and_finishing_without_a_canvas_do_nothing(self, bitmap_editor):
         """With no canvas the pan handlers warn or return instead of failing."""
         bitmap_editor.canvas = None
@@ -701,6 +707,12 @@ class TestCanvasPanMethods:
 
         assert real_canvas.pan_session is None
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame idle[5] not found - pixels not replaced'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame missing[0] not found - pixels not replaced'
+    )
     def test_replacing_pixels_of_a_missing_frame_is_refused(self, real_canvas, caplog):
         """A frame that does not exist is left alone, with a warning."""
         assert real_canvas.replace_frame_pixels(animation='idle', frame_index=5, pixels=[]) is False
@@ -731,6 +743,9 @@ class TestCanvasPanMethods:
 class TestCanvasPanCommand:
     """CanvasPanCommand when its canvas or frame is gone."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'Canvas not available for undoing or redoing a pan'
+    )
     def test_undo_without_a_canvas_fails(self, mocker):
         """With no canvas there is nothing to restore, so undo reports failure."""
         editor = mocker.Mock(canvas=None, applying_undo_redo=False)
@@ -746,6 +761,9 @@ class TestCanvasPanCommand:
         assert pan_command.operation_type is OperationType.CANVAS_PAN
         assert pan_command.description == 'Pan idle[0]'
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'Frame idle[7] not found - pixels not replaced'
+    )
     def test_redo_on_a_deleted_frame_fails(self, real_canvas, mocker):
         """A pan of a frame that was deleted since cannot be redone."""
         editor = mocker.Mock(canvas=real_canvas, applying_undo_redo=False)

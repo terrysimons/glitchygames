@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import pygame
+import pytest
 
 from glitchygames.events import MouseButtonEvent
 from glitchygames.ui.dialogs import SaveDialogScene
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'Error saving file')
 def test_a_save_into_a_missing_folder_shows_the_error_and_keeps_the_drawing(
     bitmap_editor, tmp_path
 ):

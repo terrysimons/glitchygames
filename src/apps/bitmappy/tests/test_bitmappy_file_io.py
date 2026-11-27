@@ -246,6 +246,7 @@ def restore_onion_skinning():
 class TestOnDropFileEvent:
     """Test on_drop_file_event routing."""
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy.file_io', 'Could not get file size')
     def test_missing_file_is_ignored(self, tmp_path):
         """A path that cannot be stat'ed stops the drop before any handler runs."""
 
@@ -280,6 +281,9 @@ class TestOnDropFileEvent:
 
         assert handled_events == [event]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
+    )
     def test_film_strip_error_moves_on_to_the_next_strip(self, tmp_path):
         """A film strip that raises is logged and the next strip still gets the drop."""
         dropped_file = tmp_path / 'sprite.toml'
@@ -359,6 +363,12 @@ class TestOnDropFileEvent:
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Failed to convert PNG to bitmappy format'
+    )
     def test_png_that_fails_to_convert_loads_nothing(self, tmp_path):
         """A file named .png that is not an image is reported and not loaded."""
         broken_png = tmp_path / 'broken.png'
@@ -520,6 +530,9 @@ class TestConvertPngToBitmappy:
         ]
         assert tomllib.loads(sprite_text)['sprite']['pixels'][1] == '█'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error converting PNG to bitmappy format'
+    )
     def test_unreadable_png_returns_none(self, tmp_path):
         """A file that pygame cannot load converts to nothing."""
         broken_png = tmp_path / 'broken.png'
@@ -549,9 +562,27 @@ class TestValidateTomlContent:
     @pytest.mark.parametrize(
         ('content', 'message'),
         [
-            ('[colors]\n[colors."#"]\n', 'no \\[sprite\\] section'),
-            ('[sprite]\n', 'no \\[colors\\] section'),
-            ('[sprite]\n[colors]\n', 'no color definitions'),
+            pytest.param(
+                '[colors]\n[colors."#"]\n',
+                'no \\[sprite\\] section',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file missing [sprite] section'
+                ),
+            ),
+            pytest.param(
+                '[sprite]\n',
+                'no \\[colors\\] section',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file missing [colors] section'
+                ),
+            ),
+            pytest.param(
+                '[sprite]\n[colors]\n',
+                'no color definitions',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.tools.bitmappy.file_io', 'TOML file has no color definitions'
+                ),
+            ),
         ],
     )
     def test_incomplete_content_raises_value_error(self, tmp_path, content, message):
@@ -588,6 +619,11 @@ class TestLoadConvertedSprite:
         assert mini_view.dirty == 1
         assert mini_view.redraw_count == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.file_io',
+        'Could not find canvas sprite to load converted file',
+    )
     def test_no_canvas_sprite_loads_nothing(self):
         """Without a sprite that loads files, nothing happens."""
         editor = StandInEditor(all_sprites=[object()])
@@ -626,6 +662,9 @@ class TestLoadConvertedSprite:
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading converted sprite into editor'
+    )
     def test_load_error_is_logged_not_raised(self, caplog):
         """An error inside the canvas load is caught and logged."""
 

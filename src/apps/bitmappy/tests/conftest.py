@@ -1,9 +1,17 @@
 """Fixtures shared by the Bitmappy tool tests."""
 
+import logging
 from typing import TYPE_CHECKING
 
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import make_engine
+from src.apps.bitmappy.tests.expected_logs import (
+    MARKER_HELP,
+    MARKER_NAME,
+    ExpectedLog,
+    WarningRecords,
+    problems_with,
+)
 
 from bitmappy import onion_skinning, training_library
 from bitmappy.controllers.manager import MultiControllerManager
@@ -14,6 +22,39 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
     from glitchygames.engine import GameEngine
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register the expected_log marker."""
+    config.addinivalue_line('markers', MARKER_HELP)
+
+
+@pytest.fixture(autouse=True)
+def every_warning_is_expected(request: pytest.FixtureRequest) -> Generator[None]:
+    """Fail a test that logs a WARNING-or-above record it did not declare (expected_logs.py).
+
+    First in this file, so it is set up before, and torn down after, the other fixtures here and
+    the fixtures a test asks for: their records count too.
+    """
+    handler = WarningRecords()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+    expected = [
+        ExpectedLog(
+            level=marker.args[0],
+            logger=marker.args[1],
+            message_piece=marker.args[2],
+            **marker.kwargs,
+        )
+        for marker in request.node.iter_markers(MARKER_NAME)
+    ]
+    problems = problems_with(records=handler.records, expected=expected)
+    if problems:
+        pytest.fail('Logged warnings differ from the declared ones:\n' + '\n'.join(problems))
 
 
 @pytest.fixture(autouse=True)

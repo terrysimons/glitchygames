@@ -431,6 +431,9 @@ class TestSetup:
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_start_failure_leaves_ai_unavailable(self, fake_process_class):
         """A worker that cannot start leaves no queues or process behind."""
         fake_process_class.start_error = OSError('no fork')
@@ -445,6 +448,9 @@ class TestSetup:
         )
         assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_start_failure_closes_both_queues(self, mocker, fake_process_class):
         """A worker that cannot start closes the two queues it made (BUGS.md #178 item 10)."""
         fake_process_class.start_error = OSError('no fork')
@@ -462,6 +468,9 @@ class TestSetup:
 
         assert [created_queue.closed for created_queue in created_queues] == [True, True]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
+    )
     def test_a_queue_that_cannot_be_made_closes_the_one_that_was(self, mocker, fake_process_class):
         """The second queue failing (out of file descriptors): only the first exists to close."""
         created_queues: list[FakeQueue] = []
@@ -486,6 +495,11 @@ class TestSetup:
             None,
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Not in main process, AI processing not available',
+    )
     def test_outside_the_main_process_nothing_starts(self, mocker, fake_process_class):
         """A manager created in a child process does not start a worker."""
         mocker.patch.object(
@@ -556,6 +570,9 @@ class TestCleanup:
             'join(0.5)',
         ]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
     def test_join_error_still_kills_a_live_worker(self):
         """When joining fails, a worker that is still alive is killed in the final step."""
         manager = _manager_with_queues(_editor())
@@ -569,6 +586,9 @@ class TestCleanup:
         assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})', 'kill']
         assert manager.ai_process is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
     def test_error_in_the_final_liveness_check_is_ignored(self):
         """A process whose is_alive fails is still released."""
         manager = _manager_with_queues(_editor())
@@ -580,6 +600,15 @@ class TestCleanup:
 
         assert manager.ai_process is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error closing request queue'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error closing response queue'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error sending shutdown signal'
+    )
     def test_queue_errors_do_not_stop_cleanup(self):
         """Failing to send the shutdown message or close the queues is logged, not raised."""
         manager = _manager_with_queues(_editor())
@@ -616,6 +645,16 @@ class TestCheckResponses:
         """A manager with no worker has nothing to check."""
         AIManager(_editor()).check_responses()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI worker reported error: BadRequestError: no credit',
+    )
     def test_queued_responses_are_processed(self):
         """Each queued response is processed; an empty one reports the worker's error."""
         editor = _editor()
@@ -630,6 +669,9 @@ class TestCheckResponses:
         assert _text_box(editor).text == 'AI request failed: BadRequestError: no credit'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error checking AI responses'
+    )
     def test_queue_error_is_logged_not_raised(self, caplog):
         """A broken response queue is reported in the log."""
         manager = _manager_with_queues(_editor())
@@ -650,6 +692,9 @@ class TestCheckResponses:
 class TestOnTextSubmitEvent:
     """Test AIManager.on_text_submit_event."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI request queue is not available'
+    )
     def test_without_a_queue_reports_ai_unavailable(self):
         """With no worker, the debug text says AI processing is unavailable."""
         editor = _editor()
@@ -658,6 +703,9 @@ class TestOnTextSubmitEvent:
 
         assert _text_box(editor).text == 'AI processing not available'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI process is not alive'
+    )
     def test_dead_worker_reports_the_process_unavailable(self):
         """With a dead worker, nothing is submitted."""
         editor = _editor()
@@ -729,6 +777,9 @@ class TestOnTextSubmitEvent:
             include_animation_hint=True,
         )
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error submitting AI request'
+    )
     def test_failed_submission_is_reported(self):
         """A request that cannot be queued leaves no pending request."""
         editor = _editor()
@@ -793,6 +844,9 @@ class TestGatherTrainingExamplesFromFrame:
 
         assert manager._gather_training_examples_from_frame('rock') == training_examples
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_unreadable_frame_file_falls_back_to_regular_examples(self, mocker):
         """A saved frame that cannot be read back falls back to the training examples."""
         training_examples = [{'name': 'rock'}]
@@ -853,6 +907,12 @@ class TestSerializeCurrentSpriteForRefinement:
         assert history is None
         assert list(temporary_files_in_tmp_path.iterdir()) == []
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to serialize sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Will use standard generation mode instead'
+    )
     def test_save_failure_falls_back_to_generation(self):
         """A sprite that cannot be saved is not refined."""
 
@@ -877,6 +937,12 @@ class TestSerializeCurrentSpriteForRefinement:
 
         assert manager._serialize_current_sprite_for_refinement() == (False, None, None)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to serialize sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Will use standard generation mode instead'
+    )
     def test_save_failure_leaves_no_temporary_file(self, temporary_files_in_tmp_path):
         """The temporary file a failed save was meant to fill is removed (it used to stay)."""
 
@@ -910,6 +976,11 @@ class TestSerializeCurrentSpriteForRefinement:
 class TestProcessAiResponse:
     """Test AIManager._process_ai_response."""
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
     def test_empty_response_without_an_error_says_so(self):
         """An empty response with no error reports an empty answer."""
         editor = _editor()
@@ -921,6 +992,11 @@ class TestProcessAiResponse:
         assert _text_box(editor).text == 'AI response was empty'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
     def test_empty_response_for_an_unknown_request_is_reported(self):
         """An empty response for a request no longer pending still updates the UI."""
         editor = _editor()
@@ -981,6 +1057,11 @@ class TestProcessAiResponse:
         assert loaded_data['sprite']['pixels'] == '#█\n█#\n'
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Request gone not found in pending requests',
+    )
     def test_response_for_an_unknown_request_is_loaded_anyway(self):
         """A valid answer whose request is not pending is still loaded."""
         canvas = FakeCanvas()
@@ -993,6 +1074,11 @@ class TestProcessAiResponse:
         assert _text_box(editor).text == DEFAULT_PROMPT_TEXT
         assert manager.last_conversation_history is None
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
     @pytest.mark.usefixtures('live_run_with_the_ai_on')
     def test_invalid_response_is_retried_with_a_corrective_prompt(self):
         """An answer missing [colors] is retried under the same id with a correction."""
@@ -1015,6 +1101,19 @@ class TestProcessAiResponse:
             f'Retrying with corrections... (attempt 2/{AI_VALIDATION_MAX_RETRIES + 1})',
         )
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_invalid_response_after_the_last_retry_shows_the_error(self):
         """Out of retries, an apology is shown with the original prompt and not loaded."""
         canvas = FakeCanvas()
@@ -1040,6 +1139,19 @@ class TestProcessAiResponse:
         )
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: Missing [colors]',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_invalid_response_after_the_last_retry_says_it_was_not_loaded(self, caplog):
         """Out of retries, the log and the text box say the sprite was not loaded.
 
@@ -1068,6 +1180,16 @@ class TestProcessAiResponse:
         assert 'anyway' not in caplog.text
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
     @pytest.mark.usefixtures('live_run_with_the_ai_on')
     def test_bitmappy_retries_ragged_rows(self):
         """Rows that need repair are retried, quoting the loader's own repair message."""
@@ -1081,6 +1203,26 @@ class TestProcessAiResponse:
         assert 'sprite: row widths differ (1, 2)' in str(retry_request.messages)
         assert manager.pending_ai_requests['request-1'].retry_count == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, loading the sprite with its pixel rows',
+    )
     def test_bitmappy_loads_ragged_rows_after_last_retry(self):
         """Out of retries, rows that need repair load repaired instead of being thrown away."""
         canvas = FakeCanvas()
@@ -1100,6 +1242,26 @@ class TestProcessAiResponse:
         assert _sprite(canvas).pixel_row_repairs
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, loading the sprite with its pixel rows',
+    )
     def test_ai_load_with_repairs_shows_the_notice(self):
         """After the AI manager puts the prompt back, the repair notice is still below it."""
         canvas = FakeCanvas()
@@ -1117,12 +1279,33 @@ class TestProcessAiResponse:
             'log). Saving writes the repaired rows.'
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
     def test_row_check_skips_a_response_that_is_not_toml(self):
         """Content that isn't TOML has no rows to check; loading reports what's wrong with it."""
         manager = _manager_with_queues(_editor())
 
         assert not manager._ai_pixel_row_problems('request-1', '[sprite]\nname = = "x"\n')
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: Missing [colors]',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_bitmappy_still_discards_other_failures(self):
         """Out of retries, any other failure is still not loaded."""
         canvas = FakeCanvas()
@@ -1145,6 +1328,11 @@ class TestProcessAiResponse:
 class TestLoadAiSprite:
     """Test AIManager._load_ai_sprite error handling."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message, cannot load sprite',
+    )
     def test_ai_unavailable_message_asks_to_check_the_configuration(self):
         """The worker's 'AI features not available' answer is explained to the user."""
         editor = _editor()
@@ -1158,6 +1346,14 @@ class TestLoadAiSprite:
         )
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_error_message_replaces_an_empty_debug_text(self):
         """An apology with no prior text and no pending prompt is shown alone."""
         editor = _editor()
@@ -1166,6 +1362,14 @@ class TestLoadAiSprite:
 
         assert _text_box(editor).text == 'I apologize, unable to help.'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_error_message_without_a_debug_text_is_only_logged(self):
         """With no debug text box, an apology only finishes the request."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1175,6 +1379,9 @@ class TestLoadAiSprite:
 
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_load_failure_shows_the_error_prompt_and_response(self):
         """A sprite the canvas cannot load shows the error, the prompt and the AI answer."""
 
@@ -1195,6 +1402,9 @@ class TestLoadAiSprite:
         )
         assert 'request-1' in manager.pending_ai_requests
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_a_response_that_fails_to_load_keeps_its_temp_file(
         self, temporary_files_in_tmp_path, caplog
     ):
@@ -1213,6 +1423,11 @@ class TestLoadAiSprite:
         (kept_file,) = temporary_files_in_tmp_path.iterdir()
         assert str(kept_file) in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Could not remove the AI response temp file',
+    )
     def test_a_temp_file_that_cannot_be_removed_only_warns(self, mocker, caplog):
         """A failed delete of a loaded response's file is a warning, not a load failure."""
         manager = _manager_with_queues(_editor())
@@ -1223,6 +1438,9 @@ class TestLoadAiSprite:
 
         assert 'Could not remove the AI response temp file /no/such/response.toml' in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite', count=2
+    )
     def test_load_failure_without_a_prompt_or_debug_text(self):
         """Without a pending prompt the error omits it; without a text box nothing is shown."""
 
@@ -1245,6 +1463,14 @@ class TestLoadAiSprite:
 class TestPrepareAiContent:
     """Test AIManager._prepare_ai_content."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message, skipping processing'
+    )
     def test_error_message_is_returned_unchanged(self):
         """An apology is not cleaned or rewritten."""
         manager = AIManager(_editor())
@@ -1280,6 +1506,11 @@ class TestPrepareAiContent:
 
         assert manager._prepare_ai_content('id', STATIC_SPRITE_TOML) == STATIC_SPRITE_TOML.strip()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        "Failed to add description to TOML content: 'colors.#: no blue",
+    )
     def test_color_without_all_components_keeps_the_cleaned_content(self):
         """A color missing a component cannot be rewritten, so the cleaned answer is kept."""
         content = '[sprite]\nname = "x"\npixels = """\n#\n"""\n\n[colors."#"]\nred = 1\ngreen = 2\n'
@@ -1327,6 +1558,11 @@ class TestConstructTomlWithPreservedFormatting:
             '█': {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         }
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'The AI response was repaired: no [colors."█"]: declared the',
+    )
     def test_a_version_two_response_missing_its_key_is_logged_and_written_with_it(self, caplog):
         """Liberal in what we accept: the key is declared, and the repair is in the log."""
         data = {
@@ -1594,6 +1830,9 @@ class TestSaveCurrentFrameToTempToml:
 
         assert manager._save_current_frame_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving frame to temp TOML'
+    )
     def test_unwritable_temp_directory_saves_nothing(self, mocker, tmp_path):
         """A temp directory that does not exist makes the save fail quietly."""
         mocker.patch.object(tempfile, 'tempdir', str(tmp_path / 'missing'))
@@ -1634,6 +1873,9 @@ class TestSaveCurrentStripToTempToml:
 
         assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving strip to temp TOML'
+    )
     def test_unwritable_temp_directory_saves_nothing(self, mocker, tmp_path):
         """A temp directory that does not exist makes the save fail quietly."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=ANIMATED_SPRITE_TOML)
@@ -1641,6 +1883,9 @@ class TestSaveCurrentStripToTempToml:
 
         assert AIManager(_editor(canvas=canvas))._save_current_strip_to_temp_toml() is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error saving strip to temp TOML'
+    )
     def test_save_failure_leaves_no_temporary_file(
         self,
         mocker,
@@ -1745,6 +1990,9 @@ class TestGenerateFrameTomlContent:
         ]
         assert document['sprite']['pixels'].strip()[1:3] == '██'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error generating frame TOML content'
+    )
     def test_no_canvas_gives_empty_content(self):
         """Without a canvas to size the frame by, no TOML can be generated."""
         manager = AIManager(_editor())
@@ -1795,6 +2043,9 @@ class TestLoadTempTomlAsExample:
         assert set(example['colors']) == {'#', '.'}
         assert not Path(sprite_path).exists()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Failed to clean up temp file'
+    )
     def test_file_that_cannot_be_removed_still_gives_an_example(self, mocker, tmp_path):
         """Failing to delete the temp file does not lose the example."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='e.toml', content=STATIC_SPRITE_TOML)
@@ -1805,12 +2056,18 @@ class TestLoadTempTomlAsExample:
         assert example is not None
         assert example['name'] == 'ball'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_invalid_toml_gives_no_example(self, tmp_path):
         """A file that is not TOML yields no example."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='bad.toml', content='[sprite\n')
 
         assert AIManager(_editor())._load_temp_toml_as_example(sprite_path) is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_unreadable_example_file_is_still_removed(self, tmp_path):
         """A temporary file that is not TOML is removed too (it used to be left behind)."""
         sprite_path = _write_sprite(tmp_path=tmp_path, name='bad.toml', content='[sprite\n')
@@ -1819,6 +2076,9 @@ class TestLoadTempTomlAsExample:
 
         assert not Path(sprite_path).exists()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_missing_example_file_gives_no_example(self, tmp_path):
         """A file that is already gone yields no example and no cleanup error."""
         missing_path = str(tmp_path / 'missing.toml')
@@ -1846,6 +2106,11 @@ class TestSmallHelpers:
 
         assert _sprite(canvas).description == 'a shiny ball'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message instead of sprite content',
+    )
     def test_clean_ai_response_keeps_the_unavailable_message(self):
         """The unavailable message is passed through for upstream handling."""
         manager = AIManager(_editor())
@@ -1873,6 +2138,9 @@ class TestSmallHelpers:
 class TestWithoutDebugText:
     """Every path works on an editor that has no debug text box."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error submitting AI request'
+    )
     def test_submission_and_its_failure_need_no_debug_text(self):
         """Requests are queued, and failures handled, without a debug text box."""
         editor = _editor(with_debug_text=False)
@@ -1886,6 +2154,12 @@ class TestWithoutDebugText:
         assert len(manager.pending_ai_requests) == 1
         assert editor.debug_text is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI process is not alive'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI request queue is not available'
+    )
     def test_unavailable_worker_needs_no_debug_text(self):
         """No queue or a dead worker is only logged."""
         editor = _editor(with_debug_text=False)
@@ -1898,6 +2172,16 @@ class TestWithoutDebugText:
         assert not _fake_requests(manager).items
         assert editor.debug_text is None
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'AI response content is None, cannot save sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI returned error message, cannot load sprite',
+    )
     def test_empty_and_unavailable_responses_need_no_debug_text(self):
         """Empty and 'not available' answers finish their requests silently."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1909,6 +2193,20 @@ class TestWithoutDebugText:
 
         assert manager.pending_ai_requests == {}
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+        count=3,
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     def test_retries_need_no_debug_text(self):
         """An invalid answer is retried, and finally given up on, without a text box."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1935,6 +2233,9 @@ class TestWithoutDebugText:
 class TestRemainingBranches:
     """Smaller branches of the response and cleanup paths."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
     def test_valid_response_that_fails_to_load_finishes_the_request(self):
         """A valid answer the canvas rejects is still removed from the pending requests."""
 
@@ -1972,6 +2273,9 @@ class TestRemainingBranches:
 
         assert manager.last_conversation_history is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error loading temp TOML as example'
+    )
     def test_strip_that_cannot_be_read_sends_only_the_frame(self, mocker):
         """When the strip file cannot be read back, the frame is the only example."""
         manager = AIManager(_editor(canvas=FakeCanvas(pixels=[(0, 0, 0)] * 4)))
@@ -2141,6 +2445,14 @@ class TestLucidCircuit:
         text_box = required(manager.editor.debug_text, what='the text box')
         assert text_box.text == off_message(reason=OFF_ON_THE_COMMAND_LINE_REASON)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
     @pytest.mark.parametrize('with_debug_text', [True, False])
     def test_a_refused_retry_drops_an_answer_that_cannot_load(
         self, live_run_with_the_ai_on, with_debug_text, caplog
@@ -2168,6 +2480,26 @@ class TestLucidCircuit:
                 f'{message}\n\n{content}\n\n--- Original Prompt ---\na ball'
             )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'pixel rows repaired: sprite: row widths differ (1, 2); short rows',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'No retry, loading the sprite with its pixel rows repaired',
+    )
     def test_a_refused_retry_still_loads_ragged_rows_repaired(
         self, live_run_with_the_ai_on, caplog
     ):

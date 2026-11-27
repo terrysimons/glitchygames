@@ -207,6 +207,11 @@ class TestBitmapEditorFilmStripIntegration:
         assert set(real_editor.film_strips) == {'strip_2'}
         assert set(real_editor.film_strip_sprites) == {'strip_2'}
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        'Cannot delete the last remaining animation',
+    )
     def test_delete_animation_prevents_last_strip_deletion(self, real_editor):
         """Test that deleting the last remaining strip is prevented."""
         last_strip = real_editor.film_strips['strip_1']
@@ -443,6 +448,16 @@ class TestFilmStripAnimationTransitions:
             {'from': 'sprint', 'to': 'idle', 'when': 'velocity_x <= 0.1'},
         ]
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "Dropping transition {'from': 'idle', 'to': 'run', 'when': 'velocity_x",
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "Dropping transition {'from': 'run', 'to': 'idle', 'when': 'velocity_x",
+    )
     def test_deleting_an_animation_drops_its_transitions(self, bitmap_editor, tmp_path):
         """Deleting an animation drops the transitions from or to it (with a warning)."""
         scene = self._scene_with_real_sprite(bitmap_editor, tmp_path)
@@ -453,6 +468,18 @@ class TestFilmStripAnimationTransitions:
         assert 'run' not in scene.canvas.animated_sprite._animations
         assert scene.canvas.animated_sprite.transition_data == []
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "Dropping transition {'from': 'idle', 'to': 'run', 'when': 'velocity_x",
+        count=2,
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "Dropping transition {'from': 'run', 'to': 'idle', 'when': 'velocity_x",
+        count=2,
+    )
     def test_undoing_an_animation_delete_restores_its_transitions_and_settings(
         self, bitmap_editor, tmp_path
     ):
@@ -550,6 +577,11 @@ class TestFilmStripAnimationTransitions:
         assert sprite.current_animation == 'sprint'
         assert sprite.current_frame == 1
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.film_strip_coordinator',
+        "BitmapEditorScene: Cannot rename 'run' to 'idle': that animation",
+    )
     def test_renaming_onto_an_existing_animation_is_refused(self, bitmap_editor, tmp_path):
         """Renaming to a name already in use keeps both animations (and records no undo)."""
         scene = self._scene_with_real_sprite(bitmap_editor, tmp_path)
@@ -703,6 +735,12 @@ class TestFilmStripFrameDeleteUndo:
         assert frames[1].duration == pytest.approx(0.7)
         assert frames[1].has_explicit_hitbox is False
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific redo operations available'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', 'No frame-specific undo operations available'
+    )
     def test_editor_undo_and_redo_restore_and_delete_the_frame(self, bitmap_editor, tmp_path):
         """The editor's undo and redo actions (Ctrl+Z / Ctrl+Y) undo and redo a frame delete."""
         scene, widget = self._scene_with_film_strip(bitmap_editor, tmp_path)

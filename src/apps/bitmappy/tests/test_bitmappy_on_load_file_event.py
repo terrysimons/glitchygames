@@ -214,6 +214,7 @@ class TestOnLoadFileEvent:
         assert (self.canvas.pixels_across, self.canvas.pixels_tall) == (8, 8)
         assert canvas_pixel_colors(self.canvas) == expected_pixel_colors(BORDERED_FRAME_ROWS)
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_load_file_not_found(self, tmp_path, caplog):
         """A missing file is logged and reported in the editor; the canvas keeps its sprite."""
         missing_file = str(tmp_path / 'nonexistent.toml')
@@ -229,6 +230,9 @@ class TestOnLoadFileEvent:
         assert self.canvas.animated_sprite is sprite_before
         assert self.canvas.pixels == pixels_before
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
     def test_load_invalid_file_format(self, tmp_path, caplog):
         """A file that is not a sprite is logged and reported; the canvas keeps its sprite."""
         invalid_file = self._write_sprite_file(
@@ -358,6 +362,11 @@ class TestOnLoadFileEvent:
         assert self.canvas.animated_sprite.name == 'test_sprite'
         assert canvas_pixel_colors(self.canvas) == expected_pixel_colors(BORDERED_FRAME_ROWS)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy',
+        'Cannot access parent or debug_text - description not updated',
+    )
     def test_load_into_a_canvas_without_a_parent_scene_or_callback(self, tmp_path, caplog):
         """A canvas with no parent scene and no on_sprite_loaded callback still loads the sprite."""
         sprite_file = self._write_sprite_file(
