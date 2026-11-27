@@ -17,7 +17,11 @@ import pytest
 
 from glitchygames.engine import GameEventManager
 from glitchygames.events import (
+    FPSEVENT,
+    GAMEEVENT,
     ActiveEvent,
+    FpsEvent,
+    GameEvent,
     GameEvents,
     GameEventStubs,
     HashableEvent,
@@ -362,6 +366,7 @@ class TestGameManager:
 
         assert game.processed_batches == [events]
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.events.game', 'No proxies for <class')
     def test_game_manager_missing_attribute_raises(self, caplog):
         """An attribute neither the proxy nor the game has raises AttributeError, logged."""
         manager = GameEventManager.GameEventProxy(game=GameEventRecorder())
@@ -376,8 +381,8 @@ class TestGameManager:
         game = GameEventRecorder()
         manager = GameEventManager.GameEventProxy(game=game)
         active_event = ActiveEvent(pygame.ACTIVEEVENT, gain=1, state=1)
-        fps_event = HashableEvent(pygame.USEREVENT + 1)  # FPSEVENT
-        game_event = HashableEvent(pygame.USEREVENT + 2)  # GAMEEVENT
+        fps_event = FpsEvent(FPSEVENT, fps=60.0)
+        game_event = GameEvent(GAMEEVENT, subtype=1)
         menu_event = HashableEvent(pygame.USEREVENT + 3)  # MENUEVENT
         sys_wm_event = HashableEvent(pygame.SYSWMEVENT)
 

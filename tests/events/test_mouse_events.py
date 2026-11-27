@@ -35,6 +35,9 @@ from glitchygames.events.mouse import (
 from glitchygames.scenes import Scene
 from glitchygames.sprites import AnimatedSprite
 
+# The button press a drag or drop handler is given as its trigger
+DRAG_TRIGGER = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
+
 # Options of a strict game: unhandled events raise UnhandledEventError
 STRICT_EVENT_OPTIONS = {'debug_events': False, 'no_unhandled_events': True}
 
@@ -255,7 +258,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_mouse_drop_event(self, mocker):
@@ -268,7 +271,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_left_mouse_drag_event(self, mocker):
@@ -281,7 +284,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_left_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_left_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_left_mouse_drop_event(self, mocker):
@@ -294,7 +297,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_left_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_left_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_middle_mouse_drag_event(self, mocker):
@@ -307,7 +310,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_middle_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_middle_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_middle_mouse_drop_event(self, mocker):
@@ -320,7 +323,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_middle_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_middle_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_right_mouse_drag_event(self, mocker):
@@ -333,7 +336,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_right_mouse_drag_event(event, trigger='test_trigger')
+            stub.on_right_mouse_drag_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
     def test_right_mouse_drop_event(self, mocker):
@@ -346,7 +349,7 @@ class TestMouseEventsInterface:
         # Mock the logger to suppress "Unhandled Event" messages during testing
         mocker.patch('glitchygames.events.base.LOG.error')
         with pytest.raises(UnhandledEventError):
-            stub.on_right_mouse_drop_event(event, trigger='test_trigger')
+            stub.on_right_mouse_drop_event(event, trigger=DRAG_TRIGGER)
         # Exception was raised as expected
 
 
@@ -854,6 +857,7 @@ class TestMouseEventProxyMotionWithCollision:
             def on_mouse_drag_event(self, event, trigger):
                 self.drags.append(trigger.button)
                 if len(self.drags) == 1:
+                    assert self.mouse_proxy is not None
                     self.mouse_proxy.on_mouse_button_down_event(
                         MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(6, 6), button=3)
                     )

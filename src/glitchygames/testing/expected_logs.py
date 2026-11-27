@@ -1,9 +1,10 @@
-"""Every warning a Bitmappy test logs is one the test declares.
+"""Every warning a test logs is one the test declares: a pytest plugin and its rules.
 
-A test that logs a record at WARNING or above (from any logger, during its setup, its call or
-its teardown) must declare it with ``@pytest.mark.expected_log``, and every declaration must be
-met by exactly ``count`` records. So a warning in a passing run is always one some test expects,
-and a new or changed warning fails the test that causes it::
+A test in a folder that turns the guard on, and that logs a record at WARNING or above (from any
+logger, during its setup, its call or its teardown), must declare it with
+``@pytest.mark.expected_log``, and every declaration must be met by exactly ``count`` records. So
+a warning in a passing run is always one some test expects, and a new or changed warning fails
+the test that causes it::
 
     @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'No canvas available', count=2)
     def test_copy_without_a_canvas_copies_nothing(...):
@@ -13,25 +14,35 @@ The arguments are the record's level name, its logger's name and a piece of its 
 substring of the message's first line, so a temporary path or a timing in it does not matter).
 A parametrized test whose cases log differently declares them per case, on ``pytest.param``.
 
-The guard is the autouse fixture ``every_warning_is_expected`` in this folder's conftest; its
-handler sits on the root logger, so it sees every record that propagates there, whatever
-``caplog`` or the live log settings do.
+The root conftest loads this module as a plugin, which registers the marker. A folder turns the
+guard on with an autouse fixture in its conftest, first in that file so it is set up before, and
+torn down after, the other fixtures there and those a test asks for (their records count too)::
+
+    @pytest.fixture(autouse=True)
+    def every_warning_is_expected(request: pytest.FixtureRequest) -> Generator[None]:
+        yield from expected_logs.only_declared_warnings(request.node)
+
+The handler sits on the root logger, so it sees every record that propagates there, whatever
+``caplog`` or the live log settings do. Folders with the guard: Bitmappy's tests
+(``src/apps/bitmappy/tests``), ``tests/events`` and ``tests/scenes``
+(plans/2026-11-26-ty-checks-the-tests.md brings it to each folder in turn).
 """
 
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, override
 
+import pytest
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Generator, Iterable
 
 MARKER_NAME = 'expected_log'
 MARKER_HELP = (
     f'{MARKER_NAME}(level, logger, message_piece, count=1): a WARNING-or-above record the test '
-    'logs (src/apps/bitmappy/tests/expected_logs.py)'
+    'logs (glitchygames.testing.expected_logs)'
 )
 
 
@@ -68,6 +79,7 @@ class WarningRecords(logging.Handler):
         super().__init__(level=logging.WARNING)
         self.records: list[logging.LogRecord] = []
 
+    @override
     def emit(self, record: logging.LogRecord) -> None:
         """Keep the record."""
         self.records.append(record)
@@ -108,3 +120,42 @@ def problems_with(
         if count != declaration.count
     )
     return lines
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    """Register the expected_log marker."""
+    config.addinivalue_line('markers', MARKER_HELP)
+
+
+def only_declared_warnings(test: pytest.Item) -> Generator[None]:
+    """Fail the test if the WARNING-or-above records it logs differ from those it declares.
+
+    A folder's autouse fixture yields from this with its ``request.node`` (see the module
+    docstring).
+
+    Args:
+        test: The test, whose ``expected_log`` markers are its declarations.
+
+    Yields:
+        None: While the test runs.
+
+    """
+    handler = WarningRecords()
+    root = logging.getLogger()
+    root.addHandler(handler)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+    expected = [
+        ExpectedLog(
+            level=marker.args[0],
+            logger=marker.args[1],
+            message_piece=marker.args[2],
+            **marker.kwargs,
+        )
+        for marker in test.iter_markers(MARKER_NAME)
+    ]
+    problems = problems_with(records=handler.records, expected=expected)
+    if problems:
+        pytest.fail('Logged warnings differ from the declared ones:\n' + '\n'.join(problems))

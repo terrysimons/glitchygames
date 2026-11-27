@@ -47,7 +47,7 @@ from glitchygames.events.base import (
 )
 from glitchygames.events.mouse import MouseEventManager
 from glitchygames.process import OutputCapture, run_command
-from glitchygames.tracing import TraceFormatError
+from glitchygames.tracing import JsonValue, TraceFormatError
 
 # Constants for magic values
 MIN_ATTRIBUTES_1 = 1
@@ -997,14 +997,14 @@ class TestEventManager:
                 raise AttributeError(msg)
 
         event_manager.proxies = [FailingProxy()]
-        mocker.patch.object(type(event_manager), 'log')
+        log = mocker.patch.object(type(event_manager), 'log')
 
         # EventManager uses ResourceManager.__getattr__ which tries proxies
         # When proxy raises AttributeError, it logs and re-raises
         with pytest.raises(AttributeError):
             _ = event_manager.test_method
 
-        assert event_manager.log.error.called  # type: ignore[unresolved-attribute]
+        assert log.error.called
 
 
 class TestResourceManager:
@@ -1070,6 +1070,7 @@ class TestResourceManager:
 
         assert manager.found == 'second'
 
+    @pytest.mark.expected_log('ERROR', 'game.events', 'No proxies for <class')
     def test_a_lookup_no_proxy_answers_raises_attribute_error(self, caplog):
         """Missing on every proxy, the lookup raises AttributeError naming the attribute."""
         manager = ResourceManager(game=GameWithOptions(options={}))
@@ -1404,6 +1405,12 @@ class TestEventSystemUtilities:
         unhandled_event(game, event_to_report)
         mock_log.warning.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.events',
+        "Unhandled Event: KeyDown KeyEvent({'type': 768, 'key': 32})",
+        count=2,
+    )
     def test_each_context_logs_an_unhandled_event_type_once(self, caplog):
         """--debug-events logs each type once per context: a second game logs its own (C17)."""
         game = GameWithOptions(options={'debug_events': True, 'no_unhandled_events': False})
@@ -1906,7 +1913,7 @@ class TestHashableEventJson:
 
     def test_a_recorded_window_reference_reads_as_none(self):
         """A recording's event record (window reference tagged) reads as a replay serves it."""
-        record = {
+        record: dict[str, JsonValue] = {
             'type': pygame.KEYDOWN,
             'name': 'KeyDown',
             'origin': 'external',

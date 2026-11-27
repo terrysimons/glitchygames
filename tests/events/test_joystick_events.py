@@ -291,6 +291,9 @@ class TestJoystickManagerInitExceptionPaths:
         assert manager.game is scene
         assert len(manager.joysticks) == 0
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.joysticks', 'Joystick 0 vanished before it could be opened'
+    )
     def test_init_skips_a_joystick_that_vanished_before_it_opened(self, mocker, caplog):
         """Unplugged between the count and the open: that joystick is skipped, the next kept."""
         _fake_joystick_hardware(
@@ -461,6 +464,9 @@ class TestJoystickDeviceAddedExceptionPaths:
         assert 'init' not in joystick.call_counts
         assert 'get_id' not in joystick.call_counts
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.joysticks', 'Joystick at device index 0 vanished before it could be opened'
+    )
     def test_device_added_get_instance_id_error(self, mocker):
         """Test pygame.error in get_instance_id during device added (lines 468-469)."""
         _fake_joystick_hardware(mocker, joystick_count=0)

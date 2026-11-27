@@ -182,3 +182,26 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     as one undo step.
   - Planted defects: the insert recording no add fails 3 tests (the converted one and both
     one-step invariants); an out-of-range frame not refused fails 2.
+- 2026-11-27, step 3, `tests/events` (29 -> 5 findings), and the warning guard moved to the engine:
+  - The guard is `glitchygames.testing.expected_logs` (moved from Bitmappy's tests; the root
+    conftest loads it as a plugin, which registers the `expected_log` marker). A folder turns it
+    on with a three-line autouse fixture that yields from `only_declared_warnings(request.node)`;
+    Bitmappy's conftest and `tests/events/conftest.py` do. Its tests moved to
+    `tests/testing/test_expected_logs.py`, with one more that runs a guarded folder through pytest:
+    a declared warning passes, an undeclared one and a missing one fail (a guard that never fails,
+    planted, fails it).
+  - `tests/events`: 62 tests declare their warnings (voice errors, MIDI ports, vanished
+    joysticks and controllers, replays without a recorded device answer, unhandled events); none
+    is a normal action logging a warning. `test_voice.py` names its repeated one once
+    (`SPEECH_RECOGNITION_UNAVAILABLE`).
+  - Fixed: drag and drop handlers given a real `MouseButtonEvent` trigger instead of a string;
+    FPSEVENT and GAMEEVENT handlers given real `FpsEvent` and `GameEvent` (the test built them on
+    `USEREVENT + 1` and `+ 2`, which are not the engine's ids when other custom types came
+    first); mocked loggers asserted through the mock `patch.object` returns; a recording typed
+    `dict[str, JsonValue]`; `pygame.controller` (the engine's run-time alias) read through
+    `vars(pygame)`; a scene narrowed with `isinstance`; one stale ty suppression gone.
+  - The 5 left are tests that pass what the types rule out, for the owner: `event.dict`'s
+    read-only view assigned to (110), `HashableEvent()` and `ResourceManager()` without their
+    required argument (206, 1037: Python's own TypeError), `unhandled_event` given an object
+    without `options` (1374: the "standalone stub" branch, `events/base.py` ~337), and a second
+    proxy of another class put in `GameEventManager.proxies` (`list[GameEventProxy]`, 214).

@@ -847,6 +847,11 @@ class TestControllerOptions:
 class TestControllerEventFlow:
     """Test controller events through the proper engine flow."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording;',
+    )
     def test_controller_event_through_engine(self):
         """A controller axis motion pumped by the engine reaches the active scene."""
         scene_manager = GoldenTraceSceneManager.install()
@@ -1098,6 +1103,7 @@ class TestControllerDevicesDoor:
 
         assert registry.joystick_for_instance(instance_id=7) is None
 
+    @pytest.mark.expected_log('WARNING', 'game.controllers', 'Controller #0 is not a controller.')
     def test_a_device_that_is_not_a_controller_is_skipped(self, caplog):
         """A counted device the registry says is not a controller gets no proxy, with a warning."""
         registry = ReplayDeviceRegistry(
@@ -1199,6 +1205,11 @@ class TestControllersKeyedByInstanceId:
 
         assert _received(scene) == []
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'The recording opened a device at device index 0 again (instance 8',
+    )
     def test_replugged_controller_replaces_nothing_and_is_removed_by_instance_id(self):
         """A replug (new instance id at the same device index) is tracked apart, then removed."""
         registry = _install_controllers(instance_ids_by_device_index={0: 7})
@@ -1229,6 +1240,11 @@ class TestControllersKeyedByInstanceId:
             'axis_motion',
         ]
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.controllers',
+        'Controller at device index 0 vanished before it could be opened',
+    )
     def test_hot_plugged_controller_that_vanished_before_it_opened_is_skipped(self, caplog):
         """A controller unplugged again before it could be opened is logged, not tracked."""
         registry = _install_controllers(instance_ids_by_device_index={}, counted_controllers=0)
@@ -1269,7 +1285,8 @@ class TestControllerModuleUnavailable:
     def test_alias_controller_module_sets_pygame_controller(self):
         """Where the module exists, pygame.controller names it."""
         assert alias_controller_module() is True
-        assert pygame.controller is pygame._sdl2.controller
+        # vars(): pygame's stubs do not declare the alias the engine adds at run time
+        assert vars(pygame)['controller'] is pygame._sdl2.controller
 
     def test_alias_controller_module_skipped_without_the_module(self, mocker):
         """Without the module there is nothing to alias, and pygame.controller is untouched."""
@@ -1278,4 +1295,4 @@ class TestControllerModuleUnavailable:
         mocker.patch.object(pygame, 'controller', sentinel, create=True)
 
         assert alias_controller_module() is False
-        assert pygame.controller is sentinel
+        assert vars(pygame)['controller'] is sentinel

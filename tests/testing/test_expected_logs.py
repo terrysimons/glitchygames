@@ -1,9 +1,10 @@
-"""Tests for the rule that every warning a Bitmappy test logs is declared (expected_logs.py)."""
+"""Tests for glitchygames.testing.expected_logs: every warning a test logs is one it declares."""
 
 import logging
 
 import pytest
-from src.apps.bitmappy.tests.expected_logs import ExpectedLog, problems_with
+
+from glitchygames.testing.expected_logs import ExpectedLog, problems_with
 
 
 def _record(
@@ -88,3 +89,60 @@ def test_overlapping_pieces_count_each_record_for_the_most_specific_declaration(
     ]
 
     assert problems_with(records=records, expected=expected) == []
+
+
+# A folder that turns the guard on, as tests/events/conftest.py does
+GUARDED_FOLDER_CONFTEST = """
+import pytest
+
+from glitchygames.testing import expected_logs
+
+
+@pytest.fixture(autouse=True)
+def every_warning_is_expected(request):
+    yield from expected_logs.only_declared_warnings(request.node)
+"""
+INNER_TESTS = """
+import logging
+
+import pytest
+
+
+def test_logs_nothing():
+    pass
+
+
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full')
+def test_logs_what_it_declares():
+    logging.getLogger('inner').warning('Disk nearly full: 2 MB left')
+
+
+def test_logs_what_it_does_not_declare():
+    logging.getLogger('inner').warning('Disk nearly full: 2 MB left')
+
+
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full')
+def test_declares_what_it_does_not_log():
+    pass
+"""
+
+
+def test_a_guarded_folder_fails_a_test_whose_warnings_differ_from_its_declarations(pytester):
+    """Through pytest: a declared warning passes; an undeclared one or a missing one fails."""
+    pytester.makeconftest(GUARDED_FOLDER_CONFTEST)
+    pytester.makepyfile(test_inner=INNER_TESTS)
+
+    result = pytester.runpytest_inprocess(
+        '-p', 'glitchygames.testing.expected_logs', '-p', 'no:randomly'
+    )
+
+    # The guard fails in teardown, so a test it fails passes its call and errors at teardown
+    result.assert_outcomes(passed=4, errors=2)
+    result.stdout.fnmatch_lines([
+        '*ERROR at teardown of test_logs_what_it_does_not_declare*',
+        '*ERROR at teardown of test_declares_what_it_does_not_log*',
+    ])
+    result.stdout.fnmatch_lines([
+        '*undeclared: WARNING inner: Disk nearly full: 2 MB left*',
+        '*declared 1, logged 0: WARNING inner: ...Disk nearly full...*',
+    ])

@@ -126,6 +126,12 @@ class TestAudioEventManager:
         AudioEventManager(game=AudioRecordingScene())
         assert pygame.mixer.get_init() == mixer_settings_before
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio', 'Audio unavailable, running silently: no audio device'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio', 'Mixer is not initialized; audio may be unavailable'
+    )
     def test_init_survives_missing_audio_device(self, mocker, caplog):
         """No audio device logs a warning and continues silently (BUGS.md #23)."""
         # No audio device cannot be produced for real: simulate the mixer failing to start
@@ -250,6 +256,7 @@ class TestAudioEventFlow:
             engine = GoldenTraceEngine(game=AudioRecordingScene)
         engine.install_game(scene_class=AudioRecordingScene)
         scene = scene_manager.active_scene
+        assert isinstance(scene, AudioRecordingScene)
         install_sources(
             sources=ScriptedBatchSources(
                 batch=[pygame.event.Event(pygame.AUDIODEVICEADDED, which=1, iscapture=0)],

@@ -395,7 +395,7 @@ class TestFontManagerCoverage:
         proxy = ConcreteFontProxy(self.game)
 
         assert proxy.game is self.game
-        assert pygame.freetype in proxy.proxies  # ty: ignore[possibly-missing-submodule]
+        assert pygame.freetype in proxy.proxies
 
     def test_font_method_freetype_success(self, mocker):
         """Test font method with successful freetype loading."""
