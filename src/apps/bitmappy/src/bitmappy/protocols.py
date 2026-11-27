@@ -5,7 +5,8 @@ Defines the EditorContext protocol that captures what extracted subsystem manage
 need from the editor. This makes cross-class dependencies explicit and type-safe.
 
 A manager that needs only a few of the editor's members declares a narrower protocol of just
-those (``AIEditorContext`` for AIManager): the editor satisfies it structurally, and a test's
+those (``AIEditorContext`` for AIManager, ``FileIOEditorContext`` for FileIOManager): the editor
+satisfies it structurally, and a test's
 stand-in can too, without standing in for the whole editor
 (plans/2026-11-26-ty-checks-the-tests.md, step 2). Members a manager only reads are properties,
 so a class that keeps them as attributes, or as narrower types, still satisfies the protocol.
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     import pygame
@@ -37,8 +38,9 @@ if TYPE_CHECKING:
     from bitmappy.history.undo_redo import UndoRedoManager
     from bitmappy.indicators.collision import VisualCollisionManager
     from bitmappy.scroll_arrow import ScrollArrowSprite
-    from glitchygames.events import HashableEvent
+    from glitchygames.events import DropFileEvent, HashableEvent
     from glitchygames.sprites import AnimatedSprite
+    from glitchygames.sprites.frame import SpriteFrame
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
 
 
@@ -319,4 +321,106 @@ class WorkerProcess(Protocol):
 
     def kill(self) -> None:
         """Stop the process (SIGKILL)."""
+        ...
+
+
+class DropTarget(Protocol):
+    """A film strip that may take a dropped file (FilmStripSprite satisfies it)."""
+
+    def on_drop_file_event(self, event: DropFileEvent) -> bool:
+        """Take the dropped file if it was dropped on this strip.
+
+        Returns:
+            True when the strip took the drop.
+
+        """
+        ...
+
+
+class DropCanvas(Protocol):
+    """What FileIOManager reads from the editor's canvas: where it is and its size in pixels."""
+
+    @property
+    def rect(self) -> pygame.Rect | pygame.FRect | None:
+        """Where the canvas is on the screen (a drop over it loads the file)."""
+        ...
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels (a dropped PNG is scaled to it)."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+
+class AnimationSource(Protocol):
+    """A loaded sprite's animations by name (AnimatedSprite satisfies it)."""
+
+    @property
+    def animations(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """Each animation's frames, by name."""
+        ...
+
+
+class MiniView(Protocol):
+    """The canvas's mini view: its pixels, its dirty mark and a redraw (AnimatedCanvasSprite)."""
+
+    pixels: list[tuple[int, ...]]
+    dirty: int
+
+    def force_redraw(self) -> None:
+        """Repaint the mini view now."""
+        ...
+
+
+class LoadingCanvas(Protocol):
+    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it)."""
+
+    pixels: list[tuple[int, ...]]
+
+    @property
+    def animated_sprite(self) -> AnimationSource | None:
+        """The sprite the canvas edits, once one is loaded."""
+        ...
+
+    @property
+    def mini_view(self) -> MiniView | None:
+        """The canvas's mini view, when it has one."""
+        ...
+
+    def on_load_file_event(self, event: HashableEvent | str) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+        ...
+
+    def _update_border_thickness(self) -> None:
+        """Fit the canvas's border to its new size."""
+        ...
+
+    def request_redraw(self) -> None:
+        """Ask for the canvas to be repainted in this frame."""
+        ...
+
+
+class FileIOEditorContext(Protocol):
+    """What FileIOManager needs from the editor: its canvas, its film strips and its sprites.
+
+    The canvas may be absent while the editor is being built.
+    """
+
+    @property
+    def canvas(self) -> DropCanvas | None:
+        """The canvas, or None before it exists."""
+        ...
+
+    @property
+    def film_strip_sprites(self) -> Mapping[str, DropTarget]:
+        """The film strips, by animation name (each may take a dropped file)."""
+        ...
+
+    @property
+    def all_sprites(self) -> Iterable[Any]:
+        """The scene's sprites (the one that loads files is the canvas sprite)."""
         ...

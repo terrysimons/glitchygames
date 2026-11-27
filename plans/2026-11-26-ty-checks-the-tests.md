@@ -134,3 +134,26 @@ list, and run `nox -s static-analysis`. Record each step's before and after coun
     `_create_frame_image_from_pixels`, which catches other errors and logs; and after adding an animation
     the first undo only moves the selection back (a `FrameSelectionCommand` sits above the
     `AnimationAddCommand`).
+- 2026-11-27, step 2, FileIOManager's tests (`test_bitmappy_file_io.py`, 48 -> 5 findings;
+  Bitmappy's tests 336 -> 292). The AIManager pattern, since FileIOManager reads only three editor
+  members:
+  - `protocols.FileIOEditorContext` (canvas, film_strip_sprites, all_sprites), with `DropCanvas`
+    (rect, pixels_across, pixels_tall), `DropTarget` (a film strip's `on_drop_file_event`),
+    `LoadingCanvas` (the canvas sprite a dropped file loads into), `AnimationSource` and
+    `MiniView`. The editor, `FilmStripSprite` and `AnimatedCanvasSprite` satisfy them (both type
+    checkers, repo-wide).
+  - Optional editor members through one helper each (`_canvas`, `_film_strip_sprites`), replacing
+    the `hasattr` chains; the canvas sprite is found by `_loads_files` (a `TypeIs`), so the three
+    product suppressions on the load path went. The canvas's load handler is handed the file
+    path, as AIManager's is, instead of a `MockEvent`; the first frame is read through the public
+    `animations`, not `_animations`.
+  - Tests use typed stand-ins (`StandInEditor`, `StandInCanvas`, `StandInStrip`) and real
+    `DropFileEvent`s; 3 stale test suppressions went. Every old test is kept (31), plus one split
+    out of a test that mixed a stand-in-only strip into a typed list. Planted defects in each new
+    helper (no canvas, no strips, no canvas sprite found, the wrong file loaded) fail 3 to 7
+    tests each; `file_io.py` stays at 100% coverage.
+  - The 5 findings left are in `TestStandInOnlyBranches`, guards only a stand-in reaches, kept
+    for the owner: a film strip without `on_drop_file_event`, a loaded sprite without
+    `animations`, a canvas sprite without `animated_sprite`, a frame without an image, and a
+    surface whose colors have three components (`_apply_frame_pixels_to_canvas`'s RGB branch;
+    pygame's `get_at` always returns four).

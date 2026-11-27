@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeIs
 
 import pygame
 
@@ -19,21 +19,31 @@ from glitchygames.input.state import current_input
 from glitchygames.output_files import write_text_whole
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
-from .models import MockEvent
 from .toml_processing import sprite_text_from_pixels
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from glitchygames import events
     from glitchygames.sprites.animated import SpriteFrame
 
-    from .animated_canvas import AnimatedCanvasSprite
-    from .protocols import EditorContext
+    from .protocols import DropCanvas, DropTarget, FileIOEditorContext, LoadingCanvas
 
 
 # Module-level, so its handler is added once: added in __init__, each instance added another
 # to the one shared logger, never removed (3,545 over Bitmappy's tests, 2026-11-23)
 FILE_IO_LOG = logging.getLogger('game.tools.bitmappy.file_io')
 FILE_IO_LOG.addHandler(logging.NullHandler())
+
+
+def _loads_files(sprite: object) -> TypeIs[LoadingCanvas]:
+    """Whether a scene sprite is the one that loads sprite files (the canvas sprite).
+
+    Returns:
+        True for a sprite with ``on_load_file_event``.
+
+    """
+    return hasattr(sprite, 'on_load_file_event')
 
 
 class FileIOManager:
@@ -44,7 +54,7 @@ class FileIOManager:
     reference passed at construction time.
     """
 
-    def __init__(self, editor: EditorContext) -> None:
+    def __init__(self, editor: FileIOEditorContext) -> None:
         """Initialize the FileIOManager.
 
         Args:
@@ -53,6 +63,24 @@ class FileIOManager:
         """
         self.editor = editor
         self.log = FILE_IO_LOG
+
+    def _canvas(self) -> DropCanvas | None:
+        """Return the editor's canvas, or None while the editor is being built.
+
+        Returns:
+            The canvas, or None.
+
+        """
+        return getattr(self.editor, 'canvas', None)
+
+    def _film_strip_sprites(self) -> Mapping[str, DropTarget]:
+        """Return the editor's film strips, none while the editor is being built.
+
+        Returns:
+            The film strips by animation name.
+
+        """
+        return getattr(self.editor, 'film_strip_sprites', None) or {}
 
     # ──────────────────────────────────────────────────────────────────────
     # Drop event handling
@@ -94,10 +122,7 @@ class FileIOManager:
             True if a film strip handled the drop, False otherwise.
 
         """
-        if not hasattr(self.editor, 'film_strip_sprites') or not self.editor.film_strip_sprites:
-            return False
-
-        for strip_name, film_strip_sprite in self.editor.film_strip_sprites.items():
+        for strip_name, film_strip_sprite in self._film_strip_sprites().items():
             if not hasattr(film_strip_sprite, 'on_drop_file_event'):
                 continue
             try:
@@ -118,11 +143,11 @@ class FileIOManager:
         """
         # Get current mouse position since drop events don't include position
         mouse_position = current_input().mouse_position
+        canvas = self._canvas()
         if not (
-            hasattr(self.editor, 'canvas')
-            and self.editor.canvas is not None  # pyright: ignore[reportUnnecessaryComparison]
-            and self.editor.canvas.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
-            and self.editor.canvas.rect.collidepoint(mouse_position)
+            canvas is not None
+            and canvas.rect is not None
+            and canvas.rect.collidepoint(mouse_position)
         ):
             self.log.info('Drop not on canvas or film strip - ignoring drop at %s', mouse_position)
             return
@@ -218,9 +243,10 @@ class FileIOManager:
 
         # Get current canvas size for resizing
         canvas_width, canvas_height = 32, 32  # Default fallback
-        if hasattr(self.editor, 'canvas') and self.editor.canvas:
-            canvas_width = self.editor.canvas.pixels_across
-            canvas_height = self.editor.canvas.pixels_tall
+        canvas = self._canvas()
+        if canvas is not None:
+            canvas_width = canvas.pixels_across
+            canvas_height = canvas.pixels_tall
             self.log.info('Using current canvas size: %sx%s', canvas_width, canvas_height)
         else:
             self.log.info('No canvas found, using default size: 32x32')
@@ -329,15 +355,15 @@ class FileIOManager:
         self.log.info('=== STARTING _load_converted_sprite ===')
         canvas_sprite = self._find_canvas_sprite()
 
-        if not canvas_sprite:
+        if canvas_sprite is None:
             self.log.warning('Could not find canvas sprite to load converted file')
             return
 
-        self._load_sprite_into_canvas(canvas_sprite, toml_path)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-        self._transfer_loaded_sprite_pixels(canvas_sprite)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-        self._finalize_sprite_load(canvas_sprite)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        self._load_sprite_into_canvas(canvas_sprite, toml_path)
+        self._transfer_loaded_sprite_pixels(canvas_sprite)
+        self._finalize_sprite_load(canvas_sprite)
 
-    def _find_canvas_sprite(self) -> object | None:
+    def _find_canvas_sprite(self) -> LoadingCanvas | None:
         """Find the canvas sprite in the scene that can handle file loading.
 
         Returns:
@@ -353,12 +379,12 @@ class FileIOManager:
                 type(sprite),
                 hasattr(sprite, 'on_load_file_event'),
             )
-            if hasattr(sprite, 'on_load_file_event'):
+            if _loads_files(sprite):
                 self.log.info('Found canvas sprite: %s', type(sprite))
                 return sprite
         return None
 
-    def _load_sprite_into_canvas(self, canvas_sprite: AnimatedCanvasSprite, toml_path: str) -> None:
+    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, toml_path: str) -> None:
         """Load a TOML sprite file into the canvas sprite.
 
         Args:
@@ -369,10 +395,9 @@ class FileIOManager:
         self.log.info('Loading converted sprite: %s', toml_path)
         self.log.info('Found canvas sprite: %s', type(canvas_sprite))
 
-        # Create a mock event for loading
-        mock_event = MockEvent(text=toml_path)
+        # The canvas's load handler takes the file itself, as it takes an event naming it
         self.log.info('Calling on_load_file_event...')
-        canvas_sprite.on_load_file_event(mock_event)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        canvas_sprite.on_load_file_event(toml_path)
         self.log.info('on_load_file_event completed')
 
         # Update border thickness after loading (in case canvas was resized)
@@ -383,7 +408,7 @@ class FileIOManager:
         self.log.info('Forcing canvas redraw with new border settings...')
         canvas_sprite.request_redraw()
 
-    def _transfer_loaded_sprite_pixels(self, canvas_sprite: AnimatedCanvasSprite) -> None:
+    def _transfer_loaded_sprite_pixels(self, canvas_sprite: LoadingCanvas) -> None:
         """Transfer pixel data from a loaded animated sprite to the canvas.
 
         Args:
@@ -401,16 +426,17 @@ class FileIOManager:
             return
 
         self.log.info('Animated sprite loaded: %s', canvas_sprite.animated_sprite)
-        if not hasattr(canvas_sprite.animated_sprite, '_animations'):
+        if not hasattr(canvas_sprite.animated_sprite, 'animations'):
             return
 
-        animations = list(canvas_sprite.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        loaded_animations = canvas_sprite.animated_sprite.animations
+        animations = list(loaded_animations.keys())
         self.log.info('Animations: %s', animations)
         if not animations:
             return
 
         first_anim = animations[0]
-        frames = canvas_sprite.animated_sprite._animations[first_anim]  # type: ignore[reportPrivateUsage]
+        frames = loaded_animations[first_anim]
         self.log.info("First animation '%s' has %s frames", first_anim, len(frames))
         if not frames:
             return
@@ -421,7 +447,7 @@ class FileIOManager:
 
     def _apply_frame_pixels_to_canvas(
         self,
-        canvas_sprite: AnimatedCanvasSprite,
+        canvas_sprite: LoadingCanvas,
         first_frame: SpriteFrame,
     ) -> None:
         """Apply pixel data from a frame to the canvas.
@@ -456,11 +482,12 @@ class FileIOManager:
         self.log.info('Transferred %s pixels to canvas', len(pixel_data))
 
         # Update mini view pixels too
-        if hasattr(canvas_sprite, 'mini_view') and canvas_sprite.mini_view is not None:
-            canvas_sprite.mini_view.pixels = pixel_data.copy()
+        mini_view = getattr(canvas_sprite, 'mini_view', None)
+        if mini_view is not None:
+            mini_view.pixels = pixel_data.copy()
             self.log.info('Updated mini view pixels')
 
-    def _finalize_sprite_load(self, canvas_sprite: AnimatedCanvasSprite) -> None:
+    def _finalize_sprite_load(self, canvas_sprite: LoadingCanvas) -> None:
         """Finalize sprite loading by forcing redraws (the canvas load already set onion skinning).
 
         Args:
@@ -472,10 +499,11 @@ class FileIOManager:
         canvas_sprite.request_redraw()
 
         # Update mini view if it exists
-        if hasattr(canvas_sprite, 'mini_view') and canvas_sprite.mini_view is not None:
+        mini_view = getattr(canvas_sprite, 'mini_view', None)
+        if mini_view is not None:
             self.log.info('Updating mini view...')
-            canvas_sprite.mini_view.pixels = canvas_sprite.pixels.copy()
-            canvas_sprite.mini_view.dirty = 1
-            canvas_sprite.mini_view.force_redraw()
+            mini_view.pixels = canvas_sprite.pixels.copy()
+            mini_view.dirty = 1
+            mini_view.force_redraw()
 
         self.log.info('Converted sprite loaded successfully into editor')
