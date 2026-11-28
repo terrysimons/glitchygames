@@ -11,12 +11,15 @@ its color blended over the check, and an opaque one its own color, magenta inclu
 color support the pixels are returned as their glyphs.
 """
 
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.sprites.pixel_utils import PADDING_GLYPH, normalize_pixel_rows
 from glitchygames.ui.checkerboard import check_color, color_over
 
 from .terminal_utils import ColorMapper, TerminalDetector
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 class ASCIIRenderer:
@@ -105,12 +108,12 @@ class ASCIIRenderer:
 
         return None
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Colorize pixels string with terminal colors, transparency shown over checks.
 
         Args:
             pixels: Raw pixels string
-            colors: Color mapping dictionary with RGBA tuples
+            colors: Each glyph's color, (R, G, B) or (R, G, B, A)
 
         Returns:
             str: Colorized pixels string: a mapped or padded pixel is a block in the color it

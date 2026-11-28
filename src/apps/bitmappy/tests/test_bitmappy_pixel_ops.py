@@ -1,6 +1,7 @@
 """Tests for bitmappy.pixel_ops: alpha blending, compositing and ASCII layout."""
 
 import os
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -15,11 +16,14 @@ from bitmappy.pixel_ops import (
 )
 from glitchygames.sprites.animated import SpriteFrame
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 
 class PassThroughRenderer:
     """An ASCII renderer stand-in that returns the glyph grid without colour codes."""
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Return the glyph grid unchanged.
 
         Args:
@@ -37,7 +41,7 @@ class PassThroughRenderer:
 class FailingRenderer:
     """An ASCII renderer stand-in whose colouring always fails."""
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, int, int, int]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Raise the error a broken colour map would raise.
 
         Args:
@@ -281,7 +285,7 @@ class RecordingRenderer:
         self.pixels = ''
         self.colors: dict[str, tuple[int, ...]] = {}
 
-    def colorize_pixels(self, pixels: str, colors: dict[str, tuple[int, ...]]) -> str:
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
         """Record the glyph grid and its colors, and return the grid.
 
         Args:

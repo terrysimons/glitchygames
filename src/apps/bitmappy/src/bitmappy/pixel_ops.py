@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 import pygame
 
@@ -12,7 +12,15 @@ from glitchygames.sprites.animated import SpriteFrame
 from .constants import LOG
 
 if TYPE_CHECKING:
-    from glitchygames.tools.ascii_renderer import ASCIIRenderer
+    from collections.abc import Mapping
+
+
+class PixelColorizer(Protocol):
+    """What frame rendering needs of a renderer: its colorize_pixels (ASCIIRenderer has it)."""
+
+    def colorize_pixels(self, pixels: str, colors: Mapping[str, tuple[int, ...]]) -> str:
+        """Return the pixel rows drawn in each glyph's color."""
+        ...
 
 
 def brush_color_for(
@@ -187,14 +195,14 @@ def _combine_row_frames(row_frames: list[list[str]], separator: str) -> list[str
 
 def render_frames_side_by_side(
     frames: list[SpriteFrame],
-    renderer: ASCIIRenderer,
+    renderer: PixelColorizer,
     separator: str = '  ',
 ) -> str:
     """Render multiple frames side-by-side as ASCII art, wrapping to screen width.
 
     Args:
         frames: List of SpriteFrame objects to render
-        renderer: ASCIIRenderer instance
+        renderer: What colours the rows (an ASCIIRenderer)
         separator: String to place between frames (default: two spaces)
 
     Returns:
@@ -327,12 +335,12 @@ def _build_renderer_color_dict(
     return {char: rgba for rgba, char in color_map.items()}
 
 
-def render_frame_to_ascii(frame: SpriteFrame, renderer: ASCIIRenderer) -> str:
+def render_frame_to_ascii(frame: SpriteFrame, renderer: PixelColorizer) -> str:
     """Render a sprite frame to ASCII art.
 
     Args:
         frame: SpriteFrame object to render
-        renderer: ASCIIRenderer instance
+        renderer: What colours the rows (an ASCIIRenderer)
 
     Returns:
         str: ASCII representation of the frame, or empty string on error
@@ -349,7 +357,7 @@ def render_frame_to_ascii(frame: SpriteFrame, renderer: ASCIIRenderer) -> str:
 
     pixels_str, colors_dict = glyph_grid
     try:
-        return renderer.colorize_pixels(pixels_str, colors_dict)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        return renderer.colorize_pixels(pixels_str, colors_dict)
     except (AttributeError, KeyError, TypeError) as e:
         LOG.debug(f'Error colorizing pixels: {e}')
         return pixels_str
