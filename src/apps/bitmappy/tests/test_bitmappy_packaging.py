@@ -58,7 +58,7 @@ def _spec_hidden_imports() -> list[str]:
     for node in ast.walk(spec_tree):
         if isinstance(node, ast.Call) and getattr(node.func, 'id', None) == 'Analysis':
             for keyword in node.keywords:
-                if keyword.arg == 'hiddenimports':
+                if keyword.arg == 'hiddenimports' and isinstance(keyword.value, ast.List):
                     return [ast.literal_eval(element) for element in keyword.value.elts]
     pytest.fail('bitmappy.spec has no Analysis(hiddenimports=[...])')
     return []

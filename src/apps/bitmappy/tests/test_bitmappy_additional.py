@@ -653,7 +653,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0, 255), (255, 255, 255, 255)])
+                return [(0, 0, 0, 255), (255, 255, 255, 255)]
 
         class FakeSprite:
             def __init__(self):
@@ -667,7 +667,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0, 128)])
+                return [(0, 0, 0, 128)]
 
         class FakeSprite:
             def __init__(self):
@@ -681,7 +681,7 @@ class TestSpriteHasPerPixelAlpha:
 
         class FakeFrame:
             def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 255, 255)])
+                return [(0, 0, 0), (255, 255, 255)]
 
         class FakeSprite:
             def __init__(self):
@@ -879,20 +879,20 @@ class TestBuildColorToGlyphMap:
 
     def test_single_color(self):
         """Test mapping a single color."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (0, 0, 0)])
+        pixels = [(0, 0, 0), (0, 0, 0)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 1
         assert (0, 0, 0, 255) in result
 
     def test_multiple_colors(self):
         """Test mapping multiple colors."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 0, 0), (0, 255, 0)])
+        pixels = [(0, 0, 0), (255, 0, 0), (0, 255, 0)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 3
 
     def test_colors_differing_only_in_alpha_get_their_own_glyphs(self):
         """An opaque and a translucent black are two colors, each with its own glyph."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0, 255), (0, 0, 0, 128)])
+        pixels = [(0, 0, 0, 255), (0, 0, 0, 128)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 2
 
@@ -903,7 +903,7 @@ class TestBuildColorToGlyphMap:
 
     def test_more_colors_than_core_glyphs_get_distinct_glyphs(self):
         """65 colors get 65 distinct glyphs: none wraps around to share a glyph."""
-        pixels = cast('list[tuple[int, ...]]', [(red, 0, 0) for red in range(65)])
+        pixels = [(red, 0, 0) for red in range(65)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 65
         assert len(set(result.values())) == 65
@@ -912,9 +912,7 @@ class TestBuildColorToGlyphMap:
 
     def test_more_colors_than_the_glyph_list_raises(self):
         """A color count past the glyph list is refused, naming the limit, not wrapped."""
-        pixels = cast(
-            'list[tuple[int, ...]]', [(red, 0, 0) for red in range(len(sprite_glyphs()) + 1)]
-        )
+        pixels = [(red, 0, 0) for red in range(len(sprite_glyphs()) + 1)]
         with pytest.raises(SpriteGlyphLimitError, match='glyph list holds'):
             _build_color_to_glyph_map(pixels)
 
@@ -929,7 +927,7 @@ class TestBuildAsciiGrid:
 
     def test_simple_grid(self):
         """Test building a simple 2x2 grid."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        pixels = [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)]
         color_map = cast(
             'dict[tuple[int, ...], str]',
             {

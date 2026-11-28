@@ -86,14 +86,14 @@ class TestBuildColorToGlyphMap:
         """Test that a single unique color maps to the first sprite glyph."""
         from glitchygames.sprites import SPRITE_GLYPHS
 
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (255, 0, 0)])
+        pixels = [(255, 0, 0), (255, 0, 0)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 1
         assert result[255, 0, 0, 255] == SPRITE_GLYPHS[0]
 
     def test_multiple_colors_map_to_different_glyphs(self):
         """Test that different colors get different glyphs."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (0, 255, 0), (0, 0, 255)])
+        pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
         result = _build_color_to_glyph_map(pixels)
         assert len(result) == 3
         glyph_values = list(result.values())
@@ -106,7 +106,7 @@ class TestBuildColorToGlyphMap:
 
     def test_rgba_pixels_are_mapped_by_their_whole_color(self):
         """A translucent and an opaque red are two colors: each gets its own glyph."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0, 128), (255, 0, 0, 255)])
+        pixels = [(255, 0, 0, 128), (255, 0, 0, 255)]
         result = _build_color_to_glyph_map(pixels)
         assert set(result) == {(255, 0, 0, 128), (255, 0, 0, 255)}
         assert len(set(result.values())) == 2
@@ -141,21 +141,21 @@ class TestBuildAsciiGrid:
 
     def test_single_pixel_grid(self):
         """Test building a 1x1 grid."""
-        pixels = cast('list[tuple[int, ...]]', [(0, 0, 0)])
+        pixels = [(0, 0, 0)]
         color_map = cast('dict[tuple[int, ...], str]', {(0, 0, 0, 255): '#'})
         result = _build_ascii_grid(pixels, 1, 1, color_map)
         assert result == '#'
 
     def test_unmapped_color_uses_space(self):
         """Test that colors not in the map produce a space character."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0), (99, 99, 99)])
+        pixels = [(255, 0, 0), (99, 99, 99)]
         color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 0, 255): '#'})
         result = _build_ascii_grid(pixels, 2, 1, color_map)
         assert result == '# '
 
     def test_rgba_pixels_are_looked_up_by_their_whole_color(self):
         """A pixel's alpha is part of its color: same RGB, other alpha, other glyph."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0, 128), (255, 0, 0)])
+        pixels = [(255, 0, 0, 128), (255, 0, 0)]
         color_map = cast(
             'dict[tuple[int, ...], str]', {(255, 0, 0, 128): '#', (255, 0, 0, 255): '.'}
         )
@@ -169,7 +169,7 @@ class TestBuildAsciiGrid:
 
     def test_width_larger_than_pixels(self):
         """Test that grid handles fewer pixels than width*height gracefully."""
-        pixels = cast('list[tuple[int, ...]]', [(255, 0, 0)])
+        pixels = [(255, 0, 0)]
         color_map = cast('dict[tuple[int, ...], str]', {(255, 0, 0, 255): '#'})
         result = _build_ascii_grid(pixels, 2, 1, color_map)
         assert result == '#'

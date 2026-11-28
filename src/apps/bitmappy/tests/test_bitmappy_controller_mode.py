@@ -54,7 +54,7 @@ class TestControllerModeState:
 
     def setup_method(self):
         """Set up test fixtures."""
-        self.mode_state = ControllerModeState(ControllerMode.FILM_STRIP)  # type: ignore[arg-type]
+        self.mode_state = ControllerModeState(controller_id=0)
 
     def test_initial_state(self):
         """Test initial state of ControllerModeState."""

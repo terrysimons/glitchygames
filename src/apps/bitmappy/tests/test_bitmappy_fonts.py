@@ -2,6 +2,7 @@
 
 import warnings
 
+import pygame.freetype
 import pygame.sysfont
 import pytest
 
@@ -59,7 +60,9 @@ class TestBitmappyFontName:
         editor = BitmapEditorScene(options={'font_name': 'VeraBd', 'font_size': 14})
 
         assert editor.options['font_name'] == 'VeraBd'
-        assert FontManager.get_font().path.endswith('VeraBd.ttf')
+        font = FontManager.get_font()
+        assert isinstance(font, pygame.freetype.Font)
+        assert font.path.endswith('VeraBd.ttf')
 
 
 class TestBitmappyFonts:

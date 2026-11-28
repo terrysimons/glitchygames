@@ -164,8 +164,8 @@ class TestFilmStripDropPNG:
     def test_drop_outside_film_strip_bounds(self):
         """Test dropping outside film strip bounds returns False and changes nothing."""
         install_mouse_position((
-            self.film_strip_sprite.rect.right + 10,
-            self.film_strip_sprite.rect.bottom + 10,
+            int(self.film_strip_sprite.rect.right) + 10,
+            int(self.film_strip_sprite.rect.bottom) + 10,
         ))
 
         result = self.film_strip_sprite.on_drop_file_event(drop_file_event(self.png_path))

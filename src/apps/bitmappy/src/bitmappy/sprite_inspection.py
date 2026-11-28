@@ -21,6 +21,7 @@ from .training_library import (
 from .utils import SPRITE_CONFIG_DIR
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
     from glitchygames.sprites import BitmappySprite
@@ -48,7 +49,7 @@ def _sprite_has_per_pixel_alpha(sprite: AnimatedSprite | object) -> bool:
     return False
 
 
-def _pixels_have_alpha(pixels: list[tuple[int, ...]]) -> bool:
+def _pixels_have_alpha(pixels: Sequence[tuple[int, ...]]) -> bool:
     """Check if any pixels in a list have non-opaque alpha.
 
     Args:

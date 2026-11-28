@@ -12,7 +12,7 @@ from glitchygames.sprites.animated import SpriteFrame
 from .constants import LOG
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
 
 class PixelColorizer(Protocol):
@@ -263,7 +263,7 @@ def _rgba_of(pixel: tuple[int, ...]) -> tuple[int, ...]:
     return pixel if len(pixel) == RGBA_COMPONENT_COUNT else (*pixel[:3], MAX_COLOR_CHANNEL_VALUE)
 
 
-def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, ...], str]:
+def _build_color_to_glyph_map(pixels: Sequence[tuple[int, ...]]) -> dict[tuple[int, ...], str]:
     """Map each distinct RGBA color in pixel data to a glyph of its own.
 
     Colors that differ only in alpha are different colors (the key and opaque magenta, a
@@ -292,7 +292,7 @@ def _build_color_to_glyph_map(pixels: list[tuple[int, ...]]) -> dict[tuple[int, 
 
 
 def _build_ascii_grid(
-    pixels: list[tuple[int, ...]],
+    pixels: Sequence[tuple[int, ...]],
     width: int,
     height: int,
     color_map: dict[tuple[int, ...], str],
