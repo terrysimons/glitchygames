@@ -32,8 +32,10 @@ from bitmappy.editor import BitmapEditorScene
 from bitmappy.file_io import FileIOManager
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
+from bitmappy.history.undo_redo import OperationType
 from bitmappy.models import AIRequestState, AIResponse
 from bitmappy.slider_manager import SliderManager
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
@@ -218,6 +220,36 @@ def _setup_ai_state(editor, mocker):
     editor.slider_input_format = '%d'
 
 
+# Text a text box held before an action clears it (typed str: what the box can hold)
+EARLIER_TEXT: str = 'previous text'
+
+
+class _RecordedAction:
+    """An undo step that does nothing: an action an editor records (UndoRedoCommand)."""
+
+    operation_type = OperationType.CANVAS_PIXEL_CHANGE
+    timestamp = 0.0
+    description = 'the action'
+
+    def execute(self) -> bool:
+        """Do nothing, successfully.
+
+        Returns:
+            bool: True.
+
+        """
+        return True
+
+    def undo(self) -> bool:
+        """Undo nothing, successfully.
+
+        Returns:
+            bool: True.
+
+        """
+        return True
+
+
 @pytest.fixture
 def mock_editor(mocker):
     """Create a minimal BitmapEditorScene with heavy dependencies mocked out.
@@ -245,7 +277,6 @@ def mock_editor(mocker):
 
     editor.options = {'size': '32x32', 'debug_events': False, 'no_unhandled_events': True}
     editor.dirty = 0
-    editor.log = bitmappy.LOG
     editor.screen_width = 800
     editor.screen_height = 600
     editor.dt = 0.016
@@ -345,7 +376,7 @@ class TestClearAiSpriteBox:
 
     def test_clears_debug_text(self, mock_editor):
         """Clears the debug text box content."""
-        mock_editor.debug_text.text = 'some content'
+        mock_editor.debug_text.text = EARLIER_TEXT
         mock_editor.clear_ai_sprite_box()
         assert not mock_editor.debug_text.text
 
@@ -1087,7 +1118,7 @@ class TestSelectionNotRecorded:
         from bitmappy.history.undo_redo import UndoRedoManager
 
         editor.undo_redo_manager = UndoRedoManager(max_history=10)
-        action = SimpleNamespace(operation_type='action', timestamp=0.0, description='the action')
+        action = _RecordedAction()
         with editor.selection_not_recorded():
             assert editor.selection_recording_paused is True
             editor.undo_redo_manager.undo_stack.append(action)
@@ -2324,7 +2355,7 @@ class TestCalculateFilmStripDimensions:
             )
 
         # Color well right is 340, so the strip starts at 341 and runs to the target's 700
-        assert pygame.display.get_surface().get_width() != 700
+        assert required(pygame.display.get_surface(), what='the display').get_width() != 700
         assert film_strip_width == 700 - 341
 
     def test_with_no_screen_it_says_so(self, mock_editor, mocker):
@@ -2488,7 +2519,7 @@ class TestNewCanvasCreation:
     def test_new_file_without_ai_integration(self, mock_editor, mocker):
         """A new file still resets the canvas when no AI integration exists."""
         del mock_editor._ai_integration
-        mock_editor.debug_text.text = 'previous prompt'
+        mock_editor.debug_text.text = EARLIER_TEXT
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, '_update_ai_sprite_position')
 
@@ -4106,7 +4137,10 @@ class _HeldMEditor(RunningEditor):
     def color_well_interior_rgb(self) -> tuple[int, int, int]:
         """The color shown on the screen at the top-left of the color well's interior."""
         well = self.scene.color_well.rect
-        red, green, blue, _ = pygame.display.get_surface().get_at((well.x + 1, well.y + 1))
+        red, green, blue, _ = required(pygame.display.get_surface(), what='the display').get_at((
+            well.x + 1,
+            well.y + 1,
+        ))
         return (red, green, blue)
 
 
@@ -4313,7 +4347,9 @@ def _screen_rgb(position: tuple[int, int]) -> tuple[int, int, int]:
         tuple[int, int, int]: The color.
 
     """
-    red, green, blue, _ = pygame.display.get_surface().get_at(position)
+    red, green, blue, _ = required(pygame.display.get_surface(), what='the display').get_at(
+        position
+    )
     return (red, green, blue)
 
 
@@ -4506,7 +4542,7 @@ def _debug_box_screen_digest(editor: RunningEditor) -> str:
     """A digest of what the screen shows of the debug text box, where the editor tells the user."""
     import hashlib
 
-    screen = pygame.display.get_surface()
+    screen = required(pygame.display.get_surface(), what='the display')
     area = editor.scene.debug_text.rect.clip(screen.get_rect())
     return hashlib.sha256(pygame.image.tobytes(screen.subsurface(area), 'RGB')).hexdigest()
 
