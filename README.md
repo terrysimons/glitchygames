@@ -79,8 +79,9 @@ uv run bitmappy --target-fps=120
 
 | Flag | Description | Default |
 |------|-------------|---------|
-| `-v`, `--version` | Print the version and exit (parsed but not implemented yet: BUGS.md #178, item 25) | -- |
+| `-v`, `--version` | Print the version and exit | -- |
 | `-s`, `--size` | Canvas size (e.g. `32x32`, `64x64`) | `32x32` |
+| `--file` | A sprite file (our sprite format or a PNG) to open on launch, as Load opens it; a bad path is reported in the editor | a new, blank sprite |
 
 #### Keyboard Controls
 

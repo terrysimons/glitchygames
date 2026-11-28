@@ -461,8 +461,11 @@ leaves them out.
 Added by `BitmapEditorScene.args()` in `src/apps/bitmappy/src/bitmappy/editor.py`; the heading is
 `<NAME> v<VERSION> Options`.
 
-- `-v, --version` (`store_true`, default `False`): print the game version and exit
+- `-v, --version` (`version` action): print the game version and exit
 - `-s, --size SIZE` (`str`): the canvas size in pixels, WIDTHxHEIGHT (default: 32x32)
+- `--file FILE` (`str`, default none): a sprite file (our sprite format or a PNG) to open when the
+  editor starts, through the same call as File > Load, so a bad path is reported in the editor's
+  text box and the editor still starts
 
 #### Other games
 

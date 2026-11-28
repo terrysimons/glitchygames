@@ -5,6 +5,7 @@ the on_load_file_event method that loads animated sprites from files. Every test
 sprite file into a real editor scene (real canvas, real film strips, the real display).
 """
 
+import argparse
 import logging
 from typing import TYPE_CHECKING
 
@@ -409,6 +410,61 @@ class TestEditorCanvasSize:
 
         assert options['size'] == '16x8'
         assert (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (16, 8)
+
+
+class TestFileOption:
+    """--file names a sprite file the editor opens when it starts."""
+
+    @pytest.fixture(autouse=True)
+    def fresh_controller_manager(self, mocker):
+        """Give each editor a fresh controller manager (it is a singleton)."""
+        mocker.patch.object(MultiControllerManager, '_instance', None)
+
+    @staticmethod
+    def test_the_option_is_parsed():
+        """--file PATH is the 'file' option; without it there is none."""
+        parser = argparse.ArgumentParser()
+        BitmapEditorScene.args(parser)
+
+        assert parser.parse_args(['--file', 'owl.toml']).file == 'owl.toml'
+        assert parser.parse_args([]).file is None
+
+    @staticmethod
+    def test_the_file_is_open_when_the_editor_starts(tmp_path):
+        """The named sprite is the canvas's once the editor is set up, as a Load would make it."""
+        sprite_file = tmp_path / 'opened.toml'
+        sprite_file.write_text(
+            sprite_file_content(sprite_name='opened', animations={'idle': [BORDERED_FRAME_ROWS]}),
+            encoding='utf-8',
+        )
+        scene = BitmapEditorScene(options={'file': str(sprite_file)})
+
+        scene.setup()
+
+        assert scene.canvas.animated_sprite.name == 'opened'
+        assert canvas_pixel_colors(scene.canvas) == expected_pixel_colors(BORDERED_FRAME_ROWS)
+
+    @staticmethod
+    def test_without_the_option_the_new_sprite_stays():
+        """With no --file the editor starts on its new, blank sprite."""
+        scene = BitmapEditorScene(options={'file': None})
+        sprite_before = scene.canvas.animated_sprite
+
+        scene.setup()
+
+        assert scene.canvas.animated_sprite is sprite_before
+
+    @staticmethod
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_is_reported_in_the_editor(tmp_path):
+        """A path naming nothing is reported where a Load reports it; the editor still starts."""
+        scene = BitmapEditorScene(options={'file': str(tmp_path / 'nonexistent.toml')})
+        sprite_before = scene.canvas.animated_sprite
+
+        scene.setup()
+
+        assert scene.debug_text.text.startswith('Error: File not found')
+        assert scene.canvas.animated_sprite is sprite_before
 
 
 if __name__ == '__main__':

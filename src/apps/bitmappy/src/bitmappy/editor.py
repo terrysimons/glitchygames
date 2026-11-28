@@ -834,6 +834,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Set up the bitmap editor scene."""
         super().setup()
         self._ai_integration.setup()
+        # --file: open the file as Load does (the same call, so a bad path is reported in the
+        # editor rather than stopping it)
+        file_to_open = self.options.get('file')
+        if file_to_open:
+            self.canvas.on_load_file_event(file_to_open)
 
     def _update_animated_canvas(self) -> None:
         """Update the animated canvas with delta time, film strips, and frame transitions."""
@@ -1512,6 +1517,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             '--size',
             default='32x32',
             help='the canvas size in pixels, WIDTHxHEIGHT (default: 32x32)',
+        )
+        parser.add_argument(
+            '--file',
+            default=None,
+            help=(
+                'a sprite file (our sprite format or a PNG) to open when the editor starts, as '
+                'Load opens it (default: a new, blank sprite)'
+            ),
         )
 
     @override

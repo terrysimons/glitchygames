@@ -443,7 +443,7 @@ thumbnail and visible bounds show every painted pixel in the frame it was painte
 frames draw over the checkerboard before the current frame, in frame order, each pixel at its own
 alpha times the onion translucency, by the same rule as every canvas pixel (`draw_color_over`), so
 overlapping onion frames blend in turn. Every way of opening a sprite (File > Load, the Load
-dialog, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
+dialog, `--file` on launch, a dropped sprite or PNG, an AI sprite) finishes in `_finalize_sprite_loading`, which resets
 onion skinning for it (`AnimatedCanvasSprite.reset_onion_skinning`: nothing marked and onion
 skinning off, so the first O shows it; no mark of the previous sprite kept); a new canvas resets
 it too, and onion skinning starts off at launch. O redraws the canvas and the film strips, whose
