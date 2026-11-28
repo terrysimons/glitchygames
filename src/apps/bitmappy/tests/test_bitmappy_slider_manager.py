@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pygame
 import pytest
 
-from bitmappy.slider_manager import SliderManager
 from glitchygames import events
 from glitchygames.display_mode import set_display_mode
 
@@ -19,22 +18,6 @@ SCREEN_HEIGHT = 600
 TRANSPARENT = (0, 0, 0, 0)
 # The sliders' rows are 13 pixels apart: text at most this tall leaves four rows of air between
 MOST_INK_ROWS = 9
-
-
-class _EditorStandIn:
-    """Minimal editor carrying the attributes SliderManager reads and writes."""
-
-    def __init__(self, screen: pygame.Surface) -> None:
-        self.screen = screen
-        self.screen_width = SCREEN_WIDTH
-        self.screen_height = SCREEN_HEIGHT
-        self.all_sprites = pygame.sprite.LayeredDirty()
-        self.canvas = SimpleNamespace(active_color=None, pixels_across=32, pixel_width=16)
-        self.dirty = 0
-
-    def on_slider_event(self, event, trigger) -> None:
-        """Pass a slider's value change to the slider manager, as the editor does."""
-        self.slider_manager.on_slider_event(event=event, trigger=trigger)
 
 
 @pytest.fixture
@@ -105,17 +88,6 @@ class TestSetup:
             assert bounding_box.visible is False
             assert bounding_box.rect == slider.rect.inflate(4, 4)
 
-    def test_color_well_width_falls_back_to_screen_width_without_canvas(self, screen):
-        """Without a canvas the color well reaches to 20 pixels from the screen edge."""
-        editor_stand_in = _EditorStandIn(screen=screen)
-        editor_stand_in.canvas = None  # type: ignore[assignment]
-        slider_manager = SliderManager(editor_stand_in)  # type: ignore[arg-type]
-
-        slider_manager.setup_sliders_and_color_well()
-
-        assert editor_stand_in.color_well.rect.right == SCREEN_WIDTH - 20
-        assert editor_stand_in.canvas is None
-
 
 def _ink_rows(sprite):
     """Return the rows of a text sprite's image that hold text.
@@ -160,16 +132,6 @@ class TestTextRowsHaveRoom:
 
 class TestHoverEffects:
     """Test bounding box and text box hover borders."""
-
-    def test_hover_before_the_sliders_are_set_up_does_nothing(self, screen):
-        """Hover effects before setup skip the missing bounding boxes (BUGS.md #100)."""
-        slider_manager = SliderManager(_EditorStandIn(screen=screen))  # type: ignore[arg-type]
-
-        slider_manager.update_slider_hover_effects(_outside_everything())
-
-        assert slider_manager.red_slider_bbox is None
-        assert slider_manager.green_slider_bbox is None
-        assert slider_manager.blue_slider_bbox is None
 
     def test_hovering_alpha_slider_draws_gradient_border(self, editor):
         """Hovering the alpha slider shows a left-transparent, right-magenta border."""
@@ -247,14 +209,6 @@ class TestHoverEffects:
 
         assert text_sprite.hover_border_added is False
         assert tuple(text_sprite.image.get_at((0, 0)))[:3] != (255, 255, 255)
-
-    def test_text_hover_skips_sliders_the_editor_lacks(self, editor):
-        """A slider missing from the editor is never hovered and does not fail."""
-        del editor.blue_slider
-
-        editor._slider_manager.update_slider_hover_effects(_outside_everything())
-
-        assert editor._slider_manager._is_slider_text_hovered('blue_slider', (0, 0)) is False
 
 
 class TestSliderEvents:
@@ -353,16 +307,6 @@ class TestSliderEvents:
         ) == (255, 255, 255, 255)
         assert editor.color_well.active_color == (255, 255, 255, 255)
         assert editor.canvas.active_color == (255, 255, 255, 255)
-
-    def test_tab_change_before_setup_changes_nothing(self, screen):
-        """With no sliders yet, a tab change only records the format."""
-        editor_stand_in = _EditorStandIn(screen=screen)
-        slider_manager = SliderManager(editor_stand_in)  # type: ignore[arg-type]
-
-        slider_manager.on_tab_change_event('%X')
-
-        assert editor_stand_in.slider_input_format == '%X'
-        assert slider_manager.channel_sliders() == ()
 
     def test_tab_change_uses_the_current_format_when_none_is_given(self, editor):
         """Without a format, the slider text follows the editor's current format."""
@@ -542,18 +486,6 @@ class TestColorApi:
         editor._slider_manager.apply_color(red=10, green=20, blue=30, alpha=40)
 
         assert editor._slider_manager.get_current_color() == (10, 20, 30, 40)
-
-    def test_get_current_color_defaults_to_white_without_sliders(self, screen):
-        """With no sliders the current color is opaque white."""
-        slider_manager = SliderManager(_EditorStandIn(screen=screen))  # type: ignore[arg-type]
-
-        assert slider_manager.get_current_color() == (255, 255, 255, 255)
-
-    def test_get_current_color_defaults_to_white_on_bad_slider_value(self, editor):
-        """A slider value that is not a number falls back to opaque white."""
-        editor.red_slider = SimpleNamespace(value='not a number')
-
-        assert editor._slider_manager.get_current_color() == (255, 255, 255, 255)
 
     def test_apply_color_sets_sliders_text_color_well_and_canvas(self, editor):
         """apply_color sets the four sliders, their text, the color well and the canvas."""

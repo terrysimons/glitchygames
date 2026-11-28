@@ -353,12 +353,9 @@ class SliderManager:
             blue_slider_bottom_y - color_well_y
         ) + 2  # 2 pixels taller than B slider's bottom y
 
-        # Calculate canvas right edge position
-        if hasattr(self.editor, 'canvas') and self.editor.canvas:
-            canvas_right_x = self.editor.canvas.pixels_across * self.editor.canvas.pixel_width
-        else:
-            # Fallback for tests or when canvas isn't initialized yet
-            canvas_right_x = self.editor.screen_width - 20
+        # The canvas's right edge (the editor makes its canvas before its sliders)
+        canvas = self.editor.canvas
+        canvas_right_x = canvas.pixels_across * canvas.pixel_width
         # Set colorwell width so its right edge aligns with canvas right edge
         color_well_width = canvas_right_x - color_well_x
         # Ensure minimum width to prevent invalid surface creation
@@ -603,15 +600,15 @@ class SliderManager:
         green_hover = self._is_slider_hovered('green_slider', mouse_pos)
         blue_hover = self._is_slider_hovered('blue_slider', mouse_pos)
 
-        # Update alpha slider border (uses gradient, not solid border)
-        if self.alpha_slider_bbox is not None:
-            if alpha_hover and not self.alpha_slider_bbox.visible:
-                self._draw_alpha_slider_gradient_border(self.alpha_slider_bbox)
-            elif not alpha_hover and self.alpha_slider_bbox.visible:
-                # Hide alpha border
-                self.alpha_slider_bbox.image.fill((0, 0, 0, 0))  # Clear surface
-                self.alpha_slider_bbox.visible = False
-                self.alpha_slider_bbox.dirty = 1
+        # Update alpha slider border (uses gradient, not solid border); the boxes exist from setup
+        alpha_bbox = required(self.alpha_slider_bbox, what="the alpha slider's box")
+        if alpha_hover and not alpha_bbox.visible:
+            self._draw_alpha_slider_gradient_border(alpha_bbox)
+        elif not alpha_hover and alpha_bbox.visible:
+            # Hide alpha border
+            alpha_bbox.image.fill((0, 0, 0, 0))  # Clear surface
+            alpha_bbox.visible = False
+            alpha_bbox.dirty = 1
 
         # Update colored slider borders
         self._update_slider_bbox_hover(
