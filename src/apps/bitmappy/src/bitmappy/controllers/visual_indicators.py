@@ -687,6 +687,7 @@ class VisualIndicators:
                 self.handler.editor.controller_selections[controller_id] = ControllerSelection(
                     controller_id,
                     instance_id,
+                    frames=self.handler.editor.frames_by_animation,
                 )
 
                 # Activate the controller

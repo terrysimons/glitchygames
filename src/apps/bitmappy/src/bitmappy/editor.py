@@ -53,11 +53,11 @@ from .sprite_inspection import load_ai_training_data
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Generator
+    from collections.abc import Generator, Mapping, Sequence
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
-    from glitchygames.sprites.animated import AnimatedSprite
+    from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
     from glitchygames.ui import (
         ColorWellSprite,
         MenuBar,
@@ -1347,6 +1347,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self._remember_the_selections_around_the_action(
                 steps_before=steps_before, selection_before=selection_before
             )
+
+    def frames_by_animation(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """The edited sprite's frames by animation, as they are now (the live lists).
+
+        What follows a frame wherever it moves reads this: a frame's own undo history and each
+        controller's selection.
+
+        Returns:
+            Mapping[str, Sequence[SpriteFrame]]: Each animation's frames, in order.
+
+        """
+        return self.canvas.animated_sprite.animation_data
 
     def _selected_frame_or_none(self) -> tuple[str, int] | None:
         """The editor's selected (animation, frame), or None while nothing is selected.

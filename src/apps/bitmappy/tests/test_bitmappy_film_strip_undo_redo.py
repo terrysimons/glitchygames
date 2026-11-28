@@ -11,18 +11,26 @@ Tests complex scenarios involving:
 
 import hashlib
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
+from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
 from bitmappy.history.operations import (
     CanvasOperationTracker,
     FilmStripOperationTracker,
 )
 from bitmappy.history.undo_redo import UndoRedoManager
+from glitchygames.events import ControllerButtonEvent
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+
+if TYPE_CHECKING:
+    from bitmappy.controllers.selection import ControllerSelection
+
+# A stand-in controller's instance id (no real device: the manager is told about it)
+CONTROLLER_INSTANCE = 12
 
 
 class _FilmStripCanvasInterface:
@@ -850,6 +858,62 @@ def _delete_frame_one(editor: _PaintingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
     editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 1)
     editor.settle()
+
+
+class TestAControllersSelectionFollowsItsFrame:
+    """A controller's selected frame is a frame: an insert or delete before it leaves it there.
+
+    bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md's sweep: controller
+    selections were kept by index, so after an insert a controller was on the frame before.
+    """
+
+    @staticmethod
+    def _controller_on_frame_one(editor: _PaintingEditor) -> ControllerSelection:
+        """Connect a controller and press B through the editor's handler, then select frame 1.
+
+        Returns:
+            ControllerSelection: The selection the editor made for it.
+
+        """
+        manager = editor.scene.multi_controller_manager
+        manager.controllers[CONTROLLER_INSTANCE] = ControllerInfo(
+            controller_id=0, instance_id=CONTROLLER_INSTANCE, status=ControllerStatus.CONNECTED
+        )
+        manager.last_scan_time = 0.0
+        editor.scene.controller_handler.on_controller_button_down_event(
+            ControllerButtonEvent(
+                pygame.CONTROLLERBUTTONDOWN,
+                instance_id=CONTROLLER_INSTANCE,
+                button=pygame.CONTROLLER_BUTTON_B,
+            )
+        )
+        selection = editor.scene.controller_selections[0]
+        selection.set_selection(editor.animation, 1)
+        return selection
+
+    @pytest.mark.draws_frames
+    def test_an_insert_before_the_controllers_frame_keeps_it_on_that_frame(
+        self, middle_frame_painted
+    ):
+        editor, painted, _after = middle_frame_painted
+        selection = self._controller_on_frame_one(editor)
+
+        editor.insert_frame_before_the_first()
+
+        assert editor.frames()[selection.get_frame()] is painted
+
+    @pytest.mark.draws_frames
+    def test_a_delete_before_the_controllers_frame_keeps_it_on_that_frame(
+        self, middle_frame_painted
+    ):
+        editor, _painted, after = middle_frame_painted
+        selection = self._controller_on_frame_one(editor)
+        selection.set_selection(editor.animation, 2)
+
+        editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 0)
+        editor.settle()
+
+        assert editor.frames()[selection.get_frame()] is after
 
 
 class TestAFramesOwnHistoryFollowsTheFrame:

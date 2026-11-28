@@ -245,3 +245,100 @@ class TestControllerSelectionPreserveFrameFromNegativeHistory:
         })
 
         assert selection.preserve_frame_for_animation('jump', available_frames=4) == 0
+
+
+class _Frames:
+    """A stand-in edited sprite's frames by animation: the live lists the editor changes."""
+
+    def __init__(self, **animations: int) -> None:
+        self.by_animation: dict[str, list[object]] = {
+            name: [object() for _ in range(count)] for name, count in animations.items()
+        }
+
+    def __call__(self) -> dict[str, list[object]]:
+        return self.by_animation
+
+
+def _following(frames: _Frames, *, animation: str, frame: int) -> ControllerSelection:
+    selection = ControllerSelection(0, 99, frames=frames)
+    selection.set_selection(animation, frame)
+    return selection
+
+
+class TestTheSelectionFollowsItsFrame:
+    """A controller's selected frame is a frame, not a place: it stays on it when frames move.
+
+    The same rule as onion marks and a frame's own undo history (bugs/2026-11-27-a-frames-undo-
+    history-stayed-at-its-position.md, the sweep's uncovered controller selections).
+    """
+
+    def test_a_frame_inserted_before_moves_the_selection_with_its_frame(self):
+        frames = _Frames(walk=4)
+        selection = _following(frames, animation='walk', frame=1)
+        selected = frames()['walk'][1]
+
+        frames()['walk'].insert(0, object())
+
+        assert selection.get_selection() == ('walk', 2)
+        assert frames()['walk'][selection.get_frame()] is selected
+
+    def test_a_frame_deleted_before_moves_the_selection_back(self):
+        frames = _Frames(walk=4)
+        selection = _following(frames, animation='walk', frame=2)
+
+        del frames()['walk'][0]
+
+        assert selection.get_frame() == 1
+
+    def test_a_moved_frame_takes_the_selection_with_it(self):
+        frames = _Frames(walk=4)
+        selection = _following(frames, animation='walk', frame=0)
+
+        frames()['walk'].insert(3, frames()['walk'].pop(0))
+
+        assert selection.get_frame() == 3
+
+    def test_the_selected_frame_deleted_selects_the_frame_now_in_its_place(self):
+        """Gone, the selection keeps its place (the next frame, or the last when it was last)."""
+        frames = _Frames(walk=3)
+        middle = _following(frames, animation='walk', frame=1)
+        last = _following(frames, animation='walk', frame=2)
+
+        del frames()['walk'][1]
+
+        assert middle.get_frame() == 1
+        assert last.get_frame() == 1
+
+    def test_a_frame_replaced_in_place_keeps_the_selection_there(self):
+        """A frame put in place of the selected one (a picture dropped on it): same place."""
+        frames = _Frames(walk=3)
+        selection = _following(frames, animation='walk', frame=1)
+
+        frames()['walk'][1] = object()
+
+        assert selection.get_frame() == 1
+
+    def test_another_animation_changing_leaves_the_selection_alone(self):
+        frames = _Frames(walk=3, run=3)
+        selection = _following(frames, animation='walk', frame=1)
+
+        frames()['run'].insert(0, object())
+
+        assert selection.get_selection() == ('walk', 1)
+
+    def test_cloning_copies_the_frame_where_it_is_now(self):
+        frames = _Frames(walk=3)
+        source = _following(frames, animation='walk', frame=1)
+        target = ControllerSelection(1, 100, frames=frames)
+        frames()['walk'].insert(0, object())
+
+        source.clone_state_to(target)
+
+        assert target.get_selection() == ('walk', 2)
+
+    def test_a_selection_following_no_frames_keeps_its_index(self):
+        """Without frames to follow (no edited sprite) the selection is the index it was given."""
+        selection = ControllerSelection(0, 99)
+        selection.set_selection('walk', 2)
+
+        assert selection.get_selection() == ('walk', 2)

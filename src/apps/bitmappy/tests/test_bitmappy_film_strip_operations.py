@@ -132,6 +132,16 @@ class FakeEditor:
         self.selection_state_update_count = 0
         self.frame_selected_calls: list[tuple[object, str, int]] = []
 
+    @staticmethod
+    def frames_by_animation() -> dict[str, list[object]]:
+        """No sprite is open: no frames for a controller's selection to follow.
+
+        Returns:
+            dict[str, list[object]]: Empty.
+
+        """
+        return {}
+
     def update_film_strip_visibility(self) -> None:
         """Count a visibility update."""
         self.visibility_update_count += 1

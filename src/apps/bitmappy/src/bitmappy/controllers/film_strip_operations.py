@@ -889,6 +889,7 @@ class FilmStripOperations:
             self.handler.editor.controller_selections[controller_id] = ControllerSelection(
                 controller_id,
                 instance_id,
+                frames=self.handler.editor.frames_by_animation,
             )
             self.handler.log.debug(
                 'DEBUG: Created new controller selection for controller %s (inactive)',

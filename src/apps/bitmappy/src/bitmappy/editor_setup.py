@@ -525,10 +525,7 @@ class EditorSetup:
         """
         self.editor.undo_redo_manager = UndoRedoManager(max_history=50)
         # A frame's own history stays with the frame, whatever the canvas's sprite is now
-        editor = self.editor
-        self.editor.undo_redo_manager.follow_frames(
-            frames=lambda: editor.canvas.animated_sprite.animation_data
-        )
+        self.editor.undo_redo_manager.follow_frames(frames=self.editor.frames_by_animation)
         self.editor.canvas_operation_tracker = CanvasOperationTracker(
             self.editor.undo_redo_manager,
             editor=self.editor,

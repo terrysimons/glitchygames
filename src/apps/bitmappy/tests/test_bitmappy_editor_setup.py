@@ -111,6 +111,7 @@ class TestInitUndoRedoSystem:
         editor = SimpleNamespace(
             options={'font_name': 'courier'},
             _initialized=True,
+            frames_by_animation=dict,
         )
 
         EditorSetup(editor=editor).init_undo_redo_system()  # type: ignore[arg-type]

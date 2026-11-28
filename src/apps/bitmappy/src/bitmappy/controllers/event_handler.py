@@ -285,6 +285,7 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             self.editor.controller_selections[controller_id] = ControllerSelection(
                 controller_id,
                 instance_id,
+                frames=self.editor.frames_by_animation,
             )
 
         # Get controller ID for this instance
@@ -297,6 +298,7 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             self.editor.controller_selections[controller_id] = ControllerSelection(
                 controller_id,
                 instance_id,
+                frames=self.editor.frames_by_animation,
             )
 
         controller_selection = self.editor.controller_selections[controller_id]

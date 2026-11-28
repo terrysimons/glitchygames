@@ -181,6 +181,10 @@ class EditorContext(Protocol):
         """Update scroll arrow visibility based on scroll position."""
         ...
 
+    def frames_by_animation(self) -> Mapping[str, Sequence[SpriteFrame]]:
+        """The edited sprite's frames by animation, as they are now (the live lists)."""
+        ...
+
     def selection_not_recorded(self) -> AbstractContextManager[None]:
         """Pause recording frame selections as undo steps for the length of a ``with`` block."""
         ...

@@ -92,6 +92,16 @@ class FakeEditor:
         self.all_sprites = pygame.sprite.Group()
         self.dirty = 0
 
+    @staticmethod
+    def frames_by_animation() -> dict[str, list[object]]:
+        """No sprite is open: no frames for a controller's selection to follow.
+
+        Returns:
+            dict[str, list[object]]: Empty.
+
+        """
+        return {}
+
 
 @pytest.fixture
 def manager(mocker) -> MultiControllerManager:

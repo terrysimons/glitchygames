@@ -74,6 +74,16 @@ class FakeEditor:
         """Count undo requests."""
         self.undo_count += 1
 
+    @staticmethod
+    def frames_by_animation() -> dict[str, list[object]]:
+        """No sprite is open: no frames for a controller's selection to follow.
+
+        Returns:
+            dict[str, list[object]]: Empty.
+
+        """
+        return {}
+
 
 def _make_handler() -> tuple[ControllerEventHandler, FakeEditor]:
     """Build a handler over a FakeEditor whose mode switcher hands out strategies.
