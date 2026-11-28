@@ -1379,8 +1379,25 @@ def _two_by_two_canvas_stand_in(*, pixels, parent_scene=None, **attributes):
     return SimpleNamespace(**canvas_attributes)
 
 
+def _black_four_by_four_canvas() -> AnimatedCanvasSprite:
+    """A real 4x4 canvas of 8x8 cells whose image is painted black (the golden builder's).
+
+    Returns:
+        AnimatedCanvasSprite: The canvas.
+
+    """
+    canvas = _golden_canvas(pixels_across=4, pixels_tall=4, pixel_width=8, pixel_height=8)
+    canvas.image.fill((0, 0, 0))
+    return canvas
+
+
 INDICATOR_RED_RGB = (255, 0, 0)
-TWO_BY_TWO_PIXELS = [(100, 100, 100), (200, 200, 200), (50, 50, 50), (10, 10, 10)]
+TWO_BY_TWO_PIXELS: list[tuple[int, int, int] | tuple[int, int, int, int]] = [
+    (100, 100, 100),
+    (200, 200, 200),
+    (50, 50, 50),
+    (10, 10, 10),
+]
 
 
 class TestCanvasRendererDrawIndicatorsOnly:
@@ -1501,17 +1518,10 @@ class TestCanvasRendererHoverEffects:
 
     def test_draw_hover_effects_with_hovered_pixel(self):
         """A hovered pixel gets a 2px white border around its cell, and nothing else changes."""
-        image = pygame.Surface((32, 32))
-        image.fill((0, 0, 0))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=4,
-            pixels_tall=4,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            hovered_pixel=(1, 2),
-            is_hovered=False,
-        )
+        canvas_sprite = _black_four_by_four_canvas()
+        canvas_sprite.hovered_pixel = (1, 2)
+        canvas_sprite.is_hovered = False
+        image = canvas_sprite.image
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_hover_effects()
@@ -1527,17 +1537,10 @@ class TestCanvasRendererHoverEffects:
 
     def test_draw_hover_effects_with_hovered_canvas(self):
         """A hovered canvas gets a 1px white border around its whole edge."""
-        image = pygame.Surface((32, 32))
-        image.fill((0, 0, 0))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=4,
-            pixels_tall=4,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            hovered_pixel=None,
-            is_hovered=True,
-        )
+        canvas_sprite = _black_four_by_four_canvas()
+        canvas_sprite.hovered_pixel = None
+        canvas_sprite.is_hovered = True
+        image = canvas_sprite.image
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_hover_effects()
@@ -1843,13 +1846,13 @@ class TestCanvasSetPixelControllerDragPath:
         mocker.patch.object(interface, '_is_controller_drag_active', return_value=True)
         # Mock to return should NOT track (triggers the elif at line 397)
         mocker.patch.object(interface, '_should_track_color_change', return_value=False)
-        mocker.patch.object(interface, '_collect_pixel_change')
+        collect = mocker.patch.object(interface, '_collect_pixel_change')
 
         # The pixel should still be set on the frame data
         interface.set_pixel_at(0, 0, (255, 0, 0))
 
         # _collect_pixel_change should NOT be called since _should_track returns False
-        interface._collect_pixel_change.assert_not_called()  # type: ignore[unresolved-attribute]
+        collect.assert_not_called()
 
 
 class TestAnimatedCanvasInterfaceGetPixelAtAnimated:
@@ -2198,7 +2201,9 @@ class TestAnimatedCanvasInterfaceInitWithEmptyOrder:
             'idle': [SpriteFrame(surface)],
         }
         animated_sprite._animation_order = []
-        canvas_sprite = SimpleNamespace(animated_sprite=animated_sprite)
+        canvas_sprite = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite, pixels_across=CANVAS_SIZE, pixels_tall=CANVAS_SIZE
+        )
 
         interface = AnimatedCanvasInterface(canvas_sprite)
 
@@ -2210,16 +2215,12 @@ class TestDrawControllerIndicatorsOnlyWithoutControllers:
 
     def test_hidden_frame_without_controllers_draws_nothing(self):
         """With the frame hidden and no controller scene, the canvas image is left as it was."""
-        image = pygame.Surface((16, 16), pygame.SRCALPHA)
-        image.fill((1, 2, 3, 255))
-        canvas_sprite = SimpleNamespace(
-            pixels_across=2,
-            pixels_tall=2,
-            pixel_width=8,
-            pixel_height=8,
-            image=image,
-            parent_scene=None,
+        canvas_sprite = _golden_canvas(
+            pixels_across=2, pixels_tall=2, pixel_width=8, pixel_height=8
         )
+        assert canvas_sprite.parent_scene is None
+        image = canvas_sprite.image
+        image.fill((1, 2, 3, 255))
         renderer = AnimatedCanvasRenderer(canvas_sprite)
 
         renderer._draw_controller_indicators_only([RED, GREEN, BLUE, MAGENTA])
