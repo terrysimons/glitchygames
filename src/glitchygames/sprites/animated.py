@@ -2981,8 +2981,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         sprite_needs_alpha = self._sprite_uses_per_pixel_alpha()
 
         # The key (writes_as_transparency_key) takes the block glyph, declared whether or not a
-        # pixel uses it; new colors never take it (it is outside SPRITE_GLYPHS too)
-        key_glyph = self._transparency_key_glyph()
+        # pixel uses it; new colors never take it (it is outside SPRITE_GLYPHS too). No loaded
+        # palette gives the block glyph to another color: the loader moves such a color to a free
+        # glyph, and the schema refuses a file where it cannot
+        key_glyph = TRANSPARENCY_KEY_GLYPH
         color_map[TRANSPARENCY_KEY_COLOR] = key_glyph
         used_chars.add(key_glyph)
 
@@ -3016,25 +3018,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             char_index += 1
 
         return color_map
-
-    def _transparency_key_glyph(self: Self) -> str:
-        """Return the glyph the transparency key is written with: always the block glyph.
-
-        Returns:
-            ``TRANSPARENCY_KEY_GLYPH``.
-
-        Raises:
-            ValueError: If the sprite's palette gives the block glyph to another color.
-
-        """
-        block_color = self._color_map.get(TRANSPARENCY_KEY_GLYPH)
-        if block_color is not None and block_color != TRANSPARENCY_KEY_COLOR:
-            msg = (
-                f'{self.name}: the block glyph is a color here, but it is kept for the '
-                'transparency key; give that color another glyph first'
-            )
-            raise ValueError(msg)
-        return TRANSPARENCY_KEY_GLYPH
 
     def _kept_rows_by_frame(
         self: Self,

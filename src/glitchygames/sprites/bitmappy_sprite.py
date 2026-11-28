@@ -349,30 +349,29 @@ class BitmappySprite(Sprite):
         rows = list(normalized.rows)
         self.log.debug('Total rows processed: %s', len(rows))
 
-        # Get color definitions
+        # Get color definitions (the load's key repair always declares [colors])
         color_map: dict[str, Any] = {}
-        if 'colors' in data:
-            for color_key, color_data in data['colors'].items():
-                red = color_data['red']
-                green = color_data['green']
-                blue = color_data['blue']
-                if color_key == PADDING_GLYPH:
-                    # normalize_pixel_rows pads with it, so it can't be a color
-                    continue
-                # Alpha kept: since version 2 only alpha 0 hides, so the key (alpha 0) must stay
-                # the key and opaque magenta a color
-                color_map[str(color_key)] = (
-                    (red, green, blue, color_data['alpha'])
-                    if 'alpha' in color_data
-                    else (red, green, blue)
-                )
-                self.log.debug(
-                    "Color map entry: '%s' -> RGB(%s, %s, %s)",
-                    color_key,
-                    red,
-                    green,
-                    blue,
-                )
+        for color_key, color_data in data['colors'].items():
+            red = color_data['red']
+            green = color_data['green']
+            blue = color_data['blue']
+            if color_key == PADDING_GLYPH:
+                # normalize_pixel_rows pads with it, so it can't be a color
+                continue
+            # Alpha kept: since version 2 only alpha 0 hides, so the key (alpha 0) must stay
+            # the key and opaque magenta a color
+            color_map[str(color_key)] = (
+                (red, green, blue, color_data['alpha'])
+                if 'alpha' in color_data
+                else (red, green, blue)
+            )
+            self.log.debug(
+                "Color map entry: '%s' -> RGB(%s, %s, %s)",
+                color_key,
+                red,
+                green,
+                blue,
+            )
 
         # A padded pixel draws as the transparency key, as in AnimatedSprite
         color_map[PADDING_GLYPH] = TRANSPARENCY_KEY_COLOR

@@ -2977,7 +2977,7 @@ below.**
 - **How hand-made files are converted: by text, not by load-and-save** (round 2 N6; the controller
   asked for a choice). A load and save would rewrite line ends, pad ragged rows, drop comments,
   and, worse, write `.` straight back: the writer keeps a palette's remembered magenta glyph and a
-  frame's loaded rows glyph for glyph (`_transparency_key_glyph`, `_kept_rows_by_frame`), so
+  frame's loaded rows glyph for glyph (the block glyph, `_kept_rows_by_frame`), so
   load-and-save cannot convert the key until the load-time normalization exists, which belongs to
   the version 2 work. A text conversion changes exactly the intended bytes and is reviewed as a
   diff: the command (proposal: `uv run python -m scripts.convert_sprites_to_current_format

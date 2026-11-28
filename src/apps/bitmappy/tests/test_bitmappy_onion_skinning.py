@@ -337,6 +337,13 @@ class _Frames:
         return {'walk': self.walk}
 
 
+class _Animations:
+    """A stand-in edited sprite whose animations can come and go (deleted, brought back)."""
+
+    def __init__(self, **animations: list[object]) -> None:
+        self.animations: dict[str, list[object]] = dict(animations)
+
+
 def _following_manager(*, count: int, marked: set[int]) -> tuple[OnionSkinningManager, _Frames]:
     """Return a manager following a stand-in sprite's frames, the given frames marked by hand."""
     manager = switched_on_manager()
@@ -407,6 +414,31 @@ class TestMarksFollowTheirFrames:
         )
 
         assert _marked(manager) == {2, 3, 4}
+
+    def test_a_mark_set_before_its_animation_is_back_stays_on_its_index(self):
+        """An animation deleted and brought back (undo): marks set meanwhile keep their index.
+
+        Once the frames are there, the marks follow them like any other.
+        """
+        manager = switched_on_manager()
+        sprite = _Animations(walk=[object(), object()])
+        manager.follow_frames(source=sprite)
+        manager.toggle_frame_onion_skinning('run', 1)
+
+        sprite.animations['run'] = [object() for _ in range(3)]
+        marked_when_back = manager.get_animation_onion_state('run')
+        sprite.animations['run'].insert(0, object())
+
+        assert marked_when_back == {1: True}
+        assert manager.get_animation_onion_state('run') == {0: False, 1: False, 2: True, 3: False}
+
+    def test_default_marks_for_an_animation_not_in_the_sprite_are_kept(self):
+        """Marks set (as a load does) for an animation the sprite lacks are kept, by index."""
+        manager, _frames = _following_manager(count=2, marked=set())
+
+        manager.set_animation_onion_state('run', {0: True, 2: True})
+
+        assert manager.get_animation_onion_state('run') == {0: True, 2: True}
 
     def test_a_manager_following_no_sprite_keeps_marks_by_index(self):
         """Without follow_frames (no edited sprite) marks stay where they were set."""

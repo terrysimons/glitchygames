@@ -882,10 +882,9 @@ class AIManager:
         canvas.request_redraw()
 
         # Also force a scene update to ensure everything is redrawn
-        if hasattr(self.editor, 'all_sprites'):
-            for sprite in list(self.editor.all_sprites):
-                if hasattr(sprite, 'dirty'):
-                    sprite.dirty = 1
+        for sprite in list(self.editor.all_sprites):
+            if hasattr(sprite, 'dirty'):
+                sprite.dirty = 1
 
         self.log.info('AI static sprite loaded successfully into animated canvas')
 

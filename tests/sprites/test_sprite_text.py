@@ -103,6 +103,39 @@ green = 0
 blue = 255
 """
 
+# A version 2 file with a second glyph, '.', declared as the key color beside the block glyph
+SECOND_KEY_GLYPH_TEXT = """\
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "second key"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+pixels = \"\"\"
+.a
+a█
+\"\"\"
+
+[colors."."]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors.a]
+red = 10
+green = 20
+blue = 30
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+"""
+
 # A palette entry no pixel uses: x, translucent, between the two used colors
 UNUSED_COLOR_TEXT = """\
 [sprite]
@@ -1157,6 +1190,23 @@ def test_a_moved_frame_alone_never_writes_a_glyph_its_palette_lacks():
         (0, 0, 0),
         (255, 0, 255),
     ]
+
+
+def test_a_second_glyph_loaded_as_the_key_is_saved_as_the_block_glyph():
+    """Version 2 writes the key with the block glyph alone: a '.' loaded as the key is not kept.
+
+    Its frame is written by color, so every transparent pixel is saved as the block glyph and the
+    reloaded sprite draws the same pixels.
+    """
+    sprite = sprite_from_text(text=SECOND_KEY_GLYPH_TEXT, source_name='second key')
+
+    document = saved_document(sprite=sprite)
+    reloaded = sprite_from_text(text=sprite_to_text(sprite=sprite), source_name='saved')
+
+    assert document['sprite']['pixels'] == '\u2588a\na\u2588\n'
+    assert only_animation_frames(reloaded)[0].get_pixel_data() == (
+        only_animation_frames(sprite)[0].get_pixel_data()
+    )
 
 
 def test_magenta_in_a_frame_that_keeps_its_rows_takes_no_glyph_in_the_color_map():

@@ -33,7 +33,7 @@ from .pixel_ops import brush_color_for
 from .pixel_sprite import BitmapPixelSprite
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from bitmappy.editor import BitmapEditorScene
     from glitchygames import events
@@ -113,6 +113,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Parent scene reference, set externally after construction
         self.parent_scene: BitmapEditorScene | None = None
+        # Called with each loaded sprite when the canvas has no parent scene; the editor sets
+        # it to its film strip coordinator's on_sprite_loaded
+        self.on_sprite_loaded: Callable[[AnimatedSprite], None] | None = None
 
         # Initialize sprite data and frame management
         self._initialize_sprite_data(animated_sprite)
@@ -1584,10 +1587,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.log.debug('Calling parent scene _on_sprite_loaded')
             LOG.debug('DEBUG: Calling parent scene _on_sprite_loaded')
             self.parent_scene.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
-        elif hasattr(self, 'on_sprite_loaded') and self.on_sprite_loaded:  # type: ignore[attr-defined]
+        elif hasattr(self, 'on_sprite_loaded') and self.on_sprite_loaded:
             self.log.debug('Calling on_sprite_loaded callback')
             LOG.debug('DEBUG: Calling on_sprite_loaded callback')
-            self.on_sprite_loaded(loaded_sprite)  # type: ignore[attr-defined] # ty: ignore[not-callable]
+            self.on_sprite_loaded(loaded_sprite)
         else:
             LOG.debug(
                 'DEBUG: No callback found - hasattr(parent_scene):'

@@ -485,6 +485,20 @@ def test_a_sprite_without_pixels_or_animations_splits_into_one_empty_sprite():
     assert only['colors'] == {'█': KEY_ENTRY}
 
 
+def test_a_version_2_sprite_without_colors_splits_and_each_frame_declares_the_key():
+    """A current-version text may omit [colors] (no upgrade adds it): its frames get the key."""
+    text = (
+        '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+        '[sprite]\nname = "bare"\npixels = """\n\u2588\u2588\n"""\n'
+    )
+    assert 'colors' not in parse_sprite_toml(text=text, source_name='bare')
+
+    (only,) = split_documents(text)
+
+    assert only['sprite']['pixels'] == '\u2588\u2588\n'
+    assert only['colors'] == {'\u2588': KEY_ENTRY}
+
+
 def test_an_animation_with_no_frames_gives_no_sprites():
     """Only frames are split: an animation without any contributes nothing."""
     assert split_sprite_text(text='[sprite]\nname = "x"\n[[animation]]\nnamespace = "a"\n') == []

@@ -292,12 +292,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Set up film strips after canvas is ready
         self.film_strip_coordinator.setup_film_strips()
 
-        # Set up callback for when sprites are loaded
-        if hasattr(self, 'canvas') and self.canvas:
-            # Set up the callback on the canvas to call the main scene
-            self.canvas.on_sprite_loaded = self.film_strip_coordinator.on_sprite_loaded  # type: ignore[attr-defined] # ty: ignore[invalid-assignment]
-            self.log.debug('Set up on_sprite_loaded callback for canvas')
-            LOG.debug('DEBUG: Set up on_sprite_loaded callback for canvas')
+        # Set up callback for when sprites are loaded (setup_canvas always made the canvas)
+        self.canvas.on_sprite_loaded = self.film_strip_coordinator.on_sprite_loaded
+        self.log.debug('Set up on_sprite_loaded callback for canvas')
 
         # Controller selection will be initialized when START button is pressed
 
@@ -986,8 +983,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # A canvas change asked for after the canvas updated (the steps above) is repainted
         # now, before the frame is drawn, so it shows in its own frame
-        if hasattr(self, 'canvas') and self.canvas:
-            self.canvas.repaint_if_requested()
+        self.canvas.repaint_if_requested()
 
     def _cleanup_voice_recognition(self) -> None:
         """Clean up voice recognition resources.

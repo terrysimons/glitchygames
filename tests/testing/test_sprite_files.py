@@ -572,8 +572,11 @@ class TestSaveKeepsTheParsedDocument:
         sprite_files.check_save_keeps_the_parsed_document(sprite_file=sprite_file)
 
     def test_a_document_without_colors_is_compared_as_it_is(self, tmp_path, mocker):
-        """A document with no [colors] table has no alpha to set aside."""
-        text = '[sprite]\nname = "none"\n'
+        """A document with no [colors] table has no alpha to set aside.
+
+        Current version: an older or header-less text would gain [colors] in its upgrade.
+        """
+        text = '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "none"\n'
         sprite_file = write_sprite(directory=tmp_path, name='none.toml', text=text)
         mocker.patch.object(sprite_files, 'sprite_from_text')
         mocker.patch.object(sprite_files, 'sprite_to_text', return_value=text)
@@ -940,11 +943,12 @@ class TestNoKeyStandIn:
 
     def test_a_glyph_drawn_only_as_whole_frames_of_magenta_is_visible_magenta(self, tmp_path):
         """colors.toml frame 4: a frame all of B, a color demo the owner wants drawn."""
+        # Version 1: version 2 reads any opaque magenta as a color and skips the search
         text = clean_sprite_with(
             old='a█\n█a\n"""',
             new='BB\nBB\n"""',
             extra=EXTRA_COLOR.format(glyph='B', red=255, green=0, blue=255),
-        )
+        ).replace('version = 2', 'version = 1', 1)
         sprite_file = write_sprite(directory=tmp_path, name='colors.toml', text=text)
 
         sprite_files.check_no_key_stand_in(sprite_file=sprite_file)
@@ -1113,6 +1117,18 @@ class TestTextIsInTheWritersLayout:
             (2, '#a'),
             (3, quotes),
             (5, 'loop = true'),
+            (6, ''),
+        ]
+
+    def test_the_other_quotes_inside_a_string_do_not_close_it(self):
+        """Three single quotes inside a triple-double-quoted string are text, not its end."""
+        text = 'pixels = """\n\'\'\'\n# still pixels\n"""\n# gone\n'
+
+        assert sprite_files.lines_without_comment_lines(text=text) == [
+            (1, 'pixels = """'),
+            (2, "'''"),
+            (3, '# still pixels'),
+            (4, '"""'),
             (6, ''),
         ]
 

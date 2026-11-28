@@ -1163,8 +1163,8 @@ def _new_file_text(*, data: Mapping[str, Any], version: int = CURRENT_SPRITE_FOR
     if 'sprite' in data:
         lines.append(_sprite_section(sprite=data['sprite']))
     lines.extend(_animation_section(animation=animation) for animation in data.get('animation', []))
-    if 'colors' in data:
-        lines.append(_colors_section(colors=data['colors']))
+    # Always there: the writer's key repair declares [colors] (_with_what_every_file_declares)
+    lines.append(_colors_section(colors=data['colors']))
     for transition in data.get('transition', []):
         lines.extend((
             '\n[[transition]]\n',
