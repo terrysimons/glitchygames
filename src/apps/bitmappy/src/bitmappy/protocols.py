@@ -299,6 +299,27 @@ class WorkerQueue[ItemT](Protocol):
         ...
 
 
+class FrameCanvas(Protocol):
+    """What a film strip sprite needs of its canvas: its size, and showing a frame.
+
+    AnimatedCanvasSprite satisfies it.
+    """
+
+    @property
+    def pixels_across(self) -> int:
+        """The canvas's width in pixels."""
+        ...
+
+    @property
+    def pixels_tall(self) -> int:
+        """The canvas's height in pixels."""
+        ...
+
+    def show_frame(self, animation: str, frame: int, /) -> None:
+        """Show a frame of an animation on the canvas."""
+        ...
+
+
 class QueueReader[ItemT](Protocol):
     """Where the AI worker takes its requests from: a queue's blocking get.
 

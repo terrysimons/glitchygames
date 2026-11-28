@@ -73,7 +73,7 @@ def screen_center_of_frame(sprite: FilmStripSprite, frame_index: int) -> tuple[i
     """
     assert sprite.film_strip_widget is not None
     frame_rect = sprite.film_strip_widget.frame_layouts['idle', frame_index]
-    return (sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery)
+    return (int(sprite.rect.x + frame_rect.centerx), int(sprite.rect.y + frame_rect.centery))
 
 
 def drawn_thumbnail_color(sprite: FilmStripSprite, frame_index: int) -> tuple[int, int, int]:
@@ -85,7 +85,8 @@ def drawn_thumbnail_color(sprite: FilmStripSprite, frame_index: int) -> tuple[in
     """
     assert sprite.film_strip_widget is not None
     frame_rect = sprite.film_strip_widget.frame_layouts['idle', frame_index]
-    return tuple(sprite.image.get_at(frame_rect.center))[:3]
+    red, green, blue, _alpha = sprite.image.get_at(frame_rect.center)
+    return (red, green, blue)
 
 
 class TestFilmStripSprite:
@@ -157,7 +158,7 @@ class TestFilmStripSprite:
         widget = sprite.film_strip_widget
         assert widget is not None
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event((500, 500)))
 
@@ -201,7 +202,7 @@ class TestFilmStripSprite:
         sprite = FilmStripSprite(film_strip_widget)
         canvas = RecordingCanvas()
 
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         assert sprite.parent_canvas is canvas
 
@@ -209,7 +210,7 @@ class TestFilmStripSprite:
         """Test that clicking a frame shows it on the parent canvas."""
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event(screen_center_of_frame(sprite, 0)))
 
@@ -224,13 +225,13 @@ class TestFilmStripSprite:
         widget = sprite.film_strip_widget
         assert widget is not None
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
         label_rect = widget.animation_layouts['idle']
 
         sprite.on_left_mouse_button_down_event(
             left_click_event((
-                sprite.rect.x + label_rect.centerx,
-                sprite.rect.y + label_rect.centery,
+                int(sprite.rect.x + label_rect.centerx),
+                int(sprite.rect.y + label_rect.centery),
             )),
         )
 
@@ -263,7 +264,7 @@ class TestFilmStripSprite:
         """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)  # type: ignore[arg-type]
+        sprite.set_parent_canvas(canvas)
 
         sprite.on_left_mouse_button_down_event(left_click_event(screen_center_of_frame(sprite, 2)))
 
@@ -663,15 +664,17 @@ class TestFilmStripSpriteCanvasDimensions:
     def test_parent_scene_canvas_size_is_used_without_a_parent_canvas(
         self,
         real_film_strip_sprite,
+        bitmap_editor,
     ):
-        """Without a parent canvas, the parent scene's canvas size is used."""
+        """Without a parent canvas, the parent scene's (the real editor's) canvas size is used."""
         sprite = real_film_strip_sprite
-        sprite.parent_canvas = None  # type: ignore[assignment]
-        parent_scene = RecordingParentScene()
-        parent_scene.canvas = RecordingCanvas(pixels_across=7, pixels_tall=8)  # type: ignore[attr-defined]
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
+        sprite.parent_canvas = None
+        sprite.parent_scene = bitmap_editor
 
-        assert sprite._get_canvas_dimensions() == (7, 8)
+        assert sprite._get_canvas_dimensions() == (
+            bitmap_editor.canvas.pixels_across,
+            bitmap_editor.canvas.pixels_tall,
+        )
 
     def test_default_size_is_32_by_32(self, real_film_strip_sprite):
         """With no canvas anywhere, the size is 32x32."""

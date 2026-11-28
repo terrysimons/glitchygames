@@ -16,8 +16,8 @@ from .constants import LOG
 from .history.commands import FramePasteCommand
 
 if TYPE_CHECKING:
-    from bitmappy.animated_canvas import AnimatedCanvasSprite
     from bitmappy.editor import BitmapEditorScene
+    from bitmappy.protocols import FrameCanvas
     from glitchygames import events
     from glitchygames.sprites.animated import SpriteFrame
 
@@ -67,6 +67,8 @@ class FilmStripSprite(BitmappySprite):
         super().__init__(x=x, y=y, width=width, height=height, groups=groups)  # type: ignore[arg-type]
         self.film_strip_widget: FilmStripWidget | None = film_strip_widget
         self.parent_scene: BitmapEditorScene | None = None
+        # The canvas a frame click shows its frame on, once the editor sets it
+        self.parent_canvas: FrameCanvas | None = None
         self.name = 'Film Strip'
 
         # Create initial surface with alpha support
@@ -147,7 +149,7 @@ class FilmStripSprite(BitmappySprite):
                 LOG.debug(f'FilmStripSprite: Loading frame {frame_idx} of animation {animation}')
 
                 # Notify the canvas to change frame
-                if hasattr(self, 'parent_canvas') and self.parent_canvas:
+                if self.parent_canvas is not None:
                     self.parent_canvas.show_frame(animation, frame_idx)
 
                 # Notify the parent scene about the selection change
@@ -457,7 +459,7 @@ class FilmStripSprite(BitmappySprite):
 
         return red, green, blue, alpha
 
-    def set_parent_canvas(self, canvas: AnimatedCanvasSprite) -> None:
+    def set_parent_canvas(self, canvas: FrameCanvas) -> None:
         """Set the parent canvas for frame changes."""
         self.parent_canvas = canvas
 
@@ -625,7 +627,7 @@ class FilmStripSprite(BitmappySprite):
             Tuple of (width, height) for the canvas.
 
         """
-        if hasattr(self, 'parent_canvas') and self.parent_canvas:
+        if self.parent_canvas is not None:
             return self.parent_canvas.pixels_across, self.parent_canvas.pixels_tall
         if (
             hasattr(self, 'parent_scene')
