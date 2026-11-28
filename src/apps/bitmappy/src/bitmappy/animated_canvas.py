@@ -1144,32 +1144,23 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _submit_drag_pixel_changes_to_undo(self) -> None:
         """Submit batched drag pixel changes to the undo/redo system."""
-        if not (
-            hasattr(self, 'parent_scene')
-            and self.parent_scene
-            and hasattr(self.parent_scene, 'canvas_operation_tracker')
-            and not getattr(self.parent_scene, 'applying_undo_redo', False)
-        ):
-            return
-
-        if not self._drag_pixels:
+        # No editor while the canvas is built; an undo or redo being applied records nothing
+        parent_scene = self.parent_scene
+        if parent_scene is None or parent_scene.applying_undo_redo or not self._drag_pixels:
             return
 
         # Merge into the pending changes dict the click's pixel went into (through
         # canvas_interface.set_pixel_at), keeping each pixel's first old colour, so the click
         # and the drag become one stroke. The scene's submit takes the dict and drops the list
         # when the dict holds anything, so changes added to the list were lost (BUGS.md #101)
-        if not hasattr(self.parent_scene, 'current_pixel_changes_dict'):
-            self.parent_scene.current_pixel_changes_dict = {}
-        pending_changes = self.parent_scene.current_pixel_changes_dict
+        pending_changes = parent_scene.current_pixel_changes_dict
         for pixel_key, (x, y, drag_old_color, new_color) in self._drag_pixels.items():
             first_old_color = (
                 pending_changes[pixel_key][2] if pixel_key in pending_changes else drag_old_color
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
 
-        if hasattr(self.parent_scene, '_submit_pixel_changes_if_ready'):
-            self.parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
+        parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
 
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""

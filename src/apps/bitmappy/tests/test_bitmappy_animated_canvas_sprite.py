@@ -1109,6 +1109,13 @@ class ParentSceneStandIn:
         self.selection_recording_paused = False
         # True while an undo or redo is applied (BitmapEditorScene.applying_undo_redo)
         self.applying_undo_redo = False
+        # The editor's pending pixel changes and how many times they were submitted
+        self.current_pixel_changes_dict: dict[tuple[int, int], tuple[object, ...]] = {}
+        self.pixel_change_submits = 0
+
+    def _submit_pixel_changes_if_ready(self) -> None:
+        """Count a submit of the pending pixel changes (the editor makes them an undo step)."""
+        self.pixel_change_submits += 1
 
     def _update_ai_sprite_position(self) -> None:
         """Count AI sprite position updates."""
