@@ -14,6 +14,7 @@ import pytest
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from glitchygames.checks import required
 
 LOG = logging.getLogger(__name__)
 
@@ -94,9 +95,9 @@ class TestControllerHotplugEdgeCases:
         """Test controller disconnection during active operations."""
         # Set up controller
         self.manager._handle_controller_connect(0)
-        controller_id = self.manager.assign_controller(0)
-        self.controller_selections[controller_id] = ControllerSelection(controller_id, 0)  # type: ignore[arg-type]
-        self.controller_selections[controller_id].activate()  # type: ignore[arg-type]
+        controller_id = required(self.manager.assign_controller(0), what='the assigned slot')
+        self.controller_selections[controller_id] = ControllerSelection(controller_id, 0)
+        self.controller_selections[controller_id].activate()
         self.manager.activate_controller(0)
 
         # Start operations
