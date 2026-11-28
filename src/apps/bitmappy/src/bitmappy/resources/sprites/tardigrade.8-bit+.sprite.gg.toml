@@ -1,0 +1,140 @@
+[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "tardigrade"
+description = """A tardigrade (water bear) walking left: a plump, segmented body, a blunt
+head with its mouth tube, four stubby legs with hooked claws and a green gut full of the
+algae it ate. Animation: walk (alternate legs lift)."""
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+
+[[animation]]
+namespace = "walk"
+frame_interval = 0.25
+loop = true
+
+[[animation.frame]]
+namespace = "walk"
+frame_index = 0
+pixels = """
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+███████████████KKKK█████████████
+█████████KKKKKKbbbdKKKKKK███████
+███████KKcdbbdcbbbbcbbbdcK██████
+███KKKKbbcbbbbcbbdbcdbbbcbKK████
+██KbebdbbcbbbbhgghghbbbbcbbbKK██
+██KbbbbbbchghghggggggggbcdbbbK██
+█obbbbbbbggggggggggghhggcbbbbK██
+█obbbbbbbchgggghhghhgggbcbbbbK██
+██KdbbbbbcdbbbggggggbbbbcbbbbK██
+██KKbbbbbcbbbbcbbbdcbbbbcbbbbK██
+████KKbdbcKbbbcKbbbcKddbcKKbK███
+██████KbbK█KbbK█KbbK█KbbK██KbK██
+██████KbbK█KbbK█KbbK█KbdK███KKK█
+██████KKK██KbbK█KKK██KbbK███K█K█
+██████K█K██KKK██K█K██KKK████████
+███████████K█K███████K█K████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+"""
+
+[[animation.frame]]
+namespace = "walk"
+frame_index = 1
+pixels = """
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+███████████████KKKK█████████████
+█████████KKKKKKbbbdKKKKKK███████
+███████KKcdbbdcbbbbcbbbdcK██████
+███KKKKbbcbbbbcbbdbcdbbbcbKK████
+██KbebdbbcbbbbhgghghbbbbcbbbKK██
+██KbbbbbbchghghggggggggbcdbbbK██
+█obbbbbbbggggggggggghhggcbbbbK██
+█obbbbbbbchgggghhghhgggbcbbbbK██
+██KdbbbbbcdbbbggggggbbbbcbbbbK██
+██KKbbbbbcbbbbcbbbdcbbbbcbbbbK██
+████KKbdbcKbbbcKbbbcKddbcKKbK███
+██████KbbK█KbbK█KbbK█KbbK██KbK██
+██████KbbK█KbbK█KbbK█KbdK███KbK█
+██████KbbK█KKK██KbbK█KKK█████KKK
+██████KKK██K█K██KKK██K█K█████K█K
+██████K█K███████K█K█████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+████████████████████████████████
+"""
+
+[colors]
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors."K"]
+red = 46
+green = 30
+blue = 26
+
+[colors."b"]
+red = 222
+green = 184
+blue = 136
+
+[colors."c"]
+red = 184
+green = 140
+blue = 98
+
+[colors."d"]
+red = 204
+green = 162
+blue = 116
+
+[colors."e"]
+red = 24
+green = 16
+blue = 16
+
+[colors."g"]
+red = 116
+green = 148
+blue = 70
+
+[colors."h"]
+red = 88
+green = 118
+blue = 52
+
+[colors."o"]
+red = 110
+green = 58
+blue = 56
+
