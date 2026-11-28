@@ -12,6 +12,7 @@ Covers uncovered regions including:
 
 import argparse
 import logging
+import re
 import time
 import tomllib
 from pathlib import Path
@@ -4558,3 +4559,52 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert 'too large' in message
             assert 'e.g. 32x32' in message
             assert _debug_box_screen_digest(editor) != before
+
+
+# How Bitmappy's code names the editor where it looks an attribute up by string
+EDITOR_NAMED_AS = (
+    r'self\.editor|self\.handler\.editor|self\.widget\.parent_scene'
+    r'|self\.canvas_sprite\.parent_scene|self\.parent_scene|editor|parent_scene|scene'
+)
+ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    rf"(?:hasattr|getattr)\(\s*(?:{EDITOR_NAMED_AS})\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+
+
+def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
+    """Each attribute name Bitmappy's source looks up on the editor by string, with its places.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    package = Path(bitmappy.__file__).parent
+    found: dict[str, list[str]] = {}
+    for source in sorted(package.rglob('*.py')):
+        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
+            for name in ATTRIBUTE_LOOKED_UP_BY_NAME.findall(line):
+                found.setdefault(name, []).append(f'{source.name}:{number}')
+    return found
+
+
+class TestEveryEditorAttributeLookedUpByNameExists:
+    """What Bitmappy's code looks up on the editor by name, the real editor has.
+
+    The class of bug: state looked for on the editor that lives elsewhere, so the lookup is
+    always false and the branch never runs (controller_drags, on the controller handler, made a
+    controller drag two undo steps; BUGS.md #178 item 22, applying_undo_redo on the handler).
+    A test's stand-in editor given the attribute hides it; the real editor shows it.
+    """
+
+    def test_the_source_has_lookups_to_check(self):
+        """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
+        assert len(_editor_attributes_looked_up_by_name()) >= 20
+
+    def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
+        missing = {
+            name: places
+            for name, places in _editor_attributes_looked_up_by_name().items()
+            if not hasattr(bitmap_editor, name)
+        }
+
+        assert missing == {}

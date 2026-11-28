@@ -664,31 +664,26 @@ class TestAnimatedCanvasInterfaceIsControllerDragActive:
         interface = AnimatedCanvasInterface(canvas_sprite)
         assert interface._is_controller_drag_active() is False
 
-    def test_no_controller_drags(self, mocker):
-        """Test returns False when no controller_drags attribute."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.animated_sprite
-        del canvas_sprite.parent_scene.controller_drags
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_no_controller_drags(self, bitmap_editor):
+        """With no drag on the editor's controller handler, no drag is active."""
+        interface = bitmap_editor.canvas.canvas_interface
+
         assert interface._is_controller_drag_active() is False
 
-    def test_active_drag_with_pixels(self, mocker):
-        """Test returns True when controller has active drag with pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
-            0: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
+    def test_active_drag_with_pixels(self, bitmap_editor):
+        """A drag on the editor's controller handler that has painted is active."""
+        bitmap_editor.controller_handler.controller_drags[0] = {
+            'active': True,
+            'pixels_drawn': [(1, 2, RED, GREEN)],
         }
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is True
 
-    def test_active_drag_without_pixels(self, mocker):
-        """Test returns False when controller has active drag without pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {0: {'active': True, 'pixels_drawn': []}}
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is False
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
+
+    def test_active_drag_without_pixels(self, bitmap_editor):
+        """A drag that has not painted yet is active too: its first pixel is the drag's."""
+        bitmap_editor.controller_handler.controller_drags[0] = {'active': True, 'pixels_drawn': []}
+
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
 
 
 class TestAnimatedCanvasInterfaceSetCurrentFrame:
@@ -747,7 +742,6 @@ class TestCollectPixelChangeDictionaryTrimming:
         parent_scene.current_pixel_changes_dict = {
             (i, 0): (i, 0, MAGENTA, RED) for i in range(2001)
         }
-        parent_scene._pixel_changes_list_dirty = True
         canvas_sprite.parent_scene = parent_scene
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -773,7 +767,6 @@ class TestCollectPixelChangeDictionaryTrimming:
         parent_scene.current_pixel_changes_dict = {
             (1, 1): (1, 1, MAGENTA, RED),  # Existing entry
         }
-        parent_scene._pixel_changes_list_dirty = True
         canvas_sprite.parent_scene = parent_scene
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -2035,24 +2028,17 @@ class TestAnimatedCanvasInterfaceUpdateFramePixelData:
 class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
     """Test AnimatedCanvasInterface.set_pixel_at non-skip path."""
 
-    def test_set_pixel_at_with_controller_drag_active(self, mocker):
-        """Test set_pixel_at logs when controller drag is active."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        canvas_sprite.current_animation = 'idle'
-        canvas_sprite.current_frame = 0
-        canvas_sprite.parent_scene.controller_drags = {
-            0: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
+    def test_set_pixel_at_with_controller_drag_active(self, bitmap_editor):
+        """With a controller drag active, a pixel is set but left to the drag's own record."""
+        bitmap_editor.controller_handler.controller_drags[0] = {
+            'active': True,
+            'pixels_drawn': [(1, 2, RED, GREEN)],
         }
-        del canvas_sprite.animated_sprite
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface.set_pixel_at(0, 0, RED)
-        # Should still update pixel data even with drag active
-        assert canvas_sprite.pixels[0] == RED
+        bitmap_editor.canvas.canvas_interface.set_pixel_at(0, 0, RED)
+
+        assert tuple(bitmap_editor.canvas.pixels[0])[:3] == RED[:3]
+        assert bitmap_editor.current_pixel_changes_dict == {}
 
 
 class TestAnimatedCanvasInterfaceShouldTrackWithTracker:

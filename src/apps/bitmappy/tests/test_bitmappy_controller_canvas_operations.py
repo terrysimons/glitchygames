@@ -962,3 +962,80 @@ class TestControllerPaintColorInTheRealEditor:
         editor.controller_handler.canvas_paint_at_controller_position(CONTROLLER_ID)
 
         assert len(drag_info['pixels_drawn']) == 1
+
+
+# A stand-in controller's instance id (no real device: the manager is told about it)
+DRAG_INSTANCE = 12
+
+
+def _press_on_the_real_editor(editor, button: int, *, down: bool = True) -> None:
+    """Press or release a controller button through the real editor's handler."""
+    import pygame
+
+    from glitchygames.events import ControllerButtonEvent
+
+    handler = editor.controller_handler
+    if down:
+        handler.on_controller_button_down_event(
+            ControllerButtonEvent(
+                pygame.CONTROLLERBUTTONDOWN, instance_id=DRAG_INSTANCE, button=button
+            )
+        )
+    else:
+        handler.on_controller_button_up_event(
+            ControllerButtonEvent(
+                pygame.CONTROLLERBUTTONUP, instance_id=DRAG_INSTANCE, button=button
+            )
+        )
+
+
+class TestAControllerDragIsOneUndoStep:
+    """A controller's A-button drag on the canvas is one undo step, and leaves nothing pending.
+
+    The canvas interface looked for the drags on the editor (parent_scene.controller_drags), where
+    nothing puts them: they live on its controller handler. So it recorded the drag's pixels as
+    if they were the mouse's and left them pending, and the next submit made a second, duplicate
+    step (a Ctrl+Z that changed nothing).
+    """
+
+    @staticmethod
+    def _drag_three_pixels(editor) -> list:
+        import pygame
+
+        from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
+
+        manager = editor.multi_controller_manager
+        manager.controllers[DRAG_INSTANCE] = ControllerInfo(
+            controller_id=0, instance_id=DRAG_INSTANCE, status=ControllerStatus.CONNECTED
+        )
+        manager.last_scan_time = 0.0
+        _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B)
+        _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B, down=False)
+        editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        editor.mode_switcher.save_controller_position(0, (0, 0))
+        editor.apply_color(red=255, green=0, blue=0, alpha=255)
+        before = [tuple(pixel) for pixel in editor.canvas.pixels[:3]]
+
+        _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_A)
+        for _ in range(2):
+            editor.controller_handler.canvas._canvas_move_cursor(0, 1, 0)
+        _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_A, down=False)
+        assert [tuple(pixel)[:3] for pixel in editor.canvas.pixels[:3]] == [(255, 0, 0)] * 3
+        return before
+
+    def test_nothing_is_left_pending_after_the_drag(self, bitmap_editor):
+        self._drag_three_pixels(bitmap_editor)
+
+        assert bitmap_editor.current_pixel_changes_dict == {}
+
+    def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(self, bitmap_editor):
+        before = self._drag_three_pixels(bitmap_editor)
+        # What the next mouse stroke's release does: submit whatever is pending
+        bitmap_editor._submit_pixel_changes_if_ready()
+        frame = bitmap_editor.canvas.animated_sprite.animation_data[
+            bitmap_editor.canvas.current_animation
+        ][bitmap_editor.canvas.current_frame]
+
+        assert len(bitmap_editor.undo_redo_manager.frame_undo_stacks[frame]) == 1
+        bitmap_editor.handle_undo()
+        assert [tuple(pixel) for pixel in bitmap_editor.canvas.pixels[:3]] == before

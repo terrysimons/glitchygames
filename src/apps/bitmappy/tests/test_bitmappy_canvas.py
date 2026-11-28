@@ -465,26 +465,20 @@ class TestStaticCanvasInterfaceSetPixelAtDeeper:
 class TestAnimatedCanvasInterfaceControllerDragActiveDeeper:
     """Test _is_controller_drag_active with multiple controllers."""
 
-    def test_multiple_controllers_one_active(self, mocker):
-        """Test returns True when one of multiple controllers has active drag."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
+    def test_multiple_controllers_one_active(self, bitmap_editor):
+        """One of several controllers dragging (on the editor's handler) is a drag active."""
+        bitmap_editor.controller_handler.controller_drags.update({
             0: {'active': False, 'pixels_drawn': []},
             1: {'active': True, 'pixels_drawn': [(1, 2, RED, GREEN)]},
-        }
-        del canvas_sprite.animated_sprite
+        })
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is True
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is True
 
-    def test_all_controllers_inactive(self, mocker):
-        """Test returns False when all controllers are inactive."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.controller_drags = {
+    def test_all_controllers_inactive(self, bitmap_editor):
+        """Drags that have all ended are no drag active."""
+        bitmap_editor.controller_handler.controller_drags.update({
             0: {'active': False, 'pixels_drawn': []},
             1: {'active': False, 'pixels_drawn': []},
-        }
-        del canvas_sprite.animated_sprite
+        })
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert interface._is_controller_drag_active() is False
+        assert bitmap_editor.canvas.canvas_interface._is_controller_drag_active() is False

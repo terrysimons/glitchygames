@@ -159,10 +159,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     editor.controller_handler = ControllerEventHandler(editor)
     editor.mode_switcher.set_handler(editor.controller_handler)
-    # Controller handler code references self.editor.* for state
-    editor.controller_drags = editor.controller_handler.controller_drags
-    editor.canvas_continuous_movements = editor.controller_handler.canvas_continuous_movements
-    editor.slider_continuous_adjustments = editor.controller_handler.slider_continuous_adjustments
 
     # -- AI integration (extracted subsystem) --
     from bitmappy.ai_manager import AIManager

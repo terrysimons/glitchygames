@@ -265,8 +265,8 @@ class AnimatedCanvasInterface:
 
     def __init__(self, canvas_sprite: AnimatedCanvasSprite) -> None:
         """Initialize with a CanvasSprite instance."""
-        # Stays Any: typed, it exposes mismatches that need fixes of their own (a
-        # MockPixelEvent passed as a HashableEvent, the scene's missing controller_drags).
+        # Stays Any: typed, it exposes a mismatch that needs a fix of its own (a
+        # MockPixelEvent passed as a HashableEvent).
         self.canvas_sprite: Any = canvas_sprite
         # Set initial animation using sprite introspection
         if hasattr(canvas_sprite, 'animated_sprite') and canvas_sprite.animated_sprite:
@@ -460,25 +460,26 @@ class AnimatedCanvasInterface:
         return self.canvas_sprite.pixels[pixel_num]
 
     def _is_controller_drag_active(self) -> bool:
-        """Check if any controller has an active drag with pixels drawn.
+        """Check if any controller has an active drag: it records its own pixels for undo.
+
+        A drag records every pixel it paints, the first (painted as A goes down) included, and
+        submits them as one undo step when it ends, so the canvas interface records none of them.
+        (Leaving the first pixel to the canvas, as before, made it a second, duplicate step.)
 
         Returns:
-            True if a controller drag is active with drawn pixels.
+            True if a controller drag is active.
 
         """
-        if not (
-            hasattr(self.canvas_sprite, 'parent_scene')
-            and self.canvas_sprite.parent_scene
-            and hasattr(self.canvas_sprite.parent_scene, 'controller_drags')
-        ):
+        # The drags live on the editor's controller handler; the editor never had them, so
+        # reading them there was always False and every drag pixel was recorded twice
+        editor = self.canvas_sprite.parent_scene
+        if editor is None:
             return False
 
-        for controller_id, drag_info in self.canvas_sprite.parent_scene.controller_drags.items():
-            if drag_info.get('active', False) and len(drag_info.get('pixels_drawn', [])) > 0:
+        for controller_id, drag_info in editor.controller_handler.controller_drags.items():
+            if drag_info.get('active', False):
                 LOG.debug(
-                    'Controller drag active with pixels'
-                    ' for controller %s, skipping'
-                    ' canvas interface tracking',
+                    'Controller %s drag active, skipping canvas interface tracking',
                     controller_id,
                 )
                 return True
@@ -520,15 +521,8 @@ class AnimatedCanvasInterface:
             # New pixel change
             pixel_changes_dict[pixel_key] = (x, y, old_color, color)
 
-        # Convert dict to list format for compatibility (only when needed, not every time)
-        # We'll convert to list format when submitting, but keep dict for efficient updates
-        # Update the list periodically or convert on-demand
-        if not hasattr(parent_scene, '_pixel_changes_list_dirty'):
-            parent_scene._pixel_changes_list_dirty = True
-
-        # Only convert to list occasionally or when submitting
-        # - this avoids O(n) conversion every drag event
-        # The dict will be converted to list when _submit_pixel_changes_if_ready is called
+        # The dict becomes the undo step's list when _submit_pixel_changes_if_ready submits it,
+        # not on every drag event
 
         # Safety limit: If collection grows beyond 2000 unique pixels, trim oldest entries
         # (Unlikely with deduplication, but protects against edge cases)
