@@ -112,6 +112,14 @@ def test_a_block_glyph_that_is_not_exactly_the_key_is_refused(key):
         validate_sprite_file(data=data, source_name='f.toml')
 
 
+def test_a_backslash_glyph_is_refused():
+    r"""In pixel text \n is always a row break (the owner, 2026-11-28), so \ is never a glyph."""
+    data = _with(('colors', '\\'), {'red': 120, 'green': 60, 'blue': 20})
+
+    with pytest.raises(SpriteFileError, match=r'f\.toml: .*backslash .*never a glyph'):
+        validate_sprite_file(data=data, source_name='f.toml')
+
+
 def test_opaque_magenta_on_another_glyph_and_a_transparent_color_of_its_own_pass():
     """Opaque magenta is a color in version 2, and a non-key alpha-0 color is allowed."""
     data = _with(('colors', 'B'), {'red': 255, 'green': 0, 'blue': 255, 'alpha': 255})

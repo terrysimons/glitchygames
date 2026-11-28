@@ -11,7 +11,6 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE
 from glitchygames.sprites.sprite_toml import TRANSPARENCY_KEY_GLYPH
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
-from .toml_processing import normalize_toml_data
 from .training_library import TRAINING_FORMAT
 
 
@@ -56,8 +55,6 @@ def parse_toml_sprite_data(config_file: Path) -> tuple[dict[str, Any], dict[str,
     config_data = parse_sprite_toml(
         text=config_file.read_text(encoding='utf-8'), source_name=str(config_file)
     )
-
-    config_data = normalize_toml_data(config_data)
 
     sprite_data = {
         'name': config_data.get('sprite', {}).get('name', 'Unknown'),

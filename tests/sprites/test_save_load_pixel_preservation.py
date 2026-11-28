@@ -5,7 +5,10 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from glitchygames.sprites.animated import AnimatedSprite, toml_pixel_block
+from glitchygames.sprites.sprite_file_schema import SpriteFileError
 from glitchygames.sprites.sprite_toml import sprite_header_text
 
 
@@ -793,16 +796,14 @@ class TestSaveLoadPixelPreservation:
                     temp_path.unlink()
 
 
-# Glyphs that TOML gives meaning to inside a """ string. Written escaped here, as a file must
-# write them: '\\' is a backslash glyph and '\"' a quote glyph
+# The glyph TOML gives meaning to inside a """ string, written escaped here as a file must write
+# it: '\"' is a quote glyph. (The backslash is never a glyph: sprite_file_schema rule 6.)
 ESCAPE_GLYPH_COLORS_TOML = (
-    '[colors."\\\\"]\nred = 200\ngreen = 10\nblue = 10\n\n'
     '[colors."\\""]\nred = 10\ngreen = 200\nblue = 10\n\n'
     '[colors."b"]\nred = 10\ngreen = 10\nblue = 200\n'
 )
-# Rows: 'b\' (ends in a backslash glyph, which unescaped joins the next row), 'bbb',
-# '"""' (three quote glyphs, which unescaped end the string)
-ESCAPE_GLYPH_ROWS_TOML = 'b\\\\\nbbb\n\\"\\"\\"\n'
+# Rows: 'b"', 'bbb', '"""' (three quote glyphs, which unescaped end the string)
+ESCAPE_GLYPH_ROWS_TOML = 'b\\"\nbbb\n\\"\\"\\"\n'
 
 
 class TestPixelRowsSurviveTomlEscapes:
@@ -819,8 +820,21 @@ class TestPixelRowsSurviveTomlEscapes:
         original.save(str(saved_file), 'toml')
         return original, AnimatedSprite(str(saved_file))
 
-    def test_backslash_glyph_round_trips(self, tmp_path):
-        """An animated sprite with a row ending in a backslash glyph saves and reloads as is."""
+    def test_a_backslash_glyph_is_refused_at_load(self, tmp_path):
+        """A palette giving a color to the backslash is refused (sprite_file_schema rule 6)."""
+        sprite_file = tmp_path / 'backslash.toml'
+        sprite_file.write_text(
+            '[sprite]\nname = "slash"\npixels = """\nb\\\\\n"""\n\n'
+            '[colors."\\\\"]\nred = 200\ngreen = 10\nblue = 10\n\n'
+            '[colors."b"]\nred = 10\ngreen = 10\nblue = 200\n',
+            encoding='utf-8',
+        )
+
+        with pytest.raises(SpriteFileError, match='the backslash is never a glyph'):
+            AnimatedSprite(str(sprite_file))
+
+    def test_an_animated_sprite_with_quote_glyphs_round_trips(self, tmp_path):
+        """An animated sprite whose rows hold escaped quote glyphs saves and reloads as is."""
         frame = (
             f'[[animation.frame]]\nframe_index = 0\npixels = """\n{ESCAPE_GLYPH_ROWS_TOML}"""\n\n'
         )

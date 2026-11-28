@@ -65,7 +65,6 @@ from .constants import (
 )
 from .models import AIRequest, AIRequestState, AIResponse
 from .toml_processing import (
-    normalize_toml_data,
     sprite_text_from_pixels,
 )
 from .training_library import TRAINING_FORMAT, ai_training_library
@@ -747,9 +746,9 @@ class AIManager:
     def _read_ai_reply(self, cleaned_content: str) -> dict[str, Any]:
         """Read an AI reply with the engine's one reader, logging what it repaired.
 
-        A key given twice and a color written as one string or list are repaired and reported
-        (``sprite_toml.parse_sprite_toml_with_repairs``); escaped newlines in pixel strings become
-        newlines (``normalize_toml_data``). Text that is not TOML is a ValueError from the reader.
+        A key given twice, escaped newlines in pixel strings and a color written as one string or
+        list are repaired and reported (``sprite_toml.parse_sprite_toml_with_repairs``). Text that
+        is not TOML is a ValueError from the reader.
 
         Returns:
             The reply's document at the current version.
@@ -762,7 +761,7 @@ class AIManager:
             self.log.warning(
                 'AI response repaired on load: %s', '; '.join(text_repairs + color_repairs)
             )
-        return normalize_toml_data(data)
+        return data
 
     def _construct_toml_with_preserved_formatting(self, data: dict[str, Any]) -> str:
         """Write an AI response's parsed document back as text, through the engine's one writer.

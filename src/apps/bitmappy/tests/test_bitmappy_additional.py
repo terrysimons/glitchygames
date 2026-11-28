@@ -1,6 +1,6 @@
 """Additional tests for uncovered module-level functions and smaller classes in bitmappy.py.
 
-Covers: normalize_toml_data, _parse_capabilities_response, AI scoring functions, _parse_toml_value,
+Covers: _parse_capabilities_response, AI scoring functions, _parse_toml_value,
 _fix_color_entry, FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
 """
 
@@ -36,11 +36,6 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
-from bitmappy.toml_processing import (
-    _normalize_animation_pixels,
-    _normalize_escaped_newlines,
-    normalize_toml_data,
-)
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
 from glitchygames.sprites.file_format import detect_file_format
@@ -71,81 +66,6 @@ def logger():
 
     """
     return logging.getLogger('test.bitmappy_additional')
-
-
-# ---------------------------------------------------------------------------
-# normalize_toml_data tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeTomlData:
-    """Tests for normalize_toml_data function."""
-
-    def test_normalize_sprite_pixels_with_escaped_newlines(self):
-        """Test that escaped newlines in sprite pixels are normalized."""
-        config_data = {
-            'sprite': {'pixels': '##\\n..'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == '##\n..'
-
-    def test_normalize_sprite_pixels_double_escaped(self):
-        """Test that double-escaped newlines are normalized."""
-        config_data = {
-            'sprite': {'pixels': '##\\\\n..'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == '##\n..'
-
-    def test_normalize_no_sprite_section(self):
-        """Test normalization when there is no sprite section."""
-        config_data = {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}}
-        result = normalize_toml_data(config_data)
-        assert result == config_data
-
-    def test_normalize_no_pixels_in_sprite(self):
-        """Test normalization when sprite section has no pixels."""
-        config_data = {'sprite': {'name': 'test'}}
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['name'] == 'test'
-
-    def test_normalize_animation_pixels(self):
-        """Test that animation frame pixels are normalized."""
-        config_data = {
-            'animation': [
-                {
-                    'frame': [
-                        {'pixels': '##\\n..'},
-                    ],
-                },
-            ],
-        }
-        result = normalize_toml_data(config_data)
-        assert result['animation'][0]['frame'][0]['pixels'] == '##\n..'
-
-    def test_normalize_empty_config(self):
-        """Test normalization with empty config."""
-        result = normalize_toml_data({})
-        assert result == {}
-
-    def test_normalize_non_string_pixels_untouched(self):
-        """Test that non-string pixels are left untouched."""
-        config_data = {
-            'sprite': {'pixels': 12345},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == 12345
-
-    def test_normalize_returns_original_on_error(self):
-        """Test that original data is returned when an error occurs."""
-        # Pass something that will cause an error during .copy()
-        # Actually, we need to trigger AttributeError/KeyError/TypeError
-        # A dict subclass that breaks copy could do it, but simpler to use a
-        # config_data whose 'sprite' value is not a dict.
-        config_data = {'sprite': 'not_a_dict'}
-        result = normalize_toml_data(config_data)
-        # Should return the original data since 'pixels' access on a string will fail
-        assert result == config_data
 
 
 # ---------------------------------------------------------------------------
@@ -709,64 +629,6 @@ class TestGetVisibleWidth:
         """Test width with multiple ANSI escape sequences."""
         text = '\033[1;31mhel\033[0mlo'
         assert _get_visible_width(text) == 5
-
-
-# ---------------------------------------------------------------------------
-# _normalize_escaped_newlines tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeEscapedNewlines:
-    """Tests for _normalize_escaped_newlines function."""
-
-    def test_single_escaped(self):
-        """Test converting single escaped newlines."""
-        assert _normalize_escaped_newlines('a\\nb') == 'a\nb'
-
-    def test_double_escaped(self):
-        """Test converting double escaped newlines."""
-        assert _normalize_escaped_newlines('a\\\\nb') == 'a\nb'
-
-    def test_no_escaped_newlines(self):
-        """Test string without escaped newlines."""
-        assert _normalize_escaped_newlines('hello') == 'hello'
-
-    def test_empty_string(self):
-        """Test empty string."""
-        assert not _normalize_escaped_newlines('')
-
-
-# ---------------------------------------------------------------------------
-# _normalize_animation_pixels tests
-# ---------------------------------------------------------------------------
-
-
-class TestNormalizeAnimationPixels:
-    """Tests for _normalize_animation_pixels function."""
-
-    def test_normalizes_frame_pixels(self):
-        """Test that frame pixels are normalized in place."""
-        animation_list = [{'frame': [{'pixels': '##\\n..'}]}]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == '##\n..'
-
-    def test_skips_non_dict_animation(self):
-        """Test that non-dict animations are skipped."""
-        animation_list = ['not_a_dict']
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0] == 'not_a_dict'
-
-    def test_skips_animation_without_frame(self):
-        """Test that animations without 'frame' key are skipped."""
-        animation_list = [{'name': 'walk'}]
-        _normalize_animation_pixels(animation_list)
-        assert 'frame' not in animation_list[0]
-
-    def test_skips_non_string_pixels(self):
-        """Test that non-string pixels in frames are skipped."""
-        animation_list = [{'frame': [{'pixels': 12345}]}]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == 12345
 
 
 # ---------------------------------------------------------------------------

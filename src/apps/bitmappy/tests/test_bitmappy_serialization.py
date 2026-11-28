@@ -10,11 +10,6 @@ from bitmappy.pixel_ops import (
     _build_color_to_glyph_map,
     _build_renderer_color_dict,
 )
-from bitmappy.toml_processing import (
-    _normalize_animation_pixels,
-    _normalize_escaped_newlines,
-    normalize_toml_data,
-)
 from glitchygames.sprites.file_format import detect_file_format
 
 
@@ -56,120 +51,6 @@ class TestDetectFileFormat:
     def test_detect_with_path_prefix(self):
         """Test detection with full path."""
         assert detect_file_format('/some/path/sprite.toml') == 'toml'
-
-
-class TestNormalizeEscapedNewlines:
-    """Test _normalize_escaped_newlines function."""
-
-    def test_single_escaped_newline(self):
-        """Test converting single escaped newlines."""
-        assert _normalize_escaped_newlines('line1\\nline2') == 'line1\nline2'
-
-    def test_double_escaped_newline(self):
-        """Test converting double escaped newlines."""
-        assert _normalize_escaped_newlines('line1\\\\nline2') == 'line1\nline2'
-
-    def test_no_escaped_newlines(self):
-        """Test string without escaped newlines."""
-        assert _normalize_escaped_newlines('hello world') == 'hello world'
-
-    def test_multiple_escaped_newlines(self):
-        """Test string with multiple escaped newlines."""
-        result = _normalize_escaped_newlines('a\\nb\\nc')
-        assert result == 'a\nb\nc'
-
-    def test_empty_string(self):
-        """Test empty string."""
-        assert not _normalize_escaped_newlines('')
-
-
-class TestNormalizeAnimationPixels:
-    """Test _normalize_animation_pixels function."""
-
-    def test_normalize_frame_pixels(self):
-        """Test normalizing pixel strings in animation frames."""
-        animation_list = [
-            {
-                'frame': [
-                    {'pixels': 'row1\\nrow2'},
-                ],
-            },
-        ]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == 'row1\nrow2'
-
-    def test_skip_non_dict_animations(self):
-        """Test that non-dict items in animation list are skipped."""
-        animation_list = ['not_a_dict']
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0] == 'not_a_dict'
-
-    def test_skip_animations_without_frame_key(self):
-        """Test that animations without 'frame' key are skipped."""
-        animation_list = [{'namespace': 'walk'}]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0] == {'namespace': 'walk'}
-
-    def test_skip_non_string_pixels(self):
-        """Test that non-string pixel values are not normalized."""
-        animation_list = [
-            {'frame': [{'pixels': 42}]},
-        ]
-        _normalize_animation_pixels(animation_list)
-        assert animation_list[0]['frame'][0]['pixels'] == 42
-
-    def test_empty_animation_list(self):
-        """Test with empty animation list."""
-        animation_list = []
-        _normalize_animation_pixels(animation_list)
-        assert animation_list == []
-
-
-class TestNormalizeTomlData:
-    """Test normalize_toml_data function."""
-
-    def test_normalize_sprite_pixels(self):
-        """Test normalizing sprite pixel strings."""
-        config_data = {
-            'sprite': {'pixels': 'row1\\nrow2'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == 'row1\nrow2'
-
-    def test_normalize_animation_pixels(self):
-        """Test normalizing animation frame pixel strings."""
-        config_data = {
-            'animation': [
-                {'frame': [{'pixels': 'a\\nb'}]},
-            ],
-        }
-        result = normalize_toml_data(config_data)
-        assert result['animation'][0]['frame'][0]['pixels'] == 'a\nb'
-
-    def test_no_sprite_section(self):
-        """Test with data that has no sprite section."""
-        config_data = {'colors': {'#': {'red': 0, 'green': 0, 'blue': 0}}}
-        result = normalize_toml_data(config_data)
-        assert 'sprite' not in result
-
-    def test_non_string_pixels_unchanged(self):
-        """Test that non-string pixel values are unchanged."""
-        config_data = {
-            'sprite': {'pixels': 42, 'name': 'test'},
-        }
-        result = normalize_toml_data(config_data)
-        assert result['sprite']['pixels'] == 42
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy',
-        "Error normalizing TOML data: argument of type 'NoneType' is not a",
-    )
-    def test_error_returns_original_data(self):
-        """Test that errors return original data unchanged."""
-        config_data = None
-        result = normalize_toml_data(config_data)  # type: ignore[invalid-argument-type]
-        assert result is None
 
 
 class TestExtractExampleSize:

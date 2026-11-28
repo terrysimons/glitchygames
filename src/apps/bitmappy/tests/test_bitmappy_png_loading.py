@@ -12,7 +12,6 @@ import pytest
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.file_io import FileIOManager
-from bitmappy.toml_processing import normalize_toml_data
 
 # Test constants to avoid magic values
 TEST_SIZE_64 = 64
@@ -133,79 +132,6 @@ class TestPNGLoading:
         # Should call AnimatedSprite.load with original filename
         mock_sprite.load.assert_called_once_with('/path/to/test.toml')
         assert result == mock_sprite
-
-
-class TestTOMLNormalization:
-    """Test TOML normalization functionality."""
-
-    @pytest.fixture(autouse=True)
-    def setup_mocks(self, mocker):
-        """Keep the mocker fixture for the tests."""
-        self._mocker = mocker
-
-    def testnormalize_toml_data_with_escaped_newlines(self):
-        """Test that escaped newlines are converted to actual newlines."""
-        # Test data with escaped newlines
-        config_data = {
-            'sprite': {'name': 'test_sprite', 'pixels': 'ABC\\nDEF\\nGHI\\n'},
-            'colors': {
-                'A': {'red': 255, 'green': 0, 'blue': 0},
-                'B': {'red': 0, 'green': 255, 'blue': 0},
-            },
-        }
-
-        # Normalize the data
-        normalized = normalize_toml_data(config_data)
-
-        # Check that escaped newlines were converted
-        assert normalized['sprite']['pixels'] == 'ABC\nDEF\nGHI\n'
-        assert '\\n' not in normalized['sprite']['pixels']
-        assert '\n' in normalized['sprite']['pixels']
-
-    def testnormalize_toml_data_with_double_escaped_newlines(self):
-        """Test that double-escaped newlines are converted to actual newlines."""
-        # Test data with double-escaped newlines
-        config_data = {'sprite': {'name': 'test_sprite', 'pixels': 'ABC\\\\nDEF\\\\nGHI\\\\n'}}
-
-        # Normalize the data
-        normalized = normalize_toml_data(config_data)
-
-        # Check that double-escaped newlines were converted
-        assert normalized['sprite']['pixels'] == 'ABC\nDEF\nGHI\n'
-        assert '\\\\n' not in normalized['sprite']['pixels']
-        assert '\n' in normalized['sprite']['pixels']
-
-    def testnormalize_toml_data_with_animation_frames(self):
-        """Test normalization with animation frame data."""
-        config_data = {
-            'animation': [
-                {
-                    'namespace': 'test_anim',
-                    'frame_interval': 100,
-                    'loop': True,
-                    'frame': [
-                        {'frame_index': 0, 'pixels': 'ABC\\nDEF\\nGHI\\n'},
-                        {'frame_index': 1, 'pixels': 'XYZ\\n123\\n456\\n'},
-                    ],
-                },
-            ],
-        }
-
-        # Normalize the data
-        normalized = normalize_toml_data(config_data)
-
-        # Check that both frames were normalized
-        assert normalized['animation'][0]['frame'][0]['pixels'] == 'ABC\nDEF\nGHI\n'
-        assert normalized['animation'][0]['frame'][1]['pixels'] == 'XYZ\n123\n456\n'
-
-    def testnormalize_toml_data_error_handling(self):
-        """Test that normalization handles errors gracefully."""
-        # Test with invalid data structure
-        config_data = 'invalid_data'
-
-        # Should return original data on error
-        result = normalize_toml_data(config_data)  # type: ignore[invalid-argument-type]
-        assert result == config_data
 
 
 class TestTOMLConstruction:

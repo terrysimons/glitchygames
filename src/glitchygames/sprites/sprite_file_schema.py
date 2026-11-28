@@ -1,4 +1,4 @@
-"""The sprite file schema: every value a sprite file holds, checked once, at load.
+r"""The sprite file schema: every value a sprite file holds, checked once, at load.
 
 A sprite file's values were trusted as written: a ``frame_interval`` of text loaded without a word
 and crashed the game on its first frame, in ``AnimatedSprite.update`` (reproduced 2026-11-17).
@@ -34,6 +34,9 @@ Rules:
    of its own at alpha 0 is allowed (per-pixel alpha). The sprite loaders repair a missing or
    wrong key, and report it, before this check (``sprite_toml.transparency_key_repairs``); the
    repository's checks validate a shipped file as written, so one needing that repair fails.
+6. The backslash is never a glyph (the owner, 2026-11-28): in pixel text ``\n`` is always a row
+   break, which the loaders repair an escaped one into (``sprite_toml.escaped_newline_repairs``),
+   so a palette declaring ``[colors."\\"]`` is refused.
 """
 
 from __future__ import annotations
@@ -49,6 +52,7 @@ from glitchygames.sprites.sprite_toml import (
     COLOR_BUDGETS,
     COLOR_PALETTES,
     CURRENT_SPRITE_FORMAT_VERSION,
+    ROW_BREAK_ESCAPE,
     TRANSPARENCY_KEY_ENTRY,
     TRANSPARENCY_KEY_GLYPH,
 )
@@ -193,6 +197,25 @@ class SpriteFile(BaseModel):
             msg = (
                 f'colors.{TRANSPARENCY_KEY_GLYPH} is {color}; the transparency key is exactly '
                 f'{written}'
+            )
+            raise ValueError(msg)
+        return self
+
+    @model_validator(mode='after')
+    def _no_backslash_glyph(self) -> Self:
+        """Refuse a palette that gives a color to the backslash (rule 6).
+
+        Returns:
+            The checked file.
+
+        Raises:
+            ValueError: Naming the backslash and why it cannot be a glyph.
+
+        """
+        if ROW_BREAK_ESCAPE in self.colors:
+            msg = (
+                'colors: the backslash is never a glyph: in pixel text \\n is always a row '
+                'break; give that color another glyph'
             )
             raise ValueError(msg)
         return self

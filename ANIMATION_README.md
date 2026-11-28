@@ -361,6 +361,10 @@ alpha = 0
 - **Hitboxes**: a sprite with no hitbox in its file, static or animated, collides as its visible pixels.
 - **Saving**: every pixel is written by its exact color; only the key is written `█`.
 
+### The Backslash Is Never a Glyph
+
+In pixel text `\n` is always a row break (the owner, 2026-11-28), so a palette that declares `[colors."\\"]` is refused at load. A sprite whose rows came back on one line with escaped row breaks (`"ab\ncd"`, as an AI reply often writes them) is repaired at load into its rows and the repair is reported (`sprite_toml.escaped_newline_repairs`).
+
 ### Load/Save Details
 
 #### Loading Process

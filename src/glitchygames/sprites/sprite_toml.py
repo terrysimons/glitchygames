@@ -358,9 +358,11 @@ def parse_sprite_toml_with_repairs(
     Liberal in what we accept, conservative in what we send (plans/2026-11-25-sprite-cleanup.md):
     the loader repairs and reports, the repository's checks read shipped files strictly
     (``parse_sprite_toml``, the schema) and refuse one that needs a repair, and every write is
-    clean. The repairs here are the two an AI reply needs most, once in Bitmappy's own parser:
+    clean. The repairs here are the three an AI reply needs most, once in Bitmappy's own parser:
 
     - a key given twice in one table (``duplicate_key_repairs``): the last is kept;
+    - pixels written with escaped newlines between rows (``escaped_newline_repairs``): read as
+      row breaks;
     - a color written as one string or list (``color_form_repairs``): split into its fields,
       before the document is upgraded, so a version 1 magenta written that way is still the key.
 
@@ -374,14 +376,15 @@ def parse_sprite_toml_with_repairs(
         source_name: What the text came from, named in the error.
 
     Returns:
-        The parsed document at the current version, the duplicate-key repairs and the color
-        repairs (each empty when nothing needed repair).
+        The parsed document at the current version, the text repairs (duplicate keys, then
+        escaped newlines) and the color repairs (each empty when nothing needed repair).
 
     """
     document, text_repairs = parse_toml_with_repairs(text=text, source_name=source_name)
-    repaired, palette_repairs = color_form_repairs(document=document)
+    unescaped, newline_repairs = escaped_newline_repairs(document=document)
+    repaired, palette_repairs = color_form_repairs(document=unescaped)
     upgraded = upgrade_sprite_document(document=repaired, source_name=source_name)
-    return upgraded, text_repairs, palette_repairs
+    return upgraded, text_repairs + newline_repairs, palette_repairs
 
 
 def parse_toml_with_repairs(
@@ -492,6 +495,100 @@ def duplicate_key_repairs(*, text: str) -> tuple[str, tuple[str, ...]]:
 _COLOR_CHANNELS: Final = ('red', 'green', 'blue', 'alpha')
 # A color written in one field holds at least red, green and blue
 _FEWEST_CHANNELS_IN_ONE_FIELD: Final = 3
+
+
+# Never a glyph (the owner, 2026-11-28; sprite_file_schema rule 6): in pixel text a backslash
+# and an 'n' are always an escaped row break
+ROW_BREAK_ESCAPE: Final = '\\'
+# A row break an AI reply escaped inside a pixel string: escaped twice, then once
+_ESCAPED_ROW_BREAKS: Final = ('\\\\n', '\\n')
+
+
+def _unescaped_rows(pixels: object) -> object:
+    """Return pixels with escaped row breaks made newlines; anything else as it came.
+
+    Returns:
+        object: The repaired string, or ``pixels`` itself when there is nothing to repair.
+
+    """
+    if not isinstance(pixels, str):
+        return pixels
+    repaired = pixels
+    for escaped in _ESCAPED_ROW_BREAKS:
+        repaired = repaired.replace(escaped, '\n')
+    return repaired
+
+
+def _table_or_none(value: object) -> Mapping[str, object] | None:
+    """Return a parsed table as one, or None for a value of another shape.
+
+    Returns:
+        Mapping[str, object] | None: The table, or None.
+
+    """
+    return cast('Mapping[str, object]', value) if isinstance(value, Mapping) else None
+
+
+def escaped_newline_repairs(
+    *, document: Mapping[str, Any]
+) -> tuple[Mapping[str, Any], tuple[str, ...]]:
+    r"""Read escaped newlines in pixel strings as the row breaks they stand for, and say so.
+
+    An AI reply often writes a sprite's rows on one line, ``"ab\ncd"``, or escapes the escape
+    (``"ab\\ncd"``): parsed, that is a backslash and an ``n`` between the rows, which no palette
+    defines. Both become a newline in ``[sprite]`` pixels and in each frame's. Moved here from
+    Bitmappy's own ``normalize_toml_data`` (the owner, 2026-11-28), so every load repairs it and
+    reports it. A table or value of the wrong shape is left as it is for the schema to refuse.
+
+    Args:
+        document: A parsed document; not changed.
+
+    Returns:
+        The repaired document (a new one when anything changed, sharing what did not) and one
+        entry per pixel string repaired, naming it by its path.
+
+    """
+    repaired = dict(document)
+    repairs: list[str] = []
+    sprite: object = document.get('sprite')
+    if isinstance(sprite, Mapping):
+        sprite_table = cast('Mapping[str, object]', sprite)
+        pixels = sprite_table.get('pixels')
+        unescaped = _unescaped_rows(pixels)
+        if unescaped != pixels:
+            repaired['sprite'] = {**sprite_table, 'pixels': unescaped}
+            repairs.append('sprite.pixels: escaped newlines read as row breaks')
+    animations: object = document.get('animation')
+    if isinstance(animations, list):
+        animation_list = cast('list[object]', animations)
+        frame_repairs: list[str] = []
+        repaired_animations: list[object] = []
+        for animation_index, animation in enumerate(animation_list):
+            animation_table = _table_or_none(animation)
+            frames: object = None if animation_table is None else animation_table.get('frame')
+            if animation_table is None or not isinstance(frames, list):
+                repaired_animations.append(animation)
+                continue
+            repaired_frames: list[object] = []
+            for frame_index, frame in enumerate(cast('list[object]', frames)):
+                frame_table = _table_or_none(frame)
+                pixels = None if frame_table is None else frame_table.get('pixels')
+                unescaped = _unescaped_rows(pixels)
+                if frame_table is None or unescaped == pixels:
+                    repaired_frames.append(frame)
+                    continue
+                repaired_frames.append({**frame_table, 'pixels': unescaped})
+                frame_repairs.append(
+                    f'animation[{animation_index}].frame[{frame_index}].pixels: escaped newlines '
+                    'read as row breaks'
+                )
+            repaired_animations.append({**animation_table, 'frame': repaired_frames})
+        if frame_repairs:
+            repaired['animation'] = repaired_animations
+            repairs.extend(frame_repairs)
+    if not repairs:
+        return document, ()
+    return repaired, tuple(repairs)
 
 
 def _color_numbers(value: object) -> list[int] | None:

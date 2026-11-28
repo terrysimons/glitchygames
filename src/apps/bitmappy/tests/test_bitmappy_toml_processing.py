@@ -7,7 +7,6 @@ shared color quantization, glyph mapping and TOML generation utilities used by t
 
 import logging
 import tomllib
-from typing import Any
 
 import pytest
 
@@ -17,7 +16,6 @@ from bitmappy.toml_processing import (
     build_pixel_string_from_pixels,
     collect_unique_colors_from_pixels,
     color_distance,
-    normalize_toml_data,
     quantize_colors_if_needed,
     sprite_color,
     sprite_text_from_pixels,
@@ -42,56 +40,6 @@ LOG = logging.getLogger('test.toml_processing')
 # ---------------------------------------------------------------------------
 # Shared color utilities
 # ---------------------------------------------------------------------------
-
-
-class TestNormalizeTomlDataErrors:
-    """Error handling of normalize_toml_data."""
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy',
-        "Error normalizing TOML data: argument of type 'NoneType' is not a",
-    )
-    def test_malformed_sprite_section_returns_the_input_unchanged(self):
-        """A sprite section that is not a table cannot be normalized."""
-        config_data = {'sprite': None}
-
-        assert normalize_toml_data(config_data) is config_data
-
-
-class TestNormalizeTomlDataLeavesTheInputAlone:
-    """normalize_toml_data never changes the caller's data (BUGS.md #177)."""
-
-    def test_nested_pixels_are_normalized_in_a_copy(self):
-        """The caller's nested sprite and animation tables keep their escaped newlines."""
-        config_data: dict[str, Any] = {
-            'sprite': {'pixels': 'ab\\ncd'},
-            'animation': [{'frame': [{'pixels': 'ef\\ngh'}]}],
-        }
-
-        normalized = normalize_toml_data(config_data)
-
-        assert normalized['sprite']['pixels'] == 'ab\ncd'
-        assert normalized['animation'][0]['frame'][0]['pixels'] == 'ef\ngh'
-        assert config_data['sprite']['pixels'] == 'ab\\ncd'
-        assert config_data['animation'][0]['frame'][0]['pixels'] == 'ef\\ngh'
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy',
-        "Error normalizing TOML data: 'NoneType' object is not iterable",
-    )
-    def test_an_error_part_way_leaves_the_input_unnormalized(self):
-        """Sprite pixels normalized before an animation error do not leak into the input."""
-        config_data: dict[str, Any] = {
-            'sprite': {'pixels': 'ab\\ncd'},
-            'animation': [{'frame': None}],
-        }
-
-        result = normalize_toml_data(config_data)
-
-        assert result is config_data
-        assert config_data['sprite']['pixels'] == 'ab\\ncd'
 
 
 class TestColorDistance:

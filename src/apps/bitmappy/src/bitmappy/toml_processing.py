@@ -6,8 +6,7 @@ and TOML generation used by both the file I/O and AI integration modules.
 
 from __future__ import annotations
 
-import copy
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from glitchygames.color import (
     MAX_COLOR_CHANNEL_VALUE,
@@ -33,76 +32,6 @@ from .constants import (
 if TYPE_CHECKING:
     import logging
     from collections.abc import Sequence
-
-
-def _normalize_escaped_newlines(text: str) -> str:
-    r"""Convert escaped newline sequences to actual newlines.
-
-    Handles both \\\\n (double escaped) and \\n (single escaped).
-
-    Args:
-        text: String potentially containing escaped newlines.
-
-    Returns:
-        String with actual newline characters.
-
-    """
-    return text.replace('\\\\n', '\n').replace('\\n', '\n')
-
-
-def _normalize_animation_pixels(animation_list: list[Any]) -> None:
-    """Normalize pixel strings in animation frame data in-place.
-
-    Args:
-        animation_list: List of animation dictionaries with frame data.
-
-    """
-    for animation in animation_list:
-        if not isinstance(animation, dict) or 'frame' not in animation:
-            continue
-        for frame in animation['frame']:  # type: ignore[index]
-            if isinstance(frame, dict) and 'pixels' in frame and isinstance(frame['pixels'], str):
-                frame['pixels'] = _normalize_escaped_newlines(frame['pixels'])
-
-
-def normalize_toml_data(config_data: dict[str, Any]) -> dict[str, Any]:
-    """Normalize TOML data by converting triple-quoted strings to proper format.
-
-    Args:
-        config_data: Raw TOML data loaded from file
-
-    Returns:
-        Normalized TOML data with proper string formatting
-
-    """
-    # Malformed data (a sprite or animation that is not a table) is returned as it came. A deep
-    # copy: a shallow one shared the nested sprite and animation tables, so normalizing changed
-    # the caller's data, and an error part way left it half-normalized (BUGS.md #177)
-    try:
-        normalized_data = copy.deepcopy(config_data)
-        _normalize_pixel_strings(normalized_data)
-    except (AttributeError, KeyError, TypeError) as e:
-        LOG.warning(f'Error normalizing TOML data: {e}')
-        return config_data
-    return normalized_data
-
-
-def _normalize_pixel_strings(config_data: dict[str, Any]) -> None:
-    """Normalize the escaped newlines in the sprite's and the animation frames' pixels in place.
-
-    Args:
-        config_data: TOML data whose pixel strings are normalized.
-
-    """
-    # Handle sprite pixels
-    if 'sprite' in config_data and 'pixels' in config_data['sprite']:
-        pixels = config_data['sprite']['pixels']
-        if isinstance(pixels, str):
-            config_data['sprite']['pixels'] = _normalize_escaped_newlines(pixels)
-
-    # Handle animation frame pixels
-    if 'animation' in config_data:
-        _normalize_animation_pixels(config_data['animation'])
 
 
 # ──────────────────────────────────────────────────────────────────────────────

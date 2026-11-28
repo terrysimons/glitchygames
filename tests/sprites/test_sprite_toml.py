@@ -1853,3 +1853,81 @@ def test_color_repairs_run_before_a_version_one_reply_is_upgraded():
 
     assert document['colors']['█'] == KEY_ENTRY
     assert palette_repairs == ("colors.█: red was '255, 0, 255'; split into red, green and blue",)
+
+
+# Pixel strings an AI reply wrote with escaped newlines: one row each side of the escape
+ESCAPED_ROW_BREAK = 'ab\\ncd'
+DOUBLE_ESCAPED_ROW_BREAK = 'ab\\\\ncd'
+
+
+@pytest.mark.parametrize(
+    ('pixels', 'repair'),
+    [
+        (ESCAPED_ROW_BREAK, 'sprite.pixels: escaped newlines read as row breaks'),
+        (DOUBLE_ESCAPED_ROW_BREAK, 'sprite.pixels: escaped newlines read as row breaks'),
+        ('ab\\ncd\\n', 'sprite.pixels: escaped newlines read as row breaks'),
+    ],
+    ids=['escaped', 'escaped twice', 'several'],
+)
+def test_escaped_newlines_in_sprite_pixels_become_row_breaks_and_are_reported(pixels, repair):
+    r"""A reply's pixels written as one line with \n between rows read as the rows meant."""
+    document, repairs = sprite_toml.escaped_newline_repairs(
+        document={'sprite': {'name': 'x', 'pixels': pixels}}
+    )
+
+    assert document['sprite']['pixels'].split('\n')[:2] == ['ab', 'cd']
+    assert '\\' not in document['sprite']['pixels']
+    assert repairs == (repair,)
+
+
+def test_escaped_newlines_in_animation_frames_become_row_breaks_naming_each_frame():
+    """Each frame's pixels are repaired on their own, and the caller's document is unchanged."""
+    source = {
+        'animation': [
+            {'namespace': 'walk', 'frame': [{'pixels': 'ab\ncd'}, {'pixels': ESCAPED_ROW_BREAK}]}
+        ]
+    }
+
+    document, repairs = sprite_toml.escaped_newline_repairs(document=source)
+
+    assert document['animation'][0]['frame'] == [{'pixels': 'ab\ncd'}, {'pixels': 'ab\ncd'}]
+    assert repairs == ('animation[0].frame[1].pixels: escaped newlines read as row breaks',)
+    assert source['animation'][0]['frame'][1]['pixels'] == ESCAPED_ROW_BREAK
+
+
+@pytest.mark.parametrize(
+    'document',
+    [
+        {'sprite': {'pixels': 'ab\ncd\n'}},
+        {'sprite': {'pixels': ''}},
+        {'sprite': {'pixels': 7}},
+        {'sprite': 'not a table'},
+        {'animation': 'not a list'},
+        {'animation': [{'frame': 'not a list'}, 'not a table', {'frame': [None]}]},
+        {},
+    ],
+    ids=[
+        'real newlines',
+        'empty pixels',
+        'not text',
+        'sprite not a table',
+        'animation not a list',
+        'odd frames',
+        'empty',
+    ],
+)
+def test_a_document_without_escaped_newlines_comes_back_as_it_was(document):
+    """Nothing to repair, or nothing it can read: unchanged, left for the schema to refuse."""
+    assert sprite_toml.escaped_newline_repairs(document=document) == (document, ())
+
+
+def test_the_loader_repairs_escaped_newlines_and_reports_them_with_the_text_repairs():
+    """parse_sprite_toml_with_repairs, the one reader every load goes through, applies it."""
+    text = '[sprite]\nname = "reply"\npixels = "ab\\\\ncd"\n[colors.a]\nred = 1\n'
+
+    document, text_repairs, _color_repairs = sprite_toml.parse_sprite_toml_with_repairs(
+        text=text, source_name='the AI response'
+    )
+
+    assert document['sprite']['pixels'] == 'ab\ncd'
+    assert text_repairs == ('sprite.pixels: escaped newlines read as row breaks',)
