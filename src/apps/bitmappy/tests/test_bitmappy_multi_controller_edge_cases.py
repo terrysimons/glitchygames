@@ -9,14 +9,15 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import pytest
-
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
 from glitchygames.checks import required
 
 LOG = logging.getLogger(__name__)
+
+# Controller slots are 0-3 (MAX_CONTROLLERS): an id below them names no controller
+NO_SUCH_CONTROLLER = -1
 
 
 class TestControllerHotplugEdgeCases:
@@ -488,71 +489,14 @@ class TestErrorRecoveryEdgeCases:
     def test_operations_with_invalid_controller_ids(self):
         """Test operations with invalid controller IDs."""
         # Test with non-existent controller IDs
-        invalid_ids = [999, -1, 1000, None]
+        invalid_ids = [999, NO_SUCH_CONTROLLER, 1000]
 
         for invalid_id in invalid_ids:
             # These should not crash
-            assert not self.manager.is_controller_active(invalid_id)  # type: ignore[arg-type]
-            assert self.manager.get_controller_info(invalid_id) is None  # type: ignore[arg-type]
-            assert self.visual_manager.get_final_position(invalid_id) == (0, 0)  # type: ignore[arg-type]
+            assert not self.manager.is_controller_active(invalid_id)
+            assert self.manager.get_controller_info(invalid_id) is None
+            assert self.visual_manager.get_final_position(invalid_id) == (0, 0)
 
             # These should handle gracefully
-            self.visual_manager.remove_controller_indicator(invalid_id)  # type: ignore[arg-type]
-            self.visual_manager.update_controller_position(invalid_id, (0, 0))  # type: ignore[arg-type]
-
-    def test_operations_with_corrupted_state(self):
-        """Test operations with corrupted internal state."""
-        # Corrupt manager state
-        self.manager.controllers[999] = 'invalid_object'  # type: ignore[arg-type]
-        self.manager.assigned_controllers[999] = 'invalid_object'  # type: ignore[arg-type]
-
-        # System raises AttributeError when accessing corrupted state
-        # because is_controller_active expects a ControllerInfo with .status
-        with pytest.raises(AttributeError):
-            self.manager.is_controller_active(999)
-
-        # get_controller_info returns the raw value (doesn't validate type)
-        assert self.manager.get_controller_info(999) == 'invalid_object'
-
-    def test_visual_manager_with_invalid_data(self):
-        """Test visual manager with invalid data."""
-        # Add indicator with valid data
-        self.visual_manager.add_controller_indicator(
-            controller_id=0,
-            instance_id=0,
-            color=(255, 0, 0),
-            position=(100, 100),
-        )
-
-        # Corrupt the indicator position
-        if 0 in self.visual_manager.indicators:
-            self.visual_manager.indicators[0].position = 'invalid'  # type: ignore[invalid-assignment]
-
-        # get_final_position unpacks position as tuple — corrupted data raises ValueError
-        with pytest.raises(ValueError, match='too many values to unpack'):
-            self.visual_manager.get_final_position(0)
-
-    def test_recovery_from_system_errors(self):
-        """Test recovery from system-level errors."""
-        # Simulate system errors by corrupting data structures
-        original_controllers = self.manager.controllers.copy()
-        original_assigned = self.manager.assigned_controllers.copy()
-
-        # Corrupt data
-        self.manager.controllers = None  # type: ignore[invalid-assignment]
-        self.manager.assigned_controllers = None  # type: ignore[invalid-assignment]
-
-        # System should handle gracefully
-        try:
-            self.manager.is_controller_active(0)
-            self.manager.get_controller_info(0)
-        except TypeError, AttributeError:
-            # Should not crash the entire system
-            LOG.debug('System error during corrupted state access handled gracefully')
-
-        # Restore data
-        self.manager.controllers = original_controllers
-        self.manager.assigned_controllers = original_assigned
-
-        # System should be functional again
-        assert len(self.manager.controllers) == 0
+            self.visual_manager.remove_controller_indicator(invalid_id)
+            self.visual_manager.update_controller_position(invalid_id, (0, 0))

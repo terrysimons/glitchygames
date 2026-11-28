@@ -206,9 +206,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             groups: Optional pygame sprite groups for sprite management.
 
         """
-        if options is None:  # type: ignore[reportUnnecessaryComparison]
-            options = {}
-
         # Set default size if not provided
         if 'size' not in options:
             options['size'] = '32x32'  # Default canvas size

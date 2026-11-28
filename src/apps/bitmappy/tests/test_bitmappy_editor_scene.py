@@ -3352,13 +3352,13 @@ class TestDelegation:
 class TestEditorConstructionAndArguments:
     """Tests for BitmapEditorScene construction defaults and command line arguments."""
 
-    def test_missing_options_default_to_a_32_by_32_canvas(self, mocker):
-        """Constructing the editor with no options gives the default 32x32 size."""
+    def test_options_without_a_size_default_to_a_32_by_32_canvas(self, mocker):
+        """Constructing the editor with options that give no size gives the default 32x32."""
         from bitmappy.controllers.manager import MultiControllerManager
 
         mocker.patch.object(MultiControllerManager, '_instance', None)
 
-        scene = BitmapEditorScene(options=None)  # type: ignore[arg-type]
+        scene = BitmapEditorScene(options={})
 
         assert scene.options['size'] == '32x32'
         assert (scene.canvas.pixels_across, scene.canvas.pixels_tall) == (32, 32)

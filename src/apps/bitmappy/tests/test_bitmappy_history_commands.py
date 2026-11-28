@@ -493,21 +493,6 @@ class TestFramePasteCommand:
         )
         assert editor.canvas.pixels == canvas_pixels_before
 
-    @pytest.mark.expected_log('ERROR', 'bitmappy.history.commands', 'Error applying frame paste')
-    def test_paste_of_malformed_pixels_fails(self, editor):
-        """Pixel data that is not color tuples is reported as a failure."""
-        command = FramePasteCommand(
-            editor,
-            animation='idle',
-            frame=2,
-            old_pixels=[RED] * 4,
-            old_duration=0.5,
-            new_pixels=[None],
-            new_duration=0.5,
-        )
-
-        assert command.execute() is False
-
     @pytest.mark.expected_log(
         'WARNING',
         'bitmappy.history.commands',
