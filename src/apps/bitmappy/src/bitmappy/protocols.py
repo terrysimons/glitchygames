@@ -299,6 +299,25 @@ class WorkerQueue[ItemT](Protocol):
         ...
 
 
+class QueueReader[ItemT](Protocol):
+    """Where the AI worker takes its requests from: a queue's blocking get.
+
+    ``multiprocessing.Queue`` (the editor's) and ``queue.Queue`` satisfy it.
+    """
+
+    def get(self) -> ItemT:
+        """Take the next item, waiting for one."""
+        ...
+
+
+class QueueWriter[ItemT](Protocol):
+    """Where the AI worker sends its responses: a queue's put."""
+
+    def put(self, item: ItemT, /) -> None:
+        """Put an item on the queue."""
+        ...
+
+
 class WorkerProcess(Protocol):
     """The AI worker process (multiprocessing.Process satisfies it)."""
 

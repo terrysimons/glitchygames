@@ -224,8 +224,7 @@ class TestIsNonRetryableAiError:
 
     def test_error_without_an_integer_status_is_retried(self):
         """A status code that is not an integer says nothing, so the error is retried."""
-        error = RuntimeError('odd')
-        error.status_code = 'unknown'  # type: ignore[attr-defined]
+        error = ProviderError('odd', status_code='unknown')
 
         assert ai_worker._is_non_retryable_ai_error(error) is False
 
@@ -241,10 +240,18 @@ class TestIsNonRetryableAiError:
     )
     def test_client_errors_stop_except_transient_ones(self, status_code, non_retryable):
         """4xx errors give up, except timeouts, conflicts and rate limits; 5xx retry."""
-        error = RuntimeError('http')
-        error.status_code = int(status_code)  # type: ignore[attr-defined]
+        error = ProviderError('http', status_code=int(status_code))
 
         assert ai_worker._is_non_retryable_ai_error(error) is non_retryable
+
+
+class ProviderError(RuntimeError):
+    """An AI provider's error: its HTTP status, as the providers' client errors carry one."""
+
+    def __init__(self, message: str, *, status_code: object) -> None:
+        """Make the error with its message and status."""
+        super().__init__(message)
+        self.status_code = status_code
 
 
 class TestMakeAiApiCall:
@@ -328,8 +335,7 @@ def _retrying(*, outcomes: list[object]) -> tuple[Callable[[], object], list[flo
             raise outcome
         return outcome
 
-    decorated = ai_worker._create_ai_retry_decorator(LOG)(api_call)
-    decorated.retry.sleep = waits.append  # type: ignore[attr-defined]
+    decorated = ai_worker._create_ai_retry_decorator(LOG, sleep=waits.append)(api_call)
     return decorated, waits, calls
 
 
@@ -482,7 +488,7 @@ class TestRunAiWorker:
         request_queue.put(_request('second'))
         request_queue.put(None)
 
-        ai_worker.run_ai_worker(request_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(request_queue, response_queue)
 
         assert response_queue.get_nowait() == ('first', AIResponse(content='[sprite]'))
         assert response_queue.get_nowait() == ('second', AIResponse(content='[sprite]'))
@@ -498,7 +504,7 @@ class TestRunAiWorker:
         request_queue.put(_request('broken'))
         request_queue.put(None)
 
-        ai_worker.run_ai_worker(request_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(request_queue, response_queue)
 
         assert response_queue.get_nowait() == (
             'broken',
@@ -527,7 +533,7 @@ class TestRunAiWorker:
 
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(FailingOnceQueue(), response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(FailingOnceQueue(), response_queue)
 
         assert response_queue.empty()
 
@@ -562,7 +568,7 @@ class TestRunAiWorker:
 
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(FailingSecondReadQueue(), response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(FailingSecondReadQueue(), response_queue)
 
         assert response_queue.get_nowait() == (
             'first',
@@ -595,7 +601,7 @@ class TestRunAiWorker:
         broken_queue = BrokenQueue()
         response_queue: queue.Queue = queue.Queue()
 
-        ai_worker.run_ai_worker(broken_queue, response_queue)  # type: ignore[arg-type]
+        ai_worker.run_ai_worker(broken_queue, response_queue)
 
         assert broken_queue.reads == 1
         assert response_queue.empty()
@@ -606,7 +612,7 @@ class TestRunAiWorker:
         mocker.patch.object(ai_worker, '_initialize_ai_client', side_effect=OSError('no client'))
 
         with pytest.raises(OSError, match='no client'):
-            ai_worker.run_ai_worker(queue.Queue(), queue.Queue())  # type: ignore[arg-type]
+            ai_worker.run_ai_worker(queue.Queue(), queue.Queue())
 
 
 class TestImportWithoutTenacity:

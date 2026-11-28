@@ -43,6 +43,7 @@ if TYPE_CHECKING:
 
     import tenacity
 
+    from bitmappy.protocols import QueueReader, QueueWriter
     from glitchygames.ai.local_service import ChatClient, ChatResponse
 
 
@@ -724,8 +725,8 @@ def run_ai_worker_process(
 
 def _serve_ai_requests(
     *,
-    request_queue: multiprocessing.Queue[AIRequest | None],
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    request_queue: QueueReader[AIRequest | None],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
     client: ChatClient | None,
     log: logging.Logger,
 ) -> None:
@@ -770,7 +771,7 @@ def _serve_ai_requests(
 def _answer_ai_request(
     *,
     request: AIRequest,
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
     client: ChatClient | None,
     log: logging.Logger,
 ) -> None:
@@ -790,8 +791,8 @@ def _answer_ai_request(
 
 
 def run_ai_worker(
-    request_queue: multiprocessing.Queue[AIRequest | None],
-    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    request_queue: QueueReader[AIRequest | None],
+    response_queue: QueueWriter[tuple[str, AIResponse]],
 ) -> None:
     """Worker process for handling AI requests.
 
