@@ -13,6 +13,7 @@ from bitmappy.controllers.manager import (
 )
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from glitchygames.checks import required
 
 
 class TestMultiControllerStress:
@@ -125,7 +126,10 @@ class TestMultiControllerStress:
         assert len(self.visual_manager.indicators) == 50
         assert len(self.visual_manager.film_strip_collision_groups) == 50
         assert (100, 100) in self.visual_manager.film_strip_collision_groups
-        assert self.visual_manager.get_controller_indicator(7).position == (107, 107)
+        indicator = required(
+            self.visual_manager.get_controller_indicator(7), what="controller 7's indicator"
+        )
+        assert indicator.position == (107, 107)
 
     def test_interleaved_operations_stress(self):
         """Eight controllers' selection events, one after another, each keeps its own selection."""

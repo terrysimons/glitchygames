@@ -19,6 +19,7 @@ from bitmappy.onion_skinning import (
     get_onion_skinning_manager,
 )
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.sprite_text import sprite_text_from_frames
@@ -727,7 +728,7 @@ class _RunningEditor(RunningEditor):
         the tests that read it use the walk sprite, red on transparent.
         """
         sprite = self.scene.film_strip_sprites[self.animation]
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display surface')
         indicated = set()
         for (animation, frame), thumbnail in sprite.film_strip_widget.frame_layouts.items():
             if animation != self.animation:
@@ -758,7 +759,7 @@ class _RunningEditor(RunningEditor):
         thumbnail = sprite.film_strip_widget.frame_layouts[self.animation, index]
         left = sprite.rect.x + thumbnail.x + thumbnail.width - INDICATOR_SIZE - INDICATOR_MARGIN
         top = sprite.rect.y + thumbnail.y + INDICATOR_MARGIN
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display surface')
         return {
             (x, y): screen.get_at((left + x, top + y))
             for x in range(INDICATOR_SIZE)

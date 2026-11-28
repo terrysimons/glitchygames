@@ -13,6 +13,7 @@ import pytest
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
+from glitchygames.checks import required
 from glitchygames.events import HashableEvent
 from glitchygames.sprites import AnimatedSprite
 
@@ -114,7 +115,7 @@ def canvas_pixel_colors(canvas: AnimatedCanvasSprite) -> list[tuple[int, int, in
         The colors, in canvas pixel order.
 
     """
-    return [tuple(pixel[:3]) for pixel in canvas.pixels]  # type: ignore[misc]
+    return [(pixel[0], pixel[1], pixel[2]) for pixel in canvas.pixels]
 
 
 def load_file_event(*, filename: str) -> HashableEvent:
@@ -288,9 +289,10 @@ class TestOnLoadFileEvent:
         assert set(self.scene.film_strip_sprites) == set(loaded_sprite._animations)
         # Each strip shows one animation of the loaded sprite: the same frame objects
         for animation_name, film_strip in self.scene.film_strips.items():
-            assert list(film_strip.animated_sprite._animations) == [animation_name]
+            strip_sprite = required(film_strip.animated_sprite, what="the strip's sprite")
+            assert list(strip_sprite._animations) == [animation_name]
             assert (
-                film_strip.animated_sprite._animations[animation_name]
+                strip_sprite._animations[animation_name]
                 == loaded_sprite._animations[animation_name]
             )
         # The sprite's description replaces the AI prompt

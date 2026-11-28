@@ -8,7 +8,6 @@ deprecated/disabled methods, pixel/canvas operations, and event handler stubs.
 import pygame
 import pytest
 
-from bitmappy import editor as bitmappy
 from bitmappy.constants import (
     JOYSTICK_HAT_DOWN,
     JOYSTICK_HAT_LEFT,
@@ -58,7 +57,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
         'no_unhandled_events': True,
     }
     editor.dirty = 0
-    editor.log = bitmappy.LOG
     editor.screen_width = 800
     editor.screen_height = 600
 
@@ -110,11 +108,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     # -- Controller handler (extracted subsystem) --
     editor.controller_handler = ControllerEventHandler(editor)
-
-    # -- Controller state on editor (referenced by controller_handler via self.editor.*) --
-    editor.controller_drags = editor.controller_handler.controller_drags
-    editor.canvas_continuous_movements = editor.controller_handler.canvas_continuous_movements
-    editor.slider_continuous_adjustments = editor.controller_handler.slider_continuous_adjustments
 
     # -- Film strips --
     editor.film_strips = {}

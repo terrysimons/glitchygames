@@ -12,6 +12,9 @@ from glitchygames.events.voice import VoiceEventManager
 
 TIMEOUT_2_SECONDS = 2
 
+# A description the AI panel shows (typed str, so a checker keeps no literal through a call)
+SPRITE_DESCRIPTION: str = 'A sprite description'
+
 VOICE_COMMAND_PHRASES = (
     'clear the ai sprite box',
     'clear ai sprite box',
@@ -80,7 +83,7 @@ class TestBitmapEditorSceneVoiceIntegrationNegative:
 
     def test_clear_ai_sprite_box_without_voice_recognition(self, editor_scene, caplog):
         """Test that clear AI sprite box works without voice recognition."""
-        editor_scene.debug_text.text = 'A sprite description'
+        editor_scene.debug_text.text = SPRITE_DESCRIPTION
 
         with caplog.at_level(logging.INFO):
             # Call the clear command
@@ -156,7 +159,7 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
 
             # Each command clears the editor's real AI sprite box
             for phrase in VOICE_COMMAND_PHRASES:
-                editor_scene.debug_text.text = 'A sprite description'
+                editor_scene.debug_text.text = SPRITE_DESCRIPTION
                 voice_manager._process_command(phrase)
                 assert not editor_scene.debug_text.text
         finally:
@@ -178,7 +181,7 @@ class TestBitmapEditorSceneVoiceIntegrationPositive:
 
     def test_clear_ai_sprite_box_command(self, editor_scene, caplog):
         """Test the clear AI sprite box voice command."""
-        editor_scene.debug_text.text = 'A sprite description'
+        editor_scene.debug_text.text = SPRITE_DESCRIPTION
 
         with caplog.at_level(logging.INFO):
             # Call the clear command

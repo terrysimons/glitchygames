@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pygame
 import pytest
 
-from bitmappy import editor as bitmappy
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
@@ -89,7 +88,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
         'no_unhandled_events': True,
     }
     editor.dirty = 0
-    editor.log = bitmappy.LOG
     editor.screen_width = 800
     editor.screen_height = 600
 

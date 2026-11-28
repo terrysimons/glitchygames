@@ -46,7 +46,6 @@ class TestAISStripIntegration:
         """Test that current strip is saved to temporary TOML file."""
         mocker.patch.object(BitmapEditorScene, '__init__', return_value=None)
         scene = BitmapEditorScene({})
-        scene.log = self._mocker.Mock()
         self._setup_ai_integration(scene)
 
         # Mock canvas with animated sprite
@@ -88,7 +87,6 @@ class TestAISStripIntegration:
         """Test that saving strip handles missing animation gracefully."""
         mocker.patch.object(BitmapEditorScene, '__init__', return_value=None)
         scene = BitmapEditorScene({})
-        scene.log = self._mocker.Mock()
         self._setup_ai_integration(scene)
 
         # Mock canvas without current animation

@@ -255,7 +255,8 @@ def drawn_color_at(editor: BitmapEditorScene, *, x: int, y: int) -> tuple[int, i
         x * canvas.pixel_width + canvas.pixel_width // 2,
         y * canvas.pixel_height + canvas.pixel_height // 2,
     )
-    return tuple(canvas.image.get_at(center))  # ty: ignore[invalid-return-type]
+    drawn = canvas.image.get_at(center)
+    return (drawn.r, drawn.g, drawn.b, drawn.a)
 
 
 def write_sprite_file(path: Path, *, opaque_glyph_color: str) -> Path:

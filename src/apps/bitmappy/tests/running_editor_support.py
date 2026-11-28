@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import pygame
 
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.input.state import InputSnapshot, set_current_input
 
 if TYPE_CHECKING:
@@ -146,7 +147,9 @@ class RunningEditor:
         redraw keeps its old picture on the screen, and only the screen shows that.
         """
         canvas = self.scene.canvas
-        red, green, blue, _ = pygame.display.get_surface().get_at((
+        red, green, blue, _ = required(
+            pygame.display.get_surface(), what='the display surface'
+        ).get_at((
             canvas.rect.x + x,
             canvas.rect.y + y,
         ))
@@ -158,7 +161,7 @@ class RunningEditor:
 
     def canvas_screen_bytes(self) -> bytes:
         """The screen's RGB bytes over the canvas's rectangle (what the player sees of it)."""
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display surface')
         area = self.scene.canvas.rect.clip(screen.get_rect())
         return pygame.image.tobytes(screen.subsurface(area), 'RGB')
 

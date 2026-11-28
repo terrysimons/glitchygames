@@ -18,6 +18,7 @@ from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmStripWidget
 from bitmappy.film_strip_rendering import _counter_font, onion_indicator_surface
 from glitchygames import clock
+from glitchygames.checks import required
 from glitchygames.fonts import FontManager
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -895,7 +896,7 @@ def _red_margins(area: pygame.Rect) -> tuple[int, int, int, int]:
         tuple[int, int, int, int]: The margins, in screen pixels.
 
     """
-    screen = pygame.display.get_surface()
+    screen = required(pygame.display.get_surface(), what='the display surface')
     red = [
         (x, y)
         for x in range(area.left, area.right)
