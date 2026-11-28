@@ -14,6 +14,7 @@ from src.apps.bitmappy.tests.film_strip_support import (
 from bitmappy import editor as bitmappy
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
+from glitchygames.checks import required
 
 # Frame colours far from magenta, so no frame is drawn or sampled as transparent
 BASE_FRAME_COLOR = (200, 40, 10)
@@ -47,7 +48,9 @@ class TestFilmStripEventHandling:
             make_real_animated_sprite(base_color=BASE_FRAME_COLOR),
         )
         self.film_strip_sprite = self.scene.film_strip_sprites['idle']
-        self.film_strip_widget = self.film_strip_sprite.film_strip_widget
+        self.film_strip_widget = required(
+            self.film_strip_sprite.film_strip_widget, what="the strip sprite's widget"
+        )
 
     def screen_position_of_frame(self, frame_index: int) -> tuple[int, int]:
         """Return the screen position of the centre of a frame's thumbnail.
@@ -58,8 +61,8 @@ class TestFilmStripEventHandling:
         """
         frame_rect = self.film_strip_widget.frame_layouts['idle', frame_index]
         return (
-            self.film_strip_sprite.rect.x + frame_rect.centerx,
-            self.film_strip_sprite.rect.y + frame_rect.centery,
+            int(self.film_strip_sprite.rect.x + frame_rect.centerx),
+            int(self.film_strip_sprite.rect.y + frame_rect.centery),
         )
 
     def screen_position_off_the_frames(self) -> tuple[int, int]:
@@ -73,8 +76,8 @@ class TestFilmStripEventHandling:
         film_position = label_rect.center
         assert self.film_strip_widget.get_frame_at_position(film_position) is None
         return (
-            self.film_strip_sprite.rect.x + film_position[0],
-            self.film_strip_sprite.rect.y + film_position[1],
+            int(self.film_strip_sprite.rect.x + film_position[0]),
+            int(self.film_strip_sprite.rect.y + film_position[1]),
         )
 
     def test_right_click_inside_bounds_returns_true(self):
@@ -87,7 +90,10 @@ class TestFilmStripEventHandling:
 
     def test_right_click_outside_bounds_returns_false(self):
         """Test that right-click outside film strip bounds returns False."""
-        outside_position = (self.film_strip_sprite.rect.x - 1, self.film_strip_sprite.rect.y - 1)
+        outside_position = (
+            int(self.film_strip_sprite.rect.x) - 1,
+            int(self.film_strip_sprite.rect.y) - 1,
+        )
 
         result = self.film_strip_sprite.on_right_mouse_button_up_event(
             right_click_event(position=outside_position),

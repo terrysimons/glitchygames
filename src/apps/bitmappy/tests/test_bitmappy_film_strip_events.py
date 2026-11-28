@@ -14,6 +14,7 @@ from bitmappy.controllers.manager import (
 )
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -51,6 +52,16 @@ def make_animated_sprite(*, frame_counts: dict[str, int]) -> AnimatedSprite:
     for animation_name, frame_count in frame_counts.items():
         animated_sprite.add_animation(animation_name, [make_frame() for _ in range(frame_count)])
     return animated_sprite
+
+
+def strip_sprite(film_strip: FilmStripWidget) -> AnimatedSprite:
+    """The sprite a film strip shows (make_film_strip always gives it one).
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    return required(film_strip.animated_sprite, what="the film strip's sprite")
 
 
 def make_film_strip(*, frame_counts: dict[str, int] | None = None) -> FilmStripWidget:
@@ -204,7 +215,7 @@ class TestHandleDeleteAnimationTabClick:
         film_strip = make_film_strip()
         coordinator = RecordingCoordinator()
         film_strip.parent_scene = SimpleNamespace(
-            canvas=CanvasStandIn(animated_sprite=film_strip.animated_sprite),
+            canvas=CanvasStandIn(animated_sprite=strip_sprite(film_strip)),
             film_strip_coordinator=coordinator,
         )
 
@@ -251,7 +262,7 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='after', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_without_a_parent_scene_inserts_nothing(self):
         """Without a parent scene there are no canvas dimensions, so no frame is made."""
@@ -262,7 +273,7 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='before', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_a_scene_without_a_canvas_gets_no_frame(self):
         """Without a canvas there are no frame dimensions, so no frame is made."""
@@ -273,7 +284,7 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='before', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_a_strip_on_an_animation_the_sprite_lacks_gets_no_frame(self):
         """A strip showing an animation the sprite does not have inserts nothing."""
@@ -285,7 +296,7 @@ class TestInsertFrameAtTab:
             make_tab(insertion_type='before', target_frame_index=0),
         )
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_a_tab_click_inserts_a_blank_frame_shown_and_selected_as_one_step(
         self, bitmap_editor, tmp_path
@@ -324,7 +335,7 @@ class TestHandleRemovalButtonClick:
 
         assert film_strip.event_handler.handle_removal_button_click(button_rect.center) is True
 
-        assert len(film_strip.animated_sprite.animations['idle']) == 2
+        assert len(strip_sprite(film_strip).animations['idle']) == 2
 
     def test_click_with_a_parent_scene_opens_the_frame_deletion_dialog(self):
         """A valid removal button click asks the scene's coordinator to confirm the deletion."""
