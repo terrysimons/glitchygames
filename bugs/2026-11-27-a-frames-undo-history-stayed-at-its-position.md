@@ -41,8 +41,22 @@
 - **Defect class**: editor state kept by a frame's position instead of by the frame. Swept:
   - Covered: onion marks (be0003f47), frame undo histories, pan and paste targets, the frame
     delete and add records; film strip layouts and preview durations are rebuilt from the frames.
-  - Uncovered: controller selections (`ControllerSelection.selected_animation`/`selected_frame`)
-    are not adjusted when frames are inserted or removed; an animation delete's undo rebuilds its
-    frames as new objects, so their own histories do not come back; the engine's
-    `AnimatedSprite._surface_cache` is keyed `'<animation>_<frame>'` and is not cleared by an
-    insert or delete (whether Bitmappy ever draws a stale entry is not verified).
+  - Covered since (2026-11-28, the owner's go-ahead):
+    - Controller selections follow their frame (`ControllerSelection(frames=...)`, read through
+      the editor's `frames_by_animation`). Measured first: after an insert a controller was on
+      the frame before its own. Tests: `test_bitmappy_controller_selection.py::
+      TestTheSelectionFollowsItsFrame`, and in the real editor
+      `test_bitmappy_film_strip_undo_redo.py::TestAControllersSelectionFollowsItsFrame`.
+    - An animation delete's undo (and an added animation's undo and redo) puts back the frames
+      themselves, so their own histories return. Measured first (ghosty.toml): the restored
+      frame was a new object and its paint could not be undone.
+      `TestAnAnimationsFramesComeBackWithTheirHistory`.
+    - The engine's surface caches (unlit, mirrored, lit, tinted) and the redraw check
+      (`_last_drawn_frame`) are keyed by the frame object, not `'<animation>_<frame>'`, the
+      owner's option A over clearing on `add_frame`/`remove_frame`. Measured first on a plain
+      `AnimatedSprite` (no Bitmappy): after removing or inserting a frame before the shown one it
+      drew the frame that used to be there, lit too. `AnimatedSprite.forget_frame_surfaces(frame)`
+      drops one frame's surfaces (Bitmappy's drag uses it). `tests/sprites/
+      test_animated_sprite.py::TestCachedSurfacesBelongToTheirFrame`.
+  - Uncovered: a controller's `navigation_history` keeps the frame index it left each animation
+    at (to return to it), so a frame put in or taken out of that animation meanwhile moves it.

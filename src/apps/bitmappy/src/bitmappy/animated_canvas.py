@@ -1027,14 +1027,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if pixel_num < len(frame_pixels):
             frame_pixels[pixel_num] = color
             self._drag_frame.set_pixel_data(frame_pixels)
-            self._clear_surface_cache()
-
-    def _clear_surface_cache(self) -> None:
-        """Clear the surface cache entry for the current animation frame."""
-        if hasattr(self, 'animated_sprite') and hasattr(self.animated_sprite, '_surface_cache'):
-            cache_key = f'{self.current_animation}_{self.current_frame}'
-            if cache_key in self.animated_sprite._surface_cache:  # type: ignore[reportPrivateUsage]
-                del self.animated_sprite._surface_cache[cache_key]  # type: ignore[reportPrivateUsage]
+            # The frame's cached surfaces show its old pixels
+            self.animated_sprite.forget_frame_surfaces(self._drag_frame)
 
     def _rebuild_frame_image_from_pixels(self, frame: SpriteFrame) -> None:
         """Rebuild a frame's image surface from its pixel data.
@@ -1133,7 +1127,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 frame_pixels[pixel_num] = new_color
 
         frame.set_pixel_data(frame_pixels)
-        self._clear_surface_cache()
+        # The frame's cached surfaces show its old pixels
+        self.animated_sprite.forget_frame_surfaces(frame)
 
     def _sync_drag_frame_surface(self) -> None:
         """Sync the drag frame surface from pixels when fast-path was used."""

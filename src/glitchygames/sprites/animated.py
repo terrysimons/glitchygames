@@ -15,7 +15,7 @@ from collections import Counter
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
-from typing import IO, TYPE_CHECKING, Any, NamedTuple, Self, cast, override
+from typing import IO, TYPE_CHECKING, Any, Final, NamedTuple, Self, cast, override
 
 import pygame
 
@@ -208,6 +208,8 @@ LOG = logging.getLogger('game.sprites.animated')
 
 # Error message templates
 ERR_ANIMATION_NOT_FOUND = "Animation '{}' not found"
+# The second part of a mirrored frame's cache key: (frame, MIRRORED_CACHE_KEY)
+MIRRORED_CACHE_KEY: Final = 'mirrored'
 ERR_ANIMATION_NAME_EXISTS = "Animation '{}' already exists"
 ERR_ANIMATION_NOT_FOUND_AVAILABLE = "Animation '{}' not found. Available animations: {}"
 ERR_NO_ANIMATION_SET = 'No animation is currently set'
@@ -642,11 +644,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # Dirty sprite properties
         self.dirty = 1  # Start dirty to ensure initial render
-        # The (animation, frame index) the image was last drawn from; None forces a redraw.
-        # Both parts matter: an animation change resets the frame index to 0, so comparing
-        # the index alone would keep the old animation's frame 0 image
-        self._last_drawn_frame: tuple[str, int] | None = None
-        self._surface_cache: dict[str, pygame.Surface] = {}
+        # The frame the image was last drawn from (the frame itself, not its place: a frame put
+        # in or taken out before it changes what is at the place); None forces a redraw
+        self._last_drawn_frame: SpriteFrame | None = None
+        # Unlit frames as drawn (at scale), by the frame itself (a mirror by (frame, 'mirrored'),
+        # a frameless sprite's default surface by 'default_surface'): a surface is its frame's
+        # wherever the frame moves, never the frame's once at its place
+        self._surface_cache: dict[object, pygame.Surface] = {}
         # The scene's lighting for this sprite, set by the scene's lighting step (set_lighting);
         # None draws the unlit frames, exactly as before lighting existed
         self._lighting: SpriteLighting | None = None
@@ -654,8 +658,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # binding, the frame, the look and the lighting change key. None while image is unlit
         self._lit_image: pygame.Surface | None = None
         self._lit_image_inputs: _LitImageInputs | None = None
-        # Lit frames as drawn (at scale), by (animation, frame index, SpriteLighting.draw_key),
-        # for one lighting change key only (the key they were lit for, emptied on a new one)
+        # Lit frames as drawn (at scale), by (frame, SpriteLighting.draw_key), for one lighting
+        # change key only (the key they were lit for, emptied on a new one)
         self._lit_surface_cache: dict[tuple[object, ...], pygame.Surface] = {}
         self._lit_surface_cache_key: tuple[object, ...] | None = None
         # Lookups in that store since the sprite was made: found, and lit afresh (the scene's
@@ -665,8 +669,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # The image a frame or look change built without its tint while the sprite was lit
         # (_frame_logic_image), else None
         self._untinted_logic_image: pygame.Surface | None = None
-        # Tinted frames for one tint (the last one drawn), by (animation, frame index, mirrored,
-        # lit), each with the surface it was tinted from (reused only while that is the same one)
+        # Tinted frames for one tint (the last one drawn), by (frame, mirrored, lit), each with
+        # the surface it was tinted from (reused only while that is the same one)
         self._tinted_surface_cache: dict[
             tuple[object, ...], tuple[pygame.Surface, pygame.Surface]
         ] = {}
@@ -748,11 +752,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self._surface_cache[cache_key] = surface
             return surface
 
-        # Use cached surface if available (a mirror's key keeps the '<animation>_' prefix that
-        # rename_animation drops entries by)
-        cache_key = f'{self.frame_manager.current_animation}_{self.frame_manager.current_frame}'
-        if mirrored:
-            cache_key = f'{cache_key}_mirrored'
+        # Use cached surface if available: the frame's own, wherever it is in its animation
+        cache_key: object = (frame, MIRRORED_CACHE_KEY) if mirrored else frame
         if cache_key in self._surface_cache:
             return self._surface_cache[cache_key]
 
@@ -884,12 +885,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             pygame.Surface: The cached tinted surface: never change it in place.
 
         """
-        key = (
-            self.frame_manager.current_animation,
-            self.frame_manager.current_frame,
-            self._mirrored,
-            lit,
-        )
+        key = (self.get_current_frame(), self._mirrored, lit)
         if tint != self._tinted_surface_cache_tint:
             # Kept for the last tint only, so a tweened tint never piles up; a flash switched off
             # and on again (tint None between) finds its frames still there
@@ -938,12 +934,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         native_size = frame.read_only_image.get_size()
         # A mirrored sprite is lit with its lights mirrored (lit_frame_surface's docstring)
         flipped = self._mirrored
-        cache_key = (
-            self.frame_manager.current_animation,
-            self.frame_manager.current_frame,
-            *lighting.draw_key(sprite_size=native_size, flipped=flipped),
-        )
-        mirror_key = (*cache_key, 'mirrored')
+        cache_key = (frame, *lighting.draw_key(sprite_size=native_size, flipped=flipped))
+        mirror_key = (*cache_key, MIRRORED_CACHE_KEY)
         if mirrored and mirror_key in self._lit_surface_cache:
             self._lit_surface_cache_hits += 1
             return self._lit_surface_cache[mirror_key]
@@ -1606,14 +1598,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             )
         self.rename_animation_in_transitions(old_name=old_name, new_name=new_name)
 
-        # Surfaces are cached as '<animation>_<frame>'; a stale entry for new_name would
-        # show another animation's frame. The prefix can also match another animation whose
-        # name starts with '<name>_'; dropping its entries only costs a re-render
-        for cache_key in list(self._surface_cache):
-            if cache_key.startswith((f'{old_name}_', f'{new_name}_')):
-                del self._surface_cache[cache_key]
-        # Lit frames are keyed by animation name too; relighting from the caches is cheap
-        self._lit_surface_cache.clear()
+        # Cached surfaces are keyed by frame, not by animation name: a rename keeps them
 
         if self.frame_manager.current_animation == old_name:
             current_frame = self.frame_manager.current_frame
@@ -1833,7 +1818,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 ERR_FRAME_INDEX_OUT_OF_RANGE.format(frame_index, animation_name),
             )
 
-        frames.pop(frame_index)
+        # Its cached surfaces go with it (keyed by the frame, they would never be drawn)
+        self.forget_frame_surfaces(frames.pop(frame_index))
 
         # Adjust current frame if needed
         if (
@@ -3571,12 +3557,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if self.frame_manager.current_frame >= len(frames):
             return
 
-        # Check if the animation or frame actually changed
-        current_frame_key = (
-            self.frame_manager.current_animation,
-            self.frame_manager.current_frame,
-        )
-        if self._last_drawn_frame == current_frame_key:
+        # Check if the frame shown actually changed
+        current_frame = frames[self.frame_manager.current_frame]
+        if self._last_drawn_frame is current_frame:
             return  # No change needed
 
         # Update the sprite's image: the unlit frame with the sprite's look (mirrored, tinted,
@@ -3590,7 +3573,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.rect.center = old_center
 
         # Update frame tracking
-        self._last_drawn_frame = current_frame_key
+        self._last_drawn_frame = current_frame
 
         # Mark as dirty for pygame's dirty sprite system; a sprite pinned at dirty 2 stays pinned
         mark_dirty_for_redraw(self)
@@ -3607,6 +3590,29 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def update_nested_sprites(self: Self) -> None:
         """Update nested sprites (required by SpriteInterface)."""
         # AnimatedSprite doesn't have nested sprites, so this is a no-op
+
+    def forget_frame_surfaces(self: Self, frame: SpriteFrame) -> None:
+        """Drop one frame's cached surfaces (unlit, lit, tinted, mirrored), so it is drawn anew.
+
+        For a frame whose pixels changed in place, or one taken out of the sprite.
+
+        Args:
+            frame: The frame.
+
+        """
+        # Unlit: the frame, or (frame, MIRRORED_CACHE_KEY); lit and tinted: (frame, ...)
+        unlit_keys: list[object] = [
+            key
+            for key in self._surface_cache
+            if key is frame
+            or (isinstance(key, tuple) and cast('tuple[object, ...]', key)[0] is frame)
+        ]
+        for unlit_key in unlit_keys:
+            del self._surface_cache[unlit_key]
+        for lit_key in [key for key in self._lit_surface_cache if key[0] is frame]:
+            del self._lit_surface_cache[lit_key]
+        for tinted_key in [key for key in self._tinted_surface_cache if key[0] is frame]:
+            del self._tinted_surface_cache[tinted_key]
 
     def clear_surface_cache(self: Self) -> None:
         """Clear the surface cache (unlit, lit and tinted frames, and mirrors) to free memory."""

@@ -1678,20 +1678,27 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
         frame.set_pixel_data.assert_called_once()
 
-    def test_clear_surface_cache(self, mock_groups, mocker):
-        """Clears cache entry for current animation frame."""
+    def test_the_slow_path_forgets_the_drag_frames_surfaces(self, mock_groups, mocker):
+        """A pixel written through set_pixel_data drops that frame's cached surfaces."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        canvas.animated_sprite._surface_cache = {'idle_0': mocker.MagicMock()}
-        canvas._clear_surface_cache()
-        assert 'idle_0' not in canvas.animated_sprite._surface_cache
+        frame = mocker.MagicMock(spec=['get_pixel_data', 'set_pixel_data'])
+        frame.get_pixel_data.return_value = [(0, 0, 0, 255)] * (32 * 32)
+        canvas._drag_frame = frame
 
-    def test_clear_surface_cache_no_cache(self, mock_groups, mocker):
-        """Does nothing when no surface cache exists."""
+        canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
+
+        canvas.animated_sprite.forget_frame_surfaces.assert_called_once_with(frame)
+
+    def test_the_fast_path_leaves_the_cache_to_the_flush(self, mock_groups, mocker):
+        """A pixel written into frame.pixels forgets nothing yet: the drag's flush does."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        if hasattr(canvas.animated_sprite, '_surface_cache'):
-            del canvas.animated_sprite._surface_cache
-        canvas._clear_surface_cache()
-        # Should not raise
+        frame = mocker.MagicMock()
+        frame.pixels = [(0, 0, 0, 255)] * (32 * 32)
+        canvas._drag_frame = frame
+
+        canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
+
+        canvas.animated_sprite.forget_frame_surfaces.assert_not_called()
 
     def test_rebuild_frame_image_from_pixels(self, mock_groups, mocker):
         """Rebuilds frame image from pixel data."""

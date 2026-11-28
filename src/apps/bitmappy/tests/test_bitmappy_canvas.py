@@ -253,8 +253,8 @@ class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
         frame.set_pixel_data(magenta_pixels)
         animated_sprite.add_animation('idle', [frame])
         animated_sprite.set_animation('idle')
-        # Pre-populate cache
-        animated_sprite._surface_cache['idle_0'] = surface
+        # Pre-populate cache (keyed by the frame)
+        animated_sprite._surface_cache[frame] = surface
 
         canvas_sprite.animated_sprite = animated_sprite
         canvas_sprite.current_animation = 'idle'
@@ -266,7 +266,7 @@ class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
         interface.set_pixel_at(0, 0, RED)
 
         # Cache should be cleared for this frame
-        assert 'idle_0' not in animated_sprite._surface_cache
+        assert frame not in animated_sprite._surface_cache
 
     def test_set_pixel_at_triggers_pixel_update_event(self, mocker):
         """Test set_pixel_at triggers on_pixel_update_event if available."""

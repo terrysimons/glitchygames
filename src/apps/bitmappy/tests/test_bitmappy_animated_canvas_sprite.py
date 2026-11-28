@@ -26,7 +26,7 @@ from bitmappy.pixel_sprite import BitmapPixelSprite
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.animated import MIRRORED_CACHE_KEY, AnimatedSprite, SpriteFrame
 
 # Constants
 CANVAS_SIZE = 4
@@ -837,23 +837,47 @@ class TestUpdateAnimation:
         animated_sprite.update.assert_called_once_with(0.016)
 
 
-class TestClearSurfaceCache:
-    """Test _clear_surface_cache method."""
+class _PixelDataFrame:
+    """A drag frame with only get/set_pixel_data (no pixel list): the drag's slow path."""
 
-    def test_clears_matching_cache_key(self, mocker):
-        """Test _clear_surface_cache removes the current frame's cache entry."""
-        canvas, animated_sprite = _make_canvas(mocker)
-        cache_key = f'{canvas.current_animation}_{canvas.current_frame}'
-        animated_sprite._surface_cache[cache_key] = pygame.Surface((4, 4))
-        canvas._clear_surface_cache()
-        assert cache_key not in animated_sprite._surface_cache
+    def __init__(self) -> None:
+        self.stored: list[tuple[int, ...]] = [(0, 0, 0, 255)] * 4
 
-    def test_does_not_clear_other_cache_keys(self, mocker):
-        """Test _clear_surface_cache preserves other cache entries."""
+    def get_pixel_data(self) -> list[tuple[int, ...]]:
+        return list(self.stored)
+
+    def set_pixel_data(self, pixels: list[tuple[int, ...]]) -> None:
+        self.stored[:] = pixels
+
+
+class TestAPixelWrittenDuringADragForgetsItsFramesSurfaces:
+    """The surfaces cached for the dragged frame show its old pixels: they go, others stay.
+
+    The cache is keyed by frame (AnimatedSprite.forget_frame_surfaces), not by the canvas's
+    '<animation>_<frame>' place.
+    """
+
+    def test_the_drag_frames_surfaces_are_forgotten_mirror_included(self, mocker):
         canvas, animated_sprite = _make_canvas(mocker)
-        animated_sprite._surface_cache['other_key'] = pygame.Surface((4, 4))
-        canvas._clear_surface_cache()
-        assert 'other_key' in animated_sprite._surface_cache
+        drag_frame = _PixelDataFrame()
+        canvas._drag_frame = drag_frame
+        animated_sprite._surface_cache[drag_frame] = pygame.Surface((4, 4))
+        animated_sprite._surface_cache[drag_frame, MIRRORED_CACHE_KEY] = pygame.Surface((4, 4))
+
+        canvas._update_drag_frame_pixel(1, (255, 0, 0, 255))
+
+        assert drag_frame not in animated_sprite._surface_cache
+        assert (drag_frame, MIRRORED_CACHE_KEY) not in animated_sprite._surface_cache
+
+    def test_other_frames_surfaces_are_kept(self, mocker):
+        canvas, animated_sprite = _make_canvas(mocker)
+        canvas._drag_frame = _PixelDataFrame()
+        other_frame = _PixelDataFrame()
+        animated_sprite._surface_cache[other_frame] = pygame.Surface((4, 4))
+
+        canvas._update_drag_frame_pixel(1, (255, 0, 0, 255))
+
+        assert other_frame in animated_sprite._surface_cache
 
 
 class TestCleanupDragState:
@@ -1690,14 +1714,15 @@ class TestDragFrameHelpers:
                 """Replace the stored pixels."""
                 stored_pixels[:] = pixels
 
-        canvas._drag_frame = BareFrame()
-        animated_sprite._surface_cache = {'idle_0': 'cached'}
+        drag_frame = BareFrame()
+        canvas._drag_frame = drag_frame
+        animated_sprite._surface_cache = {drag_frame: 'cached'}
 
         canvas._update_drag_frame_pixel(1, RED_RGBA)
         canvas._update_drag_frame_pixel(9, RED_RGBA)
 
         assert stored_pixels == [BLACK_RGBA, RED_RGBA]
-        assert 'idle_0' not in animated_sprite._surface_cache
+        assert drag_frame not in animated_sprite._surface_cache
 
     def test_update_without_a_drag_frame_does_nothing(self):
         """With no drag frame there is nothing to update."""

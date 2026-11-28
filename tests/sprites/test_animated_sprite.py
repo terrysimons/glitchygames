@@ -39,6 +39,7 @@ from glitchygames.sprites import compiled_sprites as compiled_sprites_module
 from glitchygames.sprites import frame_surface as frame_surface_module
 from glitchygames.sprites import pixel_utils as pixel_utils_module
 from glitchygames.sprites.animated import (
+    MIRRORED_CACHE_KEY,
     AnimatedSprite,
     FrameAnchor,
     frame_tables_in_load_order,
@@ -4032,18 +4033,19 @@ class TestAnimatedSpriteAnimationEditing:
         assert 'strike' not in sprite._loop_flags
         assert 'strike' not in sprite._animation_frame_intervals
 
-    def test_rename_keeps_other_cached_surfaces_and_the_current_animation(self):
-        """Renaming an animation that is not playing drops only its own cached surfaces."""
+    def test_rename_keeps_every_cached_surface_and_the_current_animation(self):
+        """Cached surfaces are their frames', not the name's: a rename keeps them all."""
         sprite = AnimatedSprite()
-        sprite.add_animation('walk', [self._solid_frame((255, 0, 0))])
-        sprite.add_animation('run', [self._solid_frame((0, 255, 0))])
-        sprite.set_animation('run')
+        walk_frame, run_frame = self._solid_frame((255, 0, 0)), self._solid_frame((0, 255, 0))
+        sprite.add_animation('walk', [walk_frame])
+        sprite.add_animation('run', [run_frame])
         cached_surface = pygame.Surface((1, 1))
-        sprite._surface_cache = {'walk_0': cached_surface, 'run_0': cached_surface}
+        sprite._surface_cache = {walk_frame: cached_surface, run_frame: cached_surface}
+        sprite.set_animation('run')
 
         sprite.rename_animation(old_name='walk', new_name='stroll')
 
-        assert sprite._surface_cache == {'run_0': cached_surface}
+        assert sprite._surface_cache == {walk_frame: cached_surface, run_frame: cached_surface}
         assert sprite.current_animation == 'run'
 
     def test_restore_on_a_sprite_never_loaded_sets_its_loop_flag_and_interval(self):
@@ -5553,7 +5555,7 @@ class TestLitDrawing:
         assert sprite.lit_frame_surface() is sprite._get_current_surface()
 
     def test_lit_frames_are_cached_until_the_surface_cache_is_cleared(self, mocker):
-        """One relight per frame and light; clearing or renaming drops the lit frames too."""
+        """One relight per frame and light; clearing drops the lit frames, a rename keeps them."""
         sprite = AnimatedSprite(groups=None)
         sprite.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
         sprite.set_animation('walk')
@@ -5568,10 +5570,11 @@ class TestLitDrawing:
         # At scale 1 the lit frame is the shared cache's own surface: asked for again, not new
         assert sprite.lit_frame_surface() is first
         assert light_frames.call_count == 2
+        # Lit frames are keyed by frame, not by animation name
         sprite.rename_animation(old_name='walk', new_name='stride')
         sprite.lit_frame_surface()
 
-        assert light_frames.call_count == 3
+        assert light_frames.call_count == 2
 
     def test_a_new_frame_is_drawn_unlit_then_lit_by_the_lighting_step(self):
         """A frame change while bound draws the new frame unlit; applying lights it."""
@@ -6403,3 +6406,132 @@ class TestFrameSurfaceWrite:
 
         assert surface.get_size() == (0, 0)
         assert surface.get_colorkey() == (255, 0, 255, 255)
+
+
+OPAQUE_RED, OPAQUE_GREEN, OPAQUE_BLUE, OPAQUE_YELLOW = (
+    (255, 0, 0, 255),
+    (0, 255, 0, 255),
+    (0, 0, 255, 255),
+    (255, 255, 0, 255),
+)
+
+
+def _solid_frame(color: tuple[int, int, int, int]) -> SpriteFrame:
+    surface = pygame.Surface((2, 2), pygame.SRCALPHA)
+    surface.fill(color)
+    return SpriteFrame(surface=surface, duration=0.1)
+
+
+def _walker_on_green() -> AnimatedSprite:
+    """A sprite of frames red, green, blue showing frame 1 (green), drawn once.
+
+    Returns:
+        AnimatedSprite: The sprite.
+
+    """
+    sprite = AnimatedSprite(groups=None)
+    for color in (OPAQUE_RED, OPAQUE_GREEN, OPAQUE_BLUE):
+        sprite.add_frame('walk', _solid_frame(color))
+    sprite.set_animation('walk')
+    sprite.set_frame(1)
+    assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
+    return sprite
+
+
+class TestCachedSurfacesBelongToTheirFrame:
+    """A cached surface is its frame's, wherever the frame is: never another frame's at its place.
+
+    The cache was keyed '<animation>_<frame index>': after a frame went in or out before the
+    shown one, the sprite drew the frame that used to be there (bugs/2026-11-27-a-frames-undo-
+    history-stayed-at-its-position.md's sweep).
+    """
+
+    def test_removing_a_frame_before_the_shown_one_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_inserting_a_frame_before_the_shown_one_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+
+        sprite.add_frame('walk', _solid_frame(OPAQUE_YELLOW), 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_RED
+
+    def test_a_frame_list_edited_directly_draws_the_frame_now_shown(self):
+        """An editor changes the live list itself (Bitmappy's undo): still the right frame."""
+        sprite = _walker_on_green()
+
+        sprite.animation_data['walk'].reverse()
+        sprite.set_frame(1)
+        sprite.set_frame(0)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_a_mirrored_sprite_draws_the_frame_now_shown(self):
+        sprite = _walker_on_green()
+        sprite.mirrored = True
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_BLUE
+
+    def test_a_lit_sprite_draws_the_frame_now_shown_lit(self):
+        """The lit cache too: the frame now shown is lit, not the frame once at its place."""
+        lit_blue = AnimatedSprite(groups=None)
+        lit_blue.add_frame('walk', _solid_frame(OPAQUE_BLUE))
+        lit_blue.set_animation('walk')
+        lit_blue.set_lighting(lighting=_sprite_lighting())
+        expected = tuple(lit_blue.lit_frame_surface().get_at((0, 0)))
+        sprite = _walker_on_green()
+        sprite.set_lighting(lighting=_sprite_lighting())
+        sprite.lit_frame_surface()
+
+        sprite.remove_frame('walk', 0)
+        sprite.set_frame(1)
+
+        assert tuple(sprite.lit_frame_surface().get_at((0, 0))) == expected
+
+    def test_forgetting_a_frame_drops_its_surfaces_of_every_kind_and_keeps_the_others(self):
+        """Unlit, mirrored, lit and tinted surfaces of that frame go; another frame's stay."""
+        sprite = _walker_on_green()
+        green, blue = sprite.animation_data['walk'][1], sprite.animation_data['walk'][2]
+        surface = pygame.Surface((2, 2))
+        for frame in (green, blue):
+            sprite._surface_cache[frame] = surface
+            sprite._surface_cache[frame, MIRRORED_CACHE_KEY] = surface
+            sprite._lit_surface_cache[frame, 'light'] = surface
+            sprite._tinted_surface_cache[frame, False, True] = (surface, surface)
+
+        sprite.forget_frame_surfaces(green)
+
+        def keys_of(frame: SpriteFrame, cache: dict) -> set:
+            return {
+                key for key in cache if key is frame or (type(key) is tuple and key[0] is frame)
+            }
+
+        for cache in (
+            sprite._surface_cache,
+            sprite._lit_surface_cache,
+            sprite._tinted_surface_cache,
+        ):
+            assert not keys_of(green, cache)
+        assert keys_of(blue, sprite._surface_cache) == {blue, (blue, MIRRORED_CACHE_KEY)}
+        assert keys_of(blue, sprite._lit_surface_cache) == {(blue, 'light')}
+        assert keys_of(blue, sprite._tinted_surface_cache) == {(blue, False, True)}
+
+    def test_a_removed_frames_surfaces_leave_with_it(self):
+        """Keyed by frame, a removed frame's surfaces would never be drawn: they are dropped."""
+        sprite = _walker_on_green()
+        green = sprite.animation_data['walk'][1]
+        assert green in sprite._surface_cache
+
+        sprite.remove_frame('walk', 1)
+
+        assert green not in sprite._surface_cache
