@@ -10,11 +10,11 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
-import pygame
-
 from glitchygames.checks import required
 
 if TYPE_CHECKING:
+    import pygame
+
     from bitmappy.film_strip import FilmStripWidget
     from glitchygames.sprites import SpriteFrame
 
@@ -79,20 +79,9 @@ class FilmStripAnimation:
             # Extract frame durations
             frame_durations: list[float] = []
             for i, frame in enumerate(frames):
-                if hasattr(frame, 'duration'):
-                    frame_durations.append(frame.duration)
-                    LOG.debug(
-                        'FilmStripWidget: Frame %s duration: %s',
-                        i,
-                        frame.duration,
-                    )
-                else:
-                    # Default 1 second
-                    frame_durations.append(1.0)
-                    LOG.debug(
-                        'FilmStripWidget: Frame %s using default duration: 1.0',
-                        i,
-                    )
+                # Every SpriteFrame has its duration
+                frame_durations.append(frame.duration)
+                LOG.debug('FilmStripWidget: Frame %s duration: %s', i, frame.duration)
             self.widget.preview_frame_durations[anim_name] = frame_durations
             LOG.debug(
                 "FilmStripWidget: Animation '%s' frame durations: %s",
@@ -236,27 +225,10 @@ class FilmStripAnimation:
             pygame.Surface: The frame image.
 
         """
-        # The frame's own image: a drag rebuilds it once a frame before anything draws
-        # (AnimatedCanvasSprite.rebuild_frame_painted_by_drag), so it always shows the pixels
-        if hasattr(frame, 'image') and frame.image:
-            return frame.image
-
-        # Fallback: Create a surface from the frame's pixel data
-        if hasattr(frame, 'get_pixel_data'):
-            pixel_data = frame.get_pixel_data()
-            if pixel_data:
-                # Get the actual frame dimensions
-                width, height = frame.get_size()
-
-                # Create a surface with alpha support from the pixel data
-                frame_surface = pygame.Surface((width, height), pygame.SRCALPHA)
-                for i, color in enumerate(pixel_data):
-                    x = i % width
-                    y = i // width
-                    frame_surface.set_at((x, y), color)
-                return frame_surface
-
-        return None
+        # The frame's own image (a SpriteFrame always has one): a drag rebuilds it once a frame
+        # before anything draws (AnimatedCanvasSprite.rebuild_frame_painted_by_drag), so it
+        # always shows the pixels
+        return frame.image
 
     def dump_animation_debug_state(self, dt: float) -> None:
         """Dump animation state for debugging (called periodically)."""

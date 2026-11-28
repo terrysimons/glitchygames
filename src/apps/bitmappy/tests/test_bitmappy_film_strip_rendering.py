@@ -2,7 +2,6 @@
 
 import logging
 from pathlib import Path
-from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -450,23 +449,6 @@ class TestDrawPreviewFrameIndex:
 
 class TestGetFrameImageForRendering:
     """Test FilmStripRendering.get_frame_image_for_rendering."""
-
-    def test_frame_without_image_is_built_from_its_pixels(self, film_strip_with_two_frames):
-        """A frame with no image gets one built from its pixel data."""
-        frame = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [(0, 0, 255, 255)] * 4,
-            get_size=lambda: (2, 2),
-        )
-
-        frame_image = film_strip_with_two_frames.renderer.get_frame_image_for_rendering(
-            frame,
-            is_selected=False,
-        )
-
-        assert frame_image is not None
-        assert frame_image.get_size() == (2, 2)
-        assert tuple(frame_image.get_at((1, 1))) == (0, 0, 255, 255)
 
 
 class TestRenderWithoutSprite:

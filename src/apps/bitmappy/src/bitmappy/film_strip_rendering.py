@@ -274,19 +274,8 @@ class FilmStripRendering:
             pygame.Surface: The frame image for rendering.
 
         """
-        # Always use the actual animation frame data, not canvas content
-        if hasattr(frame, 'image') and frame.image:
-            # Use stored frame data for all frames
-            frame_img = frame.image
-        else:
-            # Fall back to creating image from pixel data (same as get_frame_image)
-            from bitmappy.film_strip_animation import FilmStripAnimation
-
-            frame_img = FilmStripAnimation.get_frame_image(frame)
-            if not frame_img:
-                LOG.debug('Film strip: No frame data available')
-
-        return frame_img
+        # The animation frame's own image (a SpriteFrame always has one), not canvas content
+        return frame.image
 
     def _draw_fitted_image(
         self,

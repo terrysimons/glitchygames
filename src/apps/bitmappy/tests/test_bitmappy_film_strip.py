@@ -252,26 +252,6 @@ class TestFilmStripFunctionality:
         # Should not crash when no sprite is set
         strip._initialize_preview_animations()
 
-    def test_initialize_preview_animations_frames_no_duration(self):
-        """Test _initialize_preview_animations with frames that don't have duration attribute."""
-        strip = film_strip.FilmStripWidget(0, 0, 100, 100)
-        mock_sprite = make_real_animated_sprite()
-
-        # Create frames without duration attribute by using simple objects
-        frames_without_duration = []
-        for _ in range(ANIMATION_COUNT):
-            frame = type('Frame', (), {})()  # Simple object with no duration attribute
-            frame.image = pygame.Surface((32, 32), pygame.SRCALPHA)  # type: ignore[unresolved-attribute]
-            # No duration attribute
-            frames_without_duration.append(frame)
-
-        mock_sprite._animations['no_duration'] = frames_without_duration
-        strip.set_animated_sprite(mock_sprite)
-
-        # Should use default 1.0 duration
-        expected_durations = [DEFAULT_DURATION, DEFAULT_DURATION, DEFAULT_DURATION]
-        assert strip.preview_frame_durations['no_duration'] == expected_durations
-
     def test_update_animations_no_sprite(self):
         """Test update_animations when no animated sprite is set."""
         strip = film_strip.FilmStripWidget(0, 0, 100, 100)
@@ -284,29 +264,6 @@ class TestFilmStripFunctionality:
         # Should return 0 for missing animation
         result = strip.get_current_preview_frame('nonexistent_animation')
         assert result == 0
-
-    def test_get_frame_image_no_image_with_pixel_data(self):
-        """Test _get_frame_image builds the image from pixel data when the frame has none."""
-        # Production code calls frame.get_size() after get_pixel_data(), so both are needed
-        frame = type('Frame', (), {})()
-        frame.get_pixel_data = lambda: [(255, 0, 0)] * 100  # type: ignore[unresolved-attribute]
-        frame.get_size = lambda: (10, 10)  # type: ignore[unresolved-attribute]
-
-        result = film_strip.FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-
-        assert result is not None
-        assert result.get_size() == (10, 10)
-        assert rgb_at(result, (0, 0)) == (255, 0, 0)
-        assert rgb_at(result, (9, 9)) == (255, 0, 0)
-
-    def test_get_frame_image_no_image_no_pixel_data(self):
-        """Test _get_frame_image when frame has no image and no pixel data."""
-        # Create a frame without image or pixel data
-        frame = type('Frame', (), {})()
-        # No get_pixel_data method
-
-        result = film_strip.FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-        assert result is None  # Should return None
 
     def test_update_layout_with_parent_canvas(self, mocker):
         """Test update_layout when parent canvas exists with film strip sprite."""
@@ -659,18 +616,6 @@ class TestFilmStripInitializePreviewAnimations:
         widget.animated_sprite = sprite
         widget._initialize_preview_animations()
         assert widget.preview_frame_durations['walk'] == [FRAME_DURATION, FRAME_DURATION_FAST]
-
-    def test_frame_without_duration_uses_default(self, mocker):
-        """Test frame without duration attribute uses default 1.0."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        sprite = AnimatedSprite()
-        # Create a mock frame without duration
-        mock_frame = mocker.Mock()
-        del mock_frame.duration
-        sprite._animations = {'test': [mock_frame]}
-        widget.animated_sprite = sprite
-        widget._initialize_preview_animations()
-        assert widget.preview_frame_durations['test'] == [1.0]
 
     def test_animation_speed_initialized_to_one(self):
         """Test animation speed is initialized to 1.0."""
@@ -1195,26 +1140,6 @@ class TestFilmStripGetFrameImage:
         frame = SpriteFrame(surface)
         result = FilmStripWidget._get_frame_image(frame)
         assert result is surface
-
-    def test_get_frame_image_no_image_with_pixel_data(self):
-        """Test _get_frame_image builds the image from get_pixel_data when there is none."""
-        frame = SimpleNamespace(
-            image=None,
-            get_pixel_data=lambda: [(255, 0, 0, 255)] * (SURFACE_SIZE * SURFACE_SIZE),
-            get_size=lambda: (SURFACE_SIZE, SURFACE_SIZE),
-        )
-
-        result = FilmStripWidget._get_frame_image(frame)  # type: ignore[arg-type]
-
-        assert result is not None
-        assert result.get_size() == (SURFACE_SIZE, SURFACE_SIZE)
-        assert tuple(result.get_at((SURFACE_SIZE - 1, SURFACE_SIZE - 1))) == (255, 0, 0, 255)
-
-    def test_get_frame_image_no_data_returns_none(self, mocker):
-        """Test _get_frame_image returns None when no data is available."""
-        frame = mocker.Mock(spec=[])
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is None
 
 
 class TestFilmStripHandleClick:
