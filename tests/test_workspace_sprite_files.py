@@ -92,14 +92,15 @@ LEGACY_FIXTURE_FILES = frozenset(legacy_sprite_fixture_files())
 # sprite files besides the 3 legacy fixtures, one of them untracked (the Zombies demo's, which a
 # tracked-files discovery does not find), so 180 tracked, less Bitmappy's slime_jump.toml, a copy of
 # slime-jump.toml the owner had deleted (2026-11-26): 179, less Bitmappy's static.toml, which the
-# owner deleted (2026-11-27): 178; QuickLook's 12 edge-case files among them are listed here, so
+# owner deleted (2026-11-27): 178, less girl, grass_tuft2 and save-sparkle, retired with the
+# upgraded library (2026-11-27): 175; QuickLook's 12 edge-case files among them are listed here, so
 # not actual
-TRACKED_SPRITE_FILES_IN_THE_AUDIT = 178
+TRACKED_SPRITE_FILES_IN_THE_AUDIT = 175
 KNOWN_FAILURE_STATUSES = frozenset({'TO FIX', 'OWNER DECISION', 'LATER'})
 # Bitmappy's colors.toml and its copy: frame 4 is all B, opaque magenta, a color demo the owner
 # wants drawn magenta under the alpha rule (2026-11-25): visible magenta, not a key stand-in
 INTENDED_VISIBLE_MAGENTA_FILES = (
-    'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
+    'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.8-bit+.sprite.gg.toml',
     'tests/fixtures/sprites/colors.toml',
 )
 # The audit's row 8: QuickLook's deliberate edge cases, 58 findings in these 12 files
@@ -149,11 +150,13 @@ def test_an_installed_engine_sprite_is_named_without_the_repository(mocker, tmp_
 
 
 def test_the_bitmappy_library_is_among_the_files_checked():
-    """The checks below cover Bitmappy's sprite library (toadstool.toml among it) as well."""
+    """The checks below cover Bitmappy's sprite library (its toadstool among it) as well."""
     found = {sprite_file_id(sprite_file) for sprite_file in MEMBER_SPRITE_FILES}
 
     assert any(name.startswith(BITMAPPY_LIBRARY_PREFIX) for name in found)
-    assert 'toadstool.toml' in {sprite_file.name for sprite_file in MEMBER_SPRITE_FILES}
+    assert 'toadstool.8-bit+.sprite.gg.toml' in {
+        sprite_file.name for sprite_file in MEMBER_SPRITE_FILES
+    }
 
 
 def test_a_new_members_sprite_is_found_and_a_toml_without_a_sprite_is_not(tmp_path):

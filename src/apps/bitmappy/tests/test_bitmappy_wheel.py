@@ -13,8 +13,9 @@ from glitchygames.process import OutputCapture, run_command
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
 # The sprite library's size when it moved with Bitmappy (2026-10-26)
 # 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26);
-# 69 since the owner deleted static.toml (2026-11-27)
-SPRITE_LIBRARY_FILE_COUNT = 69
+# 69 since the owner deleted static.toml (2026-11-27); 66 since the owner retired girl,
+# grass_tuft2 and save-sparkle with the upgraded library (2026-11-27)
+SPRITE_LIBRARY_FILE_COUNT = 66
 SPRITE_LIBRARY_WHEEL_DIRECTORY = 'bitmappy/resources/sprites/'
 RESOURCE_WHEEL_PATHS = ('bitmappy/resources/bitmappy.cfg', 'bitmappy/resources/bitmappy.png')
 # Building the member's wheel resolves its build backend: allow for a cold uv cache

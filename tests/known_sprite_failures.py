@@ -138,14 +138,14 @@ SAVE_KEEPS_THE_PARSED_DOCUMENT = KnownSpriteFailures(
     }),
 )
 
-# TO FIX: unused palette entries (the unused . keys, girl's 4, QuickLook player's c) (Task 4)
+# TO FIX: unused palette entries (the unused . keys, QuickLook player's c) (Task 4). Bitmappy's
+# girl.toml, with its unused 4, left the library (the owner, 2026-11-27)
 EVERY_PALETTE_ENTRY_IS_DRAWN = KnownSpriteFailures(
     check='every_palette_entry_is_drawn',
     status='TO FIX',
-    reason="unused palette entries (the unused . keys, girl's 4, QuickLook player's c)",
+    reason="unused palette entries (the unused . keys, QuickLook player's c)",
     removed_by='Task 4',
     paths=frozenset({
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/girl.toml',
         'src/quicklook/Tests/SpriteCoreTests/Golden/player.toml',
     }),
 )
@@ -187,7 +187,7 @@ FRAME_INTERVALS_ARE_WHOLE_SIXTIETHS = KnownSpriteFailures(
     reason='frame_interval not whole 1/60 s ticks',
     removed_by="the physics plan's tick, not this plan",
     paths=frozenset({
-        'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.toml',
+        'src/apps/bitmappy/src/bitmappy/resources/sprites/colors.8-bit+.sprite.gg.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/argent.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/athanor.toml',
         'src/demos/mascot-demo/src/mascot_demo/sprites/augur.toml',

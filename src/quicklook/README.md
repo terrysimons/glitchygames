@@ -83,7 +83,7 @@ redraw it after the sprite changes (from the repo root), then `make install`:
 
 ```sh
 SDL_VIDEODRIVER=dummy uv run python src/quicklook/tools/make_app_icon.py \
-    src/apps/bitmappy/src/bitmappy/resources/sprites/shroom4.toml \
+    src/apps/bitmappy/src/bitmappy/resources/sprites/shroom4.8-bit+.sprite.gg.toml \
     src/quicklook/App/HostApp/Assets.xcassets/AppIcon.appiconset
 ```
 

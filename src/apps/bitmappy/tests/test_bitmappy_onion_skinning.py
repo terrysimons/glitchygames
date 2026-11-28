@@ -517,8 +517,8 @@ class TestResetForASprite:
 
 SPRITES = Path(__file__).parent.parent / 'src' / 'bitmappy' / 'resources' / 'sprites'
 # Two sprites with the same one animation, 'burn', of 4 frames
-FLAME = SPRITES / 'flame.toml'
-BOMB = SPRITES / 'bomb.toml'
+FLAME = SPRITES / 'flame.8-bit+.sprite.gg.toml'
+BOMB = SPRITES / 'bomb.8-bit+.sprite.gg.toml'
 WALK_FRAMES = 8
 WALK_COLOR = (200, 30, 40, 255)
 # The thumbnail corner the onion indicator is drawn in (a 12-pixel circle, 2 pixels in)

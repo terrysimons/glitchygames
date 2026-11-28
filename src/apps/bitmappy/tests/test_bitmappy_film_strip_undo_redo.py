@@ -761,7 +761,14 @@ class TestOneFilmStripActionIsOneUndoStep:
 # frame's history to another (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md).
 # The sprite is flame.toml, whose frames differ, so a paint undone onto the wrong frame shows.
 
-FLAME = Path(__file__).parents[1] / 'src' / 'bitmappy' / 'resources' / 'sprites' / 'flame.toml'
+FLAME = (
+    Path(__file__).parents[1]
+    / 'src'
+    / 'bitmappy'
+    / 'resources'
+    / 'sprites'
+    / 'flame.8-bit+.sprite.gg.toml'
+)
 # The paint color: no frame of flame.toml has it
 PAINT_COLOR = (1, 2, 3)
 

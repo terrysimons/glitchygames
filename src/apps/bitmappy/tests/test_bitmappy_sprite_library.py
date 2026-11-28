@@ -25,8 +25,9 @@ MAX_ASPECT_RATIO = 10.0
 MIN_ASPECT_RATIO = 0.1
 # The library's size when it moved with Bitmappy (2026-10-26)
 # 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26);
-# 69 since the owner deleted static.toml (2026-11-27)
-SPRITE_LIBRARY_FILE_COUNT = 69
+# 69 since the owner deleted static.toml (2026-11-27); 66 since the owner retired girl,
+# grass_tuft2 and save-sparkle with the upgraded library (2026-11-27)
+SPRITE_LIBRARY_FILE_COUNT = 66
 
 LOG = logging.getLogger(__name__)
 
@@ -77,11 +78,11 @@ class TestBitmappySpriteLibrary:
         """Test pixel data integrity for a sample of sprites."""
         # Test a sample of sprites for pixel integrity
         test_sprites = [
-            'battle_axe.toml',
-            'berry_bush.toml',
-            'big_heart.toml',
-            'book.toml',
-            'colors.toml',
+            'battle_axe.8-bit+.sprite.gg.toml',
+            'berry_bush.8-bit+.sprite.gg.toml',
+            'big_heart.8-bit+.sprite.gg.toml',
+            'book.8-bit+.sprite.gg.toml',
+            'colors.8-bit+.sprite.gg.toml',
         ]
 
         for sprite_name in test_sprites:
@@ -119,15 +120,15 @@ class TestBitmappySpriteLibrary:
         """Test that sprite dimensions are consistent and reasonable."""
         # Test a sample of sprites
         test_sprites = [
-            'battle_axe.toml',
-            'berry_bush.toml',
-            'big_heart.toml',
-            'book.toml',
-            'colors.toml',
-            'dirt.toml',
-            'grass1.toml',
-            'key.toml',
-            'sword.toml',
+            'battle_axe.8-bit+.sprite.gg.toml',
+            'berry_bush.8-bit+.sprite.gg.toml',
+            'big_heart.8-bit+.sprite.gg.toml',
+            'book.8-bit+.sprite.gg.toml',
+            'colors.8-bit+.sprite.gg.toml',
+            'dirt.8-bit+.sprite.gg.toml',
+            'grass1.8-bit+.sprite.gg.toml',
+            'key.8-bit+.sprite.gg.toml',
+            'sword.8-bit+.sprite.gg.toml',
         ]
 
         for sprite_name in test_sprites:
@@ -152,7 +153,7 @@ class TestBitmappySpriteLibrary:
     def test_animated_sprites(self):
         """Test animated sprites in the examples directory."""
         # Look for animated sprites (colors.toml is known to be animated)
-        animated_sprites = ['colors.toml']
+        animated_sprites = ['colors.8-bit+.sprite.gg.toml']
 
         for sprite_name in animated_sprites:
             sprite_file = self.sprites_dir / sprite_name
@@ -187,11 +188,11 @@ class TestBitmappySpriteLibrary:
         """Test sprite loading and rendering performance."""
         # Test a sample of sprites for performance
         test_sprites = [
-            'battle_axe.toml',
-            'berry_bush.toml',
-            'big_heart.toml',
-            'book.toml',
-            'colors.toml',
+            'battle_axe.8-bit+.sprite.gg.toml',
+            'berry_bush.8-bit+.sprite.gg.toml',
+            'big_heart.8-bit+.sprite.gg.toml',
+            'book.8-bit+.sprite.gg.toml',
+            'colors.8-bit+.sprite.gg.toml',
         ]
 
         for sprite_name in test_sprites:

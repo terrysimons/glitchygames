@@ -2,7 +2,7 @@
 
 The owner, 2026-11-27: Bitmappy's redrawn library (a7dc1b4f2) looks 3D, shaded as if lit from the
 upper left with highlights, shadows and smooth ramps. This writes a flat version of each sprite,
-``<stem>.sprite.8-bit+-flattened.gg.toml``, to ``OUTPUT_DIRECTORY``
+``<stem>.8-bit+-flattened.sprite.gg.toml``, to ``OUTPUT_DIRECTORY``
 (``sprite-comparison/flattened``, kept out of git by the owner's ``.git/info/exclude``), never
 beside the sprite: a copy in Bitmappy's library folder would ship in its package. The sprite
 itself is left as it is.
@@ -45,7 +45,7 @@ from glitchygames.sprites import sprite_toml
 # Bitmappy's sample library, the default when no path is given
 LIBRARY = Path('src/apps/bitmappy/src/bitmappy/resources/sprites')
 # What a flattened sprite's file name adds to its stem
-FLATTENED_SUFFIX = '.sprite.8-bit+-flattened.gg.toml'
+FLATTENED_SUFFIX = '.8-bit+-flattened.sprite.gg.toml'
 # Where the flattened copies go by default: apart from the library, which ships in Bitmappy's
 # package
 OUTPUT_DIRECTORY = Path('sprite-comparison/flattened')
@@ -302,17 +302,15 @@ def flattened_text(*, text: str, source_name: str) -> str:
 
 
 def library_sprites(*, library: Path = LIBRARY) -> list[Path]:
-    """Return the library's own sprites: every ``<stem>.toml`` that is not a comparison copy.
+    """Return the library's sprites: every ``<stem>.<budget>.sprite.gg.toml`` file in it.
+
+    Comparison copies live apart from the library (``sprite-comparison/``), so every file counts.
 
     Returns:
         list[Path]: The files, sorted.
 
     """
-    return sorted(
-        path
-        for path in library.glob('*.toml')
-        if '.sprite.' not in path.name and '.gg.' not in path.name
-    )
+    return sorted(library.glob('*.toml'))
 
 
 def flattened_path(sprite_file: Path, *, output_directory: Path) -> Path:
@@ -322,7 +320,7 @@ def flattened_path(sprite_file: Path, *, output_directory: Path) -> Path:
         Path: The path.
 
     """
-    return output_directory / (sprite_file.name.removesuffix('.toml') + FLATTENED_SUFFIX)
+    return output_directory / (sprite_file.name.split('.', maxsplit=1)[0] + FLATTENED_SUFFIX)
 
 
 def main(argv: list[str] | None = None) -> int:

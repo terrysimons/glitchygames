@@ -955,7 +955,12 @@ class TestTheFramePictureIsCentered:
 
 
 FLAME_SPRITE = (
-    Path(__file__).parents[1] / 'src' / 'bitmappy' / 'resources' / 'sprites' / 'flame.toml'
+    Path(__file__).parents[1]
+    / 'src'
+    / 'bitmappy'
+    / 'resources'
+    / 'sprites'
+    / 'flame.8-bit+.sprite.gg.toml'
 )
 
 

@@ -73,7 +73,7 @@ class TestStaticSaveKeepsSpriteMetadata:
 
         from glitchygames.sprites import AnimatedSprite
 
-        source_file = SPRITE_CONFIG_DIR / 'battle_axe.toml'
+        source_file = SPRITE_CONFIG_DIR / 'battle_axe.8-bit+.sprite.gg.toml'
         self.canvas.animated_sprite = AnimatedSprite(str(source_file))
         saved_file = tmp_path / 'battle_axe.toml'
 

@@ -20,9 +20,11 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
 - **Its code** is `src/apps/bitmappy/src/bitmappy/`. The engine never imports it, and Bitmappy uses
   the engine's public API (sprite file-format detection, for one, is the engine's
   `src/glitchygames/sprites/file_format.py`).
-- **Its sprite library** is 71 TOML sprite files in `src/apps/bitmappy/src/bitmappy/resources/sprites/`,
-  shipped as package data and found through `bitmappy.SPRITE_CONFIG_DIR`. They are also the AI's
-  training data (`load_ai_training_data()` below), so they stay in the package.
+- **Its sprite library** is 66 TOML sprite files in `src/apps/bitmappy/src/bitmappy/resources/sprites/`,
+  shipped as package data and found through `bitmappy.SPRITE_CONFIG_DIR`. Each is named
+  `<stem>.<color budget>.sprite.gg.toml` (`bomb.8-bit+.sprite.gg.toml`), and its `color_budget`
+  says the same. They are also the AI's training data (`load_ai_training_data()` below), so they
+  stay in the package.
 - **Its other resources** (the window icon and `bitmappy.cfg`) are beside them, in
   `src/apps/bitmappy/src/bitmappy/resources/`.
 - **Its tests** are in `src/apps/bitmappy/tests/`, with no `__init__.py`. Every test module is

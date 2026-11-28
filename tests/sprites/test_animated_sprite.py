@@ -4748,7 +4748,7 @@ class TestOnePixelRowRule:
         """A repo sprite loads with nothing repaired."""
         sprite_file = (
             Path(__file__).parents[2]
-            / 'src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.toml'
+            / 'src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.8-bit+.sprite.gg.toml'
         )
         assert AnimatedSprite(str(sprite_file)).pixel_row_repairs == []
 

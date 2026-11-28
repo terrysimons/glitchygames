@@ -9,8 +9,15 @@ base. Transparency, sizes, frames and the file's other values are kept.
 from __future__ import annotations
 
 import textwrap
+from pathlib import Path
 
-from scripts.flatten_sprite_shading import flattened_document, flattened_text, main
+from scripts.flatten_sprite_shading import (
+    flattened_document,
+    flattened_path,
+    flattened_text,
+    library_sprites,
+    main,
+)
 
 from glitchygames.sprites import sprite_toml
 
@@ -181,11 +188,29 @@ def test_the_flattened_file_goes_to_the_output_directory_not_beside_the_sprite(t
     """A flattened copy beside a library sprite would ship in Bitmappy's package: it goes apart."""
     library = tmp_path / 'library'
     library.mkdir()
-    sprite_file = library / 'ramp.toml'
+    sprite_file = library / 'ramp.8-bit+.sprite.gg.toml'
     sprite_file.write_text(_sprite_text(pixels=RED_RAMP_PIXELS, colors=RED_RAMP), encoding='utf-8')
     output = tmp_path / 'comparison' / 'flattened'
 
     main(['--output-directory', str(output), str(sprite_file)])
 
-    assert sorted(path.name for path in library.iterdir()) == ['ramp.toml']
-    assert [path.name for path in output.iterdir()] == ['ramp.sprite.8-bit+-flattened.gg.toml']
+    assert sorted(path.name for path in library.iterdir()) == ['ramp.8-bit+.sprite.gg.toml']
+    assert [path.name for path in output.iterdir()] == ['ramp.8-bit+-flattened.sprite.gg.toml']
+
+
+def test_every_library_sprite_is_flattened_by_default(tmp_path):
+    """Library files are named <stem>.<budget>.sprite.gg.toml (the owner, 2026-11-27): all count."""
+    for stem in ('bomb', 'sword'):
+        (tmp_path / f'{stem}.8-bit+.sprite.gg.toml').write_text('', encoding='utf-8')
+
+    assert [path.name for path in library_sprites(library=tmp_path)] == [
+        'bomb.8-bit+.sprite.gg.toml',
+        'sword.8-bit+.sprite.gg.toml',
+    ]
+
+
+def test_the_flattened_name_keeps_the_stem_and_labels_the_budget(tmp_path):
+    """The flattened copy of bomb.8-bit+.sprite.gg.toml is bomb.8-bit+-flattened.sprite.gg.toml."""
+    path = flattened_path(Path('library/bomb.8-bit+.sprite.gg.toml'), output_directory=tmp_path)
+
+    assert path == tmp_path / 'bomb.8-bit+-flattened.sprite.gg.toml'

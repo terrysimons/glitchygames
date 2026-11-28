@@ -15,7 +15,7 @@ image.
 ## Goals
 
 1. **Static sprites** (`[sprite] pixels = """…"""`, no `[[animation]]`, e.g.
-   `src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.toml`) render as a single image.
+   `src/apps/bitmappy/src/bitmappy/resources/sprites/small_heart.8-bit+.sprite.gg.toml`) render as a single image.
 2. **Animated sprites** (`[[animation]]` + `[[animation.frame]]`, e.g. `slime-jump.toml` at the repo
    root) **auto-play as soon as the preview opens** (the owner, 2026-10-29), honoring each
    animation's `frame_interval`, each frame's own `frame_interval` override, and `loop`.
