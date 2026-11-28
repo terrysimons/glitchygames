@@ -27,11 +27,12 @@ from .commands import (
     FrameDeleteCommand,
     FrameReorderCommand,
     FrameSelectionCommand,
+    PixelColor,
 )
 from .undo_redo import OperationType, UndoRedoManager
 
 # Type alias for pixel change tuples: (x, y, old_color, new_color)
-type PixelChangeTuple = tuple[int, int, tuple[int, int, int], tuple[int, int, int]]
+type PixelChangeTuple = tuple[int, int, PixelColor, PixelColor]
 
 LOG = logging.getLogger(__name__)
 LOG.addHandler(logging.NullHandler())
@@ -44,8 +45,8 @@ class PixelChange:
         self,
         x: int,
         y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
+        old_color: PixelColor,
+        new_color: PixelColor,
     ) -> None:
         """Initialize a pixel change record with position and color data."""
         self.x = x
@@ -72,7 +73,7 @@ class CanvasOperationTracker:
 
     def add_pixel_changes(
         self,
-        pixels: list[tuple[int, int, tuple[int, int, int], tuple[int, int, int]]],
+        pixels: Sequence[PixelChangeTuple],
     ) -> None:
         """Add pixel changes to the undo/redo history.
 
@@ -96,8 +97,8 @@ class CanvasOperationTracker:
         self,
         x: int,
         y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
+        old_color: PixelColor,
+        new_color: PixelColor,
     ) -> None:
         """Add a single pixel change operation.
 
@@ -122,8 +123,8 @@ class CanvasOperationTracker:
         self,
         x: int,
         y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
+        old_color: PixelColor,
+        new_color: PixelColor,
     ) -> None:
         """Add a pixel to the current brush stroke (backward-compatible API).
 
@@ -150,9 +151,9 @@ class CanvasOperationTracker:
         self,
         x: int,
         y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
-        affected_pixels: list[tuple[int, int]],
+        old_color: PixelColor,
+        new_color: PixelColor,
+        affected_pixels: Sequence[tuple[int, int]],
     ) -> None:
         """Add a flood fill operation.
 

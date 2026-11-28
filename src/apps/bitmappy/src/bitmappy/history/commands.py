@@ -19,6 +19,10 @@ if TYPE_CHECKING:
     from bitmappy.protocols import EditorContext
     from glitchygames.sprites.animated import SpriteFrame
 
+# A colour a pixel is set to: (red, green, blue) or (red, green, blue, alpha), as
+# CanvasInterface.set_pixel_at takes it
+type PixelColor = tuple[int, int, int] | tuple[int, int, int, int]
+
 LOG = logging.getLogger(__name__)
 LOG.addHandler(logging.NullHandler())
 
@@ -79,6 +83,21 @@ class _ApplyingUndoRedoGuard:
             return action()
         finally:
             editor.applying_undo_redo = False
+
+
+def _set_canvas_pixel(editor: EditorContext, *, x: int, y: int, color: PixelColor) -> bool:
+    """Set one canvas pixel for an undo or redo step (the brush and flood fill commands').
+
+    Returns:
+        bool: True when the pixel was set, False when setting it failed (logged).
+
+    """
+    try:
+        editor.canvas.canvas_interface.set_pixel_at(x, y, color)
+    except Exception:
+        LOG.exception('Error setting pixel at (%s, %s)', x, y)
+        return False
+    return True
 
 
 def _frame_rebuilt_from(frame_data: Mapping[str, Any]) -> SpriteFrame:
@@ -148,7 +167,7 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
     def __init__(
         self,
         editor: EditorContext,
-        pixels: list[tuple[int, int, tuple[int, int, int], tuple[int, int, int]]],
+        pixels: Sequence[tuple[int, int, PixelColor, PixelColor]],
         operation_type: OperationType,
     ) -> None:
         """Initialize a brush-stroke command.
@@ -211,13 +230,8 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
 
     # -- internal -----------------------------------------------------------
 
-    def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
-        try:
-            self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-        except Exception:
-            LOG.exception('Error setting pixel at (%s, %s)', x, y)
-            return False
-        return True
+    def _set_pixel(self, x: int, y: int, color: PixelColor) -> bool:
+        return _set_canvas_pixel(self.editor, x=x, y=y, color=color)
 
 
 class FloodFillCommand(_ApplyingUndoRedoGuard):
@@ -229,9 +243,9 @@ class FloodFillCommand(_ApplyingUndoRedoGuard):
         *,
         start_x: int,
         start_y: int,
-        old_color: tuple[int, int, int],
-        new_color: tuple[int, int, int],
-        affected_pixels: list[tuple[int, int]],
+        old_color: PixelColor,
+        new_color: PixelColor,
+        affected_pixels: Sequence[tuple[int, int]],
     ) -> None:
         """Initialize a flood-fill command.
 
@@ -294,13 +308,8 @@ class FloodFillCommand(_ApplyingUndoRedoGuard):
 
         return self._guard_execute(self.editor, _apply)
 
-    def _set_pixel(self, x: int, y: int, color: tuple[int, int, int]) -> bool:
-        try:
-            self.editor.canvas.canvas_interface.set_pixel_at(x, y, color)
-        except Exception:
-            LOG.exception('Error setting pixel at (%s, %s)', x, y)
-            return False
-        return True
+    def _set_pixel(self, x: int, y: int, color: PixelColor) -> bool:
+        return _set_canvas_pixel(self.editor, x=x, y=y, color=color)
 
 
 class CanvasPanCommand(_ApplyingUndoRedoGuard):
@@ -517,9 +526,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         *,
         animation: str,
         frame: int,
-        old_pixels: list[tuple[int, ...]],
+        old_pixels: Sequence[tuple[int, ...]],
         old_duration: float,
-        new_pixels: list[tuple[int, ...]],
+        new_pixels: Sequence[tuple[int, ...]],
         new_duration: float,
     ) -> None:
         """Initialize a frame-paste command.
@@ -541,9 +550,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         self.frame = frame
         # The frame pasted into: undo and redo act on it wherever it is then
         self._frame = _frame_at(editor, animation=animation, frame=frame)
-        self.old_pixels = old_pixels
+        self.old_pixels = list(old_pixels)
         self.old_duration = old_duration
-        self.new_pixels = new_pixels
+        self.new_pixels = list(new_pixels)
         self.new_duration = new_duration
         self.operation_type = OperationType.FRAME_PASTE
         self.timestamp: float = clock.wall_clock_epoch_seconds()

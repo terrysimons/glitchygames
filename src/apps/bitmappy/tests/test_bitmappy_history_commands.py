@@ -8,6 +8,7 @@ tests check what execute and undo do to the frames, pixels and controller state.
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
 from bitmappy.history.commands import (
@@ -711,13 +712,11 @@ class TestFrameDeleteCommand:
         assert animated_sprite.frame_manager.current_frame == 0
         assert editor.canvas.shown_frames[-1] == ('idle', 0)
 
-    def test_deleting_last_frame_of_animation_shows_frame_zero(self, editor):
-        """Deleting an animation's only frame leaves the canvas on frame 0."""
-        single_frame_sprite = AnimatedSprite()
-        single_frame_sprite.add_animation('solo', [_make_frame(RED)])
-        single_frame_sprite.frame_manager.current_animation = 'solo'
-        single_frame_editor = _Editor(single_frame_sprite)
-        command = FrameDeleteCommand(single_frame_editor, 0, 'solo', {'width': 2, 'height': 2})
+    def test_deleting_last_frame_of_animation_shows_frame_zero(self, bitmap_editor, tmp_path):
+        """Deleting an animation's only frame leaves the canvas on frame 0 (the real editor)."""
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'solo': 1})
+        single_frame_sprite = bitmap_editor.canvas.animated_sprite
+        command = FrameDeleteCommand(bitmap_editor, 0, 'solo', {'width': 4, 'height': 4})
 
         assert command.execute() is True
         assert single_frame_sprite.animation_data['solo'] == []
