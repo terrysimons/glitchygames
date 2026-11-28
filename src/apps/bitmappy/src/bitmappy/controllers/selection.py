@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 from glitchygames import clock
 from glitchygames.checks import required
@@ -33,6 +33,8 @@ class NavigationEntry(TypedDict):
     animation: str
     frame: int
     timestamp: float
+    # The frame left, when there were frames to follow: a return finds it where it is now
+    frame_object: NotRequired[object]
 
 
 @dataclass
@@ -98,6 +100,37 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             frames[index] if frames is not None and 0 <= index < len(frames) else None
         )
 
+    def _entry_for_the_frame_left(self) -> NavigationEntry:
+        """The history entry for leaving the selected animation: its frame, by place and object.
+
+        Returns:
+            NavigationEntry: The entry.
+
+        """
+        entry: NavigationEntry = {
+            'animation': self.state.selected_animation,
+            'frame': self.state.selected_frame,
+            'timestamp': clock.wall_clock_epoch_seconds(),
+        }
+        if self._selected_frame_object is not None:
+            entry['frame_object'] = self._selected_frame_object
+        return entry
+
+    def _where_the_frame_left_is(self, entry: NavigationEntry) -> int:
+        """Where a history entry's frame is now: found by object, else the place it was at.
+
+        Returns:
+            int: The frame index (not yet kept within the animation's frames).
+
+        """
+        frame_left = entry.get('frame_object')
+        frames = None if self._frames_of is None else self._frames_of().get(entry['animation'])
+        if frame_left is None or frames is None:
+            return entry['frame']
+        return next(
+            (place for place, frame in enumerate(frames) if frame is frame_left), entry['frame']
+        )
+
     def _follow_selected_frame(self) -> None:
         """Move the selected index to where its frame is now.
 
@@ -136,11 +169,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             navigation_history = required(
                 self.state.navigation_history, what="the controller's navigation history"
             )
-            navigation_history.append({
-                'animation': self.state.selected_animation,
-                'frame': self.state.selected_frame,
-                'timestamp': clock.wall_clock_epoch_seconds(),
-            })
+            navigation_history.append(self._entry_for_the_frame_left())
 
             self.state.selected_animation = animation_name
             self.state.last_update_time = clock.elapsed_seconds()
@@ -182,11 +211,7 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
                 navigation_history = required(
                     self.state.navigation_history, what="the controller's navigation history"
                 )
-                navigation_history.append({
-                    'animation': self.state.selected_animation,
-                    'frame': self.state.selected_frame,
-                    'timestamp': clock.wall_clock_epoch_seconds(),
-                })
+                navigation_history.append(self._entry_for_the_frame_left())
 
             self.state.selected_animation = animation_name
             self.state.selected_frame = frame_index
@@ -315,8 +340,8 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
         )
         for history_entry in reversed(navigation_history):
             if history_entry['animation'] == new_animation:
-                # Use the frame from the last time we were on this animation
-                target_frame = history_entry['frame']
+                # The frame from the last time we were on this animation, wherever it is now
+                target_frame = self._where_the_frame_left_is(history_entry)
                 if target_frame >= available_frames:
                     target_frame = max(0, available_frames - 1)
                 elif target_frame < 0:

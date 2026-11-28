@@ -58,5 +58,7 @@
       drew the frame that used to be there, lit too. `AnimatedSprite.forget_frame_surfaces(frame)`
       drops one frame's surfaces (Bitmappy's drag uses it). `tests/sprites/
       test_animated_sprite.py::TestCachedSurfacesBelongToTheirFrame`.
-  - Uncovered: a controller's `navigation_history` keeps the frame index it left each animation
-    at (to return to it), so a frame put in or taken out of that animation meanwhile moves it.
+    - A controller's `navigation_history` entry remembers the frame it left an animation on
+      (`frame_object`), so returning to the animation (`preserve_frame_for_animation`) finds
+      that frame where it is now. `TestReturningToAnAnimationFindsTheFrameLeft`.
+  - Uncovered: none known.

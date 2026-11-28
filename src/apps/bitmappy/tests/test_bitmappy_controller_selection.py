@@ -342,3 +342,51 @@ class TestTheSelectionFollowsItsFrame:
         selection.set_selection('walk', 2)
 
         assert selection.get_selection() == ('walk', 2)
+
+
+class TestReturningToAnAnimationFindsTheFrameLeft:
+    """The frame a controller left an animation on is a frame too: it is found where it is now.
+
+    navigation_history kept only the index, so a frame put in or taken out of that animation
+    while the controller was elsewhere sent it back to a different frame.
+    """
+
+    @staticmethod
+    def _left_walk_on(frames: _Frames, *, frame: int) -> ControllerSelection:
+        selection = _following(frames, animation='walk', frame=frame)
+        selection.set_selection('run', 0)
+        return selection
+
+    def test_a_frame_inserted_before_the_one_left_is_allowed_for(self):
+        frames = _Frames(walk=4, run=2)
+        selection = self._left_walk_on(frames, frame=2)
+
+        frames()['walk'].insert(0, object())
+
+        assert selection.preserve_frame_for_animation('walk', available_frames=5) == 3
+
+    def test_a_frame_deleted_before_the_one_left_is_allowed_for(self):
+        frames = _Frames(walk=4, run=2)
+        selection = self._left_walk_on(frames, frame=2)
+
+        del frames()['walk'][0]
+
+        assert selection.preserve_frame_for_animation('walk', available_frames=3) == 1
+
+    def test_the_frame_left_deleted_returns_to_its_place(self):
+        """Gone, the place it was at (within the animation's frames now)."""
+        frames = _Frames(walk=4, run=2)
+        selection = self._left_walk_on(frames, frame=3)
+
+        del frames()['walk'][3]
+
+        assert selection.preserve_frame_for_animation('walk', available_frames=3) == 2
+
+    def test_set_animation_remembers_the_frame_left_too(self):
+        frames = _Frames(walk=4, run=2)
+        selection = _following(frames, animation='walk', frame=1)
+        selection.set_animation('run')
+
+        frames()['walk'].insert(0, object())
+
+        assert selection.preserve_frame_for_animation('walk', available_frames=5) == 2
