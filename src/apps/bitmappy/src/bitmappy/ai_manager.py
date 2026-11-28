@@ -961,7 +961,6 @@ class AIManager:
 
         # Generate TOML content with single-char glyphs only
         # This ensures the AI sees only single-character glyphs in the training data
-        # (it logs its own errors and returns '' rather than raising)
         toml_content = self._generate_frame_toml_content(pixels, force_single_char_glyphs=True)
 
         try:
@@ -1039,7 +1038,7 @@ class AIManager:
         *,
         force_single_char_glyphs: bool = False,
     ) -> str:
-        """Generate TOML content for the current frame.
+        """Generate TOML content for the current frame, sized by the canvas.
 
         Args:
             pixels: List of pixel colors
@@ -1049,41 +1048,7 @@ class AIManager:
             TOML content string
 
         """
-        # Pixel and color processing can fail in many ways (a canvas without a size, malformed
-        # pixels): every failure gives empty content, so the whole build is one call here
-        try:
-            return self._build_frame_toml_content(
-                pixels,
-                force_single_char_glyphs=force_single_char_glyphs,
-            )
-        except AttributeError, IndexError, KeyError, TypeError, ValueError:
-            self.log.exception('Error generating frame TOML content')
-            return ''
-
-    def _build_frame_toml_content(
-        self,
-        pixels: Sequence[Sequence[int]],
-        *,
-        force_single_char_glyphs: bool,
-    ) -> str:
-        """Build the TOML content for the current frame (_generate_frame_toml_content's body).
-
-        Args:
-            pixels: List of pixel colors
-            force_single_char_glyphs: If True, limit to 64 single-character glyphs for AI training
-
-        Returns:
-            TOML content string
-
-        Raises:
-            AttributeError: When the editor has no canvas (the caller then gives empty content).
-
-        """
-        # No canvas is an AttributeError, as reading its size was: the caller gives empty content
-        canvas = self.editor.canvas
-        if canvas is None:
-            message = 'the editor has no canvas to size the frame by'
-            raise AttributeError(message)
+        canvas = required(self.editor.canvas, what='the canvas to size the frame by')
         # The one path from pixels to sprite text, shared with the PNG import: only alpha 0
         # becomes the key, every other pixel keeps its color and alpha
         return sprite_text_from_pixels(

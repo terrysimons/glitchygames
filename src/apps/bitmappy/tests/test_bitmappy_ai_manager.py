@@ -41,7 +41,7 @@ from bitmappy.models import AIRequest, AIRequestState, AIResponse
 from glitchygames import ai_link, feature_flags
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
 from glitchygames.audio import reserve_inner_game_channels
-from glitchygames.checks import required
+from glitchygames.checks import MissingValueError, required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
@@ -2034,14 +2034,12 @@ class TestGenerateFrameTomlContent:
         ]
         assert document['sprite']['pixels'].strip()[1:3] == '██'
 
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error generating frame TOML content'
-    )
-    def test_no_canvas_gives_empty_content(self):
-        """Without a canvas to size the frame by, no TOML can be generated."""
+    def test_no_canvas_is_refused(self):
+        """Without a canvas to size the frame by, no TOML is generated: it is an error."""
         manager = AIManager(_editor())
 
-        assert not manager._generate_frame_toml_content([(0, 0, 0)])
+        with pytest.raises(MissingValueError, match='the canvas to size the frame by is missing'):
+            manager._generate_frame_toml_content([(0, 0, 0)])
 
 
 class TestLoadTempTomlAsExample:

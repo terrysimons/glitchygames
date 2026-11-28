@@ -395,27 +395,6 @@ class TestColorQuantization:
             {'red': 255, 'green': 0, 'blue': 255, 'alpha': 0},
         ]
 
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error generating frame TOML'
-    )
-    def test_color_quantization_with_integer_pixels(self):
-        """Integer-packed RGB pixels are not a canvas pixel format: no TOML is produced.
-
-        The canvas always holds colour tuples; packed integers fail while collecting the
-        colours, which is logged, and the result is an empty string.
-        """
-        pixels = [
-            (((index * 2) % 256) << 16) | (((index * 3) % 256) << 8) | ((index * 5) % 256)
-            for index in range(32 * 32)
-        ]
-
-        toml_content = self.ai._generate_frame_toml_content(
-            pixels,  # type: ignore[arg-type]
-            force_single_char_glyphs=True,
-        )
-
-        assert not toml_content
-
 
 def write_described_sprite(directory: Path, description: str) -> Path:
     """Write a small sprite file with this description, through the engine's writer.
