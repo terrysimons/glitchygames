@@ -143,7 +143,8 @@ class TestFilmStripOperationTracker:
 
     def test_add_animation_added(self):
         """Test tracking animation addition."""
-        animation_data = {'frames': 5, 'duration': 1000}
+        # The recorded shape: one dict per frame (FilmStripCoordinator's capture)
+        animation_data = {'frames': [{'width': 2, 'height': 2, 'duration': 1.0}] * 5}
         self.tracker.add_animation_added('new_animation', animation_data)
 
         assert len(self.manager.undo_stack) == 1
@@ -153,7 +154,8 @@ class TestFilmStripOperationTracker:
 
     def test_add_animation_deleted(self):
         """Test tracking animation deletion."""
-        animation_data = {'frames': 3, 'duration': 500}
+        # The recorded shape: one dict per frame (FilmStripCoordinator's capture)
+        animation_data = {'frames': [{'width': 2, 'height': 2, 'duration': 0.5}] * 3}
         self.tracker.add_animation_deleted('old_animation', animation_data)
 
         assert len(self.manager.undo_stack) == 1

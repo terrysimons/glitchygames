@@ -787,6 +787,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 # The frame's pixels, read from its surface if it has no pixel list
                 'pixels': frame.get_pixel_data(),
                 'duration': frame.duration,
+                # The frame itself: undoing the delete puts this frame back, with its own history
+                'frame': frame,
             }
             animation_data['frames'].append(frame_data)
 

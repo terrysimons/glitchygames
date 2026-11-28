@@ -23,6 +23,7 @@ from bitmappy.history.operations import (
     FilmStripOperationTracker,
 )
 from bitmappy.history.undo_redo import UndoRedoManager
+from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.events import ControllerButtonEvent
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -854,6 +855,43 @@ def middle_frame_painted(tmp_path):
         yield editor, painted, after
 
 
+# A sprite of four animations, so one can be deleted (the last never is)
+GHOSTY = FLAME.with_name('ghosty.8-bit+.sprite.gg.toml')
+
+
+@pytest.fixture
+def second_animation_painted(tmp_path):
+    """ghosty.toml open, the first frame of its second animation painted at a visible pixel.
+
+    Yields:
+        tuple: The editor and the painted frame.
+
+    """
+    with running_editor_manager() as manager:
+        editor = _PaintingEditor(manager)
+        editor.files_directory = tmp_path
+        editor.settle()
+        editor.scene.load_opened_file(GHOSTY)
+        editor.settle()
+        editor.animation = list(editor.scene.canvas.animated_sprite._animations)[1]
+        painted = editor.frames()[0]
+        editor.pixel = next(
+            index
+            for index, pixel in enumerate(painted.get_pixel_data())
+            if tuple(pixel) != TRANSPARENCY_KEY_COLOR
+        )
+        editor.click_frame(animation=editor.animation, frame=0)
+        editor.paint_pixel()
+        assert editor.painted(painted)
+        yield editor, painted
+
+
+def _delete_the_animation(editor: _PaintingEditor) -> None:
+    # What the delete confirmation dialog calls when the user confirms
+    editor.scene.film_strip_coordinator._delete_animation(editor.animation, confirmed=True)
+    editor.settle()
+
+
 def _delete_frame_one(editor: _PaintingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
     editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 1)
@@ -914,6 +952,43 @@ class TestAControllersSelectionFollowsItsFrame:
         editor.settle()
 
         assert editor.frames()[selection.get_frame()] is after
+
+
+class TestAnAnimationsFramesComeBackWithTheirHistory:
+    """Undoing an animation's delete puts back its frames themselves, with their own histories.
+
+    The sweep in bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md: the undo
+    rebuilt the frames from their pixels as new objects, so a frame's own undo steps (kept by
+    the frame) did not come back with it.
+    """
+
+    @pytest.mark.draws_frames
+    def test_the_restored_frame_is_the_deleted_one_and_its_paint_can_be_undone(
+        self, second_animation_painted
+    ):
+        editor, painted = second_animation_painted
+
+        _delete_the_animation(editor)
+        editor.press_with_control(pygame.K_z)
+
+        assert editor.frames()[0] is painted
+        editor.click_frame(animation=editor.animation, frame=0)
+        editor.press_with_control(pygame.K_z)
+        assert not editor.painted(painted)
+
+    @pytest.mark.draws_frames
+    def test_a_redo_and_another_undo_still_bring_back_the_same_frame(
+        self, second_animation_painted
+    ):
+        editor, painted = second_animation_painted
+
+        _delete_the_animation(editor)
+        editor.press_with_control(pygame.K_z)
+        editor.press_with_control(pygame.K_y)
+        assert editor.animation not in editor.scene.canvas.animated_sprite._animations
+        editor.press_with_control(pygame.K_z)
+
+        assert editor.frames()[0] is painted
 
 
 class TestAFramesOwnHistoryFollowsTheFrame:

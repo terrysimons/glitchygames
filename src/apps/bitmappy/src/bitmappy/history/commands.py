@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from glitchygames import clock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from bitmappy.history.undo_redo import OperationType
     from bitmappy.protocols import EditorContext
@@ -79,6 +79,37 @@ class _ApplyingUndoRedoGuard:
             return action()
         finally:
             editor.applying_undo_redo = False
+
+
+def _frame_rebuilt_from(frame_data: Mapping[str, Any]) -> SpriteFrame:
+    """Rebuild a frame from its recorded data: pixels, size, duration and explicit hitbox.
+
+    For a frame no command kept (FrameAddCommand and AnimationAddCommand put back the frame
+    itself when they have it).
+
+    Returns:
+        SpriteFrame: The frame.
+
+    """
+    import pygame
+
+    from glitchygames.sprites.animated import SpriteFrame
+
+    # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame), so
+    # restored pixels keep their alpha
+    surface = pygame.Surface((frame_data['width'], frame_data['height']), pygame.SRCALPHA)
+    # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback
+    hitbox_data = frame_data.get('hitbox')
+    new_frame = SpriteFrame(
+        surface=surface,
+        duration=frame_data.get('duration', 1.0),
+        hitbox=None if hitbox_data is None else pygame.Rect(hitbox_data),
+    )
+    if frame_data.get('pixels'):
+        # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray has no
+        # .flat, so an earlier copy raised and every restore failed: BUGS.md #51.)
+        new_frame.set_pixel_data(frame_data['pixels'])
+    return new_frame
 
 
 def _frame_at(editor: EditorContext, *, animation: str, frame: int) -> SpriteFrame:
@@ -688,29 +719,7 @@ class FrameAddCommand:
             SpriteFrame: The frame.
 
         """
-        import pygame
-
-        from glitchygames.sprites.animated import SpriteFrame
-
-        # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame),
-        # so restored pixels keep their alpha
-        surface = pygame.Surface(
-            (self.frame_data['width'], self.frame_data['height']),
-            pygame.SRCALPHA,
-        )
-        # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback
-        hitbox_data = self.frame_data.get('hitbox')
-        new_frame = SpriteFrame(
-            surface=surface,
-            duration=self.frame_data.get('duration', 1.0),
-            hitbox=None if hitbox_data is None else pygame.Rect(hitbox_data),
-        )
-        if self.frame_data.get('pixels'):
-            # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray
-            # has no .flat, so the previous copy raised and every restore failed; see
-            # BUGS.md #51 for the same fix in AnimationAddCommand.)
-            new_frame.set_pixel_data(self.frame_data['pixels'])
-        return new_frame
+        return _frame_rebuilt_from(self.frame_data)
 
     def _show_the_canvas_frame_after_the_insert(self) -> None:
         """Keep the canvas on its frame after the insert, and refresh the film strips."""
@@ -973,7 +982,9 @@ class AnimationAddCommand:
         Args:
             editor: The editor context.
             animation_name: Name of the animation.
-            animation_data: Serialised animation data (list of frame dicts).
+            animation_data: Serialised animation data (list of frame dicts); a frame dict may
+                hold the frame itself ('frame'): then that frame is the one put back, so its own
+                undo history (UndoRedoManager keeps it by frame) goes with it.
 
         """
         from bitmappy.history.undo_redo import OperationType
@@ -981,6 +992,12 @@ class AnimationAddCommand:
         self.editor = editor
         self.animation_name = animation_name
         self.animation_data = animation_data
+        # The frames put in by execute and taken out by undo: the same objects each time, once
+        # known (recorded with the data, rebuilt on the first add, or taken out by an undo)
+        recorded = [frame_data.get('frame') for frame_data in animation_data.get('frames', [])]
+        self._frames: list[SpriteFrame] | None = (
+            None if any(frame is None for frame in recorded) else recorded
+        )
         self.operation_type = OperationType.FILM_STRIP_ANIMATION_ADD
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Added animation '{animation_name}'"
@@ -1027,27 +1044,19 @@ class AnimationAddCommand:
         return added
 
     def _insert_animation(self) -> bool:
-        """Rebuild the animation's frames from animation_data and add them to the sprite.
+        """Add the animation's frames to the sprite: the frames themselves when known, else rebuilt.
 
         Returns:
             True when the animation was added, False when the canvas or sprite is missing.
 
         """
-        import pygame
-
-        from glitchygames.sprites.animated import SpriteFrame
-
+        if self._frames is None:
+            self._frames = [
+                _frame_rebuilt_from(frame_data)
+                for frame_data in self.animation_data.get('frames', [])
+            ]
         animations = self.editor.canvas.animated_sprite.animation_data
-        for frame_data in self.animation_data.get('frames', []):
-            surface = pygame.Surface((frame_data['width'], frame_data['height']))
-            new_frame = SpriteFrame(surface=surface, duration=frame_data.get('duration', 1.0))
-            if frame_data.get('pixels'):
-                # Row-major pixels; also keeps frame.pixels, which saves read. (PixelArray
-                # has no .flat, so the previous copy raised and every restore failed.)
-                new_frame.set_pixel_data(frame_data['pixels'])
-
-            animations[self.animation_name] = animations.get(self.animation_name, [])
-            animations[self.animation_name].append(new_frame)
+        animations.setdefault(self.animation_name, []).extend(self._frames)
 
         _refresh_film_strip_widgets(self.editor)
 
@@ -1081,7 +1090,8 @@ class AnimationAddCommand:
             LOG.warning("Animation '%s' not found", self.animation_name)
             return False
 
-        del animations[self.animation_name]
+        # The frames taken out are the ones a redo puts back
+        self._frames = animations.pop(self.animation_name)
 
         _refresh_film_strip_widgets(self.editor)
 
@@ -1114,6 +1124,9 @@ class AnimationDeleteCommand:
         self.editor = editor
         self.animation_name = animation_name
         self.animation_data = animation_data
+        # Its inverse, one for the command's life, so undo and redo put back and take out the
+        # same frames (AnimationAddCommand keeps them)
+        self._inverse = AnimationAddCommand(editor, animation_name, animation_data)
         self.operation_type = OperationType.FILM_STRIP_ANIMATION_DELETE
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Deleted animation '{animation_name}'"
@@ -1126,8 +1139,7 @@ class AnimationDeleteCommand:
 
         """
         # AnimationAddCommand.undo() performs deletion
-        inverse = AnimationAddCommand(self.editor, self.animation_name, self.animation_data)
-        if not inverse.undo():
+        if not self._inverse.undo():
             return False
         animated_sprite = self.editor.canvas.animated_sprite
         animated_sprite.remove_transitions_for_animation(self.animation_name)
@@ -1147,8 +1159,7 @@ class AnimationDeleteCommand:
 
         """
         # AnimationAddCommand.execute() performs addition
-        inverse = AnimationAddCommand(self.editor, self.animation_name, self.animation_data)
-        if not inverse.execute():
+        if not self._inverse.execute():
             return False
         position = self.animation_data.get('position')
         if position is None:
