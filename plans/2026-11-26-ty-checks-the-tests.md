@@ -283,3 +283,23 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     and pixels are always colour tuples; the packed-integer test went, the no-canvas test now
     expects `MissingValueError`); the drag submit's `hasattr` and `getattr`-default guards for
     editor members the editor always has.
+- 2026-11-28, step 2 continued: Bitmappy's tests 207 -> 116.
+  - Narrow protocols where a function used one or two members of what it declared:
+    `QueueReader`/`QueueWriter` for the AI worker (`get`, `put`), `PixelColorizer` for frame
+    rendering (`colorize_pixels`; `ASCIIRenderer` now takes RGB or RGBA colours), `FrameCanvas` for
+    the film strip sprite's canvas (size and `show_frame`; the attribute is now declared).
+  - The history layer's colours were declared RGB while the canvas is RGBA: `PixelColor` (RGB or
+    RGBA, as `set_pixel_at` takes it) throughout, pixel lists as `Sequence`; the brush and flood
+    fill commands' identical `_set_pixel` became one function.
+  - The AI panel's placement was written twice (setup and re-placement): one pure rule,
+    `editor_setup.ai_panel_rect`, tested directly.
+  - Stand-in editors replaced by the real editor in the slider, editor setup, history and canvas
+    tests; tests use typed constants where ty kept an assigned literal through a call.
+  - Single-threaded (the owner, 2026-11-28): the threaded and sleeping multi-controller tests are
+    the same events in a known order; no Bitmappy test sleeps or starts a thread.
+  - Removed with the owner's yes (2026-11-28), tests of states the types or the editor rule out
+    and the guards only they reached (found by measuring coverage without them): the `[None]`
+    paste test; the editor's `options is None`; `None` among invalid controller ids (-1 kept as
+    `NO_SUCH_CONTROLLER`); three corrupted-state controller tests; six slider tests of states
+    before setup (the colour well's no-canvas fallback and the alpha box check went); the AI
+    panel's "strips in transition" handling and its four tests.
