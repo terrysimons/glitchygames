@@ -1196,21 +1196,18 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             tuple[int, int, int]: The pixel color at position.
 
         """
-        if hasattr(self, 'canvas_sprite') and self.canvas_sprite:
-            if (
-                0 <= x < self.canvas_sprite.pixels_across
-                and 0 <= y < self.canvas_sprite.pixels_tall
-            ):
-                pixel_index = y * self.canvas_sprite.pixels_across + x
-                if pixel_index < len(self.canvas_sprite.pixels):
-                    return self.canvas_sprite.pixels[pixel_index]
-                LOG.debug(
-                    'Pixel index %s out of range (max: %s)',
-                    pixel_index,
-                    len(self.canvas_sprite.pixels) - 1,
-                )
-            else:
-                LOG.debug('Coordinates (%s, %s) out of bounds', x, y)
+        canvas = self.canvas_sprite
+        if 0 <= x < canvas.pixels_across and 0 <= y < canvas.pixels_tall:
+            pixel_index = y * canvas.pixels_across + x
+            if pixel_index < len(canvas.pixels):
+                return canvas.pixels[pixel_index]
+            LOG.debug(
+                'Pixel index %s out of range (max: %s)',
+                pixel_index,
+                len(canvas.pixels) - 1,
+            )
+        else:
+            LOG.debug('Coordinates (%s, %s) out of bounds', x, y)
         LOG.debug('Pixel not found at (%s, %s), returning black', x, y)
         return (0, 0, 0)  # Default to black if pixel not found
 

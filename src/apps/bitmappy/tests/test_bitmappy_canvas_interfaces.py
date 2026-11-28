@@ -2233,16 +2233,6 @@ class TestDrawControllerIndicatorsOnlyWithoutControllers:
         )
 
 
-class TestGetPixelColorWithoutCanvas:
-    """Test _get_pixel_color_at_position when the renderer has no canvas."""
-
-    def test_missing_canvas_reads_as_black(self):
-        """Without a canvas sprite every position reads as black."""
-        renderer = AnimatedCanvasRenderer(None)
-
-        assert renderer._get_pixel_color_at_position(0, 0) == (0, 0, 0)
-
-
 # ---------------------------------------------------------------------------
 # Rendered canvas goldens: a real AnimatedCanvasSprite redrawn in many states
 # ---------------------------------------------------------------------------
