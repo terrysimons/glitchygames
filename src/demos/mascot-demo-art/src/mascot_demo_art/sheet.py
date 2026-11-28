@@ -33,6 +33,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 from mascot_demo_art.demo_files import DemoNotFoundError, demo_directory
 from mascot_demo_art.sheet_drawing import (
     chosen_names,
@@ -61,9 +62,11 @@ GAP: Final = 6
 LABEL_WIDTH: Final = 150
 TITLE_HEIGHT: Final = 70
 HEADER_HEIGHT: Final = 44
-TITLE_FONT_SIZE: Final = 40
-HEADER_FONT_SIZE: Final = 30
-LABEL_FONT_SIZE: Final = 24
+# Vera Bold point sizes, matched by line height to the default-font sizes they replaced (40, 30
+# and 24; bugs/2026-11-27-text-in-pygames-default-font-differs-by-platform.md)
+TITLE_FONT_SIZE: Final = 23
+HEADER_FONT_SIZE: Final = 17
+LABEL_FONT_SIZE: Final = 13
 # An animation row's panel reaches this far past the frames on each side, and its label sits in
 ROW_PANEL_INSET: Final = 12
 ROW_PANEL_PADDING: Final = 2
@@ -164,7 +167,7 @@ def _draw_animation_row(
     row: tuple[str, list[SpriteFrame]],
     top: int,
     tile: Tile,
-    label_font: pygame.font.Font,
+    label_font: TextFont,
 ) -> None:
     """Draw one animation's row: its panel, label, frame 0 on light, then every frame."""
     name, frames = row
@@ -188,9 +191,9 @@ def _draw_animation_row(
 
 def _draw_block(sheet: pygame.Surface, *, block: OwlBlock, top: int, tile: Tile) -> None:
     """Draw one owl's block from ``top``: its heading, then each section's header and rows."""
-    title_font = pygame.font.Font(None, TITLE_FONT_SIZE)
-    header_font = pygame.font.Font(None, HEADER_FONT_SIZE)
-    label_font = pygame.font.Font(None, LABEL_FONT_SIZE)
+    title_font = bundled_font(bold=True, size=TITLE_FONT_SIZE)
+    header_font = bundled_font(bold=True, size=HEADER_FONT_SIZE)
+    label_font = bundled_font(bold=True, size=LABEL_FONT_SIZE)
     heading, animations = block
     sheet.blit(title_font.render(heading, antialias=True, color=ACCENT), (MARGIN, top + MARGIN))
     row_top = top + TITLE_HEIGHT
