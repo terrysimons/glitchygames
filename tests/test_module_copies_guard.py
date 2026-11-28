@@ -15,7 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from tests.module_copies_guard import modules_loaded_twice
+import glitchygames
+from tests.module_copies_guard import dotted_project_coverage_sources, modules_loaded_twice
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
@@ -77,6 +78,34 @@ def test_an_earlier_run_of_a_packages_main_is_not_reported(tmp_path, monkeypatch
     assert modules_loaded_twice(roots=(tmp_path,)) == []
 
 
+# The directories whose modules are the project's, as the harness gives them, and the engine's
+PROJECT_ROOTS = (PROJECT_ROOT / 'src', PROJECT_ROOT / 'tests', Path(glitchygames.__file__).parent)
+
+
+@pytest.mark.parametrize(
+    'source',
+    ['glitchygames.sprites.hud_label', 'glitchygames.pixel_snap', 'tests.module_copies_guard'],
+)
+def test_a_dotted_project_source_is_found(source):
+    """A source naming a module inside a project package by its dots loads the project twice."""
+    assert dotted_project_coverage_sources(sources=[source], roots=PROJECT_ROOTS) == [source]
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        'glitchygames',  # the whole package: coverage imports nothing to find it
+        'src/glitchygames',  # a directory
+        str(PROJECT_ROOT / 'src' / 'glitchygames'),  # a directory, absolute
+        'numpy.linalg',  # dotted, but not the project's
+        'no_such_package.module',  # dotted, but nothing by that name
+    ],
+)
+def test_other_sources_are_left_alone(source):
+    """A package, a directory and another project's dotted module are not reported."""
+    assert dotted_project_coverage_sources(sources=[source], roots=PROJECT_ROOTS) == []
+
+
 def test_this_run_loads_each_project_module_once():
     """The run these tests are in passed the check at its start, and nothing split since."""
     assert modules_loaded_twice(roots=(PROJECT_ROOT / 'src', PROJECT_ROOT / 'tests')) == []
@@ -124,9 +153,10 @@ def test_a_dotted_coverage_source_stops_the_run_with_the_cause(
 
     # Stopped at the session's start: no test ran, so there is no summary line to count
     assert result.ret == pytest.ExitCode.USAGE_ERROR
-    # One line, in this order: the modules, the cause, what to run instead
+    # One line, in this order: the source, the cause, what to run instead. Stopped before the
+    # engine is imported (numpy cannot load twice), so the source is named rather than the copies
     expected = (
-        '*glitchygames.pixel_snap*loaded twice*dotted --cov*'
+        '*--cov=glitchygames.sprites.hud_label*twice*dotted --cov*'
         '--cov=glitchygames*coverage report --include*'
     )
     result.stdout.fnmatch_lines([expected])

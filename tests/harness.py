@@ -35,6 +35,11 @@ os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 
+# Importing tests.module_copies_guard stops a run whose coverage names a dotted project source (it
+# loads the project twice); it must come before the engine is imported, whose second import of an
+# extension module (numpy) would fail this module's import before pytest_sessionstart's check
+from tests.module_copies_guard import stop_if_modules_are_loaded_twice  # isort: skip
+
 import pygame
 
 import glitchygames
@@ -105,7 +110,6 @@ from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
 )
-from tests.module_copies_guard import stop_if_modules_are_loaded_twice
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
