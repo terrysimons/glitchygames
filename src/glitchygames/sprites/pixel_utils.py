@@ -260,23 +260,22 @@ def lookup_rgba_pixel_char(
 
 
 def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
-    """Look up the transparency key in the color map, in any of its forms.
+    """Look up the transparency key's character: the map's entry for the key itself.
+
+    Since version 2 opaque magenta is a color of its own, so neither it nor RGB magenta stands
+    in for the key (the owner, 2026-11-28): a save's map always holds ``TRANSPARENCY_KEY_COLOR``
+    (``_build_toml_color_map``), and a map without it is an error, not a visible glyph.
 
     Returns:
         The character mapped to the key.
 
     Raises:
-        KeyError: If the key is not found in any form.
+        KeyError: If the map has no entry for the key.
     """
-    # A version 2 save's map has the key itself (opaque magenta is then a color of its own)
     if TRANSPARENCY_KEY_COLOR in color_map:
         return color_map[TRANSPARENCY_KEY_COLOR]
-    if (255, 0, 255, 255) in color_map:
-        return color_map[255, 0, 255, 255]
-    if (255, 0, 255) in color_map:
-        return color_map[255, 0, 255]
     raise KeyError(
-        ERR_COLOR_NOT_FOUND.format((255, 0, 255), list(color_map.keys())),
+        ERR_COLOR_NOT_FOUND.format(TRANSPARENCY_KEY_COLOR, list(color_map.keys())),
     )
 
 

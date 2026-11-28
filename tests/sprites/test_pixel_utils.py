@@ -367,21 +367,31 @@ class TestLookupRgbaPixelChar:
 
 
 class TestKeyLookupForms:
-    """Every form of the transparency key takes the key's glyph, whichever form the map holds."""
+    """The key pixel takes the key's glyph; magenta in another form never stands in for it.
 
-    @pytest.mark.parametrize(
-        'map_key',
-        [TRANSPARENCY_KEY_COLOR, (255, 0, 255, 255), (255, 0, 255)],
-        ids=['alpha-0', 'opaque-rgba', 'rgb'],
-    )
-    def test_each_key_form_finds_the_key_glyph(self, map_key):
-        """An alpha-0 key pixel finds the key under any of the forms a map may hold it as."""
+    Since version 2 opaque magenta is a color (the owner, 2026-11-28): were it to stand in, a
+    transparent pixel would be saved with a visible magenta's glyph and load back solid.
+    """
+
+    def test_the_key_pixel_finds_the_key_glyph(self):
         assert (
             lookup_rgba_pixel_char(
-                pixel=TRANSPARENCY_KEY_COLOR, color_map={map_key: '█'}, map_uses_alpha=True
+                pixel=TRANSPARENCY_KEY_COLOR,
+                color_map={TRANSPARENCY_KEY_COLOR: '█', (255, 0, 255, 255): 'B'},
+                map_uses_alpha=True,
             )
             == '█'
         )
+
+    @pytest.mark.parametrize(
+        'map_key', [(255, 0, 255, 255), (255, 0, 255)], ids=['opaque-rgba', 'rgb']
+    )
+    def test_a_map_with_only_another_magenta_form_has_no_key(self, map_key):
+        """Without the key's own entry the lookup fails; it never takes a magenta color's glyph."""
+        with pytest.raises(KeyError):
+            lookup_rgba_pixel_char(
+                pixel=TRANSPARENCY_KEY_COLOR, color_map={map_key: 'B'}, map_uses_alpha=True
+            )
 
 
 class TestExtractPixelColors:

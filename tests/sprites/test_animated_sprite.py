@@ -2001,11 +2001,14 @@ class TestLookupRgbaPixelChar:
         result = lookup_rgba_pixel_char((255, 0, 0, 255), color_map, map_uses_alpha=False)
         assert result == '#'
 
-    def test_rgba_non_alpha_map_transparent_becomes_magenta(self):
-        """Test transparent RGBA pixel in non-alpha map maps to magenta."""
-        color_map: dict[tuple[int, ...], str] = {(255, 0, 255, 255): '.'}
+    def test_rgba_non_alpha_map_transparent_becomes_the_key(self):
+        """A translucent pixel in a map without alpha takes the key's glyph, not magenta's."""
+        color_map: dict[tuple[int, ...], str] = {
+            TRANSPARENCY_KEY_COLOR: '\u2588',
+            (255, 0, 255, 255): '.',
+        }
         result = lookup_rgba_pixel_char((255, 0, 0, 128), color_map, map_uses_alpha=False)
-        assert result == '.'
+        assert result == '\u2588'
 
     def test_translucent_magenta_takes_its_own_glyph(self):
         """Translucent magenta is a color: it takes its own glyph, never the key's (bug B1)."""
