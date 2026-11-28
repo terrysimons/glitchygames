@@ -303,3 +303,15 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `NO_SUCH_CONTROLLER`); three corrupted-state controller tests; six slider tests of states
     before setup (the colour well's no-canvas fallback and the alpha box check went); the AI
     panel's "strips in transition" handling and its four tests.
+- 2026-11-28, step 2 continued: Bitmappy's tests 116 -> 36.
+  - Removed with the owner's yes: three multi-controller modules nothing wired in
+    (`controllers/error_handling.py`, `performance.py`, `enhancements.py`), `StaticSpriteSerializer`,
+    `FrameCopyCommand` and `GGUnhandledMenuItemError`, with their 166 tests; and 15 tests that built
+    their own data and asserted on it (found by
+    `.ledger/triage-tools/self-contained-tests/find_tests_touching_no_product.py`).
+  - Controller color order is one rule, `controllers.manager.controller_color_priority`, read from
+    the palette (it was copied by hand in the film strip and slider indicators).
+  - Stand-in state off the editor (its logger, the handler's drag dictionaries); the display
+    surface, a strip's sprite and a controller's indicator read with `required`.
+  - Left: about 36 findings, mostly stand-in editors (`FakeEditor`, `_Step`, `Self@__init__`
+    trackers) passed where `EditorContext` is declared, and a few wrong-typed arguments.
