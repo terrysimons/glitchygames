@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
+from bitmappy.controllers.manager import controller_color_priority
 from bitmappy.controllers.modes import (
     SLIDER_CHANNELS_BY_MODE_VALUE,
     SLIDER_MODE_CHANNELS,
@@ -447,20 +448,8 @@ class VisualIndicators:
         if not slider:
             return
 
-        # Sort controllers by color priority (same as film strip)
-        def get_color_priority(controller: dict[str, object]) -> int:
-            color = controller['color']
-            if color == (255, 0, 0):  # Red
-                return 0
-            if color == (0, 255, 0):  # Green
-                return 1
-            if color == (0, 0, 255):  # Blue
-                return 2
-            if color == (255, 255, 0):  # Yellow
-                return 3
-            return 999  # Unknown colors go last
-
-        controllers.sort(key=get_color_priority)
+        # In palette order, as the film strip orders them
+        controllers.sort(key=lambda controller: controller_color_priority(controller['color']))
 
         # Calculate positioning with collision avoidance
         indicator_size = 16

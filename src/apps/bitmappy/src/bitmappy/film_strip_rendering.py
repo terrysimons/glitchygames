@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 import pygame
 
+from bitmappy.controllers.manager import controller_color_priority
 from bitmappy.film_strip_layout import render_label_text
 from glitchygames import clock
 from glitchygames.checks import required
@@ -755,25 +756,6 @@ class FilmStripRendering:
             controller_selections,
         )
 
-    @staticmethod
-    def _color_priority(color: tuple[int, ...]) -> int:
-        """Return a sort priority for a controller color.
-
-        Args:
-            color: RGB color tuple.
-
-        Returns:
-            Integer priority (lower is higher priority).
-
-        """
-        priority_map: dict[tuple[int, ...], int] = {
-            (255, 0, 0): 0,  # Red
-            (0, 255, 0): 1,  # Green
-            (0, 0, 255): 2,  # Blue
-            (255, 255, 0): 3,  # Yellow
-        }
-        return priority_map.get(color, 999)
-
     def draw_multi_controller_indicators(
         self,
         surface: pygame.Surface,
@@ -800,7 +782,7 @@ class FilmStripRendering:
                 'type': f'controller_{controller_selection["controller_id"]}',
                 'frame': controller_selection['frame'],
                 'color': controller_selection['color'],
-                'priority': self._color_priority(controller_selection['color']),
+                'priority': controller_color_priority(controller_selection['color']),
             }
             for controller_selection in controller_selections
         )
@@ -848,7 +830,7 @@ class FilmStripRendering:
                 controller_selections.append(selection)
 
         # Sort controllers by color order (Red, Green, Blue, Yellow)
-        controller_selections.sort(key=lambda s: self._color_priority(s['color']))
+        controller_selections.sort(key=lambda s: controller_color_priority(s['color']))
 
         # Calculate total number of indicators (never 0: frame groups are never empty)
         total_indicators = len(controller_selections) + (1 if keyboard_selection else 0)

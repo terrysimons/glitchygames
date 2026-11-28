@@ -12,6 +12,7 @@ from src.apps.bitmappy.tests.film_strip_support import (
 )
 
 from bitmappy import film_strip
+from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.film_strip import (
     ANIMATION_NAME_MAX_LENGTH,
     CURSOR_BLINK_INTERVAL_MS,
@@ -3181,6 +3182,38 @@ class TestFilmStripDrawMultiControllerIndicators:
             (0, 255, 0),
             (0, 0, 255),
             (255, 255, 0),
+        ]
+
+    def test_controller_order_follows_the_palette(self, mocker):
+        """Indicators are ordered by the controller palette itself, whatever its order.
+
+        The palette reversed (yellow, blue, green, red) draws them in that order after the
+        keyboard: the order is read from MultiControllerManager.CONTROLLER_COLORS, not a copy.
+        """
+        mocker.patch.object(
+            MultiControllerManager,
+            'CONTROLLER_COLORS',
+            [(255, 255, 0), (0, 0, 255), (0, 255, 0), (255, 0, 0)],
+        )
+        widget = self.make_widget_with_one_frame()
+        render_surface = pygame.Surface((WIDGET_WIDTH, WIDGET_HEIGHT), pygame.SRCALPHA)
+        controller_selections = [
+            {'controller_id': 0, 'frame': 0, 'color': (255, 0, 0)},
+            {'controller_id': 1, 'frame': 0, 'color': (0, 255, 0)},
+            {'controller_id': 2, 'frame': 0, 'color': (0, 0, 255)},
+            {'controller_id': 3, 'frame': 0, 'color': (255, 255, 0)},
+        ]
+
+        widget.renderer.draw_multi_controller_indicators(
+            render_surface, 'idle', 0, controller_selections
+        )
+
+        assert self.indicator_colors(surface=render_surface, centers_x=(66, 74, 82, 90, 98)) == [
+            (255, 255, 255),
+            (255, 255, 0),
+            (0, 0, 255),
+            (0, 255, 0),
+            (255, 0, 0),
         ]
 
     def test_unknown_controller_color_sorts_last(self):

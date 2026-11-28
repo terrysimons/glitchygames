@@ -536,6 +536,26 @@ class TestSliderIndicatorsWithCollisionAvoidance:
         }
         assert handler.slider_indicators[0].image.get_at((8, 8))[:3] == PURPLE
 
+    def test_slider_order_follows_the_palette(self, mocker, handler, editor):
+        """Controllers on one slider are ordered by the palette itself, whatever its order.
+
+        With the palette reversed (yellow, blue, green, red), yellow sits leftmost: the order is
+        read from MultiControllerManager.CONTROLLER_COLORS, not a copy of it.
+        """
+        mocker.patch.object(MultiControllerManager, 'CONTROLLER_COLORS', [YELLOW, BLUE, GREEN, RED])
+        add_controller(editor=editor, controller_id=0, color=RED, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=1, color=GREEN, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=2, color=BLUE, mode=ControllerMode.G_SLIDER)
+        add_controller(editor=editor, controller_id=3, color=YELLOW, mode=ControllerMode.G_SLIDER)
+
+        handler.indicators._update_all_slider_indicators()
+
+        left_to_right = sorted(
+            handler.slider_indicators,
+            key=lambda controller_id: handler.slider_indicators[controller_id].rect.centerx,
+        )
+        assert left_to_right == [3, 2, 1, 0]
+
     def test_each_slider_gets_its_controllers(self, handler, editor):
         """Controllers on different sliders are centered on their own slider."""
         add_controller(editor=editor, controller_id=0, color=RED, mode=ControllerMode.R_SLIDER)
