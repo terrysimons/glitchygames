@@ -581,14 +581,9 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
         return self._apply_frame_data(self.old_pixels, self.old_duration)
 
     def _apply_frame_data(self, pixels: list[tuple[int, ...]], duration: float) -> bool:
-        # Deliberately broad: undo and redo must never crash the editor, so any error setting
-        # the frame is logged and reported as a failed step
-        try:
-            applied = self._write_frame_data(pixels=pixels, duration=duration)
-        except AttributeError, IndexError, KeyError, TypeError, ValueError:
-            LOG.exception('Error applying frame paste')
-            return False
-        return applied
+        # A frame no longer in the sprite is a failed step (_write_frame_data); the pixels are the
+        # editor's own frame data, so nothing else fails here
+        return self._write_frame_data(pixels=pixels, duration=duration)
 
     def _write_frame_data(self, *, pixels: list[tuple[int, ...]], duration: float) -> bool:
         """Set the target frame's pixels and duration, and the canvas when it shows that frame.
