@@ -266,3 +266,20 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   `test_a_game_whose_machine_has_no_audio_runs_silently_and_says_so` (`tests/scenes`) runs a
   game in a child process without audio and checks the four records are exactly the allow list.
   Folders later brought under the guard get the same allowance.
+- 2026-11-28, step 2 resumed: Bitmappy's tests 281 findings (measured afresh; files changed since
+  the last count), 207 after this round.
+  - `test_bitmappy_png_loading.py` (34 -> 0) and `test_bitmappy_animated_canvas_sprite.py`
+    (26 -> 0): tests that built the editor and canvas with `__new__` and bolted on stand-ins
+    (a `SimpleNamespace` canvas, replaced loggers, `MockEvent`, a mocked `AnimatedSprite`, and
+    `ParentSceneStandIn` extended with undeclared attributes and handed to `FrameOperationManager`
+    and `FileIOManager`) drive conftest's `bitmap_editor`: real PNG and sprite files, real
+    `DropFileEvent`s with the mouse over the canvas, the editor's own file and AI managers, and
+    undo checked by `handle_undo` putting colours back. Every test kept (the drop and
+    first-old-colour paths each fail a planted defect).
+  - Removed with the owner's yes (2026-11-28), code nothing real reaches and the tests that
+    existed only for it: the controller's disabled stick-axis chain (never called, gated on a flag
+    nothing sets, every branch "DISABLED"; 9 tests; `CONTROLLER_CONTROLS_README.md` corrected);
+    `_generate_frame_toml_content`'s catch-all (its caller returns first without canvas pixels,
+    and pixels are always colour tuples; the packed-integer test went, the no-canvas test now
+    expects `MissingValueError`); the drag submit's `hasattr` and `getattr`-default guards for
+    editor members the editor always has.
