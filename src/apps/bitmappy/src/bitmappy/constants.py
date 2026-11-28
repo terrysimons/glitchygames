@@ -58,7 +58,6 @@ AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT = 2  # Threshold for single-frame sprite 
 # Color field parsing
 
 # AI validation
-AI_CAPABILITY_RESPONSE_FIELD_COUNT = 2  # Expected field count for AI capability response
 AI_VALIDATION_MAX_RETRIES = 2  # Maximum retries for AI response validation
 
 # The sprite files the editor opens (a browser's file picker offers these)

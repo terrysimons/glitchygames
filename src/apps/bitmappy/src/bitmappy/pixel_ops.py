@@ -4,15 +4,14 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
-import pygame
-
 from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
-from glitchygames.sprites.animated import SpriteFrame
 
 from .constants import LOG
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from glitchygames.sprites.animated import SpriteFrame
 
 
 class PixelColorizer(Protocol):
@@ -36,112 +35,6 @@ def brush_color_for(
 
     """
     return TRANSPARENCY_KEY_COLOR if erasing else color
-
-
-def _alpha_blend_pixel(
-    source: tuple[int, ...],
-    destination: tuple[int, ...],
-    additional_alpha: float,
-) -> tuple[int, int, int, int] | None:
-    """Alpha-blend a single source pixel over a destination pixel.
-
-    Args:
-        source: Source pixel as RGB or RGBA tuple.
-        destination: Destination pixel as RGBA tuple.
-        additional_alpha: Additional alpha multiplier (0.0-1.0).
-
-    Returns:
-        Blended RGBA tuple, or None if the source pixel should be skipped.
-
-    """
-    if len(source) == RGBA_COMPONENT_COUNT:
-        src_r, src_g, src_b, src_a = source
-    else:
-        src_r, src_g, src_b = source
-        src_a = 255
-
-    # Apply additional alpha reduction
-    src_a = int(src_a * additional_alpha)
-
-    # Skip fully transparent pixels
-    if src_a == 0:
-        return None
-
-    dst_r, dst_g, dst_b, dst_a = destination
-
-    # Standard alpha compositing using "over" operation
-    src_alpha_norm = src_a / 255.0
-    dst_alpha_norm = dst_a / 255.0
-    out_alpha_norm = src_alpha_norm + dst_alpha_norm * (1.0 - src_alpha_norm)
-
-    if out_alpha_norm > 0:
-        inv_src = 1.0 - src_alpha_norm
-        out_r = int((src_r * src_alpha_norm + dst_r * dst_alpha_norm * inv_src) / out_alpha_norm)
-        out_g = int((src_g * src_alpha_norm + dst_g * dst_alpha_norm * inv_src) / out_alpha_norm)
-        out_b = int((src_b * src_alpha_norm + dst_b * dst_alpha_norm * inv_src) / out_alpha_norm)
-        return (out_r, out_g, out_b, int(out_alpha_norm * 255))
-
-    return (0, 0, 0, 0)
-
-
-def _composite_frames_with_alpha(  # pyright: ignore[reportUnusedFunction]
-    frames: list[SpriteFrame],
-    additional_alpha: float = 0.5,
-) -> list[tuple[int, ...]]:
-    """Composite multiple frames together with additional alpha transparency.
-
-    Args:
-        frames: List of SpriteFrame objects to composite
-        additional_alpha: Additional alpha multiplier (0.0-1.0). Default 0.5 for 50% transparency.
-
-    Returns:
-        List of RGBA tuples representing the composited frame pixels
-
-    """
-    if not frames:
-        return []
-
-    # Get dimensions from first frame
-    width, height = frames[0].get_size()
-    pixel_count = width * height
-
-    # Initialize composite with transparent background
-    composite = [(0, 0, 0, 0) for _ in range(pixel_count)]
-
-    # Composite each frame on top with additional alpha
-    for frame in frames:
-        frame_pixels = frame.get_pixel_data()
-
-        for i in range(min(len(frame_pixels), pixel_count)):
-            blended = _alpha_blend_pixel(frame_pixels[i], composite[i], additional_alpha)
-            if blended is not None:
-                composite[i] = blended
-
-    return composite  # ty: ignore[invalid-explicit-return]
-
-
-def _create_composite_frame_from_pixels(  # type: ignore[reportUnusedFunction]
-    pixels: list[tuple[int, ...]],
-    width: int,
-    height: int,
-    duration: float = 0.5,
-) -> SpriteFrame:
-    """Create a SpriteFrame from composited pixel data.
-
-    Args:
-        pixels: List of RGBA tuples
-        width: Frame width
-        height: Frame height
-        duration: Frame duration
-
-    Returns:
-        SpriteFrame object with the composited pixels
-
-    """
-    # The frame's surface is built from its pixels the way a loaded frame's is
-    frame = SpriteFrame(pygame.Surface((width, height), pygame.SRCALPHA), duration)
-    frame.set_pixel_data(pixels)
-    return frame
 
 
 def _get_visible_width(text: str) -> int:

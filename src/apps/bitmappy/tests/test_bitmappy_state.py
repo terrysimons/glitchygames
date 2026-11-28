@@ -12,7 +12,6 @@ from src.apps.bitmappy.tests.training_library_support import (
 from bitmappy.ai_worker import (
     _create_ai_retry_decorator,
     _initialize_ai_client,
-    _log_capabilities_dump,
     _process_ai_request,
     _setup_ai_worker_logging,
     select_relevant_training_examples,
@@ -120,23 +119,6 @@ class TestCreateAIRetryDecorator:
             return 42
 
         assert callable(my_function)
-
-
-class TestLogCapabilitiesDump:
-    """Test _log_capabilities_dump function."""
-
-    def test_logs_without_error(self):
-        """Test that capabilities dump logs without raising errors."""
-        log = logging.getLogger('test')
-        _log_capabilities_dump(
-            log,
-            **{'Context Size': 65536, 'Max Output Tokens': 8192},
-        )
-
-    def test_logs_with_empty_fields(self):
-        """Test logging with no extra fields."""
-        log = logging.getLogger('test')
-        _log_capabilities_dump(log)
 
 
 class TestSelectRelevantTrainingExamples:

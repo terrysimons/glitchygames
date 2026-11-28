@@ -7,13 +7,12 @@ import pytest
 
 from bitmappy.ai_worker import (
     _extract_response_content,
-    _parse_capabilities_response,
     _score_size_match,
     _score_training_example,
     build_retry_prompt,
 )
 from bitmappy.models import AIResponse
-from bitmappy.pixel_ops import _alpha_blend_pixel, _get_visible_width
+from bitmappy.pixel_ops import _get_visible_width
 from bitmappy.sprite_inspection import (
     _calculate_animation_duration,
     _format_duration_string,
@@ -22,80 +21,6 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
-
-
-class TestAlphaBlendPixel:
-    """Test the _alpha_blend_pixel function."""
-
-    def test_opaque_rgb_source_over_transparent(self):
-        """Test blending an opaque RGB pixel over a transparent destination."""
-        result = _alpha_blend_pixel((255, 0, 0), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert result[0] == 255  # Red channel
-        assert result[1] == 0
-        assert result[2] == 0
-        assert result[3] == 255  # Full alpha
-
-    def test_opaque_rgba_source(self):
-        """Test blending an opaque RGBA pixel."""
-        result = _alpha_blend_pixel((0, 255, 0, 255), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert result[1] == 255  # Green channel
-
-    def test_the_key_returns_none(self):
-        """The transparency key (magenta at alpha 0) is skipped."""
-        result = _alpha_blend_pixel((255, 0, 255, 0), (100, 100, 100, 255), 1.0)
-        assert result is None
-
-    def test_opaque_magenta_blends_as_a_color(self):
-        """Opaque magenta, RGB or RGBA, is a color since sprite format version 2."""
-        assert _alpha_blend_pixel((255, 0, 255), (100, 100, 100, 255), 1.0) == (255, 0, 255, 255)
-        assert _alpha_blend_pixel((255, 0, 255, 255), (100, 100, 100, 255), 1.0) == (
-            255,
-            0,
-            255,
-            255,
-        )
-
-    def test_zero_additional_alpha_returns_none(self):
-        """Test that zero additional alpha makes all pixels transparent."""
-        result = _alpha_blend_pixel((255, 0, 0, 255), (0, 0, 0, 255), 0.0)
-        assert result is None
-
-    def test_half_alpha_blending(self):
-        """Test blending with 50% additional alpha."""
-        result = _alpha_blend_pixel((255, 0, 0), (0, 0, 0, 255), 0.5)
-        assert result is not None
-        # With 50% alpha on red over opaque black, we get a reddish dark color
-        assert result[0] > 0  # Some red
-        assert result[3] == 255  # Full output alpha
-
-    def test_fully_transparent_source_returns_none(self):
-        """Test that fully transparent source pixel returns None."""
-        result = _alpha_blend_pixel((100, 200, 50, 0), (0, 0, 0, 255), 1.0)
-        assert result is None
-
-    def test_semi_transparent_over_opaque(self):
-        """Test semi-transparent source over opaque destination."""
-        result = _alpha_blend_pixel((255, 0, 0, 128), (0, 0, 255, 255), 1.0)
-        assert result is not None
-        # Result should be a blend of red and blue
-        assert result[0] > 0  # Some red
-        assert result[2] > 0  # Some blue
-
-    def test_both_transparent_returns_transparent(self):
-        """Test blending two nearly transparent pixels."""
-        result = _alpha_blend_pixel((255, 0, 0, 1), (0, 0, 255, 0), 1.0)
-        assert result is not None
-        assert result[3] > 0  # Very small alpha
-
-    def test_opaque_source_replaces_destination(self):
-        """Test that opaque source effectively replaces destination."""
-        result = _alpha_blend_pixel((255, 0, 0, 255), (0, 0, 255, 255), 1.0)
-        assert result is not None
-        assert result[0] == 255  # Full red
-        assert result[2] == 0  # No blue
-        assert result[3] == 255
 
 
 class TestGetVisibleWidth:
@@ -500,41 +425,6 @@ class TestBuildRetryPrompt:
         """Test that the original prompt is preserved in the retry."""
         result = build_retry_prompt('Make a cool mushroom sprite', 'Missing [colors] section')
         assert 'Make a cool mushroom sprite' in result
-
-
-class TestParseCapabilitiesResponse:
-    """Test _parse_capabilities_response function."""
-
-    def test_parse_comma_separated_values(self):
-        """Test parsing comma-separated context size and output limit."""
-        log = logging.getLogger('test')
-        result = _parse_capabilities_response(log, '65536,8192')
-        assert result['context_size'] == 65536
-        assert result['output_limit'] == 8192
-        assert result['max_tokens'] == 8192
-
-    def test_parse_single_number(self):
-        """Test parsing a single number response."""
-        log = logging.getLogger('test')
-        result = _parse_capabilities_response(log, '4096')
-        assert result['max_tokens'] == 4096
-
-    @pytest.mark.expected_log(
-        'WARNING', 'test', 'Could not parse max tokens from response: I can handle up to 8192'
-    )
-    def test_parse_non_numeric_response(self):
-        """Test parsing a non-numeric response."""
-        log = logging.getLogger('test')
-        result = _parse_capabilities_response(log, 'I can handle up to 8192 tokens')
-        assert result['max_tokens'] is None
-        assert 'raw_response' in result
-
-    def test_parse_with_whitespace(self):
-        """Test parsing response with whitespace."""
-        log = logging.getLogger('test')
-        result = _parse_capabilities_response(log, '  65536 , 8192  ')
-        assert result['context_size'] == 65536
-        assert result['output_limit'] == 8192
 
 
 class TestExtractResponseContent:

@@ -25,7 +25,6 @@ from .canvas_interfaces import (
 # Constants, models, and utilities
 from .constants import (
     AI_BASE_DELAY,
-    AI_CAPABILITY_RESPONSE_FIELD_COUNT,
     AI_MAX_CONTEXT_SIZE,
     AI_MAX_DELAY,
     AI_MAX_INPUT_TOKENS,
@@ -124,7 +123,6 @@ from .utils import SPRITE_CONFIG_DIR
 
 __all__ = [
     'AI_BASE_DELAY',
-    'AI_CAPABILITY_RESPONSE_FIELD_COUNT',
     'AI_MAX_CONTEXT_SIZE',
     'AI_MAX_DELAY',
     'AI_MAX_INPUT_TOKENS',

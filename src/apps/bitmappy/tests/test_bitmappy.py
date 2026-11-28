@@ -692,13 +692,13 @@ class TestLoadAiTrainingData:
         example = library.examples[0]
 
         with pytest.raises(pydantic.ValidationError, match='frozen'):
-            library.training_format = None  # pyright: ignore[reportAttributeAccessIssue]
+            library.training_format = None  # pyright: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
         with pytest.raises(TypeError):
-            example['name'] = 'renamed'  # pyright: ignore[reportIndexIssue]
+            example['name'] = 'renamed'  # pyright: ignore[reportIndexIssue] # ty: ignore[invalid-assignment]
         with pytest.raises(TypeError):
             example['colors']['#'] = {}  # pyright: ignore[reportIndexIssue]
         with pytest.raises(AttributeError):
-            library.examples.append(example)  # pyright: ignore[reportAttributeAccessIssue]
+            library.examples.append(example)  # pyright: ignore[reportAttributeAccessIssue] # ty: ignore[missing-attribute]
         assert [item['name'] for item in library.examples] == ['block']
 
     def test_readers_get_writable_copies(self, mocker, tmp_path):

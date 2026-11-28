@@ -1,6 +1,6 @@
 """Additional tests for uncovered module-level functions and smaller classes in bitmappy.py.
 
-Covers: _parse_capabilities_response, AI scoring functions, _parse_toml_value,
+Covers: AI scoring functions, _parse_toml_value,
 _fix_color_entry, FilmStripSprite helpers, AnimatedCanvasSprite methods, and more.
 """
 
@@ -15,8 +15,6 @@ from bitmappy.ai_worker import (
     _create_ai_retry_decorator,
     _extract_example_size,
     _extract_response_content,
-    _log_capabilities_dump,
-    _parse_capabilities_response,
     _process_ai_request,
     _score_size_match,
     _score_training_example,
@@ -25,18 +23,15 @@ from bitmappy.ai_worker import (
 )
 from bitmappy.models import AIRequest, AIResponse
 from bitmappy.pixel_ops import (
-    _alpha_blend_pixel,
     _build_ascii_grid,
     _build_color_to_glyph_map,
     _build_renderer_color_dict,
-    _composite_frames_with_alpha,
     _get_visible_width,
 )
 from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
-from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import CORE_SPRITE_GLYPHS, SpriteGlyphLimitError, sprite_glyphs
 from glitchygames.sprites.file_format import detect_file_format
 
@@ -66,68 +61,6 @@ def logger():
 
     """
     return logging.getLogger('test.bitmappy_additional')
-
-
-# ---------------------------------------------------------------------------
-# _parse_capabilities_response tests
-# ---------------------------------------------------------------------------
-
-
-class TestParseCapabilitiesResponse:
-    """Tests for _parse_capabilities_response function."""
-
-    def test_comma_separated_two_values(self, logger):
-        """Test parsing comma-separated context_size,output_limit."""
-        result = _parse_capabilities_response(logger, '65536, 8192')
-        assert result['context_size'] == 65536
-        assert result['output_limit'] == 8192
-        assert result['max_tokens'] == 8192
-
-    def test_single_number(self, logger):
-        """Test parsing a single number as max_tokens."""
-        result = _parse_capabilities_response(logger, '4096')
-        assert result['max_tokens'] == 4096
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        'Could not parse max tokens from response: I am a language model',
-    )
-    def test_non_numeric_response(self, logger):
-        """Test parsing a non-numeric response returns None max_tokens."""
-        result = _parse_capabilities_response(logger, 'I am a language model')
-        assert result['max_tokens'] is None
-        assert result['raw_response'] == 'I am a language model'
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'test.bitmappy_additional',
-        'Could not parse max tokens from response: 100, 200, 300',
-    )
-    def test_comma_separated_more_than_two_values(self, logger):
-        """Test parsing comma-separated with more than 2 values falls through."""
-        result = _parse_capabilities_response(logger, '100, 200, 300')
-        # More than 2 parts, so comma branch not taken, tries int() on full string, fails
-        assert result['max_tokens'] is None
-
-    @pytest.mark.expected_log(
-        'WARNING', 'test.bitmappy_additional', 'Could not parse max tokens from response: abc, def'
-    )
-    def test_comma_separated_non_numeric_values(self, logger):
-        """Test comma-separated with non-numeric values."""
-        result = _parse_capabilities_response(logger, 'abc, def')
-        assert result['max_tokens'] is None
-
-    def test_whitespace_handling(self, logger):
-        """Test that whitespace is properly stripped."""
-        result = _parse_capabilities_response(logger, '  32000 , 4000  ')
-        assert result['context_size'] == 32000
-        assert result['output_limit'] == 4000
-
-    def test_single_value_with_whitespace(self, logger):
-        """Test single value with whitespace."""
-        result = _parse_capabilities_response(logger, '  2048  ')
-        assert result['max_tokens'] == 2048
 
 
 # ---------------------------------------------------------------------------
@@ -532,10 +465,6 @@ class TestBuildRetryPrompt:
         assert 'IMPORTANT' in result
         assert 'cut off' in result
 
-    # ---------------------------------------------------------------------------
-    # _alpha_blend_pixel tests
-    # ---------------------------------------------------------------------------
-
     def test_retry_prompt_quotes_the_loaders_own_repairs(self):
         """The retry quotes the loader's repair messages as they are: no corrections table."""
         repairs = (
@@ -557,46 +486,6 @@ class TestBuildRetryPrompt:
         assert 'row widths differ (3, 4)' in result
         assert 'Previous attempt had an error' not in result
         assert 'not an empty or error message' not in result
-
-
-class TestAlphaBlendPixel:
-    """Tests for _alpha_blend_pixel function."""
-
-    def test_rgb_source_pixel(self):
-        """Test blending with RGB source pixel."""
-        result = _alpha_blend_pixel((128, 128, 128), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert len(result) == 4
-
-    def test_rgba_source_pixel(self):
-        """Test blending with RGBA source pixel."""
-        result = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 0), 1.0)
-        assert result is not None
-        assert len(result) == 4
-
-    def test_the_key_is_skipped_and_opaque_magenta_blends(self):
-        """Only alpha 0 is skipped: the key is, opaque magenta is a color (format version 2)."""
-        assert _alpha_blend_pixel(TRANSPARENCY_KEY_COLOR, (0, 0, 0, 0), 1.0) is None
-        assert _alpha_blend_pixel((255, 0, 255), (0, 0, 0, 0), 1.0) == (255, 0, 255, 255)
-
-    def test_fully_transparent_after_additional_alpha(self):
-        """Test that fully transparent pixels after alpha multiplication are skipped."""
-        result = _alpha_blend_pixel((128, 128, 128, 0), (0, 0, 0, 0), 1.0)
-        assert result is None
-
-    def test_additional_alpha_reduces_opacity(self):
-        """Test that additional_alpha reduces source opacity."""
-        result_full = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 255), 1.0)
-        result_half = _alpha_blend_pixel((128, 128, 128, 255), (0, 0, 0, 255), 0.5)
-        # With half alpha, the result should be more influenced by the destination
-        assert result_half is not None
-        assert result_full is not None
-
-    def test_zero_output_alpha(self):
-        """Test blending when output alpha would be zero."""
-        result = _alpha_blend_pixel((128, 128, 128, 1), (0, 0, 0, 0), 0.0)
-        # 1 * 0.0 = 0, so source alpha is 0 -> returns None
-        assert result is None
 
 
 # ---------------------------------------------------------------------------
@@ -852,24 +741,6 @@ class TestCreateAiRetryDecorator:
 
 
 # ---------------------------------------------------------------------------
-# _log_capabilities_dump tests
-# ---------------------------------------------------------------------------
-
-
-class TestLogCapabilitiesDump:
-    """Tests for _log_capabilities_dump function."""
-
-    def test_logs_fields(self, logger):
-        """Test that fields are logged without errors."""
-        # Should not raise any exceptions
-        _log_capabilities_dump(logger, **{'Max Tokens': 4096, 'Context Size': 65536})
-
-    def test_logs_with_no_fields(self, logger):
-        """Test logging with no additional fields."""
-        _log_capabilities_dump(logger)
-
-
-# ---------------------------------------------------------------------------
 # _build_color_to_glyph_map tests
 # ---------------------------------------------------------------------------
 
@@ -1046,33 +917,3 @@ class TestSelectRelevantTrainingExamples:
         assert len(result) == 2
         # The animated walk example should be ranked first
         assert result[0]['name'] == 'animated walk'
-
-
-# ---------------------------------------------------------------------------
-# _composite_frames_with_alpha tests
-# ---------------------------------------------------------------------------
-
-
-class TestCompositeFramesWithAlpha:
-    """Tests for _composite_frames_with_alpha function."""
-
-    def test_empty_frames_list(self):
-        """Test compositing with empty frames list."""
-        result = _composite_frames_with_alpha([])
-        assert result == []
-
-    def test_single_frame(self):
-        """Test compositing with a single frame."""
-
-        class FakeFrame:
-            def get_size(self):
-                return (2, 2)
-
-            def get_pixel_data(self) -> list[tuple[int, ...]]:
-                return cast('list[tuple[int, ...]]', [(100, 100, 100, 255)] * 4)
-
-        result = _composite_frames_with_alpha([FakeFrame()])  # type: ignore[invalid-argument-type]
-        assert len(result) == 4
-        # All pixels should be blended
-        for pixel in result:
-            assert len(pixel) == 4

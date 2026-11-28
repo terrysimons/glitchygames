@@ -7,10 +7,7 @@ import pygame
 import pytest
 
 from bitmappy.pixel_ops import (
-    _alpha_blend_pixel,
     _combine_row_frames,
-    _composite_frames_with_alpha,
-    _create_composite_frame_from_pixels,
     render_frame_to_ascii,
     render_frames_side_by_side,
 )
@@ -72,90 +69,6 @@ def make_frame(*, pixels: list[tuple[int, ...]], width: int, height: int) -> Spr
     frame = SpriteFrame(pygame.Surface((width, height), pygame.SRCALPHA))
     frame.set_pixel_data(pixels)
     return frame
-
-
-class TestAlphaBlendPixel:
-    """Test _alpha_blend_pixel."""
-
-    def test_negative_additional_alpha_gives_transparent_black(self):
-        """A negative alpha multiplier leaves no coverage, so the result is transparent black."""
-        blended = _alpha_blend_pixel(
-            source=(10, 20, 30, 255),
-            destination=(0, 0, 0, 0),
-            additional_alpha=-1.0,
-        )
-        assert blended == (0, 0, 0, 0)
-
-    def test_rgb_source_is_treated_as_opaque(self):
-        """An RGB source pixel is fully opaque, so it replaces the destination."""
-        blended = _alpha_blend_pixel(
-            source=(10, 20, 30),
-            destination=(200, 200, 200, 255),
-            additional_alpha=1.0,
-        )
-        assert blended == (10, 20, 30, 255)
-
-
-class TestCompositeFramesWithAlpha:
-    """Test _composite_frames_with_alpha."""
-
-    def test_no_frames_gives_no_pixels(self):
-        """Compositing nothing gives an empty pixel list."""
-        assert _composite_frames_with_alpha(frames=[]) == []
-
-    def test_transparent_pixels_leave_the_composite_untouched(self):
-        """Alpha-0 pixels are skipped; opaque ones, opaque magenta too, blend in (version 2)."""
-        frame = make_frame(
-            pixels=[(255, 0, 255, 255), (10, 20, 30, 0), (100, 50, 0, 255), (255, 0, 255, 0)],
-            width=4,
-            height=1,
-        )
-
-        composite = _composite_frames_with_alpha(frames=[frame], additional_alpha=1.0)
-
-        assert composite == [(255, 0, 255, 255), (0, 0, 0, 0), (100, 50, 0, 255), (0, 0, 0, 0)]
-
-    def test_second_frame_blends_over_the_first(self):
-        """A half-alpha second frame is composited over the first one."""
-        first_frame = make_frame(pixels=[(0, 0, 0, 255)], width=1, height=1)
-        second_frame = make_frame(pixels=[(200, 100, 50, 255)], width=1, height=1)
-
-        composite = _composite_frames_with_alpha(
-            frames=[first_frame, second_frame],
-            additional_alpha=0.5,
-        )
-
-        # The first frame at half alpha gives (0, 0, 0, 127); the second at half alpha over it
-        red, green, blue, alpha = composite[0]
-        assert alpha > 127
-        assert 0 < red < 200
-        assert 0 < green < 100
-        assert 0 < blue < 50
-
-
-class TestCreateCompositeFrameFromPixels:
-    """Test _create_composite_frame_from_pixels."""
-
-    def test_pixels_are_drawn_and_kept(self):
-        """The frame's surface shows the pixels and the frame keeps the pixel list."""
-        pixels: list[tuple[int, ...]] = [(255, 0, 0, 255), (0, 255, 0, 128)]
-
-        frame = _create_composite_frame_from_pixels(pixels=pixels, width=2, height=1, duration=0.25)
-
-        assert frame.get_size() == (2, 1)
-        assert frame.duration == pytest.approx(0.25)
-        assert frame.pixels == pixels
-        assert tuple(frame.image.get_at((0, 0))) == (255, 0, 0, 255)
-        assert tuple(frame.image.get_at((1, 0))) == (0, 255, 0, 128)
-
-    def test_pixels_beyond_the_height_are_ignored(self):
-        """Pixels that would fall below the last row are not drawn."""
-        pixels: list[tuple[int, ...]] = [(1, 2, 3, 255), (4, 5, 6, 255), (7, 8, 9, 255)]
-
-        frame = _create_composite_frame_from_pixels(pixels=pixels, width=2, height=1)
-
-        assert frame.get_size() == (2, 1)
-        assert tuple(frame.image.get_at((1, 0))) == (4, 5, 6, 255)
 
 
 class TestCombineRowFrames:
