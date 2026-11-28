@@ -6,10 +6,6 @@ from dataclasses import dataclass
 from typing import Any
 
 
-class GGUnhandledMenuItemError(Exception):
-    """Glitchy Games Unhandled Menu Item Error."""
-
-
 @dataclass
 class AIRequest:
     """Data structure for AI sprite generation requests."""

@@ -1429,64 +1429,7 @@ class ControllerModeCommand(_ApplyingUndoRedoGuard):
 
 
 # ---------------------------------------------------------------------------
-# Cross-area commands (copy is informational-only, paste is actionable)
-# ---------------------------------------------------------------------------
-
-
-class FrameCopyCommand:
-    """Command for copying a frame (informational — does not modify state)."""
-
-    def __init__(
-        self,
-        editor: EditorContext,
-        source_frame: int,
-        source_animation: str,
-        frame_data: dict[str, Any],
-    ) -> None:
-        """Initialize a frame-copy command.
-
-        Args:
-            editor: The editor context.
-            source_frame: Index of the source frame.
-            source_animation: Name of the source animation.
-            frame_data: Copied frame data.
-
-        """
-        from bitmappy.history.undo_redo import OperationType
-
-        self.editor = editor
-        self.source_frame = source_frame
-        self.source_animation = source_animation
-        self.frame_data = frame_data
-        self.operation_type = OperationType.FRAME_COPY
-        self.timestamp: float = clock.wall_clock_epoch_seconds()
-        self.description = f"Copied frame {source_frame} from '{source_animation}'"
-
-    def execute(self) -> bool:
-        """Copy is informational — always succeeds.
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-        return True
-
-    def undo(self) -> bool:
-        """Copy is informational — always succeeds.
-
-        Returns:
-            True on success, False on failure.
-
-
-
-        """
-        return True
-
-
-# ---------------------------------------------------------------------------
-# Helper functions used by frame add/delete commands
+# Frame deletion helpers (shared by the frame and animation commands)
 # ---------------------------------------------------------------------------
 
 

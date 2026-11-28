@@ -20,7 +20,6 @@ from bitmappy.history.commands import (
     ControllerPositionCommand,
     FloodFillCommand,
     FrameAddCommand,
-    FrameCopyCommand,
     FrameDeleteCommand,
     FramePasteCommand,
     FrameReorderCommand,
@@ -1083,16 +1082,3 @@ class TestControllerModeCommand:
         self._editor_with_controller(editor)
 
         assert ControllerModeCommand(editor, 9, 'canvas', 'film_strip').execute() is False
-
-
-class TestFrameCopyCommand:
-    """Test the informational frame-copy command."""
-
-    def test_copy_is_informational(self, editor, animated_sprite):
-        """Execute and undo succeed without changing any frame."""
-        command = FrameCopyCommand(editor, 1, 'idle', {'pixels': [GREEN] * 4})
-
-        assert command.description == "Copied frame 1 from 'idle'"
-        assert command.execute() is True
-        assert command.undo() is True
-        assert _first_pixel_colors(animated_sprite, 'idle') == [RED, GREEN, BLUE]

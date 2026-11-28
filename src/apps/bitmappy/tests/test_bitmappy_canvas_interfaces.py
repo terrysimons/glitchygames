@@ -17,7 +17,6 @@ from bitmappy.canvas_interfaces import (
     MockPixelEvent,
     MockTrigger,
     StaticCanvasInterface,
-    StaticSpriteSerializer,
 )
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import AnimatedCanvasSprite
@@ -417,23 +416,6 @@ class TestStaticCanvasInterface:
         interface = StaticCanvasInterface(canvas_sprite)
         interface.mark_dirty()
         assert canvas_sprite.dirty == 1
-
-
-class TestStaticSpriteSerializer:
-    """Test StaticSpriteSerializer."""
-
-    def test_save_delegates_to_sprite(self, mocker):
-        """Test save delegates to the sprite's save method."""
-        sprite = mocker.Mock()
-        serializer = StaticSpriteSerializer()
-        serializer.save(sprite, 'test.toml', 'toml')
-        sprite.save.assert_called_once_with('test.toml', 'toml')
-
-    def test_load_returns_none(self):
-        """Test load returns None (handled by CanvasSprite)."""
-        serializer = StaticSpriteSerializer()
-        result = serializer.load('test.toml')
-        assert result is None
 
 
 class TestAnimatedCanvasInterfaceInit:

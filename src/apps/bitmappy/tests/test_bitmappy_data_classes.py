@@ -42,7 +42,6 @@ from bitmappy.models import (
     AIRequest,
     AIRequestState,
     AIResponse,
-    GGUnhandledMenuItemError,
 )
 
 
@@ -240,32 +239,3 @@ class TestAIRequestState:
         )
         assert state.training_examples is not None
         assert len(state.training_examples) == 1
-
-
-class TestGGUnhandledMenuItemError:
-    """Test the GGUnhandledMenuItemError exception class."""
-
-    def test_exception_is_exception_subclass(self):
-        """Test GGUnhandledMenuItemError inherits from Exception."""
-        assert issubclass(GGUnhandledMenuItemError, Exception)
-
-    def test_exception_can_be_raised(self):
-        """Test GGUnhandledMenuItemError can be raised and caught.
-
-        Raises:
-            GGUnhandledMenuItemError: Raised intentionally to test the exception class.
-
-        """
-        msg = 'Unknown menu item'
-        with pytest.raises(GGUnhandledMenuItemError, match='Unknown menu item'):
-            raise GGUnhandledMenuItemError(msg)
-
-    def test_exception_message_preserved(self):
-        """Test exception message is preserved."""
-        error = GGUnhandledMenuItemError('File menu not handled')
-        assert str(error) == 'File menu not handled'
-
-    def test_exception_with_empty_message(self):
-        """Test exception with empty message."""
-        error = GGUnhandledMenuItemError('')
-        assert not str(error)

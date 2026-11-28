@@ -66,20 +66,6 @@ class TestBitmappyFunctionality:
         # editor re-exports AnimatedCanvasSprite from its own module
         assert bitmappy.AnimatedCanvasSprite is AnimatedCanvasSprite
 
-    def test_bitmappy_exceptions(self):
-        """Test bitmappy exception classes.
-
-        Raises:
-            GGUnhandledMenuItemError: Raised intentionally to test the exception class.
-
-        """
-        from bitmappy.models import GGUnhandledMenuItemError
-
-        # Test exception can be raised
-        msg = 'Test error'
-        with pytest.raises(GGUnhandledMenuItemError):
-            raise GGUnhandledMenuItemError(msg)
-
     def test_bitmappy_ai_classes(self):
         """Test bitmappy AI classes."""
         from bitmappy.models import AIRequest, AIResponse

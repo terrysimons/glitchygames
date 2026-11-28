@@ -239,27 +239,6 @@ class StaticCanvasInterface:
         self.canvas_sprite.dirty = 1
 
 
-class StaticSpriteSerializer(SpriteSerializer):
-    """Serializer for static BitmappySprites."""
-
-    @override
-    def save(
-        self,
-        sprite: BitmappySprite,
-        filename: str,
-        file_format: str = DEFAULT_FILE_FORMAT,
-    ) -> None:
-        """Save a static sprite to a file."""
-        # Delegate to the sprite's save method
-        sprite.save(filename, file_format)
-
-    @override
-    def load(self, filename: str) -> BitmappySprite | None:
-        """Load a static sprite from a file."""
-        # This will be handled by the CanvasSprite's load method
-        # which maintains the existing event callback structure
-
-
 class AnimatedCanvasInterface:
     """Canvas interface implementation for animated sprites."""
 

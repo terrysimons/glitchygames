@@ -234,7 +234,6 @@ WALL_CLOCK_SWEPT_FILES = (
     'tests/test_clock.py',
     'tests/animation/test_animation_hardware.py',
     'tests/animation/test_animation_visual.py',
-    'src/apps/bitmappy/tests/test_bitmappy_multi_controller_performance.py',
 )
 # Calls that read the real clock, or sleep and measure it
 REAL_CLOCK_CALLS = frozenset({

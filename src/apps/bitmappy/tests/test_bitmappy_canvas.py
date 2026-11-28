@@ -142,15 +142,6 @@ class TestCanvasInterfaces:
         assert callable(interface.set_pixel_data)
         assert callable(interface.get_dimensions)
 
-    def test_static_sprite_serializer(self):
-        """Test static sprite serializer functionality."""
-        # Test StaticSpriteSerializer initialization - takes no arguments
-        serializer = canvas_interfaces.StaticSpriteSerializer()
-
-        # Test basic properties - StaticSpriteSerializer doesn't have canvas_sprite attribute
-        # It's an abstract base class, so we just verify it can be instantiated
-        assert serializer is not None
-
 
 class TestAnimatedCanvasInterfaceGetPixelAtWithAnimatedSprite:
     """Test AnimatedCanvasInterface.get_pixel_at with actual animated sprite data."""
