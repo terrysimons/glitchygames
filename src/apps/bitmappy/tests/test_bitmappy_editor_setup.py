@@ -1,125 +1,91 @@
 """Tests for bitmappy.editor_setup: placement of the AI panel, undo and voice setup."""
 
-import logging
-from types import SimpleNamespace
-
 import pygame
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy import editor_setup
 from bitmappy.editor_setup import EditorSetup
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
-DEBUG_TEXT_HEIGHT = 186
-AI_LABEL_HEIGHT = 20
+# Text the AI box held before a voice command clears it (typed str: what the box holds)
+EARLIER_TEXT: str = 'previous text'
 
 
-def make_editor_stand_in(**attributes) -> SimpleNamespace:
-    """Build the smallest editor the setup delegate's debug text box needs.
-
-    Args:
-        **attributes: Extra attributes to set on the editor.
+def panel(*, color_well_rect=None, film_strip_rects=()) -> pygame.Rect:
+    """The AI panel's rect on an 800x600 screen for this colour well and these film strips.
 
     Returns:
-        The editor stand-in.
+        pygame.Rect: The text box's rect.
 
     """
-    editor = SimpleNamespace(
+    return editor_setup.ai_panel_rect(
+        color_well_rect=color_well_rect,
+        film_strip_rects=list(film_strip_rects),
         screen_width=SCREEN_WIDTH,
         screen_height=SCREEN_HEIGHT,
-        all_sprites=pygame.sprite.LayeredDirty(),
-        color_well=None,
-        film_strips={},
     )
-    for name, value in attributes.items():
-        setattr(editor, name, value)
-    return editor
 
 
-class TestSetupDebugTextBox:
-    """Test EditorSetup.setup_debug_text_box placement."""
+class TestAIPanelRect:
+    """editor_setup.ai_panel_rect: the one rule both setup and re-placement follow."""
 
     def test_without_color_well_the_panel_takes_the_rightmost_200_pixels(self):
-        """With no color well, the panel starts 200 pixels from the right edge."""
-        editor = make_editor_stand_in()
+        """With no color well, the panel starts 200 pixels from the right edge, at the bottom."""
+        rect = panel()
 
-        EditorSetup(editor=editor).setup_debug_text_box()  # type: ignore[arg-type]
-
-        assert editor.debug_text.rect.x == SCREEN_WIDTH - 200
-        assert editor.debug_text.rect.width == 200
-        assert editor.debug_text.rect.y == SCREEN_HEIGHT - DEBUG_TEXT_HEIGHT
-        assert editor.ai_label.rect.y == SCREEN_HEIGHT - DEBUG_TEXT_HEIGHT - AI_LABEL_HEIGHT
+        assert (rect.x, rect.width) == (SCREEN_WIDTH - 200, 200)
+        assert rect.y == SCREEN_HEIGHT - editor_setup.AI_PANEL_HEIGHT
 
     def test_panel_sits_30_pixels_below_the_second_film_strip(self):
-        """With two film strips, the panel is placed 30 pixels below the second one."""
-        color_well = SimpleNamespace(rect=pygame.Rect(0, 0, 500, 50))
-        film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(501, 0, 299, 100)),
-            'walk': SimpleNamespace(rect=pygame.Rect(501, 100, 299, 100)),
-        }
-        editor = make_editor_stand_in(color_well=color_well, film_strips=film_strips)
+        """From the color well's right edge, 30 pixels below the second of two strips."""
+        rect = panel(
+            color_well_rect=pygame.Rect(0, 0, 500, 50),
+            film_strip_rects=[pygame.Rect(501, 0, 299, 100), pygame.Rect(501, 100, 299, 100)],
+        )
 
-        EditorSetup(editor=editor).setup_debug_text_box()  # type: ignore[arg-type]
-
-        assert editor.debug_text.rect.x == 501
-        assert editor.debug_text.rect.width == SCREEN_WIDTH - 501
-        assert editor.debug_text.rect.y == 200 + 30
-        assert editor.ai_label.rect.y == 200 + 30 - AI_LABEL_HEIGHT
+        assert (rect.x, rect.width) == (501, SCREEN_WIDTH - 501)
+        assert rect.y == 200 + 30
 
     def test_panel_below_a_low_second_strip_is_clamped_to_the_screen(self):
         """A second strip near the bottom cannot push the panel off the screen."""
-        film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(600, 0, 200, 100)),
-            'walk': SimpleNamespace(rect=pygame.Rect(600, 500, 200, 90)),
-        }
-        editor = make_editor_stand_in(film_strips=film_strips)
+        rect = panel(
+            film_strip_rects=[pygame.Rect(600, 0, 200, 100), pygame.Rect(600, 500, 200, 90)],
+        )
 
-        EditorSetup(editor=editor).setup_debug_text_box()  # type: ignore[arg-type]
+        assert rect.bottom == SCREEN_HEIGHT
 
-        assert editor.debug_text.rect.y == SCREEN_HEIGHT - DEBUG_TEXT_HEIGHT
 
-    def test_second_strip_without_rect_places_the_panel_at_the_top(self):
-        """A second strip that has no rect yet counts as ending at y=0."""
-        film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(600, 0, 200, 100)),
-            'walk': SimpleNamespace(),
-        }
-        editor = make_editor_stand_in(film_strips=film_strips)
+class TestTheEditorPlacesItsAIPanelByTheRule:
+    """The real editor's setup and re-placement both follow ai_panel_rect."""
 
-        EditorSetup(editor=editor).setup_debug_text_box()  # type: ignore[arg-type]
+    def test_setup_puts_the_label_right_above_the_panel(self, bitmap_editor):
+        assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
+        assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
+        assert bitmap_editor.ai_label.rect.height == editor_setup.AI_LABEL_HEIGHT
 
-        assert editor.debug_text.rect.y == 30
+    def test_re_placement_after_film_strips_appear_follows_the_rule(self, bitmap_editor, tmp_path):
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 1, 'walk': 1})
 
-    def test_film_strips_changing_mid_read_place_the_panel_at_the_top(self, mocker):
-        """A film strip mapping that fails while being read counts as ending at y=0."""
-        film_strips = mocker.MagicMock()
-        film_strips.__bool__.return_value = True
-        film_strips.__len__.return_value = 2
-        film_strips.values.side_effect = KeyError('strip removed')
-        editor = make_editor_stand_in(film_strips=film_strips)
+        bitmap_editor._update_ai_sprite_position()
 
-        EditorSetup(editor=editor).setup_debug_text_box()  # type: ignore[arg-type]
-
-        assert editor.debug_text.rect.y == 30
+        assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
+        assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
 
 
 class TestInitUndoRedoSystem:
     """Test EditorSetup.init_undo_redo_system."""
 
-    def test_already_initialized_editor_keeps_its_font(self):
-        """An editor the engine already initialized keeps its font option."""
-        editor = SimpleNamespace(
-            options={'font_name': 'courier'},
-            _initialized=True,
-            frames_by_animation=dict,
-        )
+    def test_already_initialized_editor_keeps_its_font(self, bitmap_editor):
+        """An editor the engine already initialized keeps its font option; undo starts fresh."""
+        bitmap_editor.options['font_name'] = 'courier'
 
-        EditorSetup(editor=editor).init_undo_redo_system()  # type: ignore[arg-type]
+        EditorSetup(editor=bitmap_editor).init_undo_redo_system()
 
-        assert editor.options['font_name'] == 'courier'
-        assert editor.undo_redo_manager.max_history == 50
-        assert editor.current_pixel_changes == []
-        assert editor.pixel_change_timer is None
+        assert bitmap_editor.options['font_name'] == 'courier'
+        assert bitmap_editor.undo_redo_manager.max_history == 50
+        assert bitmap_editor.current_pixel_changes == []
+        assert bitmap_editor.pixel_change_timer is None
 
 
 class FakeVoiceEventManager:
@@ -165,18 +131,14 @@ class UnavailableVoiceEventManager(FakeVoiceEventManager):
 class TestSetupVoiceRecognition:
     """Test EditorSetup.setup_voice_recognition with a voice manager present."""
 
-    def test_available_voice_manager_registers_commands_and_listens(self, mocker):
+    def test_available_voice_manager_registers_commands_and_listens(self, bitmap_editor, mocker):
         """An available voice manager gets every clear command and starts listening."""
         mocker.patch.object(editor_setup, 'VoiceEventManager', FakeVoiceEventManager)
-        cleared = []
-        editor = SimpleNamespace(
-            log=logging.getLogger('test.editor_setup'),
-            clear_ai_sprite_box=lambda: cleared.append(True),
-        )
+        bitmap_editor.debug_text.text = EARLIER_TEXT
 
-        EditorSetup(editor=editor).setup_voice_recognition()  # type: ignore[arg-type]
+        EditorSetup(editor=bitmap_editor).setup_voice_recognition()
 
-        voice_manager = editor.voice_manager
+        voice_manager = bitmap_editor.voice_manager
         assert isinstance(voice_manager, FakeVoiceEventManager)
         assert voice_manager.listening is True
         assert set(voice_manager.commands) == {
@@ -189,13 +151,12 @@ class TestSetupVoiceRecognition:
             'clear ai sprite window',
         }
         voice_manager.commands['clear ai box']()
-        assert cleared == [True]
+        assert not bitmap_editor.debug_text.text
 
-    def test_voice_manager_without_microphone_is_dropped(self, mocker):
+    def test_voice_manager_without_microphone_is_dropped(self, bitmap_editor, mocker):
         """A voice manager that reports no microphone is discarded and never listens."""
         mocker.patch.object(editor_setup, 'VoiceEventManager', UnavailableVoiceEventManager)
-        editor = SimpleNamespace(log=logging.getLogger('test.editor_setup'))
 
-        EditorSetup(editor=editor).setup_voice_recognition()  # type: ignore[arg-type]
+        EditorSetup(editor=bitmap_editor).setup_voice_recognition()
 
-        assert editor.voice_manager is None
+        assert bitmap_editor.voice_manager is None

@@ -35,12 +35,11 @@ from .ai_manager import AIManager, shut_down_running_ai_workers
 from .animated_canvas import AnimatedCanvasSprite  # ruff: ignore[typing-only-first-party-import] - re-exported for test imports
 from .constants import (
     LOG,
-    MIN_FILM_STRIPS_FOR_PANEL_POSITIONING,
     SPRITE_FILE_EXTENSIONS,
 )
 from .controllers.event_handler import ControllerEventHandler
 from .controllers.manager import MultiControllerManager
-from .editor_setup import EditorSetup
+from .editor_setup import AI_LABEL_HEIGHT, EditorSetup, editor_ai_panel_rect
 from .file_io import FileIOManager
 from .film_strip_coordinator import FilmStripCoordinator
 from .frame_operations import FrameOperationManager
@@ -133,61 +132,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if not hasattr(self, 'ai_label') or not hasattr(self, 'debug_text'):
             return  # AI sprites not initialized yet
 
-        # Calculate new position using same logic as EditorSetup.setup_debug_text_box
-        debug_height = 186  # Fixed height for AI chat box
-
-        # Calculate film strip left x position (should be less than color well's right x - 1)
-        if hasattr(self, 'color_well') and self.color_well:
-            film_strip_left_x = (
-                self.color_well.rect.right + 1
-            )  # Film strip left x = color well right x + 1
-        else:
-            # Fallback if color well not available
-            film_strip_left_x = self.screen_width - 200
-
-        # AI sprite box should be clamped to right side of screen and grow left
-        # but not grow left more than the film strip left x
-        debug_x = film_strip_left_x  # Start from film strip left x
-        debug_width = self.screen_width - debug_x  # Extend to right edge of screen
-
-        # Position below the 2nd film strip if it exists, otherwise clamp to bottom of screen
-        if (
-            hasattr(self, 'film_strips')
-            and self.film_strips
-            and len(self.film_strips) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING
-        ):
-            # Find the bottom of the 2nd film strip
-            second_strip_bottom = 0
-            # Safely get the second film strip to handle race conditions during sprite loading
-            try:
-                # Convert to list to safely access by index
-                film_strip_list = list(self.film_strips.values())
-                if len(film_strip_list) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING and hasattr(
-                    film_strip_list[1],
-                    'rect',
-                ):
-                    second_strip_bottom = film_strip_list[1].rect.bottom
-            except IndexError, KeyError, AttributeError:
-                # Handle race condition where film strips are in transition
-                second_strip_bottom = 0
-            debug_y = second_strip_bottom + 30  # 30 pixels below the 2nd strip
-            # Ensure it doesn't go above the bottom of the screen
-            debug_y = min(debug_y, self.screen_height - debug_height)
-        else:
-            # Fallback: clamp to bottom of screen
-            debug_y = self.screen_height - debug_height
-
-        # Update AI label position
-        self.ai_label.rect.x = debug_x
-        self.ai_label.rect.y = debug_y - 20  # Position above the text box
-        self.ai_label.rect.width = debug_width
-        self.ai_label.rect.height = 20
-
-        # Update debug text position
-        self.debug_text.rect.x = debug_x
-        self.debug_text.rect.y = debug_y
-        self.debug_text.rect.width = debug_width
-        self.debug_text.rect.height = debug_height
+        # The one placement rule (editor_setup.ai_panel_rect), as at setup
+        panel = editor_ai_panel_rect(self)
+        self.ai_label.rect.update(panel.x, panel.y - AI_LABEL_HEIGHT, panel.width, AI_LABEL_HEIGHT)
+        self.debug_text.rect.update(panel)
 
     def clear_ai_sprite_box(self) -> None:
         """Clear the AI sprite text box."""

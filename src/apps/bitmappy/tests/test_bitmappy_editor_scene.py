@@ -1543,11 +1543,6 @@ class TestUpdateAiSpritePosition:
         mock_editor._update_ai_sprite_position()
         # Should update rect positions without raising
 
-    def test_updates_positions_without_color_well(self, mock_editor):
-        """Updates positions when color well is not available."""
-        mock_editor.color_well = None
-        mock_editor._update_ai_sprite_position()
-
     def test_no_ai_label(self, mock_editor):
         """Does nothing when AI label is not initialized."""
         del mock_editor.ai_label
@@ -2454,30 +2449,6 @@ class TestGetGlyphForColor:
 
 class TestUpdateAiSpritePositionDuringTransition:
     """Tests for _update_ai_sprite_position while film strips are being rebuilt."""
-
-    def test_second_strip_without_rect_places_the_box_at_the_top(self, mock_editor):
-        """A second strip that has no rect yet counts as ending at y=0."""
-        mock_editor.film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(400, 24, 400, 145)),
-            'walk': SimpleNamespace(),
-        }
-
-        mock_editor._update_ai_sprite_position()
-
-        assert mock_editor.debug_text.rect.y == 30
-        assert mock_editor.ai_label.rect.y == 10
-
-    def test_film_strips_failing_mid_read_place_the_box_at_the_top(self, mock_editor, mocker):
-        """A film strip mapping that fails while being read counts as ending at y=0."""
-        film_strips = mocker.MagicMock()
-        film_strips.__bool__.return_value = True
-        film_strips.__len__.return_value = 2
-        film_strips.values.side_effect = KeyError('strip removed')
-        mock_editor.film_strips = film_strips
-
-        mock_editor._update_ai_sprite_position()
-
-        assert mock_editor.debug_text.rect.y == 30
 
     def test_box_below_second_strip_spans_from_color_well_to_screen_edge(self, mock_editor):
         """The box starts right of the color well and sits 30 pixels below the second strip."""
