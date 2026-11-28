@@ -93,9 +93,9 @@ LEGACY_FIXTURE_FILES = frozenset(legacy_sprite_fixture_files())
 # tracked-files discovery does not find), so 180 tracked, less Bitmappy's slime_jump.toml, a copy of
 # slime-jump.toml the owner had deleted (2026-11-26): 179, less Bitmappy's static.toml, which the
 # owner deleted (2026-11-27): 178, less girl, grass_tuft2 and save-sparkle, retired with the
-# upgraded library (2026-11-27): 175; QuickLook's 12 edge-case files among them are listed here, so
-# not actual
-TRACKED_SPRITE_FILES_IN_THE_AUDIT = 175
+# upgraded library (2026-11-27): 175, and the owner's tardigrade (2026-11-28): 176; QuickLook's
+# 12 edge-case files among them are listed here, so not actual
+TRACKED_SPRITE_FILES_IN_THE_AUDIT = 176
 KNOWN_FAILURE_STATUSES = frozenset({'TO FIX', 'OWNER DECISION', 'LATER'})
 # Bitmappy's colors.toml and its copy: frame 4 is all B, opaque magenta, a color demo the owner
 # wants drawn magenta under the alpha rule (2026-11-25): visible magenta, not a key stand-in
