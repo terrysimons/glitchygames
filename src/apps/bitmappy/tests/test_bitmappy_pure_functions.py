@@ -427,10 +427,6 @@ class TestLogColorizedSpriteOutput:
             return_value=2,
         )
         mocker.patch(
-            'bitmappy.sprite_inspection._get_sprite_alpha_type',
-            return_value='indexed',
-        )
-        mocker.patch(
             'bitmappy.sprite_inspection._calculate_animation_duration',
             return_value=(0.0, False),
         )
@@ -465,10 +461,6 @@ class TestLogColorizedSpriteOutput:
             return_value=5,
         )
         mocker.patch(
-            'bitmappy.sprite_inspection._get_sprite_alpha_type',
-            return_value='per-pixel',
-        )
-        mocker.patch(
             'bitmappy.sprite_inspection._calculate_animation_duration',
             return_value=(2.0, True),
         )
@@ -497,10 +489,6 @@ class TestLogColorizedSpriteOutput:
             return_value=3,
         )
         mocker.patch(
-            'bitmappy.sprite_inspection._get_sprite_alpha_type',
-            return_value='indexed',
-        )
-        mocker.patch(
             'bitmappy.sprite_inspection._calculate_animation_duration',
             return_value=(0.0, False),
         )
@@ -523,10 +511,6 @@ class TestLogColorizedSpriteOutput:
         mocker.patch(
             'bitmappy.sprite_inspection._get_sprite_color_count',
             return_value=0,
-        )
-        mocker.patch(
-            'bitmappy.sprite_inspection._get_sprite_alpha_type',
-            return_value='indexed',
         )
         mocker.patch(
             'bitmappy.sprite_inspection._calculate_animation_duration',

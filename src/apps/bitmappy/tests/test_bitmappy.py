@@ -41,8 +41,10 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TR
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.bitmappy_sprite import BitmappySprite
 from glitchygames.sprites.file_format import detect_file_format
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.sprite_text import sprite_from_text
 
 LOG = logging.getLogger('test.bitmappy_coverage')
 
@@ -247,45 +249,80 @@ class TestPixelsHaveAlpha:
         assert _pixels_have_alpha(pixels) is True
 
 
+class TestTheLoadedSpriteSummary:
+    """The summary logged for each sprite read: its visible colors and its kind of alpha."""
+
+    @staticmethod
+    def test_a_translucent_sprite_reports_per_pixel_alpha_and_its_colors(tmp_path, caplog):
+        """Two visible colors, one translucent, on the transparency key: 2 colors, per-pixel."""
+        sprite_file = tmp_path / 'translucent.toml'
+        sprite_file.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+            '[sprite]\nname = "translucent"\npixels = """\n#o█\n"""\n\n'
+            '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+            '[colors."o"]\nred = 200\ngreen = 100\nblue = 50\nalpha = 128\n\n'
+            '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+            encoding='utf-8',
+        )
+
+        with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
+            assert _process_config_file(sprite_file) is not None
+
+        assert 'Colors: 2, Alpha: per-pixel' in caplog.text
+
+    @staticmethod
+    def test_an_opaque_sprite_reports_indexed_alpha(tmp_path, caplog):
+        """Opaque colors only: indexed."""
+        sprite_file = tmp_path / 'opaque.toml'
+        sprite_file.write_text(
+            '[glitchygames]\nkind = "sprite"\nversion = 2\n\n'
+            '[sprite]\nname = "opaque"\npixels = """\n#.\n"""\n\n'
+            '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+            '[colors."."]\nred = 255\ngreen = 255\nblue = 255\n\n'
+            '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n',
+            encoding='utf-8',
+        )
+
+        with caplog.at_level(logging.DEBUG, logger='game.tools.bitmappy'):
+            assert _process_config_file(sprite_file) is not None
+
+        assert 'Colors: 2, Alpha: indexed' in caplog.text
+
+
 # ---------------------------------------------------------------------------
 # TestGetSpriteColorCount
 # ---------------------------------------------------------------------------
 
 
 class TestGetSpriteColorCount:
-    """Tests for _get_sprite_color_count function."""
+    """_get_sprite_color_count counts the distinct colors a sprite's visible pixels draw."""
 
-    def test_no_color_map_attributes(self):
-        """Sprite with neither color_map nor _color_map returns 0."""
-        sprite = object()
-        assert _get_sprite_color_count(sprite) == 0  # type: ignore[invalid-argument-type]
+    @staticmethod
+    def test_an_animated_sprite_counts_every_frame_and_not_the_key():
+        """Black and translucent orange over two frames, and the key: 2 colors."""
+        sprite = sprite_from_text(
+            text=(
+                '[glitchygames]\nkind = "sprite"\nversion = 2\n\n[sprite]\nname = "two"\n\n'
+                '[[animation]]\nnamespace = "idle"\nframe_interval = 0.5\nloop = true\n\n'
+                '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\n'
+                'pixels = """\n#█\n"""\n\n'
+                '[[animation.frame]]\nnamespace = "idle"\nframe_index = 1\n'
+                'pixels = """\n#o\n"""\n\n'
+                '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+                '[colors."o"]\nred = 200\ngreen = 100\nblue = 50\nalpha = 128\n\n'
+                '[colors."█"]\nred = 255\ngreen = 0\nblue = 255\nalpha = 0\n'
+            ),
+            source_name='two',
+        )
 
-    def test_color_map_attribute(self, mocker):
-        """Sprite with color_map returns its length."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {'#': (0, 0, 0), '.': (255, 255, 255), 'X': (255, 0, 0)}
-        # Remove _color_map so hasattr check for color_map comes first
-        del sprite._color_map
-        assert _get_sprite_color_count(sprite) == 3
-
-    def test_private_color_map_attribute(self, mocker):
-        """Sprite with _color_map (no public) returns its length."""
-        sprite = mocker.MagicMock(spec=[])
-        sprite._color_map = {'a': (0, 0, 0), 'b': (255, 255, 255)}
         assert _get_sprite_color_count(sprite) == 2
 
-    def test_empty_color_map(self, mocker):
-        """Empty color_map returns 0."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {}
-        del sprite._color_map
-        assert _get_sprite_color_count(sprite) == 0
+    @staticmethod
+    def test_a_static_sprite_counts_its_pixels():
+        """A BitmappySprite keeps no color map: its pixels are counted, a hidden one not."""
+        sprite = BitmappySprite(width=3, height=1)
+        sprite.pixels = [(0, 0, 0, 255), (0, 0, 0, 255), (255, 0, 255, 0)]
 
-    def test_color_map_preferred_over_private(self, mocker):
-        """color_map is checked before _color_map."""
-        sprite = mocker.MagicMock()
-        sprite.color_map = {'#': (0, 0, 0)}
-        sprite._color_map = {'a': (0, 0, 0), 'b': (1, 1, 1)}
         assert _get_sprite_color_count(sprite) == 1
 
 

@@ -16,8 +16,6 @@ from bitmappy.pixel_ops import _get_visible_width
 from bitmappy.sprite_inspection import (
     _calculate_animation_duration,
     _format_duration_string,
-    _get_sprite_alpha_type,
-    _get_sprite_color_count,
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
@@ -123,67 +121,6 @@ class TestSpriteHasPerPixelAlpha:
         sprite = mocker.Mock()
         sprite._animations = {}
         assert _sprite_has_per_pixel_alpha(sprite) is False
-
-
-class TestGetSpriteColorCount:
-    """Test _get_sprite_color_count function."""
-
-    def test_sprite_with_color_map(self, mocker):
-        """Test getting color count from color_map attribute."""
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {'#': (0, 0, 0), '.': (255, 255, 255), '@': (255, 0, 0)}
-        assert _get_sprite_color_count(sprite) == 3
-
-    def test_sprite_with_private_color_map(self, mocker):
-        """Test getting color count from _color_map attribute."""
-        sprite = mocker.Mock(spec=[])
-        sprite._color_map = {'#': (0, 0, 0), '.': (255, 255, 255)}
-        assert _get_sprite_color_count(sprite) == 2
-
-    def test_sprite_without_color_map(self, mocker):
-        """Test sprite without any color map returns 0."""
-        sprite = mocker.Mock(spec=[])
-        assert _get_sprite_color_count(sprite) == 0
-
-    def test_sprite_with_empty_color_map(self, mocker):
-        """Test sprite with empty color map returns 0."""
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {}
-        assert _get_sprite_color_count(sprite) == 0
-
-
-class TestGetSpriteAlphaType:
-    """Test _get_sprite_alpha_type function."""
-
-    def test_sprite_without_color_map(self, mocker):
-        """Test sprite without color_map returns 'indexed'."""
-        sprite = mocker.Mock(spec=[])
-        assert _get_sprite_alpha_type(sprite) == 'indexed'
-
-    def test_sprite_with_rgb_colors(self, mocker):
-        """Test sprite with RGB colors returns 'indexed'."""
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {'#': (0, 0, 0), '.': (255, 255, 255)}
-        assert _get_sprite_alpha_type(sprite) == 'indexed'
-
-    def test_sprite_with_per_pixel_alpha(self, mocker):
-        """Test sprite with RGBA colors with valid alpha returns 'per-pixel'."""
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {'#': (0, 0, 0, 128)}
-        assert _get_sprite_alpha_type(sprite) == 'per-pixel'
-
-    def test_sprite_with_full_opacity_rgba(self, mocker):
-        """Test sprite with RGBA colors at alpha=255 returns 'indexed'."""
-        # MAX_PER_PIXEL_ALPHA is 254, so alpha=255 is not per-pixel
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {'#': (0, 0, 0, 255)}
-        assert _get_sprite_alpha_type(sprite) == 'indexed'
-
-    def test_sprite_with_alpha_zero(self, mocker):
-        """Test sprite with alpha=0 returns 'per-pixel'."""
-        sprite = mocker.Mock(spec=[])
-        sprite.color_map = {'@': (255, 0, 255, 0)}
-        assert _get_sprite_alpha_type(sprite) == 'per-pixel'
 
 
 class TestCalculateAnimationDuration:
