@@ -975,21 +975,6 @@ class TestSingleClickTimer:
         assert mock_editor.pixel_change_timer == 0.0
 
 
-class TestAxisCooldown:
-    """Tests for ControllerEventHandler._check_axis_deadzone_and_cooldown."""
-
-    def test_stick_back_from_the_deadzone_has_no_cooldown_at_any_reading(self, mock_editor, mocker):
-        """After the deadzone clears the cooldown, a push counts even at elapsed 0.1 (replay)."""
-        handler = mock_editor.controller_handler
-        axis = (0, pygame.CONTROLLER_AXIS_LEFTX)
-
-        centered = handler._check_axis_deadzone_and_cooldown(mocker.Mock(axis=axis, value=0), 0.0)
-        pushed = handler._check_axis_deadzone_and_cooldown(mocker.Mock(axis=axis, value=20000), 0.1)
-
-        assert centered is False
-        assert pushed is True
-
-
 # ===========================================================================
 # 18. Handle Copy/Paste Frame Operations
 # ===========================================================================

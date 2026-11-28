@@ -93,13 +93,6 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         self.slider_indicators: dict[int, BitmappySprite] = {}
         self.film_strip_controller_selections: dict[str, Any] = {}
 
-        # Axis tracking state
-        self._controller_axis_deadzone = 500
-        self._controller_axis_hat_threshold = 500
-        self._controller_axis_last_values: dict[tuple[int, int], float] = {}
-        self._controller_axis_cooldown: dict[tuple[int, int], float] = {}
-        self._controller_axis_cooldown_duration = 0.2
-
         # Composition delegates
         self.canvas = CanvasOperations(handler=self)
         self.slider = SliderOperations(handler=self)
@@ -445,122 +438,10 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             event (ControllerAxisEvent): The controller axis motion event.
 
         """
-        # Handle trigger axis motion for mode switching
+        # The triggers switch modes; stick motion is ignored (it was jittery), as the
+        # multi-controller system navigates instead
         if event.axis in {pygame.CONTROLLER_AXIS_TRIGGERLEFT, pygame.CONTROLLER_AXIS_TRIGGERRIGHT}:
             self._handle_trigger_axis_motion(event)
-            return
-
-        # Stick axis motion disabled to prevent jittery behavior.
-        # Re-enable by calling self._handle_stick_axis_motion(event) here.
-        return
-
-    def _handle_stick_axis_motion(self, event: events.HashableEvent) -> None:
-        """Handle stick axis motion events (currently disabled).
-
-        Args:
-            event (pygame.event.Event): The controller axis motion event.
-
-        """
-        self.log.debug('DEBUG: Controller axis motion: axis=%s, value=%s', event.axis, event.value)
-        self.log.debug('DEBUG: LEFT_X axis constant: %s', pygame.CONTROLLER_AXIS_LEFTX)
-        self.log.debug('DEBUG: LEFT_Y axis constant: %s', pygame.CONTROLLER_AXIS_LEFTY)
-        self.log.debug('DEBUG: RIGHT_X axis constant: %s', pygame.CONTROLLER_AXIS_RIGHTX)
-        self.log.debug('DEBUG: RIGHT_Y axis constant: %s', pygame.CONTROLLER_AXIS_RIGHTY)
-        self.log.debug(
-            'DEBUG: Controller selection active: %s',
-            getattr(self, 'controller_selection_active', False),
-        )
-
-        # Left stick for fine frame navigation (only if controller selection is active)
-        if not hasattr(self, 'controller_selection_active') or not self.controller_selection_active:  # type: ignore[attr-defined]
-            self.log.debug('DEBUG: Controller selection not active, ignoring analog stick input')
-            return
-
-        current_time = clock.elapsed_seconds()
-
-        if event.axis == pygame.CONTROLLER_AXIS_LEFTX:
-            self._handle_left_stick_x_axis(event, current_time)
-        elif event.axis == pygame.CONTROLLER_AXIS_LEFTY:
-            self._handle_left_stick_y_axis(event, current_time)
-
-    def _handle_left_stick_x_axis(self, event: events.HashableEvent, current_time: float) -> None:
-        """Handle left stick X axis motion.
-
-        Args:
-            event: The axis motion event.
-            current_time: Current timestamp.
-
-        """
-        if not self._check_axis_deadzone_and_cooldown(event, current_time):
-            return
-
-        if event.value < -self._controller_axis_hat_threshold:
-            self.log.debug('DEBUG: Left stick left - DISABLED (use multi-controller system)')
-            return
-        if event.value > self._controller_axis_hat_threshold:
-            self.log.debug('DEBUG: Left stick right - DISABLED (use multi-controller system)')
-            return
-
-        self._controller_axis_last_values[event.axis] = event.value
-
-    def _handle_left_stick_y_axis(self, event: events.HashableEvent, current_time: float) -> None:
-        """Handle left stick Y axis motion.
-
-        Args:
-            event: The axis motion event.
-            current_time: Current timestamp.
-
-        """
-        if not self._check_axis_deadzone_and_cooldown(event, current_time):
-            return
-
-        if event.value < -self._controller_axis_hat_threshold:
-            self.log.debug('DEBUG: Left stick up - DISABLED (use multi-controller system)')
-            return
-        if event.value > self._controller_axis_hat_threshold:
-            self.log.debug('DEBUG: Left stick down - DISABLED (use multi-controller system)')
-            return
-
-        self._controller_axis_last_values[event.axis] = event.value
-
-    def _check_axis_deadzone_and_cooldown(
-        self,
-        event: events.HashableEvent,
-        current_time: float,
-    ) -> bool:
-        """Check deadzone, cooldown, and direction change for an axis event.
-
-        Args:
-            event: The axis motion event.
-            current_time: Current timestamp.
-
-        Returns:
-            True if the event should be processed, False if it should be ignored.
-
-        """
-        # Apply deadzone
-        if abs(event.value) < self._controller_axis_deadzone:
-            # No cooldown (-inf), whatever elapsed_seconds() reads (the frame clock)
-            self._controller_axis_cooldown[event.axis] = float('-inf')
-            self._controller_axis_last_values[event.axis] = 0
-            return False
-
-        # Check cooldown
-        if (
-            event.axis in self._controller_axis_cooldown
-            and current_time - self._controller_axis_cooldown[event.axis]
-            < self._controller_axis_cooldown_duration
-        ):
-            return False
-
-        # Check if direction changed (prevents rapid back-and-forth)
-        last_value = self._controller_axis_last_values.get(event.axis, 0)
-        if (last_value < 0 and event.value > 0) or (last_value > 0 and event.value < 0):
-            self._controller_axis_cooldown[event.axis] = current_time
-            self._controller_axis_last_values[event.axis] = event.value
-            return False
-
-        return True
 
     # ──────────────────────────────────────────────────────────────────────
     # Trigger handling

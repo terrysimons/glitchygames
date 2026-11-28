@@ -241,7 +241,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 
 ### **System Requirements**
 - **Controllers**: Up to 4 simultaneous controllers
-- **Input Support**: D-pad, analog sticks, triggers, face buttons, shoulder buttons
+- **Input Support**: D-pad, triggers, face buttons, shoulder buttons and the left stick's click (L3); stick motion is ignored
 - **Visual System**: Triangles (film strip), 50% transparent squares (canvas) and circles (sliders), with collision avoidance
 - **Undo/Redo**: Comprehensive operation tracking and history management
 
