@@ -4,9 +4,6 @@ This module provides stress tests and performance benchmarks for the
 multi-controller system under extreme conditions.
 """
 
-import time
-from concurrent.futures import ThreadPoolExecutor
-
 import pytest
 
 from bitmappy.controllers.manager import (
@@ -77,7 +74,6 @@ class TestMultiControllerStress:
             for i in range(4):
                 self.controller_selections[i].activate()
                 self.controller_selections[i].set_selection(f'animation_{i}', cycle)
-                time.sleep(0.0001)  # Very small delay
 
         # Verify final states
         for i in range(4):
@@ -131,8 +127,8 @@ class TestMultiControllerStress:
         assert (100, 100) in self.visual_manager.film_strip_collision_groups
         assert self.visual_manager.get_controller_indicator(7).position == (107, 107)
 
-    def test_concurrent_operations_stress(self):
-        """Test concurrent operations on multiple controllers."""
+    def test_interleaved_operations_stress(self):
+        """Eight controllers' selection events, one after another, each keeps its own selection."""
         # Set up controllers
         for i in range(8):
             instance_id = i
@@ -141,25 +137,13 @@ class TestMultiControllerStress:
             self.controller_selections[i] = ControllerSelection(i, instance_id)
             self.controller_selections[i].activate()
 
-        def controller_worker(controller_id: int, iterations: int):
-            """Worker function for concurrent operations."""
-            for _ in range(iterations):
+        # Eight controllers' selection events, interleaved as the one event loop delivers them
+        # (single-threaded: the owner, 2026-11-28)
+        for _ in range(100):
+            for controller_id in range(8):
                 self.controller_selections[controller_id].set_selection(
-                    f'animation_{controller_id}',
-                    controller_id,
+                    f'animation_{controller_id}', controller_id
                 )
-                time.sleep(0.001)
-
-        # Run concurrent operations
-        with ThreadPoolExecutor(max_workers=8) as executor:
-            futures = []
-            for i in range(8):
-                future = executor.submit(controller_worker, i, 100)
-                futures.append(future)
-
-            # Wait for all operations to complete
-            for future in futures:
-                future.result()
 
         # Verify all controllers are still functional
         for i in range(8):
