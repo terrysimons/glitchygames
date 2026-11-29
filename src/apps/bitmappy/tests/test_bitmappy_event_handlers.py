@@ -1800,18 +1800,6 @@ class TestGetCanvasPixelColor:
         result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(5, 5)
         assert result == (255, 0, 0)
 
-    def test_returns_none_no_canvas(self, mock_editor):
-        """Returns None when no canvas."""
-        mock_editor.canvas = None
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(5, 5)
-        assert result is None
-
-    def test_returns_default_on_error(self, mock_editor):
-        """Returns (0,0,0) on error from canvas interface."""
-        mock_editor.canvas.canvas_interface.get_pixel_at.side_effect = IndexError('out of bounds')
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(999, 999)
-        assert result == (0, 0, 0)
-
 
 class TestSetCanvasPixel:
     """Tests for _set_canvas_pixel."""
@@ -1820,19 +1808,6 @@ class TestSetCanvasPixel:
         """Sets pixel via canvas interface."""
         mock_editor.controller_handler.canvas._set_canvas_pixel(5, 5, (255, 0, 0))
         mock_editor.canvas.canvas_interface.set_pixel_at.assert_called_once_with(5, 5, (255, 0, 0))
-
-    def test_no_canvas_no_crash(self, mock_editor):
-        """No canvas doesn't crash."""
-        mock_editor.canvas = None
-        mock_editor.controller_handler.canvas._set_canvas_pixel(5, 5, (255, 0, 0))
-
-    def test_fallback_sets_directly(self, mock_editor):
-        """Without canvas_interface, sets pixels directly."""
-        del mock_editor.canvas.canvas_interface
-        mock_editor.controller_handler.canvas._set_canvas_pixel(1, 1, (255, 0, 0))
-        expected_idx = 1 * 32 + 1
-        assert mock_editor.canvas.pixels[expected_idx] == (255, 0, 0)
-        assert mock_editor.canvas.dirty == 1
 
 
 class TestBrushStrokeCommandUndoRedo:

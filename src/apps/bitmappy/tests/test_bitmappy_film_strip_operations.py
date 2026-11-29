@@ -399,19 +399,6 @@ class TestMultiControllerFrameNavigation:
 
         assert selection.get_selection() == (animation, 1)
 
-    @pytest.mark.parametrize(
-        'method_name', ['multi_controller_previous_frame', 'multi_controller_next_frame']
-    )
-    def test_strip_without_animated_sprite_is_ignored(self, handler, editor, method_name):
-        """A strip with no animated sprite leaves the frame alone."""
-        editor.film_strips['walk'] = FakeFilmStrip(animated_sprite=None)
-        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=1)
-
-        getattr(handler.film_strip, method_name)(controller_id=0)
-
-        assert selection.get_selection() == ('walk', 1)
-        assert editor.film_strips['walk'].scrolled_to_frames == []
-
     def test_previous_frame_wraps_and_scrolls(self, handler, editor):
         """Previous from frame 0 wraps to the last frame and scrolls the strip there."""
         selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
@@ -431,23 +418,6 @@ class TestMultiControllerFrameNavigation:
 
         assert selection.get_selection() == ('walk', 0)
         assert editor.film_strips['walk'].scrolled_to_frames == [0]
-
-    @pytest.mark.parametrize(
-        ('method_name', 'expected_frame'),
-        [('multi_controller_previous_frame', 0), ('multi_controller_next_frame', 2)],
-    )
-    def test_strip_without_scrolling_still_moves(
-        self, handler, editor, method_name, expected_frame
-    ):
-        """A strip that cannot scroll still moves the controller's frame."""
-        editor.film_strips['walk'] = FakeFilmStripWithoutScroll(
-            FakeAnimatedSprite(frames_by_animation={'walk': 4}, current_animation='walk'),
-        )
-        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=1)
-
-        getattr(handler.film_strip, method_name)(controller_id=0)
-
-        assert selection.get_selection() == ('walk', expected_frame)
 
 
 class TestMultiControllerAnimationNavigation:
@@ -670,15 +640,6 @@ class TestMultiControllerSelectCurrentFrame:
     def test_animation_without_strip_selects_nothing(self, handler, editor):
         """An animation with no strip selects nothing."""
         add_selection(editor=editor, controller_id=0, animation='swim', frame=0)
-
-        handler.film_strip.multi_controller_select_current_frame(controller_id=0)
-
-        assert editor.canvas.shown_frames == []
-
-    def test_strip_without_animated_sprite_selects_nothing(self, handler, editor):
-        """A strip with no animated sprite selects nothing."""
-        editor.film_strips['walk'] = FakeFilmStrip(animated_sprite=None)
-        add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
 
         handler.film_strip.multi_controller_select_current_frame(controller_id=0)
 

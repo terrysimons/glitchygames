@@ -17,7 +17,6 @@ from bitmappy.constants import (
 )
 from bitmappy.pixel_ops import brush_color_for
 from glitchygames import clock
-from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -112,21 +111,17 @@ class CanvasOperations:
             pixel_changes.append((x, y, old_color, color))  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
 
         # Debug: Show undo stack before merging
-        if (
-            hasattr(self.handler.editor, 'undo_redo_manager')
-            and self.handler.editor.undo_redo_manager
-        ):
+        self.handler.log.debug(
+            'DEBUG: Undo stack before merging has %s operations',
+            len(self.handler.editor.undo_redo_manager.undo_stack),
+        )
+        for i, op in enumerate(self.handler.editor.undo_redo_manager.undo_stack):
             self.handler.log.debug(
-                'DEBUG: Undo stack before merging has %s operations',
-                len(self.handler.editor.undo_redo_manager.undo_stack),
+                'DEBUG:   Operation %s: %s - %s',
+                i,
+                op.operation_type,
+                op.description,
             )
-            for i, op in enumerate(self.handler.editor.undo_redo_manager.undo_stack):
-                self.handler.log.debug(
-                    'DEBUG:   Operation %s: %s - %s',
-                    i,
-                    op.operation_type,
-                    op.description,
-                )
 
         # Absorb any pending single pixel operation from canvas interface
         # This merges the initial A button pixel with the drag pixels
@@ -251,11 +246,7 @@ class CanvasOperations:
                 return
 
         # Get the old color BEFORE changing the pixel for undo functionality
-        # The position was checked above, so the canvas has a pixel there
-        old_color = required(
-            self._get_canvas_pixel_color(position.position[0], position.position[1]),
-            what='the color of the pixel being painted',
-        )
+        old_color = self._get_canvas_pixel_color(position.position[0], position.position[1])
 
         # Paint at the position
         self._set_canvas_pixel(position.position[0], position.position[1], current_color)
@@ -289,34 +280,18 @@ class CanvasOperations:
         self,
         x: int,
         y: int,
-    ) -> tuple[int, ...] | None:
-        """Get the color of a pixel on the canvas.
+    ) -> tuple[int, ...]:
+        """Get the color of a pixel on the canvas, through its canvas interface.
 
         Args:
             x: X coordinate.
             y: Y coordinate.
 
         Returns:
-            The pixel color tuple, or None if unavailable.
+            The pixel color tuple (a pixel outside the canvas reads as the transparency key).
 
         """
-        if not (hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas):
-            return None
-
-        if hasattr(self.handler.editor.canvas, 'canvas_interface'):
-            try:
-                return self.handler.editor.canvas.canvas_interface.get_pixel_at(x, y)
-            except (IndexError, AttributeError, TypeError) as pixel_error:
-                self.handler.log.debug('Could not get pixel color: %s', pixel_error)
-                return (0, 0, 0)
-
-        if (
-            0 <= x < self.handler.editor.canvas.pixels_across
-            and 0 <= y < self.handler.editor.canvas.pixels_tall
-        ):
-            pixel_num = y * self.handler.editor.canvas.pixels_across + x
-            return self.handler.editor.canvas.pixels[pixel_num]
-        return None
+        return self.handler.editor.canvas.canvas_interface.get_pixel_at(x, y)
 
     def _set_canvas_pixel(
         self,
@@ -324,7 +299,7 @@ class CanvasOperations:
         y: int,
         color: tuple[int, ...],
     ) -> None:
-        """Set a pixel color on the canvas.
+        """Set a pixel color on the canvas, through its canvas interface.
 
         Args:
             x: X coordinate.
@@ -332,18 +307,7 @@ class CanvasOperations:
             color: The color tuple to set.
 
         """
-        if not (hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas):
-            return
-
-        if hasattr(self.handler.editor.canvas, 'canvas_interface'):
-            self.handler.editor.canvas.canvas_interface.set_pixel_at(x, y, color)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-        elif (
-            0 <= x < self.handler.editor.canvas.pixels_across
-            and 0 <= y < self.handler.editor.canvas.pixels_tall
-        ):
-            pixel_num = y * self.handler.editor.canvas.pixels_across + x
-            self.handler.editor.canvas.pixels[pixel_num] = color
-            self.handler.editor.canvas.dirty = 1
+        self.handler.editor.canvas.canvas_interface.set_pixel_at(x, y, color)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
 
     def _track_controller_drag_pixel(
         self,
@@ -805,30 +769,20 @@ class CanvasOperations:
                 current_color,
             )
             return
-        if old_color is None:
-            old_color = (0, 0, 0)
 
-        if (
-            hasattr(self.handler.editor, 'canvas')
-            and self.handler.editor.canvas
-            and hasattr(self.handler.editor.canvas, 'canvas_interface')
-        ):
-            canvas_interface = self.handler.editor.canvas.canvas_interface
-            canvas_interface.set_pixel_at(pixel_x, pixel_y, current_color)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-            self.handler.log.debug(
-                'DEBUG: Painted pixel at (%s, %s) with color %s',
-                pixel_x,
-                pixel_y,
-                current_color,
-            )
-            self._track_controller_drag_pixel(
-                controller_id,
-                (pixel_x, pixel_y),
-                current_color,
-                old_color,
-            )
-        else:
-            self.handler.log.debug('DEBUG: No canvas or canvas_interface available')
+        self._set_canvas_pixel(pixel_x, pixel_y, current_color)
+        self.handler.log.debug(
+            'DEBUG: Painted pixel at (%s, %s) with color %s',
+            pixel_x,
+            pixel_y,
+            current_color,
+        )
+        self._track_controller_drag_pixel(
+            controller_id,
+            (pixel_x, pixel_y),
+            current_color,
+            old_color,
+        )
 
     # ------------------------------------------------------------------
     # Canvas jumps

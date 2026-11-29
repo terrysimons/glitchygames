@@ -70,20 +70,19 @@ class VisualIndicators:
             return
 
         # Update visual indicator
-        if hasattr(self.handler.editor, 'visual_collision_manager'):
-            # Remove old indicator
-            self.handler.editor.visual_collision_manager.remove_controller_indicator(controller_id)
+        # Remove old indicator
+        self.handler.editor.visual_collision_manager.remove_controller_indicator(controller_id)
 
-            # Add new canvas indicator
-            from bitmappy.indicators.collision import LocationType
+        # Add new canvas indicator
+        from bitmappy.indicators.collision import LocationType
 
-            self.handler.editor.visual_collision_manager.add_controller_indicator(
-                controller_id,
-                controller_info.instance_id,
-                controller_info.color,
-                position.position,
-                LocationType.CANVAS,
-            )
+        self.handler.editor.visual_collision_manager.add_controller_indicator(
+            controller_id,
+            controller_info.instance_id,
+            controller_info.color,
+            position.position,
+            LocationType.CANVAS,
+        )
 
     # ------------------------------------------------------------------
     # Mode change visual indicator update

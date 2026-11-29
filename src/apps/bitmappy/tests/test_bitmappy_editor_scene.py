@@ -4550,6 +4550,43 @@ EDITOR_NAMED_AS = (
 ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
     rf"(?:hasattr|getattr)\(\s*(?:{EDITOR_NAMED_AS})\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
 )
+# The same on the controller handler: its delegates name it self.handler
+HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    r"(?:hasattr|getattr)\(\s*self\.handler\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+# The handler's own module names it self
+HANDLER_MODULE = 'controllers/event_handler.py'
+OWN_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
+    r"(?:hasattr|getattr)\(\s*self\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
+)
+
+
+def _attributes_looked_up_by_name(
+    *, pattern: re.Pattern[str], own_module_pattern: re.Pattern[str] | None = None
+) -> dict[str, list[str]]:
+    """Each attribute name Bitmappy's source looks up by string, as ``pattern`` names the object.
+
+    Args:
+        pattern: Matches a lookup on the object, the name in its group.
+        own_module_pattern: Matches a lookup on ``self`` in the object's own module, if any.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    package = Path(bitmappy.__file__).parent
+    found: dict[str, list[str]] = {}
+    for source in sorted(package.rglob('*.py')):
+        patterns = [pattern]
+        if own_module_pattern is not None and source.relative_to(package).as_posix() == (
+            HANDLER_MODULE
+        ):
+            patterns.append(own_module_pattern)
+        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
+            for each_pattern in patterns:
+                for name in each_pattern.findall(line):
+                    found.setdefault(name, []).append(f'{source.name}:{number}')
+    return found
 
 
 def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
@@ -4559,13 +4596,20 @@ def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
         dict[str, list[str]]: Name to its 'file:line' places.
 
     """
-    package = Path(bitmappy.__file__).parent
-    found: dict[str, list[str]] = {}
-    for source in sorted(package.rglob('*.py')):
-        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
-            for name in ATTRIBUTE_LOOKED_UP_BY_NAME.findall(line):
-                found.setdefault(name, []).append(f'{source.name}:{number}')
-    return found
+    return _attributes_looked_up_by_name(pattern=ATTRIBUTE_LOOKED_UP_BY_NAME)
+
+
+def _handler_attributes_looked_up_by_name() -> dict[str, list[str]]:
+    """Each attribute name looked up on the controller handler by string, with its places.
+
+    Returns:
+        dict[str, list[str]]: Name to its 'file:line' places.
+
+    """
+    return _attributes_looked_up_by_name(
+        pattern=HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME,
+        own_module_pattern=OWN_ATTRIBUTE_LOOKED_UP_BY_NAME,
+    )
 
 
 class TestEveryEditorAttributeLookedUpByNameExists:
@@ -4586,6 +4630,25 @@ class TestEveryEditorAttributeLookedUpByNameExists:
             name: places
             for name, places in _editor_attributes_looked_up_by_name().items()
             if not hasattr(bitmap_editor, name)
+        }
+
+        assert missing == {}
+
+    def test_the_source_has_handler_lookups_to_check(self):
+        """The handler scan finds lookups too (a pattern matching nothing would pass anything)."""
+        assert _handler_attributes_looked_up_by_name()
+
+    def test_the_controller_handler_has_every_attribute_looked_up(self, bitmap_editor):
+        """What the code looks up on the controller handler by name, the real handler has.
+
+        The selection lives on the editor: a debug log read the handler's selected_animation and
+        selected_frame by name, so it always logged their default, 'None'.
+        """
+        handler = bitmap_editor.controller_handler
+        missing = {
+            name: places
+            for name, places in _handler_attributes_looked_up_by_name().items()
+            if not hasattr(handler, name)
         }
 
         assert missing == {}

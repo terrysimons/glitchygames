@@ -2,9 +2,7 @@
 
 The canvas delegate paints, erases, moves and jumps a controller's canvas cursor and
 collects drag strokes for undo. These tests drive the real editor's handler and canvas, and
-check the pixels, positions and undo records that result. Four tests of canvas paths only a
-stand-in canvas reaches (a canvas without an interface, an interface that fails to read) keep
-their stand-ins, pending the owner's decision (2026-11-29).
+check the pixels, positions and undo records that result.
 """
 
 from __future__ import annotations
@@ -15,9 +13,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
-from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import MultiControllerManager
-from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
+from bitmappy.controllers.modes import ControllerMode
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.history.commands import ControllerModeCommand
 from bitmappy.history.operations import (
@@ -28,6 +25,8 @@ from glitchygames.sources import advance_frame_clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from bitmappy.controllers.event_handler import ControllerEventHandler
 
 CONTROLLER_ID = 0
 # The color the tests paint with, and a color the canvas reads where nothing is painted
@@ -123,112 +122,6 @@ def _mode_command(editor: BitmapEditorScene, description: str) -> ControllerMode
     )
     command.description = description
     return command
-
-
-# The stand-ins of the four tests awaiting the owner's decision (module docstring)
-class FakeCanvasInterface:
-    """A canvas interface holding pixels in a dict (missing pixels read as white)."""
-
-    def __init__(self, *, error_on_read: Exception | None = None) -> None:
-        """Start with no painted pixels; optionally raise ``error_on_read`` on every read."""
-        self.painted: dict[tuple[int, int], tuple[int, ...]] = {}
-        self.error_on_read = error_on_read
-
-    def get_pixel_at(self, x: int, y: int) -> tuple[int, ...]:
-        """Return the pixel's color (white when never painted).
-
-        Returns:
-            The color tuple.
-
-        """
-        if self.error_on_read is not None:
-            raise self.error_on_read
-        return self.painted.get((x, y), WHITE)
-
-    def set_pixel_at(self, x: int, y: int, color: tuple[int, ...]) -> None:
-        """Record the pixel's new color."""
-        self.painted[x, y] = color
-
-
-class InterfaceCanvas:
-    """A canvas reached through a canvas interface, like AnimatedCanvasSprite."""
-
-    def __init__(
-        self,
-        *,
-        pixels_across: int = 8,
-        pixels_tall: int = 8,
-        pixel_width: int = 1,
-    ) -> None:
-        """Make a canvas of the given pixel size, each pixel drawn ``pixel_width`` wide.
-
-        As on AnimatedCanvasSprite, ``width``/``height`` are the on-screen size (pixel count
-        times ``pixel_width``) and ``pixels_across``/``pixels_tall`` the pixel count.
-        """
-        self.canvas_interface = FakeCanvasInterface()
-        self.pixels_across = pixels_across
-        self.pixels_tall = pixels_tall
-        self.width = pixels_across * pixel_width
-        self.height = pixels_tall * pixel_width
-        self.current_animation: str | None = 'idle'
-        self.current_frame: int | None = 0
-        self.redraw_count = 0
-
-    def request_redraw(self) -> None:
-        """Count repaint requests (the canvas repaints them once in its frame)."""
-        self.redraw_count += 1
-
-
-class PixelListCanvas:
-    """A canvas without a canvas interface: a flat pixel list with dirty flags."""
-
-    def __init__(self, *, pixels_across: int = 4, pixels_tall: int = 4) -> None:
-        """Make a white canvas of the given pixel size."""
-        self.pixels_across = pixels_across
-        self.pixels_tall = pixels_tall
-        self.pixels: list[tuple[int, ...]] = [WHITE] * (pixels_across * pixels_tall)
-        self.dirty = 0
-
-
-class StandInEditor:
-    """The parts of the editor the canvas delegate reads."""
-
-    def __init__(self, *, canvas: Any) -> None:
-        """Make an editor with the given canvas and RED as the current color."""
-        self.canvas = canvas
-        self.mode_switcher = ModeSwitcher()
-        self.multi_controller_manager = MultiControllerManager()
-        self.controller_selections: dict[int, Any] = {}
-        self.current_color: tuple[int, ...] = RED
-        self.current_pixel_changes: list[Any] = []
-
-    def get_current_color(self) -> tuple[int, ...]:
-        """Return the color picker's color.
-
-        Returns:
-            The current color.
-
-        """
-        return self.current_color
-
-
-def _make_stand_in_handler(*, canvas: Any, position: tuple[int, int] | None = (2, 2)):
-    """Build a handler over a stand-in editor with one canvas-mode controller at ``position``.
-
-    Args:
-        canvas: The editor's canvas (an InterfaceCanvas when None).
-        position: The controller's canvas position, or None to leave it unregistered.
-
-    Returns:
-        The (handler, editor) pair.
-
-    """
-    editor = StandInEditor(canvas=canvas)
-    handler = ControllerEventHandler(editor=editor)  # type: ignore[arg-type]
-    if position is not None:
-        editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)
-        editor.mode_switcher.save_controller_position(CONTROLLER_ID, position)
-    return handler, editor
 
 
 def _start_drag(handler: ControllerEventHandler, *, active: bool = True) -> dict[str, Any]:
@@ -413,50 +306,6 @@ class TestCanvasPaintAtControllerPosition:
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID, force=True)
 
         assert drag_info['pixels_drawn'][0]['old_color'] == RED
-
-    def test_paints_a_pixel_list_canvas(self):
-        """A canvas without an interface has its pixel list updated and marked dirty."""
-        canvas = PixelListCanvas()
-        handler, _editor = _make_stand_in_handler(canvas=canvas, position=(1, 2))
-
-        handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
-
-        pixel_index = 2 * canvas.pixels_across + 1
-        assert canvas.pixels[pixel_index] == RED
-        assert canvas.dirty == 1
-
-
-class TestCanvasPixelAccess:
-    """Reading and writing single pixels through either canvas kind."""
-
-    @pytest.mark.parametrize('error_type', [IndexError, AttributeError, TypeError])
-    def test_an_interface_read_error_reads_as_black(self, error_type):
-        """A canvas interface that fails to read gives black instead of raising."""
-        canvas = InterfaceCanvas()
-        canvas.canvas_interface = FakeCanvasInterface(error_on_read=error_type())
-        handler, _editor = _make_stand_in_handler(canvas=canvas)
-
-        assert handler.canvas._get_canvas_pixel_color(0, 0) == BLACK
-
-    def test_a_pixel_list_read_inside_and_outside_the_canvas(self):
-        """A pixel list canvas gives the pixel inside its bounds and None outside."""
-        canvas = PixelListCanvas()
-        canvas.pixels[canvas.pixels_across + 2] = RED
-        handler, _editor = _make_stand_in_handler(canvas=canvas)
-
-        assert handler.canvas._get_canvas_pixel_color(2, 1) == RED
-        assert handler.canvas._get_canvas_pixel_color(canvas.pixels_across, 0) is None
-        assert handler.canvas._get_canvas_pixel_color(0, -1) is None
-
-    def test_a_pixel_list_write_outside_the_canvas_is_ignored(self):
-        """Writing outside a pixel list canvas changes nothing."""
-        canvas = PixelListCanvas()
-        handler, _editor = _make_stand_in_handler(canvas=canvas)
-
-        handler.canvas._set_canvas_pixel(canvas.pixels_across, 0, RED)
-
-        assert RED not in canvas.pixels
-        assert canvas.dirty == 0
 
 
 class TestTrackControllerDragPixel:

@@ -61,3 +61,11 @@ and slider-adjustment dictionaries are read on the handler, where they live.
 **Invariant:** `test_bitmappy_editor_scene.py::TestEveryEditorAttributeLookedUpByNameExists` scans
 Bitmappy's source for those lookups and fails on any name a real, built editor lacks, naming its
 file and line (the old `controller_drags` lookup, planted back, fails it).
+
+**Widened (2026-11-29):** the scan covered lookups on the editor only. A sibling on the controller
+handler was found by hand: `film_strip_operations.py` logged
+`getattr(self.handler, 'selected_animation', 'None')` and `selected_frame` the same way, but the
+selection lives on the editor, so the debug line always printed "None". The check now also scans
+lookups on the handler (`self.handler`, and `self` in `controllers/event_handler.py`) against the
+real editor's handler (`test_the_controller_handler_has_every_attribute_looked_up`); it failed on
+exactly those two names before the log read the editor's values.

@@ -565,11 +565,6 @@ class TestDeprecatedControllerMethods:
 class TestGetCanvasPixelColor:
     """Tests for _get_canvas_pixel_color()."""
 
-    def test_returns_none_when_no_canvas(self, mock_editor):
-        """Test returns None when canvas is absent."""
-        mock_editor.canvas = None
-        assert mock_editor.controller_handler.canvas._get_canvas_pixel_color(0, 0) is None
-
     def test_uses_canvas_interface(self, mock_editor):
         """Test pixel retrieval via canvas_interface."""
         mock_editor.canvas.canvas_interface.get_pixel_at.return_value = (255, 0, 0)
@@ -577,81 +572,14 @@ class TestGetCanvasPixelColor:
         assert result == (255, 0, 0)
         mock_editor.canvas.canvas_interface.get_pixel_at.assert_called_once_with(5, 10)
 
-    def test_returns_black_on_index_error(self, mock_editor):
-        """Test returns black on IndexError from canvas_interface."""
-        mock_editor.canvas.canvas_interface.get_pixel_at.side_effect = IndexError('Out of range')
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(999, 999)
-        assert result == (0, 0, 0)
-
-    def test_returns_black_on_type_error(self, mock_editor):
-        """Test returns black on TypeError from canvas_interface."""
-        mock_editor.canvas.canvas_interface.get_pixel_at.side_effect = TypeError('Bad type')
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(0, 0)
-        assert result == (0, 0, 0)
-
-    def test_returns_black_on_attribute_error(self, mock_editor):
-        """Test returns black on AttributeError from canvas_interface."""
-        mock_editor.canvas.canvas_interface.get_pixel_at.side_effect = AttributeError('Missing')
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(0, 0)
-        assert result == (0, 0, 0)
-
-    def test_falls_back_to_pixels_array(self, mock_editor):
-        """Test pixel retrieval via direct pixels array when canvas_interface is absent."""
-        del mock_editor.canvas.canvas_interface
-        mock_editor.canvas.pixels_across = 4
-        mock_editor.canvas.pixels_tall = 4
-        mock_editor.canvas.pixels = [(i, i, i) for i in range(16)]
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(2, 1)
-        # pixel_num = 1 * 4 + 2 = 6
-        assert result == (6, 6, 6)
-
-    def test_falls_back_returns_none_out_of_bounds(self, mock_editor):
-        """Test returns None for out-of-bounds coordinates via pixels array fallback."""
-        del mock_editor.canvas.canvas_interface
-        mock_editor.canvas.pixels_across = 4
-        mock_editor.canvas.pixels_tall = 4
-        result = mock_editor.controller_handler.canvas._get_canvas_pixel_color(10, 10)
-        assert result is None
-
-    def test_returns_none_when_canvas_attr_missing(self, mock_editor):
-        """Test returns None when canvas attribute is missing entirely."""
-        del mock_editor.canvas
-        assert mock_editor.controller_handler.canvas._get_canvas_pixel_color(0, 0) is None
-
 
 class TestSetCanvasPixel:
     """Tests for _set_canvas_pixel()."""
-
-    def test_no_canvas_does_nothing(self, mock_editor):
-        """Test that missing canvas is a no-op."""
-        mock_editor.canvas = None
-        mock_editor.controller_handler.canvas._set_canvas_pixel(
-            0, 0, (255, 0, 0)
-        )  # Should not raise
 
     def test_uses_canvas_interface(self, mock_editor):
         """Test pixel setting via canvas_interface."""
         mock_editor.controller_handler.canvas._set_canvas_pixel(3, 7, (0, 255, 0))
         mock_editor.canvas.canvas_interface.set_pixel_at.assert_called_once_with(3, 7, (0, 255, 0))
-
-    def test_falls_back_to_pixels_array(self, mock_editor):
-        """Test pixel setting via direct pixels array when canvas_interface is absent."""
-        del mock_editor.canvas.canvas_interface
-        mock_editor.canvas.pixels_across = 4
-        mock_editor.canvas.pixels_tall = 4
-        mock_editor.canvas.pixels = [(0, 0, 0)] * 16
-        mock_editor.canvas.dirty = 0
-        mock_editor.controller_handler.canvas._set_canvas_pixel(1, 2, (100, 200, 50))
-        # pixel_num = 2 * 4 + 1 = 9
-        assert mock_editor.canvas.pixels[9] == (100, 200, 50)
-        assert mock_editor.canvas.dirty == 1
-
-    def test_no_canvas_attr_does_nothing(self, mock_editor):
-        """Test that missing canvas attribute is a no-op."""
-        del mock_editor.canvas
-        mock_editor.controller_handler.canvas._set_canvas_pixel(
-            0, 0, (255, 0, 0)
-        )  # Should not raise
 
 
 class TestStopCanvasContinuousMovement:
@@ -1232,11 +1160,6 @@ class TestPaintAndTrackPixel:
         mock_editor.controller_handler.controller_drags = {0: {'active': True, 'pixels_drawn': []}}
         mock_editor.controller_handler.canvas._paint_and_track_pixel(0, 0, 0, (128, 128, 128))
         # The old_color should be (0, 0, 0) since get_pixel_at returned None
-
-    def test_no_canvas_does_not_crash(self, mock_editor):
-        """Test no-op when canvas is absent."""
-        mock_editor.canvas = None
-        mock_editor.controller_handler.canvas._paint_and_track_pixel(0, 0, 0, (255, 0, 0))
 
 
 # ===========================================================================
