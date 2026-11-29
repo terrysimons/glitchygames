@@ -804,6 +804,14 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
+  screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
+  2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan
+  (a `pixels` line under `[sprite]` when the response also has `[[animation]]`), not a TOML
+  parse, so it may be the model mixing formats (then the prompt and the retry text are at fault)
+  or the scan misreading a valid response (a pixel row starting with `[` reads as a section).
+  Needs the prompt and the model's response: Bitmappy's AI worker logs only to its terminal,
+  and nothing on disk keeps the response.
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
