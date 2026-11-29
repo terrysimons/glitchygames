@@ -42,16 +42,15 @@ class FilmStripOperations:
     def _select_current_frame(self) -> None:
         """Select the currently highlighted frame."""
         # Find the active film strip
-        if hasattr(self.handler.editor, 'film_strips') and self.handler.editor.film_strips:
-            for strip_name, strip_widget in self.handler.editor.film_strips.items():
-                if strip_name == self.handler.editor.selected_animation:
-                    # Trigger frame selection
-                    self.handler.editor.on_film_strip_frame_selected(
-                        strip_widget,
-                        self.handler.editor.selected_animation,
-                        self.handler.editor.selected_frame,
-                    )
-                    break
+        for strip_name, strip_widget in self.handler.editor.film_strips.items():
+            if strip_name == self.handler.editor.selected_animation:
+                # Trigger frame selection
+                self.handler.editor.on_film_strip_frame_selected(
+                    strip_widget,
+                    self.handler.editor.selected_animation,
+                    self.handler.editor.selected_frame,
+                )
+                break
 
     def controller_cancel(self) -> None:
         """Handle controller cancel action."""
@@ -313,14 +312,7 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         current_animation, _current_frame = controller_selection.get_selection()
 
-        if not hasattr(self.handler.editor, 'film_strips') or not self.handler.editor.film_strips:
-            self.handler.log.debug(
-                'DEBUG: No film strips available for controller %s previous animation',
-                controller_id,
-            )
-            return
-
-        # Get all animation names in order (not empty: there are film strips, checked above)
+        # Get all animation names in order (not empty: the editor always has a film strip)
         animation_names = list(self.handler.editor.film_strips.keys())
 
         # Find current animation index
@@ -377,14 +369,7 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         current_animation, _current_frame = controller_selection.get_selection()
 
-        if not hasattr(self.handler.editor, 'film_strips') or not self.handler.editor.film_strips:
-            self.handler.log.debug(
-                'DEBUG: No film strips available for controller %s next animation',
-                controller_id,
-            )
-            return
-
-        # Get all animation names in order (not empty: there are film strips, checked above)
+        # Get all animation names in order (not empty: the editor always has a film strip)
         animation_names = list(self.handler.editor.film_strips.keys())
 
         # Find current animation index
@@ -606,56 +591,50 @@ class FilmStripOperations:
         if animation in self.handler.editor.film_strips:
             strip_widget = self.handler.editor.film_strips[animation]
             strip_sprite = required(strip_widget.animated_sprite, what="the film strip's sprite")
-            if animation in strip_sprite._animations:  # type: ignore[reportPrivateUsage]
-                if frame < len(strip_sprite._animations[animation]):  # type: ignore[reportPrivateUsage]
-                    # Update the canvas to show this frame using the same mechanism as keyboard
-                    # selection
-                    self.handler.log.debug(
-                        "DEBUG: Updating canvas to show animation '%s', frame %s",
-                        animation,
-                        frame,
-                    )
-                    self.handler.editor.canvas.show_frame(animation, frame)
+            if frame < len(strip_sprite._animations[animation]):  # type: ignore[reportPrivateUsage]
+                # Update the canvas to show this frame using the same mechanism as keyboard
+                # selection
+                self.handler.log.debug(
+                    "DEBUG: Updating canvas to show animation '%s', frame %s",
+                    animation,
+                    frame,
+                )
+                self.handler.editor.canvas.show_frame(animation, frame)
 
-                    # Store global selection state (same as keyboard selection)
-                    self.handler.log.debug(
-                        "DEBUG: Setting global selection state to animation '%s', frame %s",
-                        animation,
-                        frame,
-                    )
-                    self.handler.editor.selected_animation = animation
-                    self.handler.editor.selected_frame = frame
+                # Store global selection state (same as keyboard selection)
+                self.handler.log.debug(
+                    "DEBUG: Setting global selection state to animation '%s', frame %s",
+                    animation,
+                    frame,
+                )
+                self.handler.editor.selected_animation = animation
+                self.handler.editor.selected_frame = frame
 
-                    # Update film strip selection state (same as keyboard selection)
-                    self.handler.log.debug(
-                        'DEBUG: Calling _update_film_strip_selection_state()',
-                    )
-                    self.handler.editor.update_film_strip_selection_state()
+                # Update film strip selection state (same as keyboard selection)
+                self.handler.log.debug(
+                    'DEBUG: Calling _update_film_strip_selection_state()',
+                )
+                self.handler.editor.update_film_strip_selection_state()
 
-                    self.handler.log.debug(
-                        'DEBUG: Controller selection updated keyboard selection to animation'
-                        " '%s', frame %s",
-                        animation,
-                        frame,
-                    )
-                    selected_anim = self.handler.editor.selected_animation
-                    selected_frm = self.handler.editor.selected_frame
-                    self.handler.log.debug(
-                        "DEBUG: Final global selection: animation='%s', frame=%s",
-                        selected_anim,
-                        selected_frm,
-                    )
-                else:
-                    self.handler.log.debug(
-                        "DEBUG: Frame %s is out of bounds for animation '%s' (max: %s)",
-                        frame,
-                        animation,
-                        len(strip_sprite._animations[animation]) - 1,  # type: ignore[reportPrivateUsage]
-                    )
+                self.handler.log.debug(
+                    'DEBUG: Controller selection updated keyboard selection to animation'
+                    " '%s', frame %s",
+                    animation,
+                    frame,
+                )
+                selected_anim = self.handler.editor.selected_animation
+                selected_frm = self.handler.editor.selected_frame
+                self.handler.log.debug(
+                    "DEBUG: Final global selection: animation='%s', frame=%s",
+                    selected_anim,
+                    selected_frm,
+                )
             else:
                 self.handler.log.debug(
-                    "DEBUG: Animation '%s' not found in strip_sprite._animations",
+                    "DEBUG: Frame %s is out of bounds for animation '%s' (max: %s)",
+                    frame,
                     animation,
+                    len(strip_sprite._animations[animation]) - 1,  # type: ignore[reportPrivateUsage]
                 )
         else:
             self.handler.log.debug("DEBUG: Animation '%s' not found in film_strips", animation)
@@ -890,13 +869,6 @@ class FilmStripOperations:
         if controller_id not in active_controllers:
             self.handler.log.debug(
                 'DEBUG: Controller %s was not active before reconstruction, keeping it inactive',
-                controller_id,
-            )
-            return
-
-        if not self.handler.editor.film_strips:
-            self.handler.log.debug(
-                'DEBUG: No film strips available for active controller %s',
                 controller_id,
             )
             return

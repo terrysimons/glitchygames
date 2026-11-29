@@ -142,59 +142,6 @@ def _calls_on(spy: Any, instance: object) -> list[tuple[Any, ...]]:
     return [call.args[1:] for call in spy.call_args_list if call.args[0] is instance]
 
 
-# The stand-ins of the one test awaiting the owner's decision (a strip whose sprite lacks it)
-class FakeAnimatedSprite:
-    """An animated sprite stand-in holding frame lists per animation."""
-
-    def __init__(self, frames_by_animation: dict[str, int], current_animation: str) -> None:
-        """Build frame lists of the given lengths and pick the current animation."""
-        self._animations = {
-            animation_name: [f'{animation_name}-frame-{index}' for index in range(frame_count)]
-            for animation_name, frame_count in frames_by_animation.items()
-        }
-        self.current_animation_frame_count = frames_by_animation[current_animation]
-
-
-class FakeFilmStripWithoutScroll:
-    """A film strip widget stand-in that cannot scroll to a frame."""
-
-    def __init__(self, animated_sprite: FakeAnimatedSprite | None) -> None:
-        """Record the animated sprite and count dirty marks."""
-        self.animated_sprite = animated_sprite
-        self.dirty_mark_count = 0
-
-    def mark_dirty(self) -> None:
-        """Count a dirty mark."""
-        self.dirty_mark_count += 1
-
-
-class FakeFilmStrip(FakeFilmStripWithoutScroll):
-    """A film strip widget stand-in that records the frames it was scrolled to."""
-
-    def __init__(self, animated_sprite: FakeAnimatedSprite | None) -> None:
-        """Record the animated sprite, dirty marks and scroll requests."""
-        super().__init__(animated_sprite)
-        self.scrolled_to_frames: list[int] = []
-
-    def update_scroll_for_frame(self, frame: int) -> None:
-        """Record a scroll request."""
-        self.scrolled_to_frames.append(frame)
-
-
-def make_strip(frames_by_animation: dict[str, int], current_animation: str) -> FakeFilmStrip:
-    """Build a scrollable film strip around a fake animated sprite.
-
-    Returns:
-        FakeFilmStrip: The film strip.
-
-    """
-    return FakeFilmStrip(
-        FakeAnimatedSprite(
-            frames_by_animation=frames_by_animation, current_animation=current_animation
-        ),
-    )
-
-
 def add_selection(
     editor: BitmapEditorScene,
     controller_id: int,
@@ -255,16 +202,6 @@ class TestSelectCurrentFrame:
     def test_unknown_animation_selects_nothing(self, spies, handler, editor):
         """A selected animation with no strip selects nothing."""
         editor.selected_animation = 'swim'
-        editor.selected_frame = 0
-
-        handler.film_strip._select_current_frame()
-
-        assert _calls(spies.frame_selected) == []
-
-    def test_without_film_strips_selects_nothing(self, spies, handler, editor):
-        """An editor with no film strips selects nothing."""
-        editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
-        editor.selected_animation = 'walk'
         editor.selected_frame = 0
 
         handler.film_strip._select_current_frame()
@@ -357,18 +294,6 @@ class TestMultiControllerActivate:
         assert selection.is_active()
         assert selection.get_selection() == ('jump', 3)
 
-    def test_with_empty_film_strips_only_activates(
-        self, tmp_path, handler, editor, singleton_manager
-    ):
-        """With empty film strips the controller is activated with no animation."""
-        editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
-        selection = add_selection(editor=editor, controller_id=0, active=False)
-
-        handler.film_strip.multi_controller_activate(controller_id=0)
-
-        assert selection.is_active()
-        assert selection.get_selection() == ('', 0)
-
 
 class TestMultiControllerFrameNavigation:
     """Test multi_controller_previous_frame and multi_controller_next_frame."""
@@ -427,18 +352,6 @@ class TestMultiControllerAnimationNavigation:
 
         assert editor.controller_selections == {}
         assert spies.visibility_updates.call_count == 0
-
-    @pytest.mark.parametrize(
-        'method_name', ['multi_controller_previous_animation', 'multi_controller_next_animation']
-    )
-    def test_with_empty_film_strips_keeps_selection(self, handler, editor, method_name):
-        """With empty film strips the selection is unchanged."""
-        editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
-        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=1)
-
-        getattr(handler.film_strip, method_name)(controller_id=0)
-
-        assert selection.get_selection() == ('walk', 1)
 
     def test_previous_animation_wraps_to_last(self, spies, handler, editor):
         """Previous from the first animation wraps to the last and keeps the frame."""
@@ -646,17 +559,6 @@ class TestMultiControllerSelectCurrentFrame:
 
         assert _calls(spies.shown_frames) == []
 
-    def test_animation_missing_from_sprite_selects_nothing(self, spies, handler, editor):
-        """A strip whose sprite lacks the animation selects nothing."""
-        editor.film_strips['walk'] = make_strip(
-            frames_by_animation={'other': 3}, current_animation='other'
-        )
-        add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
-
-        handler.film_strip.multi_controller_select_current_frame(controller_id=0)
-
-        assert _calls(spies.shown_frames) == []
-
     def test_out_of_bounds_frame_selects_nothing(self, spies, handler, editor):
         """A frame past the animation's end selects nothing."""
         add_selection(editor=editor, controller_id=0, animation='run', frame=5)
@@ -690,14 +592,6 @@ class TestMultiControllerCancel:
 
 class TestScrollToControllerAnimation:
     """Test _scroll_to_controller_animation."""
-
-    def test_without_film_strips_does_nothing(self, spies, handler, editor):
-        """With no film strips nothing scrolls or updates."""
-        editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
-
-        handler.film_strip._scroll_to_controller_animation(animation_name='walk')
-
-        assert spies.visibility_updates.call_count == 0
 
     def test_unknown_animation_does_nothing(self, spies, handler, editor):
         """An animation with no strip scrolls nothing."""
@@ -789,29 +683,14 @@ class TestReinitializeMultiControllerSystem:
         assert selection.is_active()
         assert selection.get_selection() == ('walk', 0)
 
-    def test_active_controller_without_film_strips_keeps_selection(self, handler, editor):
-        """With no film strips an active controller keeps its old selection."""
-        editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
-        selection = add_selection(editor=editor, controller_id=0, animation='jump', frame=4)
-        add_controller_info(editor=editor, controller_id=0)
-
-        handler.film_strip.reinitialize_multi_controller_system()
-
-        assert selection.get_selection() == ('jump', 4)
-        assert selection.is_active()
-
-    @pytest.mark.parametrize('has_film_strips', [True, False])
-    def test_logs_state(self, handler, editor, caplog, has_film_strips):
+    def test_logs_state(self, handler, editor, caplog):
         """The current selections and film strips are logged first."""
         add_selection(editor=editor, controller_id=0, animation='walk')
-        if not has_film_strips:
-            editor.film_strips = {}  # a state the editor never reaches: awaiting the owner
         caplog.set_level(logging.DEBUG, logger=HANDLER_LOGGER_NAME)
 
         handler.film_strip.reinitialize_multi_controller_system()
 
-        expected_strips = "['walk', 'run', 'jump']" if has_film_strips else 'None'
-        assert f'Current film_strips: {expected_strips}' in caplog.text
+        assert "Current film_strips: ['walk', 'run', 'jump']" in caplog.text
         assert 'Current controller_selections: [0]' in caplog.text
 
     def test_logs_recreated_scene(self, spies, handler, editor, caplog):
