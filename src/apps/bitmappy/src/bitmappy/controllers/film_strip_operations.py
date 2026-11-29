@@ -184,15 +184,10 @@ class FilmStripOperations:
         self._update_controller_visual_indicator(controller_id)
 
         # Mark all film strips as dirty to update colors
-        if hasattr(self.handler.editor, 'film_strips') and self.handler.editor.film_strips:
-            for film_strip in self.handler.editor.film_strips.values():
-                film_strip.mark_dirty()
-        if (
-            hasattr(self.handler.editor, 'film_strip_sprites')
-            and self.handler.editor.film_strip_sprites
-        ):
-            for film_strip_sprite in self.handler.editor.film_strip_sprites.values():
-                film_strip_sprite.dirty = 1
+        for film_strip in self.handler.editor.film_strips.values():
+            film_strip.mark_dirty()
+        for film_strip_sprite in self.handler.editor.film_strip_sprites.values():
+            film_strip_sprite.dirty = 1
 
         self.handler.log.debug('DEBUG: Controller %s activated', controller_id)
 
