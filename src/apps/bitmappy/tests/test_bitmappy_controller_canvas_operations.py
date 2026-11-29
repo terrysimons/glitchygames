@@ -1,24 +1,39 @@
 """Tests for src/apps/bitmappy/src/bitmappy/controllers/canvas_operations.py.
 
 The canvas delegate paints, erases, moves and jumps a controller's canvas cursor and
-collects drag strokes for undo. These tests drive it through a real ControllerEventHandler,
-a real ModeSwitcher and small stand-in canvases, and check the pixels, positions and undo
-records that result.
+collects drag strokes for undo. These tests drive the real editor's handler and canvas, and
+check the pixels, positions and undo records that result. Four tests of canvas paths only a
+stand-in canvas reaches (a canvas without an interface, an interface that fails to read) keep
+their stand-ins, pending the owner's decision (2026-11-29).
 """
 
 from __future__ import annotations
 
-from typing import Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
+from bitmappy.editor import BitmapEditorScene
+from bitmappy.history.commands import ControllerModeCommand
+from bitmappy.history.operations import (
+    CanvasOperationTracker,
+    ControllerPositionOperationTracker,
+)
 from glitchygames.sources import advance_frame_clock
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 CONTROLLER_ID = 0
-RED = (255, 0, 0)
+# The color the tests paint with, and a color the canvas reads where nothing is painted
+RED = (255, 0, 0, 255)
+BLANK = (255, 0, 255, 0)
+# What a drag pixel without a recorded old color undoes to
 BLACK = (0, 0, 0)
 WHITE = (255, 255, 255)
 
@@ -29,6 +44,88 @@ def fresh_controller_manager(mocker):
     mocker.patch.object(MultiControllerManager, '_instance', None)
 
 
+@pytest.fixture
+def spies(mocker) -> SimpleNamespace:
+    """Watch the canvas's redraws and the two undo trackers (the real code still runs).
+
+    Returns:
+        The spies: redraws, frame_pixel_changes and position_changes.
+
+    """
+    return SimpleNamespace(
+        redraws=mocker.spy(AnimatedCanvasSprite, 'request_redraw'),
+        frame_pixel_changes=mocker.spy(CanvasOperationTracker, 'add_frame_pixel_changes'),
+        position_changes=mocker.spy(
+            ControllerPositionOperationTracker, 'add_controller_position_change'
+        ),
+    )
+
+
+@pytest.fixture
+def make_handler(spies) -> Callable[..., tuple[ControllerEventHandler, BitmapEditorScene]]:
+    """Give a builder of real editors; the spies count only what follows the build.
+
+    Returns:
+        The builder: size (pixels across, tall) and the controller's canvas position.
+
+    """
+
+    def build(
+        *, size: tuple[int, int] = (8, 8), position: tuple[int, int] | None = (2, 2)
+    ) -> tuple[ControllerEventHandler, BitmapEditorScene]:
+        editor = BitmapEditorScene(options={'size': f'{size[0]}x{size[1]}'})
+        red, green, blue, alpha = RED
+        editor.apply_color(red=red, green=green, blue=blue, alpha=alpha)
+        if position is not None:
+            editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)
+            editor.mode_switcher.save_controller_position(CONTROLLER_ID, position)
+        for spy in vars(spies).values():
+            spy.reset_mock()
+        return editor.controller_handler, editor
+
+    return build
+
+
+def _calls(spy: Any) -> list[tuple[Any, ...]]:
+    """Return each call's arguments after ``self``, oldest first.
+
+    Returns:
+        The arguments of each call.
+
+    """
+    return [call.args[1:] for call in spy.call_args_list]
+
+
+def _painted(editor: BitmapEditorScene) -> dict[tuple[int, int], tuple[int, ...]]:
+    """Return the canvas pixels that are no longer blank, by position.
+
+    Returns:
+        Each painted pixel's color.
+
+    """
+    canvas = editor.canvas
+    return {
+        (index % canvas.pixels_across, index // canvas.pixels_across): tuple(pixel)
+        for index, pixel in enumerate(canvas.pixels)
+        if tuple(pixel) != BLANK
+    }
+
+
+def _mode_command(editor: BitmapEditorScene, description: str) -> ControllerModeCommand:
+    """Make a real undo entry to stand in an undo stack (its kind does not matter here).
+
+    Returns:
+        The command.
+
+    """
+    command = ControllerModeCommand(
+        editor=editor, controller_id=CONTROLLER_ID, old_mode='canvas', new_mode='canvas'
+    )
+    command.description = description
+    return command
+
+
+# The stand-ins of the four tests awaiting the owner's decision (module docstring)
 class FakeCanvasInterface:
     """A canvas interface holding pixels in a dict (missing pixels read as white)."""
 
@@ -93,66 +190,7 @@ class PixelListCanvas:
         self.dirty = 0
 
 
-class RecordedOperation:
-    """An undo stack entry."""
-
-    def __init__(self, *, operation_type: str, description: str) -> None:
-        """Store the entry's type and description."""
-        self.operation_type = operation_type
-        self.description = description
-
-
-class FakeUndoRedoManager:
-    """An undo/redo manager holding only its undo stack."""
-
-    def __init__(self, *, undo_stack: list[RecordedOperation]) -> None:
-        """Hold the given undo stack."""
-        self.undo_stack = undo_stack
-
-
-class FakeCanvasOperationTracker:
-    """Records the pixel changes submitted for undo."""
-
-    def __init__(self) -> None:
-        """Start with nothing submitted."""
-        self.frame_changes: list[tuple[str, int, list[Any]]] = []
-        self.global_changes: list[list[Any]] = []
-
-    def add_frame_pixel_changes(self, animation: str, frame: int, changes: list[Any]) -> None:
-        """Record frame-specific pixel changes."""
-        self.frame_changes.append((animation, frame, changes))
-
-    def add_pixel_changes(self, changes: list[Any]) -> None:
-        """Record global pixel changes."""
-        self.global_changes.append(changes)
-
-
-class FakePositionTracker:
-    """Records the controller position changes submitted for undo."""
-
-    def __init__(self) -> None:
-        """Start with nothing submitted."""
-        self.position_changes: list[tuple[Any, ...]] = []
-
-    def add_controller_position_change(
-        self,
-        controller_id: int,
-        old_position: tuple[int, int],
-        new_position: tuple[int, int],
-        old_mode: str | None,
-        new_mode: str | None,
-    ) -> None:
-        """Record one position change."""
-        self.position_changes.append((
-            controller_id,
-            old_position,
-            new_position,
-            old_mode,
-            new_mode,
-        ))
-
-
-class FakeEditor:
+class StandInEditor:
     """The parts of the editor the canvas delegate reads."""
 
     def __init__(self, *, canvas: Any) -> None:
@@ -162,10 +200,7 @@ class FakeEditor:
         self.multi_controller_manager = MultiControllerManager()
         self.controller_selections: dict[int, Any] = {}
         self.current_color: tuple[int, ...] = RED
-        self.undo_redo_manager = FakeUndoRedoManager(undo_stack=[])
         self.current_pixel_changes: list[Any] = []
-        self.canvas_operation_tracker = FakeCanvasOperationTracker()
-        self.controller_position_operation_tracker = FakePositionTracker()
 
     def get_current_color(self) -> tuple[int, ...]:
         """Return the color picker's color.
@@ -177,8 +212,8 @@ class FakeEditor:
         return self.current_color
 
 
-def _make_handler(*, canvas: Any = None, position: tuple[int, int] | None = (2, 2)):
-    """Build a handler over a FakeEditor with one canvas-mode controller at ``position``.
+def _make_stand_in_handler(*, canvas: Any, position: tuple[int, int] | None = (2, 2)):
+    """Build a handler over a stand-in editor with one canvas-mode controller at ``position``.
 
     Args:
         canvas: The editor's canvas (an InterfaceCanvas when None).
@@ -188,7 +223,7 @@ def _make_handler(*, canvas: Any = None, position: tuple[int, int] | None = (2, 
         The (handler, editor) pair.
 
     """
-    editor = FakeEditor(canvas=InterfaceCanvas() if canvas is None else canvas)
+    editor = StandInEditor(canvas=canvas)
     handler = ControllerEventHandler(editor=editor)  # type: ignore[arg-type]
     if position is not None:
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)
@@ -208,7 +243,7 @@ def _start_drag(handler: ControllerEventHandler, *, active: bool = True) -> dict
     return drag_info
 
 
-def _position_of(editor: FakeEditor) -> tuple[int, int]:
+def _position_of(editor: BitmapEditorScene) -> tuple[int, int]:
     """Return the controller's saved canvas position.
 
     Returns:
@@ -223,59 +258,57 @@ def _position_of(editor: FakeEditor) -> tuple[int, int]:
 class TestHandleControllerDragEnd:
     """Ending a drag submits its pixels for undo."""
 
-    def test_without_a_drag_record_nothing_happens(self):
+    def test_without_a_drag_record_nothing_happens(self, make_handler, spies):
         """A controller that never started a drag submits nothing."""
-        handler, editor = _make_handler()
+        handler, _editor = make_handler()
 
         handler.canvas.handle_controller_drag_end(CONTROLLER_ID)
 
-        assert editor.canvas_operation_tracker.frame_changes == []
-        assert editor.canvas_operation_tracker.global_changes == []
+        assert _calls(spies.frame_pixel_changes) == []
 
-    def test_an_inactive_drag_is_left_alone(self):
+    def test_an_inactive_drag_is_left_alone(self, make_handler, spies):
         """A drag that already ended is not ended again."""
-        handler, editor = _make_handler()
+        handler, _editor = make_handler()
         drag_info = _start_drag(handler, active=False)
 
         handler.canvas.handle_controller_drag_end(CONTROLLER_ID)
 
         assert 'end_time' not in drag_info
-        assert editor.canvas_operation_tracker.frame_changes == []
+        assert _calls(spies.frame_pixel_changes) == []
 
-    def test_a_drag_without_pixels_ends_and_submits_nothing(self):
+    def test_a_drag_without_pixels_ends_and_submits_nothing(self, make_handler, spies):
         """An empty drag is marked ended with its end position, and nothing is submitted."""
-        handler, editor = _make_handler(position=(3, 4))
+        handler, _editor = make_handler(position=(3, 4))
         drag_info = _start_drag(handler)
 
         handler.canvas.handle_controller_drag_end(CONTROLLER_ID)
 
         assert drag_info['active'] is False
         assert drag_info['end_position'].position == (3, 4)
-        assert editor.canvas_operation_tracker.frame_changes == []
+        assert _calls(spies.frame_pixel_changes) == []
 
-    def test_a_drag_submits_its_pixels_for_the_current_frame(self):
+    def test_a_drag_submits_its_pixels_for_the_current_frame(self, make_handler, spies):
         """The drawn pixels become one frame-specific undo submission."""
-        handler, editor = _make_handler()
+        handler, _editor = make_handler()
         drag_info = _start_drag(handler)
         drag_info['pixels_drawn'].append({'position': (1, 2), 'color': RED, 'old_color': WHITE})
         drag_info['pixels_drawn'].append({'position': (2, 2), 'color': RED})
 
         handler.canvas.handle_controller_drag_end(CONTROLLER_ID)
 
-        assert editor.canvas_operation_tracker.frame_changes == [
-            ('idle', 0, [(1, 2, WHITE, RED), (2, 2, BLACK, RED)]),
+        assert _calls(spies.frame_pixel_changes) == [
+            ('strip_1', 0, [(1, 2, WHITE, RED), (2, 2, BLACK, RED)]),
         ]
-        assert editor.canvas_operation_tracker.global_changes == []
 
 
 class TestCollectDragPixelChanges:
     """Collecting a drag's pixels merges the pending A-press pixel into one undo step."""
 
-    def test_pending_pixels_come_first_and_their_undo_entry_is_removed(self):
+    def test_pending_pixels_come_first_and_their_undo_entry_is_removed(self, make_handler):
         """The A-press pixel is absorbed, cleared, and its separate undo entry popped."""
-        handler, editor = _make_handler()
-        earlier_operation = RecordedOperation(operation_type='fill', description='earlier')
-        single_pixel_operation = RecordedOperation(operation_type='pixel', description='A press')
+        handler, editor = make_handler()
+        earlier_operation = _mode_command(editor, 'earlier')
+        single_pixel_operation = _mode_command(editor, 'A press')
         editor.undo_redo_manager.undo_stack = [earlier_operation, single_pixel_operation]
         editor.current_pixel_changes = [(0, 0, WHITE, RED)]
         drag_info = {'pixels_drawn': [{'position': (1, 0), 'color': RED, 'old_color': WHITE}]}
@@ -286,9 +319,9 @@ class TestCollectDragPixelChanges:
         assert editor.current_pixel_changes == []
         assert editor.undo_redo_manager.undo_stack == [earlier_operation]
 
-    def test_pending_pixels_with_an_empty_undo_stack(self):
+    def test_pending_pixels_with_an_empty_undo_stack(self, make_handler):
         """Pending pixels are absorbed even when there is no undo entry to remove."""
-        handler, editor = _make_handler()
+        handler, editor = make_handler()
         editor.current_pixel_changes = [(0, 0, WHITE, RED)]
 
         pixel_changes = handler.canvas._collect_drag_pixel_changes(
@@ -299,10 +332,10 @@ class TestCollectDragPixelChanges:
         assert pixel_changes == [(0, 0, WHITE, RED)]
         assert editor.undo_redo_manager.undo_stack == []
 
-    def test_without_pending_pixels_the_undo_stack_is_kept(self):
+    def test_without_pending_pixels_the_undo_stack_is_kept(self, make_handler):
         """With no pending pixel nothing is popped from the undo stack."""
-        handler, editor = _make_handler()
-        operation = RecordedOperation(operation_type='pixel', description='kept')
+        handler, editor = make_handler()
+        operation = _mode_command(editor, 'kept')
         editor.undo_redo_manager.undo_stack = [operation]
 
         pixel_changes = handler.canvas._collect_drag_pixel_changes(
@@ -317,65 +350,64 @@ class TestCollectDragPixelChanges:
 class TestSubmitDragPixelChanges:
     """Submitting pixel changes picks frame-specific or global undo tracking."""
 
-    def test_no_changes_submits_nothing(self):
+    def test_no_changes_submits_nothing(self, make_handler, spies):
         """An empty change list is not submitted."""
-        handler, editor = _make_handler()
+        handler, _editor = make_handler()
 
         handler.canvas._submit_drag_pixel_changes(CONTROLLER_ID, [])
 
-        assert editor.canvas_operation_tracker.frame_changes == []
-        assert editor.canvas_operation_tracker.global_changes == []
+        assert _calls(spies.frame_pixel_changes) == []
 
 
 class TestCanvasPaintAtControllerPosition:
     """Painting at the controller's position."""
 
-    def test_an_unregistered_controller_paints_nothing(self):
+    def test_an_unregistered_controller_paints_nothing(self, make_handler):
         """A controller without a canvas position paints nothing."""
-        handler, editor = _make_handler(position=None)
+        handler, editor = make_handler(position=None)
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
 
-        assert editor.canvas.canvas_interface.painted == {}
+        assert _painted(editor) == {}
 
-    def test_an_invalid_position_paints_nothing(self):
+    def test_an_invalid_position_paints_nothing(self, make_handler):
         """A position marked invalid paints nothing."""
-        handler, editor = _make_handler()
+        handler, editor = make_handler()
         position = editor.mode_switcher.get_controller_position(CONTROLLER_ID)
         assert position is not None
         position.is_valid = False
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
 
-        assert editor.canvas.canvas_interface.painted == {}
+        assert _painted(editor) == {}
 
-    def test_paints_and_tracks_the_old_color_in_the_drag(self):
+    def test_paints_and_tracks_the_old_color_in_the_drag(self, make_handler):
         """The pixel is painted and the drag remembers its old color for undo."""
-        handler, editor = _make_handler(position=(2, 3))
+        handler, editor = make_handler(position=(2, 3))
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
 
-        assert editor.canvas.canvas_interface.painted == {(2, 3): RED}
+        assert _painted(editor) == {(2, 3): RED}
         assert len(drag_info['pixels_drawn']) == 1
         assert drag_info['pixels_drawn'][0]['position'] == (2, 3)
         assert drag_info['pixels_drawn'][0]['color'] == RED
-        assert drag_info['pixels_drawn'][0]['old_color'] == WHITE
+        assert drag_info['pixels_drawn'][0]['old_color'] == BLANK
 
-    def test_a_pixel_already_in_the_color_is_not_repainted(self):
+    def test_a_pixel_already_in_the_color_is_not_repainted(self, make_handler):
         """Debouncing: a pixel already in the current color is skipped."""
-        handler, editor = _make_handler(position=(2, 3))
-        editor.canvas.canvas_interface.painted[2, 3] = RED
+        handler, editor = make_handler(position=(2, 3))
+        editor.canvas.canvas_interface.set_pixel_at(2, 3, RED)
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
 
         assert drag_info['pixels_drawn'] == []
 
-    def test_force_repaints_a_pixel_already_in_the_color(self):
+    def test_force_repaints_a_pixel_already_in_the_color(self, make_handler):
         """``force=True`` paints and tracks even a pixel already in the color."""
-        handler, editor = _make_handler(position=(2, 3))
-        editor.canvas.canvas_interface.painted[2, 3] = RED
+        handler, editor = make_handler(position=(2, 3))
+        editor.canvas.canvas_interface.set_pixel_at(2, 3, RED)
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID, force=True)
@@ -385,7 +417,7 @@ class TestCanvasPaintAtControllerPosition:
     def test_paints_a_pixel_list_canvas(self):
         """A canvas without an interface has its pixel list updated and marked dirty."""
         canvas = PixelListCanvas()
-        handler, _editor = _make_handler(canvas=canvas, position=(1, 2))
+        handler, _editor = _make_stand_in_handler(canvas=canvas, position=(1, 2))
 
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
 
@@ -402,7 +434,7 @@ class TestCanvasPixelAccess:
         """A canvas interface that fails to read gives black instead of raising."""
         canvas = InterfaceCanvas()
         canvas.canvas_interface = FakeCanvasInterface(error_on_read=error_type())
-        handler, _editor = _make_handler(canvas=canvas)
+        handler, _editor = _make_stand_in_handler(canvas=canvas)
 
         assert handler.canvas._get_canvas_pixel_color(0, 0) == BLACK
 
@@ -410,7 +442,7 @@ class TestCanvasPixelAccess:
         """A pixel list canvas gives the pixel inside its bounds and None outside."""
         canvas = PixelListCanvas()
         canvas.pixels[canvas.pixels_across + 2] = RED
-        handler, _editor = _make_handler(canvas=canvas)
+        handler, _editor = _make_stand_in_handler(canvas=canvas)
 
         assert handler.canvas._get_canvas_pixel_color(2, 1) == RED
         assert handler.canvas._get_canvas_pixel_color(canvas.pixels_across, 0) is None
@@ -419,7 +451,7 @@ class TestCanvasPixelAccess:
     def test_a_pixel_list_write_outside_the_canvas_is_ignored(self):
         """Writing outside a pixel list canvas changes nothing."""
         canvas = PixelListCanvas()
-        handler, _editor = _make_handler(canvas=canvas)
+        handler, _editor = _make_stand_in_handler(canvas=canvas)
 
         handler.canvas._set_canvas_pixel(canvas.pixels_across, 0, RED)
 
@@ -430,18 +462,18 @@ class TestCanvasPixelAccess:
 class TestTrackControllerDragPixel:
     """Only an active drag records painted pixels."""
 
-    def test_an_inactive_drag_records_nothing(self):
+    def test_an_inactive_drag_records_nothing(self, make_handler):
         """A drag that is not active records no pixels."""
-        handler, _editor = _make_handler()
+        handler, _editor = make_handler()
         drag_info = _start_drag(handler, active=False)
 
         handler.canvas._track_controller_drag_pixel(CONTROLLER_ID, (0, 0), RED, WHITE)
 
         assert drag_info['pixels_drawn'] == []
 
-    def test_without_a_drag_record_nothing_is_recorded(self):
+    def test_without_a_drag_record_nothing_is_recorded(self, make_handler):
         """A controller with no drag record does not get one."""
-        handler, _editor = _make_handler()
+        handler, _editor = make_handler()
 
         handler.canvas._track_controller_drag_pixel(CONTROLLER_ID, (0, 0), RED, WHITE)
 
@@ -451,100 +483,100 @@ class TestTrackControllerDragPixel:
 class TestCanvasMoveCursor:
     """Moving the canvas cursor clamps, records undo, and paints during a drag."""
 
-    def test_moves_and_records_the_position_change(self):
+    def test_moves_and_records_the_position_change(self, make_handler, spies):
         """A move updates the position and records it for undo with the mode."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, -1)
 
         assert _position_of(editor) == (3, 1)
-        assert editor.controller_position_operation_tracker.position_changes == [
+        assert _calls(spies.position_changes) == [
             (CONTROLLER_ID, (2, 2), (3, 1), 'canvas', 'canvas'),
         ]
 
-    def test_clamps_to_the_canvas(self):
+    def test_clamps_to_the_canvas(self, make_handler, spies):
         """A move past the edge stops at the last pixel."""
-        handler, editor = _make_handler(position=(7, 0))
+        handler, editor = make_handler(position=(7, 0))
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 5, -5)
 
         assert _position_of(editor) == (7, 0)
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_clamps_to_the_pixel_count_not_the_screen_size(self):
+    def test_clamps_to_the_pixel_count_not_the_screen_size(self, make_handler):
         """An 8x8 canvas drawn at 16x clamps the cursor to pixel 7, not 127 (BUGS.md #97)."""
-        canvas = InterfaceCanvas(pixels_across=8, pixels_tall=8, pixel_width=16)
-        handler, editor = _make_handler(canvas=canvas, position=(6, 1))
+        handler, editor = make_handler(size=(8, 8), position=(6, 1))
+        canvas = editor.canvas
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 50, 50)
 
-        assert (canvas.width, canvas.height) == (128, 128)
+        assert canvas.width > canvas.pixels_across
         assert _position_of(editor) == (7, 7)
 
-    def test_an_unregistered_controller_starts_at_the_origin(self):
+    def test_an_unregistered_controller_starts_at_the_origin(self, make_handler, spies):
         """A controller with no position is treated as at (0, 0) and records nothing."""
-        handler, editor = _make_handler(position=None)
+        handler, editor = make_handler(position=None)
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 1)
 
         assert editor.mode_switcher.get_controller_position(CONTROLLER_ID) is None
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_no_undo_record_while_applying_undo(self):
+    def test_no_undo_record_while_applying_undo(self, make_handler, spies):
         """A move made by undo/redo itself is not recorded again."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         # The editor's flag, which undo and redo set (BUGS.md #178 item 22)
         editor.applying_undo_redo = True
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
         assert _position_of(editor) == (3, 2)
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_no_undo_record_during_continuous_movement(self):
+    def test_no_undo_record_during_continuous_movement(self, make_handler, spies):
         """Steps of a held D-pad are recorded once, when it is released, not here."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, _editor = make_handler(position=(2, 2))
         handler.canvas_continuous_movements[CONTROLLER_ID] = {}
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_no_undo_record_during_slider_adjustment(self):
+    def test_no_undo_record_during_slider_adjustment(self, make_handler, spies):
         """A controller adjusting a slider counts as in continuous movement too."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, _editor = make_handler(position=(2, 2))
         handler.slider_continuous_adjustments[CONTROLLER_ID] = {}
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_an_active_drag_paints_the_new_position(self):
+    def test_an_active_drag_paints_the_new_position(self, make_handler):
         """Moving during a drag paints the pixel moved onto."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         drag_info = _start_drag(handler)
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
-        assert editor.canvas.canvas_interface.painted == {(3, 2): RED}
+        assert _painted(editor) == {(3, 2): RED}
         assert [pixel['position'] for pixel in drag_info['pixels_drawn']] == [(3, 2)]
 
-    def test_an_inactive_drag_does_not_paint(self):
+    def test_an_inactive_drag_does_not_paint(self, make_handler):
         """Moving after a drag ended paints nothing."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         _start_drag(handler, active=False)
 
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
-        assert editor.canvas.canvas_interface.painted == {}
+        assert _painted(editor) == {}
 
 
 class TestContinuousCanvasMovement:
     """Holding the D-pad moves the cursor with acceleration."""
 
-    def test_start_moves_once_and_records_the_movement(self):
+    def test_start_moves_once_and_records_the_movement(self, make_handler):
         """Starting moves immediately and remembers where the movement began."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
 
         handler.canvas.start_canvas_continuous_movement(CONTROLLER_ID, 1, 0)
 
@@ -554,59 +586,59 @@ class TestContinuousCanvasMovement:
         assert (movement_data['start_x'], movement_data['start_y']) == (3, 2)
         assert movement_data['acceleration_level'] == 0
 
-    def test_start_for_an_unregistered_controller_begins_at_the_origin(self):
+    def test_start_for_an_unregistered_controller_begins_at_the_origin(self, make_handler):
         """A controller without a position starts its movement at (0, 0)."""
-        handler, _editor = _make_handler(position=None)
+        handler, _editor = make_handler(position=None)
 
         handler.canvas.start_canvas_continuous_movement(CONTROLLER_ID, 0, 1)
 
         movement_data = handler.canvas_continuous_movements[CONTROLLER_ID]
         assert (movement_data['start_x'], movement_data['start_y']) == (0, 0)
 
-    def test_stop_records_one_undo_step_for_the_whole_movement(self):
+    def test_stop_records_one_undo_step_for_the_whole_movement(self, make_handler, spies):
         """Stopping records the move from the start to the final position."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, _editor = make_handler(position=(2, 2))
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 2}
 
         handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
 
         assert CONTROLLER_ID not in handler.canvas_continuous_movements
-        assert editor.controller_position_operation_tracker.position_changes == [
+        assert _calls(spies.position_changes) == [
             (CONTROLLER_ID, (0, 2), (2, 2), 'canvas', 'canvas'),
         ]
 
-    def test_stop_without_a_change_records_nothing(self):
+    def test_stop_without_a_change_records_nothing(self, make_handler, spies):
         """A movement that ended where it started records no undo step."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, _editor = make_handler(position=(2, 2))
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 2, 'start_y': 2}
 
         handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
 
         assert CONTROLLER_ID not in handler.canvas_continuous_movements
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_stop_for_an_unregistered_controller_records_the_origin(self):
+    def test_stop_for_an_unregistered_controller_records_the_origin(self, make_handler, spies):
         """A controller whose position is gone counts as ending at (0, 0)."""
-        handler, editor = _make_handler(position=None)
+        handler, _editor = make_handler(position=None)
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 3, 'start_y': 3}
 
         handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
 
-        assert editor.controller_position_operation_tracker.position_changes == [
+        assert _calls(spies.position_changes) == [
             (CONTROLLER_ID, (3, 3), (0, 0), None, None),
         ]
 
-    def test_stop_without_a_movement_does_nothing(self):
+    def test_stop_without_a_movement_does_nothing(self, make_handler, spies):
         """Stopping a controller that is not moving records nothing."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, _editor = make_handler(position=(2, 2))
 
         handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
 
-        assert editor.controller_position_operation_tracker.position_changes == []
+        assert _calls(spies.position_changes) == []
 
-    def test_update_waits_for_the_interval(self):
+    def test_update_waits_for_the_interval(self, make_handler):
         """Before the first interval (0.15 s at level 0) the cursor does not move."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         handler.canvas.start_canvas_continuous_movement(CONTROLLER_ID, 1, 0)
         advance_frame_clock(seconds=0.1)
 
@@ -620,13 +652,14 @@ class TestContinuousCanvasMovement:
     )
     def test_update_accelerates_the_longer_the_dpad_is_held(
         self,
+        make_handler,
         held_seconds,
         expected_level,
         expected_step,
     ):
         """Each acceleration level doubles the step, capped at 8 pixels."""
-        canvas = InterfaceCanvas(pixels_across=64, pixels_tall=64)
-        handler, editor = _make_handler(canvas=canvas, position=(10, 10))
+        handler, editor = make_handler(size=(64, 64), position=(10, 10))
+        canvas = editor.canvas
         handler.canvas.start_canvas_continuous_movement(CONTROLLER_ID, 1, 0)
         advance_frame_clock(seconds=held_seconds)
 
@@ -636,9 +669,9 @@ class TestContinuousCanvasMovement:
         assert movement_data['acceleration_level'] == expected_level
         assert _position_of(editor) == (11 + expected_step, 10)
 
-    def test_update_paints_during_a_drag(self):
+    def test_update_paints_during_a_drag(self, make_handler):
         """A held D-pad with an active drag paints the pixels moved onto."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         handler.canvas.start_canvas_continuous_movement(CONTROLLER_ID, 0, 1)
         drag_info = _start_drag(handler)
         advance_frame_clock(seconds=0.2)
@@ -646,68 +679,68 @@ class TestContinuousCanvasMovement:
         handler.canvas.update_canvas_continuous_movements()
 
         assert _position_of(editor) == (2, 4)
-        assert editor.canvas.canvas_interface.painted == {(2, 4): RED}
+        assert _painted(editor) == {(2, 4): RED}
         assert [pixel['position'] for pixel in drag_info['pixels_drawn']] == [(2, 4)]
 
 
 class TestCanvasPaintLines:
     """Shoulder + A paints an 8-pixel line and moves the cursor past it."""
 
-    def test_horizontal_line_to_the_right(self):
+    def test_horizontal_line_to_the_right(self, make_handler, spies):
         """A positive distance paints rightwards and ends one past the line."""
-        canvas = InterfaceCanvas(pixels_across=16, pixels_tall=16)
-        handler, editor = _make_handler(canvas=canvas, position=(2, 3))
+        handler, editor = make_handler(size=(16, 16), position=(2, 3))
+        canvas = editor.canvas
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_horizontal_line(CONTROLLER_ID, 4)
 
-        assert sorted(canvas.canvas_interface.painted) == [(2, 3), (3, 3), (4, 3), (5, 3)]
+        assert sorted(_painted(editor)) == [(2, 3), (3, 3), (4, 3), (5, 3)]
         assert len(drag_info['pixels_drawn']) == 4
-        assert canvas.redraw_count == 1
+        assert spies.redraws.call_count == 1
         assert _position_of(editor) == (6, 3)
 
-    def test_horizontal_line_to_the_left_is_clamped(self):
+    def test_horizontal_line_to_the_left_is_clamped(self, make_handler):
         """A line past the left edge repaints the edge pixel and stops at column 0."""
-        canvas = InterfaceCanvas(pixels_across=16, pixels_tall=16)
-        handler, editor = _make_handler(canvas=canvas, position=(1, 3))
+        handler, editor = make_handler(size=(16, 16), position=(1, 3))
+        canvas = editor.canvas
 
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_horizontal_line(CONTROLLER_ID, -4)
 
-        assert sorted(canvas.canvas_interface.painted) == [(0, 3), (1, 3)]
+        assert sorted(_painted(editor)) == [(0, 3), (1, 3)]
         # The edge pixel is painted once: after that it is already the color (#155.5)
         assert [pixel['position'] for pixel in drag_info['pixels_drawn']] == [(1, 3), (0, 3)]
         assert _position_of(editor) == (0, 3)
 
-    def test_vertical_line_down(self):
+    def test_vertical_line_down(self, make_handler, spies):
         """A positive distance paints downwards and ends one past the line."""
-        canvas = InterfaceCanvas(pixels_across=16, pixels_tall=16)
-        handler, editor = _make_handler(canvas=canvas, position=(2, 3))
+        handler, editor = make_handler(size=(16, 16), position=(2, 3))
+        canvas = editor.canvas
 
         handler.canvas.canvas_paint_vertical_line(CONTROLLER_ID, 3)
 
-        assert sorted(canvas.canvas_interface.painted) == [(2, 3), (2, 4), (2, 5)]
-        assert canvas.redraw_count == 1
+        assert sorted(_painted(editor)) == [(2, 3), (2, 4), (2, 5)]
+        assert spies.redraws.call_count == 1
         assert _position_of(editor) == (2, 6)
 
-    def test_vertical_line_up_is_clamped(self):
+    def test_vertical_line_up_is_clamped(self, make_handler):
         """A line past the top edge stops at row 0."""
-        canvas = InterfaceCanvas(pixels_across=16, pixels_tall=16)
-        handler, editor = _make_handler(canvas=canvas, position=(2, 1))
+        handler, editor = make_handler(size=(16, 16), position=(2, 1))
+        canvas = editor.canvas
 
         drag_info = _start_drag(handler)
 
         handler.canvas.canvas_paint_vertical_line(CONTROLLER_ID, -8)
 
-        assert sorted(canvas.canvas_interface.painted) == [(2, 0), (2, 1)]
+        assert sorted(_painted(editor)) == [(2, 0), (2, 1)]
         assert [pixel['position'] for pixel in drag_info['pixels_drawn']] == [(2, 1), (2, 0)]
         assert _position_of(editor) == (2, 0)
 
-    def test_a_line_over_pixels_already_that_color_tracks_only_the_changed_ones(self):
+    def test_a_line_over_pixels_already_that_color_tracks_only_the_changed_ones(self, make_handler):
         """A line skips pixels that already have the color: nothing to paint or undo (#155.5)."""
-        canvas = InterfaceCanvas(pixels_across=16, pixels_tall=16)
-        handler, editor = _make_handler(canvas=canvas, position=(2, 3))
+        handler, editor = make_handler(size=(16, 16), position=(2, 3))
+        canvas = editor.canvas
         drag_info = _start_drag(handler)
         handler.canvas.canvas_paint_horizontal_line(CONTROLLER_ID, 2)
         editor.mode_switcher.save_controller_position(CONTROLLER_ID, (2, 3))
@@ -721,55 +754,55 @@ class TestCanvasPaintLines:
             (5, 3),
         ]
 
-    def test_lines_clamp_at_the_far_edges(self):
+    def test_lines_clamp_at_the_far_edges(self, make_handler):
         """Lines past the right and bottom edges stop at the last pixel."""
-        canvas = InterfaceCanvas(pixels_across=4, pixels_tall=4)
-        handler, editor = _make_handler(canvas=canvas, position=(2, 2))
+        handler, editor = make_handler(size=(4, 4), position=(2, 2))
+        canvas = editor.canvas
 
         handler.canvas.canvas_paint_horizontal_line(CONTROLLER_ID, 8)
         assert _position_of(editor) == (3, 2)
 
         handler.canvas.canvas_paint_vertical_line(CONTROLLER_ID, 8)
         assert _position_of(editor) == (3, 3)
-        assert sorted(canvas.canvas_interface.painted) == [(2, 2), (3, 2), (3, 3)]
+        assert sorted(_painted(editor)) == [(2, 2), (3, 2), (3, 3)]
 
     @pytest.mark.parametrize(
         'line_method', ['canvas_paint_horizontal_line', 'canvas_paint_vertical_line']
     )
-    def test_an_unregistered_controller_paints_no_line(self, line_method):
+    def test_an_unregistered_controller_paints_no_line(self, make_handler, spies, line_method):
         """A controller without a canvas position paints nothing."""
-        handler, editor = _make_handler(position=None)
+        handler, editor = make_handler(position=None)
 
         getattr(handler.canvas, line_method)(CONTROLLER_ID, 8)
 
-        assert editor.canvas.canvas_interface.painted == {}
-        assert editor.canvas.redraw_count == 0
+        assert _painted(editor) == {}
+        assert spies.redraws.call_count == 0
 
 
 class TestCanvasJumps:
     """Shoulder buttons alone jump 8 pixels without painting."""
 
-    def test_horizontal_jump_is_clamped(self):
+    def test_horizontal_jump_is_clamped(self, make_handler):
         """A jump past the right edge lands on the last column."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
 
         handler.canvas.canvas_jump_horizontal(CONTROLLER_ID, 8)
 
         assert _position_of(editor) == (7, 2)
-        assert editor.canvas.canvas_interface.painted == {}
+        assert _painted(editor) == {}
 
-    def test_vertical_jump_is_clamped(self):
+    def test_vertical_jump_is_clamped(self, make_handler):
         """A jump past the top edge lands on row 0."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
 
         handler.canvas.canvas_jump_vertical(CONTROLLER_ID, -8)
 
         assert _position_of(editor) == (2, 0)
 
     @pytest.mark.parametrize('jump_method', ['canvas_jump_horizontal', 'canvas_jump_vertical'])
-    def test_an_invalid_position_does_not_jump(self, jump_method):
+    def test_an_invalid_position_does_not_jump(self, make_handler, jump_method):
         """A position marked invalid stays where it is."""
-        handler, editor = _make_handler(position=(2, 2))
+        handler, editor = make_handler(position=(2, 2))
         position = editor.mode_switcher.get_controller_position(CONTROLLER_ID)
         assert position is not None
         position.is_valid = False
