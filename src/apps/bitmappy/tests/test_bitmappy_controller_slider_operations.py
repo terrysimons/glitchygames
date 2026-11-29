@@ -127,15 +127,6 @@ class TestHandleSliderModeNavigation:
 
         assert editor.mode_switcher.controller_modes == {}
 
-    def test_an_editor_without_a_mode_switcher_is_ignored(self):
-        """No mode switcher: the call returns without error."""
-        handler, editor = _make_handler(mode=None)
-        del editor.mode_switcher
-
-        handler.slider.handle_slider_mode_navigation('down', CONTROLLER_ID)
-
-        assert not hasattr(editor, 'mode_switcher')
-
 
 class TestSliderAdjustValue:
     """Adjusting changes the slider of the controller's mode, clamped to 0..255."""
@@ -181,15 +172,6 @@ class TestSliderAdjustValue:
         assert editor.slider_events == []
         assert editor.red_slider.value == 100
 
-    def test_an_editor_without_a_mode_switcher_changes_nothing(self):
-        """No mode switcher: no slider changes."""
-        handler, editor = _make_handler(mode=None)
-        del editor.mode_switcher
-
-        handler.slider._slider_adjust_value(CONTROLLER_ID, 5)
-
-        assert editor.slider_events == []
-
 
 class TestContinuousSliderAdjustment:
     """Holding the D-pad adjusts the slider with acceleration."""
@@ -221,15 +203,6 @@ class TestContinuousSliderAdjustment:
         handler.slider.stop_slider_continuous_adjustment(CONTROLLER_ID)
 
         assert handler.slider_continuous_adjustments == {}
-
-    def test_update_without_adjustment_state_does_nothing(self):
-        """A handler without the adjustment table is left alone."""
-        handler, editor = _make_handler()
-        del handler.slider_continuous_adjustments
-
-        handler.slider.update_slider_continuous_adjustments()
-
-        assert editor.red_slider.value == 100
 
     def test_update_waits_for_the_interval(self):
         """Before the first interval (0.15 s at level 0) the slider does not change again."""

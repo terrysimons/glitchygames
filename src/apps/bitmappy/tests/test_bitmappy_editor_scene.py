@@ -1015,17 +1015,6 @@ class TestSingleClickTimer:
 class TestHandleCopyPasteFrame:
     """Tests for FrameOperationManager.handle_copy_frame and handle_paste_frame."""
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy.frame_operations',
-        'No animation or frame selected for copying',
-    )
-    def test_copy_frame_no_selection(self, mock_editor):
-        """Does nothing when no animation/frame is selected."""
-        mock_editor.selected_animation = None
-        mock_editor.selected_frame = None
-        mock_editor._frame_operations.handle_copy_frame()
-
     def test_copy_frame_stores_clipboard(self, mock_editor, mocker):
         """Copies frame data to clipboard."""
         mock_frame = mocker.Mock()
@@ -1142,14 +1131,6 @@ class TestSelectionNotRecorded:
             ('idle', 0),
             ('walk', 2),
         )
-
-    def test_with_nothing_selected_before_the_step_is_left_as_it_is(self, mock_editor):
-        """No selection to go back to: the action's own step stays on the stack."""
-        mock_editor.selected_animation, mock_editor.selected_frame = (None, None)
-
-        action = self._push_during_the_action(mock_editor, selection_after=('walk', 2))
-
-        assert mock_editor.undo_redo_manager.undo_stack == [action]
 
     def test_an_editor_without_undo_history_pauses_too(self, mock_editor):
         """Without an undo manager there is no step to wrap; selections are still paused."""

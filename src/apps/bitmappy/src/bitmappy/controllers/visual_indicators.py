@@ -197,10 +197,6 @@ class VisualIndicators:
             location_type: The LocationType for the indicator.
 
         """
-        if not hasattr(self.handler.editor, 'visual_collision_manager'):
-            self.handler.log.debug('DEBUG: No visual_collision_manager found')
-            return
-
         self.handler.log.debug(
             'DEBUG: Adding new indicator for controller %s at %s with location type %s',
             controller_id,
@@ -244,16 +240,14 @@ class VisualIndicators:
         # Also mark film strips as dirty to ensure old triangles are removed
         # This is needed because film strips use controller_selections, not
         # VisualCollisionManager
-        if hasattr(self.handler.editor, 'film_strips'):
-            for strip_widget in self.handler.editor.film_strips.values():
-                strip_widget.mark_dirty()
-            self.handler.log.debug('DEBUG: Marked film strips as dirty to remove old indicators')
+        for strip_widget in self.handler.editor.film_strips.values():
+            strip_widget.mark_dirty()
+        self.handler.log.debug('DEBUG: Marked film strips as dirty to remove old indicators')
 
         # Also force canvas redraw to ensure old canvas indicators are removed
         # This is needed because canvas visual indicators are drawn on the canvas surface
-        if hasattr(self.handler.editor, 'canvas'):
-            self.handler.editor.canvas.request_redraw()
-            self.handler.log.debug('DEBUG: Forced canvas redraw to remove old indicators')
+        self.handler.editor.canvas.request_redraw()
+        self.handler.log.debug('DEBUG: Forced canvas redraw to remove old indicators')
 
     def _mark_dirty_for_specific_mode(
         self,
@@ -270,28 +264,23 @@ class VisualIndicators:
         from bitmappy.indicators.collision import LocationType
 
         if location_type == LocationType.CANVAS:
-            if hasattr(self.handler.editor, 'canvas'):
-                self.handler.editor.canvas.request_redraw()
-                self.handler.log.debug(
-                    'DEBUG: Forced canvas redraw for controller %s',
-                    controller_id,
-                )
+            self.handler.editor.canvas.request_redraw()
+            self.handler.log.debug(
+                'DEBUG: Forced canvas redraw for controller %s',
+                controller_id,
+            )
         elif location_type == LocationType.SLIDER:
-            if hasattr(self.handler.editor, 'red_slider'):
-                self.handler.editor.red_slider.text_sprite.dirty = 2
-            if hasattr(self.handler.editor, 'green_slider'):
-                self.handler.editor.green_slider.text_sprite.dirty = 2
-            if hasattr(self.handler.editor, 'blue_slider'):
-                self.handler.editor.blue_slider.text_sprite.dirty = 2
+            self.handler.editor.red_slider.text_sprite.dirty = 2
+            self.handler.editor.green_slider.text_sprite.dirty = 2
+            self.handler.editor.blue_slider.text_sprite.dirty = 2
             self.handler.editor.dirty = 1
             self.handler.log.debug(
                 'DEBUG: Marked sliders and scene as dirty for controller %s',
                 controller_id,
             )
         elif location_type == LocationType.FILM_STRIP:
-            if hasattr(self.handler.editor, 'film_strips'):
-                for strip_widget in self.handler.editor.film_strips.values():
-                    strip_widget.mark_dirty()
+            for strip_widget in self.handler.editor.film_strips.values():
+                strip_widget.mark_dirty()
             self.handler.log.debug(
                 'DEBUG: Marked film strips as dirty for controller %s',
                 controller_id,
@@ -303,23 +292,7 @@ class VisualIndicators:
 
     def render_visual_indicators(self) -> None:
         """Render visual indicators for multi-controller system."""
-        # Initialize controller selections if needed
-        if not hasattr(self.handler.editor, 'controller_selections'):
-            self.handler.editor.controller_selections = {}
-
-        # Initialize mode switcher if needed
-        if not hasattr(self.handler.editor, 'mode_switcher'):
-            from bitmappy.controllers.modes import ModeSwitcher
-
-            self.handler.editor.mode_switcher = ModeSwitcher()
-
-        # Initialize multi-controller manager if needed
-        if not hasattr(self.handler.editor, 'multi_controller_manager'):
-            from bitmappy.controllers.manager import MultiControllerManager
-
-            self.handler.editor.multi_controller_manager = MultiControllerManager()
-
-        # Scan for new controllers (the manager was created above if it was missing)
+        # Scan for new controllers
         self.handler.editor.multi_controller_manager.scan_for_controllers()
 
         # Register any new controllers
@@ -439,14 +412,9 @@ class VisualIndicators:
         controllers: list[dict[str, Any]],
     ) -> None:
         """Create slider indicators with collision avoidance for multiple controllers."""
-        # Get the slider the mode names; a mode that is no slider mode has none
-        slider = None
-        if slider_mode in SLIDER_CHANNELS_BY_MODE_VALUE:
-            slider_attribute, _channel_name = SLIDER_CHANNELS_BY_MODE_VALUE[slider_mode]
-            slider = getattr(self.handler.editor, slider_attribute, None)
-
-        if not slider:
-            return
+        # The slider the mode names (only slider modes are grouped here)
+        slider_attribute, _channel_name = SLIDER_CHANNELS_BY_MODE_VALUE[slider_mode]
+        slider = getattr(self.handler.editor, slider_attribute)
 
         # In palette order, as the film strip orders them
         controllers.sort(key=lambda controller: controller_color_priority(controller['color']))
@@ -540,10 +508,9 @@ class VisualIndicators:
         }
         self.handler.film_strip_controller_selections.clear()
 
-        if hasattr(self.handler.editor, 'controller_selections'):
-            selections = self.handler.editor.controller_selections
-            for controller_id, controller_selection in selections.items():
-                self._process_film_strip_controller_selection(controller_id, controller_selection)
+        selections = self.handler.editor.controller_selections
+        for controller_id, controller_selection in selections.items():
+            self._process_film_strip_controller_selection(controller_id, controller_selection)
 
         self._mark_film_strips_with_changed_selections_dirty(previous_selections)
 
@@ -557,9 +524,6 @@ class VisualIndicators:
             previous_selections: The selections by animation before this update.
 
         """
-        if not hasattr(self.handler.editor, 'film_strips'):
-            return
-
         current_selections = self.handler.film_strip_controller_selections
         film_strips = self.handler.editor.film_strips
         for animation in previous_selections.keys() | current_selections.keys():
@@ -583,9 +547,7 @@ class VisualIndicators:
         if not controller_selection.is_active():
             return
 
-        controller_mode = None
-        if hasattr(self.handler.editor, 'mode_switcher'):
-            controller_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
+        controller_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
 
         if not (controller_mode and controller_mode.value == 'film_strip'):
             return
@@ -635,8 +597,6 @@ class VisualIndicators:
             bool: Whether any controller's canvas marker needs drawing.
 
         """
-        if not hasattr(self.handler.editor, 'mode_switcher'):
-            return False
         mode_switcher = self.handler.editor.mode_switcher
         for (
             controller_id,
@@ -660,9 +620,6 @@ class VisualIndicators:
 
     def _register_new_controllers(self) -> None:
         """Register any new controllers that have been detected."""
-        if not hasattr(self.handler.editor, 'multi_controller_manager'):
-            return
-
         # Check for any controllers that aren't registered yet
         for (
             instance_id,
@@ -683,13 +640,12 @@ class VisualIndicators:
                 self.handler.editor.controller_selections[controller_id].activate()
 
                 # Register with mode switcher
-                if hasattr(self.handler.editor, 'mode_switcher'):
-                    from bitmappy.controllers.modes import ControllerMode
+                from bitmappy.controllers.modes import ControllerMode
 
-                    self.handler.editor.mode_switcher.register_controller(
-                        controller_id,
-                        ControllerMode.FILM_STRIP,
-                    )
+                self.handler.editor.mode_switcher.register_controller(
+                    controller_id,
+                    ControllerMode.FILM_STRIP,
+                )
 
                 self.handler.log.debug(
                     'BitmapEditorScene: Registered and activated new controller %s (instance %s)',
@@ -699,13 +655,9 @@ class VisualIndicators:
 
     def _remove_slider_indicator(self, controller_id: int) -> None:
         """Remove slider indicator for a controller."""
-        if (
-            hasattr(self.handler, 'slider_indicators')
-            and controller_id in self.handler.slider_indicators
-        ):
+        if controller_id in self.handler.slider_indicators:
             indicator = self.handler.slider_indicators[controller_id]
             # Remove from sprite groups
-            if hasattr(self.handler.editor, 'all_sprites'):
-                self.handler.editor.all_sprites.remove(indicator)
+            self.handler.editor.all_sprites.remove(indicator)
             # Remove from tracking
             del self.handler.slider_indicators[controller_id]

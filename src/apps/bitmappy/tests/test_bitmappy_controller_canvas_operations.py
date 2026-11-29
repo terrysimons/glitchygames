@@ -299,20 +299,6 @@ class TestCollectDragPixelChanges:
         assert pixel_changes == [(0, 0, WHITE, RED)]
         assert editor.undo_redo_manager.undo_stack == []
 
-    def test_pending_pixels_without_an_undo_manager(self):
-        """Without an undo manager the pending pixels are still absorbed."""
-        handler, editor = _make_handler()
-        editor.undo_redo_manager = None  # type: ignore[assignment]
-        editor.current_pixel_changes = [(5, 5, WHITE, RED)]
-
-        pixel_changes = handler.canvas._collect_drag_pixel_changes(
-            CONTROLLER_ID,
-            {'pixels_drawn': []},
-        )
-
-        assert pixel_changes == [(5, 5, WHITE, RED)]
-        assert editor.current_pixel_changes == []
-
     def test_without_pending_pixels_the_undo_stack_is_kept(self):
         """With no pending pixel nothing is popped from the undo stack."""
         handler, editor = _make_handler()
@@ -339,37 +325,6 @@ class TestSubmitDragPixelChanges:
 
         assert editor.canvas_operation_tracker.frame_changes == []
         assert editor.canvas_operation_tracker.global_changes == []
-
-    def test_without_a_tracker_nothing_is_submitted(self):
-        """An editor without an operation tracker is left alone."""
-        handler, editor = _make_handler()
-        tracker = editor.canvas_operation_tracker
-        del editor.canvas_operation_tracker
-
-        handler.canvas._submit_drag_pixel_changes(CONTROLLER_ID, [(0, 0, WHITE, RED)])
-
-        assert tracker.frame_changes == []
-        assert tracker.global_changes == []
-
-    def test_a_canvas_without_frame_information_uses_global_tracking(self):
-        """A canvas with no current frame falls back to global undo tracking."""
-        canvas = InterfaceCanvas()
-        canvas.current_frame = None
-        handler, editor = _make_handler(canvas=canvas)
-
-        handler.canvas._submit_drag_pixel_changes(CONTROLLER_ID, [(0, 0, WHITE, RED)])
-
-        assert editor.canvas_operation_tracker.global_changes == [[(0, 0, WHITE, RED)]]
-        assert editor.canvas_operation_tracker.frame_changes == []
-
-    def test_no_canvas_uses_global_tracking(self):
-        """Without a canvas there is no frame, so tracking is global."""
-        handler, editor = _make_handler()
-        editor.canvas = None
-
-        handler.canvas._submit_drag_pixel_changes(CONTROLLER_ID, [(0, 0, WHITE, RED)])
-
-        assert editor.canvas_operation_tracker.global_changes == [[(0, 0, WHITE, RED)]]
 
 
 class TestCanvasPaintAtControllerPosition:
@@ -426,16 +381,6 @@ class TestCanvasPaintAtControllerPosition:
         handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID, force=True)
 
         assert drag_info['pixels_drawn'][0]['old_color'] == RED
-
-    def test_without_a_canvas_the_old_color_reads_as_black(self):
-        """With no canvas nothing is painted, and the tracked old color defaults to black."""
-        handler, editor = _make_handler()
-        editor.canvas = None
-        drag_info = _start_drag(handler)
-
-        handler.canvas.canvas_paint_at_controller_position(CONTROLLER_ID)
-
-        assert drag_info['pixels_drawn'][0]['old_color'] == BLACK
 
     def test_paints_a_pixel_list_canvas(self):
         """A canvas without an interface has its pixel list updated and marked dirty."""
@@ -536,15 +481,6 @@ class TestCanvasMoveCursor:
         assert (canvas.width, canvas.height) == (128, 128)
         assert _position_of(editor) == (7, 7)
 
-    def test_without_a_canvas_the_move_is_not_clamped(self):
-        """No canvas: nothing to clamp against."""
-        handler, editor = _make_handler(position=(2, 2))
-        editor.canvas = None
-
-        handler.canvas._canvas_move_cursor(CONTROLLER_ID, 40, 0)
-
-        assert _position_of(editor) == (42, 2)
-
     def test_an_unregistered_controller_starts_at_the_origin(self):
         """A controller with no position is treated as at (0, 0) and records nothing."""
         handler, editor = _make_handler(position=None)
@@ -582,15 +518,6 @@ class TestCanvasMoveCursor:
         handler.canvas._canvas_move_cursor(CONTROLLER_ID, 1, 0)
 
         assert editor.controller_position_operation_tracker.position_changes == []
-
-    def test_without_a_position_tracker_the_move_still_happens(self):
-        """An editor without a position tracker still moves the cursor."""
-        handler, editor = _make_handler(position=(2, 2))
-        del editor.controller_position_operation_tracker
-
-        handler.canvas._canvas_move_cursor(CONTROLLER_ID, 0, 1)
-
-        assert _position_of(editor) == (2, 3)
 
     def test_an_active_drag_paints_the_new_position(self):
         """Moving during a drag paints the pixel moved onto."""
@@ -669,16 +596,6 @@ class TestContinuousCanvasMovement:
             (CONTROLLER_ID, (3, 3), (0, 0), None, None),
         ]
 
-    def test_stop_without_a_position_tracker_still_stops(self):
-        """An editor without a position tracker still ends the movement."""
-        handler, editor = _make_handler(position=(2, 2))
-        del editor.controller_position_operation_tracker
-        handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 0}
-
-        handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
-
-        assert CONTROLLER_ID not in handler.canvas_continuous_movements
-
     def test_stop_without_a_movement_does_nothing(self):
         """Stopping a controller that is not moving records nothing."""
         handler, editor = _make_handler(position=(2, 2))
@@ -686,15 +603,6 @@ class TestContinuousCanvasMovement:
         handler.canvas.stop_canvas_continuous_movement(CONTROLLER_ID)
 
         assert editor.controller_position_operation_tracker.position_changes == []
-
-    def test_update_without_movement_state_does_nothing(self):
-        """A handler without the movement table is left alone."""
-        handler, editor = _make_handler(position=(2, 2))
-        del handler.canvas_continuous_movements
-
-        handler.canvas.update_canvas_continuous_movements()
-
-        assert _position_of(editor) == (2, 2)
 
     def test_update_waits_for_the_interval(self):
         """Before the first interval (0.15 s at level 0) the cursor does not move."""
@@ -837,21 +745,6 @@ class TestCanvasPaintLines:
         assert editor.canvas.canvas_interface.painted == {}
         assert editor.canvas.redraw_count == 0
 
-    @pytest.mark.parametrize(
-        ('line_method', 'expected_position'),
-        [('canvas_paint_horizontal_line', (5, 2)), ('canvas_paint_vertical_line', (2, 5))],
-    )
-    def test_without_a_canvas_only_the_cursor_moves(self, line_method, expected_position):
-        """No canvas: nothing is painted or tracked, and the cursor moves unclamped."""
-        handler, editor = _make_handler(position=(2, 2))
-        editor.canvas = None
-        drag_info = _start_drag(handler)
-
-        getattr(handler.canvas, line_method)(CONTROLLER_ID, 3)
-
-        assert drag_info['pixels_drawn'] == []
-        assert _position_of(editor) == expected_position
-
 
 class TestCanvasJumps:
     """Shoulder buttons alone jump 8 pixels without painting."""
@@ -872,19 +765,6 @@ class TestCanvasJumps:
         handler.canvas.canvas_jump_vertical(CONTROLLER_ID, -8)
 
         assert _position_of(editor) == (2, 0)
-
-    @pytest.mark.parametrize(
-        ('jump_method', 'expected_position'),
-        [('canvas_jump_horizontal', (10, 2)), ('canvas_jump_vertical', (2, 10))],
-    )
-    def test_without_a_canvas_jumps_are_not_clamped(self, jump_method, expected_position):
-        """No canvas: nothing to clamp against."""
-        handler, editor = _make_handler(position=(2, 2))
-        editor.canvas = None
-
-        getattr(handler.canvas, jump_method)(CONTROLLER_ID, 8)
-
-        assert _position_of(editor) == expected_position
 
     @pytest.mark.parametrize('jump_method', ['canvas_jump_horizontal', 'canvas_jump_vertical'])
     def test_an_invalid_position_does_not_jump(self, jump_method):

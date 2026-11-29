@@ -568,6 +568,23 @@ if __name__ == '__main__':
     pytest.main([__file__])
 
 
+class TestTheManagerIsOnePerProcess:
+    """Building the manager again (a rebuilt editor) gives the same one, as it was."""
+
+    @staticmethod
+    def test_a_second_manager_is_the_first_with_its_controllers(mocker):
+        """The second construction neither makes a new manager nor forgets a controller."""
+        mocker.patch.object(MultiControllerManager, '_instance', None)
+        mocker.patch.object(MultiControllerManager, '_initialized', new=False)
+        first = MultiControllerManager()
+        first.assigned_controllers[100] = 0
+
+        second = MultiControllerManager()
+
+        assert second is first
+        assert second.assigned_controllers == {100: 0}
+
+
 class TestMultiControllerManagerCleanup:
     """Test cleanup_inactive_controllers method."""
 

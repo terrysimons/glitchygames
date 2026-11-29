@@ -8,7 +8,6 @@ frame visibility toggle, and controller system reinitialization.
 from __future__ import annotations
 
 import logging
-import sys
 from typing import TYPE_CHECKING
 
 from bitmappy.controllers.selection import ControllerSelection
@@ -42,20 +41,10 @@ class FilmStripOperations:
 
     def _select_current_frame(self) -> None:
         """Select the currently highlighted frame."""
-        if not hasattr(self.handler.editor, 'selected_animation') or not hasattr(
-            self.handler.editor,
-            'selected_frame',
-        ):
-            return
-
         # Find the active film strip
         if hasattr(self.handler.editor, 'film_strips') and self.handler.editor.film_strips:
             for strip_name, strip_widget in self.handler.editor.film_strips.items():
-                if (
-                    strip_name == self.handler.editor.selected_animation
-                    and self.handler.editor.selected_animation is not None
-                    and self.handler.editor.selected_frame is not None
-                ):
+                if strip_name == self.handler.editor.selected_animation:
                     # Trigger frame selection
                     self.handler.editor.on_film_strip_frame_selected(
                         strip_widget,
@@ -546,8 +535,7 @@ class FilmStripOperations:
         )
 
         # Force redraw of the canvas to show the change
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.request_redraw()
+        self.handler.editor.canvas.request_redraw()
 
     def multi_controller_toggle_selected_frame_visibility(
         self,
@@ -575,8 +563,7 @@ class FilmStripOperations:
         )
 
         # Force redraw of the canvas to show the change
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.request_redraw()
+        self.handler.editor.canvas.request_redraw()
 
     # ------------------------------------------------------------------
     # Frame selection
@@ -765,25 +752,20 @@ class FilmStripOperations:
                 from before film strip reconstruction.
 
         """
-        if 'pytest' not in sys.modules:
-            self.handler.log.debug('DEBUG: Reinitializing multi-controller system')
-            selection_keys = list(self.handler.editor.controller_selections.keys())
-            self.handler.log.debug('DEBUG: Current controller_selections: %s', selection_keys)
-            self.handler.log.debug(
-                'DEBUG: Current film_strips: %s',
-                (
-                    list(self.handler.editor.film_strips.keys())
-                    if hasattr(self.handler.editor, 'film_strips')
-                    and self.handler.editor.film_strips
-                    else 'None'
-                ),
-            )
+        self.handler.log.debug('DEBUG: Reinitializing multi-controller system')
+        selection_keys = list(self.handler.editor.controller_selections.keys())
+        self.handler.log.debug('DEBUG: Current controller_selections: %s', selection_keys)
+        self.handler.log.debug(
+            'DEBUG: Current film_strips: %s',
+            list(self.handler.editor.film_strips.keys())
+            if self.handler.editor.film_strips
+            else 'None',
+        )
 
         if not self.handler.editor.controller_selections:
-            if 'pytest' not in sys.modules:
-                self.handler.log.debug(
-                    'DEBUG: controller_selections is empty - scene was likely recreated',
-                )
+            self.handler.log.debug(
+                'DEBUG: controller_selections is empty - scene was likely recreated',
+            )
             return
 
         active_controllers = self._get_active_controllers(preserved_controller_selections)

@@ -557,9 +557,6 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             Tuple of (l2_value, r2_value) normalized to 0.0..1.0 range.
 
         """
-        if not hasattr(self.editor, 'multi_controller_manager'):
-            return 0.0, 0.0
-
         controller_info = self.editor.multi_controller_manager.get_controller_info(
             event.instance_id,
         )
@@ -708,9 +705,6 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             The controller info object, or None if not found.
 
         """
-        if not hasattr(self.editor, 'multi_controller_manager'):
-            return None
-
         for info in self.editor.multi_controller_manager.controllers.values():
             if info.controller_id == controller_id:
                 return info

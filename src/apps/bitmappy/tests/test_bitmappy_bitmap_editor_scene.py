@@ -258,23 +258,6 @@ class TestGetCanvasDimensions:
         mock_editor.canvas.pixels_tall = 48
         assert mock_editor.controller_handler.canvas._get_canvas_dimensions() == (64, 48)
 
-    def test_returns_zero_when_no_canvas(self, mock_editor):
-        """Test fallback to (0, 0) when canvas is absent."""
-        mock_editor.canvas = None
-        assert mock_editor.controller_handler.canvas._get_canvas_dimensions() == (0, 0)
-
-    def test_returns_zero_when_canvas_attr_missing(self, mock_editor):
-        """Test fallback when canvas lacks pixels_across/pixels_tall."""
-        del mock_editor.canvas.pixels_across
-        del mock_editor.canvas.pixels_tall
-        result = mock_editor.controller_handler.canvas._get_canvas_dimensions()
-        assert result == (0, 0)
-
-    def test_returns_zero_when_no_canvas_attribute(self, mock_editor):
-        """Test fallback when canvas attribute is completely missing."""
-        del mock_editor.canvas
-        assert mock_editor.controller_handler.canvas._get_canvas_dimensions() == (0, 0)
-
 
 class TestCalculateCanvasDimensions:
     """Tests for _calculate_canvas_dimensions()."""
@@ -692,11 +675,6 @@ class TestStopCanvasContinuousMovement:
         mock_editor.controller_handler.canvas_continuous_movements = {}
         mock_editor.controller_handler.canvas.stop_canvas_continuous_movement(99)
 
-    def test_no_attr_does_not_crash(self, mock_editor):
-        """Test that missing canvas_continuous_movements attribute is safe."""
-        del mock_editor.controller_handler.canvas_continuous_movements
-        mock_editor.controller_handler.canvas.stop_canvas_continuous_movement(0)
-
     def test_tracks_position_change_for_undo(self, mock_editor, mocker):
         """Test that position change is tracked for undo/redo when position changed."""
         movements = {0: {'start_x': 0, 'start_y': 0, 'dx': 1, 'dy': 0}}
@@ -723,11 +701,6 @@ class TestStopSliderContinuousAdjustment:
         """Test that stopping non-existent adjustment is safe."""
         mock_editor.controller_handler.slider_continuous_adjustments = {}
         mock_editor.controller_handler.slider.stop_slider_continuous_adjustment(5)
-
-    def test_no_attr_does_not_crash(self, mock_editor):
-        """Test that missing slider_continuous_adjustments attribute is safe."""
-        del mock_editor.controller_handler.slider_continuous_adjustments
-        mock_editor.controller_handler.slider.stop_slider_continuous_adjustment(0)
 
 
 # ===========================================================================

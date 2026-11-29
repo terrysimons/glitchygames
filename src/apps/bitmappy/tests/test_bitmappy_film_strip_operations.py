@@ -6,7 +6,6 @@ fake film strips, canvas and editor that record what the delegate asked of them.
 """
 
 import logging
-import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -260,45 +259,9 @@ class TestSelectCurrentFrame:
 
         assert editor.frame_selected_calls == [(editor.film_strips['run'], 'run', 1)]
 
-    def test_without_selection_attributes_does_nothing(self, handler, editor):
-        """An editor without a selected animation selects nothing."""
-        del editor.selected_animation
-
-        handler.film_strip._select_current_frame()
-
-        assert editor.frame_selected_calls == []
-
-    def test_without_selected_frame_attribute_does_nothing(self, handler, editor):
-        """An editor without a selected frame selects nothing."""
-        editor.selected_animation = 'walk'
-        del editor.selected_frame
-
-        handler.film_strip._select_current_frame()
-
-        assert editor.frame_selected_calls == []
-
     def test_unknown_animation_selects_nothing(self, handler, editor):
         """A selected animation with no strip selects nothing."""
         editor.selected_animation = 'swim'
-        editor.selected_frame = 0
-
-        handler.film_strip._select_current_frame()
-
-        assert editor.frame_selected_calls == []
-
-    def test_none_frame_selects_nothing(self, handler, editor):
-        """A selected animation with no selected frame selects nothing."""
-        editor.selected_animation = 'walk'
-        editor.selected_frame = None
-
-        handler.film_strip._select_current_frame()
-
-        assert editor.frame_selected_calls == []
-
-    def test_none_animation_matching_a_none_key_selects_nothing(self, handler, editor):
-        """A None selected animation never matches, even a strip keyed by None."""
-        editor.film_strips = {None: make_strip(frames_by_animation={'x': 1}, current_animation='x')}
-        editor.selected_animation = None
         editor.selected_frame = 0
 
         handler.film_strip._select_current_frame()
@@ -401,19 +364,6 @@ class TestMultiControllerActivate:
         assert selection.is_active()
         assert selection.get_selection() == ('jump', 3)
 
-    def test_without_film_strips_only_activates(self, handler, editor, singleton_manager):
-        """With no film strips or strip sprites the controller is still activated."""
-        selection = add_selection(editor=editor, controller_id=0, active=False)
-        add_controller_info(editor=editor, controller_id=0, color=GRAY)
-        del editor.film_strips
-        del editor.film_strip_sprites
-
-        handler.film_strip.multi_controller_activate(controller_id=0)
-
-        assert selection.is_active()
-        assert selection.get_selection() == ('', 0)
-        assert singleton_manager.controllers[10].color == RED
-
     def test_with_empty_film_strips_only_activates(self, handler, editor, singleton_manager):
         """With empty film strips the controller is activated with no animation."""
         selection = add_selection(editor=editor, controller_id=0, active=False)
@@ -512,18 +462,6 @@ class TestMultiControllerAnimationNavigation:
 
         assert editor.controller_selections == {}
         assert editor.visibility_update_count == 0
-
-    @pytest.mark.parametrize(
-        'method_name', ['multi_controller_previous_animation', 'multi_controller_next_animation']
-    )
-    def test_without_film_strips_keeps_selection(self, handler, editor, method_name):
-        """With no film strips attribute the selection is unchanged."""
-        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=1)
-        del editor.film_strips
-
-        getattr(handler.film_strip, method_name)(controller_id=0)
-
-        assert selection.get_selection() == ('walk', 1)
 
     @pytest.mark.parametrize(
         'method_name', ['multi_controller_previous_animation', 'multi_controller_next_animation']
@@ -682,15 +620,6 @@ class TestOnionSkinningToggle:
         assert onion_manager.is_frame_onion_skinned('run', 1) is False
         assert editor.canvas.redraw_count == 2
 
-    def test_without_canvas_still_toggles(self, handler, editor, onion_manager):
-        """With no canvas the frame is toggled without a redraw."""
-        add_selection(editor=editor, controller_id=0, animation='run', frame=0)
-        editor.canvas = None
-
-        handler.film_strip.multi_controller_toggle_onion_skinning(controller_id=0)
-
-        assert onion_manager.is_frame_onion_skinned('run', 0) is True
-
 
 class TestSelectedFrameVisibilityToggle:
     """Test multi_controller_toggle_selected_frame_visibility."""
@@ -704,14 +633,6 @@ class TestSelectedFrameVisibilityToggle:
         assert hidden_after_first is False
         assert editor.selected_frame_visible is True
         assert editor.canvas.redraw_count == 2
-
-    def test_without_canvas_still_toggles(self, handler, editor):
-        """With no canvas attribute the visibility still flips."""
-        del editor.canvas
-
-        handler.film_strip.multi_controller_toggle_selected_frame_visibility(controller_id=0)
-
-        assert editor.selected_frame_visible is False
 
 
 class TestMultiControllerSelectCurrentFrame:
@@ -920,14 +841,12 @@ class TestReinitializeMultiControllerSystem:
         assert selection.is_active()
 
     @pytest.mark.parametrize('has_film_strips', [True, False])
-    def test_outside_pytest_logs_state(self, mocker, handler, editor, caplog, has_film_strips):
-        """Outside pytest the current selections and film strips are logged first."""
+    def test_logs_state(self, handler, editor, caplog, has_film_strips):
+        """The current selections and film strips are logged first."""
         add_selection(editor=editor, controller_id=0, animation='walk')
         if not has_film_strips:
             editor.film_strips = {}
         caplog.set_level(logging.DEBUG, logger=HANDLER_LOGGER_NAME)
-        mocker.patch.dict(sys.modules)
-        del sys.modules['pytest']
 
         handler.film_strip.reinitialize_multi_controller_system()
 
@@ -935,11 +854,9 @@ class TestReinitializeMultiControllerSystem:
         assert f'Current film_strips: {expected_strips}' in caplog.text
         assert 'Current controller_selections: [0]' in caplog.text
 
-    def test_outside_pytest_logs_recreated_scene(self, mocker, handler, editor, caplog):
-        """Outside pytest an empty selection map is logged as a recreated scene."""
+    def test_logs_recreated_scene(self, handler, editor, caplog):
+        """An empty selection map is logged as a recreated scene."""
         caplog.set_level(logging.DEBUG, logger=HANDLER_LOGGER_NAME)
-        mocker.patch.dict(sys.modules)
-        del sys.modules['pytest']
 
         handler.film_strip.reinitialize_multi_controller_system()
 

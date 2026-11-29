@@ -108,8 +108,8 @@ class EditorContext(Protocol):
 
     # ── Selection state ──────────────────────────────────────────────────
 
-    selected_animation: str | None
-    selected_frame: int | None
+    selected_animation: str
+    selected_frame: int
     selected_frame_visible: bool
     film_strip_scroll_offset: int
     max_visible_strips: int

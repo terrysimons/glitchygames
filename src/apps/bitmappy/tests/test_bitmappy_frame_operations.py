@@ -17,9 +17,6 @@ from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 FRAME_WIDTH = 2
 FRAME_HEIGHT = 2
 PIXEL_COUNT = FRAME_WIDTH * FRAME_HEIGHT
-NOTHING_SELECTED_FOR_PASTING = pytest.mark.expected_log(
-    'WARNING', 'game.tools.bitmappy.frame_operations', 'No animation or frame selected for pasting'
-)
 RED = (255, 0, 0, 255)
 GREEN = (0, 255, 0, 255)
 BLUE = (0, 0, 255, 255)
@@ -187,19 +184,6 @@ class TestCopyPasteFrame:
         assert editor.undo_redo_manager.undo_frame('idle', 0) is True
         assert paint.undo_count == 1
 
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy.frame_operations',
-        'No animation or frame selected for copying',
-    )
-    def test_copy_with_nothing_selected_keeps_clipboard_empty(self, editor, manager):
-        """Copying with no selected animation leaves the clipboard empty."""
-        editor.selected_animation = None
-
-        manager.handle_copy_frame()
-
-        assert manager._frame_clipboard is None
-
     def test_paste_with_empty_clipboard_changes_nothing(self, editor, manager):
         """Pasting before anything was copied pushes no command."""
         manager.handle_paste_frame()
@@ -228,8 +212,6 @@ class TestCopyPasteFrame:
     @pytest.mark.parametrize(
         ('selected_animation', 'selected_frame'),
         [
-            pytest.param(None, 0, marks=NOTHING_SELECTED_FOR_PASTING),
-            pytest.param('idle', None, marks=NOTHING_SELECTED_FOR_PASTING),
             pytest.param(
                 'missing',
                 0,
@@ -253,7 +235,7 @@ class TestCopyPasteFrame:
     def test_paste_to_missing_target_changes_nothing(
         self, editor, manager, selected_animation, selected_frame
     ):
-        """A paste with no selection, an unknown animation or frame pushes no command."""
+        """A paste to an unknown animation or frame pushes no command."""
         manager.handle_copy_frame()
         editor.selected_animation = selected_animation
         editor.selected_frame = selected_frame

@@ -993,16 +993,6 @@ class TestHandleCopyFrame:
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.frame_operations',
-        'No animation or frame selected for copying',
-    )
-    def test_none_animation_warns(self, mock_editor):
-        """None animation warns."""
-        mock_editor.selected_animation = None
-        mock_editor._frame_operations.handle_copy_frame()
-
-    @pytest.mark.expected_log(
-        'WARNING',
-        'game.tools.bitmappy.frame_operations',
         "Animation 'nonexistent' not found for copying",
     )
     def test_animation_not_found_warns(self, mock_editor):

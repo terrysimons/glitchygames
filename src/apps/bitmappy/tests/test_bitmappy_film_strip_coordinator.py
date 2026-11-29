@@ -1112,18 +1112,6 @@ class TestOnFrameRemoved:
 
         assert bitmap_editor.selected_frame == 1
 
-    def test_strip_falls_back_to_frame_zero_without_a_selection(self, bitmap_editor, tmp_path):
-        """A strip gets frame 0 when the editor has no selected frame."""
-        coordinator = _open(bitmap_editor, tmp_path, {'walk': 5})
-        widget = _widget(bitmap_editor, 'walk')
-        widget.selected_frame = 4
-        bitmap_editor.selected_animation = 'walk'
-        bitmap_editor.selected_frame = None
-
-        coordinator.on_frame_removed('walk', 0)
-
-        assert widget.selected_frame == 0
-
     def test_selection_at_frame_zero_stays_without_a_canvas(self, bitmap_editor, tmp_path):
         """Removing frame 0 while it is selected keeps frame 0."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})

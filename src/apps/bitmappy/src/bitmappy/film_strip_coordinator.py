@@ -814,11 +814,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Try to select the previous frame in the remaining animation
         # If the deleted animation had frames, try to select a frame at a similar position
-        if (
-            hasattr(self.editor, 'selected_frame')
-            and self.editor.selected_frame is not None
-            and self.editor.selected_frame > 0
-        ):
+        if self.editor.selected_frame > 0:
             # Select the previous frame if available
             target_frame = max(0, self.editor.selected_frame - 1)
         else:
@@ -1506,7 +1502,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         """
         # If we removed a frame before or at the current position, adjust the selected frame
-        if self.editor.selected_frame is not None and self.editor.selected_frame > 0:
+        if self.editor.selected_frame > 0:
             self.editor.selected_frame -= 1
         else:
             # If we were at frame 0 and removed it, stay at frame 0 (which is now the next
@@ -1554,10 +1550,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Adjust selected frame if necessary
         if (
-            hasattr(self.editor, 'selected_animation')
-            and self.editor.selected_animation == animation
-            and hasattr(self.editor, 'selected_frame')
-            and self.editor.selected_frame is not None
+            self.editor.selected_animation == animation
             and self.editor.selected_frame >= frame_index
         ):
             self._adjust_selected_frame_after_removal(animation, frame_index)
@@ -1566,13 +1559,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if hasattr(self.editor, 'film_strips') and self.editor.film_strips:
             for strip_name, strip_widget in self.editor.film_strips.items():
                 if strip_name == animation:
-                    # Update the selected_frame in the film strip widget. The editor's
-                    # selected_frame can be None (nothing selected); the widget needs an int,
-                    # so fall back to frame 0 in that case.
-                    editor_selected_frame = self.editor.selected_frame
-                    strip_widget.selected_frame = (
-                        editor_selected_frame if editor_selected_frame is not None else 0
-                    )
+                    strip_widget.selected_frame = self.editor.selected_frame
                     LOG.debug(
                         f'BitmapEditorScene: Updated film strip {strip_name} selected_frame to'
                         f' {strip_widget.selected_frame}',

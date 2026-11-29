@@ -191,8 +191,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.scroll_up_arrow: ScrollArrowSprite | None = None
 
         # Initialize selection state for multi-selection system
-        self.selected_animation: str | None = ''
-        self.selected_frame: int | None = 0
+        self.selected_animation: str = ''
+        self.selected_frame: int = 0
 
         # OLD SYSTEM REMOVED - Using new multi-controller system instead
 
@@ -1286,7 +1286,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         steps_before = (
             len(self.undo_redo_manager.undo_stack) if hasattr(self, 'undo_redo_manager') else 0
         )
-        selection_before = self._selected_frame_or_none()
+        selection_before = self._selection()
         self.selection_recording_paused = True
         try:
             yield
@@ -1310,34 +1310,27 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         return self.canvas.animated_sprite.animation_data
 
-    def _selected_frame_or_none(self) -> tuple[str, int] | None:
-        """The editor's selected (animation, frame), or None while nothing is selected.
+    def _selection(self) -> tuple[str, int]:
+        """The editor's selected (animation, frame).
 
         Returns:
-            tuple[str, int] | None: The selection.
+            tuple[str, int]: The selected animation and frame.
 
         """
-        if self.selected_animation is None or self.selected_frame is None:
-            return None
         return (self.selected_animation, self.selected_frame)
 
     def _remember_the_selections_around_the_action(
-        self, *, steps_before: int, selection_before: tuple[str, int] | None
+        self, *, steps_before: int, selection_before: tuple[str, int]
     ) -> None:
         """Wrap the step an action pushed so undo and redo also restore the selection.
 
-        Only when the action pushed exactly one step to the global stack and something was
-        selected before and after it.
+        Only when the action pushed exactly one step to the global stack.
         """
         if not hasattr(self, 'undo_redo_manager'):
             return
         undo_stack = self.undo_redo_manager.undo_stack
-        selection_after = self._selected_frame_or_none()
-        if (
-            len(undo_stack) != steps_before + 1
-            or selection_before is None
-            or selection_after is None
-        ):
+        selection_after = self._selection()
+        if len(undo_stack) != steps_before + 1:
             return
         undo_stack[-1] = SelectionRestoringCommand(
             action=undo_stack[-1],

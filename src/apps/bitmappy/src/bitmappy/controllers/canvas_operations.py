@@ -17,6 +17,7 @@ from bitmappy.constants import (
 )
 from bitmappy.pixel_ops import brush_color_for
 from glitchygames import clock
+from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -153,22 +154,18 @@ class CanvasOperations:
 
             # Remove the old single pixel entry from the undo stack
             # This prevents having two separate undo operations
-            if (
-                hasattr(self.handler.editor, 'undo_redo_manager')
-                and self.handler.editor.undo_redo_manager
-            ):
-                if self.handler.editor.undo_redo_manager.undo_stack:
-                    removed_operation = self.handler.editor.undo_redo_manager.undo_stack.pop()
-                    self.handler.log.debug(
-                        'DEBUG: Removed single pixel operation from undo stack: %s',
-                        removed_operation.operation_type,
-                    )
-                    self.handler.log.debug(
-                        'DEBUG: Undo stack after removal has %s operations',
-                        len(self.handler.editor.undo_redo_manager.undo_stack),
-                    )
-                else:
-                    self.handler.log.debug('DEBUG: No operations in undo stack to remove')
+            if self.handler.editor.undo_redo_manager.undo_stack:
+                removed_operation = self.handler.editor.undo_redo_manager.undo_stack.pop()
+                self.handler.log.debug(
+                    'DEBUG: Removed single pixel operation from undo stack: %s',
+                    removed_operation.operation_type,
+                )
+                self.handler.log.debug(
+                    'DEBUG: Undo stack after removal has %s operations',
+                    len(self.handler.editor.undo_redo_manager.undo_stack),
+                )
+            else:
+                self.handler.log.debug('DEBUG: No operations in undo stack to remove')
         else:
             self.handler.log.debug('DEBUG: No pending pixels to absorb from canvas interface')
 
@@ -186,38 +183,25 @@ class CanvasOperations:
             pixel_changes: List of (x, y, old_color, new_color) tuples.
 
         """
-        if not pixel_changes or not hasattr(self.handler.editor, 'canvas_operation_tracker'):
+        if not pixel_changes:
             return
 
-        # Get current frame information for frame-specific tracking
-        current_animation = None
-        current_frame = None
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            current_animation = getattr(self.handler.editor.canvas, 'current_animation', None)
-            current_frame = getattr(self.handler.editor.canvas, 'current_frame', None)
-
-        # Use frame-specific tracking if we have frame information
-        if current_animation is not None and current_frame is not None:
-            self.handler.editor.canvas_operation_tracker.add_frame_pixel_changes(
-                current_animation,
-                current_frame,
-                pixel_changes,  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-            )
-            self.handler.log.debug(
-                'Controller %s: Submitted %s pixel changes for frame %s[%s] undo/redo',
-                controller_id,
-                len(pixel_changes),
-                current_animation,
-                current_frame,
-            )
-        else:
-            # Fall back to global tracking
-            self.handler.editor.canvas_operation_tracker.add_pixel_changes(pixel_changes)  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-            self.handler.log.debug(
-                'Controller %s: Submitted %s pixel changes for global undo/redo',
-                controller_id,
-                len(pixel_changes),
-            )
+        # The drag's pixels are the canvas's current frame's: record them on that frame
+        canvas = self.handler.editor.canvas
+        current_animation = canvas.current_animation
+        current_frame = canvas.current_frame
+        self.handler.editor.canvas_operation_tracker.add_frame_pixel_changes(
+            current_animation,
+            current_frame,
+            pixel_changes,  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
+        )
+        self.handler.log.debug(
+            'Controller %s: Submitted %s pixel changes for frame %s[%s] undo/redo',
+            controller_id,
+            len(pixel_changes),
+            current_animation,
+            current_frame,
+        )
 
     # ------------------------------------------------------------------
     # Painting and erasing
@@ -267,9 +251,11 @@ class CanvasOperations:
                 return
 
         # Get the old color BEFORE changing the pixel for undo functionality
-        old_color = self._get_canvas_pixel_color(position.position[0], position.position[1])
-        if old_color is None:
-            old_color = (0, 0, 0)
+        # The position was checked above, so the canvas has a pixel there
+        old_color = required(
+            self._get_canvas_pixel_color(position.position[0], position.position[1]),
+            what='the color of the pixel being painted',
+        )
 
         # Paint at the position
         self._set_canvas_pixel(position.position[0], position.position[1], current_color)
@@ -429,13 +415,11 @@ class CanvasOperations:
 
         # Clamp to canvas bounds, in canvas pixels: width/height are the canvas's on-screen
         # size, pixel_width times larger (BUGS.md #97)
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            pixels_across = getattr(self.handler.editor.canvas, 'pixels_across', 32)
-            pixels_tall = getattr(self.handler.editor.canvas, 'pixels_tall', 32)
-            new_position = (
-                max(0, min(pixels_across - 1, new_position[0])),
-                max(0, min(pixels_tall - 1, new_position[1])),
-            )
+        canvas = self.handler.editor.canvas
+        new_position = (
+            max(0, min(canvas.pixels_across - 1, new_position[0])),
+            max(0, min(canvas.pixels_tall - 1, new_position[1])),
+        )
 
         # Track controller position change for undo/redo (only if position actually changed and not
         # in continuous movement)
@@ -444,7 +428,6 @@ class CanvasOperations:
             # The editor's flag, not the handler's, which nothing sets (BUGS.md #178 item 22)
             and not getattr(self.handler.editor, 'applying_undo_redo', False)
             and not self._is_controller_in_continuous_movement(controller_id)
-            and hasattr(self.handler.editor, 'controller_position_operation_tracker')
         ):
             # Get current mode for context
             current_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
@@ -550,36 +533,32 @@ class CanvasOperations:
         controller_id: int,
     ) -> None:
         """Stop continuous canvas movement."""
-        if (
-            hasattr(self.handler, 'canvas_continuous_movements')
-            and controller_id in self.handler.canvas_continuous_movements
-        ):
+        if controller_id in self.handler.canvas_continuous_movements:
             # Track the final position change for undo/redo
-            if hasattr(self.handler.editor, 'controller_position_operation_tracker'):
-                # Get the starting position from the movement data
-                movement_data = self.handler.canvas_continuous_movements[controller_id]
-                start_position = (movement_data.get('start_x', 0), movement_data.get('start_y', 0))
+            # Get the starting position from the movement data
+            movement_data = self.handler.canvas_continuous_movements[controller_id]
+            start_position = (movement_data.get('start_x', 0), movement_data.get('start_y', 0))
 
-                # Get current position
-                current_position = self.handler.editor.mode_switcher.get_controller_position(
+            # Get current position
+            current_position = self.handler.editor.mode_switcher.get_controller_position(
+                controller_id,
+            )
+            current_pos = current_position.position if current_position else (0, 0)
+
+            # Only track if position actually changed
+            if start_position != current_pos:
+                current_mode = self.handler.editor.mode_switcher.get_controller_mode(
                     controller_id,
                 )
-                current_pos = current_position.position if current_position else (0, 0)
+                mode_str = current_mode.value if current_mode else None
 
-                # Only track if position actually changed
-                if start_position != current_pos:
-                    current_mode = self.handler.editor.mode_switcher.get_controller_mode(
-                        controller_id,
-                    )
-                    mode_str = current_mode.value if current_mode else None
-
-                    self.handler.editor.controller_position_operation_tracker.add_controller_position_change(
-                        controller_id,
-                        start_position,
-                        current_pos,
-                        mode_str,
-                        mode_str,
-                    )
+                self.handler.editor.controller_position_operation_tracker.add_controller_position_change(
+                    controller_id,
+                    start_position,
+                    current_pos,
+                    mode_str,
+                    mode_str,
+                )
 
             del self.handler.canvas_continuous_movements[controller_id]
             self.handler.log.debug(
@@ -589,9 +568,6 @@ class CanvasOperations:
 
     def update_canvas_continuous_movements(self) -> None:
         """Update continuous canvas movements with acceleration."""
-        if not hasattr(self.handler, 'canvas_continuous_movements'):
-            return
-
         current_time = clock.elapsed_seconds()
 
         for controller_id, movement_data in list(self.handler.canvas_continuous_movements.items()):
@@ -695,23 +671,18 @@ class CanvasOperations:
             pixel_y = start_y
 
             # Clamp coordinates to canvas bounds
-            if canvas_width > 0:
-                pixel_x = max(0, min(pixel_x, canvas_width - 1))
-            if canvas_height > 0:
-                pixel_y = max(0, min(pixel_y, canvas_height - 1))
+            pixel_x = max(0, min(pixel_x, canvas_width - 1))
+            pixel_y = max(0, min(pixel_y, canvas_height - 1))
 
             self._paint_and_track_pixel(controller_id, pixel_x, pixel_y, current_color)
 
         # Force canvas redraw
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.request_redraw()
+        self.handler.editor.canvas.request_redraw()
 
         # Update controller position to the end of the line (clamped to canvas bounds)
         end_x = start_x + distance
-        if canvas_width > 0:
-            end_x = max(0, min(end_x, canvas_width - 1))
-        if canvas_height > 0:
-            start_y = max(0, min(start_y, canvas_height - 1))
+        end_x = max(0, min(end_x, canvas_width - 1))
+        start_y = max(0, min(start_y, canvas_height - 1))
 
         self.handler.editor.mode_switcher.save_controller_position(
             controller_id,
@@ -771,23 +742,18 @@ class CanvasOperations:
             pixel_x = start_x
 
             # Clamp coordinates to canvas bounds
-            if canvas_width > 0:
-                pixel_x = max(0, min(pixel_x, canvas_width - 1))
-            if canvas_height > 0:
-                pixel_y = max(0, min(pixel_y, canvas_height - 1))
+            pixel_x = max(0, min(pixel_x, canvas_width - 1))
+            pixel_y = max(0, min(pixel_y, canvas_height - 1))
 
             self._paint_and_track_pixel(controller_id, pixel_x, pixel_y, current_color)
 
         # Force canvas redraw
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            self.handler.editor.canvas.request_redraw()
+        self.handler.editor.canvas.request_redraw()
 
         # Update controller position to the end of the line (clamped to canvas bounds)
         end_y = start_y + distance
-        if canvas_width > 0:
-            start_x = max(0, min(start_x, canvas_width - 1))
-        if canvas_height > 0:
-            end_y = max(0, min(end_y, canvas_height - 1))
+        start_x = max(0, min(start_x, canvas_width - 1))
+        end_y = max(0, min(end_y, canvas_height - 1))
 
         self.handler.editor.mode_switcher.save_controller_position(
             controller_id,
@@ -804,15 +770,11 @@ class CanvasOperations:
         """Get the canvas dimensions.
 
         Returns:
-            Tuple of (width, height), or (0, 0) if no canvas is available.
+            Tuple of (width, height), in canvas pixels.
 
         """
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            return (
-                getattr(self.handler.editor.canvas, 'pixels_across', 0),
-                getattr(self.handler.editor.canvas, 'pixels_tall', 0),
-            )
-        return (0, 0)
+        canvas = self.handler.editor.canvas
+        return (canvas.pixels_across, canvas.pixels_tall)
 
     def _paint_and_track_pixel(
         self,
@@ -896,16 +858,13 @@ class CanvasOperations:
         start_x, start_y = position.position
 
         # Get canvas dimensions for boundary checking
-        canvas_width = 0
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            canvas_width = getattr(self.handler.editor.canvas, 'pixels_across', 0)
+        canvas_width = self.handler.editor.canvas.pixels_across
 
         # Calculate new position
         end_x = start_x + distance
 
         # Clamp to canvas bounds
-        if canvas_width > 0:
-            end_x = max(0, min(end_x, canvas_width - 1))
+        end_x = max(0, min(end_x, canvas_width - 1))
 
         # Update controller position
         self.handler.editor.mode_switcher.save_controller_position(
@@ -945,16 +904,13 @@ class CanvasOperations:
         start_x, start_y = position.position
 
         # Get canvas dimensions for boundary checking
-        canvas_height = 0
-        if hasattr(self.handler.editor, 'canvas') and self.handler.editor.canvas:
-            canvas_height = getattr(self.handler.editor.canvas, 'pixels_tall', 0)
+        canvas_height = self.handler.editor.canvas.pixels_tall
 
         # Calculate new position
         end_y = start_y + distance
 
         # Clamp to canvas bounds
-        if canvas_height > 0:
-            end_y = max(0, min(end_y, canvas_height - 1))
+        end_y = max(0, min(end_y, canvas_height - 1))
 
         # Update controller position
         self.handler.editor.mode_switcher.save_controller_position(
