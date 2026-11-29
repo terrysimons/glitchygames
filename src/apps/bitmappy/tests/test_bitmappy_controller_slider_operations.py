@@ -1,23 +1,30 @@
 """Tests for src/apps/bitmappy/src/bitmappy/controllers/slider_operations.py.
 
 The slider delegate moves a controller between the R, G and B slider modes and adjusts the
-slider of its mode, once or continuously with acceleration. These tests drive it through a
-real ControllerEventHandler and ModeSwitcher with stand-in sliders, and check the slider
-values, the slider events sent to the editor and the modes that result.
+slider of its mode, once or continuously with acceleration. These tests drive the real editor's
+handler, sliders and color well, and check the slider values, the slider events the editor
+receives and the modes that result.
 """
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING
 
 import pytest
 
-from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import MultiControllerManager
-from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
+from bitmappy.controllers.modes import ControllerMode
+from bitmappy.editor import BitmapEditorScene
 from glitchygames.sources import advance_frame_clock
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bitmappy.controllers.event_handler import ControllerEventHandler
+
 CONTROLLER_ID = 0
+# Every slider and the color well start here, so a test sees which slider moved
+STARTING_CHANNEL_VALUE = 100
 
 
 @pytest.fixture(autouse=True)
@@ -26,34 +33,26 @@ def fresh_controller_manager(mocker):
     mocker.patch.object(MultiControllerManager, '_instance', None)
 
 
-class FakeSlider:
-    """A slider holding only its value."""
+@pytest.fixture
+def slider_events(mocker) -> Callable[[], list[tuple[str, int]]]:
+    """Watch the slider events the editor receives (the real handler still runs).
 
-    def __init__(self, *, value: int) -> None:
-        """Start at ``value``."""
-        self.value = value
+    Returns:
+        A function giving the (channel, value) of each event so far, oldest first.
 
+    """
+    on_slider_event = mocker.spy(BitmapEditorScene, 'on_slider_event')
 
-class FakeEditor:
-    """The parts of the editor the slider delegate reads."""
+    def received() -> list[tuple[str, int]]:
+        return [(call.args[2].name, call.args[2].value) for call in on_slider_event.call_args_list]
 
-    def __init__(self) -> None:
-        """Make an editor with all four sliders at 100."""
-        self.mode_switcher = ModeSwitcher()
-        self.multi_controller_manager = MultiControllerManager()
-        self.alpha_slider = FakeSlider(value=100)
-        self.red_slider = FakeSlider(value=100)
-        self.green_slider = FakeSlider(value=100)
-        self.blue_slider = FakeSlider(value=100)
-        self.slider_events: list[tuple[str, int]] = []
-
-    def on_slider_event(self, event: Any, trigger: Any) -> None:
-        """Record the slider event the delegate sends (it updates the color well)."""
-        self.slider_events.append((trigger.name, trigger.value))
+    return received
 
 
-def _make_handler(*, mode: ControllerMode | None = ControllerMode.R_SLIDER):
-    """Build a handler over a FakeEditor with one controller in ``mode``.
+def _make_handler(
+    *, mode: ControllerMode | None = ControllerMode.R_SLIDER
+) -> tuple[ControllerEventHandler, BitmapEditorScene]:
+    """Build a real editor, its color all 100, with one controller in ``mode``.
 
     Args:
         mode: The controller's mode, or None to leave it unregistered.
@@ -62,11 +61,16 @@ def _make_handler(*, mode: ControllerMode | None = ControllerMode.R_SLIDER):
         The (handler, editor) pair.
 
     """
-    editor = FakeEditor()
-    handler = ControllerEventHandler(editor=editor)  # type: ignore[arg-type]
+    editor = BitmapEditorScene(options={})
+    editor.apply_color(
+        red=STARTING_CHANNEL_VALUE,
+        green=STARTING_CHANNEL_VALUE,
+        blue=STARTING_CHANNEL_VALUE,
+        alpha=STARTING_CHANNEL_VALUE,
+    )
     if mode is not None:
         editor.mode_switcher.register_controller(CONTROLLER_ID, mode)
-    return handler, editor
+    return editor.controller_handler, editor
 
 
 class TestHandleSliderModeNavigation:
@@ -140,14 +144,16 @@ class TestSliderAdjustValue:
             (ControllerMode.B_SLIDER, 'blue_slider', 'B'),
         ],
     )
-    def test_adjusts_the_slider_of_the_mode(self, mode, slider_attribute, slider_name):
+    def test_adjusts_the_slider_of_the_mode(
+        self, slider_events, mode, slider_attribute, slider_name
+    ):
         """Only the mode's slider changes, and the editor gets its slider event."""
         handler, editor = _make_handler(mode=mode)
 
         handler.slider._slider_adjust_value(CONTROLLER_ID, 5)
 
         assert getattr(editor, slider_attribute).value == 105
-        assert editor.slider_events == [(slider_name, 105)]
+        assert slider_events() == [(slider_name, 105)]
         untouched = {'alpha_slider', 'red_slider', 'green_slider', 'blue_slider'} - {
             slider_attribute
         }
@@ -163,13 +169,13 @@ class TestSliderAdjustValue:
         assert editor.red_slider.value == expected_value
 
     @pytest.mark.parametrize('mode', [ControllerMode.CANVAS, None])
-    def test_a_controller_outside_the_slider_modes_changes_nothing(self, mode):
+    def test_a_controller_outside_the_slider_modes_changes_nothing(self, slider_events, mode):
         """Canvas mode or no mode: no slider changes and no event is sent."""
         handler, editor = _make_handler(mode=mode)
 
         handler.slider._slider_adjust_value(CONTROLLER_ID, 5)
 
-        assert editor.slider_events == []
+        assert slider_events() == []
         assert editor.red_slider.value == 100
 
 
@@ -204,7 +210,7 @@ class TestContinuousSliderAdjustment:
 
         assert handler.slider_continuous_adjustments == {}
 
-    def test_update_waits_for_the_interval(self):
+    def test_update_waits_for_the_interval(self, slider_events):
         """Before the first interval (0.15 s at level 0) the slider does not change again."""
         handler, editor = _make_handler()
         handler.slider.start_slider_continuous_adjustment(CONTROLLER_ID, 1)
@@ -213,7 +219,7 @@ class TestContinuousSliderAdjustment:
         handler.slider.update_slider_continuous_adjustments()
 
         assert editor.red_slider.value == 101
-        assert editor.slider_events == [('R', 101)]
+        assert slider_events() == [('R', 101)]
 
     @pytest.mark.parametrize(
         ('held_seconds', 'expected_level', 'expected_step'),
@@ -221,6 +227,7 @@ class TestContinuousSliderAdjustment:
     )
     def test_update_accelerates_the_longer_the_dpad_is_held(
         self,
+        slider_events,
         held_seconds,
         expected_level,
         expected_step,
@@ -235,7 +242,7 @@ class TestContinuousSliderAdjustment:
         adjustment_data = handler.slider_continuous_adjustments[CONTROLLER_ID]
         assert adjustment_data['acceleration_level'] == expected_level
         assert editor.red_slider.value == 101 + expected_step
-        assert editor.slider_events == [('R', 101), ('R', 101 + expected_step)]
+        assert slider_events() == [('R', 101), ('R', 101 + expected_step)]
 
     def test_update_caps_the_step_at_eight(self):
         """A shoulder-held adjustment of 8 never steps more than 8, however accelerated."""
@@ -247,7 +254,7 @@ class TestContinuousSliderAdjustment:
 
         assert editor.red_slider.value == 100 - 8 - 8
 
-    def test_update_outside_slider_mode_does_not_change_the_color(self):
+    def test_update_outside_slider_mode_does_not_change_the_color(self, slider_events):
         """A controller that left the slider modes mid-hold changes no slider or color well."""
         handler, editor = _make_handler()
         handler.slider.start_slider_continuous_adjustment(CONTROLLER_ID, 1)
@@ -260,18 +267,18 @@ class TestContinuousSliderAdjustment:
         handler.slider.update_slider_continuous_adjustments()
 
         assert editor.red_slider.value == 101
-        assert editor.slider_events == [('R', 101)]
+        assert slider_events() == [('R', 101)]
 
 
 class TestSliderPreviousAndNext:
     """The D-pad slider previous/next hooks are kept for compatibility and change nothing."""
 
     @pytest.mark.parametrize('method_name', ['_slider_previous', '_slider_next'])
-    def test_changes_nothing(self, method_name):
+    def test_changes_nothing(self, slider_events, method_name):
         """L2/R2 switch sliders now, so these leave the mode and sliders alone."""
         handler, editor = _make_handler(mode=ControllerMode.G_SLIDER)
 
         getattr(handler.slider, method_name)(CONTROLLER_ID)
 
         assert editor.mode_switcher.get_controller_mode(CONTROLLER_ID) == ControllerMode.G_SLIDER
-        assert editor.slider_events == []
+        assert slider_events() == []
