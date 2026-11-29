@@ -2,25 +2,27 @@
 
 The ControllerEventHandler routes controller and joystick events to the mode strategies,
 switches modes from the triggers, and delegates to its canvas, slider, indicator and film
-strip helpers. These tests drive a real handler over a stand-in editor with a real
-ModeSwitcher and MultiControllerManager, and the frame's input snapshot.
+strip helpers. These tests drive the real editor's handler, with its own ModeSwitcher,
+MultiControllerManager and undo history, and the frame's input snapshot.
 """
 
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
-from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import (
     ControllerInfo,
     ControllerStatus,
     MultiControllerManager,
 )
-from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
+from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
+from bitmappy.editor import BitmapEditorScene
+from bitmappy.history.commands import ControllerModeCommand
 from glitchygames.events import (
     ControllerAxisEvent,
     ControllerButtonEvent,
@@ -31,6 +33,9 @@ from glitchygames.events import (
 )
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sources import advance_frame_clock
+
+if TYPE_CHECKING:
+    from bitmappy.controllers.event_handler import ControllerEventHandler
 
 CONTROLLER_ID = 0
 INSTANCE_ID = 12
@@ -43,63 +48,36 @@ def fresh_controller_manager(mocker):
     mocker.patch.object(MultiControllerManager, '_instance', None)
 
 
-class FakeModeChangeTracker:
-    """Records the controller mode changes submitted for undo."""
-
-    def __init__(self) -> None:
-        """Start with nothing submitted."""
-        self.mode_changes: list[tuple[int, str, str]] = []
-
-    def add_controller_mode_change(self, controller_id: int, old_mode: str, new_mode: str) -> None:
-        """Record one mode change."""
-        self.mode_changes.append((controller_id, old_mode, new_mode))
-
-
-class FakeEditor:
-    """The parts of the editor the controller event handler reaches."""
-
-    def __init__(self) -> None:
-        """Make an editor with a mode switcher, a controller manager and no selections."""
-        self.mode_switcher = ModeSwitcher()
-        self.multi_controller_manager = MultiControllerManager()
-        # A scan just happened, so scan_for_controllers() reuses the known controllers
-        # instead of enumerating real devices
-        self.multi_controller_manager.last_scan_time = 0.0
-        self.controller_selections: dict[int, ControllerSelection] = {}
-        self.controller_position_operation_tracker = FakeModeChangeTracker()
-        self.selected_frame_visible = True
-        self.undo_count = 0
-
-    def handle_undo(self) -> None:
-        """Count undo requests."""
-        self.undo_count += 1
-
-    @staticmethod
-    def frames_by_animation() -> dict[str, list[object]]:
-        """No sprite is open: no frames for a controller's selection to follow.
-
-        Returns:
-            dict[str, list[object]]: Empty.
-
-        """
-        return {}
-
-
-def _make_handler() -> tuple[ControllerEventHandler, FakeEditor]:
-    """Build a handler over a FakeEditor whose mode switcher hands out strategies.
+def _make_handler() -> tuple[ControllerEventHandler, BitmapEditorScene]:
+    """Build a real editor and return its controller handler with it.
 
     Returns:
         The (handler, editor) pair.
 
     """
-    editor = FakeEditor()
-    handler = ControllerEventHandler(editor=editor)  # type: ignore[arg-type]
-    editor.mode_switcher.set_handler(handler)
-    return handler, editor
+    editor = BitmapEditorScene(options={})
+    # A scan just happened, so scan_for_controllers() reuses the known controllers instead of
+    # enumerating real devices
+    editor.multi_controller_manager.last_scan_time = 0.0
+    return editor.controller_handler, editor
+
+
+def _mode_changes(editor: BitmapEditorScene) -> list[tuple[int, str, str]]:
+    """Return the controller mode changes in the editor's undo history, oldest first.
+
+    Returns:
+        (controller id, old mode, new mode) for each.
+
+    """
+    return [
+        (command.controller_id, command.old_mode, command.new_mode)
+        for command in editor.undo_redo_manager.undo_stack
+        if isinstance(command, ControllerModeCommand)
+    ]
 
 
 def _connect_controller(
-    editor: FakeEditor,
+    editor: BitmapEditorScene,
     *,
     status: ControllerStatus = ControllerStatus.CONNECTED,
     assigned: bool = False,
@@ -275,9 +253,10 @@ class TestOnControllerButtonDownEvent:
         assert editor.controller_selections == {}
         assert editor.multi_controller_manager.assigned_controllers == {}
 
-    def test_the_first_press_assigns_and_reaches_the_strategy(self):
+    def test_the_first_press_assigns_and_reaches_the_strategy(self, mocker):
         """A connected controller is assigned on its first press and the press is handled."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         controller_info = _connect_controller(editor)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
@@ -292,11 +271,12 @@ class TestOnControllerButtonDownEvent:
         assert editor.multi_controller_manager.assigned_controllers == {INSTANCE_ID: CONTROLLER_ID}
         assert controller_info.status == ControllerStatus.ASSIGNED
         assert editor.controller_selections[CONTROLLER_ID].instance_id == INSTANCE_ID
-        assert editor.undo_count == 1
+        assert handle_undo.call_count == 1
 
-    def test_an_existing_selection_is_kept(self):
+    def test_an_existing_selection_is_kept(self, mocker):
         """An assigned controller keeps its selection and its activity is updated."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor, status=ControllerStatus.ACTIVE, assigned=True)
         existing_selection = ControllerSelection(
             controller_id=CONTROLLER_ID,
@@ -316,7 +296,7 @@ class TestOnControllerButtonDownEvent:
 
         assert editor.controller_selections[CONTROLLER_ID] is existing_selection
         assert existing_selection.state.last_update_time == pytest.approx(0.5)
-        assert editor.undo_count == 1
+        assert handle_undo.call_count == 1
 
     def test_an_assigned_controller_without_a_selection_gets_one(self):
         """An assigned controller that lost its selection gets a new one."""
@@ -334,9 +314,10 @@ class TestOnControllerButtonDownEvent:
 
         assert editor.controller_selections[CONTROLLER_ID].controller_id == CONTROLLER_ID
 
-    def test_a_known_but_unassigned_controller_is_ignored(self):
+    def test_a_known_but_unassigned_controller_is_ignored(self, mocker):
         """A controller that is neither connected-and-new nor assigned does nothing."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor, status=ControllerStatus.ACTIVE)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
 
@@ -349,11 +330,12 @@ class TestOnControllerButtonDownEvent:
         )
 
         assert editor.controller_selections == {}
-        assert editor.undo_count == 0
+        assert handle_undo.call_count == 0
 
-    def test_a_controller_without_a_mode_skips_the_press(self):
+    def test_a_controller_without_a_mode_skips_the_press(self, mocker):
         """No mode registered means no strategy, so the press is skipped."""
         handler, editor = _make_handler()
+        handle_undo = mocker.spy(editor, 'handle_undo')
         _connect_controller(editor)
 
         handler.on_controller_button_down_event(
@@ -365,7 +347,7 @@ class TestOnControllerButtonDownEvent:
         )
 
         assert CONTROLLER_ID in editor.controller_selections
-        assert editor.undo_count == 0
+        assert handle_undo.call_count == 0
 
 
 class TestOnControllerButtonUpEvent:
@@ -409,7 +391,6 @@ class TestOnControllerButtonUpEvent:
         _connect_controller(editor, assigned=True)
         editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.CANVAS)
         handler.canvas_continuous_movements[CONTROLLER_ID] = {'start_x': 0, 'start_y': 0}
-        del editor.controller_position_operation_tracker
 
         handler.on_controller_button_up_event(
             ControllerButtonEvent(
@@ -581,7 +562,7 @@ class TestControllerTriggerAxisMotion:
             ),
         )
 
-        assert editor.controller_position_operation_tracker.mode_changes == [
+        assert _mode_changes(editor) == [
             (CONTROLLER_ID, 'film_strip', 'canvas'),
         ]
 
@@ -602,7 +583,7 @@ class TestControllerTriggerAxisMotion:
         )
 
         assert editor.mode_switcher.get_controller_mode(CONTROLLER_ID) == ControllerMode.CANVAS
-        assert editor.controller_position_operation_tracker.mode_changes == []
+        assert _mode_changes(editor) == []
 
     def test_an_unassigned_controller_switches_nothing(self):
         """A trigger from an unassigned instance has no controller id, so nothing changes."""
@@ -636,15 +617,6 @@ class TestControllerTriggerAxisMotion:
 
         assert editor.mode_switcher.controller_modes == {}
 
-    def test_controller_triggers_read_zero_without_a_manager(self):
-        """An editor without a controller manager reads both triggers as released."""
-        handler, editor = _make_handler()
-        del editor.multi_controller_manager
-        _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
-
-        assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
-
     def test_controller_triggers_read_zero_for_an_unknown_instance(self):
         """An instance the manager does not know reads both triggers as released."""
         handler, _editor = _make_handler()
@@ -671,7 +643,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == [
+        assert _mode_changes(editor) == [
             (CONTROLLER_ID, 'film_strip', 'canvas'),
         ]
 
@@ -684,18 +656,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == []
-
-    def test_nothing_is_recorded_without_a_tracker(self):
-        """An editor without a position tracker records nothing."""
-        handler, editor = _make_handler()
-        tracker = editor.controller_position_operation_tracker
-        del editor.controller_position_operation_tracker
-        editor.mode_switcher.register_controller(CONTROLLER_ID, ControllerMode.FILM_STRIP)
-
-        handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
-
-        assert tracker.mode_changes == []
+        assert _mode_changes(editor) == []
 
     def test_nothing_is_recorded_for_an_unregistered_controller(self):
         """A controller without a mode has no old mode to record."""
@@ -703,7 +664,7 @@ class TestTrackControllerModeChange:
 
         handler._track_controller_mode_change(CONTROLLER_ID, ControllerMode.CANVAS)
 
-        assert editor.controller_position_operation_tracker.mode_changes == []
+        assert _mode_changes(editor) == []
 
 
 class TestControllerLookup:
@@ -716,11 +677,3 @@ class TestControllerLookup:
 
         assert handler.find_controller_info(CONTROLLER_ID) is controller_info
         assert handler.find_controller_info(3) is None
-
-    def test_find_controller_info_without_a_manager(self):
-        """An editor without a controller manager finds nothing."""
-        handler, editor = _make_handler()
-        del editor.multi_controller_manager
-
-        assert handler.find_controller_info(CONTROLLER_ID) is None
-        assert handler.is_controller_button_held(CONTROLLER_ID, 0) is False
