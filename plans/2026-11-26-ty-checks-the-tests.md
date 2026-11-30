@@ -447,3 +447,16 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     removed with the `update()` guard only they reached; `text_widgets.py` stays at 100%.
   - The guard: five tests declare their warnings (wrongly typed names, an unavailable clipboard).
   - Checks: 847 passed on dummy and cocoa; `nox -s static-analysis` clean.
+- 2026-11-30, `tests/engine` 28 -> 0, with the warning guard on (`tests/engine/conftest.py`) and
+  off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed: the optional host, AI link, display and parser choices read with `required()`; the
+    engine-construction helper typed as a `Generator`; the scene narrowed before its records are
+    read; the exit-status tests spy on `_shutdown` themselves; `NoArgsGame` a real `Scene`;
+    `pygame._sdl2.controller` imported.
+  - The owner's answers: `FitScreen`'s freeze checked by its declaration; a plain joystick noted
+    at INFO, not warned about on every launch (`events/controller.py`; the guard found it, about
+    30 tests, since the stand-in devices include a plain joystick).
+  - The guard: crashes, refusals, inner-game failures and the rest declared. The no-logging-yet
+    hint test now empties and refills the root handlers in place (a monkeypatch swap brought the
+    guard's handler back after its teardown; the leak check caught it).
+  - Checks: 803 passed on dummy and cocoa; `nox -s static-analysis` clean.
