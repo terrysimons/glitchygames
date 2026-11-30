@@ -2757,19 +2757,38 @@ decided, for the day a live game runs inside another:
 
 ## The engine's own sounds cached once, for every game (the owner, 2026-11-29)
 
-The CRT power-on's sounds are the engine's, not a game's, yet the disk cache keeps a copy in each
-game's folder: a fill of the 12 workspace games wrote the same click (`95f6d999...wav`) 12 times
-(`tests/test_workspace_sound_peaks.py`'s planted run, 2026-11-29). In memory they are already
-once per process (`AudioEngine.engine_sound`, `ENGINE_SOUND_CACHE`). The owner: engine-scoped
-sounds such as the power-on's belong to the engine, cached once and reused by every game.
+The owner: what the engine owns is cached once and reused, so later runs and other games never
+compile shared sounds again at boot; the CRT power-on's are the first, not the only ones (UI,
+pause screen, transitions, the console as the engine gains sounds). Today the disk cache keeps
+each in every game's folder; in memory they are already once per process
+(`AudioEngine.engine_sound`, `ENGINE_SOUND_CACHE`).
 
-- Why it is per game today: the owner's 2026-11-15 decision (`audio/disk_cache.py` docstring,
-  rule 1): one folder per game, so a game's limit and pruning touch only its own files; the
-  engine's own sounds were accepted as about 0.5 MB per game. That reason still holds for game
-  sounds; only the engine's move.
-- Shape to settle: an engine folder beside the games' (`<root>/engine/sounds/<render version>/`),
-  its own limit and pruning; `engine_sound` reads and writes it; `cache_inventory` (`inventory`,
-  `clear`, `verify`, `fill`) and the `sound-cache-*` tools list and clear it; a fill writes it once
-  per run instead of once per game; the sound-peaks test reads it.
-- Tests: two games' fills write the power-on's files once; a game's prune never removes them; a
-  render version change ignores the old engine folder as it does a game's.
+- Measured 2026-11-29 (a `sound-cache-fill` of the 12 workspace games): 113 files, 47 distinct
+  sounds. The 6 CRT sounds (403 KiB) are in all 12 folders (about 4.4 MB duplicated); the other 41
+  are each one game's, and no sound is shared by some games only. A cold compile of the 6 takes
+  26 ms in a fresh process on the owner's Mac (5 ms warm); a Pi is unmeasured. The gain grows with
+  the sounds the engine owns.
+- Why folders are per game: the owner's 2026-11-15 decision (`audio/disk_cache.py` docstring,
+  rule 1): a game's limit and pruning touch only its own files. It holds for game sounds; only
+  the engine's move.
+- Decisions to keep:
+  - Engine-owned is what engine code requests through `engine_sound`, never game sounds that
+    happen to match: pooling those would undo the per-game limits, and none overlap today.
+  - An engine folder beside the games' (`<root>/engine/sounds/<render version>/`), with its own
+    small limit; no game's prune touches it; `sound-cache-clear --game X` leaves it, a full clear
+    removes it; `cache_inventory` (`inventory`, `verify`, `fill`) lists and fills it, `fill` once
+    per run; `tests/test_workspace_sound_peaks.py` reads it.
+- Risks to cover:
+  - Engine versions: separately installed games can carry different engine builds. A render
+    change without an `AUDIO_RENDER_VERSION` bump would now reach every game, not one. Needs a
+    guard: a test hashing the renders of fixed sounds that fails until the version is bumped
+    (check whether one exists first).
+  - Two games starting at once: same-key writes are already safe (temporary file, rename, write
+    lock), but the refused write's warning ("not written to the disk cache: in use") becomes
+    normal at boot; it should be quiet when another writer holds the same key.
+  - Unchanged: the rate is part of each sound's key (`SoundSpec.sample_rate`), so games at
+    different mixer rates never overwrite each other; the browser has no disk layer; the harness's
+    empty cache root and the `disk_sound_cache` fixture cover the engine folder too.
+- Tests: two games' fills write the engine's files once; a game's prune and a per-game clear leave
+  them; a render version change ignores the old engine folder; a concurrent same-key write logs
+  nothing; the render-hash guard fails on a planted render change.
