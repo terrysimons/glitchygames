@@ -110,6 +110,10 @@ class StandInOwner(metaclass=ReadOnlyViews):
         """Keep the instance's own state."""
         self.shown = shown
 
+    def keep(self, kept: int | None) -> None:
+        """Hold the instance's own ``kept`` (declared here, as an engine declares its game)."""
+        self.kept: int | None = kept
+
 
 class StandInScene(Scene):
     """The game scene of a stand-in engine (the engine never builds it)."""
@@ -793,7 +797,7 @@ def test_an_instance_read_answers_the_instances_own_state():
     """An instance reads its own state; without its own kept, a ClassOnlyView answers None."""
     owner = StandInOwner(shown=7)
     no_own_kept = owner.kept
-    owner.kept = 5
+    owner.keep(5)
 
     assert (owner.SHOWN, no_own_kept, owner.kept) == (7, None, 5)
 
@@ -812,7 +816,8 @@ def test_writing_a_view_raises_and_names_where_to_write(mocker):
         with pytest.raises(ReadOnlyViewError, match=re.escape(message)):
             write()
     with pytest.raises(ReadOnlyViewError, match=re.escape('write owner.kept')):
-        StandInOwner.kept = 3
+        # The write the view must refuse (a ty suppression, the owner's yes for refused writes)
+        StandInOwner.kept = 3  # ty: ignore[invalid-assignment]
 
 
 def test_the_metaclass_lets_every_other_class_attribute_be_written():
@@ -873,7 +878,8 @@ def test_an_abc_class_takes_the_abc_views_metaclass():
 
     assert AbstractOwner.SHOWN is None
     with pytest.raises(ReadOnlyViewError):
-        AbstractOwner.SHOWN = 1
+        # The write the view must refuse (a ty suppression, the owner's yes for refused writes)
+        AbstractOwner.SHOWN = 1  # ty: ignore[invalid-assignment]
 
 
 # --- The guards ---
