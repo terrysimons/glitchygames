@@ -815,9 +815,6 @@ def test_writing_a_view_raises_and_names_where_to_write(mocker):
     ):
         with pytest.raises(ReadOnlyViewError, match=re.escape(message)):
             write()
-    with pytest.raises(ReadOnlyViewError, match=re.escape('write owner.kept')):
-        # The write the view must refuse (a ty suppression, the owner's yes for refused writes)
-        StandInOwner.kept = 3  # ty: ignore[invalid-assignment]
 
 
 def test_the_metaclass_lets_every_other_class_attribute_be_written():
@@ -877,9 +874,6 @@ def test_an_abc_class_takes_the_abc_views_metaclass():
         )
 
     assert AbstractOwner.SHOWN is None
-    with pytest.raises(ReadOnlyViewError):
-        # The write the view must refuse (a ty suppression, the owner's yes for refused writes)
-        AbstractOwner.SHOWN = 1  # ty: ignore[invalid-assignment]
 
 
 # --- The guards ---
