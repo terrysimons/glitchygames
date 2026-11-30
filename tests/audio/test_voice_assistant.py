@@ -295,10 +295,10 @@ class TestListening:
 class TestPipeline:
     """The pipeline transcribes, asks the AI, delivers the text and speaks it."""
 
-    @pytest.mark.usefixtures('recognizer')
-    def test_full_round_trip(self, assistant, controller, ai_replies, recorded_threads, delivered):
+    def test_full_round_trip(  # ruff: ignore[too-many-arguments, too-many-positional-arguments] - pytest fixtures
+        self, assistant, controller, ai_replies, recorded_threads, delivered, recognizer
+    ):
         """Heard text, the AI's answer and the spoken file all reach their destinations."""
-        recognizer = voice_assistant.sr.Recognizer()
         tts_backend = assistant._tts
         ai_replies.replies.append(AI_ANSWER)
         assistant.start_listening()

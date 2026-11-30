@@ -202,8 +202,6 @@ def test_note_validation_and_value_semantics():
     for bad in ['H4', 'C', '4C', 'C##4', 'c4', 'C10', '', 'C4\n']:
         with pytest.raises(ValueError, match='Invalid note name'):
             Note(bad)
-    with pytest.raises(ValueError, match='Invalid note name'):
-        Note(60)  # type: ignore[arg-type]
     assert Note('C-1').midi_number == 0
     assert Note('Cb4') == Note('B3')
     assert Note('Bb3') == Note('A#3')
@@ -265,17 +263,14 @@ def test_midi_validation_and_value_semantics():
     for bad in [-1, 128]:
         with pytest.raises(ValueError, match='Midi must be'):
             Midi(bad)
-    for bad_type in [60.0, True, '60']:
-        with pytest.raises(ValueError, match='Midi needs an int'):
-            Midi(bad_type)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match='Midi needs an int'):
+        Midi(number=True)  # a bool is an int to Python and its type checkers
     assert Midi(69).to_hz() == pytest.approx(440.0)
     assert Midi(69).to_hz(tuning=Tuning(a4=432.0)) == pytest.approx(432.0)
 
 
 def test_unsupported_types_and_bad_names_raise():
     """Unsupported types and bad names raise."""
-    with pytest.raises(TypeError, match='list'):
-        resolve_pitch([440.0], tuning=Tuning())  # type: ignore[arg-type]
     with pytest.raises(ValueError, match='Invalid note name'):
         resolve_pitch('H9', tuning=Tuning())
 

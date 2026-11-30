@@ -1249,7 +1249,9 @@ class TestChannelStateFromTheTable:
         channel.sound = TableChunk('loop')
         unpause = mocker.spy(channel, 'unpause')
 
-        assert channel_state(channel) is ChannelState.PLAYING
+        # TableChannel models SDL's channel table, which no real Channel can be without a mixer
+        # (a ty suppression, the owner's yes 2026-11-29)
+        assert channel_state(channel) is ChannelState.PLAYING  # ty: ignore[invalid-argument-type]
         assert unpause.call_count == live.MAXIMUM_SETTLING_ATTEMPTS
 
     def test_a_channel_that_never_settles_is_read_from_the_table_after_a_bounded_wait(self, mocker):
