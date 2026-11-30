@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, Unpack, override
 
 import pytest
 from pydantic import ValidationError
@@ -35,16 +36,42 @@ from scripts.ai_model_comparison import (
 from glitchygames.ai_console import SYSTEM_PROMPT
 from glitchygames.ai_link import ServiceLocations
 
+if TYPE_CHECKING:
+    from collections.abc import Buffer
 
-def question_with(**fields: Any) -> Question:
+
+class _QuestionChanges(TypedDict, total=False):
+    """A question's fields a test sets: each replaces the filled-in one."""
+
+    name: str
+    state: str
+    kind: str
+    turns: tuple[str, ...]
+    required: tuple[str, ...]
+    forbidden: tuple[str, ...]
+    does_not_know: bool
+    expected_json: dict[str, Any] | None
+    example_answer: str
+
+
+def question_with(**changes: Unpack[_QuestionChanges]) -> Question:
     """Build a question, with whatever a test doesn't care about filled in.
 
     Returns:
         The question.
 
     """
-    defaults = {'name': 'q', 'state': 's', 'kind': 'fact', 'turns': ('?',), 'example_answer': 'x'}
-    return Question(**{**defaults, **fields})
+    return Question(
+        name=changes.get('name', 'q'),
+        state=changes.get('state', 's'),
+        kind=changes.get('kind', 'fact'),
+        turns=changes.get('turns', ('?',)),
+        required=changes.get('required', ()),
+        forbidden=changes.get('forbidden', ()),
+        does_not_know=changes.get('does_not_know', False),
+        expected_json=changes.get('expected_json'),
+        example_answer=changes.get('example_answer', 'x'),
+    )
 
 
 def result_with(
@@ -410,16 +437,18 @@ def test_a_stopped_answer_hangs_up_and_the_server_ends_quietly(chat_server, mock
     assert 'Exception occurred during processing of request' not in capfd.readouterr().err
 
 
-class HungUpWriter:
+class HungUpWriter(io.BufferedIOBase):
     """A response stream whose client has gone: every write raises how the OS says so."""
 
     def __init__(self, error: type[ConnectionError]) -> None:
         """Raise error on every write."""
         self.error = error
 
-    def write(self, data: bytes) -> int:
+    @override
+    def write(self, data: Buffer, /) -> int:
         """Refuse the write as a hung-up client's socket does: raise the error given, always."""
-        raise self.error(data[:0])
+        del data
+        raise self.error
 
 
 @pytest.mark.parametrize(

@@ -7,11 +7,15 @@ import importlib
 import sys
 import types
 from collections import UserDict
+from typing import TYPE_CHECKING
 
 import pytest
 
 from tests import import_failure_state
 from tests.import_failure_state import HOW_TO_READ, collections_report, modules_state_report
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 PACKAGE = 'import_state_probe'
 
@@ -35,20 +39,19 @@ def package(tmp_path, monkeypatch):
         sys.modules.pop(name)
 
 
-def state_of(error: BaseException, **changes) -> str:
-    """Write the state section for an error.
+def state_of(error: BaseException, *, startup_modules: Mapping[str, object] | None = None) -> str:
+    """Write the state section for an error (sys.modules is the startup dictionary unless given).
 
     Returns:
         Its text.
 
     """
-    return modules_state_report(**{
-        'error': error,
-        'traceback_object': error.__traceback__,
-        'startup_modules': sys.modules,
-        'collections_before': gc.get_stats(),
-        **changes,
-    })
+    return modules_state_report(
+        error=error,
+        traceback_object=error.__traceback__,
+        startup_modules=sys.modules if startup_modules is None else startup_modules,
+        collections_before=gc.get_stats(),
+    )
 
 
 def import_failure() -> BaseException:
