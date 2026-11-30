@@ -436,7 +436,12 @@ def test_the_linux_ci_checkout_copies_with_cp_not_tar():
 
 
 class RecordingSession:
-    """Stands in for a nox session: records every command, runs nothing."""
+    """Stands in for a nox session: records every command, runs nothing.
+
+    Passed where the noxfile's helpers declare ``nox.Session``, each call with a ty suppression
+    (the owner's yes, 2026-11-29): nox's Session has no constructor without a session runner, and
+    typing a subclass would copy its three ``run`` overloads.
+    """
 
     def __init__(self, *, posargs: list[str], outputs: dict[str, str] | None = None) -> None:
         """Start with the session's arguments and no commands.
@@ -640,7 +645,7 @@ def test_every_compare_drivers_run_runs_only_the_drawing_tests(configuration_nam
 
     session = RecordingSession(posargs=[])
     noxfile._run_fingerprinted_tests(
-        session,
+        session,  # ty: ignore[invalid-argument-type]
         configuration={
             'name': configuration_name,
             'environment': {'SDL_VIDEODRIVER': configuration_name},
@@ -662,7 +667,7 @@ def test_the_test_sessions_install_stays_built():
     import noxfile
 
     session = RecordingSession(posargs=[])
-    noxfile._install_from_lockfile(session)
+    noxfile._install_from_lockfile(session)  # ty: ignore[invalid-argument-type]
 
     (command,) = session.commands
     assert '--no-editable' in command
@@ -2833,7 +2838,7 @@ def test_compare_drivers_reads_its_options(posargs, expected):
         selection=(),
     )
 
-    options = noxfile._compare_drivers_arguments(RecordingSession(posargs=posargs))
+    options = noxfile._compare_drivers_arguments(RecordingSession(posargs=posargs))  # ty: ignore[invalid-argument-type]
 
     assert options == dataclasses.replace(defaults, **expected)
 
@@ -2844,7 +2849,7 @@ def test_compare_drivers_refuses_a_worker_count_that_is_not_one(posargs):
     import noxfile
 
     with pytest.raises(RuntimeError, match='--workers'):
-        noxfile._compare_drivers_arguments(RecordingSession(posargs=posargs))
+        noxfile._compare_drivers_arguments(RecordingSession(posargs=posargs))  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize('workers', ['4', 'auto'])
@@ -2855,7 +2860,7 @@ def test_each_comparison_run_has_the_workers_asked_for(workers):
     session = RecordingSession(posargs=[])
 
     noxfile._run_fingerprinted_tests(
-        session,
+        session,  # ty: ignore[invalid-argument-type]
         configuration={'name': 'dummy', 'environment': {}, 'runs_in_linux_container': False},
         directory=Path('runs/dummy-1'),
         arguments=[],
@@ -2935,7 +2940,7 @@ def test_a_push_names_the_paths_it_changes(mocker, monkeypatch, from_reference, 
         ),
     )
 
-    paths = noxfile._pushed_paths(RecordingSession(posargs=[]))
+    paths = noxfile._pushed_paths(RecordingSession(posargs=[]))  # ty: ignore[invalid-argument-type]
 
     assert paths == ['docs/a.md', 'plans/b.md']
     assert host_git.call_args_list[-1].args[1:] == ('diff', '--name-only', expected_base, 'b' * 40)
@@ -2948,7 +2953,7 @@ def test_outside_a_push_no_paths_are_known(monkeypatch):
     monkeypatch.delenv('PRE_COMMIT_FROM_REF', raising=False)
     monkeypatch.delenv('PRE_COMMIT_TO_REF', raising=False)
 
-    assert noxfile._pushed_paths(RecordingSession(posargs=[])) is None
+    assert noxfile._pushed_paths(RecordingSession(posargs=[])) is None  # ty: ignore[invalid-argument-type]
 
 
 def test_git_failing_to_name_the_paths_means_the_comparison_runs(mocker, monkeypatch):
@@ -2960,7 +2965,7 @@ def test_git_failing_to_name_the_paths_means_the_comparison_runs(mocker, monkeyp
     monkeypatch.setenv('PRE_COMMIT_TO_REF', 'b' * 40)
     mocker.patch.object(noxfile, '_host_git', side_effect=CommandFailed('no origin/main'))
 
-    assert noxfile._pushed_paths(RecordingSession(posargs=[])) is None
+    assert noxfile._pushed_paths(RecordingSession(posargs=[])) is None  # ty: ignore[invalid-argument-type]
 
 
 @pytest.mark.parametrize(
@@ -2981,7 +2986,7 @@ def test_the_comparison_is_skipped_only_when_no_pushed_path_can_change_a_frame(
 
     mocker.patch.object(noxfile, '_pushed_paths', return_value=paths)
 
-    reason = noxfile._why_no_frame_can_change(RecordingSession(posargs=[]))
+    reason = noxfile._why_no_frame_can_change(RecordingSession(posargs=[]))  # ty: ignore[invalid-argument-type]
 
     assert (reason is not None) is skipped
 

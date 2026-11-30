@@ -69,7 +69,8 @@ def test_a_bundled_demo_is_a_frozen_record(tmp_path):
     )
 
     with pytest.raises(dataclasses.FrozenInstanceError):
-        demo.console_script = 'other'  # type: ignore[misc]
+        # The write the frozen record must refuse (a ty suppression, the owner's yes, 2026-11-29)
+        demo.console_script = 'other'  # type: ignore[misc]  # ty: ignore[invalid-assignment]
 
 
 def test_package_demo_paths_lists_only_recordings_and_leaves_out_bookmarked_copies(tmp_path):
