@@ -92,10 +92,14 @@ EXACT_COLOR_THRESHOLD = (1, 1, 1, 255)
 GHOST_RECORDED_FRAMES = 8
 
 
-class WorldSprite(pygame.sprite.DirtySprite):
+class WorldSprite(RootSprite):
     """A minimal sprite living in world coordinates."""
 
     COORDINATE_SPACE = CoordinateSpace.WORLD
+    # The engine's opt-in sprite attributes, read by name with these same defaults: hidden
+    # (world.py) and the snap mode, any value of which that is not a PixelSnapMode is ignored
+    hidden: bool = False
+    pixel_snap_mode: object = None
 
     def __init__(self, *, world_x: float, world_y: float) -> None:
         """Create the sprite at a world position with a small real surface.
@@ -113,12 +117,6 @@ class WorldSprite(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it.
-
-        On a real display the pointer can move over the test's window (x11 sends the motion).
-        """
 
 
 class ScreenSprite(RootSprite):
@@ -303,7 +301,7 @@ class HiddenOffScreenPlayerScene(OffScreenPlayerScene):
     start_hidden: ClassVar[bool] = True
 
 
-class ScreenPlayerSprite(pygame.sprite.DirtySprite):
+class ScreenPlayerSprite(RootSprite):
     """A screen-space player with no world position, drawn in PLAYER_COLOR."""
 
     def __init__(self) -> None:
@@ -315,12 +313,6 @@ class ScreenPlayerSprite(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it.
-
-        On a real display the pointer can move over the test's window (x11 sends the motion).
-        """
 
 
 class ScreenPlayerScene(Scene):
