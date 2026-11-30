@@ -20,6 +20,7 @@ import pygame
 import pytest
 
 from glitchygames import randomness
+from glitchygames.checks import required
 from glitchygames.randomness import SEED_BITS
 from glitchygames.testing import frame_fingerprints
 from glitchygames.testing.frame_fingerprints import (
@@ -194,7 +195,7 @@ class TestRecordingARun:
         result.assert_outcomes(passed=2, failed=1, skipped=1)
 
         records = read_recorded_frames(directory=directory)
-        size = pygame.display.get_surface().get_size()
+        size = required(pygame.display.get_surface(), what='the display').get_size()
         green = colour_fingerprint(color=GREEN, size=size)
         red = colour_fingerprint(color=RED, size=size)
         blue = colour_fingerprint(color=BLUE, size=size)
@@ -454,7 +455,7 @@ class TestFingerprintDisplay:
 
     def test_the_fingerprint_hashes_the_shown_rgb_bytes(self):
         """Size and digest come from the display's RGB bytes."""
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         display.fill(GREEN)
 
         fingerprint, rgb_bytes = fingerprint_display() or (None, b'')
