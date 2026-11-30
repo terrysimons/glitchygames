@@ -36,6 +36,7 @@ from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+import httpcore2  # httpx2 imports this lazily; eager avoids the sys.modules race on Windows
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
