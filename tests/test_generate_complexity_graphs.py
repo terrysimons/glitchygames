@@ -20,7 +20,6 @@ import weakref
 from typing import TYPE_CHECKING
 
 import pytest
-from mkdocs.config.defaults import MkDocsConfig
 from mkdocs.exceptions import PluginError
 from scripts import generate_complexity_graphs, mkdocs_hooks
 from scripts.generate_complexity_graphs import (
@@ -54,6 +53,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.performance_pages import PLOTLY_JS_URL
 from tests.explorer_site import make_explorer_site
+from tests.mkdocs_config_support import fresh_mkdocs_config
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -796,7 +796,7 @@ def test_the_mkdocs_hook_generates_the_graphs_before_a_deploy(fixture_repository
     mocker.patch.object(performance_script, 'METRICS_DIR', tmp_path / 'metrics')
     mocker.patch.object(performance_script, 'PENDING_LEDGER_PATH', tmp_path / 'pending.jsonl')
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     assert explorer_data(graphs_directory=graphs_directory)['modules'] == [
         'src/glitchygames/branchy.py',
@@ -844,7 +844,7 @@ def test_the_mkdocs_hook_logs_each_graph_stages_start_and_end(mocker, caplog):
     ).return_value.generate_performance_page = mocker.Mock()
     caplog.set_level(logging.INFO, logger=mkdocs_hooks.LOG.name)
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     messages = hook_messages(caplog)
     patterns = [
@@ -869,7 +869,7 @@ def test_a_failed_graph_stage_logs_how_long_it_ran(tmp_path, mocker, caplog):
     caplog.set_level(logging.INFO, logger=mkdocs_hooks.LOG.name)
 
     with pytest.raises(PluginError):
-        mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+        mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     messages = hook_messages(caplog)
     assert re.fullmatch(STAGE_STARTED.format(stage='Complexity graphs'), messages[0])
@@ -905,7 +905,7 @@ def test_the_mkdocs_hook_stops_the_build_when_the_generation_fails(tmp_path, moc
     with pytest.raises(
         PluginError, match='Could not generate the complexity graphs: git rev-parse'
     ):
-        mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+        mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
 
 def local_build_hook(*, mocker, tmp_path: Path, project_root: Path, command: str | None) -> Path:
@@ -948,7 +948,7 @@ def test_a_local_build_writes_the_placeholder_and_measures_nothing(
     generation = mocker.spy(mkdocs_hooks.load_graph_script(), 'generate_complexity_graphs')
     caplog.set_level(logging.INFO, logger=mkdocs_hooks.LOG.name)
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     assert generation.call_count == 0
     # The build's log says why the page has no graphs, and how to get them
@@ -990,7 +990,7 @@ def test_a_local_build_keeps_graphs_generated_from_this_commit(
     generated = explorer_data(graphs_directory=graphs_directory)
     caplog.set_level(logging.INFO, logger=mkdocs_hooks.LOG.name)
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     assert explorer_data(graphs_directory=graphs_directory) == generated
     assert 'placeholder' not in generated
@@ -1010,7 +1010,7 @@ def test_a_local_build_replaces_another_commits_graphs_with_the_placeholder(
         arguments=['commit', '--allow-empty', '--quiet', '-m', 'A third commit'],
     )
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     assert 'placeholder' in explorer_data(graphs_directory=graphs_directory)
     published = {path.name for path in graphs_directory.iterdir()}
@@ -1026,7 +1026,7 @@ def test_the_placeholder_needs_no_repository(tmp_path, mocker):
     )
     performance = mocker.patch.object(mkdocs_hooks, 'generate_performance_graphs')
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     assert 'placeholder' in explorer_data(graphs_directory=graphs_directory)
     performance.assert_called_once_with()
@@ -1043,7 +1043,7 @@ def test_a_placeholder_builds_an_explorer_page_the_hook_accepts(
     graphs_directory = local_build_hook(
         mocker=mocker, tmp_path=tmp_path, project_root=fixture_repository, command='build'
     )
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
     site = make_explorer_site(tmp_path / 'site')
     snippet = (graphs_directory / GRAPHS_SNIPPET_NAME).read_text(encoding='utf-8')
     (site / 'quality' / 'complexity' / 'index.html').write_text(
@@ -1090,7 +1090,7 @@ def test_the_setting_makes_a_local_build_generate(fixture_repository, tmp_path, 
     )
     os.environ[mkdocs_hooks.COMPLEXITY_GRAPHS_VARIABLE] = mkdocs_hooks.COMPLEXITY_GRAPHS_ON
 
-    mkdocs_hooks.on_pre_build(config=MkDocsConfig())
+    mkdocs_hooks.on_pre_build(config=fresh_mkdocs_config())
 
     data = explorer_data(graphs_directory=graphs_directory)
     assert 'placeholder' not in data
@@ -1150,7 +1150,7 @@ def test_the_mkdocs_hook_frees_the_documentation_caches_after_a_build(mocker, tm
     # No browser games built: the hook copies none. The hook also checks the built explorer
     # pages, so the site is one holding them, never the checkout's (a fresh CI checkout has none)
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', tmp_path / 'no games')
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
     module, key = module_with_a_filled_cache(name='griffe._fake_extension')
 
@@ -1167,7 +1167,7 @@ def test_the_mkdocs_hook_leaves_other_modules_caches_alone(mocker, tmp_path):
     # No browser games built: the hook copies none. The hook also checks the built explorer
     # pages, so the site is one holding them, never the checkout's (a fresh CI checkout has none)
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', tmp_path / 'no games')
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
     module, key = module_with_a_filled_cache(name='unrelated_package.lookups')
 

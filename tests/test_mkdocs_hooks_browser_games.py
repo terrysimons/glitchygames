@@ -9,11 +9,11 @@ from __future__ import annotations
 import json
 
 import pytest
-from mkdocs.config.defaults import MkDocsConfig
 from mkdocs.exceptions import PluginError
 from scripts import mkdocs_hooks
 
 from tests.explorer_site import EXPLORER_PAGE_FILES, make_explorer_site
+from tests.mkdocs_config_support import fresh_mkdocs_config
 
 # The commit the docs build from, in these tests, and another one
 HEAD = 'a' * 40
@@ -162,7 +162,7 @@ def test_a_gh_deploy_builds_the_games_afresh_then_publishes_them(tmp_path, mocke
         'build_browser_games',
         side_effect=lambda: make_games_site(games, games=('paddleslap', 'zombies')),
     )
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
 
     mkdocs_hooks.on_post_build(config)
@@ -179,7 +179,7 @@ def test_a_local_build_builds_no_games(tmp_path, mocker, command):
     mocker.patch.object(mkdocs_hooks, 'repository_head_commit', return_value=HEAD)
     mocker.patch.object(mkdocs_hooks.BUILD_STATE, 'command', command)
     build = mocker.patch.object(mkdocs_hooks, 'build_browser_games')
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
 
     mkdocs_hooks.on_post_build(config)
@@ -218,7 +218,7 @@ def test_a_gh_deploy_stops_when_the_fresh_games_are_not_this_commits(tmp_path, m
     mocker.patch.object(mkdocs_hooks, 'repository_head_commit', return_value=HEAD)
     mocker.patch.object(mkdocs_hooks.BUILD_STATE, 'command', 'gh-deploy')
     mocker.patch.object(mkdocs_hooks, 'build_browser_games')
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
 
     with pytest.raises(PluginError, match=f'built from {OTHER_COMMIT}'):
@@ -230,7 +230,7 @@ def test_the_post_build_hook_copies_into_the_configured_site(tmp_path, mocker):
     games = make_games_site(tmp_path / 'games')
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', games)
     mocker.patch.object(mkdocs_hooks, 'repository_head_commit', return_value=HEAD)
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
 
     mkdocs_hooks.on_post_build(config)
@@ -300,7 +300,7 @@ def test_the_post_build_hook_stops_a_build_missing_an_explorers_file(tmp_path, m
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', tmp_path / 'no-games')
     site = make_explorer_site(tmp_path / 'site')
     (site / 'data' / 'requirements.json').unlink()
-    config = MkDocsConfig()
+    config = fresh_mkdocs_config()
     config['site_dir'] = str(site)
 
     with pytest.raises(
