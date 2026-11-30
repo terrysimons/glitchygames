@@ -700,6 +700,7 @@ class TestADefaultPartitionAfterTheDeclaration:
         with pytest.raises(ChannelsHeldError, match=r'channels 0-39.*finish them first'):
             reserve_channels(live_pool=4, library_channels=36, legacy_channels=8)
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.voices', "covers the inner games' channels")
     def test_a_larger_one_with_nothing_held_forgets_the_declaration(self, caplog):
         """The host declares again above it: until then an inner game fails; never silently."""
         declared_mixer()

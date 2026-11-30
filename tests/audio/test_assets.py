@@ -283,6 +283,15 @@ def test_a_bad_v0_recipe_names_the_recipe_and_the_file(tmp_path):
         load_sound_file(path)
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.assets', "unknown field 'recipes.ok.reverb' is ignored"
+)
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.assets', "unknown field 'recipes.ok.tones[0].wobble' is ignored"
+)
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.assets', "unknown table 'sounds' in a version 0 file is ignored"
+)
 def test_a_v0_file_warns_about_unknown_tables_recipe_fields_and_tone_fields_and_still_loads(
     tmp_path, caplog
 ):

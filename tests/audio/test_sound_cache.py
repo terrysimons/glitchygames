@@ -10,6 +10,7 @@ from glitchygames.audio.library import CacheMode, CacheStatistics
 from glitchygames.audio.pitch import Tuning
 from tests.audio.library_support import (
     FIXTURE_SOUNDS,
+    PULSE_CHORD_INSTRUMENT,
     PULSE_INSTRUMENT,
     make_library,
     start_mixer,
@@ -505,7 +506,7 @@ NOISE_INSTRUMENT = Instrument(noise='white', envelope='pluck')
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5'},
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5', 'length': 0.123457},
         {'source': PULSE_INSTRUMENT, 'notes': 'C5:0.0731 E5:0.1179 G5:0.0013'},
-        {'source': PULSE_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3001},
+        {'source': PULSE_CHORD_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3001},
         {'source': NOISE_INSTRUMENT},
         {'source': 'coin'},
         {'source': 'chord_stab'},
@@ -667,7 +668,7 @@ def test_metadata_read_after_a_play_reuses_that_plays_compile(arguments):
     'arguments',
     [
         {'source': PULSE_INSTRUMENT, 'pitch': 'C5'},
-        {'source': PULSE_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3},
+        {'source': PULSE_CHORD_INSTRUMENT, 'chord': ['C4', 'E4', 'G4'], 'length': 0.3},
         {'source': 'coin'},
         {'source': 'crunch_one'},
     ],
@@ -838,6 +839,9 @@ def test_a_lock_another_process_holds_past_the_timeout_means_compile_without_wri
     assert not path.exists()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.disk_cache', 'was not written to the disk cache: in use'
+)
 def test_a_write_the_system_refuses_is_logged_and_the_sound_still_plays(tmp_path, mocker, caplog):
     """Windows will not replace a file another process has open: logged, never raised."""
     import logging

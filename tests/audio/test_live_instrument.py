@@ -679,6 +679,11 @@ class TestStartingALiveSound:
         with pytest.raises(KeyError, match='nowhere'):
             self._engine(pool).sound(self.MOTOR).start(bus='nowhere')
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.audio.engine',
+        'This audio engine has no live voice pool: live sounds are silent',
+    )
     def test_an_engine_with_no_pool_starts_it_silently(self, caplog):
         from glitchygames.audio.engine import AudioEngine
         from glitchygames.audio.voices import ChannelPartition

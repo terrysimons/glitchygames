@@ -368,6 +368,9 @@ def test_a_written_sound_is_told_to_each_observer_once_it_is_in_place(tmp_path: 
     assert told == [(cache.path_for(identity_key=KEY), True)]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.disk_cache', 'was not written to the disk cache: in use'
+)
 def test_a_refused_write_is_told_to_no_observer(tmp_path: Path, mocker: MockerFixture) -> None:
     """Nothing new to keep: a write the system refused flushes nothing."""
     cache = make_cache(tmp_path)

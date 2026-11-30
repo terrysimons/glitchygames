@@ -755,6 +755,7 @@ class TestLiveStreamKeepsItsChunks:
 
         assert stream.held_chunks == ()
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.live', 'was never released')
     def test_a_voice_dropped_while_playing_stops_its_channel_before_letting_go(self, monkeypatch):
         """No one stopped it: its chunks go only once its channel names none of them.
 
@@ -787,6 +788,7 @@ class TestLiveStreamKeepsItsChunks:
             for report in live.take_unreleased_live_stream_reports()
         ] == [('str on channel 0', 2)]
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.live', 'was never released')
     def test_a_voice_dropped_after_the_mixer_quit_lets_go_without_the_mixer(self, monkeypatch):
         """A quit mixer has no table left: the chunks simply go, and nothing raises."""
         unraisable = []
@@ -804,6 +806,7 @@ class TestLiveStreamKeepsItsChunks:
         assert unraisable == []
         assert len(live.take_unreleased_live_stream_reports()) == 1
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.live', 'was never released')
     def test_a_voice_dropped_after_a_mixer_restart_lets_go_without_reading_the_table(
         self, monkeypatch
     ):
@@ -1349,6 +1352,7 @@ class TestChannelStateFromTheTable:
 
         assert stranded.volume == 0.0
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.live', 'was never released')
     def test_a_dropped_stream_with_a_stranded_chunk_frees_its_channel(self):
         stream, channel = self._stream_in('stranded', state=VoiceState.PLAYING)
 

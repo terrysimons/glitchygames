@@ -28,6 +28,7 @@ from glitchygames.engine_context import EngineContext
 from tests.audio.library_support import (
     FIXTURE_SOUNDS,
     FIXTURES,
+    PULSE_CHORD_INSTRUMENT,
     PULSE_INSTRUMENT,
     float_render,
     make_library,
@@ -145,10 +146,13 @@ def test_notes_chords_length_and_transpose_are_part_of_the_identity():
             PULSE_INSTRUMENT, scene_sound_directory=None, notes=[('C5', 0.1), ('E5', 0.1)]
         ),
         lambda: library.sound(
-            PULSE_INSTRUMENT, scene_sound_directory=None, chord=['C4', 'E4', 'G4']
+            PULSE_CHORD_INSTRUMENT, scene_sound_directory=None, chord=['C4', 'E4', 'G4']
         ),
         lambda: library.sound(
-            PULSE_INSTRUMENT, scene_sound_directory=None, chord=['C4', 'E4', 'G4'], transpose=2.0
+            PULSE_CHORD_INSTRUMENT,
+            scene_sound_directory=None,
+            chord=['C4', 'E4', 'G4'],
+            transpose=2.0,
         ),
         lambda: library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, pitch='C5', length=0.1),
     ]
@@ -222,6 +226,9 @@ def test_a_live_sound_starts_and_a_baked_one_plays():
         baked.start()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.audio.library', 'was not got from an audio engine: its plays are silent'
+)
 def test_a_live_sound_no_audio_engine_handed_out_starts_silently(caplog):
     """As play(): its handle answers False, and a warning is logged once per sound."""
     library, _ = make_library()

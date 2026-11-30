@@ -174,6 +174,7 @@ def test_out_of_range_pitches_raise(bad):
         resolve_pitch(bad, tuning=Tuning(), sample_rate=44100)
 
 
+@pytest.mark.expected_log('WARNING', 'game.audio.pitch', 'Hz is outside the supported')
 def test_nyquist_follows_the_sample_rate_and_is_inclusive():
     """Nyquist follows the sample rate and is inclusive."""
     assert resolve_pitch(22050.0, tuning=Tuning(), sample_rate=44100) == 22050.0
@@ -183,6 +184,7 @@ def test_nyquist_follows_the_sample_rate_and_is_inclusive():
         resolve_pitch(15000.0, tuning=Tuning(), sample_rate=22050)
 
 
+@pytest.mark.expected_log('WARNING', 'game.audio.pitch', 'Hz is outside the supported', count=2)
 def test_out_of_range_but_under_nyquist_warns_once_per_value(caplog):
     """Out of range but under nyquist warns once per value."""
     with caplog.at_level(logging.WARNING, logger='game.audio.pitch'):

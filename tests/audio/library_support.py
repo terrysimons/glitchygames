@@ -19,6 +19,9 @@ if TYPE_CHECKING:
     from glitchygames.audio.synth import FloatArray
 
 PULSE_INSTRUMENT = Instrument(wave='square', envelope='pluck')
+# For chords: three full-level notes sum past full scale and clip (spec 6.5 keeps the author's
+# levels), so a chord a test plays for anything but clipping is normalized
+PULSE_CHORD_INSTRUMENT = Instrument(wave='square', envelope='pluck', normalize=True)
 FIXTURE_SOUNDS = Path(__file__).parent / 'fixtures' / 'sounds'
 FIXTURES = Path(__file__).parent / 'fixtures'
 

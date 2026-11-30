@@ -287,6 +287,9 @@ def _channel(samples, channel_index):
 class TestEnableDualSenseSpeaker:
     """enable_dualsense_speaker builds the Linux driver's speaker report and sends it over HID."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.controller', 'hidapi not available — cannot enable DualSense speaker'
+    )
     def test_without_hidapi_returns_false(self, mocker, caplog):
         """No hidapi module, no speaker."""
         mocker.patch.object(controller_audio, 'hidapi', None)
@@ -330,6 +333,7 @@ class TestEnableDualSenseSpeaker:
         assert hid_device.opened_product_ids == [controller_audio.DUALSENSE_EDGE_PRODUCT_ID]
         assert hid_device.written_reports[0][6] == 0x64
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.controller', 'No DualSense found via HID')
     def test_no_dualsense_found_returns_false(self, mocker, caplog):
         """Neither product id opens: nothing is written."""
         hid_device = FakeHidDevice(openable_product_ids=set())
@@ -342,6 +346,9 @@ class TestEnableDualSenseSpeaker:
         assert hid_device.written_reports == []
         assert 'No DualSense found via HID' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.controller', 'Failed to send speaker enable HID report'
+    )
     def test_failed_write_returns_false(self, mocker, caplog):
         """The hidapi write answers -1 for a failed write; the device is still closed."""
         hid_device = FakeHidDevice(
@@ -358,6 +365,9 @@ class TestEnableDualSenseSpeaker:
 
     @pytest.mark.parametrize(
         'write_error', [OSError('device disconnected'), ValueError('not open')]
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.controller', 'Failed to send speaker enable HID report'
     )
     def test_write_that_raises_returns_false_and_closes(self, mocker, caplog, write_error):
         """A write that raises closes the device and only fails the enable (BUGS.md #108)."""
@@ -431,6 +441,9 @@ class TestHapticPresets:
         assert len(samples) == int(controller_audio.DUALSENSE_SAMPLE_RATE * 0.01)
         assert max(abs(sample) for sample in samples) <= int(32767 * 0.4)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.controller', "Unknown haptic preset: 'wobble', falling back to click"
+    )
     def test_unknown_preset_falls_back_to_click(self, caplog):
         """An unknown name logs a warning and gives the click."""
         with caplog.at_level(logging.WARNING, logger='game.audio.controller'):
@@ -526,6 +539,9 @@ class TestControllerAudioConstruction:
         assert audio.playback_device_id == 'speaker'
         enable_speaker.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.controller', 'Failed to send speaker enable HID report'
+    )
     def test_failed_hid_write_keeps_the_controller_audio(self, fake_miniaudio, mocker):
         """A HID write that raises loses only the speaker enable, not the controller's audio."""
         hid_device = FakeHidDevice(
@@ -655,6 +671,7 @@ class TestPlaybackStarters:
         assert dualsense_audio.play_haptic_custom(array.array('h', [1])) is False
         assert recorded_threads == []
 
+    @pytest.mark.expected_log('WARNING', 'game.audio.controller', 'Audio file not found')
     def test_play_file_refuses_a_missing_file(
         self, dualsense_audio, recorded_threads, tmp_path, caplog
     ):
@@ -779,6 +796,9 @@ class TestPlaybackThreads:
         assert left_channel == click + [0] * (300 - len(click))
         assert _channel(played_samples, controller_audio.CHANNEL_SPEAKER) == [5] * 300
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.audio.controller', 'Failed to play audio through controller speaker'
+    )
     def test_file_thread_logs_a_decode_failure(
         self, dualsense_audio, fake_miniaudio, mocker, caplog, tmp_path
     ):
@@ -800,6 +820,7 @@ class TestPlaybackThreads:
 
         play_file.assert_not_called()
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.controller', 'Failed to play haptic effect')
     def test_haptic_thread_logs_a_preset_failure(self, dualsense_audio, mocker, caplog):
         """A failure building the preset is logged at the thread boundary."""
         mocker.patch.object(
@@ -811,6 +832,7 @@ class TestPlaybackThreads:
 
         assert 'Failed to play haptic effect' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.audio.controller', 'Failed to play 4-channel audio')
     def test_4channel_thread_logs_a_device_failure(
         self, dualsense_audio, fake_miniaudio, mocker, caplog
     ):
@@ -861,6 +883,11 @@ class TestFactories:
         assert audio is None
         assert "No audio devices found for controller 'Joy-Con (L)'" in caplog.text
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.audio.controller',
+        "Failed to create controller audio for 'DualSense Wireless Controller'",
+    )
     def test_for_controller_logs_a_constructor_failure(self, fake_miniaudio, mocker, caplog):
         """A device list that fails is logged and gives None."""
         mocker.patch.object(fake_miniaudio, 'Devices', side_effect=RuntimeError('no backend'))
