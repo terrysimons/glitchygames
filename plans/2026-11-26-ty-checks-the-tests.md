@@ -473,3 +473,12 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - The guard: one restart warning declared.
   - Checks: 4169 passed on dummy and cocoa; every user of the settings (7368 tests) passed;
     `nox -s static-analysis` clean.
+- 2026-11-30, `tests/debug` 19 -> 0, with the warning guard on (`tests/debug/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: declared stand-ins in place of attributes set
+    after construction (a focusable `RootSprite`, a raising scene hook, a plain sprite with a
+    physics body, a world sprite with an image); the anchored animated sprite is a
+    `SpawnedSprite`; frame readings built with `dataclasses.replace`; the physics panel gets
+    `load_debug_font()`; whole-pixel mouse positions.
+  - Checks: 204 passed on dummy and cocoa; `nox -s static-analysis` clean.
