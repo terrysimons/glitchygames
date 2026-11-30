@@ -734,6 +734,9 @@ class TestDeleteAnimationDialogScene:
         assert calls == ['confirm']
         assert dialog.scene_manager.active_scene is previous_scene
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.ui.dialogs', "Typed name 'wrong' does not match 'idle'"
+    )
     def test_delete_animation_confirm_non_matching_name(self, previous_scene):
         """Test confirm with non-matching name clears input."""
         calls = []
@@ -884,6 +887,7 @@ class TestDeleteFrameDialogScene:
         assert calls == ['confirm']
         assert dialog.scene_manager.active_scene is previous_scene
 
+    @pytest.mark.expected_log('WARNING', 'game.ui.dialogs', "Typed text 'no' does not match 'YES'")
     def test_delete_frame_confirm_wrong_text(self, previous_scene):
         """Test confirm with wrong text clears input."""
         calls = []

@@ -2201,7 +2201,20 @@ class TestMultiLineTextBoxClipboard:
         assert text_box.selection_start is None
         assert text_box.selection_end is None
 
-    @pytest.mark.parametrize('operation', ['copy', 'paste', 'cut'])
+    @pytest.mark.parametrize(
+        'operation',
+        [
+            pytest.param(
+                'copy', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error copying text')
+            ),
+            pytest.param(
+                'paste', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error pasting text')
+            ),
+            pytest.param(
+                'cut', marks=pytest.mark.expected_log('ERROR', 'game.ui', 'Error cutting text')
+            ),
+        ],
+    )
     def test_an_unavailable_clipboard_keeps_the_text(self, text_box, operation):
         """No clipboard program (headless Linux without xclip/xsel/wl-clipboard): no crash."""
         install_clipboard(clipboard=_UnavailableClipboard())
