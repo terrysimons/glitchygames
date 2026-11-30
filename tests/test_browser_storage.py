@@ -14,7 +14,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import types
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from tests.harness import PROJECT_ROOT
 
@@ -59,6 +59,26 @@ class StandInFileSystem:
         asyncio.get_running_loop().call_soon(callback, self._jsnull)
 
 
+class StandInPyodideFfi(types.ModuleType):
+    """``pyodide.ffi``'s members browser_storage.py uses."""
+
+    create_once_callable: Callable[[Callable[..., Any]], Callable[..., Any]]
+    create_proxy: Callable[[Callable[..., Any]], Callable[..., Any]]
+    jsnull: object
+
+
+class StandInPyodide(types.ModuleType):
+    """``pyodide``, holding its ``ffi``."""
+
+    ffi: StandInPyodideFfi
+
+
+class StandInPyodideJs(types.ModuleType):
+    """``pyodide_js``, holding Emscripten's file system."""
+
+    FS: StandInFileSystem
+
+
 def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, StandInFileSystem]:
     """Load browser/browser_storage.py with Pyodide's modules stood in for.
 
@@ -68,13 +88,13 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     """
     jsnull = object()
     file_system = StandInFileSystem(jsnull=jsnull)
-    pyodide_ffi = types.ModuleType('pyodide.ffi')
+    pyodide_ffi = StandInPyodideFfi('pyodide.ffi')
     pyodide_ffi.create_once_callable = lambda function: function
     pyodide_ffi.create_proxy = lambda function: function
     pyodide_ffi.jsnull = jsnull
-    pyodide = types.ModuleType('pyodide')
+    pyodide = StandInPyodide('pyodide')
     pyodide.ffi = pyodide_ffi
-    pyodide_js = types.ModuleType('pyodide_js')
+    pyodide_js = StandInPyodideJs('pyodide_js')
     pyodide_js.FS = file_system
     mocker.patch.dict(
         'sys.modules',

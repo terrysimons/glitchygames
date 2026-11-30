@@ -2,10 +2,15 @@
 
 import faulthandler
 import sys
+from typing import TYPE_CHECKING
 
 import pytest
 
+from glitchygames.checks import required
 from tests.faulthandler_guard import LEFT_OFF, faulthandler_left_on
+
+if TYPE_CHECKING:
+    from typing import TextIO
 
 
 class LeakingTestError(RuntimeError):
@@ -24,13 +29,22 @@ def turn_it_off_and_raise() -> None:
         raise LeakingTestError
 
 
+def _process_stderr() -> TextIO:
+    """The process's own stderr, which faulthandler writes to (None only without a console).
+
+    Returns:
+        The stream.
+    """
+    return required(sys.__stderr__, what="the process's stderr")
+
+
 @pytest.fixture
 def faulthandler_as_before():
     """Put faulthandler back as it was, on the process's stderr, whatever the test does."""
     was_on = faulthandler.is_enabled()
     yield
     if was_on:
-        faulthandler.enable(file=sys.__stderr__)
+        faulthandler.enable(file=_process_stderr())
     else:
         faulthandler.disable()
 
@@ -38,7 +52,7 @@ def faulthandler_as_before():
 def test_a_test_that_leaves_faulthandler_off_fails_and_it_is_on_again(faulthandler_as_before):
     """The test is told why; the next test on the worker has faulthandler."""
     del faulthandler_as_before
-    faulthandler.enable(file=sys.__stderr__)
+    faulthandler.enable(file=_process_stderr())
 
     with pytest.raises(pytest.fail.Exception) as failure, faulthandler_left_on():
         faulthandler.disable()
@@ -50,11 +64,11 @@ def test_a_test_that_leaves_faulthandler_off_fails_and_it_is_on_again(faulthandl
 def test_a_test_that_leaves_faulthandler_on_passes(faulthandler_as_before):
     """Turning it off and on again inside the test is the test's own business."""
     del faulthandler_as_before
-    faulthandler.enable(file=sys.__stderr__)
+    faulthandler.enable(file=_process_stderr())
 
     with faulthandler_left_on():
         faulthandler.disable()
-        faulthandler.enable(file=sys.__stderr__)
+        faulthandler.enable(file=_process_stderr())
 
     assert faulthandler.is_enabled()
 
@@ -73,7 +87,7 @@ def test_faulthandler_off_before_the_test_stays_off(faulthandler_as_before):
 def test_a_fake_of_faulthandler_still_in_place_is_not_a_leak(faulthandler_as_before, mocker):
     """The process's own state is read, not what a test's fake answers."""
     del faulthandler_as_before
-    faulthandler.enable(file=sys.__stderr__)
+    faulthandler.enable(file=_process_stderr())
 
     with faulthandler_left_on():
         mocker.patch.object(faulthandler, 'is_enabled', return_value=False)
@@ -87,7 +101,7 @@ def test_a_fake_of_faulthandler_still_in_place_is_not_a_leak(faulthandler_as_bef
 def test_an_error_inside_is_raised_with_faulthandler_on_again(faulthandler_as_before):
     """The error is what is told; faulthandler is back for the next test all the same."""
     del faulthandler_as_before
-    faulthandler.enable(file=sys.__stderr__)
+    faulthandler.enable(file=_process_stderr())
 
     with pytest.raises(LeakingTestError):
         turn_it_off_and_raise()
@@ -98,7 +112,7 @@ def test_an_error_inside_is_raised_with_faulthandler_on_again(faulthandler_as_be
 def test_a_process_without_stderr_still_fails_the_test(faulthandler_as_before, mocker):
     """There is nowhere to write a traceback, so faulthandler stays off; the failure is told."""
     del faulthandler_as_before
-    faulthandler.enable(file=sys.__stderr__)
+    faulthandler.enable(file=_process_stderr())
     mocker.patch.object(sys, '__stderr__', None)
 
     with (
