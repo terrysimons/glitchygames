@@ -36,6 +36,7 @@ from glitchygames.audio.voices import (
     STEAL_FADE_MILLISECONDS,
     constant_power_gains,
 )
+from glitchygames.checks import required
 from glitchygames.crt_power_on_sound import BARS_TONE_HZ, SKIP_FADE_MILLISECONDS
 from glitchygames.timing import DEFAULT_TARGET_FPS
 
@@ -107,7 +108,7 @@ def tones_for(case: str) -> tuple[float, ...]:
     return (BUS_FADE_TONE_HZ,)
 
 
-def start(channel: pygame.mixer.Channel, sound: pygame.mixer.Sound | None) -> None:
+def start(channel: pygame.mixer.Channel, sound: pygame.mixer.Sound) -> None:
     """Play a looping sound the way ``VoiceTable._start`` does: play, then the gains.
 
     pygame resets a channel's volume on play, so the table sets the gains after it (impl spec
@@ -121,11 +122,11 @@ def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound
     """Make the mixer calls of ``case`` on the playing channel."""
     if case == STEAL_IMMEDIATE:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
-        start(channel, stealer)
+        start(channel, required(stealer, what='the stealing tone (the steal cases have two)'))
     elif case == STEAL_DELAYED:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
         clock.raw_sleep(FRAME_SECONDS)
-        start(channel, stealer)
+        start(channel, required(stealer, what='the stealing tone (the steal cases have two)'))
     elif case == BUS_FADE:
         # VoiceTable._step_volume_fade with one frame's dt per step, then _apply_gains
         elapsed = 0.0
