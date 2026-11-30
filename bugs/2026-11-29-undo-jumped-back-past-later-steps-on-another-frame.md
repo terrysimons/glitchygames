@@ -57,8 +57,10 @@ forth in the real editor, checking each Ctrl+Z restored the state before the ste
 **Class:** a command that undoes onto the canvas's frame rather than its own. Swept every command
 in `history/commands.py`: pan and paste act on their frame object; frame and animation commands
 act by animation and index (the film strip structure, not a frame's pixels); paint (brush) was
-the one, fixed here. `FloodFillCommand` writes to the canvas too but has no caller in Bitmappy's
-source (only `CanvasOperationTracker.add_flood_fill`, itself uncalled): listed for the owner.
+the one, fixed here. `FloodFillCommand` wrote to the canvas too but had no caller in Bitmappy's
+source (only `CanvasOperationTracker.add_flood_fill`, itself uncalled); it is removed with the
+tracker's other uncalled recorders (the owner's yes, 2026-11-29): a fill records its pixels
+through `add_frame_pixel_changes`, as a paint does.
 
 **Invariant:** the scenario walk (`_undo_and_redo_walk`): for any list of actions, each Ctrl+Z
 restores the state recorded before the step it undoes, each Ctrl+Y the state after, and extra

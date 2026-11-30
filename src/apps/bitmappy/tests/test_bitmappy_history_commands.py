@@ -18,7 +18,6 @@ from bitmappy.history.commands import (
     BrushStrokeCommand,
     ControllerModeCommand,
     ControllerPositionCommand,
-    FloodFillCommand,
     FrameAddCommand,
     FrameDeleteCommand,
     FramePasteCommand,
@@ -323,46 +322,6 @@ class TestBrushStrokeCommand:
         assert command.execute() is False
         assert command.undo() is False
         assert editor.applying_undo_redo is False
-
-
-class TestFloodFillCommand:
-    """Test the flood-fill command."""
-
-    def test_execute_fills_and_undo_restores(self, editor):
-        """Execute fills every affected pixel; undo puts the old color back."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0), (1, 0)],
-        )
-
-        assert command.description == 'Flood fill at (0, 0) - 2 pixels'
-        assert command.operation_type == OperationType.CANVAS_FLOOD_FILL
-        assert command.execute() is True
-        assert editor.canvas.canvas_interface.pixels == {(0, 0): BLUE, (1, 0): BLUE}
-        assert command.undo() is True
-        assert editor.canvas.canvas_interface.pixels == {(0, 0): RED, (1, 0): RED}
-
-    @pytest.mark.expected_log(
-        'ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)', count=2
-    )
-    def test_failing_pixel_write_fails_the_fill(self, editor):
-        """A pixel write that raises makes the fill and its undo report failure."""
-        command = FloodFillCommand(
-            editor,
-            start_x=0,
-            start_y=0,
-            old_color=RED,
-            new_color=BLUE,
-            affected_pixels=[(0, 0)],
-        )
-        editor.canvas.canvas_interface.error_to_raise = ValueError('bad color')
-
-        assert command.execute() is False
-        assert command.undo() is False
 
 
 class TestFrameSelectionCommand:

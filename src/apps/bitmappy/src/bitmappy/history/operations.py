@@ -22,7 +22,6 @@ from .commands import (
     BrushStrokeCommand,
     ControllerModeCommand,
     ControllerPositionCommand,
-    FloodFillCommand,
     FrameAddCommand,
     FrameDeleteCommand,
     FrameReorderCommand,
@@ -68,7 +67,6 @@ class CanvasOperationTracker:
         """
         self.undo_redo_manager = undo_redo_manager
         self.editor = editor
-        self._current_brush_pixels: list[PixelChangeTuple] = []
         LOG.debug('CanvasOperationTracker initialized')
 
     def add_pixel_changes(
@@ -110,72 +108,6 @@ class CanvasOperationTracker:
 
         """
         self.add_pixel_changes([(x, y, old_color, new_color)])
-
-    def start_brush_stroke(self) -> None:
-        """Start tracking a brush stroke (backward-compatible API).
-
-        Call add_pixel_change() to add pixels, then end_brush_stroke() to commit.
-        """
-        self._current_brush_pixels = []
-        LOG.debug('Started brush stroke tracking')
-
-    def add_pixel_change(
-        self,
-        x: int,
-        y: int,
-        old_color: PixelColor,
-        new_color: PixelColor,
-    ) -> None:
-        """Add a pixel to the current brush stroke (backward-compatible API).
-
-        Args:
-            x: X coordinate of the pixel.
-            y: Y coordinate of the pixel.
-            old_color: Previous color of the pixel.
-            new_color: New color of the pixel.
-
-        """
-        self._current_brush_pixels.append((x, y, old_color, new_color))
-        LOG.debug('Added pixel to brush stroke: (%s, %s)', x, y)
-
-    def end_brush_stroke(self) -> None:
-        """End brush stroke and commit to history (backward-compatible API)."""
-        if self._current_brush_pixels:
-            self.add_pixel_changes(self._current_brush_pixels)
-            LOG.debug('Ended brush stroke: %s pixels', len(self._current_brush_pixels))
-            self._current_brush_pixels = []
-        else:
-            LOG.debug('Ended brush stroke with no pixels')
-
-    def add_flood_fill(
-        self,
-        x: int,
-        y: int,
-        old_color: PixelColor,
-        new_color: PixelColor,
-        affected_pixels: Sequence[tuple[int, int]],
-    ) -> None:
-        """Add a flood fill operation.
-
-        Args:
-            x: Starting X coordinate.
-            y: Starting Y coordinate.
-            old_color: Color that was replaced.
-            new_color: Color that was filled.
-            affected_pixels: List of all pixels that were changed.
-
-        """
-        command = FloodFillCommand(
-            editor=self.editor,
-            start_x=x,
-            start_y=y,
-            old_color=old_color,
-            new_color=new_color,
-            affected_pixels=affected_pixels,
-        )
-
-        self.undo_redo_manager.push_command(command)
-        LOG.debug('Tracked flood fill: %s', command.description)
 
     def add_frame_pixel_changes(
         self,
