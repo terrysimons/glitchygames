@@ -21,14 +21,15 @@ from tests.audio.voice_support import (
     FRAME_SECONDS,
     GAME_SCENE,
     OTHER_SCENE,
-    PLAY_DEFAULTS,
     RecordingChannel,
     advance_frames,
     baked_sound,
     calls_named,
     make_table,
+    play,
     start_reserved_mixer,
     unreserved_buses,
+    volumes_set,
 )
 
 ONE_SECOND_SOUND_SECONDS = 1.0
@@ -117,7 +118,7 @@ def test_a_play_takes_the_lowest_free_library_channel_and_sets_its_gains(
     table, channel_calls, one_second_sound
 ):
     """Channel(4).play(sound, loops=0), then set_volume(left, right) after it (impl spec 7.2)."""
-    table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'pan': -1.0}))
+    play(table, one_second_sound, owner=GAME_SCENE, pan=-1.0)
 
     assert [(index, kind) for index, kind, _ in channel_calls] == [
         (4, 'play'),
@@ -126,14 +127,14 @@ def test_a_play_takes_the_lowest_free_library_channel_and_sets_its_gains(
     play_arguments = calls_named(channel_calls, 'play')[0][1]
     assert play_arguments[0] is one_second_sound.mixer_sound()
     assert play_arguments[1] == 0
-    left, right = calls_named(channel_calls, 'set_volume')[0][1]
+    left, right = volumes_set(channel_calls)[0][1]
     assert math.isclose(left, 1.0)
     assert math.isclose(right, 0.0, abs_tol=1e-12)
 
 
 def test_a_looping_play_loops_forever_on_the_device(table, channel_calls, one_second_sound):
     """loop=True plays with loops=-1."""
-    table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'loop': True}))
+    play(table, one_second_sound, owner=GAME_SCENE, loop=True)
 
     assert calls_named(channel_calls, 'play')[0][1][1] == -1
 
@@ -150,8 +151,8 @@ def test_every_play_goes_through_compile_for_play(partition):
     table = make_table(partition, compile_for_play=compile_for_play)
     asked_for = baked_sound(seconds=0.5, name='asked')
 
-    table.play(asked_for, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    table.play(asked_for, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, asked_for, owner=GAME_SCENE)
+    play(table, asked_for, owner=GAME_SCENE)
 
     assert requested == [asked_for, asked_for]
     assert table.is_playing_sound(compiled_sound)
@@ -160,7 +161,7 @@ def test_every_play_goes_through_compile_for_play(partition):
 
 def test_one_sound_played_many_times_is_many_voices(table, one_second_sound):
     """Stopping one play of a sound leaves its other plays alone."""
-    handles = [table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS) for _ in range(3)]
+    handles = [play(table, one_second_sound, owner=GAME_SCENE) for _ in range(3)]
 
     handles[0].stop()
 
@@ -170,12 +171,12 @@ def test_one_sound_played_many_times_is_many_voices(table, one_second_sound):
 
 def test_a_channel_still_fading_on_the_device_is_skipped(table, one_second_sound):
     """A table-free channel whose device is still busy (a fade) is not used (impl spec 7.1)."""
-    first = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    first = play(table, one_second_sound, owner=GAME_SCENE)
     # A five-second fade: the device is still fading when the table's time has run it out
     first.stop(fade=5.0)
     advance_frames(table, count=301)
 
-    second = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    second = play(table, one_second_sound, owner=GAME_SCENE)
 
     assert table.snapshot()[4].state == 'idle'
     assert table.snapshot()[5].state == 'playing'
@@ -185,7 +186,7 @@ def test_a_channel_still_fading_on_the_device_is_skipped(table, one_second_sound
 def test_an_unknown_bus_is_a_key_error(table, one_second_sound):
     """The bus is looked up in the tree."""
     with pytest.raises(KeyError, match='sfx'):
-        table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'sfx'}))
+        play(table, one_second_sound, owner=GAME_SCENE, bus='sfx')
 
 
 @pytest.mark.parametrize(
@@ -195,7 +196,7 @@ def test_an_unknown_bus_is_a_key_error(table, one_second_sound):
 def test_an_invalid_playback_argument_is_a_value_error(table, one_second_sound, argument, value):
     """Volume 0-1, pan -1-1, priority 0-100; the message names the parameter."""
     with pytest.raises(ValueError, match=argument):
-        table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {argument: value}))
+        play(table, one_second_sound, owner=GAME_SCENE, **{argument: value})
 
 
 def test_without_a_mixer_a_play_is_a_silent_handle_and_one_warning(caplog, one_second_sound):
@@ -206,8 +207,8 @@ def test_without_a_mixer_a_play_is_a_silent_handle_and_one_warning(caplog, one_s
     table = make_table(reserve_channels(live_pool=4, library_channels=32, legacy_channels=8))
 
     with caplog.at_level(logging.WARNING, logger='game.audio.voices'):
-        first = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-        second = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+        first = play(table, one_second_sound, owner=GAME_SCENE)
+        second = play(table, one_second_sound, owner=GAME_SCENE)
 
     assert [first.is_playing, second.is_playing, first.stop(), first.set_pan(0.5)] == [
         False,
@@ -224,7 +225,7 @@ def test_a_sound_without_samples_for_the_mixer_is_silent(table):
     uncompiled = baked_sound(seconds=0.5)
     uncompiled.release()
 
-    handle = table.play(uncompiled, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, uncompiled, owner=GAME_SCENE)
 
     assert handle.is_playing is False
 
@@ -243,17 +244,15 @@ def _steal_run():
     sound = baked_sound(seconds=2.0)
     loop_sound = baked_sound(seconds=0.5)
     handles = {
-        'old_low': table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 10})),
-        'new_low': table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 10})),
-        'releasing_high': table.play(
-            loop_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 40, 'loop': True})
-        ),
-        'high': table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 60})),
+        'old_low': play(table, sound, owner=GAME_SCENE, priority=10),
+        'new_low': play(table, sound, owner=GAME_SCENE, priority=10),
+        'releasing_high': play(table, loop_sound, owner=GAME_SCENE, priority=40, loop=True),
+        'high': play(table, sound, owner=GAME_SCENE, priority=60),
     }
     handles['releasing_high'].release()
     order = []
     for label in ('first', 'second', 'third'):
-        handles[label] = table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 50}))
+        handles[label] = play(table, sound, owner=GAME_SCENE, priority=50)
         order.append({name: handle.is_playing for name, handle in handles.items()})
     advance_frames(table, count=1)
     return order, table.counters
@@ -287,11 +286,9 @@ def test_a_play_nothing_can_be_stolen_for_is_dropped_and_counted():
     partition = start_reserved_mixer(live_pool=0, library_channels=2, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    keepers = [
-        table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 90})) for _ in range(2)
-    ]
+    keepers = [play(table, sound, owner=GAME_SCENE, priority=90) for _ in range(2)]
 
-    dropped = table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 20}))
+    dropped = play(table, sound, owner=GAME_SCENE, priority=20)
 
     assert dropped.is_playing is False
     assert dropped.stop() is False
@@ -304,10 +301,10 @@ def test_a_stolen_channel_fades_for_ten_ms_and_the_stealer_starts_next_frame(cha
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    victim = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    victim = play(table, sound, owner=GAME_SCENE)
     channel_calls.clear()
 
-    stealer = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    stealer = play(table, sound, owner=GAME_SCENE)
 
     assert victim.is_playing is False
     assert stealer.is_playing is True
@@ -332,10 +329,10 @@ def test_a_stolen_channel_is_recent_for_ten_frames_then_forgotten():
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=5.0)
-    table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, sound, owner=GAME_SCENE)
     assert table.recently_stolen_channels() == frozenset()
 
-    table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, sound, owner=GAME_SCENE)
 
     assert table.recently_stolen_channels() == frozenset({partition.library[0]})
     advance_frames(table, count=9)
@@ -354,13 +351,13 @@ def test_a_channel_still_fading_in_the_table_is_not_free_whatever_the_device_say
     partition = start_reserved_mixer(live_pool=0, library_channels=2, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    stopped = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    playing = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    stopped = play(table, sound, owner=GAME_SCENE)
+    playing = play(table, sound, owner=GAME_SCENE)
     stopped.stop(fade=0.5)
     pygame.mixer.Channel(0).stop()  # the device finished that fade early
     channel_calls.clear()
 
-    newcomer = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    newcomer = play(table, sound, owner=GAME_SCENE)
 
     assert [playing.is_playing, newcomer.is_playing] == [False, True]
     assert [(index, kind) for index, kind, _ in channel_calls] == [(1, 'fadeout')]
@@ -378,12 +375,12 @@ def test_voices_ended_by_played_time_free_their_channels_while_the_device_still_
     partition = start_reserved_mixer(live_pool=0, library_channels=2, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    ended = [table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS) for _ in range(2)]
+    ended = [play(table, sound, owner=GAME_SCENE) for _ in range(2)]
     advance_frames(table, count=60)
     device_busy = [pygame.mixer.Channel(index).get_busy() for index in (0, 1)]
     channel_calls.clear()
 
-    newcomers = [table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS) for _ in range(2)]
+    newcomers = [play(table, sound, owner=GAME_SCENE) for _ in range(2)]
 
     assert device_busy == [True, True]
     assert [handle.is_playing for handle in ended] == [False, False]
@@ -399,8 +396,8 @@ def test_voices_ended_by_played_time_free_their_channels_while_the_device_still_
 
 def test_stopped_handles_answer_false_at_once_while_the_channel_fades(table, one_second_sound):
     """R31: is_playing is False right after stop() or cancel(); the channel stays fading."""
-    stopped = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    cancelled = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    stopped = play(table, one_second_sound, owner=GAME_SCENE)
+    cancelled = play(table, one_second_sound, owner=GAME_SCENE)
 
     stopped.stop()
     cancelled.cancel()
@@ -416,13 +413,12 @@ def test_a_stealer_its_steal_brings_under_its_reservation_plays_at_once(channel_
     buses['music'].reserved_channels = 1
     table = make_table(partition, buses=buses)
     sound = baked_sound(seconds=1.0)
-    ui_play = PLAY_DEFAULTS | {'bus': 'ui', 'priority': 80}
-    clicks = [table.play(sound, owner=GAME_SCENE, **ui_play) for _ in range(2)]
+    clicks = [play(table, sound, owner=GAME_SCENE, bus='ui', priority=80) for _ in range(2)]
     channel_calls.clear()
 
     # ui is at its reservation and the free channel is music's, so the third click steals the
     # oldest click; ui is then under its reservation and may take the free channel at once
-    third = table.play(sound, owner=GAME_SCENE, **ui_play)
+    third = play(table, sound, owner=GAME_SCENE, bus='ui', priority=80)
 
     assert [clicks[0].is_playing, clicks[1].is_playing, third.is_playing] == [False, True, True]
     assert [(index, kind) for index, kind, _ in channel_calls] == [
@@ -437,18 +433,11 @@ def test_a_stealer_its_steal_brings_under_its_reservation_plays_at_once(channel_
 def test_the_ui_reservation_is_never_starved_by_an_effects_storm(table):
     """100 effects plays at top priority still leave ui (and music) their reserved channels."""
     sound = baked_sound(seconds=1.0)
-    storm = [
-        table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 100}))
-        for _ in range(100)
-    ]
+    storm = [play(table, sound, owner=GAME_SCENE, priority=100) for _ in range(100)]
 
-    click = table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'ui', 'priority': 80}))
-    second_click = table.play(
-        sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'ui', 'priority': 80})
-    )
-    music = table.play(
-        sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'music', 'priority': 90})
-    )
+    click = play(table, sound, owner=GAME_SCENE, bus='ui', priority=80)
+    second_click = play(table, sound, owner=GAME_SCENE, bus='ui', priority=80)
+    music = play(table, sound, owner=GAME_SCENE, bus='music', priority=90)
 
     # 28 voices take the channels left over, 28 more steal them (waiting a frame), then nothing
     # playing is left to steal and the remaining 44 are dropped
@@ -464,12 +453,9 @@ def test_a_voice_on_a_bus_at_its_reservation_is_not_stolen_by_another_bus():
     buses['music'].reserved_channels = 0
     table = make_table(partition, buses=buses)
     sound = baked_sound(seconds=1.0)
-    clicks = [
-        table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'ui', 'priority': 0}))
-        for _ in range(2)
-    ]
+    clicks = [play(table, sound, owner=GAME_SCENE, bus='ui', priority=0) for _ in range(2)]
 
-    effect = table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 100}))
+    effect = play(table, sound, owner=GAME_SCENE, priority=100)
 
     assert effect.is_playing is False
     assert all(handle.is_playing for handle in clicks)
@@ -481,7 +467,7 @@ def test_a_voice_on_a_bus_at_its_reservation_is_not_stolen_by_another_bus():
 
 def test_is_playing_follows_played_time_not_the_device(table, one_second_sound):
     """A one-second voice plays for exactly 60 frames of 1/60 s, whatever the device says."""
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
     pygame.mixer.Channel(4).stop()
 
     advance_frames(table, count=59)
@@ -495,10 +481,10 @@ def test_is_playing_follows_played_time_not_the_device(table, one_second_sound):
 
 def test_a_paused_voice_is_never_reaped_or_reused(table, one_second_sound, channel_calls):
     """Impl spec 7.3: a paused owner's voice keeps its channel and place while it waits."""
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
 
     advance_frames(table, count=300, paused_owners={GAME_SCENE})
-    other = table.play(one_second_sound, owner=OTHER_SCENE, **PLAY_DEFAULTS)
+    other = play(table, one_second_sound, owner=OTHER_SCENE)
 
     assert handle.is_playing
     assert other.slot != handle.slot
@@ -511,10 +497,10 @@ def test_a_paused_voice_is_never_stolen():
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    held = table.play(sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 0}))
+    held = play(table, sound, owner=GAME_SCENE, priority=0)
     advance_frames(table, count=1, paused_owners={GAME_SCENE})
 
-    newcomer = table.play(sound, owner=OTHER_SCENE, **(PLAY_DEFAULTS | {'priority': 100}))
+    newcomer = play(table, sound, owner=OTHER_SCENE, priority=100)
 
     assert held.is_playing is True
     assert newcomer.is_playing is False
@@ -523,7 +509,7 @@ def test_a_paused_voice_is_never_stolen():
 
 def test_a_resumed_voice_plays_out_its_remaining_time(table, one_second_sound, channel_calls):
     """Pause stops the voice's time; resume unpauses the channel and the time goes on."""
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
     advance_frames(table, count=30)
     advance_frames(table, count=100, paused_owners={GAME_SCENE})
 
@@ -543,8 +529,8 @@ def test_silenced_keeps_the_voice_its_generation_and_its_played_time(table, one_
     A silenced frame must not change what the game sees: its handle plays on until its played
     time reaches the sound's length, as in the run that was not silenced.
     """
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    other = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
+    other = play(table, one_second_sound, owner=GAME_SCENE)
     pygame.mixer.Channel(4).stop()
 
     table.silenced(4)
@@ -573,12 +559,12 @@ def _steal_after_one_frame(*, silenced: bool) -> tuple[bool, bool, VoiceCounters
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    first = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    first = play(table, sound, owner=GAME_SCENE)
     if silenced:
         pygame.mixer.Channel(0).stop()
         table.silenced(0)
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
-    second = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    second = play(table, sound, owner=GAME_SCENE)
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
     return first.is_playing, second.is_playing, table.counters
 
@@ -601,8 +587,8 @@ def test_a_silenced_waiting_channel_still_starts_its_play(channel_calls):
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    stolen = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    waiting = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    stolen = play(table, sound, owner=GAME_SCENE)
+    waiting = play(table, sound, owner=GAME_SCENE)
 
     table.silenced(0)
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
@@ -618,15 +604,15 @@ def test_a_silenced_fading_channel_stays_fading_until_its_fade_runs_out_in_frame
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS).stop(fade=0.05)
+    play(table, sound, owner=GAME_SCENE).stop(fade=0.05)
 
     table.silenced(0)
 
     # Still fading for the table, with no voice to steal: the play is dropped, as unsilenced
-    assert table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS).is_playing is False
+    assert play(table, sound, owner=GAME_SCENE).is_playing is False
     assert table.counters.dropped_plays == 1
     advance_frames(table, count=3)
-    assert table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS).is_playing is True
+    assert play(table, sound, owner=GAME_SCENE).is_playing is True
 
 
 @pytest.mark.parametrize('loop', [True, False])
@@ -636,9 +622,7 @@ def test_a_zero_length_sound_is_never_handed_to_the_device(table, channel_calls,
     SDL_mixer's mixing thread can loop forever on, or crash with, a zero-length chunk (an xdist
     worker died on one), so the table never gives the device an empty sound.
     """
-    handle = table.play(
-        baked_sound(seconds=0.0), owner=GAME_SCENE, **(PLAY_DEFAULTS | {'loop': loop})
-    )
+    handle = play(table, baked_sound(seconds=0.0), owner=GAME_SCENE, loop=loop)
 
     assert handle == SoundHandle(slot=-1, generation=-1)
     assert handle.table is table
@@ -662,7 +646,7 @@ def test_owners_are_compared_by_identity_for_stopping_and_pausing(table, one_sec
     """An owner equal to another but not it neither stops nor pauses that owner's voices."""
     owner = _EqualToEveryOwner()
     lookalike = _EqualToEveryOwner()
-    handle = table.play(one_second_sound, owner=owner, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=owner)
 
     table.stop_owner(lookalike)
     advance_frames(table, count=1, paused_owners=[lookalike])
@@ -682,8 +666,8 @@ def test_a_waiting_play_of_a_paused_owner_starts_paused(channel_calls):
     partition = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
     sound = baked_sound(seconds=1.0)
-    table.play(sound, owner=OTHER_SCENE, **PLAY_DEFAULTS)
-    waiting = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, sound, owner=OTHER_SCENE)
+    waiting = play(table, sound, owner=GAME_SCENE)
 
     advance_frames(table, count=100, paused_owners={GAME_SCENE})
 
@@ -699,11 +683,9 @@ def test_stop_owner_fades_its_voices_but_not_persisting_ones(
     table, one_second_sound, channel_calls
 ):
     """Scene clean-up: the owner's voices fade over 50 ms; persist=True voices play on."""
-    scene_voice = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    persisting = table.play(
-        one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'persist': True})
-    )
-    other_scene = table.play(one_second_sound, owner=OTHER_SCENE, **PLAY_DEFAULTS)
+    scene_voice = play(table, one_second_sound, owner=GAME_SCENE)
+    persisting = play(table, one_second_sound, owner=GAME_SCENE, persist=True)
+    other_scene = play(table, one_second_sound, owner=OTHER_SCENE)
 
     table.stop_owner(GAME_SCENE)
 
@@ -721,12 +703,12 @@ def test_stop_owner_fades_its_voices_but_not_persisting_ones(
 def test_close_fades_every_voice_and_refuses_later_plays(table, one_second_sound, channel_calls):
     """Shutdown fades all voices, persisting ones too; plays after close are silent."""
     handles = [
-        table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'persist': True})),
-        table.play(one_second_sound, owner=None, **PLAY_DEFAULTS),
+        play(table, one_second_sound, owner=GAME_SCENE, persist=True),
+        play(table, one_second_sound, owner=None),
     ]
 
     table.close()
-    late = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    late = play(table, one_second_sound, owner=GAME_SCENE)
 
     assert [handle.is_playing for handle in handles] == [False, False]
     assert late.is_playing is False
@@ -736,7 +718,7 @@ def test_close_fades_every_voice_and_refuses_later_plays(table, one_second_sound
 
 def test_is_playing_sound_spares_fading_sounds_from_eviction(table, one_second_sound):
     """The device still reads a fading voice's samples, so the library must not drop them."""
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
     handle.stop(fade=0.05)
 
     fading = table.is_playing_sound(one_second_sound)
@@ -753,15 +735,15 @@ def test_bus_volume_applies_to_playing_channels(partition, channel_calls, one_se
     """A bus change re-applies left/right gains to that bus's playing voices on the next advance."""
     buses = BusTree()
     table = make_table(partition, buses=buses)
-    table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'volume': 0.8}))
-    table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'ui'}))
+    play(table, one_second_sound, owner=GAME_SCENE, volume=0.8)
+    play(table, one_second_sound, owner=GAME_SCENE, bus='ui')
     channel_calls.clear()
 
     buses['effects'].volume = 0.5
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
 
-    volume_calls = calls_named(channel_calls, 'set_volume')
+    volume_calls = volumes_set(channel_calls)
     assert [index for index, _ in volume_calls] == [4, 5]
     expected = constant_power_gains(pan=0.0, gain=0.8 * 0.5)
     assert all(map(math.isclose, volume_calls[0][1], expected, strict=True))
@@ -773,14 +755,14 @@ def test_solo_mutes_non_soloed_siblings_on_the_device(partition, channel_calls, 
     """Soloing ui sets the effects voice's gains to zero."""
     buses = BusTree()
     table = make_table(partition, buses=buses)
-    table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    table.play(one_second_sound, owner=GAME_SCENE, **(PLAY_DEFAULTS | {'bus': 'ui'}))
+    play(table, one_second_sound, owner=GAME_SCENE)
+    play(table, one_second_sound, owner=GAME_SCENE, bus='ui')
     channel_calls.clear()
 
     buses['ui'].solo = True
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
 
-    gains = dict(calls_named(channel_calls, 'set_volume'))
+    gains = dict(volumes_set(channel_calls))
     assert gains[4] == (0.0, 0.0)
     assert math.isclose(gains[5][0], math.sqrt(0.5))
 
@@ -789,7 +771,7 @@ def test_a_bus_change_reaches_a_paused_voice_too(partition, channel_calls, one_s
     """A held voice resumes at the bus's new gain: the change reaches its paused channel."""
     buses = BusTree()
     table = make_table(partition, buses=buses)
-    table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, one_second_sound, owner=GAME_SCENE)
     advance_frames(table, count=1, paused_owners={GAME_SCENE})
     channel_calls.clear()
 
@@ -801,7 +783,7 @@ def test_a_bus_change_reaches_a_paused_voice_too(partition, channel_calls, one_s
 
 def test_silencing_an_idle_library_channel_changes_nothing(table, one_second_sound):
     """The silencer stops every channel; an idle one keeps its generation, so handles hold."""
-    handle = table.play(one_second_sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    handle = play(table, one_second_sound, owner=GAME_SCENE)
 
     table.silenced(5)
 
@@ -822,11 +804,9 @@ def _play_every_kind_of_mixer_call(table, *, buses) -> list[tuple[object, ...]]:
     Returns:
         Per frame, what the game sees: each handle's ``is_playing``, the counters and the voices.
     """
-    looping = table.play(
-        baked_sound(seconds=0.25), owner=GAME_SCENE, **(PLAY_DEFAULTS | {'loop': True})
-    )
-    short = table.play(baked_sound(seconds=0.1), owner=GAME_SCENE, **PLAY_DEFAULTS)
-    held = table.play(baked_sound(seconds=1.0), owner=OTHER_SCENE, **PLAY_DEFAULTS)
+    looping = play(table, baked_sound(seconds=0.25), owner=GAME_SCENE, loop=True)
+    short = play(table, baked_sound(seconds=0.1), owner=GAME_SCENE)
+    held = play(table, baked_sound(seconds=1.0), owner=OTHER_SCENE)
     handles = [looping, short, held]
     seen: list[tuple[object, ...]] = []
     for frame in range(40):
@@ -841,11 +821,9 @@ def _play_every_kind_of_mixer_call(table, *, buses) -> list[tuple[object, ...]]:
             held.stop()
         elif frame == 8:
             handles.extend([
-                table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS),
-                table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS),
-                table.play(
-                    baked_sound(seconds=1.0), owner=GAME_SCENE, **(PLAY_DEFAULTS | {'priority': 0})
-                ),
+                play(table, baked_sound(seconds=1.0), owner=GAME_SCENE),
+                play(table, baked_sound(seconds=1.0), owner=GAME_SCENE),
+                play(table, baked_sound(seconds=1.0), owner=GAME_SCENE, priority=0),
             ])
         elif frame == 12:
             handles[3].stop(fade=0.02)
@@ -904,12 +882,10 @@ def test_a_silent_contexts_table_reads_every_channel_as_idle():
     with context.active():
         set_audible(audible=False)
         silent_table = make_table(partition, buses=unreserved_buses())
-        silent_handle = silent_table.play(
-            baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS
-        )
+        silent_handle = play(silent_table, baked_sound(seconds=1.0), owner=GAME_SCENE)
         silent_snapshot = silent_table.snapshot()
     heard_table = make_table(partition, buses=unreserved_buses())
-    heard_handle = heard_table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
+    heard_handle = play(heard_table, baked_sound(seconds=1.0), owner=GAME_SCENE)
     heard_snapshot = heard_table.snapshot()
     pygame.mixer.stop()
 
@@ -929,7 +905,7 @@ def test_a_heard_voice_plays_on_while_a_silent_context_plays_on_its_channel(chan
     """Review Focus 1: a silent table's plays, steals and stops on the heard voice's channel."""
     partition = start_reserved_mixer(live_pool=0, library_channels=2, legacy_channels=8)
     heard_table = make_table(partition, buses=unreserved_buses())
-    heard_handle = heard_table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
+    heard_handle = play(heard_table, baked_sound(seconds=1.0), owner=GAME_SCENE)
     heard_channel = pygame.mixer.Channel(partition.library[0])
     heard_mixer_sound = heard_channel.get_sound()
     channel_calls.clear()
@@ -938,8 +914,7 @@ def test_a_heard_voice_plays_on_while_a_silent_context_plays_on_its_channel(chan
         set_audible(audible=False)
         silent_table = make_table(partition, buses=unreserved_buses())
         silent_handles = [
-            silent_table.play(baked_sound(seconds=2.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
-            for _ in range(3)
+            play(silent_table, baked_sound(seconds=2.0), owner=GAME_SCENE) for _ in range(3)
         ]
         advance_frames(silent_table, count=2, paused_owners={GAME_SCENE})
         advance_frames(silent_table, count=2)
@@ -970,13 +945,11 @@ def test_going_silent_fades_the_heard_channels_within_fifty_ms_and_then_leaves_t
     context = EngineContext(name='tile')
     with context.active():
         table = make_table(partition, buses=unreserved_buses())
-        playing = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
-        held = table.play(baked_sound(seconds=1.0), owner=OTHER_SCENE, **PLAY_DEFAULTS)
-        long_fade = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
-        short_fade = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
-        released = table.play(
-            baked_sound(seconds=1.0), owner=GAME_SCENE, **(PLAY_DEFAULTS | {'loop': True})
-        )
+        playing = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
+        held = play(table, baked_sound(seconds=1.0), owner=OTHER_SCENE)
+        long_fade = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
+        short_fade = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
+        released = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE, loop=True)
         advance_frames(table, count=1, paused_owners={OTHER_SCENE})
         long_fade.stop(fade=2.0)
         short_fade.stop(fade=0.02)
@@ -1009,13 +982,13 @@ def test_going_audible_again_starts_nothing_already_under_way(channel_calls):
     with context.active():
         set_audible(audible=False)
         table = make_table(partition, buses=unreserved_buses())
-        under_way = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
+        under_way = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
         set_audible(audible=True)
         advance_frames(table, count=2, paused_owners={GAME_SCENE})
         advance_frames(table, count=1)
         under_way.set_pan(0.5)
         calls_for_the_voice_under_way = list(channel_calls)
-        heard = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
+        heard = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
 
     assert calls_for_the_voice_under_way == []
     assert under_way.is_playing is True
@@ -1030,8 +1003,8 @@ def test_going_silent_leaves_idle_and_briefly_fading_channels_alone(channel_call
     table.fade_out_of_the_mixer(fade_seconds=0.05)
     idle_calls = list(channel_calls)
     sound = baked_sound(seconds=1.0)
-    table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
-    waiting = table.play(sound, owner=GAME_SCENE, **PLAY_DEFAULTS)
+    play(table, sound, owner=GAME_SCENE)
+    waiting = play(table, sound, owner=GAME_SCENE)
     channel_calls.clear()
 
     table.fade_out_of_the_mixer(fade_seconds=0.05)
@@ -1045,8 +1018,8 @@ def test_going_silent_leaves_a_silenced_channel_alone(channel_calls):
     """A channel the silencer stopped is no longer the context's sound: no fade, no stop."""
     partition = start_reserved_mixer(live_pool=0, library_channels=2, legacy_channels=8)
     table = make_table(partition, buses=unreserved_buses())
-    silenced = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
-    sounding = table.play(baked_sound(seconds=1.0), owner=GAME_SCENE, **PLAY_DEFAULTS)
+    silenced = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
+    sounding = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
     table.silenced(partition.library[silenced.slot])
     channel_calls.clear()
 
