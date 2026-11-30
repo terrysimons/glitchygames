@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Iterable, Sequence
+    from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
 import pygame
 
@@ -349,7 +349,7 @@ def extract_pixel_colors(
 
 def is_pixel_transparent(
     char: str,
-    color_map: dict[str, tuple[int, ...]],
+    color_map: Mapping[str, tuple[int, ...]],
 ) -> bool:
     """Check if a pixel character represents a transparent pixel.
 
@@ -433,7 +433,7 @@ def compute_bounding_box_from_pixels(
 
 def compute_bounding_box(
     pixel_lines: list[str],
-    color_map: dict[str, tuple[int, ...]],
+    color_map: Mapping[str, tuple[int, ...]],
 ) -> dict[str, int] | None:
     """Compute the smallest bounding box enclosing all opaque pixels.
 

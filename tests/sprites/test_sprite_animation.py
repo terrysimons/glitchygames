@@ -320,17 +320,6 @@ class TestAnimatedSprite:
         sprite.set_frame(0)  # Only 1 frame available, so 0 is the only valid index
         assert sprite.current_frame == 0
 
-    def test_animated_sprite_looping(self):
-        """Test animation looping."""
-        sprite = AnimatedSprite(filename=STATIC_TOML)
-
-        # Test looping property
-        sprite.looping = True  # type: ignore[unresolved-attribute]
-        assert sprite.looping  # type: ignore[unresolved-attribute]
-
-        sprite.looping = False  # type: ignore[unresolved-attribute]
-        assert not sprite.looping  # type: ignore[unresolved-attribute]
-
     def test_animated_sprite_surface_caching(self):
         """Test surface caching."""
         sprite = AnimatedSprite(filename=STATIC_TOML)

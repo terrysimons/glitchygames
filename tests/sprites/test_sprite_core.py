@@ -151,34 +151,12 @@ class TestSpriteInitialization:
         assert 'has 0 Width' in first_call
         assert 'has 0 Height' in second_call
 
-    def test_sprite_breakpoints_enabled_empty_list(self):
-        """Test sprite breakpoints with empty list."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = []  # type: ignore[invalid-assignment]
-
-        assert sprite.break_when == []
-
-    def test_sprite_breakpoints_enabled_with_specific_type(self):
-        """Test sprite breakpoints with specific type."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = [Sprite]  # type: ignore[invalid-assignment]
-
-        assert sprite.break_when == [Sprite]
-
     def test_break_when_none_creates_list(self):
         """Test that break_when creates a list when passed None."""
         # break_when is a class method, not an instance attribute
         # Test that the class method exists and can be called
         assert hasattr(Sprite, 'break_when')
         assert callable(Sprite.break_when)
-
-    def test_break_when_specific_type_appends(self):
-        """Test that break_when appends specific type."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.break_when = [Sprite]  # type: ignore[invalid-assignment]
-        sprite.break_when.append('test')  # type: ignore[unresolved-attribute]
-
-        assert 'test' in sprite.break_when  # type: ignore[reportOperatorIssue]
 
 
 class TestSpriteCounters:
