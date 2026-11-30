@@ -333,3 +333,30 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - `src/apps/bitmappy/tests` is off ty's exclude list (the owner's yes, 2026-11-29:
     `"!src/apps/bitmappy/tests/"` in `[tool.ty]`): the repository's `ty check` reports a planted
     error there. Step 2 is done; next, the later folder steps.
+- 2026-11-29, step 4: `tests/audio` 483 -> 0, with the warning guard on (`tests/audio/conftest.py`),
+  and off ty's exclude list (the owner's yes, 2026-11-29).
+  - Re-including a `tests/` folder takes two lines in `[tool.ty]`: its path in `src.include` and
+    its `!` exception in `exclude`. The exception alone leaves it unchecked (a planted error went
+    unreported until `tests/audio` was in `include` too; `tests/events` and `tests/scenes` have
+    both).
+  - Fixed: `PLAY_DEFAULTS` (a plain dict spread into `VoiceTable.play`, 335 findings in
+    `test_voices.py`) became `voice_support.play`, its changes an `Unpack`'d `TypedDict`, as are
+    the live motor's and both `_voice` helpers'; `WatchedChannel` and `HeldChannel` subclass
+    `pygame.mixer.Channel`; `CostlyAudio` is a real `AudioEngine` with its `sound` spied; refused
+    mixes, baked instruments and identity requests are parametrized calls; optional samples,
+    chunks, specs and partitions are read with `required()`.
+  - The owner's answers: `Note(60)`, `Midi(60.0)`, `Midi('60')` and `glide='wobbly'` removed with
+    the guard branches only they reached (`Midi(True)` stays: a bool is an int);
+    `resolve_pitch([440.0])` removed (`test_assets.py`'s list pitch covers that path); one ty
+    suppression for `TableChannel`, one ruff suppression for a six-fixture test.
+  - The guard: 52 tests declare the warnings they set out to reach. Three guard rules (the owner):
+    `count=None` for property-based tests (the render fuzz's clips vary with collection order);
+    the engine's start-up options record allowed and not counted; a `--headless` restart of the
+    harness's pygame (native runs only) allowed and counted in the summary.
+  - Clipping: chords clipped only in test inputs (a full-level C-E-G peaks at about 2.3; spec 6.5
+    keeps the author's levels). Tests not about clipping now play chords that fit;
+    `tests/test_workspace_sound_peaks.py` holds every game's declared and power-on sounds within
+    full scale (0 of 113 clip; a planted loud click fails it in all 12 games). The engine's own
+    sounds kept once per game is a to-do (plans/future-work.md, the owner's call).
+  - Checks: `tests/audio` passes on the dummy and cocoa drivers (3441 passed); the whole suite
+    39,899 passed; `nox -s static-analysis` clean.
