@@ -8,6 +8,7 @@ from glitchygames.engine.game_engine import startup_options_block
 from glitchygames.testing.expected_logs import (
     MACHINE_AUDIO_RECORDS,
     ExpectedLog,
+    headless_restart_records,
     machine_records,
     problems_with,
 )
@@ -194,6 +195,44 @@ def test_a_record_like_the_options_one_from_another_logger_or_level_is_still_a_p
     records = [
         _record(level=logging.CRITICAL, logger='game.tools', message=message),
         _record(level=logging.WARNING, logger='game.engine', message=message),
+    ]
+
+    assert len(problems_with(records=records, expected=[])) == len(records)
+
+
+# What the engine logs when a --headless run finds pygame started on a native driver
+# (engine/game_engine.py, _enter_headless_mode), as the test harness starts it on a native run
+HEADLESS_RESTART_MESSAGE = (
+    '--headless: pygame was started before the engine; restarting the display (video driver '
+    "'cocoa') and the mixer (audio driver 'coreaudio'; kept: 44100 Hz, size -16, 2 output "
+    'channels, 8 mixing channels) on the dummy drivers'
+)
+
+
+def test_an_undeclared_headless_restart_is_allowed_and_counted():
+    """On a native run every --headless engine restarts the harness's pygame: allowed, counted."""
+    records = [_record(logger='game.engine', message=HEADLESS_RESTART_MESSAGE)]
+
+    assert problems_with(records=records, expected=[]) == []
+    assert headless_restart_records(records=records, expected=[]) == records
+    assert machine_records(records=records, expected=[]) == []
+
+
+def test_a_declared_headless_restart_is_held_to_its_count():
+    """A test of the restart declares it; it counts, and is not extra."""
+    record = _record(logger='game.engine', message=HEADLESS_RESTART_MESSAGE)
+    declared = _declared('pygame was started before the engine', logger='game.engine')
+
+    assert problems_with(records=[record], expected=[declared]) == []
+    assert headless_restart_records(records=[record], expected=[declared]) == []
+    assert len(problems_with(records=[], expected=[declared])) == 1
+
+
+def test_a_record_like_the_headless_restart_from_another_logger_or_level_is_still_a_problem():
+    """Only the engine's own record is allowed."""
+    records = [
+        _record(logger='game.tools', message=HEADLESS_RESTART_MESSAGE),
+        _record(level=logging.ERROR, logger='game.engine', message=HEADLESS_RESTART_MESSAGE),
     ]
 
     assert len(problems_with(records=records, expected=[])) == len(records)

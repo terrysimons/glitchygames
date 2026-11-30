@@ -32,7 +32,10 @@ audio does not start (``MACHINE_AUDIO_RECORDS``; CoreAudio on a busy Mac, a head
 no device). A test that does not declare one is not failed for it: the record is still logged,
 and the run's summary counts every such record allowed, so a run where audio did not start says
 so. A test that declares one (one that stops the mixer on purpose) is held to its count as
-usual. The engine's start-up options record (``ENGINE_START_RECORDS``: CRITICAL, so it always
+usual. A ``--headless`` engine on a native run restarts the pygame the harness started on the native
+drivers, with one warning (``HEADLESS_RESTART_RECORDS``): allowed undeclared and counted in the
+summary the same way, held to its count when declared. The engine's start-up options record
+(``ENGINE_START_RECORDS``: CRITICAL, so it always
 shows, on every start by design) is allowed too, and not counted: it is no sign of a problem.
 Folders with the guard: Bitmappy's tests
 (``src/apps/bitmappy/tests``), ``tests/events``, ``tests/scenes`` and ``tests/audio``
@@ -128,13 +131,40 @@ MACHINE_AUDIO_RECORDS: tuple[ExpectedLog, ...] = (
 ENGINE_START_RECORDS: tuple[ExpectedLog, ...] = (
     ExpectedLog(level='CRITICAL', logger='game.engine', message_piece='(secrets redacted):'),
 )
-# The test report property that counts a test's allowed machine records, summed for the summary
+# The warning a --headless engine logs when pygame already runs on other drivers
+# (engine/game_engine.py, _enter_headless_mode). In a test that is the harness's doing: it starts
+# pygame before every engine, on the native drivers in a native run (the owner, 2026-11-29)
+HEADLESS_RESTART_RECORDS: tuple[ExpectedLog, ...] = (
+    ExpectedLog(
+        level='WARNING',
+        logger='game.engine',
+        message_piece='--headless: pygame was started before the engine',
+    ),
+)
+# The test report properties that count a test's allowed records, summed for the summary
 MACHINE_RECORDS_PROPERTY = 'expected_logs_machine_records'
+HEADLESS_RESTARTS_PROPERTY = 'expected_logs_headless_restarts'
 
 
 def _describe(record: logging.LogRecord) -> str:
     first_line = record.getMessage().split('\n', 1)[0]
     return f'{record.levelname} {record.name}: {first_line}'
+
+
+def _undeclared_of(
+    *,
+    records: Iterable[logging.LogRecord],
+    expected: Iterable[ExpectedLog],
+    allowed: Iterable[ExpectedLog],
+) -> list[logging.LogRecord]:
+    declarations = list(expected)
+    allowed_records = list(allowed)
+    return [
+        record
+        for record in records
+        if not any(declaration.matches(record) for declaration in declarations)
+        and any(allowed_record.matches(record) for allowed_record in allowed_records)
+    ]
 
 
 def machine_records(
@@ -146,13 +176,19 @@ def machine_records(
         list[logging.LogRecord]: The records ``problems_with`` allows.
 
     """
-    declarations = list(expected)
-    return [
-        record
-        for record in records
-        if not any(declaration.matches(record) for declaration in declarations)
-        and any(machine.matches(record) for machine in MACHINE_AUDIO_RECORDS)
-    ]
+    return _undeclared_of(records=records, expected=expected, allowed=MACHINE_AUDIO_RECORDS)
+
+
+def headless_restart_records(
+    *, records: Iterable[logging.LogRecord], expected: Iterable[ExpectedLog]
+) -> list[logging.LogRecord]:
+    """Return the records no declaration describes that are a --headless engine's restart.
+
+    Returns:
+        list[logging.LogRecord]: The records ``problems_with`` allows.
+
+    """
+    return _undeclared_of(records=records, expected=expected, allowed=HEADLESS_RESTART_RECORDS)
 
 
 def problems_with(
@@ -161,8 +197,9 @@ def problems_with(
     """Return one line per record no declaration describes and per declaration not met exactly.
 
     A record no declaration describes that comes from the machine's audio
-    (``MACHINE_AUDIO_RECORDS``) or is the engine's start-up options (``ENGINE_START_RECORDS``) is
-    allowed. A declaration of count None is met by any number of records.
+    (``MACHINE_AUDIO_RECORDS``), is a --headless engine's restart (``HEADLESS_RESTART_RECORDS``)
+    or is the engine's start-up options (``ENGINE_START_RECORDS``) is allowed. A declaration of
+    count None is met by any number of records.
 
     Returns:
         list[str]: The problems (empty when the records are exactly the declared ones).
@@ -178,7 +215,7 @@ def problems_with(
             index for index, declaration in enumerate(by_specificity) if declaration.matches(record)
         ]
         if not matching:
-            allowed = (*MACHINE_AUDIO_RECORDS, *ENGINE_START_RECORDS)
+            allowed = (*MACHINE_AUDIO_RECORDS, *HEADLESS_RESTART_RECORDS, *ENGINE_START_RECORDS)
             if not any(allowed_record.matches(record) for allowed_record in allowed):
                 lines.append(f'undeclared: {_describe(record)}')
             continue
@@ -202,20 +239,30 @@ def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line('markers', MARKER_HELP)
 
 
-def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
-    """Say how many records from the machine's audio the guard allowed, when there were any."""
-    allowed = sum(
+def _allowed_count(terminalreporter: pytest.TerminalReporter, *, property_name: str) -> int:
+    return sum(
         int(value)
         for reports in terminalreporter.stats.values()
         for report in reports
         if getattr(report, 'when', None) == 'teardown'
         for name, value in getattr(report, 'user_properties', ())
-        if name == MACHINE_RECORDS_PROPERTY
+        if name == property_name
     )
-    if allowed:
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    """Say how many allowed records the guard counted, for each kind there were any of."""
+    machine = _allowed_count(terminalreporter, property_name=MACHINE_RECORDS_PROPERTY)
+    if machine:
         terminalreporter.write_line(
-            f"expected_logs: {allowed} warnings from the machine's audio allowed "
+            f"expected_logs: {machine} warnings from the machine's audio allowed "
             '(the audio device did not start on this run)'
+        )
+    restarts = _allowed_count(terminalreporter, property_name=HEADLESS_RESTARTS_PROPERTY)
+    if restarts:
+        terminalreporter.write_line(
+            f"expected_logs: {restarts} --headless restarts of the harness's pygame allowed "
+            '(a native run)'
         )
 
 
@@ -248,9 +295,15 @@ def only_declared_warnings(test: pytest.Item) -> Generator[None]:
         )
         for marker in test.iter_markers(MARKER_NAME)
     ]
-    allowed = machine_records(records=handler.records, expected=expected)
-    if allowed:
-        test.user_properties.append((MACHINE_RECORDS_PROPERTY, len(allowed)))
+    for property_name, allowed in (
+        (MACHINE_RECORDS_PROPERTY, machine_records(records=handler.records, expected=expected)),
+        (
+            HEADLESS_RESTARTS_PROPERTY,
+            headless_restart_records(records=handler.records, expected=expected),
+        ),
+    ):
+        if allowed:
+            test.user_properties.append((property_name, len(allowed)))
     problems = problems_with(records=handler.records, expected=expected)
     if problems:
         pytest.fail('Logged warnings differ from the declared ones:\n' + '\n'.join(problems))
