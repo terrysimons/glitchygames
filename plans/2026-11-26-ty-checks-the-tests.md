@@ -422,3 +422,18 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `ReplayOptions` given a bad and an unknown option (refusals real untyped input reaches).
   - The guard: 73 tests declare their warnings, all error paths.
   - Checks: 908 passed on dummy and cocoa; `nox -s static-analysis` clean.
+- 2026-11-29, `tests/sprites` 71 -> 0, with the warning guard on (`tests/sprites/conftest.py`) and
+  off ty's exclude list (the owner's yes; a planted error is reported).
+  - The owner's answers: four hollow tests removed (a `looping` attribute the sprite lacks; three
+    `break_when` overwrites), coverage unchanged; `is_pixel_transparent` and `compute_bounding_box`
+    take a read-only `Mapping` (25 findings); `Sprite.on_quit_event` calling a `terminate` a plain
+    sprite lacks is a to-do (plans/future-work.md), tested through a declared subclass.
+  - Fixed: dead `_current_animation` setup removed (`next_animation` reads the frame manager); the
+    hitbox opt-out is a subclass declaring `TRIM_TRANSPARENT_HITBOX = False`, as the engine
+    documents; frames, fingerprints and tints read with `required()`; pixel lists typed
+    `list[tuple[int, ...]]`.
+  - Declaration checks for read-only records (the owner kept all five when asked, after I had
+    applied the flag tests' approval to them unasked): GhostSample, ReplayOptions,
+    RebaselineSummary, a compile's tables (`MappingProxyType`), `animation_order` (no setter).
+  - The guard: 47 tests declare their warnings, all repairs and refusals the tests exercise.
+  - Checks: 1643 passed; `nox -s static-analysis` clean.
