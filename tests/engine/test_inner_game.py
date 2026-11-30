@@ -833,6 +833,11 @@ class TestAReplayInsideItsContext:
         inner_game._engine = real_engine
         inner_game.finish()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: InnerGameStateError: Inner game tile has no replay sources',
+    )
     def test_finishing_an_engine_without_replay_sources_fails_the_game_with_a_named_error(
         self, stand_in: StandInGame, recording: Path
     ):
@@ -978,6 +983,11 @@ class TestWhatAHostNeedsToPaceIt:
         inner_game._engine.replay_sources = replay_sources
         inner_game.finish()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        "Inner game tile failed: no installed command is named 'no-such-command-anywhere'",
+    )
     def test_a_game_that_failed_to_build_has_no_frames(self, recording: Path):
         """No installed command: nothing recorded is known, so 0 frames and 0.0 seconds."""
         inner_game = InnerGame.replay(
@@ -1321,6 +1331,9 @@ class TestAFastForward:
         assert inner_game.frame_index < to_frame
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: RuntimeError: the scene broke'
+    )
     def test_a_failure_on_the_way_ends_it_with_that_outcome_and_it_is_not_reached(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture
     ):
@@ -1442,6 +1455,12 @@ class TestADivergence:
 class TestAFailure:
     """Review Focus 3: a game that raises or exits fails alone; the default context goes on."""
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: the game exited with UNUSABLE_INPUT (65)',
+    )
     def test_a_replay_refused_while_building_fails_with_its_exit(
         self,
         stand_in: StandInGame,
@@ -1471,6 +1490,11 @@ class TestAFailure:
             (sentinel_in_sdl_queue.type, dict(sentinel_in_sdl_queue.dict))
         ]
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: the game exited with ARGUMENT_PARSER_ERROR (2)',
+    )
     def test_an_argument_the_game_refuses_fails_with_its_exit(
         self, stand_in: StandInGame, recording: Path
     ):
@@ -1483,6 +1507,11 @@ class TestAFailure:
         assert inner_game.outcome.error == 'the game exited with ARGUMENT_PARSER_ERROR (2)'
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: the game exited with ARGUMENT_PARSER_ERROR (2)',
+    )
     @pytest.mark.parametrize('removed', ['--ai', '--no-ai'])
     def test_the_removed_ai_switch_fails_as_an_unknown_argument(
         self, stand_in: StandInGame, recording: Path, removed: str
@@ -1496,6 +1525,9 @@ class TestAFailure:
         assert inner_game.outcome.error == 'the game exited with ARGUMENT_PARSER_ERROR (2)'
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game failing failed: RuntimeError: the scene broke'
+    )
     def test_a_game_raising_while_stepping_fails_alone(
         self,
         stand_in: StandInGame,
@@ -1535,6 +1567,9 @@ class TestAFailure:
             (sentinel_in_sdl_queue.type, dict(sentinel_in_sdl_queue.dict))
         ]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: the game exited with SUCCESS (0)'
+    )
     def test_a_game_exiting_while_stepping_fails_alone(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture
     ):
@@ -1550,6 +1585,11 @@ class TestAFailure:
         assert inner_game.outcome.state is InnerGameState.FAILED
         assert inner_game.outcome.error == 'the game exited with SUCCESS (0)'
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        "Inner game tile failed: the game exited with SystemExit('gave up')",
+    )
     def test_a_game_exiting_without_a_number_is_described_as_it_exited(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture
     ):
@@ -1564,6 +1604,9 @@ class TestAFailure:
 
         assert inner_game.outcome.error == "the game exited with SystemExit('gave up')"
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: RuntimeError: no end'
+    )
     def test_a_failing_finish_is_failed_and_the_rest_of_the_finish_still_runs(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture
     ):
@@ -1580,6 +1623,14 @@ class TestAFailure:
         assert outcome.report.startswith('Replay stopped at frame 1')
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed again while finishing: RuntimeError: second',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: RuntimeError: first'
+    )
     def test_a_failure_while_finishing_a_failed_game_keeps_the_first_error(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture
     ):
@@ -1596,6 +1647,9 @@ class TestAFailure:
         assert inner_game.outcome.state is InnerGameState.FAILED
         assert inner_game.outcome.error == 'RuntimeError: first'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: RuntimeError: no frames'
+    )
     def test_a_game_failing_to_begin_its_frames_is_finished(
         self,
         stand_in: StandInGame,
@@ -1649,6 +1703,11 @@ class TestAFailure:
             inner_game.step()
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        "Inner game tile failed: no installed command is named 'no-such-inner-game'",
+    )
     def test_an_unknown_command_fails(self, recording: Path):
         """No installed command of that name: FAILED, saying so."""
         inner_game = InnerGame.replay(
@@ -1658,6 +1717,11 @@ class TestAFailure:
         assert inner_game.outcome.state is InnerGameState.FAILED
         assert inner_game.outcome.error == "no installed command is named 'no-such-inner-game'"
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: inner-game-starts-nothing started no game engine in its context',
+    )
     def test_a_command_that_starts_no_engine_fails(
         self, recording: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ):
@@ -1857,6 +1921,11 @@ class TestRefusals:
             'a recording headless'
         )
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: the game exited with ARGUMENT_PARSER_ERROR (2)',
+    )
     def test_arguments_after_a_bare_separator_are_the_games(
         self, stand_in: StandInGame, recording: Path
     ):
@@ -1922,6 +1991,11 @@ class TestPlainSoundPlays:
         assert reservation() == before
         assert inner_game.outcome.state is InnerGameState.ENDED, inner_game.outcome
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: RuntimeError: the scene broke after its chime',
+    )
     def test_a_silent_step_that_raises_still_puts_the_reservation_back(
         self, chiming_stand_in: StandInGame, chiming_recording: Path, mocker: MockerFixture
     ):
@@ -2128,6 +2202,11 @@ class TestInnerChannels:
         assert inner_partition(next_game) == finished_partition
         next_game.finish()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game tile failed: InnerGameChannelsError: no channels are declared for inner games:',
+    )
     def test_a_build_with_no_channels_declared_fails_alone(
         self, stand_in: StandInGame, recording: Path
     ):
@@ -2145,6 +2224,11 @@ class TestInnerChannels:
         assert 'reserve_inner_game_channels' in inner_game.outcome.error
         assert current_context() is default_context()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game one too many failed: InnerGameChannelsError: all 3 inner games declared',
+    )
     def test_a_build_past_the_declared_count_fails_alone_and_frees_its_failed_part(
         self, stand_in: StandInGame, recording: Path, tmp_path: Path
     ):
@@ -2172,6 +2256,12 @@ class TestInnerChannels:
         assert still_running == [True] * DECLARED_INNER_GAMES
         assert all(game.outcome.state is InnerGameState.ENDED for game in running)
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game failed failed: the game exited with UNUSABLE_INPUT (65)',
+    )
     def test_a_build_that_fails_gives_its_channels_back(
         self, stand_in: StandInGame, recording: Path, tmp_path: Path
     ):
@@ -2187,6 +2277,9 @@ class TestInnerChannels:
         assert next_partition is not None
         assert next_partition.live == (100, 101, 102, 103)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.inner_game', 'Inner game tile failed: RuntimeError: no discard'
+    )
     def test_a_failing_release_is_the_games_failure_and_the_rest_still_runs(
         self, stand_in: StandInGame, recording: Path, tmp_path: Path, mocker: MockerFixture
     ):
@@ -2210,6 +2303,11 @@ class TestInnerChannels:
         assert inner_partition(next_game) == partition
         next_game.finish()
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.inner_game',
+        'Inner game refused failed: InnerGameChannelsError: --live-voice-pool 5 is more than the 4',
+    )
     def test_a_live_pool_larger_than_declared_fails_alone(
         self,
         stand_in: StandInGame,

@@ -249,6 +249,14 @@ class TestEngineLifecycle:
 
         assert PROFILE_REPORT_MARKER not in capsys.readouterr().out
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'FirstFrameGame'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_game_engine_start_with_exception(self, mocker, caplog):
         """An exception in the game's logic ends the run as an internal error, logged."""
         run_error = RuntimeError('Test exception')
@@ -284,6 +292,14 @@ class TestEngineLifecycle:
         assert engine.scene_manager.input_devices is engine.input_devices
         assert len(engine.input_devices) <= len(engine.joystick_manager.joysticks)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'None'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_start_prints_the_profile_of_a_run_that_failed_at_once(self, mocker, caplog, capsys):
         """A --profile run that fails at its first step still prints the profile it took."""
         engine = build_engine(mocker, game=first_frame_game(), extra_arguments=('--profile',))
@@ -298,6 +314,14 @@ class TestEngineLifecycle:
         assert exit_info.value.__cause__ is install_error
         assert PROFILE_REPORT_MARKER in capsys.readouterr().out
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'None'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_start_method_exception_handling(self, mocker, caplog):
         """An event manager that fails to start ends the run as an internal error, logged."""
         game_class = first_frame_game()
@@ -318,6 +342,14 @@ class TestEngineLifecycle:
         assert isinstance(engine.running_game.instance, game_class)
         assert engine.running_game.instance.frames_run == 0
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'FirstFrameGame'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_start_method_error_message_with_current_scene(self, mocker, caplog):
         """A crash in the active scene's logic is logged with that scene's name."""
         game_class = first_frame_game(run_error=RuntimeError('Test exception'))
@@ -328,6 +360,14 @@ class TestEngineLifecycle:
 
         assert logged_crash_scene_names(caplog) == [game_class.NAME]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'CrashingScene'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     @pytest.mark.draws_frames
     def test_start_method_error_message_with_previous_scene(self, mocker, caplog):
         """A crash in the scene switched to is logged with its name, not the previous scene's."""
@@ -345,6 +385,14 @@ class TestEngineLifecycle:
         assert engine.scene_manager.previous_scene is engine.running_game.instance
         assert logged_crash_scene_names(caplog) == ['CrashingScene']
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'None'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_start_method_error_message_with_no_scenes(self, mocker, caplog):
         """A crash before any scene is active (the game cannot be built) is logged as 'None'."""
         engine = build_engine(mocker, game=GameWhoseConstructorRaises)
@@ -372,6 +420,14 @@ def engine_whose_run_raises(*, mocker, run_error: BaseException | None) -> GameE
 class TestStartExitStatus:
     """How GameEngine.start() ends: crashes exit as internal errors, deliberate exits pass."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'FirstFrameGame'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_an_uncaught_exception_exits_as_an_internal_error_after_teardown(self, mocker, caplog):
         run_error = RuntimeError('the game broke')
         engine = engine_whose_run_raises(mocker=mocker, run_error=run_error)
@@ -429,8 +485,39 @@ class TestStartExitStatus:
 
     @pytest.mark.parametrize(
         'run_error',
-        [pytest.param(None, marks=pytest.mark.draws_frames), RuntimeError('the game broke')],
-        ids=['clean run', 'crashed run'],
+        [
+            pytest.param(
+                None,
+                marks=[
+                    pytest.mark.draws_frames,
+                    pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed'),
+                    pytest.mark.expected_log(
+                        'ERROR',
+                        'game.engine',
+                        'To report this, run the game again with --log-level info',
+                    ),
+                ],
+                id='clean run',
+            ),
+            pytest.param(
+                RuntimeError('the game broke'),
+                marks=[
+                    pytest.mark.expected_log(
+                        'ERROR',
+                        'game.engine',
+                        "Runtime error during game execution @ scene 'FirstFrameGame'",
+                    ),
+                    pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed'),
+                    pytest.mark.expected_log(
+                        'ERROR',
+                        'game.engine',
+                        'To report this, run the game again with --log-level info',
+                        count=2,
+                    ),
+                ],
+                id='crashed run',
+            ),
+        ],
     )
     def test_a_teardown_failure_exits_as_an_internal_error(self, mocker, caplog, run_error):
         """A _shutdown that raises never leaves Python to exit 1; every error is logged."""
@@ -505,6 +592,14 @@ class TestHostedRuns:
         assert ticks
         shutdown.assert_called_once_with(run_ended_by=None)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'FirstFrameGame'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_start_async_exits_like_start_after_an_uncaught_exception(self, mocker, caplog):
         """The async run shares start()'s crash boundary: the same exit code and cause."""
         run_error = RuntimeError('Test exception')
@@ -620,6 +715,7 @@ class TestListInputDevices:
 
         assert capsys.readouterr().out == f'{device_listing.NO_DEVICES_PROMPT}\n'
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot list input devices with --')
     @pytest.mark.parametrize('flag', ['--replay-trace', '--record-trace'])
     def test_it_is_refused_with_a_replay_or_a_recording(self, mocker, tmp_path, caplog, flag):
         """There is no run to replay or record: OPTIONS_REFUSED, naming the option."""
@@ -761,6 +857,14 @@ class TestGameFlagTools:
         assert len(calls) == 1
         assert os.environ['SDL_VIDEODRIVER'] == 'a-driver-of-its-own'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ tool '--report-thing'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_a_tool_that_crashes_exits_internal_error_as_the_run_would(self, mocker, caplog):
         """A tool's uncaught exception ends the process INTERNAL_ERROR, logged, as start()'s run."""
         tool = raising_tool(error=RuntimeError('the tool broke'))
@@ -778,6 +882,14 @@ class TestGameFlagTools:
         # A game takes --log-level, so its tool's crash tells the player to rerun it at info
         assert bug_report_hints_follow_each_traceback(caplog)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ tool '--report-thing'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_a_tool_that_returns_no_exit_code_exits_internal_error_naming_the_bug(
         self, mocker, caplog
     ):
@@ -864,6 +976,14 @@ class TestGameFlagTools:
         # Put back to the default once the tool ended
         assert installed.call_args_list[-1].args[1] is signal.SIG_DFL
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ tool '--record-golden-trace'"
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'To report this, run the game again with --log-level info and include the output.',
+    )
     def test_a_golden_trace_of_a_game_that_crashes_exits_internal_error(self, mocker, tmp_path):
         """``--record-golden-trace`` of a game whose scene raises: INTERNAL_ERROR, as on BASE."""
         with pytest.raises(SystemExit) as exit_information:
@@ -969,6 +1089,9 @@ class TestCrtPowerOnOption:
 
         assert engine.options['crt_power_on'] is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', 'Cannot play the CRT power-on sequence with --'
+    )
     @pytest.mark.parametrize('flag', ['--replay-trace', '--record-trace'])
     def test_forcing_it_on_is_refused_with_a_replay_or_a_recording(
         self, mocker, tmp_path, caplog, flag

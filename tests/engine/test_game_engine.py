@@ -358,11 +358,19 @@ class TestGameEngineInitializeArguments:
             VERSION = '1.0'
             TARGET_FPS = None
 
-        monkeypatch.setattr(logging.root, 'handlers', [])
         monkeypatch.setattr(logging.root, 'level', logging.root.level)
         mocker.patch.object(sys, 'argv', ['test_game_engine', '--log-level', log_level])
-
-        GameEngine.initialize_arguments(NoArgsGame)
+        # Emptied and refilled in place, not swapped with monkeypatch: monkeypatch is put back
+        # after the folder's warning guard has removed its handler, so a swapped-out list would
+        # bring that handler back for every later test
+        handlers_before = logging.root.handlers[:]
+        logging.root.handlers.clear()
+        try:
+            GameEngine.initialize_arguments(NoArgsGame)
+        finally:
+            for handler in logging.root.handlers:
+                handler.close()
+            logging.root.handlers[:] = handlers_before
 
         assert ('Game does not implement arguments' in capsys.readouterr().err) is shown
 
@@ -492,6 +500,11 @@ def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
 class TestTheWindowLargerThanTheDesktopWarning:
     """A window wider or taller than its desktop logs one WARNING per distinct size."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
     def test_a_window_larger_than_the_desktop_warns_once(self, mocker, caplog):
         """An 800x600 window on a 640x480 desktop warns, naming both sizes and the remedy."""
         _on_a_driver_with_a_desktop(mocker, desktop_size=(640, 480))
@@ -517,6 +530,7 @@ class TestTheWindowLargerThanTheDesktopWarning:
 
         assert _window_larger_than_desktop_warnings(caplog) == []
 
+    @pytest.mark.expected_log('WARNING', 'game.engine', 'is larger than the desktop (900x700)')
     @pytest.mark.parametrize('too_large_size', [(1000, 600), (800, 1000)])
     def test_a_resize_past_the_desktop_warns(self, mocker, caplog, too_large_size):
         """A window that fit and is resized wider or taller than the desktop warns."""
@@ -530,6 +544,16 @@ class TestTheWindowLargerThanTheDesktopWarning:
         assert len(warnings) == 1
         assert f'{too_large_size[0]}x{too_large_size[1]}' in warnings[0].getMessage()
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (1000x600) is larger than the desktop (900x700) and runs off its edge: ask for',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (1100x600) is larger than the desktop (900x700) and runs off its edge: ask for',
+    )
     def test_the_same_size_twice_warns_once(self, mocker, caplog):
         """Two resize events at the same too-large size warn once; a new size warns again."""
         _on_a_driver_with_a_desktop(mocker, desktop_size=(900, 700))
@@ -1896,6 +1920,9 @@ class TestInitializeEventManagers:
             device.instance_id: device.controller is not None for device in engine.input_devices
         } == {STAND_IN_STICK.instance_id: False, STAND_IN_PAD.instance_id: True}
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.devices', 'Device 0 is not in the recording; using a named stand-in'
+    )
     @pytest.mark.usefixtures('event_blocking_restored')
     def test_joystick_mode_blocks_controller_events_and_builds_no_controller_manager(self, mocker):
         """--input-mode joystick: no controller manager, and SDL drops controller events."""
@@ -2953,6 +2980,16 @@ class TestPlaybackDevices:
             {'midi_input': json_safe_value([]), 'midi_output': json_safe_value([])},
         ],
     )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration controller_count(None) is not in the recording; answering 0',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answering 0',
+    )
     def test_a_recording_file_naming_no_midi_port_asks_the_scopes_door_nothing(
         self, mocker, options
     ):
@@ -2987,6 +3024,11 @@ class TestPlaybackDevices:
         assert engine.midi_manager.ports is live_ports
         assert engine.joystick_manager.joysticks is live_joysticks
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answering 0',
+    )
     def test_entering_twice_is_refused(self, mocker):
         engine, _scene = _engine_with_devices(mocker)
         registry = _playback_door(mocker, descriptors=[], answers=[])
@@ -3193,6 +3235,11 @@ class TestVideoDriverApplied:
 
         assert environment_holds(name='SDL_VIDEODRIVER', value=None)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        "pygame was started before the engine; restarting the display (video driver 'cocoa')",
+    )
     def test_a_display_on_another_driver_is_restarted(self, mocker):
         mocker.patch.dict(os.environ)
         engine = _make_engine(mocker)
@@ -3206,6 +3253,11 @@ class TestVideoDriverApplied:
         display_quit.assert_called_once_with()
         assert os.environ['SDL_VIDEODRIVER'] == 'dummy'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        "--headless runs on the 'dummy' video driver; --video-driver offscreen is ignored",
+    )
     def test_headless_wins_over_the_video_driver(self, mocker):
         enter_headless_mode = mocker.patch.object(GameEngine, '_enter_headless_mode')
         enter_video_driver = mocker.patch.object(GameEngine, '_enter_video_driver')
@@ -3276,8 +3328,17 @@ class TestWaylandByDefault:
 
     @pytest.mark.parametrize(
         ('running_driver', 'restarted'),
-        [('wayland', False), ('x11', True)],
-        ids=['already-on-the-first-choice', 'on-another'],
+        [
+            pytest.param('wayland', False, id='already-on-the-first-choice'),
+            pytest.param(
+                'x11',
+                True,
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'game.engine', 'pygame was started before the engine; restarting'
+                ),
+                id='on-another',
+            ),
+        ],
     )
     def test_a_started_display_restarts_only_when_not_on_the_first_choice(
         self, mocker, running_driver, restarted
@@ -3384,6 +3445,9 @@ class TestGameEngineFullscreen:
 class TestGameEngineInvalidUpdateType:
     """Test invalid update_type logs error (line 424)."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', 'Screen update type was neither "update" nor "flip".'
+    )
     def test_invalid_update_type_logs_error(self, mocker, caplog):
         """Test invalid update_type logs an error (line 424)."""
         # --update-type only accepts update or flip, so the parsed option is set directly
@@ -3793,6 +3857,9 @@ class TestDebugEventsArgument:
         assert debug_events in diagnostics_group._group_actions
         assert 'unhandled event' in str(debug_events.help)
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.events', "Unhandled Event: UserEvent HashableEvent({'type': 65534})"
+    )
     def test_the_flag_logs_each_unhandled_event_type_once(self, mocker, caplog):
         """With --debug-events, unhandled_event() warns once per unhandled event type."""
         mocker.patch.object(sys, 'argv', ['test_game_engine', '--debug-events'])
@@ -4016,6 +4083,11 @@ class TestReplayRestartExitStatus:
             "its watched replay shows the live window's mouse focus, which the dummy driver "
             'always has'
         )
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.engine',
+        'Replay diverged at frame 3: sprite Marker#1 rect expected [100, 11, 4, 4]',
     )
     def test_a_status_no_exit_code_names_is_passed_through(self, mocker, tmp_path, caplog):
         """A restarted replay that ends with a game's own status (42) ends this run with it."""
