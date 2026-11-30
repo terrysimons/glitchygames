@@ -583,9 +583,6 @@ class VisualIndicators:
         is trigger the redraw. Markers left behind when a controller leaves canvas mode
         are cleared by the redraw forced on every mode change.
         """
-        if not hasattr(self.handler.editor, 'canvas') or not self.handler.editor.canvas:
-            return
-
         if self._has_controller_in_canvas_mode():
             self.handler.editor.canvas.request_redraw()
 

@@ -10,6 +10,9 @@ import pygame
 import pytest
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
+from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
+from bitmappy.controllers.modes import ControllerMode
+from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.slider_manager import SliderManager
@@ -17,6 +20,9 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+
+# A stand-in controller's instance id (the manager is told about it; no real device)
+INDICATOR_INSTANCE = 12
 
 
 def _make_event(**kwargs):
@@ -2194,53 +2200,49 @@ class TestUpdateCanvasIndicators:
     """
 
     @staticmethod
-    def _make_indicators(*, active=True, mode='canvas', position_valid=True, has_canvas=True):
-        """Build VisualIndicators over a stand-in editor with one controller and a real canvas.
+    def _make_indicators(*, active=True, mode=ControllerMode.CANVAS, position_valid=True):
+        """Build a real editor with one controller, and its visual indicators.
 
-        The canvas is a real AnimatedCanvasSprite (8x8 pixels of 10x10 screen pixels, all
-        white) whose parent scene is the stand-in editor, so its renderer draws the
-        controller's marker from the same controller state.
+        The editor's canvas is a real AnimatedCanvasSprite of 8x8 pixels drawn 10x10 each, all
+        white, so the marker of the controller at cell (3, 4) lands at a known place.
 
         Returns:
-            tuple: (VisualIndicators, the canvas, or None without one).
+            tuple: (VisualIndicators, the canvas).
 
         """
-        controller_selection = SimpleNamespace(is_active=lambda: active)
-        controller_info = SimpleNamespace(controller_id=0, color=(255, 0, 0))
-        editor = SimpleNamespace(
-            controller_selections={0: controller_selection},
-            mode_switcher=SimpleNamespace(
-                get_controller_mode=lambda controller_id: SimpleNamespace(value=mode),
-                get_controller_position=lambda controller_id: SimpleNamespace(
-                    is_valid=position_valid,
-                    position=(3, 4),
-                ),
-            ),
+        editor = BitmapEditorScene(options={})
+        animated_sprite = AnimatedSprite()
+        frame = SpriteFrame(pygame.Surface((8, 8)))
+        frame.set_pixel_data([(255, 255, 255, 255)] * 64)
+        animated_sprite.add_animation('idle', [frame])
+        canvas = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite,
+            name='Indicator Canvas',
+            x=0,
+            y=0,
+            pixels_across=8,
+            pixels_tall=8,
+            pixel_width=10,
+            pixel_height=10,
         )
-        handler = SimpleNamespace(
-            editor=editor,
-            find_controller_info=lambda controller_id: controller_info,
+        canvas.parent_scene = editor
+        editor.canvas = canvas
+        selection = ControllerSelection(controller_id=0, instance_id=INDICATOR_INSTANCE)
+        if active:
+            selection.activate()
+        editor.controller_selections[0] = selection
+        editor.mode_switcher.register_controller(0, mode)
+        editor.mode_switcher.save_controller_position(0, (3, 4))
+        position = editor.mode_switcher.get_controller_position(0)
+        assert position is not None
+        position.is_valid = position_valid
+        editor.multi_controller_manager.controllers[INDICATOR_INSTANCE] = ControllerInfo(
+            controller_id=0,
+            instance_id=INDICATOR_INSTANCE,
+            status=ControllerStatus.ACTIVE,
+            color=(255, 0, 0),
         )
-        editor.controller_handler = handler
-        canvas = None
-        if has_canvas:
-            animated_sprite = AnimatedSprite()
-            frame = SpriteFrame(pygame.Surface((8, 8)))
-            frame.set_pixel_data([(255, 255, 255, 255)] * 64)
-            animated_sprite.add_animation('idle', [frame])
-            canvas = AnimatedCanvasSprite(
-                animated_sprite=animated_sprite,
-                name='Indicator Canvas',
-                x=0,
-                y=0,
-                pixels_across=8,
-                pixels_tall=8,
-                pixel_width=10,
-                pixel_height=10,
-            )
-            canvas.parent_scene = editor
-            editor.canvas = canvas
-        return VisualIndicators(handler), canvas
+        return VisualIndicators(editor.controller_handler), canvas
 
     def test_controller_in_canvas_mode_forces_redraw(self):
         """An active controller at a valid canvas position redraws the canvas with its marker."""
@@ -2263,7 +2265,7 @@ class TestUpdateCanvasIndicators:
         'controller_state',
         [
             {'active': False},
-            {'mode': 'film_strip'},
+            {'mode': ControllerMode.FILM_STRIP},
             {'position_valid': False},
         ],
         ids=['inactive', 'other_mode', 'invalid_position'],
@@ -2274,10 +2276,7 @@ class TestUpdateCanvasIndicators:
         image_before = canvas.image
 
         indicators._update_canvas_indicators()
+        # As in the frame: a redraw asked for would happen here
+        canvas.repaint_if_requested()
 
         assert canvas.image is image_before
-
-    def test_editor_without_canvas_is_ignored(self):
-        """Before the canvas exists the update is a no-op instead of an error."""
-        indicators, _ = self._make_indicators(has_canvas=False)
-        indicators._update_canvas_indicators()

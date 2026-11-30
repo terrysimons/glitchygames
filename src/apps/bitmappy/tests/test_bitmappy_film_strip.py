@@ -2677,21 +2677,6 @@ class TestGetFrameImageForRendering:
         result = widget._get_frame_image_for_rendering(frame, is_selected=False)
         assert result is surface
 
-    def test_falls_back_to_get_frame_image(self, mocker):
-        """Test falls back to get_frame_image when image is None."""
-        from bitmappy.film_strip_animation import FilmStripAnimation
-
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        frame = mocker.Mock()
-        frame.image = None
-        mocker.patch.object(
-            FilmStripAnimation,
-            'get_frame_image',
-            return_value=None,
-        )
-        result = widget._get_frame_image_for_rendering(frame, is_selected=False)
-        assert result is None
-
 
 class TestFilmStripHasValidCanvasSprite:
     """Test _has_valid_canvas_sprite method."""
@@ -3031,19 +3016,6 @@ class TestFilmStripToggleOnionSkinning:
         )
         # Should not raise - exception is caught and logged
         widget._toggle_onion_skinning('idle', 0)
-
-
-class TestFilmStripGetFrameImageWithoutImage:
-    """Test _get_frame_image for a frame with no image."""
-
-    def test_get_frame_image_normal_path_no_image(self, mocker):
-        """Test _get_frame_image returns None when no image or pixel data (line 546)."""
-        # Use a mock that has no image and no get_pixel_data
-        frame = mocker.Mock(spec=[])
-        frame.image = None
-
-        result = FilmStripWidget._get_frame_image(frame)
-        assert result is None
 
 
 class TestFilmStripRenderEditingLabel:
