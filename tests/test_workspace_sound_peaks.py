@@ -19,15 +19,22 @@ import tomllib
 import wave
 from pathlib import Path
 
+import pytest
+
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
     SOUND_CACHE_ROOT_VARIABLE,
     SOUND_SUFFIX,
     DiskSoundCache,
 )
+from glitchygames.audio.engine import AudioEngine
 from glitchygames.audio.render import FULL_SCALE
+from glitchygames.audio.voices import ChannelPartition
+from glitchygames.backgrounds import BackgroundPattern
+from glitchygames.crt_power_on_sound import crt_sound_schedule
 from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.tools import command
+from tests.audio.library_support import start_mixer, stop_mixer
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,3 +80,36 @@ def test_no_shipped_sound_peaks_above_full_scale(tmp_path, monkeypatch):
         if (peak := _peak(path)) > FULL_SCALE
     }
     assert clipping == {}
+
+
+# The rates a mixer may run at: pygame's and SDL's usual ones, the engine's (44,100 Hz) among them
+MIXER_RATES = (22050, 32000, 44100, 48000)
+
+
+@pytest.mark.parametrize('rate', MIXER_RATES)
+def test_the_engines_own_sounds_stay_within_full_scale_at_every_mixer_rate(rate):
+    """The CRT power-on's sounds compile at whatever rate the mixer runs: none may clip at any.
+
+    The static's band-passed white noise overshot at 22,050 and 32,000 Hz (peaks 1.19 and 1.09,
+    2026-11-29), where its level fitted at 44,100 Hz.
+    """
+    start_mixer(frequency=rate, channels=2)
+    try:
+        audio = AudioEngine(partition=ChannelPartition(live=(), library=(), legacy_count=0))
+        power_on = {
+            crt_sound.name: crt_sound
+            for background in BackgroundPattern
+            for crt_sound in crt_sound_schedule(background=background)
+        }
+        peaks = {
+            name: audio.engine_sound(
+                crt_sound.instrument, pitch=crt_sound.pitch, length=crt_sound.length
+            ).peak
+            for name, crt_sound in power_on.items()
+        }
+        audio.close(wait_seconds=0.0)
+    finally:
+        stop_mixer()
+
+    assert peaks
+    assert {name: peak for name, peak in peaks.items() if peak > FULL_SCALE} == {}
