@@ -19,6 +19,7 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
+from glitchygames.sprites import BitmappySprite
 
 
 class TestGetVisibleWidth:
@@ -128,7 +129,7 @@ class TestCalculateAnimationDuration:
 
     def test_static_sprite(self):
         """Test that static sprites return zero duration."""
-        total_duration, is_looped = _calculate_animation_duration(object(), 'static')  # type: ignore[invalid-argument-type]
+        total_duration, is_looped = _calculate_animation_duration(BitmappySprite(), 'static')
         assert total_duration == pytest.approx(0.0)
         assert is_looped is False
 

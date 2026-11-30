@@ -6,6 +6,7 @@ Targets uncovered lines in selection state management.
 from bitmappy.controllers.selection import (
     ControllerSelection,
     ControllerSelectionState,
+    NavigationEntry,
 )
 
 
@@ -224,7 +225,7 @@ class TestControllerSelectionStateHistory:
 
     def test_a_given_history_is_kept(self):
         """A state built with a history keeps that list."""
-        history = [{'animation': 'run', 'frame': 2, 'timestamp': 0.0}]
+        history: list[NavigationEntry] = [{'animation': 'run', 'frame': 2, 'timestamp': 0.0}]
 
         state = ControllerSelectionState(controller_id=0, instance_id=0, navigation_history=history)
 

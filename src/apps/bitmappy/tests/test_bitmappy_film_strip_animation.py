@@ -1,13 +1,11 @@
 """Tests for bitmappy.film_strip_animation: preview timing and frame images."""
 
 import logging
-from types import SimpleNamespace
 
 import pygame
 import pytest
 
 from bitmappy.film_strip import FilmStripWidget
-from bitmappy.film_strip_animation import FilmStripAnimation
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_SIZE = 2
@@ -45,16 +43,6 @@ class TestUpdateAnimations:
         film_strip.animation.update_animations(0.25)
 
         assert film_strip.preview_animation_times['idle'] == pytest.approx(3.25)
-
-
-class TestGetFrameImage:
-    """Test FilmStripAnimation.get_frame_image."""
-
-    def test_frame_without_image_or_pixel_data_has_no_image(self):
-        """A frame with no image whose pixel data is empty yields None."""
-        frame = SimpleNamespace(image=None, get_pixel_data=list)
-
-        assert FilmStripAnimation.get_frame_image(frame) is None  # type: ignore[arg-type]
 
 
 class TestDumpAnimatedSpriteDebug:

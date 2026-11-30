@@ -439,7 +439,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         return self.layout.calculate_scroll_offset(frame_index, frames)
 
     @staticmethod
-    def _get_frame_image(frame: SpriteFrame) -> pygame.Surface | None:
+    def _get_frame_image(frame: SpriteFrame) -> pygame.Surface:
         """Get the image surface for a frame.
 
         Returns:

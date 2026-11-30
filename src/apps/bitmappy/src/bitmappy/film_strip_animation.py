@@ -218,7 +218,7 @@ class FilmStripAnimation:
         return max(0, len(frame_durations) - 1)
 
     @staticmethod
-    def get_frame_image(frame: SpriteFrame) -> pygame.Surface | None:
+    def get_frame_image(frame: SpriteFrame) -> pygame.Surface:
         """Get the image surface for a frame.
 
         Returns:

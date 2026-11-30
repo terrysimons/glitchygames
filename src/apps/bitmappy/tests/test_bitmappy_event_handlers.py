@@ -200,7 +200,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.screen = pygame.display.get_surface()
 
     # -- All sprites --
-    editor.all_sprites = []
+    editor.all_sprites = pygame.sprite.LayeredDirty()
 
     # -- Scene manager --
     editor.scene_manager = mocker.Mock()
