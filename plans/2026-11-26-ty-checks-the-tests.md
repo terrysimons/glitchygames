@@ -518,3 +518,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     engine reads it from the instance or the class, `collision/bounds.py`); a declared
     `ImageHitboxSprite` replaces a suppressed attribute write; the display read with `required()`.
   - Checks: 717 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-11-30, `tests/movement` 6 -> 0, with the warning guard on (`tests/movement/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - The owner's answer, a bug found on the way: `2.0 + speed` was the float `7.0` while
+    `speed + 2.0` was `Speed(12, 7)` (`__radd__` left over from #55). `__radd__` now returns
+    `self + other`, with a property test that failed before the fix. Six tests giving `Speed` a
+    string are removed (five checked only Python's own arithmetic, one the removed
+    `NotImplemented` branch). `speed.py` stays at 100%.
+  - Checks: 72 passed on dummy (no test here draws frames); every `Speed` user (7421 tests)
+    passed; `nox -s static-analysis` clean.
