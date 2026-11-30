@@ -24,6 +24,7 @@ from glitchygames.ai_link import (
     LinkState,
     ServiceLocations,
 )
+from glitchygames.checks import required
 from glitchygames.cpu_placement import CpuPlacement, pin_this_process, read_cpu_placement
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
@@ -369,7 +370,7 @@ def started_service(*, engine: GameEngine, state: LinkState) -> None:
     """
     assert engine.ai_link is not None
     engine.ai_link.state = state
-    engine.host.sources.pump_events()
+    required(engine.host, what="the running engine's host").sources.pump_events()
 
 
 @pytest.mark.usefixtures('installed_with_placement')
