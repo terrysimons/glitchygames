@@ -44,6 +44,7 @@ from tests.ansible_rendering import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from _pytest.mark.structures import ParameterSet
     from pytest_mock import MockerFixture
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -2059,11 +2060,27 @@ TIER_CASES = [
 ]
 
 
+def _tier_case(param: ParameterSet) -> TierCase:
+    """The TierCase a TIER_CASES entry holds (pytest keeps a param's values as plain objects).
+
+    Returns:
+        The case.
+
+    Raises:
+        TypeError: The entry holds something else.
+    """
+    (case,) = param.values
+    if not isinstance(case, TierCase):
+        msg = f'{param.id} holds a {type(case).__name__}, not a TierCase'
+        raise TypeError(msg)
+    return case
+
+
 # Each tier case on each platform it names
 TIER_RUNS = [
-    pytest.param(system, param.values[0], id=f'{param.id}-{system}')
+    pytest.param(system, _tier_case(param), id=f'{param.id}-{system}')
     for param in TIER_CASES
-    for system in param.values[0].systems
+    for system in _tier_case(param).systems
 ]
 
 
