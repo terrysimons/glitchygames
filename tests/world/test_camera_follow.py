@@ -265,7 +265,9 @@ class TestCameraTargetHook:
         """The error comes from the follow() call, not a frame later from camera_target()."""
         camera = make_camera()
         with pytest.raises(TypeError, match='PositionlessSprite'):
-            camera.follow(target=PositionlessSprite())
+            # A game's own sprite is untyped code: the refusal is reached only by passing one (a
+            # ty suppression, the owner's yes, 2026-11-29)
+            camera.follow(target=PositionlessSprite())  # ty: ignore[invalid-argument-type]
         assert camera.follow_target is None
 
     def test_overridden_hook_wins_over_follow_target(self):

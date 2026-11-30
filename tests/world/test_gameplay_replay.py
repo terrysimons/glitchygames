@@ -3345,10 +3345,12 @@ class TestReplayReport:
         assert options.digest_path == Path('digests.jsonl')
         assert options.exit_policy is ReplayExitPolicy.RESULT
         assert ReplayOptions.model_config.get('frozen') is True
+        # Built from parsed command-line values (untyped), so a bad or unknown option is real input,
+        # reached here only by writing it (ty suppressions, the owner's yes, 2026-11-29)
         with pytest.raises(ValidationError):
-            ReplayOptions(fps_source='sometimes')
+            ReplayOptions(fps_source='sometimes')  # ty: ignore[invalid-argument-type]
         with pytest.raises(ValidationError):
-            ReplayOptions(no_such_option=3)  # pyright: ignore[reportCallIssue] - the unknown option under test
+            ReplayOptions(no_such_option=3)  # pyright: ignore[reportCallIssue]  # ty: ignore[unknown-argument]
 
     @pytest.mark.draws_frames
     def test_the_sources_keep_the_options_they_were_given(self, mocker, tmp_path):
