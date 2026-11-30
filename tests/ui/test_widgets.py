@@ -12,6 +12,8 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
+from typing import Any, override
+
 import pygame
 import pytest
 
@@ -1313,6 +1315,66 @@ class TestMenuItemAddMenu:
         assert parent_item.menu_down_image.get_size() == (width_before, height_before)
 
 
+class _InputBoxParent:
+    """An InputBox's parent (its protocol's rect, x and y) recording the box's calls to it."""
+
+    def __init__(self) -> None:
+        """At the origin, nothing recorded."""
+        self.rect = pygame.Rect(0, 0, 0, 0)
+        self.x = 0
+        self.y = 0
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    def on_confirm_event(self, *, event: object, trigger: object) -> None:
+        """Record a confirm."""
+        self.calls.append(('on_confirm_event', (), {'event': event, 'trigger': trigger}))
+
+    def on_input_box_submit_event(self, *, control: object) -> None:
+        """Record a submit."""
+        self.calls.append(('on_input_box_submit_event', (), {'control': control}))
+
+
+class _TabChangeParent:
+    """A tab control's parent (its protocol's handler) recording each tab change."""
+
+    def __init__(self) -> None:
+        """Nothing recorded."""
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    def on_tab_change_event(self, tab: object) -> None:
+        """Record a tab change."""
+        self.calls.append(('on_tab_change_event', (tab,), {}))
+
+
+class _RecordingMenuItem(MenuItem):
+    """A real sub-menu item recording the mouse events its menu passes on to it."""
+
+    def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any]) -> None:
+        """A small item, nothing recorded."""
+        super().__init__(x=0, y=0, width=60, height=20, name='SubItem', groups=groups)
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    @override
+    def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Record the button release."""
+        self.calls.append(('on_left_mouse_button_up_event', (event,), {}))
+
+    @override
+    def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
+        """Record the motion."""
+        self.calls.append(('on_mouse_motion_event', (event,), {}))
+
+    @override
+    def on_mouse_enter_event(self, event: HashableEvent) -> None:
+        """Record the pointer entering."""
+        self.calls.append(('on_mouse_enter_event', (event,), {}))
+
+    @override
+    def on_mouse_exit_event(self, event: HashableEvent) -> None:
+        """Record the pointer leaving."""
+        self.calls.append(('on_mouse_exit_event', (event,), {}))
+
+
 class _RecordingParent:
     """A parent widget that records each call its children make to the handlers it is given."""
 
@@ -1622,7 +1684,7 @@ class TestInputBoxCoverage:
 
     def test_inputbox_key_down_return_triggers_confirm(self):
         """Test InputBox on_key_down_event with Return triggers parent confirm."""
-        parent = _RecordingParent('on_confirm_event', x=0, y=0)
+        parent = _InputBoxParent()
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
         inputbox.activate()
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
@@ -1648,7 +1710,7 @@ class TestInputBoxCoverage:
 
     def test_inputbox_on_input_box_submit_with_parent(self):
         """Test InputBox submit event passes the input box to its parent."""
-        parent = _RecordingParent('on_input_box_submit_event', x=0, y=0)
+        parent = _InputBoxParent()
         inputbox = InputBox(x=10, y=20, width=200, height=30, text='test', parent=parent)
         inputbox.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert parent.calls == [('on_input_box_submit_event', (), {'control': inputbox})]
@@ -2864,7 +2926,7 @@ class TestInputBoxKeyHandling:
 
     def test_on_key_down_return_triggers_confirm(self):
         """Test Return key triggers parent on_confirm_event."""
-        parent = _RecordingParent('on_confirm_event', x=0, y=0)
+        parent = _InputBoxParent()
         input_box = _input_box(parent=parent)
         input_box.is_active = True
         event = _key_down(key=pygame.K_RETURN, unicode='\r')
@@ -2948,7 +3010,7 @@ class TestInputBoxKeyHandling:
 
     def test_on_input_box_submit_event_with_parent(self):
         """Test submit event delegates to parent."""
-        parent = _RecordingParent('on_input_box_submit_event', x=0, y=0)
+        parent = _InputBoxParent()
         input_box = _input_box(text='submitted', parent=parent)
         input_box.on_input_box_submit_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
         assert parent.calls == [('on_input_box_submit_event', (), {'control': input_box})]
@@ -3131,7 +3193,7 @@ class TestTabControlSpriteEvents:
 
     def test_tab_click_on_the_last_pixel_of_an_odd_width_hits_no_tab(self):
         """A 101-pixel control has two 50-pixel tabs: its last pixel column is in neither."""
-        parent = _RecordingParent('on_tab_change_event')
+        parent = _TabChangeParent()
         tab_control = TabControlSprite(
             x=TEST_X,
             y=TEST_Y,
@@ -3153,7 +3215,7 @@ class TestTabControlSpriteEvents:
 
     def test_tab_click_notifies_parent(self):
         """Test clicking on a tab notifies parent with on_tab_change_event."""
-        parent = _RecordingParent('on_tab_change_event')
+        parent = _TabChangeParent()
         tab_control = _tab_control(parent=parent)
         tab_control.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
@@ -3398,7 +3460,7 @@ class TestMenuItemLeftMouseButtonUpSubitems:
 
         # Create a menu item with a sub-menu item, and add it
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingParent('on_left_mouse_button_up_event')
+        sub_item = _RecordingMenuItem(groups=groups)
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
 
@@ -3413,7 +3475,7 @@ class TestMenuItemLeftMouseButtonUpSubitems:
         groups = pygame.sprite.LayeredDirty()
         menu_bar = MenuBar(x=0, y=0, width=800, height=30, groups=groups)
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingParent('on_left_mouse_button_up_event')
+        sub_item = _RecordingMenuItem(groups=groups)
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
 
@@ -3456,9 +3518,7 @@ class TestMenuItemMouseEventSubmenus:
         # The menu item itself lies away from (5, 5), so only the File item is under it
         menu_item = MenuItem(x=100, y=0, width=60, height=20, name='Menu', groups=groups)
         collided_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        submenu_item = _RecordingParent(
-            'on_mouse_motion_event', 'on_mouse_enter_event', 'on_mouse_exit_event'
-        )
+        submenu_item = _RecordingMenuItem(groups=groups)
         collided_item.menu_items = {'Submenu': submenu_item}
         menu_item.menu_items = {'File': collided_item}
         return menu_item, collided_item, submenu_item
