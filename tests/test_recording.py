@@ -100,6 +100,7 @@ from glitchygames.replay.tools.golden_traces import (
 )
 from glitchygames.scenes import Scene
 from glitchygames.sources import frame_clock_seconds, set_frame_clock_seconds
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.supervision import ControlEvent
 from glitchygames.tracing import TraceFormatError, TraceWriter, read_trace_result
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
@@ -126,36 +127,20 @@ class Gamepad:
 GAMEPAD_TYPE_NAME = f'{Gamepad.__module__}.Gamepad'
 
 
-class FakeSprite:
-    """The fields sample_scene_frame reads from a sprite."""
+class PlacedSprite(RootSprite):
+    """A plain 8 by 8 sprite at a position, as sample_scene_frame records one."""
 
     def __init__(self, *, x: int, y: int) -> None:
         """Place the sprite."""
-        self.rect = pygame.Rect(x, y, 8, 8)
-        self.visible = 1
+        super().__init__()
+        self.image = pygame.Surface((8, 8))
+        self.rect = self.image.get_rect(topleft=(x, y))
 
 
-class FakeGroup:
-    """The part of a sprite group sample_scene_frame reads."""
-
-    def __init__(self, *sprites: FakeSprite) -> None:
-        """Hold the sprites in draw order."""
-        self._sprites = list(sprites)
-
-    def sprites(self) -> list[FakeSprite]:
-        """Return the sprites.
-
-        Returns:
-            The sprites in draw order.
-
-        """
-        return list(self._sprites)
-
-
-def _scene(*sprites: FakeSprite) -> Any:
-    """A real scene (capturing no scene start) whose sprite group holds these sprites."""
+def _scene(*sprites: PlacedSprite) -> Scene:
+    """A real scene (capturing no scene start) whose sprite group holds these sprites, in order."""
     scene = Scene(options={})
-    scene.all_sprites = FakeGroup(*sprites)
+    scene.all_sprites = pygame.sprite.LayeredDirty(*sprites)
     return scene
 
 
@@ -953,7 +938,7 @@ class TestGameplayRecorder:
     def test_frames_carry_dt_batches_and_sprites(self, tmp_path):
         """Batches recorded before a frame land in that frame, in order, then reset."""
         path = tmp_path / 'play.jsonl.gz'
-        sprite = FakeSprite(x=0, y=0)
+        sprite = PlacedSprite(x=0, y=0)
         scene = _scene(sprite)
         press = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a')
         release = pygame.event.Event(pygame.KEYUP, key=pygame.K_a, mod=0, unicode='a')
@@ -1019,8 +1004,8 @@ class TestGameplayRecorder:
     def test_new_scene_object_starts_a_keyframe_even_with_the_same_class(self, tmp_path):
         """A switch between two scenes of one class (two floors) writes a keyframe."""
         path = tmp_path / 'play.jsonl.gz'
-        first_floor = _scene(FakeSprite(x=0, y=0))
-        second_floor = _scene(FakeSprite(x=5, y=5))
+        first_floor = _scene(PlacedSprite(x=0, y=0))
+        second_floor = _scene(PlacedSprite(x=5, y=5))
         with GameplayRecorder(path=path, header={}) as recorder:
             recorder.record_frame(dt=0.01, scene=first_floor)
             recorder.record_frame(dt=0.01, scene=first_floor)
@@ -1033,7 +1018,7 @@ class TestGameplayRecorder:
     def test_frame_with_no_scene_is_written(self, tmp_path):
         """A frame whose active scene is None is a frame with scene null and no sprites."""
         path = tmp_path / 'play.jsonl.gz'
-        scene = _scene(FakeSprite(x=0, y=0))
+        scene = _scene(PlacedSprite(x=0, y=0))
         with GameplayRecorder(path=path, header={}) as recorder:
             recorder.record_frame(dt=0.01, scene=scene)
             recorder.record_frame(dt=0.01, scene=None)
@@ -1091,7 +1076,7 @@ class TestGameplayRecorder:
         """A file cut inside its last frame reads back every complete frame."""
         path = tmp_path / 'play.jsonl.gz'
         recorder = GameplayRecorder(path=path, header={})
-        sprite = FakeSprite(x=0, y=0)
+        sprite = PlacedSprite(x=0, y=0)
         scene = _scene(sprite)
         for frame_number in range(4):
             sprite.rect.x = frame_number
@@ -1542,7 +1527,7 @@ class TestRecordingSources:
         path = tmp_path / 'unit.jsonl.gz'
         sources, recorder, _inner = _recording_sources(path=path)
         sources.end_frame(
-            frame_number=0, dt=0.016, scene=_scene(FakeSprite(x=0, y=0)), control_events=[]
+            frame_number=0, dt=0.016, scene=_scene(PlacedSprite(x=0, y=0)), control_events=[]
         )
         recorder.close()
 
