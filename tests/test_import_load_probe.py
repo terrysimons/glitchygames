@@ -360,19 +360,15 @@ def _load_unlocked(spec: importlib.machinery.ModuleSpec | None) -> types.ModuleT
 
 
 def _load_unlocked_function() -> Callable[..., types.ModuleType]:
-    """Importlib's private ``_load_unlocked`` itself, reached as the probe reaches it.
+    """Importlib's private ``_load_unlocked`` itself, the function the probe watches.
 
     Returns:
         The function.
-
-    Raises:
-        AttributeError: This Python's importlib has no ``_load_unlocked``.
     """
-    load = getattr(importlib._bootstrap, '_load_unlocked', None)
-    if load is None:
-        msg = 'importlib has no Python _load_unlocked'
-        raise AttributeError(msg)
-    return load
+    # CPython has it; the type stubs leave out its private functions (a ty suppression, the
+    # owner's yes, 2026-11-29). The probe triages
+    # bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md
+    return importlib._bootstrap._load_unlocked  # ty: ignore[missing-attribute]
 
 
 class InstallerModule(types.ModuleType):
