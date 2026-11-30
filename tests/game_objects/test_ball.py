@@ -8,6 +8,7 @@ import pygame
 import pytest
 
 import glitchygames.game_objects.ball as ball_module
+from glitchygames.audio import Sound, SoundHandle
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.game_objects.ball import (
     BallSprite,
@@ -54,24 +55,36 @@ def _assert_within_spawn_area(ball: BallSprite) -> None:
     assert margin <= visible_rect.top <= visible_rect.bottom <= ball.screen_height - margin
 
 
-# A sound the code under test starts must still be playing when the test checks: the real bounce
-# sound lasts 39 ms, and a paused CI runner (Windows, build 2739) outlasted it between play() and
-# the check (BUGS.md #258). A real sound of silence this long cannot end in between.
-STILL_PLAYING_SOUND_SECONDS = 10
+class RecordedPlays:
+    """An audio engine's play function that records each play instead of sounding it.
 
-
-def _still_playing_when_checked() -> pygame.mixer.Sound:
-    """Return a real sound long enough to still be playing when a test checks it.
-
-    Returns:
-        pygame.mixer.Sound: STILL_PLAYING_SOUND_SECONDS of silence in the mixer's format.
-
+    A bounce test counts the plays: whether a sound is still playing when checked depended on
+    timing (the 39 ms bounce sound outlasted by a paused CI runner, BUGS.md #258).
     """
-    mixer = pygame.mixer.get_init()
-    assert mixer is not None
-    frequency, size, channels = mixer
-    bytes_per_second = frequency * (abs(size) // 8) * channels
-    return pygame.mixer.Sound(buffer=bytes(bytes_per_second * STILL_PLAYING_SOUND_SECONDS))
+
+    def __init__(self) -> None:
+        """Nothing played yet."""
+        self.sounds: list[Sound] = []
+
+    def __call__(self, sound: Sound, **playback: object) -> SoundHandle:
+        """Record the play.
+
+        Returns:
+            The handle of a play that never started, as the library gives one.
+        """
+        del playback
+        self.sounds.append(sound)
+        return SoundHandle(slot=-1, generation=-1)
+
+    def sound(self) -> Sound:
+        """Return a real sound whose plays are recorded here.
+
+        Returns:
+            The sound.
+        """
+        sound = a_sound()
+        sound.attach_player(self)
+        return sound
 
 
 class TestBallSpriteInitialization:
@@ -204,7 +217,8 @@ class TestBallSpriteBounce:
     def test_do_bounce_top_wall(self):
         """Test ball bounces off top wall."""
         ball = BallSprite()
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball.snd = plays.sound()
         limits = _playfield_limits(ball)
         ball.world_y = limits.minimum_y - 5.0  # visible edge 5 px above the screen
         ball.speed.y = -2
@@ -215,14 +229,15 @@ class TestBallSpriteBounce:
         assert ball.world_y == limits.minimum_y + 5.0
         assert drawn_position(ball)[1] == snap_to_pixel(ball.world_y, ball.pixel_snap_mode)
         assert ball.speed.y == SPEED_2  # Reversed
-        assert ball.snd.get_num_channels() == 1  # the bounce sound is playing
+        assert plays.sounds == [ball.snd]  # the bounce sound played
 
     def test_do_bounce_bottom_wall(self):
         """Test ball bounces off bottom wall."""
         ball = BallSprite()
         ball.screen_height = 600
         ball.height = 20
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball.snd = plays.sound()
         limits = _playfield_limits(ball)
         ball.world_y = limits.maximum_y + 10.0  # visible edge 10 px below the screen
         ball.speed.y = 2
@@ -233,7 +248,7 @@ class TestBallSpriteBounce:
         assert ball.world_y == limits.maximum_y - 10.0
         assert drawn_position(ball)[1] == snap_to_pixel(ball.world_y, ball.pixel_snap_mode)
         assert ball.speed.y == SPEED_NEG_2  # Reversed
-        assert ball.snd.get_num_channels() == 1  # the bounce sound is playing
+        assert plays.sounds == [ball.snd]  # the bounce sound played
 
     def test_do_bounce_no_sound(self, mocker):
         """Test ball bounces without sound when no sound loaded."""
@@ -733,7 +748,8 @@ class TestBallSpriteWallBounceSpeed:
             bounce_left_right=True,
             speed_up_settings=SpeedUpSettings(triggers=SpeedUpTrigger.WALL_BOUNCE),
         )
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball.snd = plays.sound()
         away_x = -sum(INTO_WALL_DIRECTIONS[wall][0] for wall in walls)
         away_y = -sum(INTO_WALL_DIRECTIONS[wall][1] for wall in walls)
         velocity = (away_x * 200.0, away_y * 200.0) if motion == 'away' else (0.0, 0.0)
@@ -744,7 +760,7 @@ class TestBallSpriteWallBounceSpeed:
 
         assert (ball.speed.x, ball.speed.y) == velocity
         assert ball.speed_up_count == 0
-        assert ball.snd.get_num_channels() == 0  # no bounce sound
+        assert plays.sounds == []  # no bounce sound
         assert (ball.world_x, ball.world_y) == pytest.approx(
             _expected_position_after_bounce(ball, walls, overshoot)
         )
@@ -878,18 +894,15 @@ class TestBallSpriteIntegration:
 
     def test_ball_with_sound_integration(self):
         """Test ball with sound integration."""
-        ball = BallSprite(collision_sound=a_sound())
-        # It has its bounce sound; a long one is played instead, so it is still playing when
-        # checked (BUGS.md #258)
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball = BallSprite(collision_sound=plays.sound())
         # Trigger top wall bounce: the visible circle 5 px above the screen
         ball.world_y = _playfield_limits(ball).minimum_y - 5.0
         ball.speed.y = -2
 
         ball.dt_tick(0.016)  # Use dt_tick instead of update
 
-        # Sound should be playing
-        assert ball.snd.get_num_channels() == 1
+        assert len(plays.sounds) == 1  # the bounce sound played
 
     def test_ball_speed_progression(self):
         """Test ball speed increases with each speed-up (replaces the legacy bounce() test)."""
@@ -1096,7 +1109,8 @@ class TestBallBoundaryCollisions:
     def test_left_collision_with_sound(self):
         """Test left collision plays sound (line 708)."""
         ball = self._create_ball_with_left_right_bounce()
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball.snd = plays.sound()
         ball.speed.x = -100.0
         ball.speed.y = 50.0
 
@@ -1105,7 +1119,7 @@ class TestBallBoundaryCollisions:
 
         ball._do_bounce()
 
-        assert ball.snd.get_num_channels() == 1  # the bounce sound is playing
+        assert plays.sounds == [ball.snd]  # the bounce sound played
         # X speed should be positive (rightward)
         assert ball.speed.x > 0
 
@@ -1127,7 +1141,8 @@ class TestBallBoundaryCollisions:
     def test_right_collision_with_sound(self):
         """Test right collision plays sound (line 736)."""
         ball = self._create_ball_with_left_right_bounce()
-        ball.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        ball.snd = plays.sound()
         ball.speed.x = 100.0
         ball.speed.y = 50.0
 
@@ -1136,7 +1151,7 @@ class TestBallBoundaryCollisions:
 
         ball._do_bounce()
 
-        assert ball.snd.get_num_channels() == 1  # the bounce sound is playing
+        assert plays.sounds == [ball.snd]  # the bounce sound played
 
     def test_right_collision_with_speed_magnitude(self):
         """Test right collision reflects X speed (lines 743->752)."""
@@ -1265,9 +1280,7 @@ class TestDtTickMovementMismatch:
 
 def _speed_cap_paddle(*, x):
     """A real VerticalPaddle at (x, 90), 20x100, with no collision sound."""
-    paddle = VerticalPaddle('Test Paddle', (20, 100), (x, 90), (255, 255, 255), 400)
-    paddle.snd = None
-    return paddle
+    return VerticalPaddle('Test Paddle', (20, 100), (x, 90), (255, 255, 255), 400)
 
 
 class TestPaddleCollisionSpeedCap:
@@ -1322,7 +1335,8 @@ class TestPaddleCollisionSpeedCap:
         """Test paddle collision plays paddle's sound."""
         ball = BallSprite(x=100, y=100, width=20, height=20)
         paddle = _speed_cap_paddle(x=120)
-        paddle.snd = _still_playing_when_checked()
+        plays = RecordedPlays()
+        paddle.snd = plays.sound()
 
         ball.speed.x = 100.0
         ball.speed.y = 50.0
@@ -1333,7 +1347,7 @@ class TestPaddleCollisionSpeedCap:
 
         assert ball.handle_paddle_collision(paddle) is True
 
-        assert paddle.snd.get_num_channels() == 1  # the paddle's sound is playing
+        assert plays.sounds == [paddle.snd]  # the paddle's sound played
 
     def test_paddle_collision_triggers_on_paddle_collision(self, mocker):
         """Test paddle collision calls on_paddle_collision if it exists."""

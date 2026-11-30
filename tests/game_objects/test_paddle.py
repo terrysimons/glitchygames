@@ -3,6 +3,7 @@
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
 from glitchygames.movement.horizontal import Horizontal
 from glitchygames.movement.vertical import Vertical
@@ -154,7 +155,7 @@ class TestPaddleDrawing(BasePaddleTest):
     @pytest.mark.draws_frames
     def test_paddle_draws_onto_the_display(self):
         """Drawing the paddle's group puts its color on the display at its rect, nothing else."""
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         display.fill((0, 0, 0))
         groups = pygame.sprite.LayeredDirty()
         paddle = HorizontalPaddle(
