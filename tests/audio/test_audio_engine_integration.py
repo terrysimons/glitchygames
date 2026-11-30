@@ -318,6 +318,8 @@ class TestARecordedRun:
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'The teardown failed')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
 def test_a_failing_audio_close_still_runs_the_rest_of_the_teardown_then_fails_it(mocker, caplog):
     """GameEngine._shutdown: the reservation is given back and pygame quits, then the error.
 
@@ -594,6 +596,8 @@ def test_the_declared_sounds_compile_in_the_power_ons_idle_time(mocker):
     assert all(game.compiled_at_build)
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Runtime error during game execution')
+@pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
 def test_a_declared_sound_that_cannot_compile_ends_the_run_through_the_crash_boundary(mocker):
     """It is raised where it compiles, inside start()'s boundary: logged, exit INTERNAL_ERROR."""
     broken = type('BrokenGame', (DeclaringGame,), {'SOUNDS': ('/nowhere/sounds.toml#gone',)})

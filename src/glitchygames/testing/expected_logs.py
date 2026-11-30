@@ -13,6 +13,8 @@ the test that causes it::
 The arguments are the record's level name, its logger's name and a piece of its message (a
 substring of the message's first line, so a temporary path or a timing in it does not matter).
 A parametrized test whose cases log differently declares them per case, on ``pytest.param``.
+``count=None`` is any number, none included: only for a property-based test, whose drawn examples
+(and so how many of them log) vary from run to run (tests/audio/test_render_fuzz.py).
 
 The root conftest loads this module as a plugin, which registers the marker. A folder turns the
 guard on with an autouse fixture in its conftest, first in that file so it is set up before, and
@@ -30,8 +32,10 @@ audio does not start (``MACHINE_AUDIO_RECORDS``; CoreAudio on a busy Mac, a head
 no device). A test that does not declare one is not failed for it: the record is still logged,
 and the run's summary counts every such record allowed, so a run where audio did not start says
 so. A test that declares one (one that stops the mixer on purpose) is held to its count as
-usual. Folders with the guard: Bitmappy's tests
-(``src/apps/bitmappy/tests``), ``tests/events`` and ``tests/scenes``
+usual. The engine's start-up options record (``ENGINE_START_RECORDS``: CRITICAL, so it always
+shows, on every start by design) is allowed too, and not counted: it is no sign of a problem.
+Folders with the guard: Bitmappy's tests
+(``src/apps/bitmappy/tests``), ``tests/events``, ``tests/scenes`` and ``tests/audio``
 (plans/2026-11-26-ty-checks-the-tests.md brings it to each folder in turn).
 """
 
@@ -54,14 +58,17 @@ MARKER_HELP = (
 
 
 class ExpectedLog(BaseModel):
-    """One declared record: its level name, logger name, a piece of its message and how many."""
+    """One declared record: its level name, logger name, a piece of its message and how many.
+
+    ``count`` None is any number of records, none included (the module docstring).
+    """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     level: str
     logger: str
     message_piece: str
-    count: int = 1
+    count: int | None = 1
 
     def matches(self, record: logging.LogRecord) -> bool:
         """Whether a record is one this declaration describes.
@@ -116,6 +123,11 @@ MACHINE_AUDIO_RECORDS: tuple[ExpectedLog, ...] = (
         message_piece='no mixer: sound library plays are silent',
     ),
 )
+# The record every engine start logs, at CRITICAL so it always shows
+# (engine/game_engine.py, startup_options_block): allowed undeclared and not counted
+ENGINE_START_RECORDS: tuple[ExpectedLog, ...] = (
+    ExpectedLog(level='CRITICAL', logger='game.engine', message_piece='(secrets redacted):'),
+)
 # The test report property that counts a test's allowed machine records, summed for the summary
 MACHINE_RECORDS_PROPERTY = 'expected_logs_machine_records'
 
@@ -149,7 +161,8 @@ def problems_with(
     """Return one line per record no declaration describes and per declaration not met exactly.
 
     A record no declaration describes that comes from the machine's audio
-    (``MACHINE_AUDIO_RECORDS``) is allowed.
+    (``MACHINE_AUDIO_RECORDS``) or is the engine's start-up options (``ENGINE_START_RECORDS``) is
+    allowed. A declaration of count None is met by any number of records.
 
     Returns:
         list[str]: The problems (empty when the records are exactly the declared ones).
@@ -165,16 +178,21 @@ def problems_with(
             index for index, declaration in enumerate(by_specificity) if declaration.matches(record)
         ]
         if not matching:
-            if not any(machine.matches(record) for machine in MACHINE_AUDIO_RECORDS):
+            allowed = (*MACHINE_AUDIO_RECORDS, *ENGINE_START_RECORDS)
+            if not any(allowed_record.matches(record) for allowed_record in allowed):
                 lines.append(f'undeclared: {_describe(record)}')
             continue
-        not_full = [index for index in matching if found[index] < by_specificity[index].count]
+        not_full = [
+            index
+            for index in matching
+            if (limit := by_specificity[index].count) is None or found[index] < limit
+        ]
         found[(not_full or matching)[0]] += 1
     lines.extend(
         f'declared {declaration.count}, logged {count}: {declaration.level} '
         f'{declaration.logger}: ...{declaration.message_piece}...'
         for declaration, count in zip(by_specificity, found, strict=True)
-        if count != declaration.count
+        if declaration.count is not None and count != declaration.count
     )
     return lines
 

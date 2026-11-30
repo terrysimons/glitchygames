@@ -4,6 +4,7 @@ import logging
 
 import pytest
 
+from glitchygames.engine.game_engine import startup_options_block
 from glitchygames.testing.expected_logs import (
     MACHINE_AUDIO_RECORDS,
     ExpectedLog,
@@ -18,7 +19,9 @@ def _record(
     return logging.LogRecord(logger, level, __file__, 1, message, None, None)
 
 
-def _declared(message_piece: str, *, count: int = 1, logger: str = 'game.tools') -> ExpectedLog:
+def _declared(
+    message_piece: str, *, count: int | None = 1, logger: str = 'game.tools'
+) -> ExpectedLog:
     return ExpectedLog(level='WARNING', logger=logger, message_piece=message_piece, count=count)
 
 
@@ -149,6 +152,48 @@ def test_a_warning_like_the_machines_from_another_logger_or_level_is_still_a_pro
             logger='game.audio.live',
             message='Audio unavailable; live voices are silent',
         ),
+    ]
+
+    assert len(problems_with(records=records, expected=[])) == len(records)
+
+
+@pytest.mark.parametrize('logged', [0, 1, 3])
+def test_a_declaration_of_any_count_is_met_by_none_one_or_many(logged):
+    """count=None: a property-based test whose drawn examples vary logs it any number of times."""
+    records = [_record(message='Sound peaked at 1.4, above full scale: clipped')] * logged
+
+    assert (
+        problems_with(records=records, expected=[_declared('above full scale', count=None)]) == []
+    )
+
+
+def test_an_any_count_declaration_leaves_every_other_record_undeclared():
+    """It describes only its own records."""
+    records = [_record(message='above full scale: clipped'), _record(message='Disk full')]
+
+    assert problems_with(records=records, expected=[_declared('above full scale', count=None)]) == [
+        'undeclared: WARNING game.tools: Disk full'
+    ]
+
+
+def test_the_engines_start_up_options_record_is_allowed_and_not_counted():
+    """Every engine start logs its options at CRITICAL, by design; it is no sign of a problem."""
+    record = _record(
+        level=logging.CRITICAL,
+        logger='game.engine',
+        message=startup_options_block(game_name='Sounding Rally', options={'fps': 60}),
+    )
+
+    assert problems_with(records=[record], expected=[]) == []
+    assert machine_records(records=[record], expected=[]) == []
+
+
+def test_a_record_like_the_options_one_from_another_logger_or_level_is_still_a_problem():
+    """Only the engine's own start-up record is allowed."""
+    message = startup_options_block(game_name='Sounding Rally', options={'fps': 60})
+    records = [
+        _record(level=logging.CRITICAL, logger='game.tools', message=message),
+        _record(level=logging.WARNING, logger='game.engine', message=message),
     ]
 
     assert len(problems_with(records=records, expected=[])) == len(records)
