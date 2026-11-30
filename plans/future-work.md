@@ -2792,3 +2792,14 @@ each in every game's folder; in memory they are already once per process
 - Tests: two games' fills write the engine's files once; a game's prune and a per-game clear leave
   them; a render version change ignores the old engine folder; a concurrent same-key write logs
   nothing; the render-hash guard fails on a planted render change.
+
+## Sprite.on_quit_event on a plain sprite (found 2026-11-29)
+
+`Sprite.on_quit_event` calls `self.terminate()` through an `Any` cast, but `Sprite` has no
+`terminate` (it is a scene's, `SceneInterface`): a quit event that reached a plain sprite would
+raise `AttributeError`. Quit events go to scenes in practice (`events/game.py`), so it is latent.
+The owner's call (2026-11-29): a to-do for now; the tests use a `Sprite` subclass declaring
+`terminate` (`tests/sprites/test_sprite_core.py`, `TerminatingSprite`). One option: make it silent,
+as `RootSprite`'s other handlers are, unless the sprite has `terminate`, with a test that a plain
+sprite given a quit event does not raise. The file also has two identical quit-event tests
+(`TestSpriteQuitEvent` and a later class): one could go.

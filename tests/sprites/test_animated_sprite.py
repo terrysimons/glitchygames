@@ -22,6 +22,7 @@ from scripts.sprite_stack import (
 
 import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import KeyboardEvents, MouseEvents, MouseMotionEvent
@@ -73,6 +74,31 @@ SURFACE_SIZE = 4
 DEFAULT_SURFACE_SIZE = 32
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
+
+
+def current_frame_of(sprite: AnimatedSprite) -> SpriteFrame:
+    """The sprite's current frame, which a sprite with animations has.
+
+    Returns:
+        The frame.
+    """
+    return required(sprite.get_current_frame(), what="the sprite's current frame")
+
+
+def fingerprint_of(frame: SpriteFrame) -> str:
+    """A compiled frame's shared-surface fingerprint (a compiled sprite's frames have one).
+
+    Returns:
+        The fingerprint.
+    """
+    shared = required(frame.shared_surfaces, what="the frame's shared surfaces")
+    return required(shared.fingerprint, what="the shared surfaces' fingerprint")
+
+
+class FullFrameHitboxSprite(AnimatedSprite):
+    """A sprite opting out of the trimmed hitbox, as the engine documents: on its class."""
+
+    TRIM_TRANSPARENT_HITBOX = False
 
 
 def _rgb_rows(image):
@@ -1372,8 +1398,6 @@ class TestAnimatedSpriteNextAnimation:
         sprite.add_animation('walk', [SpriteFrame(surface)])
         sprite.add_animation('run', [SpriteFrame(surface)])
         sprite.set_animation('run')
-        # Set the legacy attribute that next_animation uses
-        sprite._current_animation = 'run'  # type: ignore[unresolved-attribute]
         # next after 'run' (last) should wrap to 'walk' (first)
         result = sprite.next_animation
         assert result == 'walk'
@@ -1384,12 +1408,10 @@ class TestAnimatedSpriteNextAnimation:
         assert not sprite.next_animation
 
     def test_next_animation_unknown_current(self):
-        """Test next_animation returns first when current is unknown."""
+        """Test next_animation returns the first animation when none is current yet."""
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         sprite.add_animation('walk', [SpriteFrame(surface)])
-        # Set _current_animation to something not in animations
-        sprite._current_animation = 'nonexistent'  # type: ignore[unresolved-attribute]
         result = sprite.next_animation
         assert result == 'walk'
 
@@ -2140,7 +2162,7 @@ class TestAnimatedSpriteClearSurfaceCache:
     def test_clear_surface_cache(self):
         """Test clearing the surface cache."""
         sprite = AnimatedSprite()
-        sprite._surface_cache['test_key'] = 'test_value'  # type: ignore[invalid-assignment]
+        sprite._surface_cache['test_key'] = pygame.Surface((1, 1))
         assert len(sprite._surface_cache) > 0
         sprite.clear_surface_cache()
         assert len(sprite._surface_cache) == 0
@@ -2664,8 +2686,7 @@ class TestAnimatedSpriteVisiblePixelHitbox:
 
     def test_opt_out_keeps_the_full_frame_rect(self):
         """TRIM_TRANSPARENT_HITBOX = False uses the full frame rect, not the visible pixels."""
-        sprite = AnimatedSprite()
-        sprite.TRIM_TRANSPARENT_HITBOX = False  # type: ignore[attr-defined]
+        sprite = FullFrameHitboxSprite()
         frame = self._frame_with_visible_box(pygame.Rect(3, 4, 10, 18))
         sprite.add_animation('idle', [frame])
         sprite.set_animation('idle')
@@ -5315,9 +5336,10 @@ class TestCachedLoadsWarnOnce:
         assert machines[1] is not None
         assert machines[0] is not machines[1]
         for machine in machines:
-            assert [
-                (transition.from_state, transition.to_state) for transition in machine._transitions
-            ] == [('walk', 'rest')]
+            transitions = required(machine, what="the sprite's state machine")._transitions
+            assert [(transition.from_state, transition.to_state) for transition in transitions] == [
+                ('walk', 'rest')
+            ]
 
 
 def _square_sprite_text(*, size: int) -> str:
@@ -5410,14 +5432,10 @@ class TestSharedFrameFingerprints:
         second.load_text(text=TWO_ANIMATIONS_TOML, source_name='walker.toml')
 
         names = [
-            frame.shared_surfaces.fingerprint
-            for frames in first.animation_data.values()
-            for frame in frames
+            fingerprint_of(frame) for frames in first.animation_data.values() for frame in frames
         ]
         assert names == [
-            frame.shared_surfaces.fingerprint
-            for frames in second.animation_data.values()
-            for frame in frames
+            fingerprint_of(frame) for frames in second.animation_data.values() for frame in frames
         ]
         assert all(name is not None for name in names)
         assert len(set(names)) == len(names) == 3
@@ -5435,9 +5453,9 @@ class TestSharedFrameFingerprints:
         changed = AnimatedSprite(groups=None)
         changed.load_text(text=TWO_ANIMATIONS_TOML + '\n', source_name='walker.toml')
 
-        fingerprint = plain.animation_data['walk'][0].shared_surfaces.fingerprint
-        assert fingerprint != subclassed.animation_data['walk'][0].shared_surfaces.fingerprint
-        assert fingerprint != changed.animation_data['walk'][0].shared_surfaces.fingerprint
+        fingerprint = fingerprint_of(plain.animation_data['walk'][0])
+        assert fingerprint != fingerprint_of(subclassed.animation_data['walk'][0])
+        assert fingerprint != fingerprint_of(changed.animation_data['walk'][0])
 
     def test_a_frame_whose_pixels_are_written_has_no_fingerprint(self):
         """Writing a frame's pixels makes them its own: the compile no longer names them."""
@@ -5513,7 +5531,7 @@ class TestLitDrawing:
         sprite.apply_lighting()
 
         assert light_frames.call_args.kwargs['frame_fingerprint'] == (
-            sprite.get_current_frame().shared_surfaces.fingerprint
+            fingerprint_of(current_frame_of(sprite))
         )
 
     def test_a_frame_under_24_bits_draws_unlit(self):
@@ -5592,8 +5610,10 @@ class TestLitDrawing:
         assert sprite.lighting is not None
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
             sprite.lighting.lit_surface(
-                frame_surface=sprite.get_current_frame().shared_drawn_surface,
-                frame_fingerprint=sprite.get_current_frame().shared_surfaces.fingerprint,
+                frame_surface=required(
+                    current_frame_of(sprite).shared_drawn_surface, what='the drawn surface'
+                ),
+                frame_fingerprint=fingerprint_of(current_frame_of(sprite)),
                 flipped=False,
             )
         )
@@ -5982,7 +6002,10 @@ class TestLookAtOnceAndTintedFrames:
 
         assert tints.call_count == 1
         assert _rgba_bytes(sprite.image) == _rgba_bytes(
-            tinted(surface=sprite.lit_frame_surface(), tint=sprite.tint)
+            tinted(
+                surface=sprite.lit_frame_surface(),
+                tint=required(sprite.tint, what="the sprite's tint"),
+            )
         )
 
     def test_a_lit_sprite_skips_its_tint_during_frame_logic_keeping_its_visible_pixels(

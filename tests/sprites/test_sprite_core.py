@@ -25,7 +25,6 @@ import pytest
 
 from glitchygames.checks import MissingValueError
 from glitchygames.engine_context import EngineContext, default_context
-from glitchygames.events.input_event_interfaces import MouseEventStubs
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -305,8 +304,8 @@ class TestRootSpriteInitialization:
         on RootSprite's default.
         """
 
-        class DirectRootSprite(MouseEventStubs, RootSprite):
-            """A RootSprite subclass whose mouse handlers are the stubs (they don't matter here)."""
+        class DirectRootSprite(RootSprite):
+            """A RootSprite subclass and nothing more (RootSprite's handlers are silent)."""
 
         sprite = DirectRootSprite()
 
@@ -695,16 +694,30 @@ class TestSpriteCallbackHandlers:
         sprite.on_left_mouse_button_up_event(event)
 
 
+class TerminatingSprite(Sprite):
+    """A sprite that also has a scene's terminate: the case Sprite.on_quit_event serves.
+
+    A plain Sprite has no terminate (plans/future-work.md: on_quit_event on a plain sprite).
+    """
+
+    def __init__(self) -> None:
+        """A small sprite that counts its terminations."""
+        super().__init__(x=0, y=0, width=10, height=10)
+        self.terminations = 0
+
+    def terminate(self) -> None:
+        """Count the termination."""
+        self.terminations += 1
+
+
 class TestSpriteQuitEvent:
     """Test Sprite on_quit_event calls terminate."""
 
     def test_on_quit_event_calls_terminate(self, mocker):
         """Test on_quit_event calls terminate method."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.terminate = mocker.Mock()  # type: ignore[unresolved-attribute]
-        event = mocker.Mock()
-        sprite.on_quit_event(event)
-        sprite.terminate.assert_called_once()  # type: ignore[unresolved-attribute]
+        sprite = TerminatingSprite()
+        sprite.on_quit_event(mocker.Mock())
+        assert sprite.terminations == 1
 
 
 class TestSpriteStr:
@@ -1061,11 +1074,9 @@ class TestSpriteOnQuitCallsTerminate:
 
     def test_on_quit_event_calls_terminate_via_mock(self, mocker):
         """Test on_quit_event invokes terminate method."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.terminate = mocker.Mock()  # type: ignore[unresolved-attribute]
-        event = mocker.Mock()
-        sprite.on_quit_event(event)
-        sprite.terminate.assert_called_once()  # type: ignore[unresolved-attribute]
+        sprite = TerminatingSprite()
+        sprite.on_quit_event(mocker.Mock())
+        assert sprite.terminations == 1
 
 
 class TestBitmappySpriteInflateFromFileWithToml:
