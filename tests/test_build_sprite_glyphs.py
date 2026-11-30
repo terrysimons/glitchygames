@@ -32,18 +32,15 @@ def test_the_glyph_rules_refuse_what_they_should():
     assert not script.is_allowed_glyph('e', double_width=True)
 
 
-def test_the_core_glyphs_and_the_ascii_punctuation_order_are_checked():
+def test_the_core_glyphs_and_the_ascii_punctuation_order_are_checked(mocker):
     """A wrong punctuation order is refused, and the runs compress and expand to the same glyphs."""
     assert script.ascii_punctuation()[0] == '!'
     assert len(script.ascii_punctuation()) == 27
     assert script.compress_to_runs(glyphs='abcxyz') == [(0x61, 0x63), (0x78, 0x7A)]
-    original = script.ASCII_PUNCTUATION_ORDER
-    try:
-        script.ASCII_PUNCTUATION_ORDER = original[1:]
-        with pytest.raises(ValueError, match='must list exactly'):
-            script.ascii_punctuation()
-    finally:
-        script.ASCII_PUNCTUATION_ORDER = original
+    mocker.patch.object(script, 'ASCII_PUNCTUATION_ORDER', script.ASCII_PUNCTUATION_ORDER[1:])
+    with pytest.raises(ValueError, match='must list exactly'):
+        script.ascii_punctuation()
+    mocker.stopall()
 
 
 def test_confusables_data_excludes_a_character_that_maps_to_an_earlier_glyph():

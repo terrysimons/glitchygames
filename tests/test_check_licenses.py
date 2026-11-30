@@ -32,8 +32,8 @@ if TYPE_CHECKING:
 OWN_PACKAGES = frozenset({'glitchygames', 'bitmappy'})
 
 
-def library(name: str, *licenses: dict[str, Any], version: str = '1.0') -> dict[str, Any]:
-    """Return a CycloneDX library component with these license entries.
+def library(name: str, *licenses: object, version: str = '1.0') -> dict[str, Any]:
+    """Return a CycloneDX library component with these license entries (any JSON, as SBOMs hold).
 
     Returns:
         The component.

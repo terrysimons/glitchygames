@@ -59,10 +59,11 @@ def test_a_marked_pinned_sprite_is_drawn_every_frame():
     screen = pygame.display.set_mode((32, 16))
     background = pygame.Surface(screen.get_size())
     background.fill((0, 0, 80))
+    image = pygame.Surface((4, 4))
+    image.fill((250, 200, 0))
+    rect = image.get_rect()
     sprite = pygame.sprite.DirtySprite()
-    sprite.image = pygame.Surface((4, 4))
-    sprite.image.fill((250, 200, 0))
-    sprite.rect = sprite.image.get_rect()
+    sprite.image, sprite.rect = image, rect
     group = pygame.sprite.LayeredDirty(sprite)
     group.clear(screen, background)
     screen.blit(background, (0, 0))
@@ -70,9 +71,9 @@ def test_a_marked_pinned_sprite_is_drawn_every_frame():
 
     for step in range(6):
         mark_dirty_for_redraw(sprite)
-        sprite.rect.x = step * 4
+        rect.x = step * 4
         group.draw(screen)
 
         repaint = background.copy()
-        repaint.blit(sprite.image, sprite.rect)
+        repaint.blit(image, rect)
         assert pygame.image.tobytes(screen, 'RGB') == pygame.image.tobytes(repaint, 'RGB')

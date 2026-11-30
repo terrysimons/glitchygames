@@ -97,6 +97,16 @@ def make_package(root: Path) -> Path:
     return package
 
 
+class WindowsPermissionError(PermissionError):
+    """A PermissionError as Windows raises it, with ``winerror`` (declared only in Windows' stubs).
+
+    Assigned, not put in the instance's dictionary: on Windows ``winerror`` is a descriptor of
+    OSError's, which an instance dictionary entry would not change.
+    """
+
+    winerror: int
+
+
 class TestPackageSelection:
     """Which package files go into the browser bundle."""
 
@@ -858,7 +868,7 @@ class TestServerPort:
         HTTPServer binds with SO_REUSEADDR, and Windows answers that for a port a listening
         socket holds with WSAEACCES (CircleCI's Windows job, 2026-10-24).
         """
-        held = PermissionError(errno.EACCES, 'forbidden')
+        held = WindowsPermissionError(errno.EACCES, 'forbidden')
         held.winerror = build_browser_bundle.WINDOWS_ACCESS_DENIED_ERROR
         mocker.patch.object(build_browser_bundle, 'ThreadingHTTPServer', side_effect=held)
 
