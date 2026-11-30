@@ -6430,6 +6430,34 @@ This document tracks planned future features for the GlitchyGames project. Featu
 - **Status**: TODO (filed 2026-11-19)
 - **Priority**: not set (the owner's call)
 
+### 93. Bitmappy Controller Groups: One Action for Several Controllers — TODO
+- **Idea**: controllers grouped so one action applies to every controller in the group, for
+  example two people sharing one color, or several pads moving their selections together.
+- **Where it came from**: `controllers/enhancements.py` (`BitmappyMultiControllerEnhancements`:
+  `create_controller_group`, `execute_group_action`) had a sketch of it, never wired into the
+  editor; it was removed with the other unused multi-controller modules (the owner, 2026-11-28;
+  in git history). Design it fresh on today's controller handler
+  (`controllers/event_handler.py` and its operations), not on the removed code, which assumed
+  threads (the editor is single-threaded).
+- **Open questions for the plan**: what a group shares (color, mode, selection, or actions
+  only); how a group is formed with a controller (no keyboard); what undo records for a group
+  action (one step, by the one-timeline rule: bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+- **Status**: TODO (filed 2026-11-29)
+- **Priority**: not set (the owner's call)
+
+### 94. Bitmappy Saved Controller Settings — TODO
+- **Idea**: each controller keeps its settings between runs: its color, the mode it was in, and
+  any options it has, so a pad comes back as it was left.
+- **Where it came from**: `controllers/error_handling.py` (`MultiControllerConfig`, with
+  `from_file`/`save_to_file` writing JSON straight to a path) had a sketch of it, never wired in
+  and removed with the other unused multi-controller modules (the owner, 2026-11-28; in git
+  history).
+- **How it should be built**: through the engine's saves (`glitchygames.state.open_saves`, which
+  replays sandbox), written whole through the shared writer, not a file of its own; keyed by the
+  controller's GUID so the same pad finds its settings again.
+- **Status**: TODO (filed 2026-11-29)
+- **Priority**: not set (the owner's call)
+
 ## Notes
 
 - All features are currently in planning phase
