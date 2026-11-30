@@ -1425,7 +1425,13 @@ class TestWorldShakeOnAStillCamera:
             StoppedFollowScene,
             AimedCameraScene,
             GameMovedCameraScene,
-            DoubleMovedCameraScene,
+            # The game moves the camera while the engine aims it: the engine says so
+            pytest.param(
+                DoubleMovedCameraScene,
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'game.world', 'camera.update() called by the game while the engine'
+                ),
+            ),
         ],
         ids=['neither', 'target-none', 'aimed', 'game-moved', 'game-moved-and-aimed'],
     )
@@ -1628,6 +1634,9 @@ class TestControlEvents:
             step(manager, frames=3)
         assert handled == [scheduled]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', "Another 'breakpoint' control event handler failed"
+    )
     @pytest.mark.draws_frames
     def test_a_failing_handler_still_lets_the_others_run_then_fails_loudly(
         self, mocker: MockerFixture

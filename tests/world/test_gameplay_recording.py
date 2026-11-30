@@ -762,6 +762,9 @@ class TestRecordingThroughTheEngine:
         assert result.is_complete
         assert [frame['frame'] for frame in result.trace['frames']] == [0]
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.recording', 'could not be written: No space left on device'
+    )
     @pytest.mark.draws_frames
     def test_a_recording_that_fails_part_way_ends_the_run_cannot_write_output(
         self, mocker, tmp_path, caplog
@@ -796,6 +799,7 @@ class TestRecordingThroughTheEngine:
         # One line, not a traceback
         assert failures[0].exc_info is None
 
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written: Input/output error')
     @pytest.mark.draws_frames
     def test_a_recording_that_fails_to_close_ends_the_run_cannot_write_output(
         self, mocker, tmp_path
@@ -1146,17 +1150,32 @@ def constructed_engine(*arguments: str) -> Generator[GoldenTraceEngine]:
 class TestRecordingEdgeCases:
     """Recording set-up that the normal run does not reach."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     def test_the_engine_turns_off_sdls_signal_handlers(self, monkeypatch):
         """SDL must not turn SIGINT/SIGTERM into QUIT events: the engine owns the signals."""
         monkeypatch.delenv('SDL_NO_SIGNAL_HANDLERS', raising=False)
         with constructed_engine():
             assert os.environ['SDL_NO_SIGNAL_HANDLERS'] == '1'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     def test_a_preset_sdl_signal_handler_hint_is_kept(self, monkeypatch):
         monkeypatch.setenv('SDL_NO_SIGNAL_HANDLERS', '0')
         with constructed_engine():
             assert os.environ['SDL_NO_SIGNAL_HANDLERS'] == '0'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+    )
     @pytest.mark.parametrize('hint', [None, '0'], ids=['hint unset', 'hint 0'])
     def test_pygame_initialized_before_the_engine_is_warned_about(
         self, mocker, caplog, monkeypatch, hint
@@ -1184,6 +1203,12 @@ class TestRecordingEdgeCases:
             pass
         assert 'SDL may own SIGINT and SIGTERM' not in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'pygame was initialized before the engine, so SDL may own SIGINT and SI',
+        count=2,
+    )
     def test_a_second_engine_still_warns_about_a_pygame_started_without_the_hint(
         self, mocker, caplog, monkeypatch
     ):
@@ -1380,6 +1405,7 @@ class TestRecordingEdgeCases:
         ]
         assert MIDI_PORTS_HEADER_FIELD not in read_trace_result(path=without_port).trace
 
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --record-trace')
     def test_an_unwritable_recording_is_refused_before_the_game_runs(
         self, mocker, tmp_path, caplog
     ):

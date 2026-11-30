@@ -542,6 +542,11 @@ class TestWorldShakeWarning:
             self._shake_world(scene=scene, mocker=mocker)
         assert self._warnings(caplog) == []
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'WORLD shake on Scene has no effect: no sprites are positioned through',
+    )
     def test_scene_where_nothing_uses_the_camera_still_warns_once(self, mocker, caplog):
         scene = make_scene(camera=Camera2D(screen_width=SCREEN_WIDTH, screen_height=SCREEN_HEIGHT))
         scene.all_sprites.add(PositionlessSprite())
