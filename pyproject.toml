@@ -857,6 +857,7 @@ include = [
   "tests/engine",
   "tests/game_objects",
   "tests/debug",
+  "tests/input",
 ]
 # Tests are checked folder by folder as each reaches zero findings
 # (plans/2026-11-26-ty-checks-the-tests.md); the rest stay excluded until then.
@@ -880,6 +881,7 @@ exclude = [
   "!tests/engine/",
   "!tests/game_objects/",
   "!tests/debug/",
+  "!tests/input/",
   "src/games/*/tests",
   "src/demos/*/tests",
   "!src/demos/text-input-demo/tests/",

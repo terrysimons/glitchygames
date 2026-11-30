@@ -482,3 +482,14 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `SpawnedSprite`; frame readings built with `dataclasses.replace`; the physics panel gets
     `load_debug_font()`; whole-pixel mouse positions.
   - Checks: 204 passed on dummy and cocoa; `nox -s static-analysis` clean.
+- 2026-11-30, `tests/input` 16 -> 0, with the warning guard on (`tests/input/conftest.py`) and
+  off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: the snapshot helper takes typed device
+    keywords; a descriptor variant by `dataclasses.replace`; the live joystick view read with
+    `required()`; `write_sys_ex` given a list, as its signature (pygame's own stub) says.
+  - The guard: 47 records declared, from replays of recordings missing device and MIDI answers,
+    unusable saved action-map entries, and MIDI ports failing or overflowing.
+  - Checks: 376 passed on dummy. No test in `tests/input` draws frames, so the native run
+    collects none (exit 5, "no tests ran"; by design, docs/quality/driver_comparison.md). The
+    message of the commit with the fixes ("Input tests: typed snapshot keywords...") wrongly says
+    cocoa too; this entry is the correct record. `nox -s static-analysis` clean.
