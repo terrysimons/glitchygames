@@ -1,7 +1,7 @@
 """Helpers for the voice table's tests: baked sounds, a reserved mixer, a table, channel spies."""
 
 import itertools
-from typing import ClassVar
+from typing import ClassVar, TypedDict, Unpack
 
 import numpy as np
 import pygame
@@ -26,17 +26,19 @@ _identity_numbers = itertools.count()
 _PLAYBACK = PlaybackDefaults()
 
 
-def play(  # ruff: ignore[too-many-arguments] - VoiceTable.play's arguments, each with a default
-    table: VoiceTable,
-    sound: Sound,
-    *,
-    owner: object,
-    volume: float = _PLAYBACK.volume,
-    pan: float = _PLAYBACK.pan,
-    bus: str = _PLAYBACK.bus,
-    priority: int = _PLAYBACK.priority,
-    loop: bool = _PLAYBACK.loop,
-    persist: bool = False,
+class PlayChanges(TypedDict, total=False):
+    """Playback arguments a test changes: each key replaces the spec's default."""
+
+    volume: float
+    pan: float
+    bus: str
+    priority: int
+    loop: bool
+    persist: bool
+
+
+def play(
+    table: VoiceTable, sound: Sound, *, owner: object, **changes: Unpack[PlayChanges]
 ) -> SoundHandle:
     """Play a sound on the table with the spec's playback defaults, each overridable by name.
 
@@ -46,12 +48,12 @@ def play(  # ruff: ignore[too-many-arguments] - VoiceTable.play's arguments, eac
     """
     return table.play(
         sound,
-        volume=volume,
-        pan=pan,
-        bus=bus,
-        priority=priority,
-        loop=loop,
-        persist=persist,
+        volume=changes.get('volume', _PLAYBACK.volume),
+        pan=changes.get('pan', _PLAYBACK.pan),
+        bus=changes.get('bus', _PLAYBACK.bus),
+        priority=changes.get('priority', _PLAYBACK.priority),
+        loop=changes.get('loop', _PLAYBACK.loop),
+        persist=changes.get('persist', False),
         owner=owner,
     )
 

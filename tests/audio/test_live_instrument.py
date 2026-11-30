@@ -6,6 +6,8 @@ step 5. The voice's channel and lifecycle are a ``LiveStream`` (tests/audio/test
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, TypedDict, Unpack
+
 import numpy as np
 import pygame
 import pytest
@@ -15,7 +17,11 @@ from glitchygames.audio.effects import Tremolo
 from glitchygames.audio.instrument import Filter, Instrument, Noise, PitchCurve, Source
 from glitchygames.audio.live import LiveAudio
 from glitchygames.audio.live_controls import Parameter, Route, smoothed
-from glitchygames.audio.live_instrument import InstrumentVoice
+from glitchygames.audio.live_instrument import (
+    DEFAULT_LIVE_VOICE_OPTIONS,
+    InstrumentVoice,
+    LiveVoiceOptions,
+)
 from glitchygames.audio.route import set_audible
 from glitchygames.audio.synth import (
     DEFAULT_FILTER_TAPS,
@@ -27,9 +33,13 @@ from glitchygames.audio.synth import (
 )
 from glitchygames.audio.voices import inner_context_partition, reserve_inner_game_channels
 from glitchygames.audio.waves import Wave
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from tests.audio.library_support import stop_mixer
 from tests.audio.voice_support import start_reserved_mixer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 RATE = 44100
 CHUNK = 4410  # 100 ms
@@ -66,17 +76,39 @@ def channel(mocker):
     return mocked_channel
 
 
-def _voice(channel, instrument, **overrides):
-    settings = {
-        'channel': channel,
-        'owner': 'scene',
-        'instrument': instrument,
-        'frequency': 220.0,
-        'volume': 1.0,
-        'sample_rate': RATE,
-        'random_source': np.random.default_rng(5),
-    }
-    return InstrumentVoice(**(settings | overrides))
+class _VoiceChanges(TypedDict, total=False):
+    """Voice settings a test changes: each key replaces the helper's own."""
+
+    owner: object
+    frequency: float
+    volume: float
+    parameters: Mapping[str, float] | None
+    options: LiveVoiceOptions
+    random_source: np.random.Generator
+
+
+def _voice(
+    channel,
+    instrument: Instrument,
+    **changes: Unpack[_VoiceChanges],
+) -> InstrumentVoice:
+    """A voice on the channel, its settings changeable by name (a fresh seeded random source).
+
+    Returns:
+        InstrumentVoice: The voice.
+
+    """
+    return InstrumentVoice(
+        channel=channel,
+        owner=changes.get('owner', 'scene'),
+        instrument=instrument,
+        frequency=changes.get('frequency', 220.0),
+        volume=changes.get('volume', 1.0),
+        sample_rate=RATE,
+        parameters=changes.get('parameters'),
+        options=changes.get('options', DEFAULT_LIVE_VOICE_OPTIONS),
+        random_source=changes.get('random_source', np.random.default_rng(5)),
+    )
 
 
 def _chunks(voice, count):
@@ -463,7 +495,10 @@ class TestOnTheLivePool:
             )
             voice.stream.start()
 
-        assert pygame.mixer.Channel(block.live[0]).get_sound().get_volume() == 0.0
+        playing = required(
+            pygame.mixer.Channel(block.live[0]).get_sound(), what='the playing chunk'
+        )
+        assert playing.get_volume() == 0.0
         voice.stream.stop_now()
 
     def test_without_a_mixer_it_is_silent(self, mocker):

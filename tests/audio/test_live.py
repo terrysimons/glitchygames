@@ -11,6 +11,7 @@ import logging
 import os
 import sys
 import weakref
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
 import pygame
@@ -28,13 +29,17 @@ from glitchygames.audio.live import (
     VoiceState,
     channel_state,
 )
-from glitchygames.audio.live_instrument import InstrumentVoice
+from glitchygames.audio.live_instrument import (
+    DEFAULT_LIVE_VOICE_OPTIONS,
+    InstrumentVoice,
+)
 from glitchygames.audio.route import set_audible
 from glitchygames.audio.voices import (
     constant_power_gains,
     inner_context_partition,
     reserve_inner_game_channels,
 )
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import numpy_stream, reset_streams
@@ -47,6 +52,9 @@ from tests.audio.pending_callback import (
     until_idle_with_a_chunk_queued,
 )
 from tests.audio.voice_support import LIBRARY_CHANNELS, LIVE_POOL, start_reserved_mixer
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 RATE = 44100
 LIVE_STREAM_TEST_SEED = 78
@@ -85,17 +93,39 @@ def channel(mocker):
     return mocked_channel
 
 
-def _voice(channel, **overrides):
-    settings = {
-        'channel': channel,
-        'owner': 'scene',
-        'instrument': SINE,
-        'frequency': 220.0,
-        'volume': 0.5,
-        'sample_rate': RATE,
-        'random_source': np.random.default_rng(5),
-    }
-    return InstrumentVoice(**(settings | overrides))
+class _VoiceChanges(TypedDict, total=False):
+    """Voice settings a test changes: each key replaces the helper's own."""
+
+    instrument: Instrument
+    owner: object
+    frequency: float
+    volume: float
+    parameters: Mapping[str, float] | None
+    options: LiveVoiceOptions
+    random_source: np.random.Generator | None
+
+
+def _voice(channel, **changes: Unpack[_VoiceChanges]) -> InstrumentVoice:
+    """A voice on the channel, its settings changeable by name (a fresh seeded random source).
+
+    Returns:
+        InstrumentVoice: The voice.
+
+    """
+    return InstrumentVoice(
+        channel=channel,
+        owner=changes.get('owner', 'scene'),
+        instrument=changes.get('instrument', SINE),
+        frequency=changes.get('frequency', 220.0),
+        volume=changes.get('volume', 0.5),
+        sample_rate=RATE,
+        parameters=changes.get('parameters'),
+        options=changes.get('options', DEFAULT_LIVE_VOICE_OPTIONS),
+        # None is passed through: the voice then draws from numpy_stream('audio.live')
+        random_source=changes['random_source']
+        if 'random_source' in changes
+        else np.random.default_rng(5),
+    )
 
 
 class TestLiveVoiceRandomSource:
@@ -451,15 +481,19 @@ class TestLiveVoicesOnLivePools:
             tile_stream.start()
             tile_stream.update()
         tile_channel = pygame.mixer.Channel(block.live[0])
-        silent_playing_volume = tile_channel.get_sound().get_volume()
-        silent_queued_volume = tile_channel.get_queue().get_volume()
+        silent_playing_volume = required(
+            tile_channel.get_sound(), what='the playing chunk'
+        ).get_volume()
+        silent_queued_volume = required(
+            tile_channel.get_queue(), what='the queued chunk'
+        ).get_volume()
         # Channel.stop() starts the queued chunk (the module's channel facts): twice idles it
         tile_channel.stop()
         tile_channel.stop()
         with tile.active():
             set_audible(audible=True)
         tile_stream.update()
-        heard_volume = tile_channel.get_sound().get_volume()
+        heard_volume = required(tile_channel.get_sound(), what='the playing chunk').get_volume()
 
         assert silent_playing_volume == 0.0
         assert silent_queued_volume == 0.0
@@ -1392,26 +1426,20 @@ class TestChannelStateFromTheTable:
         assert len(rendered) > 20
 
 
-class WatchedChannel:
+class WatchedChannel(pygame.mixer.Channel):
     """A real channel that notes each play over a chunk pygame's table names as playing."""
 
-    def __init__(self, index):
+    def __init__(self, index: int) -> None:
         """Watch a mixer channel."""
-        self._channel = pygame.mixer.Channel(index)
+        super().__init__(index)
         self.plays_over_a_chunk = 0
 
-    def __getattr__(self, name):
-        """Everything else is the channel's own.
-
-        Returns:
-            The channel's attribute.
-        """
-        return getattr(self._channel, name)
-
-    def play(self, sound):
+    def play(
+        self, sound: pygame.mixer.Sound, loops: int = 0, maxtime: int = 0, fade_ms: int = 0
+    ) -> None:
         """Play a chunk."""
-        self.plays_over_a_chunk += self._channel.get_sound() is not None
-        self._channel.play(sound)
+        self.plays_over_a_chunk += self.get_sound() is not None
+        super().play(sound, loops, maxtime, fade_ms)
 
 
 class TestPendingEndCallback:
@@ -1522,7 +1550,8 @@ class TestPendingEndCallback:
 
         def _end_is_pending():
             if channel.get_sound() is None:  # a stalled machine let it end and its callback run
-                channel._channel.play(ending)
+                # The test's own play, not counted as the stream's: the base channel's play
+                pygame.mixer.Channel.play(channel, ending)
             return not channel.get_busy() and channel.get_sound() is not None
 
         with gil_held():
@@ -1579,36 +1608,26 @@ MINIMUM_RAMP_LOUDNESS = 0.7
 MIXER_VOLUME_STEPS = 128
 
 
-class HeldChannel:
+class HeldChannel(pygame.mixer.Channel):
     """A real channel that never plays on its own: paused whenever a chunk starts on it.
 
     What is on the channel then changes only when the test says so (``stop`` starts the queued
     chunk), however long the machine stalls between two lines of a test.
     """
 
-    def __init__(self, index):
-        """Hold a mixer channel."""
-        self._channel = pygame.mixer.Channel(index)
-
-    def __getattr__(self, name):
-        """Everything else is the channel's own.
-
-        Returns:
-            The channel's attribute.
-        """
-        return getattr(self._channel, name)
-
-    def play(self, sound):
+    def play(
+        self, sound: pygame.mixer.Sound, loops: int = 0, maxtime: int = 0, fade_ms: int = 0
+    ) -> None:
         """Play a chunk, paused at once."""
-        self._channel.play(sound)
-        self._channel.pause()
+        super().play(sound, loops, maxtime, fade_ms)
+        self.pause()
 
-    def stop(self):
+    def stop(self) -> None:
         """Stop the chunk; the queued one starts, paused at once."""
-        self._channel.stop()
-        self._channel.pause()
+        super().stop()
+        self.pause()
 
-    def unpause(self):
+    def unpause(self) -> None:
         """Stay paused: a resumed stream still plays only when the test says so."""
 
 
@@ -1816,7 +1835,10 @@ class TestLiveStreamGains:
             stream._channel = HeldChannel(block.live[0])
             stream.start()
             stream.update()
-            queued = stream.channel.get_queue()
+            queued = required(
+                required(stream.channel, what="the stream's channel").get_queue(),
+                what='the queued chunk',
+            )
             heard = _frames(queued)
             set_audible(audible=False)
 
