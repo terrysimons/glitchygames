@@ -64,6 +64,7 @@ class TestReading:
             tags=('item', 'weapon', 'sword'),
         )
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.catalog', 'Skipping')
     def test_a_directory_is_read_recursively_skipping_what_is_not_a_sprite(self, library, caplog):
         """A TOML file without [sprite] is skipped quietly; one that is not TOML, with a warning."""
         (library / 'broken.toml').write_text('[sprite\n', encoding='utf-8')
@@ -92,6 +93,7 @@ class TestReading:
         )
         assert read_sprite_text(library / 'sound.toml') is None
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.catalog', 'Skipping')
     def test_a_sprite_file_newer_than_the_engine_reads_is_logged_and_skipped(self, library, caplog):
         """The catalog names the file and says to update glitchygames, then goes on."""
         (library / 'future.toml').write_text(

@@ -292,6 +292,7 @@ def test_the_agreement_check_fails_when_the_text_loads_differently(tmp_path, moc
         check_text_and_file_loads_agree(sprite_file=sprite_file)
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_repair_warnings_name_the_text_source(caplog):
     """A repair made while loading text names where the text came from."""
     with caplog.at_level(logging.WARNING):
@@ -321,6 +322,7 @@ alpha = 0
 """
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
 def test_a_duplicate_key_and_a_one_field_color_are_repaired_on_load_and_reported(caplog):
     """The loader repairs both, draws the repaired color and reports each repair by its block."""
     with caplog.at_level(logging.WARNING):
@@ -420,6 +422,7 @@ def test_a_missing_file_is_still_a_file_not_found_error(tmp_path):
         AnimatedSprite(str(tmp_path / 'missing.toml'))
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_loading_text_makes_no_temporary_file(mocker):
     """Text loads straight from memory: nothing asks the temporary-file module for a file."""
     named_temporary_file = mocker.patch('tempfile.NamedTemporaryFile')
@@ -432,6 +435,7 @@ def test_loading_text_makes_no_temporary_file(mocker):
         temporary.assert_not_called()
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_the_factory_loads_static_text_as_an_animated_sprite():
     """The factory loads static text as a one-frame AnimatedSprite."""
     sprite = SpriteFactory.load_sprite_from_text(text=SHORT_ROW_TEXT, source_name='dex')
@@ -440,6 +444,7 @@ def test_the_factory_loads_static_text_as_an_animated_sprite():
     assert sprite.name == 'dex'
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
 def test_the_text_loader_builds_the_class_it_is_given():
     """A subclass of AnimatedSprite gets the same load, by the same path."""
 
@@ -488,6 +493,7 @@ def test_the_factory_refuses_a_file_that_is_not_toml_as_it_refuses_the_same_text
     assert str(from_text.value) == str(from_file.value)
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_a_single_frame_sprite_is_written_in_the_static_layout():
     """One animation with one frame is written with its pixels in [sprite], as save always did."""
     text = sprite_to_text(sprite=sprite_from_text(text=SHORT_ROW_TEXT, source_name='static'))
@@ -519,6 +525,7 @@ def test_to_text_is_what_sprite_to_text_returns():
     assert sprite.to_text() == sprite_to_text(sprite=sprite)
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_save_writes_the_text_and_refuses_other_formats(tmp_path):
     """A single-frame sprite saves as to_text() over its text; another format is refused."""
     sprite = sprite_from_text(text=SHORT_ROW_TEXT, source_name='static')
@@ -633,6 +640,11 @@ def test_a_save_over_another_file_keeps_that_files_comments(tmp_path):
     assert other.read_text(encoding='utf-8') == '# the other file\n' + commented_engine_text()
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'comments were not carried over: the text the sprite was loaded from ho',
+)
 def test_a_loaded_text_the_save_cannot_edit_gives_a_plain_new_file_and_a_warning(tmp_path, caplog):
     """A refused save says "save to a new file", so that must work: it warns, never silently."""
     dotted = commented_engine_text() + '\n[livery]\nhelmet.role = "primary"\n'
@@ -1023,6 +1035,7 @@ def test_only_the_edited_frame_of_an_animation_changes_its_glyphs():
     assert [frame['pixels'] for frame in animation['frame']] == ['bBc\n', 'bbb\n']
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_a_repaired_frame_is_written_by_its_colors():
     """A frame whose rows the load repaired is written from its pixels, never the bad rows."""
     sprite = sprite_from_text(text=SHORT_ROW_TEXT, source_name='dex')
@@ -1253,6 +1266,7 @@ def test_text_with_a_value_out_of_range_is_refused_naming_the_text():
 HEADER = '[glitchygames]\nkind = "sprite"\nversion = 2\n'
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
 def test_the_text_a_sprite_is_written_as_starts_with_the_header():
     """A written sprite file's first table is the version 1 header, for static and animated."""
     for text in (SHORT_ROW_TEXT, ANIMATED_TEXT):
@@ -1375,7 +1389,13 @@ def test_a_text_with_no_sprite_is_still_refused(text):
     'sprite',
     [
         pytest.param(_empty_sprite, id='empty'),
-        pytest.param(lambda: sprite_from_text(text=SHORT_ROW_TEXT, source_name='dex'), id='static'),
+        pytest.param(
+            lambda: sprite_from_text(text=SHORT_ROW_TEXT, source_name='dex'),
+            id='static',
+            marks=pytest.mark.expected_log(
+                'WARNING', 'game.sprites.animated', 'pixel rows repaired'
+            ),
+        ),
         pytest.param(
             lambda: sprite_from_text(text=ANIMATED_TEXT, source_name='blink'), id='animated'
         ),

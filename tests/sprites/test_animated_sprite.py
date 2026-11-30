@@ -2482,6 +2482,7 @@ class TestAnimatedSpriteWriteTomlHelpers:
 class TestConvertStaticSpriteInconsistentWidths:
     """Test AnimatedSprite._convert_static_sprite with inconsistent row widths."""
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_inconsistent_widths_pads_rows(self, tmp_path):
         """A short row in a static sprite is padded with transparent pixels, not a color.
 
@@ -4232,6 +4233,7 @@ class TestTomlLoadingFallbacks:
         toml_file.write_text(toml_text, encoding='utf-8')
         return AnimatedSprite(str(toml_file))
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_undefined_glyph_in_a_static_sprite_becomes_the_key(self, tmp_path):
         """A static sprite's glyph with no [colors] entry is stored as the key and not drawn."""
         sprite = self._load(tmp_path, STATIC_SPRITE_WITH_UNDEFINED_GLYPH_TOML)
@@ -4248,6 +4250,7 @@ class TestTomlLoadingFallbacks:
         assert len(sprite.animation_data['walk']) == 1
         assert sprite.animation_data['walk'][0].pixels == [(0, 0, 0)]
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_ragged_rows_widen_to_the_longest_with_transparent_padding(self, tmp_path, caplog):
         """Short rows are padded with transparent pixels to the longest, and nothing is cut.
 
@@ -4684,6 +4687,7 @@ class TestOnePixelRowRule:
             'tie in widths',
         ],
     )
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_before_and_after_table(self, tmp_path, pixels, drawn):
         """Each case draws the table's "New" column as a static sprite and as an animation."""
         static_sprite = self._load(tmp_path, _static_sprite_toml(pixels), 'static.toml')
@@ -4691,6 +4695,7 @@ class TestOnePixelRowRule:
         assert _drawn_rows(static_sprite) == drawn
         assert _drawn_rows(animated_sprite) == drawn
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_static_short_row_pads_transparent(self, tmp_path):
         """A static sprite's short row ends in the key, and the repair is recorded."""
         sprite = self._load(tmp_path, _static_sprite_toml('ab\na'))
@@ -4700,6 +4705,7 @@ class TestOnePixelRowRule:
         assert len(sprite.pixel_row_repairs) == 1
         assert sprite.pixel_row_repairs[0].startswith('sprite: row widths differ')
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_animated_sword_keeps_its_crossguard(self, tmp_path):
         """The crossguard row widens the frame instead of being cut to the shaft's width."""
         sprite = self._load(tmp_path, _animated_sprite_toml('x\nxxxx\nx\nx'))
@@ -4709,11 +4715,13 @@ class TestOnePixelRowRule:
         assert _drawn_rows(sprite)[1] == 'xxxx'
         assert sprite.pixel_row_repairs[0].startswith('walk frame 0: row widths differ')
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_animated_blank_interior_line_is_kept(self, tmp_path):
         """A blank line between rows stays, as a transparent row."""
         sprite = self._load(tmp_path, _animated_sprite_toml('ab\n\nab'))
         assert _drawn_rows(sprite) == ['ab', '··', 'ab']
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_static_and_animated_agree(self, tmp_path):
         """The same ragged text draws the same pixels as a static sprite and as a frame."""
         pixels = '  ab\nabcd\n\na'
@@ -4746,6 +4754,7 @@ class TestOnePixelRowRule:
         assert sprite.animation_data == {}
         assert sprite.pixel_row_repairs == []
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_palette_key_u0000_is_dropped_and_reported(self, tmp_path):
         """A palette key U+0000 can't color the padding: it is dropped and reported."""
         colors_toml = TABLE_COLORS_TOML + '[colors."\\u0000"]\nred = 255\ngreen = 0\nblue = 0\n'
@@ -4755,6 +4764,7 @@ class TestOnePixelRowRule:
         assert frame.pixels[1][:3] == (255, 0, 255)
         assert any(repair.startswith('palette: ') for repair in sprite.pixel_row_repairs)
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_repairs_are_logged_once_per_block(self, tmp_path, caplog):
         """Each repaired block logs one warning naming the file; clean blocks log nothing."""
         toml_content = (
@@ -5124,6 +5134,7 @@ class TestSharedFrames:
 
         assert self._frames(second)[0].hitbox == before
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_a_cached_load_logs_no_repair_warning_but_keeps_the_repairs(self, tmp_path, caplog):
         """The compile warns once; every later load still reports the repairs."""
         toml_content = (
@@ -5311,6 +5322,14 @@ class TestCachedLoadsWarnOnce:
         toml_file.write_text(BAD_TRANSITIONS_TOML, encoding='utf-8')
         return str(toml_file)
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.animation.state_machine', "Failed to parse transition expression 'speed"
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.animation.state_machine',
+        "Skipping incomplete transition: {'from': 'walk', 'to': 'rest'}",
+    )
     def test_bad_transitions_warn_once_however_many_sprites_load_them(self, tmp_path, caplog):
         """An incomplete transition and an unparsable one each log once for three sprites."""
         path = self._write(tmp_path)
@@ -5325,6 +5344,14 @@ class TestCachedLoadsWarnOnce:
         )
         assert sum(message.startswith('Failed to parse transition') for message in messages) == 1
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.animation.state_machine', "Failed to parse transition expression 'speed"
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.animation.state_machine',
+        "Skipping incomplete transition: {'from': 'walk', 'to': 'rest'}",
+    )
     def test_each_sprite_has_its_own_state_machine_with_the_good_transitions(self, tmp_path):
         """The bad transitions are left out of every sprite's machine, each machine its own."""
         path = self._write(tmp_path)
@@ -6315,6 +6342,7 @@ class TestTransparencyFollowsAlpha:
 
         assert sprite.hitbox == pygame.Rect(0, 0, 4, 3)
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_a_glyph_missing_from_the_palette_loads_as_the_key_and_draws_nothing(self, tmp_path):
         """A stray glyph is stored as the key at alpha 0, never opaque magenta, and not drawn."""
         sprite = self._load(tmp_path, _transparency_sprite_text(pixels='aq', colors=_FIGURE_COLORS))

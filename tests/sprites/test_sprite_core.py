@@ -1226,6 +1226,7 @@ class TestBitmappySpriteSave:
         content = save_path.read_text(encoding='utf-8')
         assert 'save_test' in content
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_save_unsupported_format_raises(self):
         """Test save raises ValueError for unsupported format."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1390,6 +1391,7 @@ blue = 0
         assert image is not None
         assert name == 'load_delegate'
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_bitmappy_sprite_save_static_only_unsupported(self, tmp_path):
         """Test _save_static_only raises for unsupported format (line 1121)."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1544,6 +1546,7 @@ blue = 255
 class TestBitmappySpriteLoadStaticTomlException:
     """Test BitmappySprite._load_static_toml exception handling (lines 1038-1040)."""
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in TOML load')
     def test_load_static_toml_exception_reraises(self, tmp_path):
         """Test _load_static_toml re-raises on exception after logging."""
         # Write invalid TOML that will parse but has missing sprite data
@@ -1558,6 +1561,12 @@ class TestBitmappySpriteLoadStaticTomlException:
 class TestBitmappySpriteLoadStaticTomlNoColors:
     """Test _load_static_toml with no colors section (line 1020->1028)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['#'] are not in the sprite's colors; drawing them transp",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_load_static_toml_without_colors_uses_empty_map(self, tmp_path, caplog):
         """Test _load_static_toml with no colors section passes empty color_map to inflate.
 
@@ -1584,6 +1593,7 @@ pixels = \"\"\"
 class TestBitmappySpriteSaveStaticOnlyUnsupported:
     """Test _save_static_only with unsupported format (line 1121)."""
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_save_static_only_unsupported_format_raises(self, tmp_path):
         """Test _save_static_only raises ValueError for unsupported format."""
         sprite = BitmappySprite(x=0, y=0, width=2, height=2, name='test')
@@ -1597,6 +1607,12 @@ class TestBitmappySpriteSaveStaticOnlyUnsupported:
 class TestBitmappySpriteInflateTomlUnknownChars:
     """Test _inflate_toml with unknown characters in pixel data (line 1428)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['?'] are not in the sprite's colors; drawing them transp",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_inflate_toml_unknown_char_uses_magenta(self, tmp_path):
         """A glyph not in the color map is the transparency key (magenta at alpha 0)."""
         toml_content = """[sprite]
@@ -1620,6 +1636,12 @@ blue = 0
         assert TRANSPARENCY_KEY_COLOR in result['pixels']
         assert (255, 0, 255) not in result['pixels']
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['A', 'B'] are not in the sprite's colors; drawing them t",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_inflate_toml_no_colors_section(self, tmp_path):
         """Test _inflate_toml with no colors section (line 1410->1418)."""
         toml_content = """[sprite]
@@ -1637,6 +1659,7 @@ BA
         # All chars are unknown, so all pixels should be magenta
         assert all(pixel == TRANSPARENCY_KEY_COLOR for pixel in result['pixels'])
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in TOML inflate')
     def test_inflate_toml_exception_reraises(self, tmp_path):
         """Test _inflate_toml re-raises exceptions (lines 1432-1434)."""
         toml_file = tmp_path / 'bad.toml'

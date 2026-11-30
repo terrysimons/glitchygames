@@ -833,6 +833,7 @@ class TestPixelRowsSurviveTomlEscapes:
         with pytest.raises(SpriteFileError, match='the backslash is never a glyph'):
             AnimatedSprite(str(sprite_file))
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired', count=2)
     def test_an_animated_sprite_with_quote_glyphs_round_trips(self, tmp_path):
         """An animated sprite whose rows hold escaped quote glyphs saves and reloads as is."""
         frame = (
@@ -850,6 +851,7 @@ class TestPixelRowsSurviveTomlEscapes:
         assert reloaded_frame.pixels == original_frame.pixels
         assert reloaded.pixel_row_repairs == []
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites.animated', 'pixel rows repaired')
     def test_quote_glyph_round_trips(self, tmp_path):
         """A static sprite with a row of three quote glyphs saves and reloads as is."""
         toml_content = (

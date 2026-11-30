@@ -59,6 +59,7 @@ class TestBitmappySprite:
             [red, green],
         ]
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_bitmappy_sprite_fallback_pads_like_the_engine(self):
         """The fallback static loader pads a short row with transparent pixels to the longest.
 
@@ -75,6 +76,7 @@ class TestBitmappySprite:
         assert tuple(image.get_at((1, 0)))[:3] == (255, 0, 255)
         assert tuple(image.get_at((1, 1)))[:3] == (255, 0, 0)
 
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_bitmappy_sprite_fallback_drops_a_u0000_palette_key(self):
         """A palette key U+0000 can't color the padding: the padded pixel stays transparent."""
         data = {
@@ -103,6 +105,12 @@ class TestBitmappySprite:
         assert isinstance(sprite, BitmappySprite)
         assert sprite.focusable
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.sprites',
+        "<class 'glitchygames.sprites.bitmappy_sprite.BitmappySprite'> has",
+        count=2,
+    )
     def test_bitmappy_sprite_initialization_with_zero_dimensions(self):
         """A BitmappySprite with no file and no size cannot make its surface."""
         with pytest.raises(pygame.error, match=r'Can\'t create Surface\(\(0, 0\)\)'):
@@ -179,6 +187,12 @@ class TestBitmappySprite:
             'test.toml', 'toml', version=CURRENT_SPRITE_FORMAT_VERSION
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites',
+        "Pixel glyphs ['?'] are not in the sprite's colors; drawing them transp",
+    )
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'pixel rows repaired')
     def test_bitmappy_sprite_inflate_method(self, tmp_path):
         """inflate_from_file reads a TOML file's name, size and pixels."""
         sprite = BitmappySprite()
@@ -428,6 +442,7 @@ def test_the_static_loaders_read_a_version_zero_file_and_refuse_a_newer_one(tmp_
         BitmappySprite()._load_static_toml(str(future_path))
 
 
+@pytest.mark.expected_log('WARNING', 'game.sprites', 'repaired on load', count=2)
 def test_the_static_loaders_repair_a_missing_key_and_log_it(tmp_path, caplog):
     """A version 2 file without [colors."█"] loads, as AnimatedSprite's load repairs it, logged."""
     path = tmp_path / 'gem.toml'
@@ -592,7 +607,21 @@ class TestALoadedSpriteSavesWhatItLoaded:
             (255, 0, 255, 0),
         ]
 
-    @pytest.mark.parametrize('size', [{}, {'width': 0, 'height': 0}, {'width': 2, 'height': 2}])
+    @pytest.mark.parametrize(
+        'size',
+        [
+            {},
+            # A zero size is refused, each side by name, and the loaded file still wins
+            pytest.param(
+                {'width': 0, 'height': 0},
+                marks=[
+                    pytest.mark.expected_log('ERROR', 'game.sprites', 'has 0 Width'),
+                    pytest.mark.expected_log('ERROR', 'game.sprites', 'has 0 Height'),
+                ],
+            ),
+            {'width': 2, 'height': 2},
+        ],
+    )
     def test_a_save_over_the_loaded_file_leaves_it_as_it_was(self, tmp_path, size):
         """Whatever size the caller gave, the file's own art, alpha, glyphs and comment stay."""
         path = tmp_path / 'pair.toml'
@@ -648,6 +677,7 @@ class TestALoadedSpriteSavesWhatItLoaded:
         saved = path.read_text(encoding='utf-8')
         assert saved == self.ANIMATED_TEXT.replace('"""\nab\n"""', '"""\naba\n"""')
 
+    @pytest.mark.expected_log('ERROR', 'game.sprites', 'Error in save')
     def test_pixels_that_do_not_fill_the_size_are_refused_and_the_file_kept(self, tmp_path):
         path = tmp_path / 'pair.toml'
         sprite = self._load(path, self.TEXT)
