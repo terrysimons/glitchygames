@@ -1270,6 +1270,12 @@ class MidiOpeningScene(CameraFreeScene):
 class TestMidiPorts:
     """The journal carries the MIDI ports the scene started with and those it opened."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answ',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.input.devices', 'Device enumeration midi_port_info')
     @pytest.mark.draws_frames
     def test_ports_named_opened_at_construction_and_mid_scene_play_back(
         self, mocker: MockerFixture, caplog
@@ -1337,6 +1343,12 @@ class TestMidiPorts:
             )
         assert 'is not in the recording' not in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answ',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.input.devices', 'Device enumeration midi_port_info')
     @pytest.mark.draws_frames
     def test_a_port_the_journal_holds_is_not_kept_again(self, mocker: MockerFixture):
         """Named at the start, in the header or in a frame: opening it again adds nothing."""
@@ -1371,6 +1383,12 @@ class TestMidiPorts:
         assert 'midi_ports' not in recording.header[SCENE_START_DEVICES_HEADER_FIELD]
         assert not any(MIDI_PORTS_OPENED_FIELD in frame for frame in recording.frames)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answ',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.input.devices', 'Device enumeration midi_port_info')
     @pytest.mark.draws_frames
     def test_live_midi_during_a_replay_reaches_only_the_live_game_after_it(
         self, mocker: MockerFixture
@@ -1412,6 +1430,13 @@ class TestMidiPorts:
                 manager=manager, recording=journal_of(manager).as_recording(), then=live_scene
             )
 
+    @pytest.mark.expected_log('ERROR', 'game.scenes', 'The playback scene failed to clean up')
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration midi_port_count(None) is not in the recording; answ',
+    )
+    @pytest.mark.expected_log('WARNING', 'game.input.devices', 'Device enumeration midi_port_info')
     @pytest.mark.draws_frames
     def test_a_played_scene_that_fails_to_clean_up_still_gives_the_live_ports_back(
         self, mocker: MockerFixture

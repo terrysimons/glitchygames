@@ -980,6 +980,7 @@ def test_a_tool_that_runs_no_game_runs_in_its_place():
     assert calls == [{'options': options, 'game': FlagToolScene}]
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--report-thing needs --frames')
 def test_a_tool_without_its_required_option_is_refused(caplog):
     """A required option missing from a game flag tool: OPTIONS_REFUSED, naming it; not run."""
     calls: list[dict[str, Any]] = []
@@ -1183,6 +1184,9 @@ def test_a_switch_given_off_is_passed_on_off():
     assert tool.child_arguments(arguments=parsed) == ['--switch-tool', '--no-fancy']
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', 'one tool at a time: --record-trace and --replay-trace were given toget'
+)
 def test_two_tools_given_at_once_are_refused_naming_both(caplog):
     """--record-trace with --replay-trace: OPTIONS_REFUSED, naming both; neither runs."""
     options = vars(
@@ -1202,6 +1206,9 @@ def test_two_tools_given_at_once_are_refused_naming_both(caplog):
     )
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', 'one tool at a time: --first-tool and --second-tool were given together'
+)
 def test_a_tool_given_with_one_that_runs_no_game_is_refused(caplog):
     """A tool that runs no game is never skipped because another tool was given first."""
     calls: list[dict[str, Any]] = []

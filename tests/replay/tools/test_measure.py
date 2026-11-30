@@ -1471,6 +1471,9 @@ def test_measure_refuses_a_random_seed_on_both_front_ends(
     assert measured_recordings(project_root=project) == []
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', '--measure: --allow-dirty and --skip-dirty are refused together: choose'
+)
 def test_allow_dirty_and_skip_dirty_together_are_refused_on_both_front_ends(
     tmp_path, caplog, capsys
 ):
@@ -1631,6 +1634,9 @@ def test_the_unmeasured_command_merges_the_list_of_a_game_named_another_way(
     assert NO_SUCH_GAME in output.err
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', '--measure: no console script starts this game, and a ledger row names'
+)
 def test_a_game_no_console_script_starts_lists_and_measures_none_and_refuses_paths(
     tmp_path, mocker, monkeypatch, caplog, capsys
 ):
@@ -1739,6 +1745,8 @@ def test_clear_published_on_both_front_ends(tmp_path, capsys, monkeypatch):
     assert capsys.readouterr().out.count('1 published row removed') == 3
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--measure')
+@pytest.mark.expected_log('ERROR', 'game.tools', '--unmeasured')
 def test_settings_that_cannot_be_read_refuse_each_tool(tmp_path, monkeypatch, capsys, caplog):
     """A ``[tool.glitchygames]`` that can't be read is unusable input, on both front ends."""
     (tmp_path / 'pyproject.toml').write_text('[tool.glitchygames]\nno-such-setting = 1\n')
@@ -1790,6 +1798,7 @@ def unreadable_pending_ledger(request, tmp_path, monkeypatch, mocker) -> Path:
     return pending
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--unmeasured')
 def test_an_unreadable_pending_ledger_is_unusable_input_for_each_tool(
     unreadable_pending_ledger, mocker, capsys, caplog
 ):
@@ -1856,6 +1865,9 @@ def test_the_three_tools_are_each_one_tool_on_both_front_ends():
     assert tool_named(name='verify').options[0] is measuring.options[3]
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', '--measure: measure always rebaselines each recording under its recorde'
+)
 def test_the_game_flag_refuses_a_seed_and_skips_a_trial_before_finding_anything(
     tmp_path, mocker, caplog, capsys
 ):

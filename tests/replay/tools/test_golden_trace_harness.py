@@ -639,6 +639,9 @@ def test_a_golden_trace_made_without_a_seed_names_the_seed_it_rolled(
     assert RANDOM_SEED_HEADER_FIELD not in again
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', "--input-script: 'stand_in_inputs:nothing': stand_in_inputs has no call"
+)
 def test_an_input_script_that_names_none_is_refused_and_nothing_runs(
     stand_in_project, tmp_path, monkeypatch, caplog
 ):
@@ -656,6 +659,7 @@ def test_an_input_script_that_names_none_is_refused_and_nothing_runs(
     assert not path.exists()
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', '--record-golden-trace: cannot write')
 @pytest.mark.draws_frames
 def test_a_golden_trace_that_cannot_be_written_is_cannot_write_output(
     stand_in_project, tmp_path, monkeypatch, caplog

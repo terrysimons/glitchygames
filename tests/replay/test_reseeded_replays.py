@@ -131,6 +131,7 @@ def test_a_rebaseline_under_another_seed_records_it_in_new(mocker, tmp_path, cap
     assert recording_path.read_bytes() == recording_bytes
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot audit')
 @pytest.mark.draws_frames
 def test_an_audit_under_another_seed_is_refused(mocker, tmp_path, caplog):
     """``--audit`` is a check: under another seed it is refused before anything runs."""

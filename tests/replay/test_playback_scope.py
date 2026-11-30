@@ -378,6 +378,7 @@ class TestPlaybackScope:
             assert result.end_reason == 'end_of_recording'
             assert result.frames_replayed == LATER_SCENE_FRAME + SHORT_RECORDED_FRAMES
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'demo diverged: frame')
     @pytest.mark.draws_frames
     def test_a_divergence_ends_the_scope(self, tmp_path):
         """The recording no longer matches (the game changed): the scope ends there."""
@@ -406,6 +407,12 @@ class TestPlaybackScope:
 class TestPlaybackErrors:
     """An error inside the scope ends it and restores the live game; bad requests start nothing."""
 
+    @pytest.mark.expected_log('ERROR', 'game.scenes', 'Playback failed; returning to the live game')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     def test_error_inside_scope_restores_the_live_game(
         self, tmp_path, mocker: MockerFixture, caplog
@@ -433,6 +440,14 @@ class TestPlaybackErrors:
             step(manager)
             assert live_scene.frames_ticked == 3
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     def test_error_while_entering_restores_the_live_game(
         self, tmp_path, mocker: MockerFixture, caplog
@@ -456,6 +471,10 @@ class TestPlaybackErrors:
             assert BUG_REPORT_HINT in caplog.messages
             assert outcome_reason(manager) == 'error'
 
+    @pytest.mark.expected_log('WARNING', 'game.replay.playback', 'No demo: frame')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.playback', 'No demo: the recording has no frame'
+    )
     @pytest.mark.draws_frames
     def test_a_recording_without_a_scene_start_starts_nothing(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
@@ -480,6 +499,11 @@ class TestPlaybackErrors:
         assert 'holds no scene start' in caplog.text
         assert f'has no frame {len(frames)}' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: no loaded scene class matches NoSuchScene (logical name tests',
+    )
     @pytest.mark.draws_frames
     def test_an_unknown_scene_class_starts_nothing(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
@@ -494,6 +518,11 @@ class TestPlaybackErrors:
             )
         assert 'no loaded scene class matches NoSuchScene' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: no loaded scene class matches CountingScene (logical name no-',
+    )
     @pytest.mark.draws_frames
     def test_a_loaded_class_under_another_logical_name_is_named_in_full(self, tmp_path, caplog):
         """The warning names the logical name it looked for (BUGS.md #224 item 46).
@@ -513,6 +542,7 @@ class TestPlaybackErrors:
         assert 'no loaded scene class matches CountingScene' in caplog.text
         assert 'logical name no-such-game.counting' in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.replay.playback', 'No demo', count=2)
     def test_an_unreadable_recording_starts_nothing(self, tmp_path, caplog):
         not_a_recording = tmp_path / 'not-a-recording.jsonl.gz'
         not_a_recording.write_text('not gzip', encoding='utf-8')
@@ -529,6 +559,11 @@ class TestPlaybackErrors:
             )
         assert 'cannot be read' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: the recording cannot be replayed: The recording header has no',
+    )
     @pytest.mark.draws_frames
     def test_a_header_without_a_seed_starts_nothing(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
@@ -543,6 +578,12 @@ class TestPlaybackErrors:
             )
         assert 'cannot be replayed' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'A playback is already starting or playing; demo not started',
+        count=2,
+    )
     @pytest.mark.draws_frames
     def test_scopes_do_not_nest(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
@@ -638,6 +679,11 @@ class TestPlaybackErrors:
             is CountingScene
         )
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'Several scene classes are named Game; which to rebuild is unknown',
+    )
     def test_a_rebaseline_still_refuses_a_qualified_name_several_loaded_scenes_share(self, caplog):
         with two_loaded_scenes_named_game():
             found = find_scene_class(name='Game', module='a_moved_game.scenes', is_rebaseline=True)
@@ -650,6 +696,12 @@ class TestPlaybackErrors:
         main_scene = type('MainModuleOnlyScene', (CountingScene,), {'__module__': '__main__'})
         assert find_scene_class(name='MainModuleOnlyScene', module='a_game.scenes') is main_scene
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'Several scene classes are named Game; which to rebuild is unknown',
+        count=2,
+    )
     def test_without_an_exact_match_a_shared_name_is_refused(self, caplog):
         with two_loaded_scenes_named_game():
             found_without_a_module = find_scene_class(name='Game', module=None)
@@ -1290,6 +1342,9 @@ class TestContinuousMidiControlsDuringAScope:
 class TestMidiPortsOfAPlayedFile:
     """A recording file's scope opens the ports its run named, read from its real header."""
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.playback', 'No demo: the recording cannot be replayed'
+    )
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('malformed', MALFORMED_PORT_NAMES)
     def test_a_file_with_malformed_port_names_is_refused(self, tmp_path, caplog, malformed):
@@ -1313,7 +1368,25 @@ class TestMidiPortsOfAPlayedFile:
     )
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('recorded_name', ['Pads', None])
+    # The recording holds its ports but no enumeration answers: each question asked is answered
+    # from the recorded ports, with one warning per question (two ports asked about twice; one once)
+    @pytest.mark.parametrize(
+        'recorded_name',
+        [
+            pytest.param(
+                'Pads',
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'game.input.devices', 'is not in the recording', count=5
+                ),
+            ),
+            pytest.param(
+                None,
+                marks=pytest.mark.expected_log(
+                    'WARNING', 'game.input.devices', 'is not in the recording', count=2
+                ),
+            ),
+        ],
+    )
     def test_the_scope_holds_the_recorded_runs_ports(
         self, tmp_path, mocker: MockerFixture, caplog, recorded_name: str | None
     ):
@@ -2375,6 +2448,9 @@ class TestLiveVoicesThroughAPlayback:
             # Paused behind the scope, then played on: never released (which stops for good)
             assert voice.is_playing
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.audio.live', 'A live stream (CountingScene on channel'
+    )
     @pytest.mark.draws_frames
     def test_a_stream_collected_inside_a_scope_is_let_go_without_raising(
         self, tmp_path, monkeypatch
@@ -2527,6 +2603,7 @@ class TestDevicesInAPlayback:
             assert engine.controller_manager is live_controller_manager
             assert engine.input_devices is live_devices
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'demo diverged: frame')
     @pytest.mark.draws_frames
     def test_a_playback_without_an_engine_has_no_devices_to_set_aside(
         self, tmp_path, mocker: MockerFixture
@@ -2563,6 +2640,14 @@ class TestDevicesInAPlayback:
 class TestErrorsOpeningTheScopesDevices:
     """An error as the scope's devices are opened ends it; nothing of the live game is lost."""
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('failing', ['open_connected_joysticks', 'open_connected_midi_ports'])
     def test_error_opening_the_scopes_devices_restores_the_live_game(
@@ -2623,6 +2708,11 @@ class TestOnlyScopedErrorsAreContained:
 class TestUnusableRequests:
     """Malformed recordings and requests that cannot be honoured start nothing."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: the recording cannot be replayed: The recording is malformed',
+    )
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('damage', ['bad_id', 'missing_id'])
     def test_a_malformed_recording_starts_nothing(self, tmp_path, caplog, damage):
@@ -2642,6 +2732,11 @@ class TestUnusableRequests:
             )
         assert 'cannot be replayed' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'The demo playback was not started: the scene that asked for it has gon',
+    )
     @pytest.mark.draws_frames
     def test_a_request_in_the_frame_of_a_scene_switch_is_dropped(
         self, tmp_path, mocker: MockerFixture, caplog
@@ -2818,6 +2913,9 @@ class TestScenesThatBeganMidRun:
             assert result.divergence is None
             assert outcome_reason(manager) == 'end_of_recording'
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.playback', 'No demo: the scene start at frame'
+    )
     @pytest.mark.draws_frames
     def test_a_start_without_its_first_logic_frame_is_refused(self, tmp_path, caplog):
         """A start the playback cannot align (no first logic frame recorded) starts nothing."""
@@ -2833,6 +2931,7 @@ class TestScenesThatBeganMidRun:
             )
         assert 'cannot be aligned' in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.replay.playback', 'No demo: frame')
     @pytest.mark.draws_frames
     def test_an_unreadable_scene_start_is_refused(self, tmp_path, caplog):
         """A scene start that does not validate (an unknown field) starts nothing."""
@@ -2971,6 +3070,11 @@ class PlaybackEndingSupervisor:
 class TestScopeHousekeeping:
     """The requesting scene is forgotten, teardown drops held posts, events keep their order."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'The demo playback was not started: the scene that asked for it has gon',
+    )
     @pytest.mark.draws_frames
     def test_the_requesting_scene_is_forgotten(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
@@ -2996,6 +3100,14 @@ class TestScopeHousekeeping:
             manager.terminate()
             assert manager._playback_requesting_scene is None
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
     @pytest.mark.draws_frames
     def test_a_failure_entering_the_scope_pops_the_scoped_doors(
         self, tmp_path, mocker: MockerFixture
@@ -3071,6 +3183,7 @@ class TestScopeHousekeeping:
                 (pygame.USEREVENT, {'untracked': True})
             ]
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'demo diverged: frame')
     @pytest.mark.draws_frames
     def test_an_untracked_post_during_the_scope_is_the_playbacks_and_diverges(self, tmp_path):
         """A custom event posted outside post_event mid-scope goes to the replay's merge.
@@ -3094,6 +3207,7 @@ class TestScopeHousekeeping:
             assert result.divergence is not None
             assert result.divergence.field == 'unexpected internal event'
 
+    @pytest.mark.expected_log('ERROR', 'game.scenes', 'The playback scene failed to clean up')
     @pytest.mark.draws_frames
     def test_a_played_scene_whose_cleanup_fails_is_logged_and_the_live_game_returns(
         self, tmp_path, mocker: MockerFixture, caplog
@@ -3207,6 +3321,7 @@ class TestPlayRecordingDemos:
             step(manager)
             key_down.assert_not_called()
 
+    @pytest.mark.expected_log('WARNING', 'game.replay.playback', 'No demo', count=2)
     @pytest.mark.draws_frames
     def test_an_unusable_demo_is_logged_and_nothing_starts(self, tmp_path, caplog):
         broken_path = tmp_path / 'broken.jsonl.gz'
@@ -3228,6 +3343,11 @@ class TestPlayRecordingDemos:
             'WARNING'
         }
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: no loaded scene class matches NoSuchScene (logical name tests',
+    )
     @pytest.mark.draws_frames
     def test_a_recording_of_another_game_is_logged_and_nothing_starts(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
@@ -3244,6 +3364,11 @@ class TestPlayRecordingDemos:
             assert manager.playback_session is None
         assert 'No demo: no loaded scene class matches NoSuchScene' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.replay.playback',
+        'No demo: the recording cannot be replayed: The recording header saves',
+    )
     @pytest.mark.draws_frames
     def test_a_recording_whose_header_saves_are_not_a_mapping_is_logged(self, tmp_path, caplog):
         """The playback's saves start from the header's: a header that holds none is refused."""
@@ -3264,6 +3389,7 @@ class TestPlayRecordingDemos:
             "The recording header saves is not a mapping: ['not', 'a', 'mapping']"
         ) in caplog.text
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'demo diverged: frame')
     @pytest.mark.draws_frames
     def test_a_diverging_demo_ends_early_and_says_so(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=20)
@@ -3349,6 +3475,9 @@ class TestPlayRecordingDemos:
             setup.assert_not_called()
             cleanup.assert_not_called()
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'A playback is already starting or playing; demo not started'
+    )
     @pytest.mark.draws_frames
     def test_a_demo_asked_for_during_a_demo_is_refused(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)

@@ -355,6 +355,9 @@ def test_clear_listening_removes_only_the_listening_files(cache_root, capsys):
     assert len(list(cache_root.rglob('*.wav'))) == 6
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.tools', "--sound-cache-clear --listening: the listening WAVs are no game's; cle"
+)
 def test_clear_listening_for_a_game_is_refused(cache_root, tmp_path, capsys):
     """The listening files are no game's: --listening with --game, or on a game, is refused."""
     game = _game_script(tmp_path, name='game', exit_code=ExitCode.SUCCESS)
@@ -442,6 +445,7 @@ def test_fill_on_the_game_writes_its_sounds_into_its_folder(cache_root, capsys):
     assert capsys.readouterr().out.startswith(f'{THIS_GAME}: 7 sounds written, 0 already kept')
 
 
+@pytest.mark.expected_log('ERROR', 'game.tools', 'is empty, so there is no sound cache')
 @pytest.mark.parametrize('handler', GAME_HANDLERS, ids=lambda handler: handler.__name__)
 def test_every_game_flag_without_a_disk_cache_is_refused(handler, monkeypatch, caplog):
     """The refusal is logged as an error, naming the flag and the variable."""

@@ -51,6 +51,14 @@ def replay_with_arguments(*, recording_path: Path, mocker, arguments: tuple[str,
     return engine, exit_info.value.code
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_count(None) is not in the recording; answ',
+)
+@pytest.mark.expected_log(
+    'WARNING', 'game.input.devices', 'Device enumeration midi_port_info', count=2
+)
 @pytest.mark.draws_frames
 def test_a_replay_opens_the_recorded_port_whatever_its_command_names(mocker, tmp_path, caplog):
     """Recorded with --midi-input Keys, replayed with --midi-input Pads: Keys opens, no warning."""
@@ -98,6 +106,7 @@ def test_a_recording_that_predates_the_options_replays_with_no_midi_names(mocker
     ] == []
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.draws_frames
 @pytest.mark.parametrize('option', ['midi_input', 'midi_output'])
 @pytest.mark.parametrize('malformed', MALFORMED_PORT_NAMES)
@@ -120,6 +129,7 @@ def test_a_recording_with_malformed_port_names_is_refused(
     assert refusal.exc_info is None
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.draws_frames
 def test_a_recording_with_no_options_mapping_is_refused(mocker, tmp_path):
     """Refused like its malformed values, never an AttributeError."""
