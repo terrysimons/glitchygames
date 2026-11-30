@@ -375,10 +375,10 @@ def _load_unlocked_function() -> Callable[..., types.ModuleType]:
     return load
 
 
-def _remove_names_that_are_not_str() -> None:
-    """Take out the sys.modules entries a test made under a name that is not a str."""
-    for name in [name for name in sys.modules if not isinstance(name, str)]:
-        del sys.modules[name]
+class InstallerModule(types.ModuleType):
+    """A module whose ``install`` the test sets: a module holds any attribute, declared here."""
+
+    install: Callable[[], None]
 
 
 class ProbeLoader(importlib.abc.Loader):
@@ -581,8 +581,8 @@ def test_a_collection_is_kept_with_nothing_loading(probe):
 def test_a_failed_pop_of_a_load_that_began_before_the_probe_is_not_kept(module):
     """The raise is seen, but there is no load to put it in."""
     own = LoadProbe(code=_load_code())
-    installer = types.ModuleType(f'{PACKAGE}_installer')
-    vars(installer)['install'] = own.install
+    installer = InstallerModule(f'{PACKAGE}_installer')
+    installer.install = own.install
     sys.modules[installer.__name__] = installer
     try:
         failed_import(module(f'import {PACKAGE}_installer as i\ni.install()\n{DELETE_ITSELF}'))
@@ -707,15 +707,33 @@ def drive_load(probe: LoadProbe, *, spec, execute=lambda: None, dictionary=None)
     return error
 
 
-def spec_named(name: object) -> importlib.machinery.ModuleSpec:
-    """A spec with nothing to load, under ``name``: any object, as code may set one at run time.
+def spec_named(name: str) -> importlib.machinery.ModuleSpec:
+    """A spec with nothing to load.
 
     Returns:
         The spec.
     """
-    spec = importlib.machinery.ModuleSpec('unnamed', None)
-    vars(spec)['name'] = name  # the probe must read a name it cannot trust to be a str
-    return spec
+    return importlib.machinery.ModuleSpec(name, None)
+
+
+# Typed code cannot name a module with anything but a str, but any code can put another key in
+# sys.modules, and the probe reads import state that is already broken: these two make and clear
+# such a load, each with a ty suppression (the owner's yes, 2026-11-29)
+NAME_THAT_IS_NOT_A_STR = 3
+
+
+def spec_named_with_a_number() -> importlib.machinery.ModuleSpec:
+    """A spec with nothing to load, named with a number.
+
+    Returns:
+        The spec.
+    """
+    return importlib.machinery.ModuleSpec(NAME_THAT_IS_NOT_A_STR, None)  # ty: ignore[invalid-argument-type]
+
+
+def drop_the_module_named_with_a_number() -> None:
+    """Take the entry such a load left in sys.modules."""
+    sys.modules.pop(NAME_THAT_IS_NOT_A_STR)  # ty: ignore[invalid-argument-type]
 
 
 def test_driven_by_hand_the_callbacks_read_what_the_interpreters_do(probe, module):
@@ -761,8 +779,10 @@ def test_driven_by_hand_what_cannot_be_read_is_not(probe, mocker):
     """A name not a str, with a load inside it; a dictionary of another type; a renamed spec."""
     mocker.patch.object(probe, 'code', drive_load.__code__)
     inner = spec_named(f'{PACKAGE}_inner')
-    drive_load(probe, spec=spec_named(3), execute=lambda: drive_load(probe, spec=inner))
-    _remove_names_that_are_not_str()
+    drive_load(
+        probe, spec=spec_named_with_a_number(), execute=lambda: drive_load(probe, spec=inner)
+    )
+    drop_the_module_named_with_a_number()
     assert set(found_at(probe, '<a name that is not a str>').values()) == {NOT_READ}
     # Nor is it ever said to be missing
     gone = f'{PACKAGE}_gone'
@@ -770,8 +790,8 @@ def test_driven_by_hand_what_cannot_be_read_is_not(probe, mocker):
         probe,
         spec=spec_named(gone),
         execute=lambda: (
-            drive_load(probe, spec=spec_named(3)),
-            _remove_names_that_are_not_str(),
+            drive_load(probe, spec=spec_named_with_a_number()),
+            drop_the_module_named_with_a_number(),
             sys.modules.pop(gone),
         ),
     )
