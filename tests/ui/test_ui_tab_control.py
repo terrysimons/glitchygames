@@ -6,6 +6,7 @@ format changes, and integration with slider input formatting.
 
 import pygame
 
+from glitchygames.events import MouseButtonEvent
 from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.ui import TabControlSprite
 
@@ -349,7 +350,7 @@ class TestTabControlSpriteWithRealSurfaces:
         """A tab click redraws the tabs once; every draw reuses one font (BUGS.md #155 item 2)."""
         tab_control = TabControlSprite(x=10, y=20, width=100, height=30, parent=_TabParent())
         font_constructor = mocker.spy(pygame.font, 'Font')
-        click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(10 + 75, 20 + 10))
+        click = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(10 + 75, 20 + 10))
 
         tab_control.on_left_mouse_button_down_event(click)
         tab_control.update()

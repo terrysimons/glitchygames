@@ -65,6 +65,16 @@ def key_repeat_off():
     pygame.key.set_repeat(previous_delay, previous_interval)
 
 
+class ParentElsewhere:
+    """A parent widget elsewhere on screen: what InputBox's parent protocol asks for."""
+
+    def __init__(self) -> None:
+        """Place the parent at (300, 200), 400 by 300."""
+        self.rect = pygame.Rect(300, 200, 400, 300)
+        self.x = self.rect.x
+        self.y = self.rect.y
+
+
 class _ConfirmingParent:
     """A dialog-like parent that records the confirmations an input box asks for."""
 
@@ -206,7 +216,7 @@ class TestInputBoxFunctionality:
 
     def test_inputbox_with_a_parent_sits_at_its_own_position(self):
         """A parent elsewhere on screen moves the box nowhere (BUGS.md #165: no parent offset)."""
-        parent = pygame.Rect(300, 200, 400, 300)
+        parent = ParentElsewhere()
 
         box = InputBox(
             x=TEST_INPUT_X_POS,

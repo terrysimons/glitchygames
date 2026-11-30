@@ -21,6 +21,7 @@ from pathlib import Path, PureWindowsPath
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.events import KeyEvent, MouseButtonEvent, TextInputEvent
 from glitchygames.fonts import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -144,8 +145,8 @@ def previous_scene():
     """
     scene = _PreviousScene(groups=pygame.sprite.LayeredDirty())
     sprite = pygame.sprite.DirtySprite(scene.all_sprites)
-    sprite.image = pygame.Surface((4, 4))
-    sprite.rect = sprite.image.get_rect()
+    image = pygame.Surface((4, 4))
+    sprite.image, sprite.rect = image, image.get_rect()
     sprite.dirty = 0
     return scene
 
@@ -227,7 +228,7 @@ class TestInputConfirmationDialogScene:
         """The scene builds a real InputDialog, half the screen's size, centred on it."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
 
-        screen_rect = pygame.display.get_surface().get_rect()
+        screen_rect = required(pygame.display.get_surface(), what='the display').get_rect()
         assert isinstance(scene.dialog, InputDialog)
         assert scene.dialog.rect.size == (screen_rect.width // 2, screen_rect.height // 2)
         assert scene.dialog.rect.center == screen_rect.center
@@ -281,7 +282,7 @@ class TestInputConfirmationDialogScene:
         """Drawing the scene's sprites puts the dialog's border at its rect on the display."""
         scene = InputConfirmationDialogScene(previous_scene=previous_scene)
         scene.setup()
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display')
         # LayeredDirty's first draw paints its background over the whole screen
         background = pygame.Surface(screen.get_size())
         background.fill(MARKER_COLOR)
@@ -616,7 +617,9 @@ class TestDialogSceneSetupCleanupDismiss:
         input_box.parent = scene
 
         with caplog.at_level(logging.INFO, logger='game.ui.dialogs'):
-            input_box.on_input_box_submit_event(input_box)
+            input_box.on_input_box_submit_event(
+                KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r', scancode=40)
+            )
 
         assert 'Got text input from: TestInput: test value' in caplog.text
 
@@ -709,7 +712,10 @@ class TestDeleteAnimationDialogScene:
         message = "Type 'idle' to confirm deletion:"
         assert dialog.dialog.dialog_text_sprite.text_box.text == message
         assert dialog.dialog.rect.size == (500, 200)
-        assert dialog.dialog.rect.center == pygame.display.get_surface().get_rect().center
+        assert (
+            dialog.dialog.rect.center
+            == required(pygame.display.get_surface(), what='the display').get_rect().center
+        )
         assert calls == []
 
     def test_delete_animation_confirm_matching_name(self, previous_scene):
@@ -742,7 +748,8 @@ class TestDeleteAnimationDialogScene:
         dialog.on_confirm_event(_mouse_up((0, 0)))
 
         assert calls == []
-        assert not dialog.dialog.input_box.text
+        input_box = dialog.dialog.input_box  # read after the confirm, which cleared it
+        assert not input_box.text
         assert dialog.scene_manager.active_scene is not previous_scene
 
     def test_delete_animation_cancel_with_callback(self, previous_scene):
@@ -888,7 +895,8 @@ class TestDeleteFrameDialogScene:
         dialog.on_confirm_event(_mouse_up((0, 0)))
 
         assert calls == []
-        assert not dialog.dialog.input_box.text
+        input_box = dialog.dialog.input_box  # read after the confirm, which cleared it
+        assert not input_box.text
         assert dialog.scene_manager.active_scene is not previous_scene
 
     def test_delete_frame_cancel(self, previous_scene):

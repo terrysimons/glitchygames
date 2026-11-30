@@ -7,6 +7,7 @@ slider dragging, text input, value validation, and color well display.
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.events import KeyEvent, MouseButtonEvent
 from glitchygames.ui import ColorChannel, ColorWellSprite, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
@@ -507,17 +508,18 @@ class TestColorWellSpriteFunctionality:
         color_well = ColorWellSprite(x=0, y=0, width=20, height=12, name='TestColorWell')
         color_well.active_color = color
         color_well.update()
-        half = 1 + (color_well.width - 2) // 2
+        width, height = int(color_well.width), int(color_well.height)
+        half = 1 + (width - 2) // 2
 
         left = {
             tuple(color_well.image.get_at((x, y)))
             for x in range(1, half)
-            for y in range(1, color_well.height - 1)
+            for y in range(1, height - 1)
         }
         drawn = {
             tuple(color_well.image.get_at((x, y)))
-            for x in range(half, color_well.width - 1)
-            for y in range(1, color_well.height - 1)
+            for x in range(half, width - 1)
+            for y in range(1, height - 1)
         }
         assert left == {(*color[:3], 255)}
         assert {rgba[3] for rgba in drawn} == {255}
@@ -690,7 +692,7 @@ class TestSliderColorWellIntegration:
             width=TEST_WIDTH,
             height=TEST_HEIGHT,
             name='R',
-            parent=parent,  # ty: ignore[invalid-argument-type]
+            parent=parent,
         )
 
         # Act - type a value and press Enter
@@ -869,7 +871,7 @@ class TestSliderSpriteWithRealSurfaces:
             x=TEST_X_POS, y=TEST_Y_POS, width=TEST_WIDTH, height=TEST_HEIGHT, groups=group
         )
         slider.value = TEST_VALUE_200
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display')
         screen.fill((0, 0, 0))
         group.update()
 

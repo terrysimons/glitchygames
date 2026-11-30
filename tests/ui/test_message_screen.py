@@ -6,14 +6,13 @@ these compare real pixels.
 
 from __future__ import annotations
 
-import types
-
 import pygame
 import pytest
 
 from glitchygames.color import WHITE
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font, bundled_font_path
+from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseOverlay
 from glitchygames.ui.message_screen import MessageScreen
 
@@ -69,7 +68,8 @@ def pause_screen_as_before(
 
 def test_the_pause_screen_renders_as_before(screenshot):
     """PauseOverlay's picture is pixel for pixel what it drew before the shared screen."""
-    game = types.SimpleNamespace(screen_width=SCREEN_SIZE[0], screen_height=SCREEN_SIZE[1])
+    game = Scene(options={})
+    game.screen_width, game.screen_height = SCREEN_SIZE  # the picture's own size
     overlay = PauseOverlay(game, screenshot)
     assert pygame.image.tobytes(overlay.image, 'RGB') == pause_screen_as_before(
         screenshot=screenshot, screen_size=SCREEN_SIZE
@@ -80,7 +80,8 @@ def test_the_pause_screen_renders_as_before(screenshot):
 def test_the_pause_text_follows_the_font_antialias_option(screenshot, mocker):
     """--no-font-antialias draws the PAUSED text hard-edged (BUGS.md #210)."""
     mocker.patch.dict(FontManager.OPTIONS, {'font_antialias': False})
-    game = types.SimpleNamespace(screen_width=SCREEN_SIZE[0], screen_height=SCREEN_SIZE[1])
+    game = Scene(options={})
+    game.screen_width, game.screen_height = SCREEN_SIZE  # the picture's own size
 
     overlay = PauseOverlay(game, screenshot)
 
@@ -92,7 +93,8 @@ def test_the_pause_text_follows_the_font_antialias_option(screenshot, mocker):
 def test_a_screenshot_smaller_than_the_screen_still_centres_on_the_screen(screenshot):
     """A custom screenshot need not be the screen's size; the layout follows the screen."""
     small_screenshot = screenshot.subsurface(pygame.Rect(0, 0, 200, 150)).copy()
-    game = types.SimpleNamespace(screen_width=SCREEN_SIZE[0], screen_height=SCREEN_SIZE[1])
+    game = Scene(options={})
+    game.screen_width, game.screen_height = SCREEN_SIZE  # the picture's own size
     overlay = PauseOverlay(game, small_screenshot)
     assert pygame.image.tobytes(overlay.image, 'RGB') == pause_screen_as_before(
         screenshot=small_screenshot, screen_size=SCREEN_SIZE
