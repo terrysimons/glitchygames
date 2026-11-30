@@ -1103,9 +1103,8 @@ class TestControllerDevicesDoor:
 
         assert registry.joystick_for_instance(instance_id=7) is None
 
-    @pytest.mark.expected_log('WARNING', 'game.controllers', 'Controller #0 is not a controller.')
     def test_a_device_that_is_not_a_controller_is_skipped(self, caplog):
-        """A counted device the registry says is not a controller gets no proxy, with a warning."""
+        """A counted device the registry says is not a controller gets no proxy, noted at INFO."""
         registry = ReplayDeviceRegistry(
             descriptors=[],
             enumeration_answers=[
@@ -1115,11 +1114,15 @@ class TestControllerDevicesDoor:
         )
         install_sources(sources=ReplayDeviceSources(registry=registry))
 
-        with caplog.at_level('WARNING'):
+        with caplog.at_level('INFO', logger='game.controllers'):
             manager = ControllerEventManager(game=ControllerRecordingScene())
 
         assert manager.controllers == {}
-        assert 'Controller #0 is not a controller.' in caplog.text
+        assert [
+            (record.levelname, record.getMessage())
+            for record in caplog.records
+            if 'is a joystick' in record.getMessage()
+        ] == [('INFO', 'Device #0 is a joystick, not a game controller: it is read as a joystick.')]
 
     def test_manager_starts_when_controller_events_cannot_be_allowed(self, mocker, caplog):
         """If pygame refuses to allow controller events, the manager still starts (debug log)."""

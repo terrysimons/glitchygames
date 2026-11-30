@@ -409,7 +409,12 @@ class ControllerEventManager(ControllerEvents, ResourceManager):
 
         for controller_id in range(controller_count):
             if not devices.is_controller(device_index=controller_id):
-                self.log.warning('Controller #%s is not a controller.', controller_id)
+                # INFO, not WARNING: pygame counts every joystick as a possible controller, so a
+                # plain joystick lands here on every launch and is still read as a joystick
+                self.log.info(
+                    'Device #%s is a joystick, not a game controller: it is read as a joystick.',
+                    controller_id,
+                )
                 continue
 
             controller_proxy = ControllerEventManager.ControllerEventProxy(
