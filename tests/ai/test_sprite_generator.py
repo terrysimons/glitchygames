@@ -718,6 +718,11 @@ class TestFormatTrainingExample:
         result = format_training_example(example, include_raw=False)
         assert 'test' in result
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.ai.sprite_generator',
+        'Error formatting training example: Cannot write the sprite document: sprite.pixe',
+    )
     def test_example_whose_data_cannot_be_formatted_becomes_a_formatting_error_comment(self):
         """Pixels that are not text make the rebuild fail; the example is named, not raised."""
         example = {'name': 'broken_pixels', 'pixels': 5, 'colors': {}}
@@ -1188,6 +1193,11 @@ RAGGED_ANIMATED_RESPONSE = (
 class TestValidateAiResponsePixelRows:
     """validate_ai_response's strict pixel-row check (normalize_pixel_rows)."""
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: walk frame 0: row widths differ (1, 2); short',
+    )
     def test_ragged_rows_fail_validation(self):
         """A frame whose rows differ in width fails, naming the frame."""
         is_valid, message = validate_ai_response(RAGGED_ANIMATED_RESPONSE)
@@ -1217,6 +1227,11 @@ class TestValidateAiResponsePixelRows:
 
         assert validate_ai_response(content, check_pixel_rows=False) == (True, '')
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        "the response: pixel rows repaired: text: [sprite]: 'name' was given twice; kept the last",
+    )
     def test_with_rows_checked_a_key_given_twice_is_quoted_as_the_loader_reports_it(self):
         """The loader repairs it and says so; that report goes back, as a ragged row's does."""
         content = (
@@ -1316,6 +1331,11 @@ def test_a_reply_without_a_header_reads_its_opaque_magenta_dot_as_the_key():
     assert next(iter(sprite.animations.values()))[0].get_pixel_data()[0] == TRANSPARENCY_KEY_COLOR
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: sprite: row widths differ (1, 2); short rows padded wit',
+)
 def test_a_ragged_reply_is_reported_from_the_loaders_own_repairs():
     """The repairs the AI path quotes are the loader's: the same list, labelled the same way."""
     repairs = pixel_row_repairs_of_text(text=RAGGED_REPLY, source_name='the response')
@@ -1335,6 +1355,11 @@ def test_the_same_ragged_text_in_the_repository_fails_the_sprite_checks(tmp_path
         sprite_files.check_rows_have_equal_lengths(sprite_file=sprite_file)
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: sprite: row widths differ (1, 2); short rows padded wit',
+)
 def test_a_repaired_reply_saves_clean():
     """Conservative in what we send: the writer writes full rows, so the saved text needs none."""
     sprite = sprite_from_text(text=RAGGED_REPLY, source_name='the response')
@@ -1384,6 +1409,11 @@ def test_the_prompts_static_example_loads_as_written():
     assert pixel_row_repairs_of_text(text=static_example, source_name='the prompt') == ()
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: no [colors."█"]: declared the transparency key',
+)
 def test_a_version_two_reply_missing_its_key_loads_with_the_repair_reported():
     """Liberal in what we accept: the key is declared for it, and the loader says so."""
     reply = VERSION_TWO_HEADER + VERSION_TWO_REPLY_BODY
@@ -1394,6 +1424,11 @@ def test_a_version_two_reply_missing_its_key_loads_with_the_repair_reported():
     assert drawn_row(reply) == [TRANSPARENCY_KEY_COLOR, (10, 20, 30, 255), (255, 0, 255, 255)]
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: colors.█ was (255, 0, 255): made it the transp',
+)
 def test_a_version_two_reply_with_the_block_as_opaque_magenta_loads_with_the_key():
     """The version 1 habit (█ opaque magenta) in a version 2 reply is repaired to the key."""
     block_as_magenta = '\n[colors."█"]\nred = 255\ngreen = 0\nblue = 255\n'
@@ -1453,6 +1488,11 @@ def test_the_same_reply_missing_its_key_in_the_repository_fails_the_sprite_check
         sprite_files.check_values_match_the_schema(sprite_file=sprite_file)
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.sprites.animated',
+    'the response: pixel rows repaired: palette: no [colors."█"]: declared the transparency key',
+)
 def test_a_reply_repaired_for_its_key_saves_clean():
     """Conservative in what we send: the saved text declares the key and needs no repair."""
     sprite = sprite_from_text(
