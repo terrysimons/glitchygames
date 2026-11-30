@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import inspect
 import json
 import os
@@ -2823,18 +2824,18 @@ def test_compare_drivers_reads_its_options(posargs, expected):
     """
     import noxfile
 
-    defaults = {
-        'drivers': None,
-        'sound': False,
-        'fail_on_difference': False,
-        'workers': '4',
-        'skip_when_frames_cannot_change': False,
-        'selection': (),
-    }
+    defaults = noxfile._CompareDriversOptions(
+        drivers=None,
+        sound=False,
+        fail_on_difference=False,
+        workers='4',
+        skip_when_frames_cannot_change=False,
+        selection=(),
+    )
 
     options = noxfile._compare_drivers_arguments(RecordingSession(posargs=posargs))
 
-    assert options == noxfile._CompareDriversOptions(**{**defaults, **expected})
+    assert options == dataclasses.replace(defaults, **expected)
 
 
 @pytest.mark.parametrize('posargs', [['--workers', 'zero'], ['--workers=0'], ['--workers']])
@@ -3360,7 +3361,7 @@ class LoggingRecordingSession(RecordingSession):
     def log(self, message: str) -> None:
         """Ignore a log line."""
 
-    def error(self, message: str) -> None:
+    def error(self, message: str) -> NoReturn:
         """Fail as nox would.
 
         Raises:
