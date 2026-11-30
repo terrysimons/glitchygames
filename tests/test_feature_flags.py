@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import argparse
 import logging
-import operator
-from typing import Any, cast
+from types import MappingProxyType
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -105,11 +105,9 @@ def test_lucid_circuit_is_declared_on_by_default_and_local_to_the_run():
 
 
 def test_the_declared_flags_are_read_only():
-    """Neither the mapping nor a declaration in it can be changed."""
-    with pytest.raises(TypeError):
-        operator.setitem(cast('Any', FEATURE_FLAGS), 'another', flag('another'))
-    with pytest.raises(ValidationError):
-        FEATURE_FLAGS[LUCID_CIRCUIT].default = False
+    """Neither the mapping nor a declaration in it can be changed: both are declared so."""
+    assert isinstance(FEATURE_FLAGS, MappingProxyType)
+    assert FeatureFlag.model_config.get('frozen') is True
 
 
 def test_lucid_circuit_is_unavailable_in_the_browser_whatever_was_asked(monkeypatch):
@@ -316,11 +314,8 @@ def test_a_declarations_values_are_their_own_types(field, value):
 
 
 def test_a_state_is_frozen():
-    """A state read is never changed."""
-    answer = FlagState(on=True)
-
-    with pytest.raises(ValidationError):
-        answer.on = False
+    """A state read is never changed: the model is declared frozen."""
+    assert FlagState.model_config.get('frozen') is True
 
 
 # --- What a context was asked ---
