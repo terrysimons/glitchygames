@@ -100,7 +100,10 @@ def flat_frame(
 
 
 def lights_on(
-    *, size: tuple[int, int], points: tuple[SpriteSpacePointLight, ...], **fields: object
+    *,
+    size: tuple[int, int],
+    points: tuple[SpriteSpacePointLight, ...],
+    ambient: AmbientLight | None = None,
 ) -> SpriteSpaceLights:
     """Lights relative to a frame of a size, over no ambient unless given.
 
@@ -112,8 +115,7 @@ def lights_on(
         points=points,
         sprite_width=size[0],
         sprite_height=size[1],
-        ambient=fields.pop('ambient', AmbientLight(intensity=0.0)),
-        **fields,
+        ambient=AmbientLight(intensity=0.0) if ambient is None else ambient,
     )
 
 

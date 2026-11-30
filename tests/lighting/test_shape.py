@@ -257,7 +257,7 @@ def test_region_edge_distance_is_exact_when_a_region_wraps_around_another():
 @pytest.mark.parametrize('seed', [*SAVED_SEEDS, 'fresh'])
 def test_region_edge_distance_matches_a_brute_force_reference(seed: int | str):
     """Random blocky sprites match the brute-force distance to another region exactly."""
-    actual_seed = secrets.randbits(32) if seed == 'fresh' else seed
+    actual_seed = seed if isinstance(seed, int) else secrets.randbits(32)
     generator = np.random.default_rng(actual_seed)
     for _ in range(4):
         blocks = generator.integers(-1, len(PALETTE), size=(5, 6))

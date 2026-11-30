@@ -214,18 +214,18 @@ def test_a_scene_without_lights_draws_every_sprite_as_today(sprite_file):
 def test_a_sprite_that_is_not_animated_is_never_lit():
     """A plain DirtySprite in a lit scene keeps its own image, untouched."""
     scene = lit_scene()
+    image = pygame.Surface((4, 4))
+    image.fill((10, 20, 30))
     plain = PlainSprite()
-    plain.image = pygame.Surface((4, 4))
-    plain.image.fill((10, 20, 30))
-    plain.rect = plain.image.get_rect()
-    image = plain.image
+    plain.image = image
+    plain.rect = image.get_rect()
     scene.all_sprites.add(plain)
 
     update_and_light(scene=scene)
 
     assert not scene.lighting.is_lit(sprite=plain)
     assert plain.image is image
-    assert plain.image.get_at((0, 0))[:3] == (10, 20, 30)
+    assert image.get_at((0, 0))[:3] == (10, 20, 30)
 
 
 def test_all_animated_lights_every_animated_sprite():
@@ -566,7 +566,7 @@ def test_a_world_sprite_is_lit_where_it_is_in_the_world():
     assert sprite.lighting is binding
     assert surface_bytes(sprite.image) == before
     # Where its rect now is on screen, a screen sprite would be lit differently
-    moved_on_screen = lamp(scene=screen_scene, position=sprite.rect.topleft)
+    moved_on_screen = lamp(scene=screen_scene, position=(int(sprite.rect.x), int(sprite.rect.y)))
     update_and_light(scene=screen_scene)
     assert surface_bytes(moved_on_screen.image) != before
 

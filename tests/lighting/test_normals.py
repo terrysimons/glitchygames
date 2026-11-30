@@ -231,7 +231,7 @@ def test_parameters_reject_negative_strength_and_extras() -> None:
     with pytest.raises(pydantic.ValidationError):
         NormalParameters(strength=-1.0)
     with pytest.raises(pydantic.ValidationError):
-        NormalParameters(unknown=1.0)  # type: ignore[call-arg]
+        NormalParameters.model_validate({'unknown': 1.0})
 
 
 def test_normal_map_validates_its_array() -> None:

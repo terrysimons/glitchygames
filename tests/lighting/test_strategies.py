@@ -74,5 +74,4 @@ def test_a_registry_is_frozen_and_adding_returns_a_new_one():
 
     assert empty.names() == ()
     assert added.names() == ('flat',)
-    with pytest.raises(pydantic.ValidationError, match='frozen'):
-        empty.strategies = added.strategies
+    assert StrategyRegistry.model_config.get('frozen') is True

@@ -59,7 +59,7 @@ def test_the_center_of_a_square_matches_the_exact_distance():
 @pytest.mark.parametrize('seed', [*SAVED_SEEDS, 'fresh'])
 def test_distances_match_a_brute_force_reference(seed: int | str):
     """Random masks of several sizes and densities match the brute-force reference exactly."""
-    actual_seed = secrets.randbits(32) if seed == 'fresh' else seed
+    actual_seed = seed if isinstance(seed, int) else secrets.randbits(32)
     generator = np.random.default_rng(actual_seed)
     for _ in range(6):
         height, width = (int(size) for size in generator.integers(1, 24, size=2))

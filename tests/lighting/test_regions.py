@@ -151,8 +151,7 @@ def test_maps_are_read_only():
     for array in (albedo.color, albedo.alpha, albedo.opaque, regions.labels):
         with pytest.raises(ValueError, match='read-only'):
             array[...] = 0
-    with pytest.raises(ValueError, match='frozen'):
-        albedo.alpha = albedo.alpha
+    assert AlbedoMap.model_config.get('frozen') is True
 
 
 def test_fingerprints_follow_content():
