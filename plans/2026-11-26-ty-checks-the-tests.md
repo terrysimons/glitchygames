@@ -493,3 +493,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     collects none (exit 5, "no tests ran"; by design, docs/quality/driver_comparison.md). The
     message of the commit with the fixes ("Input tests: typed snapshot keywords...") wrongly says
     cocoa too; this entry is the correct record. `nox -s static-analysis` clean.
+- 2026-11-30, `tests/lighting` 12 -> 0, with the warning guard on (`tests/lighting/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - Fixed, no product change: saved seeds narrowed to int; an unknown `NormalParameters` field
+    refused through `model_validate`; `lights_on` takes `ambient` as a typed keyword; a plain
+    sprite's image a local; whole-pixel lamp positions.
+  - The owner's answer: `AlbedoMap`'s and `StrategyRegistry`'s freezes checked by their
+    declarations.
+  - Checks: 451 passed on dummy and cocoa (the cocoa run ran this folder's drawing tests);
+    `nox -s static-analysis` clean.
