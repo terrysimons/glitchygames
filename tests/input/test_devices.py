@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 
 import pygame
@@ -9,6 +10,7 @@ import pygame._sdl2.controller
 import pygame.midi
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.input.devices import (
     MAXIMUM_MIDI_PORT_COUNT,
     MIDI_INPUT_KIND,
@@ -333,7 +335,9 @@ def test_live_and_replay_controllers_answer_the_same_on_both_layers(mocker):
     sources = LiveSources(random_seed=1)
     live_controller = sources.devices().open_controller(device_index=0)
     snapshot = sources.input_snapshot()
-    live_joystick_view = sources.devices().joystick_for_instance(instance_id=12)
+    live_joystick_view = required(
+        sources.devices().joystick_for_instance(instance_id=12), what='the live joystick view'
+    )
 
     replay = ReplayDeviceRegistry(
         descriptors=sources.devices().take_opened_descriptors(), enumeration_answers=[]
@@ -680,7 +684,7 @@ def test_replay_registry_describes_each_opened_stand_in_by_instance_id():
     Only opened devices are described (a recorded device not opened yet is not connected to
     the replayed game), and a controller's descriptor is kept over its joystick one.
     """
-    controller_pad = DeviceDescriptor(**{**PAD.to_json(), 'kind': 'controller'})
+    controller_pad = dataclasses.replace(PAD, kind='controller')
     registry = ReplayDeviceRegistry(descriptors=[controller_pad], enumeration_answers=[])
     assert registry.descriptor_for_instance(instance_id=7) is None
 
@@ -1130,7 +1134,7 @@ def test_replay_midi_output_drops_writes(mocker):
         output.note_off(60, 64, 3),
         output.write_short(0x90, 60, 100),
         output.write([[[0x90, 60, 100], 0]]),
-        output.write_sys_ex(0, b'\xf0\xf7'),
+        output.write_sys_ex(0, [0xF0, 0xF7]),
         output.set_instrument(5),
         output.set_instrument(5, 2),
         output.pitch_bend(100),

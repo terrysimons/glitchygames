@@ -38,7 +38,15 @@ from glitchygames.input.input_devices import (
     recorded_devices,
     scene_start_devices_record,
 )
-from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.input.state import (
+    ControllerAxes,
+    ControllerButtons,
+    DeviceAxes,
+    DeviceButtons,
+    DeviceHats,
+    InputSnapshot,
+    set_current_input,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.recording import json_safe_value
 from glitchygames.sources import install_sources
@@ -135,8 +143,15 @@ def _install(*, is_controller_answers: dict[int, bool] | None = None) -> ReplayD
     return registry
 
 
-def _set_snapshot(**device_fields: object) -> None:
-    """Make a snapshot holding the given device fields this frame's input."""
+def _set_snapshot(
+    *,
+    device_axes: DeviceAxes | None = None,
+    device_buttons: DeviceButtons | None = None,
+    device_hats: DeviceHats | None = None,
+    controller_axes: ControllerAxes | None = None,
+    controller_buttons: ControllerButtons | None = None,
+) -> None:
+    """Make a snapshot holding the given device fields (None: empty) this frame's input."""
     set_current_input(
         snapshot=InputSnapshot(
             pressed_scancodes=frozenset(),
@@ -144,7 +159,11 @@ def _set_snapshot(**device_fields: object) -> None:
             mouse_position=(0, 0),
             mouse_buttons=(False, False, False),
             mouse_focused=True,
-            **device_fields,
+            device_axes=device_axes or {},
+            device_buttons=device_buttons or {},
+            device_hats=device_hats or {},
+            controller_axes=controller_axes or {},
+            controller_buttons=controller_buttons or {},
         )
     )
 
