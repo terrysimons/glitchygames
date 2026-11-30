@@ -59,6 +59,10 @@ class OperationType(Enum):
 # ---------------------------------------------------------------------------
 
 
+# The undo timeline's entry for the editor's own stack (a frame's entry is the frame's key)
+EDITOR_STACK = 'editor'
+
+
 class UndoRedoManager:
     """Manages undo/redo command stacks for the Bitmappy editor.
 
@@ -73,6 +77,13 @@ class UndoRedoManager:
     put back (the same object) has its history again
     (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md). Without a sprite to
     follow, a frame's stacks are kept by (animation, index).
+
+    The stacks are where steps are kept; the timelines are their order. Every step pushed adds
+    an entry naming its stack (``EDITOR_STACK`` or a frame's key) to the undo timeline, so
+    ``undo_latest_step`` undoes the latest step whichever stack holds it, and
+    ``redo_latest_step`` redoes in the order steps were undone: one history, as done
+    (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md). A step pushed
+    outside undo and redo starts a new history, so it clears every redo.
     """
 
     def __init__(self, max_history: int = 50) -> None:
@@ -102,6 +113,11 @@ class UndoRedoManager:
 
         # Current frame being edited — used by frame selection tracking
         self.current_frame: tuple[str, int] | None = None
+
+        # The order of the steps on every stack: each entry names the stack holding one step
+        # (EDITOR_STACK, or a frame's key), oldest first
+        self.undo_timeline: list[Hashable] = []
+        self.redo_timeline: list[Hashable] = []
 
         LOG.debug('UndoRedoManager initialized with max_history=%s', max_history)
 
@@ -235,16 +251,16 @@ class UndoRedoManager:
             LOG.debug('Skipping command push during undo/redo')
             return
 
-        # Clear redo stack on new operation (standard branching)
-        if self.redo_stack:
-            LOG.debug('Clearing %s redo commands', len(self.redo_stack))
-            self.redo_stack.clear()
+        # A new step starts a new history: nothing undone can be redone (standard branching)
+        self._clear_every_redo()
 
         self.undo_stack.append(command)
+        self.undo_timeline.append(EDITOR_STACK)
 
         # Maintain history limit
         if len(self.undo_stack) > self.max_history:
             removed = self.undo_stack.pop(0)
+            self._forget_oldest_entry(EDITOR_STACK)
             LOG.debug('Removed oldest command: %s', removed.description)
 
         self.at_head_of_history = True
@@ -271,12 +287,16 @@ class UndoRedoManager:
             self.frame_redo_stacks[frame_key] = []
 
         if not self.is_undoing and not self.is_redoing:
-            self.frame_redo_stacks[frame_key].clear()
+            # A new step starts a new history: nothing undone can be redone
+            self._clear_every_redo()
 
         self.frame_undo_stacks[frame_key].append(command)
+        if not self.is_undoing and not self.is_redoing:
+            self.undo_timeline.append(frame_key)
 
         if len(self.frame_undo_stacks[frame_key]) > self.max_history:
             self.frame_undo_stacks[frame_key].pop(0)
+            self._forget_oldest_entry(frame_key)
 
         LOG.debug('Pushed frame command for %s[%s]: %s', animation, frame, command.description)
 
@@ -378,10 +398,21 @@ class UndoRedoManager:
             True if undo was successful, False otherwise.
 
         """
-        frame_key = self._frame_key(animation, frame)
+        return self._undo_on_frame(self._frame_key(animation, frame), label=f'{animation}[{frame}]')
 
-        if frame_key not in self.frame_undo_stacks or not self.frame_undo_stacks[frame_key]:
-            LOG.debug('No undo commands available for %s[%s]', animation, frame)
+    def _undo_on_frame(self, frame_key: Hashable, *, label: str) -> bool:
+        """Undo the last command on one frame's stack.
+
+        Args:
+            frame_key: The frame's key (``_frame_key``).
+            label: How the log names the frame.
+
+        Returns:
+            True if undo was successful, False otherwise.
+
+        """
+        if not self.frame_undo_stacks.get(frame_key):
+            LOG.debug('No undo commands available for %s', label)
             return False
 
         if self.is_undoing or self.is_redoing:
@@ -393,12 +424,10 @@ class UndoRedoManager:
         try:
             success = self._run_command_step(command.undo, 'undoing', command)
             if success:
-                self.frame_redo_stacks[frame_key].append(command)
-                LOG.debug(
-                    'Undid frame command for %s[%s]: %s', animation, frame, command.description
-                )
+                self.frame_redo_stacks.setdefault(frame_key, []).append(command)
+                LOG.debug('Undid frame command for %s: %s', label, command.description)
             else:
-                LOG.warning('Failed to undo frame command for %s[%s]', animation, frame)
+                LOG.warning('Failed to undo frame command for %s', label)
                 # Put back whether it raised or returned False (BUGS.md #178 item 11)
                 self.frame_undo_stacks[frame_key].append(command)
             return success
@@ -416,10 +445,21 @@ class UndoRedoManager:
             True if redo was successful, False otherwise.
 
         """
-        frame_key = self._frame_key(animation, frame)
+        return self._redo_on_frame(self._frame_key(animation, frame), label=f'{animation}[{frame}]')
 
-        if frame_key not in self.frame_redo_stacks or not self.frame_redo_stacks[frame_key]:
-            LOG.debug('No redo commands available for %s[%s]', animation, frame)
+    def _redo_on_frame(self, frame_key: Hashable, *, label: str) -> bool:
+        """Redo the last undone command on one frame's stack.
+
+        Args:
+            frame_key: The frame's key (``_frame_key``).
+            label: How the log names the frame.
+
+        Returns:
+            True if redo was successful, False otherwise.
+
+        """
+        if not self.frame_redo_stacks.get(frame_key):
+            LOG.debug('No redo commands available for %s', label)
             return False
 
         if self.is_undoing or self.is_redoing:
@@ -431,17 +471,88 @@ class UndoRedoManager:
         try:
             success = self._run_command_step(command.execute, 'redoing', command)
             if success:
-                self.frame_undo_stacks[frame_key].append(command)
-                LOG.debug(
-                    'Redid frame command for %s[%s]: %s', animation, frame, command.description
-                )
+                self.frame_undo_stacks.setdefault(frame_key, []).append(command)
+                LOG.debug('Redid frame command for %s: %s', label, command.description)
             else:
-                LOG.warning('Failed to redo frame command for %s[%s]', animation, frame)
+                LOG.warning('Failed to redo frame command for %s', label)
                 # Put back whether it raised or returned False (BUGS.md #178 item 11)
                 self.frame_redo_stacks[frame_key].append(command)
             return success
         finally:
             self.is_redoing = False
+
+    # -- One timeline --------------------------------------------------------
+
+    def _clear_every_redo(self) -> None:
+        """Forget every step undone: the editor's, every frame's, and their order."""
+        if self.redo_stack:
+            LOG.debug('Clearing %s redo commands', len(self.redo_stack))
+        self.redo_stack.clear()
+        for stack in self.frame_redo_stacks.values():
+            stack.clear()
+        self.redo_timeline.clear()
+
+    def _label_of(self, frame_key: Hashable) -> str:
+        """Name a frame's stack for the log: where the frame is now, as animation[index].
+
+        Returns:
+            str: The name (the key itself, for a frame no longer in the sprite or not followed).
+
+        """
+        if self._frames_of is not None:
+            for animation, frames in self._frames_of().items():
+                for index, frame in enumerate(frames):
+                    if frame is frame_key:
+                        return f'{animation}[{index}]'
+        return str(frame_key)
+
+    def _forget_oldest_entry(self, stack_key: Hashable) -> None:
+        """Drop the oldest timeline entry for a stack whose oldest step was just dropped."""
+        if stack_key in self.undo_timeline:
+            self.undo_timeline.remove(stack_key)
+
+    def undo_latest_step(self) -> bool:
+        """Undo the latest step, whichever stack holds it (Ctrl+Z).
+
+        Returns:
+            True if a step was undone, False when there is none or it failed (a failed step
+            stays the latest, as on its own stack).
+
+        """
+        if not self.undo_timeline or self.is_undoing or self.is_redoing:
+            return False
+        stack_key = self.undo_timeline.pop()
+        success = (
+            self.undo()
+            if stack_key == EDITOR_STACK
+            else self._undo_on_frame(stack_key, label=self._label_of(stack_key))
+        )
+        if success:
+            self.redo_timeline.append(stack_key)
+        else:
+            self.undo_timeline.append(stack_key)
+        return success
+
+    def redo_latest_step(self) -> bool:
+        """Redo the step undone last, whichever stack holds it (Ctrl+Y).
+
+        Returns:
+            True if a step was redone, False when there is none or it failed.
+
+        """
+        if not self.redo_timeline or self.is_undoing or self.is_redoing:
+            return False
+        stack_key = self.redo_timeline.pop()
+        success = (
+            self.redo()
+            if stack_key == EDITOR_STACK
+            else self._redo_on_frame(stack_key, label=self._label_of(stack_key))
+        )
+        if success:
+            self.undo_timeline.append(stack_key)
+        else:
+            self.redo_timeline.append(stack_key)
+        return success
 
     # -- History management -------------------------------------------------
 
@@ -459,4 +570,6 @@ class UndoRedoManager:
         self.redo_stack.clear()
         self.frame_undo_stacks.clear()
         self.frame_redo_stacks.clear()
+        self.undo_timeline.clear()
+        self.redo_timeline.clear()
         self.at_head_of_history = True

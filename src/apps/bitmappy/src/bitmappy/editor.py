@@ -1340,46 +1340,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         )
 
     def handle_undo(self) -> None:
-        """Handle undo operation."""
+        """Handle undo: the latest step, whichever frame or editor stack holds it.
+
+        One timeline (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md):
+        a frame's own steps (its paints, pans and pastes) and the editor's (film strip actions,
+        selections) are undone in the order they were done, never the canvas frame's own first.
+        """
         self._finish_pan_gesture_in_progress()
 
-        # The frame on the canvas; its own undo history comes first
-        current_animation = self.canvas.current_animation
-        current_frame = self.canvas.current_frame
-        if self.undo_redo_manager.can_undo_frame(current_animation, current_frame):
-            success = self.undo_redo_manager.undo_frame(current_animation, current_frame)
-            if success:
-                self.log.info(
-                    'Frame-specific undo successful for %s[%s]',
-                    current_animation,
-                    current_frame,
-                )
-                # Force canvas redraw to show the undone changes
-                self.canvas.request_redraw()
-                return
-            self.log.warning(
-                'Frame-specific undo failed for %s[%s]',
-                current_animation,
-                current_frame,
-            )
+        if self.undo_redo_manager.undo_latest_step():
+            self.log.info('Undo successful')
+            # A film strip step may have removed the frame or animation the canvas showed
+            self._synchronize_canvas_state_after_undo()
+            self.canvas.request_redraw()
         else:
-            self.log.debug('No frame-specific undo operations available')
-
-        # Fall back to global undo for film strip operations
-        if self.undo_redo_manager.can_undo():
-            success = self.undo_redo_manager.undo()
-            if success:
-                self.log.info('Global undo successful')
-
-                # CRITICAL: Ensure canvas state is valid after film strip operations
-                self._synchronize_canvas_state_after_undo()
-
-                # Force canvas redraw to show the undone changes
-                self.canvas.request_redraw()
-            else:
-                self.log.warning('Global undo failed')
-        else:
-            self.log.debug('No operations available to undo')
+            self.log.debug('Nothing to undo, or the undo failed')
 
     def _synchronize_canvas_state_after_undo(self) -> None:
         """Synchronize canvas state after undo operations to prevent invalid states.
@@ -1448,46 +1423,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         )
 
     def handle_redo(self) -> None:
-        """Handle redo operation."""
+        """Handle redo: the step undone last, whichever frame or editor stack holds it.
+
+        One timeline (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md):
+        a frame's own steps (its paints, pans and pastes) and the editor's (film strip actions,
+        selections) are redone in the order they were done, never the canvas frame's own first.
+        """
         self._finish_pan_gesture_in_progress()
 
-        # The frame on the canvas; its own redo history comes first
-        current_animation = self.canvas.current_animation
-        current_frame = self.canvas.current_frame
-        if self.undo_redo_manager.can_redo_frame(current_animation, current_frame):
-            success = self.undo_redo_manager.redo_frame(current_animation, current_frame)
-            if success:
-                self.log.info(
-                    'Frame-specific redo successful for %s[%s]',
-                    current_animation,
-                    current_frame,
-                )
-                # Force canvas redraw to show the redone changes
-                self.canvas.request_redraw()
-                return
-            self.log.warning(
-                'Frame-specific redo failed for %s[%s]',
-                current_animation,
-                current_frame,
-            )
+        if self.undo_redo_manager.redo_latest_step():
+            self.log.info('Redo successful')
+            # A film strip step may have removed the frame or animation the canvas showed
+            self._synchronize_canvas_state_after_undo()
+            self.canvas.request_redraw()
         else:
-            self.log.debug('No frame-specific redo operations available')
-
-        # Fall back to global redo for film strip operations
-        if self.undo_redo_manager.can_redo():
-            success = self.undo_redo_manager.redo()
-            if success:
-                self.log.info('Global redo successful')
-
-                # CRITICAL: Ensure canvas state is valid after film strip operations
-                self._synchronize_canvas_state_after_undo()
-
-                # Force canvas redraw to show the redone changes
-                self.canvas.request_redraw()
-            else:
-                self.log.warning('Global redo failed')
-        else:
-            self.log.debug('No operations available to redo')
+            self.log.debug('Nothing to redo, or the redo failed')
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:

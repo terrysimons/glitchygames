@@ -547,7 +547,8 @@ class TestPanningGesturesInTheRealEditor:
     ):
         """A pan on frame 0, then a pan on frame 1 before any key came up, are two undo steps.
 
-        Each frame's own undo restores its own pixels.
+        Undo takes them latest first (one timeline): frame 1's pan, then frame 0's, each
+        restoring its own frame's pixels.
         """
         sprite_path = tmp_path / 'two_frames.toml'
         sprite_path.write_text(
@@ -567,13 +568,21 @@ class TestPanningGesturesInTheRealEditor:
         first_frame_panned = frame_pixels(bitmap_editor)
 
         bitmap_editor.canvas.show_frame('idle', 1)
+        second_frame_before = frame_pixels(bitmap_editor)
         press_key(bitmap_editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
         assert bitmap_editor.undo_redo_manager.can_undo_frame('idle', 0) is True
+        bitmap_editor.handle_undo()
+        assert frame_pixels(bitmap_editor) == second_frame_before
         bitmap_editor.canvas.show_frame('idle', 0)
         assert frame_pixels(bitmap_editor) == first_frame_panned
+        # Showing frame 0 was a selection step, the latest: the next undo takes it back (to
+        # frame 1), and the one after it undoes frame 0's pan
         bitmap_editor.handle_undo()
-        assert frame_pixels(bitmap_editor) == first_frame_before
+        assert bitmap_editor.canvas.current_frame == 1
+        bitmap_editor.handle_undo()
+        first_frame = bitmap_editor.canvas.animated_sprite.animations['idle'][0]
+        assert first_frame.get_pixel_data() == first_frame_before
 
     def test_redo_pressed_mid_pan_finishes_the_pan_first(self, bitmap_editor):
         """Redo with an arrow still held records the pan and finds nothing to redo (BUGS.md #152).

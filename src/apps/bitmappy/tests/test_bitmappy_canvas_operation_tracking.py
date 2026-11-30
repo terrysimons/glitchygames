@@ -23,9 +23,9 @@ class TestCanvasOperationTracker:
             PixelChange(11, 20, (255, 0, 0), (0, 255, 0)),
         ]
 
-        self.tracker.add_frame_pixel_changes('walk_animation', 1, pixels)
+        self.tracker.add_frame_pixel_changes('strip_1', 0, pixels)
 
-        frame_key = ('walk_animation', 1)
+        frame_key = ('strip_1', 0)
         assert frame_key in self.manager.frame_undo_stacks
         assert len(self.manager.frame_undo_stacks[frame_key]) == 1
 
@@ -38,9 +38,9 @@ class TestCanvasOperationTracker:
         """Test adding frame-specific pixel changes with tuple format."""
         pixels = [(10, 20, (255, 0, 0), (0, 255, 0)), (11, 20, (255, 0, 0), (0, 255, 0))]
 
-        self.tracker.add_frame_pixel_changes('run_animation', 2, pixels)
+        self.tracker.add_frame_pixel_changes('strip_1', 0, pixels)
 
-        frame_key = ('run_animation', 2)
+        frame_key = ('strip_1', 0)
         assert frame_key in self.manager.frame_undo_stacks
         assert len(self.manager.frame_undo_stacks[frame_key]) == 1
 

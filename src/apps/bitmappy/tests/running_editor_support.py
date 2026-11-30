@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import itertools
 from typing import TYPE_CHECKING
 
 import pygame
@@ -164,6 +165,125 @@ class RunningEditor:
         screen = required(pygame.display.get_surface(), what='the display surface')
         area = self.scene.canvas.rect.clip(screen.get_rect())
         return pygame.image.tobytes(screen.subsurface(area), 'RGB')
+
+
+class UndoingEditor(RunningEditor):
+    """The running editor with mouse clicks, film strip clicks and the undo and redo keys.
+
+    It also says what one undo must restore: every frame's pixels and the selection.
+    """
+
+    def click(self, position: tuple[int, int]) -> None:
+        """Click the left mouse button at a screen position, then let the editor settle."""
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1))
+        self.settle()
+
+    def press_with_control(self, key: int) -> None:
+        """Press a key with Control held (Ctrl+Z undoes, Ctrl+Y redoes), then settle."""
+        held = {
+            'key': key,
+            'mod': pygame.KMOD_LCTRL,
+            'unicode': pygame.key.name(key),
+            'scancode': 0,
+        }
+        self.run_frame(
+            pygame.event.Event(pygame.KEYDOWN, **held), pygame.event.Event(pygame.KEYUP, **held)
+        )
+        self.settle()
+
+    def click_tab(self, *, animation: str, tab_class_name: str) -> None:
+        """Click a film strip's tab: FilmStripTab adds an animation, FilmTabWidget a frame."""
+        sprite = self.strip_sprite(animation)
+        (tab,) = [
+            tab
+            for tab in sprite.film_strip_widget.film_tabs
+            if type(tab).__name__ == tab_class_name
+        ][:1]
+        self.click((sprite.rect.x + tab.rect.centerx, sprite.rect.y + tab.rect.centery))
+
+    def click_frame(self, *, animation: str, frame: int) -> None:
+        """Click a frame's thumbnail in its film strip."""
+        self.click(self.frame_position(animation=animation, frame=frame))
+
+    def canvas_point(self, *, x: int, y: int) -> tuple[int, int]:
+        """The screen position of the center of a canvas pixel.
+
+        Returns:
+            tuple[int, int]: The position.
+
+        """
+        canvas = self.scene.canvas
+        return (
+            canvas.rect.x + x * canvas.pixel_width + canvas.pixel_width // 2,
+            canvas.rect.y + y * canvas.pixel_height + canvas.pixel_height // 2,
+        )
+
+    def choose_color(self, color: tuple[int, int, int]) -> None:
+        """Make ``color`` (opaque) the color the canvas paints with."""
+        red, green, blue = color
+        self.scene.apply_color(red=red, green=green, blue=blue, alpha=255)
+
+    def paint(self, *, x: int, y: int, color: tuple[int, int, int]) -> None:
+        """Paint one canvas pixel in ``color`` with a click, then settle."""
+        self.choose_color(color)
+        self.click(self.canvas_point(x=x, y=y))
+
+    def drag(self, pixels: list[tuple[int, int]], *, color: tuple[int, int, int]) -> None:
+        """Paint a stroke over canvas pixels in ``color`` with one mouse drag, then settle."""
+        self.choose_color(color)
+        points = [self.canvas_point(x=x, y=y) for x, y in pixels]
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=points[0], button=1))
+        for previous, point in itertools.pairwise(points):
+            self.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEMOTION,
+                    pos=point,
+                    rel=(point[0] - previous[0], point[1] - previous[1]),
+                    buttons=(1, 0, 0),
+                )
+            )
+        self.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=points[-1], button=1))
+        self.settle()
+
+    def pixel_at(self, *, x: int, y: int) -> tuple[int, int, int]:
+        """The RGB of a pixel of the frame on the canvas.
+
+        Returns:
+            tuple[int, int, int]: The color.
+
+        """
+        red, green, blue, *_ = self.scene.canvas.canvas_interface.get_pixel_at(x, y)
+        return (red, green, blue)
+
+    def undo_steps(self) -> int:
+        """Every step undo can take: the global stack and every frame's own stack.
+
+        Returns:
+            int: The count.
+
+        """
+        undo_redo = self.scene.undo_redo_manager
+        return len(undo_redo.undo_stack) + sum(
+            len(stack) for stack in undo_redo.frame_undo_stacks.values()
+        )
+
+    def state(self) -> tuple[dict[str, tuple[str, ...]], tuple[str, int]]:
+        """What one undo must restore: every frame's pixels, by animation, and the selection.
+
+        Returns:
+            tuple: Each animation's frames, in order, as digests of their pixels, and the
+            editor's selected (animation, frame).
+
+        """
+        frames_by_animation = {
+            name: tuple(
+                hashlib.sha256(repr(frame.get_pixel_data()).encode()).hexdigest()
+                for frame in frames
+            )
+            for name, frames in self.scene.canvas.animated_sprite._animations.items()
+        }
+        return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
 
 
 def _key_event(*, event_type: int, key: int) -> pygame.event.Event:

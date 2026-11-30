@@ -880,45 +880,49 @@ class TestFrameInsertedRemoved:
 
 
 class TestUndoRedo:
-    """Tests for handle_undo and _handle_redo."""
+    """handle_undo and handle_redo take a step from the one timeline (or none)."""
 
-    def test_handle_undo_frame_specific(self, mock_editor, mocker):
-        """Performs frame-specific undo when available."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = True
-        mock_editor.undo_redo_manager.undo_frame.return_value = True
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo_frame.assert_called_once_with('default', 0)
+    def test_handle_undo_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A undo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
-    def test_handle_undo_global_fallback(self, mock_editor, mocker):
-        """Falls back to global undo when frame-specific is not available."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-        mock_editor.handle_undo()
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-
-    def test_handle_undo_nothing_to_undo(self, mock_editor):
-        """Does nothing when there is nothing to undo."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = False
         mock_editor.handle_undo()
 
-    def test_handle_redo_frame_specific(self, mock_editor, mocker):
-        """Performs frame-specific redo when available."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = True
-        mock_editor.undo_redo_manager.redo_frame.return_value = True
+        mock_editor.undo_redo_manager.undo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
+
+    def test_handle_undo_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to undo (or a undo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.undo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
+        mock_editor.handle_undo()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
+
+    def test_handle_redo_takes_the_latest_step_and_redraws(self, mock_editor, mocker):
+        """A redo taken from the one timeline synchronizes and redraws the canvas."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = True
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo_frame.assert_called_once_with('default', 0)
 
-    def test_handle_redo_global_fallback(self, mock_editor, mocker):
-        """Falls back to global redo when frame-specific is not available."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+        mock_editor.undo_redo_manager.redo_latest_step.assert_called_once_with()
+        synchronize.assert_called_once_with()
+        mock_editor.canvas.request_redraw.assert_called_once_with()
+
+    def test_handle_redo_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
+        """Nothing to redo (or a redo that failed): no synchronizing, no redraw."""
+        mock_editor.undo_redo_manager.redo_latest_step.return_value = False
+        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
+
         mock_editor.handle_redo()
-        mock_editor.undo_redo_manager.redo.assert_called_once()
+
+        synchronize.assert_not_called()
+        mock_editor.canvas.request_redraw.assert_not_called()
 
 
 # ===========================================================================
@@ -3083,75 +3087,7 @@ class TestKeyboardHandling:
 
 
 class TestUndoRedoFallbacks:
-    """Tests for the failure and no-canvas paths of handle_undo and handle_redo."""
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame-specific undo failed for default[0]'
-    )
-    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Global undo failed')
-    def test_failed_frame_undo_falls_back_to_failed_global_undo(self, mock_editor, mocker):
-        """A failed frame undo falls back to the global undo, which may fail too."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = True
-        mock_editor.undo_redo_manager.undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = False
-        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_undo()
-
-        mock_editor.undo_redo_manager.undo.assert_called_once()
-        synchronize.assert_not_called()
-        mock_editor.canvas.request_redraw.assert_not_called()
-
-    def test_successful_global_undo_redraws_the_canvas(self, mock_editor, mocker):
-        """A successful global undo synchronizes and redraws the canvas."""
-        mock_editor.undo_redo_manager.can_undo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_undo.return_value = True
-        mock_editor.undo_redo_manager.undo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_undo()
-
-        mock_editor.canvas.request_redraw.assert_called_once()
-
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', 'Frame-specific redo failed for default[0]'
-    )
-    @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Global redo failed')
-    def test_failed_frame_redo_falls_back_to_failed_global_redo(self, mock_editor, mocker):
-        """A failed frame redo falls back to the global redo, which may fail too."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = True
-        mock_editor.undo_redo_manager.redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = False
-        synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_redo()
-
-        mock_editor.undo_redo_manager.redo.assert_called_once()
-        synchronize.assert_not_called()
-        mock_editor.canvas.request_redraw.assert_not_called()
-
-    def test_successful_global_redo_redraws_the_canvas(self, mock_editor, mocker):
-        """A successful global redo synchronizes and redraws the canvas."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = True
-        mock_editor.undo_redo_manager.redo.return_value = True
-        mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
-
-        mock_editor.handle_redo()
-
-        mock_editor.canvas.request_redraw.assert_called_once()
-
-    def test_redo_with_nothing_to_redo_changes_nothing(self, mock_editor):
-        """With nothing to redo, nothing is redone or redrawn."""
-        mock_editor.undo_redo_manager.can_redo_frame.return_value = False
-        mock_editor.undo_redo_manager.can_redo.return_value = False
-
-        mock_editor.handle_redo()
-
-        mock_editor.undo_redo_manager.redo.assert_not_called()
-        mock_editor.canvas.request_redraw.assert_not_called()
+    """A failed undo or redo leaves the canvas alone; a sprite with no animations shows nothing."""
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'No animations available - this should not happen'

@@ -206,6 +206,8 @@ class CanvasOperationTracker:
             editor=self.editor,
             pixels=pixel_tuples,
             operation_type=OperationType.CANVAS_BRUSH_STROKE,
+            # The frame painted: undo and redo change it wherever it is then
+            frame=self.editor.canvas.animated_sprite.animation_data[animation][frame],
         )
 
         self.undo_redo_manager.push_frame_command(animation, frame, command)

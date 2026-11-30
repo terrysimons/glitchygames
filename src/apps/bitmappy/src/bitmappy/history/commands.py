@@ -162,13 +162,20 @@ def _where_frame_is(editor: EditorContext, frame: SpriteFrame) -> tuple[str, int
 
 
 class BrushStrokeCommand(_ApplyingUndoRedoGuard):
-    """Command for a brush stroke (one or more pixel changes on the canvas)."""
+    """Command for a brush stroke (one or more pixel changes on a frame).
+
+    Given its frame, undo and redo change that frame wherever it is then, shown or not, as the
+    pan and paste commands do: with one undo timeline a paint can be undone while another frame
+    is on the canvas (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+    Without one, it changes the frame on the canvas.
+    """
 
     def __init__(
         self,
         editor: EditorContext,
         pixels: Sequence[tuple[int, int, PixelColor, PixelColor]],
         operation_type: OperationType,
+        frame: SpriteFrame | None = None,
     ) -> None:
         """Initialize a brush-stroke command.
 
@@ -176,10 +183,12 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
             editor: The editor context (satisfies EditorContext protocol).
             pixels: List of (x, y, old_color, new_color) tuples.
             operation_type: The OperationType for this command.
+            frame: The frame painted, or None for the frame on the canvas.
 
         """
         self.editor = editor
         self.pixels = pixels
+        self._frame = frame
         self.operation_type = operation_type
         self.timestamp: float = clock.wall_clock_epoch_seconds()
 
@@ -199,15 +208,10 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
 
 
         """
-
-        def _apply() -> bool:
-            success = True
-            for x, y, _old_color, new_color in self.pixels:
-                if not self._set_pixel(x, y, new_color):
-                    success = False
-            return success
-
-        return self._guard_execute(self.editor, _apply)
+        return self._guard_execute(
+            self.editor,
+            lambda: self._apply([(x, y, new_color) for x, y, _old, new_color in self.pixels]),
+        )
 
     def undo(self) -> bool:
         """Reverse the brush stroke (set each pixel back to old_color).
@@ -215,23 +219,41 @@ class BrushStrokeCommand(_ApplyingUndoRedoGuard):
         Returns:
             True on success, False on failure.
 
-
-
         """
-
-        def _apply() -> bool:
-            success = True
-            for x, y, old_color, _new_color in self.pixels:
-                if not self._set_pixel(x, y, old_color):
-                    success = False
-            return success
-
-        return self._guard_execute(self.editor, _apply)
+        return self._guard_execute(
+            self.editor,
+            lambda: self._apply([(x, y, old_color) for x, y, old_color, _new in self.pixels]),
+        )
 
     # -- internal -----------------------------------------------------------
 
-    def _set_pixel(self, x: int, y: int, color: PixelColor) -> bool:
-        return _set_canvas_pixel(self.editor, x=x, y=y, color=color)
+    def _apply(self, changes: Sequence[tuple[int, int, PixelColor]]) -> bool:
+        frame = self._frame
+        canvas = self.editor.canvas
+        place = None if frame is None else _where_frame_is(self.editor, frame)
+        if frame is not None and place is None:
+            LOG.warning('The painted frame is no longer in the sprite: %s', self.description)
+            return False
+        if (
+            frame is None
+            or place is None
+            or place == (canvas.current_animation, canvas.current_frame)
+        ):
+            # The frame on the canvas: the canvas's pixels are its newest (a drag rebuilds the
+            # frame from them once a frame), so its pixels are set there
+            success = True
+            for x, y, color in changes:
+                if not _set_canvas_pixel(self.editor, x=x, y=y, color=color):
+                    success = False
+            return success
+        # Another frame: change its own pixels where it is now
+        animation, frame_index = place
+        width = frame.image.get_width()
+        pixels: list[tuple[int, ...]] = list(frame.get_pixel_data())
+        for x, y, color in changes:
+            pixels[y * width + x] = color
+        canvas.replace_frame_pixels(animation=animation, frame_index=frame_index, pixels=pixels)
+        return True
 
 
 class FloodFillCommand(_ApplyingUndoRedoGuard):

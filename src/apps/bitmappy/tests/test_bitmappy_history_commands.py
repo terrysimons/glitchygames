@@ -209,6 +209,30 @@ def _first_pixel_colors(sprite, animation_name):
     return [frame.get_pixel_data()[0] for frame in sprite.animation_data[animation_name]]
 
 
+@pytest.fixture
+def two_frame_editor(bitmap_editor, tmp_path):
+    """The real editor with a two-frame 'idle' sprite open, frame 0 on the canvas.
+
+    Returns:
+        BitmapEditorScene: The editor.
+
+    """
+    sprite_path = tmp_path / 'two_frames.toml'
+    sprite_path.write_text(
+        '[sprite]\nname = "two_frames"\n\n'
+        '[[animation]]\nnamespace = "idle"\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 0\n'
+        'pixels = """\n#.\n..\n"""\n\n'
+        '[[animation.frame]]\nnamespace = "idle"\nframe_index = 1\n'
+        'pixels = """\n.#\n..\n"""\n\n'
+        '[colors."#"]\nred = 0\ngreen = 0\nblue = 0\n\n'
+        '[colors."."]\nred = 255\ngreen = 255\nblue = 255\n',
+        encoding='utf-8',
+    )
+    bitmap_editor.canvas.on_load_file_event(str(sprite_path))
+    return bitmap_editor
+
+
 class TestBrushStrokeCommand:
     """Test the brush-stroke command."""
 
@@ -241,6 +265,48 @@ class TestBrushStrokeCommand:
         assert command.undo() is True
         assert editor.canvas.canvas_interface.pixels == {(0, 0): RED, (1, 1): BLUE}
         assert editor.applying_undo_redo is False
+
+    def test_a_paint_on_another_frame_changes_that_frame_and_not_the_canvas(self, two_frame_editor):
+        """Given its frame, a stroke undone or redone off the canvas changes that frame only.
+
+        With one undo timeline a paint can be undone while another frame is shown
+        (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+        """
+        editor = two_frame_editor
+        shown, painted = editor.canvas.animated_sprite.animation_data['idle']
+        shown_before = list(shown.get_pixel_data())
+        painted_before = list(painted.get_pixel_data())
+        command = BrushStrokeCommand(
+            editor=editor,
+            pixels=[(0, 0, painted_before[0], GREEN)],
+            operation_type=OperationType.CANVAS_PIXEL_CHANGE,
+            frame=painted,
+        )
+
+        assert command.execute() is True
+        assert painted.get_pixel_data()[0] == GREEN
+        assert shown.get_pixel_data() == shown_before
+        assert command.undo() is True
+        assert painted.get_pixel_data() == painted_before
+
+    @pytest.mark.expected_log(
+        'WARNING', 'bitmappy.history.commands', 'The painted frame is no longer in the sprite'
+    )
+    def test_a_paint_on_a_deleted_frame_fails(self, two_frame_editor):
+        """A stroke whose frame was deleted since changes nothing and reports failure."""
+        editor = two_frame_editor
+        shown, painted = editor.canvas.animated_sprite.animation_data['idle']
+        editor.canvas.animated_sprite.animation_data['idle'].remove(painted)
+        shown_before = list(shown.get_pixel_data())
+        command = BrushStrokeCommand(
+            editor=editor,
+            pixels=[(0, 0, RED, GREEN)],
+            operation_type=OperationType.CANVAS_PIXEL_CHANGE,
+            frame=painted,
+        )
+
+        assert command.execute() is False
+        assert shown.get_pixel_data() == shown_before
 
     @pytest.mark.expected_log(
         'ERROR', 'bitmappy.history.commands', 'Error setting pixel at (0, 0)', count=2

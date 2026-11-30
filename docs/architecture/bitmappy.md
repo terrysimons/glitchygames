@@ -492,6 +492,7 @@ flowchart LR
         STACK_F["Per-frame Undo/Redo Stacks"]
         STACK_U["Global Undo Stack"]
         STACK_R["Global Redo Stack"]
+        TIMELINE["Undo and redo timelines\nthe order of every step"]
     end
 
     PAINT --> COT
@@ -506,9 +507,10 @@ flowchart LR
     FOM -->|"push to the pasted frame's stack"| STACK_F
     CPOT -->|"submit"| STACK_U
 
-    STACK_F -.->|"Ctrl+Z tries the current frame first"| STACK_U
-    STACK_U -->|"Ctrl+Z"| STACK_R
-    STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z"| STACK_U
+    STACK_F -.->|"each step's place"| TIMELINE
+    STACK_U -.->|"each step's place"| TIMELINE
+    TIMELINE -->|"Ctrl+Z: the latest step, on whichever stack"| STACK_R
+    STACK_R -->|"Ctrl+Y / Ctrl+Shift+Z: the step undone last"| STACK_U
 ```
 
 One user action is one undo step. Adding, deleting or renaming an animation, and adding or
@@ -526,6 +528,14 @@ A frame's own undo history (its paints, pans and pastes) belongs to the frame, n
 pan and paste commands act on their frame wherever it is, and undoing a frame delete puts the same
 frame back, so inserting, deleting or moving frames, or renaming the animation, never hands one
 frame's history to another (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md).
+
+Undo and redo follow one timeline of every step, in the order it was done, whichever stack holds
+it (`UndoRedoManager.undo_latest_step` and `redo_latest_step`): Ctrl+Z always undoes the latest
+step, never the canvas frame's own older steps first, and Ctrl+Y redoes in the order steps were
+undone. A paint or fill undone while another frame is on the canvas changes its own frame,
+wherever that frame is then. A new step after undoing starts a new history, so it ends every redo,
+the editor's and every frame's
+(bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
 
 ## Sprite Load/Save Pipeline
 

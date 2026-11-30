@@ -1,639 +1,177 @@
 #!/usr/bin/env python3
-"""Test suite for expected undo/redo behavior scenarios.
+"""Undo and redo, as someone using the editor sees them, in the running editor.
 
-These tests verify that the undo/redo system behaves as expected from a user's perspective,
-not just what the current implementation does.
+Each scenario is a list of actions done with the mouse (paint, drag, add a frame, click a frame,
+add an animation). After every action the editor's state is recorded: every frame's pixels and
+the selection. Then Ctrl+Z, once per action, must step back through those states in reverse,
+and Ctrl+Y, once per action, forward again. One more Ctrl+Z at the start, or Ctrl+Y at the end,
+changes nothing. A frame's own history is undone on that frame before the editor's own steps
+(bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md), so this checks that the two
+histories together still read as one sequence.
 """
 
-from typing import cast
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, NamedTuple
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
-from bitmappy.history.operations import (
-    CanvasOperationTracker,
-    FilmStripOperationTracker,
-)
-from bitmappy.history.undo_redo import UndoRedoManager
-from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
 
-
-class _UndoRedoFilmStripCoordinator:
-    """Stub coordinator so command objects don't raise AttributeError."""
-
-    def __init__(self, scene):
-        self.scene = scene
-
-    def select_frame_without_an_undo_step(self, animation, frame):
-        """Show the frame on the scene's canvas, as the real coordinator selects it.
-
-        Returns:
-            bool: True.
-
-        """
-        self.scene.canvas.show_frame(animation, frame)
-        return True
-
-    def refresh_all_film_strip_widgets(self, animation_name):
-        """No-op."""
-
-    def on_frame_inserted(self, animation_name, frame_index):
-        """No-op."""
-
-    def on_frame_removed(self, animation_name, frame_index):
-        """No-op."""
-
-    def on_sprite_loaded(self, animated_sprite):
-        """No-op."""
+# Colors to paint with: none is the blank canvas's
+RED = (200, 20, 20)
+GREEN = (20, 200, 20)
+BLUE = (20, 20, 200)
+GRAY = (90, 90, 90)
+FIRST_ANIMATION = 'strip_1'
 
 
-def _undo_redo_animated_sprite():
-    """Build the canvas's real AnimatedSprite.
+class Action(NamedTuple):
+    """One thing done with the mouse, and how a failure names it."""
+
+    description: str
+    do: Callable[[UndoingEditor], None]
+
+
+def _undo_and_redo_walk(actions: Sequence[Action]) -> None:
+    """Do the actions in a running editor, then check undo and redo walk their states."""
+    with running_editor_manager() as manager:
+        editor = UndoingEditor(manager)
+        editor.settle()
+        states = [editor.state()]
+        for action in actions:
+            action.do(editor)
+            states.append(editor.state())
+            assert states[-1] != states[-2], f'{action.description} changed nothing'
+
+        for steps_back in range(1, len(actions) + 1):
+            editor.press_with_control(pygame.K_z)
+            undone = actions[-steps_back].description
+            assert editor.state() == states[-1 - steps_back], f'undo {steps_back} ({undone})'
+        steps_left = editor.undo_steps()
+        editor.press_with_control(pygame.K_z)
+        assert editor.state() == states[0], 'an undo past the start changed the editor'
+        assert editor.undo_steps() == steps_left
+
+        for steps_forward in range(1, len(actions) + 1):
+            editor.press_with_control(pygame.K_y)
+            redone = actions[steps_forward - 1].description
+            assert editor.state() == states[steps_forward], f'redo {steps_forward} ({redone})'
+        editor.press_with_control(pygame.K_y)
+        assert editor.state() == states[-1], 'a redo past the end changed the editor'
+
+
+def paint(*, x: int, y: int, color: tuple[int, int, int]) -> Action:
+    """Return the action of painting one pixel of the frame on the canvas.
 
     Returns:
-        AnimatedSprite: One blank frame in 'strip_1', which it shows.
+        The action.
 
     """
-    sprite = AnimatedSprite()
-    sprite.add_animation('strip_1', [SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0)])
-    sprite.frame_manager.current_animation = 'strip_1'
-    sprite.frame_manager.current_frame = 0
-    return sprite
-
-
-class _UndoRedoCanvasInterface:
-    """Mock canvas interface for undo/redo expected behavior tests."""
-
-    def __init__(self, scene):
-        self._scene = scene
-
-    def set_pixel_at(self, x, y, color):
-        """Mock pixel setter that updates scene pixel states."""
-        self._scene.pixel_states[x, y] = color
-        return True
-
-
-class _UndoRedoCanvas:
-    """Mock canvas for undo/redo expected behavior tests."""
-
-    def __init__(self, scene):
-        self.current_animation = 'strip_1'
-        self.current_frame = 0
-        self.canvas_interface = _UndoRedoCanvasInterface(scene=scene)
-        self.animated_sprite = _undo_redo_animated_sprite()
-        self._scene = scene
-
-    def show_frame(self, animation, frame):
-        """Mock frame selection, also updates parent scene and frame manager."""
-        self.current_animation = animation
-        self.current_frame = frame
-        # Keep scene-level state in sync for tests that check it
-        self._scene.current_animation = animation
-        self._scene.current_frame = frame
-        # Keep frame_manager in sync so FrameAddCommand adjustments work
-        self.animated_sprite.frame_manager.current_animation = animation
-        self.animated_sprite.frame_manager.current_frame = frame
-
-
-class _UndoRedoMockScene:
-    """Mock scene for undo/redo expected behavior tests."""
-
-    def __init__(self):
-        self.applying_undo_redo = False
-        self.selection_recording_paused = False
-        self.canvas = _UndoRedoCanvas(scene=self)
-        self.undo_redo_manager = UndoRedoManager(max_history=50)
-        self.canvas_operation_tracker = CanvasOperationTracker(
-            self.undo_redo_manager,
-            editor=self,
-        )
-        self.film_strip_operation_tracker = FilmStripOperationTracker(
-            self.undo_redo_manager,
-            editor=self,
-        )
-
-        # Stub film_strip_coordinator so command objects don't raise
-        # AttributeError during undo/redo operations
-        self.film_strip_coordinator = _UndoRedoFilmStripCoordinator(scene=self)
-
-        # Track current state
-        self.current_animation = 'strip_1'
-        self.current_frame = 0
-        self.animated_sprite = self._create_test_sprite()
-
-        # Track pixel states for verification
-        self.pixel_states = {}  # (x, y) -> color
-
-    def _create_test_sprite(self):
-        """Create a test animated sprite with initial data.
-
-        Returns:
-            object: The result.
-
-        """
-        sprite = AnimatedSprite()
-
-        # Create initial animation with one frame
-        frame1 = SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0)
-        pixel_data = cast('list[tuple[int, ...]]', [(255, 0, 0)] * (32 * 32))  # Red frame
-        frame1.pixels = pixel_data
-
-        sprite._animations = {'strip_1': [frame1]}
-
-        return sprite
-
-    def _apply_pixel_change(self, x, y, color):
-        """Mock pixel change application.
-
-        Returns:
-            object: The result.
-
-        """
-        self.pixel_states[x, y] = color
-        return True
-
-    def _add_frame(self, frame_index, animation_name, frame_data):
-        """Mock frame addition.
-
-        Returns:
-            object: The result.
-
-        """
-        return True
-
-    def _delete_frame(self, frame_index, animation_name):
-        """Mock frame deletion.
-
-        Returns:
-            object: The result.
-
-        """
-        return True
-
-    def _reorder_frame(self, old_index, new_index, animation_name):
-        """Mock frame reordering.
-
-        Returns:
-            object: The result.
-
-        """
-        return True
-
-    def _add_animation(self, animation_name, animation_data):
-        """Mock animation addition.
-
-        Returns:
-            object: The result.
-
-        """
-        return True
-
-    def _delete_animation(self, animation_name):
-        """Mock animation deletion.
-
-        Returns:
-            object: The result.
-
-        """
-        return True
-
-    def _apply_frame_selection(self, animation, frame):
-        """Mock frame selection.
-
-        Returns:
-            object: The result.
-
-        """
-        self.current_animation = animation
-        self.current_frame = frame
-        return True
-
-    def switch_to_frame(self, animation, frame):
-        """Switch to a specific frame and track the selection."""
-        self.film_strip_operation_tracker.add_frame_selection(animation, frame)
-
-    def create_frame(self, animation, frame_index):
-        """Create a new frame and track it."""
-        # Empty pixels: redo rebuilds a blank frame of this size
-        frame_data = {
-            'width': 32,
-            'height': 32,
-            'pixels': [],
-            'duration': 1.0,
-        }
-        # Add the frame to the animated sprite so undo can find it
-        frame = SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0)
-        if animation not in self.canvas.animated_sprite._animations:
-            self.canvas.animated_sprite._animations[animation] = []
-        frames_list = self.canvas.animated_sprite._animations[animation]
-        # Pad with placeholder frames if needed
-        while len(frames_list) < frame_index:
-            placeholder = SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0)
-            frames_list.append(placeholder)
-        frames_list.insert(frame_index, frame)
-
-        self.film_strip_operation_tracker.add_frame_added(
-            frame_index,
-            animation,
-            frame_data,
-        )
-
-    def create_animation(self, animation_name):
-        """Create a new animation and track it."""
-        # Empty pixels: redo rebuilds a blank frame of this size
-        animation_data = {
-            'frames': [
-                {
-                    'width': 32,
-                    'height': 32,
-                    'pixels': [],
-                    'duration': 1.0,
-                },
-            ],
-            'frame_count': 1,
-        }
-        # Add the animation to the animated sprite so undo can find it
-        frame = SpriteFrame(surface=pygame.Surface((32, 32)), duration=1.0)
-        self.canvas.animated_sprite._animations[animation_name] = [frame]
-
-        self.film_strip_operation_tracker.add_animation_added(
-            animation_name,
-            animation_data,
-        )
-
-    def edit_pixel(self, x, y, old_color, new_color):
-        """Edit a pixel and track it."""
-        self.canvas_operation_tracker.add_single_pixel_change(x, y, old_color, new_color)
-
-    def edit_pixels_drag(self, pixel_changes):
-        """Edit multiple pixels as a drag operation."""
-        self.canvas_operation_tracker.add_pixel_changes(pixel_changes)
-
-    def undo(self):
-        """Perform undo operation.
-
-        Returns:
-            object: The result.
-
-        """
-        return self.undo_redo_manager.undo()
-
-    def redo(self):
-        """Perform redo operation.
-
-        Returns:
-            object: The result.
-
-        """
-        return self.undo_redo_manager.redo()
-
-    def get_undo_count(self):
-        """Get number of operations in undo stack.
-
-        Returns:
-            object: The undo count.
-
-        """
-        return len(self.undo_redo_manager.undo_stack)
-
-    def get_redo_count(self):
-        """Get number of operations in redo stack.
-
-        Returns:
-            object: The redo count.
-
-        """
-        return len(self.undo_redo_manager.redo_stack)
-
-    def get_pixel_state(self, x, y):
-        """Get the current state of a pixel.
-
-        Returns:
-            object: The pixel state.
-
-        """
-        return self.pixel_states.get((x, y), (255, 0, 0))  # Default to red
-
-
-class TestExpectedUndoRedoBehavior:
-    """Test expected undo/redo behavior scenarios."""
-
-    @pytest.fixture
-    def mock_scene(self):
-        """Create a mock scene for testing.
-
-        Returns:
-            object: The result.
-
-        """
-        return _UndoRedoMockScene()
-
-    def test_scenario_1_single_pixel_edits_undo_redo(self, mock_scene):
-        """Test: 5 single pixel edits, 5 undos, 5 redos.
-
-        Expected behavior:
-        - Each undo should restore the previous pixel
-        - Each redo should re-apply the pixel change
-        - Final state should be same as before undos
-        """
-        # Perform 5 single pixel edits
-        for i in range(5):
-            mock_scene.edit_pixel(i, i, (255, 0, 0), (i * 50, i * 50, i * 50))
-
-        # Verify we have 5 operations
-        assert mock_scene.get_undo_count() == 5
-        assert mock_scene.get_redo_count() == 0
-
-        # Perform 5 undos
-        for i in range(5):
-            assert mock_scene.undo()
-            assert mock_scene.get_undo_count() == 4 - i
-            assert mock_scene.get_redo_count() == i + 1
-
-        # Verify all pixels are back to original state
-        for i in range(5):
-            assert mock_scene.get_pixel_state(i, i) == (255, 0, 0)  # Original red color
-
-        # Perform 5 redos
-        for i in range(5):
-            assert mock_scene.redo()
-            assert mock_scene.get_undo_count() == i + 1
-            assert mock_scene.get_redo_count() == 4 - i
-
-        # Verify all pixels are back to edited state
-        for i in range(5):
-            expected_color = (i * 50, i * 50, i * 50)
-            assert mock_scene.get_pixel_state(i, i) == expected_color
-
-    def test_scenario_2_mixed_single_and_drag_operations(self, mock_scene):
-        """Test: 5 single pixel edits, 2 drags, 7 undos, 7 redos.
-
-        Expected behavior:
-        - Undo should work in reverse order: drag2, drag1, pixel5, pixel4, pixel3, pixel2, pixel1
-        - Each undo should restore the previous state
-        - Final state should be same as before undos
-        """
-        # Perform 5 single pixel edits
-        for i in range(5):
-            mock_scene.edit_pixel(i, i, (255, 0, 0), (i * 50, i * 50, i * 50))
-
-        # Perform 2 drag operations
-        drag1_pixels = [
-            (10, 10, (255, 0, 0), (100, 100, 100)),
-            (11, 11, (255, 0, 0), (110, 110, 110)),
-        ]
-        drag2_pixels = [
-            (20, 20, (255, 0, 0), (200, 200, 200)),
-            (21, 21, (255, 0, 0), (210, 210, 210)),
-        ]
-
-        mock_scene.edit_pixels_drag(drag1_pixels)
-        mock_scene.edit_pixels_drag(drag2_pixels)
-
-        # Verify we have 7 operations (5 single + 2 drags)
-        assert mock_scene.get_undo_count() == 7
-        assert mock_scene.get_redo_count() == 0
-
-        # Perform 7 undos
-        for i in range(7):
-            assert mock_scene.undo()
-            assert mock_scene.get_undo_count() == 6 - i
-            assert mock_scene.get_redo_count() == i + 1
-
-        # Verify all pixels are back to original state
-        for i in range(5):
-            assert mock_scene.get_pixel_state(i, i) == (255, 0, 0)  # Original red color
-        assert mock_scene.get_pixel_state(10, 10) == (255, 0, 0)
-        assert mock_scene.get_pixel_state(11, 11) == (255, 0, 0)
-        assert mock_scene.get_pixel_state(20, 20) == (255, 0, 0)
-        assert mock_scene.get_pixel_state(21, 21) == (255, 0, 0)
-
-        # Perform 7 redos
-        for i in range(7):
-            assert mock_scene.redo()
-            assert mock_scene.get_undo_count() == i + 1
-            assert mock_scene.get_redo_count() == 6 - i
-
-        # Verify all pixels are back to edited state
-        for i in range(5):
-            expected_color = (i * 50, i * 50, i * 50)
-            assert mock_scene.get_pixel_state(i, i) == expected_color
-        assert mock_scene.get_pixel_state(10, 10) == (100, 100, 100)
-        assert mock_scene.get_pixel_state(11, 11) == (110, 110, 110)
-        assert mock_scene.get_pixel_state(20, 20) == (200, 200, 200)
-        assert mock_scene.get_pixel_state(21, 21) == (210, 210, 210)
-
-    def test_scenario_3_multiple_frames_edit_undo_redo(self, mock_scene):
-        """Test: 8 frames, edit frames 1,2,3,4, 10 undos, 10 redos.
-
-        Expected behavior:
-        - Each undo should restore the previous edit
-        - Frame selection should be tracked
-        - Final state should be same as before undos
-        """
-        # Create 8 frames
-        for i in range(8):
-            mock_scene.create_frame('strip_1', i + 1)
-
-        # Edit frames 1, 2, 3, 4
-        for frame_num in [1, 2, 3, 4]:
-            mock_scene.switch_to_frame('strip_1', frame_num)
-            mock_scene.edit_pixel(
-                frame_num * 5,
-                frame_num * 5,
-                (255, 0, 0),
-                (frame_num * 60, frame_num * 60, frame_num * 60),
-            )
-
-        # Get the actual operation count (may vary due to optimizations)
-        initial_undo_count = mock_scene.get_undo_count()
-        # Should have at least 15 operations (8 frame creations + 4 frame selections + 4 edits)
-        assert initial_undo_count >= 15
-        assert mock_scene.get_redo_count() == 0
-
-        # Perform 10 undos
-        for i in range(10):
-            assert mock_scene.undo()
-            assert mock_scene.get_undo_count() == initial_undo_count - (i + 1)
-            assert mock_scene.get_redo_count() == i + 1
-
-        # Verify we're back to original state (only frame 0 exists)
-        assert mock_scene.current_animation == 'strip_1'
-        assert mock_scene.current_frame == 0
-
-        # Perform 10 redos (to redo the 10 undos we just did)
-        for i in range(10):
-            assert mock_scene.redo()
-            assert mock_scene.get_undo_count() == (initial_undo_count - 10) + (i + 1)
-            assert mock_scene.get_redo_count() == 10 - (i + 1)  # Start from 10, go to 0
-
-        # Verify we're back to edited state
-        assert mock_scene.current_animation == 'strip_1'
-        assert mock_scene.current_frame == 4  # Should be on frame 4 (last edited)
-
-    def test_scenario_4_multiple_strips_edit_undo_redo(self, mock_scene):
-        """Test: 4 frames on strip1, edit all, strip2, 4 frames, edit all, 20 undos.
-
-        Expected behavior:
-        - Undo should work across strips
-        - Frame selections should be tracked
-        - Should be back to original state after 20 undos
-        """
-        # Create 4 frames on strip1
-        for i in range(4):
-            mock_scene.create_frame('strip_1', i + 1)
-
-        # Edit all 4 frames on strip1
-        for frame_num in range(1, 5):
-            mock_scene.switch_to_frame('strip_1', frame_num)
-            mock_scene.edit_pixel(
-                frame_num * 3,
-                frame_num * 3,
-                (255, 0, 0),
-                (frame_num * 40, frame_num * 40, frame_num * 40),
-            )
-
-        # Create strip2
-        mock_scene.create_animation('strip_2')
-
-        # Create 4 frames on strip2
-        for i in range(4):
-            mock_scene.create_frame('strip_2', i + 1)
-
-        # Edit all 4 frames on strip2
-        for frame_num in range(1, 5):
-            mock_scene.switch_to_frame('strip_2', frame_num)
-            mock_scene.edit_pixel(
-                frame_num * 7,
-                frame_num * 7,
-                (0, 0, 255),
-                (frame_num * 80, frame_num * 80, frame_num * 80),
-            )
-
-        # Get the actual operation count (may vary due to optimizations)
-        initial_undo_count = mock_scene.get_undo_count()
-        assert initial_undo_count > 15  # Should have many operations
-        assert mock_scene.get_redo_count() == 0
-
-        # Perform 20 undos
-        for i in range(20):
-            assert mock_scene.undo()
-            assert mock_scene.get_undo_count() == initial_undo_count - (i + 1)
-            assert mock_scene.get_redo_count() == i + 1
-
-        # Verify we're back to strip_1 after undoing everything
-        assert mock_scene.current_animation == 'strip_1'
-        # Note: After undoing 20 operations, we're at frame 1 (one frame was created)
-        assert mock_scene.current_frame == 1
-
-        # Perform 20 redos
-        for i in range(20):
-            assert mock_scene.redo()
-            assert mock_scene.get_undo_count() == (initial_undo_count - 20) + (i + 1)
-            assert mock_scene.get_redo_count() == 20 - (i + 1)
-
-        # Verify we're back to edited state
-        assert mock_scene.current_animation == 'strip_2'
-        assert mock_scene.current_frame == 4  # Should be on strip2 frame 4 (last edited)
-
-    def test_scenario_5_edge_case_too_many_undos(self, mock_scene):
-        """Test: Perform more undos than operations exist.
-
-        Expected behavior:
-        - Should only undo as many operations as exist
-        - Should not crash or fail
-        """
-        # Perform 3 operations
-        mock_scene.edit_pixel(1, 1, (255, 0, 0), (100, 100, 100))
-        mock_scene.edit_pixel(2, 2, (255, 0, 0), (200, 200, 200))
-        mock_scene.edit_pixel(3, 3, (255, 0, 0), (300, 300, 300))
-
-        assert mock_scene.get_undo_count() == 3
-
-        # Try to undo 5 times (more than operations exist)
-        for i in range(5):
-            result = mock_scene.undo()
-            if i < 3:
-                assert result
-            else:
-                assert not result  # Should fail after 3 undos
-
-        # Verify we're back to original state
-        assert mock_scene.get_undo_count() == 0
-        assert mock_scene.get_redo_count() == 3
-
-    def test_scenario_6_edge_case_too_many_redos(self, mock_scene):
-        """Test: Perform more redos than operations exist.
-
-        Expected behavior:
-        - Should only redo as many operations as exist
-        - Should not crash or fail
-        """
-        # Perform 3 operations
-        mock_scene.edit_pixel(1, 1, (255, 0, 0), (100, 100, 100))
-        mock_scene.edit_pixel(2, 2, (255, 0, 0), (200, 200, 200))
-        mock_scene.edit_pixel(3, 3, (255, 0, 0), (300, 300, 300))
-
-        # Undo all 3
-        for i in range(3):
-            assert mock_scene.undo()
-
-        assert mock_scene.get_undo_count() == 0
-        assert mock_scene.get_redo_count() == 3
-
-        # Try to redo 5 times (more than operations exist)
-        for i in range(5):
-            result = mock_scene.redo()
-            if i < 3:
-                assert result
-            else:
-                assert not result  # Should fail after 3 redos
-
-        # Verify we're back to edited state
-        assert mock_scene.get_undo_count() == 3
-        assert mock_scene.get_redo_count() == 0
-
-    def test_scenario_7_mixed_operations_undo_order(self, mock_scene):
-        """Test: Verify undo order for mixed operations.
-
-        Expected behavior:
-        - Undo should work in reverse order of operations
-        - Frame selections should be tracked properly
-        """
-        # Create operations in specific order
-        mock_scene.edit_pixel(1, 1, (255, 0, 0), (100, 100, 100))  # Operation 1
-        mock_scene.switch_to_frame('strip_1', 1)  # Operation 2
-        mock_scene.edit_pixel(2, 2, (255, 0, 0), (200, 200, 200))  # Operation 3
-        mock_scene.create_frame('strip_1', 2)  # Operation 4
-        mock_scene.edit_pixel(3, 3, (255, 0, 0), (300, 300, 300))  # Operation 5
-
-        # 5 operations: adding a frame selects it without a step of its own
-        assert mock_scene.get_undo_count() == 5
-
-        # Undo all operations
-        for i in range(5):
-            assert mock_scene.undo()
-            assert mock_scene.get_undo_count() == 4 - i
-            assert mock_scene.get_redo_count() == i + 1
-
-        # Verify we're back to original state (strip1 frame 0 - the baseline)
-        assert mock_scene.current_animation == 'strip_1'
-        # Note: The baseline frame 0 always exists, so current_frame should be 0
-        assert mock_scene.current_frame == 0
-        assert mock_scene.get_pixel_state(1, 1) == (255, 0, 0)
-        assert mock_scene.get_pixel_state(2, 2) == (255, 0, 0)
-        assert mock_scene.get_pixel_state(3, 3) == (255, 0, 0)
-
-        # Redo all operations
-        for i in range(5):
-            assert mock_scene.redo()
-            assert mock_scene.get_undo_count() == i + 1
-            assert mock_scene.get_redo_count() == 4 - i
-
-        # Verify we're back to edited state
-        assert mock_scene.current_animation == 'strip_1'
-        # Frame 1 is the last selection step (adding frame 2 records no selection step)
-        assert mock_scene.current_frame == 1
-        assert mock_scene.get_pixel_state(1, 1) == (100, 100, 100)
-        assert mock_scene.get_pixel_state(2, 2) == (200, 200, 200)
-        assert mock_scene.get_pixel_state(3, 3) == (300, 300, 300)
+    return Action(f'paint ({x}, {y})', lambda editor: editor.paint(x=x, y=y, color=color))
+
+
+def drag(pixels: list[tuple[int, int]], *, color: tuple[int, int, int]) -> Action:
+    """Return the action of painting a stroke over pixels with one mouse drag.
+
+    Returns:
+        The action.
+
+    """
+    return Action(f'drag over {pixels}', lambda editor: editor.drag(pixels, color=color))
+
+
+def add_frame(animation: str = FIRST_ANIMATION) -> Action:
+    """Return the action of adding a frame with a film strip's frame tab (it selects it).
+
+    Returns:
+        The action.
+
+    """
+    return Action(
+        f'add a frame to {animation}',
+        lambda editor: editor.click_tab(animation=animation, tab_class_name='FilmTabWidget'),
+    )
+
+
+def _click_another_frame(editor: UndoingEditor) -> None:
+    """Click the thumbnail of a frame other than the selected one, in the same animation."""
+    animation, selected = editor.scene.selected_animation, editor.scene.selected_frame
+    editor.click_frame(animation=animation, frame=1 if selected == 0 else 0)
+
+
+CLICK_ANOTHER_FRAME = Action('click another frame', _click_another_frame)
+ADD_ANIMATION = Action(
+    'add an animation',
+    lambda editor: editor.click_tab(animation=FIRST_ANIMATION, tab_class_name='FilmStripTab'),
+)
+
+
+class TestUndoAndRedoWalkBackAndForth:
+    """Undo steps back through what was done, one action at a time, and redo steps forward."""
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_single_pixel_edits():
+        """Five pixels painted: five undos clear them in turn, five redos paint them again."""
+        _undo_and_redo_walk([
+            paint(x=index, y=index, color=(40 * index + 20, 30, 30)) for index in range(5)
+        ])
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_single_pixel_edits_and_drags():
+        """Each drag is one step among the clicks, undone and redone whole."""
+        _undo_and_redo_walk([
+            *[paint(x=index, y=0, color=RED) for index in range(5)],
+            drag([(10, 10), (11, 10), (12, 10)], color=GREEN),
+            drag([(20, 5), (20, 6), (20, 7)], color=BLUE),
+        ])
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_edits_across_frames():
+        """Frames added and painted, and another frame clicked and painted again."""
+        _undo_and_redo_walk([
+            paint(x=1, y=1, color=RED),
+            add_frame(),
+            paint(x=2, y=2, color=GREEN),
+            add_frame(),
+            paint(x=3, y=3, color=BLUE),
+            CLICK_ANOTHER_FRAME,
+            paint(x=4, y=4, color=GRAY),
+        ])
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_edits_across_animations():
+        """A second animation added and painted, after edits on the first."""
+        _undo_and_redo_walk([
+            paint(x=1, y=1, color=RED),
+            add_frame(),
+            paint(x=2, y=2, color=GREEN),
+            ADD_ANIMATION,
+            paint(x=5, y=5, color=BLUE),
+        ])
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_more_undos_and_redos_than_steps():
+        """Three edits: extra undos at the start and extra redos at the end change nothing."""
+        _undo_and_redo_walk([paint(x=index, y=2, color=RED) for index in range(3)])
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_mixed_actions_undo_in_reverse_order():
+        """Paints, a frame added, frames clicked: undone last first, redone first first."""
+        _undo_and_redo_walk([
+            paint(x=1, y=1, color=RED),
+            add_frame(),
+            CLICK_ANOTHER_FRAME,
+            paint(x=2, y=2, color=GREEN),
+            CLICK_ANOTHER_FRAME,
+            paint(x=3, y=3, color=BLUE),
+        ])
