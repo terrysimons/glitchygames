@@ -2803,3 +2803,14 @@ The owner's call (2026-11-29): a to-do for now; the tests use a `Sprite` subclas
 as `RootSprite`'s other handlers are, unless the sprite has `terminate`, with a test that a plain
 sprite given a quit event does not raise. The file also has two identical quit-event tests
 (`TestSpriteQuitEvent` and a later class): one could go.
+
+## A ball's and paddle's collision sound is undeclared (found 2026-11-30)
+
+`BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
+declares it, so a sprite built without one has no `snd` at all. Its readers work around that:
+`game_objects/ball.py` (the wall bounce) and PaddleSlap (`paddleslap/__init__.py`, twice) test
+`hasattr(..., 'snd') and ... is not None` under a `type: ignore[reportUnnecessaryComparison]`, and
+the paddle hit reads `getattr(paddle, 'snd', None)`. The fix: declare `snd: Sound | None`, always
+set it (None without a sound), and read `if self.snd is not None:` with no suppression; check the
+AI introspection list (`ai_introspection.py`, which names `snd`) still reads it. Found while
+bringing `tests/game_objects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
