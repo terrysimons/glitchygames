@@ -315,3 +315,20 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     surface, a strip's sprite and a controller's indicator read with `required`.
   - Left: about 36 findings, mostly stand-in editors (`FakeEditor`, `_Step`, `Self@__init__`
     trackers) passed where `EditorContext` is declared, and a few wrong-typed arguments.
+- 2026-11-29, step 2: Bitmappy's tests 36 -> 0 (ty on `src/apps/bitmappy/tests`; a planted error
+  is reported, so the run checks them).
+  - Every FakeEditor file now drives the real editor (controller event handler, slider
+    operations, strategies, canvas operations, film strip operations): spies on the real methods
+    replace the stand-ins' recorders.
+  - Removed with the owner's yes, as states only stand-ins reach, with the guards only they
+    reached (measured by coverage): about 90 tests (a missing canvas, film strips, sliders,
+    trackers or manager; a canvas without an interface or failing reads; a None selection; an
+    empty strip map, which the editor never has as it refuses a sprite with no pixels; a frame
+    without an image; a non-location). Also removed, unused: the composite and model-capability
+    helpers, the flood fill command and four uncalled pixel recorders.
+  - Bugs found and fixed: a debug log read the selection on the controller handler instead of
+    the editor (the attribute-name check now covers the handler); undo jumped back past later
+    steps on another frame, and a paint undone off the canvas changed the shown frame (one undo
+    timeline, the owner's choice: bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
+  - Next: the owner's yes to take `src/apps/bitmappy/tests` off ty's exclude list, then the later
+    folder steps.
