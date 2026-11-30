@@ -4325,26 +4325,6 @@ class TestTextWidgetsWithRealSurfaces:
 
         assert _lit_pixel_count(text_sprite.image) > 0
 
-    def test_text_box_without_its_text_sprite_draws_only_the_border(self):
-        text_box = TextBoxSprite(x=0, y=0, width=40, height=20, name='box')
-        text_box.text_box = None
-        text_box.image.fill((0, 0, 0))
-
-        text_box.update()
-
-        assert text_box.image.get_at((0, 0))[:3] == (128, 128, 128)
-        assert text_box.image.get_at((20, 10))[:3] == (0, 0, 0)
-
-    def test_text_box_without_a_border_draws_none(self):
-        text_box = TextBoxSprite(x=0, y=0, width=40, height=20, name='box')
-        text_box.text_box = None
-        text_box.border_width = 0
-        text_box.image.fill((0, 0, 0))
-
-        text_box.update()
-
-        assert text_box.image.get_at((0, 0))[:3] == (0, 0, 0)
-
 
 class _RecordingSliderParent:
     """A slider parent that records the slider events it receives."""

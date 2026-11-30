@@ -551,11 +551,10 @@ class TextBoxSprite(BitmappySprite):
     @override
     def update(self: Self) -> None:
         """Update the text box sprite."""
-        if self.text_box:
-            self.text_box.background_color = self.background_color
-            # At (0, 0) on the box's own image, not at (self.x, self.y), its position on the
-            # screen (BUGS.md #164)
-            self.image.blit(self.text_box.image, (0, 0))
+        self.text_box.background_color = self.background_color
+        # At (0, 0) on the box's own image, not at (self.x, self.y), its position on the
+        # screen (BUGS.md #164)
+        self.image.blit(self.text_box.image, (0, 0))
 
         # Border drawn with fixed color; hover/click visual feedback not yet implemented
         if self.border_width:
