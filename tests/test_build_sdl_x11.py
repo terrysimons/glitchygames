@@ -427,7 +427,7 @@ class TestProbeAndCheck:
                 Path(command[-1].partition('=')[2]).write_text(
                     result.model_dump_json(), encoding='utf-8'
                 )
-            child.environment = environment
+            del environment, timeout_seconds, capture_output
             return CompletedProcess(args=command, returncode=returncode, stdout='')
 
         return mocker.patch.object(build_sdl_x11, 'run_command', side_effect=child)

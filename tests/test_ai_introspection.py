@@ -7,7 +7,6 @@ import enum
 import functools
 import importlib
 import json
-import types
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -19,11 +18,12 @@ from glitchygames import ai_introspection
 from glitchygames.ai_introspection import MAXIMUM_ITEMS, ReadOptions, plain_value, read_object
 from glitchygames.camera import ParallaxLayer
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, bundled_font
+from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, TextFont, bundled_font
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
 from glitchygames.movement import Horizontal
 from glitchygames.removed_names import RemovedName
+from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseOverlay
 from glitchygames.sprites import SpriteFactory
@@ -554,8 +554,8 @@ def qualified_name(sprite_class: type) -> str:
     return f'{sprite_class.__module__}.{sprite_class.__qualname__}'
 
 
-def _text_font() -> pygame.font.Font:
-    return FontManager.pygame_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': 14})
+def _text_font() -> TextFont:
+    return FontManager.text_font(font_config={'font_name': DEFAULT_FONT_NAME, 'font_size': 14})
 
 
 # Engine sprite classes built neither with no arguments nor with a dialog-sized rect's (x, y,
@@ -582,7 +582,7 @@ SPRITE_FACTORIES: dict[str, Callable[[], object]] = {
         CenteredLineSprite('GAME OVER', (16, 16))
     ),
     'glitchygames.scenes.builtin_scenes.pause_scene.PauseOverlay': lambda: PauseOverlay(
-        types.SimpleNamespace(screen_width=16, screen_height=16), pygame.Surface((16, 16))
+        Scene(options={}), pygame.Surface((16, 16))
     ),
     'glitchygames.sprites.hud_label.HudLabel': lambda: HudLabel(
         groups=pygame.sprite.LayeredDirty(),
@@ -827,7 +827,9 @@ def test_dictionary_keys_never_collide():
     assert plain_value(value=routes, depth=1, sprite_ids=None) == routes
     read = plain_value(value=same_file_name, depth=1, sprite_ids=None)
     assert isinstance(read, dict)
-    assert sorted(read.values()) == [1, 2, 3, 4]
+    numbers = [value for value in read.values() if isinstance(value, int)]
+    assert len(numbers) == len(read)
+    assert sorted(numbers) == [1, 2, 3, 4]
 
 
 def test_a_removed_current_folder_still_reads(mocker):

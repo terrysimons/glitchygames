@@ -55,8 +55,12 @@ PLANTED_VALUE = 'planted-secret-value'
 # A variable set before the test that leaks, and its value
 EXISTING_VARIABLE = 'GLITCHYGAMES_PLANTED_BEFORE'
 EXISTING_VALUE = 'planted-secret-before'
-# No engine state to reset, for a watch of a test's own
-NOTHING_TO_RESET = list
+
+
+def nothing_to_reset() -> None:
+    """Reset no engine state: a watch of a test's own has none."""
+
+
 # The time given to a planted thread that never ends
 SHORT_GRACE_SECONDS = 0.05
 
@@ -451,7 +455,7 @@ def test_the_watch_changes_nothing():
     """Watching and checking, twice, find and change nothing."""
     before = state_of_every_kind()
 
-    check = watch_process_state(random_reseeded_for_each_test=False, reset=NOTHING_TO_RESET)
+    check = watch_process_state(random_reseeded_for_each_test=False, reset=nothing_to_reset)
 
     assert check() == []
     assert check() == []
