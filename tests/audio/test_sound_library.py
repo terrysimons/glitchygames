@@ -23,7 +23,7 @@ from glitchygames.audio.pitch import Tuning
 from glitchygames.audio.spec import PlaybackDefaults
 from glitchygames.audio.synth import Envelope, Waveform, to_pcm16
 from glitchygames.audio.waves import Harmonics, Wave, current_wave_registry
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.engine_context import EngineContext
 from tests.audio.library_support import (
     FIXTURE_SOUNDS,
@@ -93,8 +93,9 @@ def test_an_instrument_compiles_to_a_named_sound_with_samples_and_a_peak():
     assert sound.name.startswith('instrument-')
     assert sound.is_compiled
     assert not sound.is_live
-    assert sound.samples_int16.dtype == np.int16
-    assert sound.length == pytest.approx(len(sound.samples_int16) / 44100)
+    samples = required(sound.samples_int16, what='the compiled samples')
+    assert samples.dtype == np.int16
+    assert sound.length == pytest.approx(len(samples) / 44100)
     assert 0.0 < sound.peak <= 1.0 + 1e-9
     assert sound.playback_defaults == PlaybackDefaults()
 
@@ -116,7 +117,7 @@ def test_a_compiled_sound_keeps_its_int16_samples_only_as_a_disk_hit_does():
     assert reference.samples_float is not None
     np.testing.assert_array_equal(sound.samples_int16, reference.samples_int16)
     assert sound.peak == reference.peak
-    assert sound.retained_bytes == sound.samples_int16.nbytes
+    assert sound.retained_bytes == required(sound.samples_int16, what='the compiled samples').nbytes
 
 
 def test_the_generated_name_of_an_instrument_is_stable():
@@ -139,21 +140,24 @@ def test_notes_chords_length_and_transpose_are_part_of_the_identity():
     """Each identity argument gives a different compiled sound."""
     library, _ = make_library()
     requests = [
-        {'notes': 'C5:0.1 E5:0.1'},
-        {'notes': [('C5', 0.1), ('E5', 0.1)]},
-        {'chord': ['C4', 'E4', 'G4']},
-        {'chord': ['C4', 'E4', 'G4'], 'transpose': 2.0},
-        {'pitch': 'C5', 'length': 0.1},
+        lambda: library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, notes='C5:0.1 E5:0.1'),
+        lambda: library.sound(
+            PULSE_INSTRUMENT, scene_sound_directory=None, notes=[('C5', 0.1), ('E5', 0.1)]
+        ),
+        lambda: library.sound(
+            PULSE_INSTRUMENT, scene_sound_directory=None, chord=['C4', 'E4', 'G4']
+        ),
+        lambda: library.sound(
+            PULSE_INSTRUMENT, scene_sound_directory=None, chord=['C4', 'E4', 'G4'], transpose=2.0
+        ),
+        lambda: library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, pitch='C5', length=0.1),
     ]
 
-    sounds = [
-        library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, **request)
-        for request in requests
-    ]
+    sounds = [request() for request in requests]
 
     assert sounds[0] is sounds[1]  # a melody as text or as pairs is one identity
     assert len({id(sound) for sound in sounds}) == 4
-    assert library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, **requests[2]) is sounds[2]
+    assert requests[2]() is sounds[2]
 
 
 @pytest.mark.parametrize('mode', [CacheMode.RAM, CacheMode.NONE])
@@ -254,7 +258,7 @@ def test_v0_recipe_files_in_a_directory_compile_bit_identical():
     from glitchygames.audio.assets import load_sound_file
 
     recipe = load_sound_file(FIXTURE_SOUNDS / 'legacy_recipes.toml').sounds['sugar_rush'].effect
-    rendered = recipe.render(sample_rate=44100)
+    rendered = required(recipe, what="the legacy recipe's effect").render(sample_rate=44100)
     np.testing.assert_array_equal(float_render(compiled), rendered)
     np.testing.assert_array_equal(compiled.samples_int16, to_pcm16(rendered))
 
@@ -423,8 +427,9 @@ def test_a_stereo_recorded_file_through_the_mixer_is_mixed_to_mono_samples(tmp_p
 
     sound = library.sound(str(path), scene_sound_directory=None)
 
-    assert sound.samples_int16.ndim == 1
-    assert len(sound.samples_int16) == 441
+    samples = required(sound.samples_int16, what='the compiled samples')
+    assert samples.ndim == 1
+    assert len(samples) == 441
 
 
 def test_a_recorded_wav_decodes_without_a_mixer(tmp_path, no_mixer):
@@ -449,7 +454,7 @@ def test_a_stereo_wav_decodes_to_mono_without_a_mixer(tmp_path, no_mixer):
 
     sound = library.sound(str(path), scene_sound_directory=None)
 
-    assert len(sound.samples_int16) == 100
+    assert len(required(sound.samples_int16, what='the compiled samples')) == 100
 
 
 def test_a_corrupt_wav_with_a_mixer_is_a_sound_asset_error(tmp_path):
@@ -548,7 +553,7 @@ def test_a_stereo_mixer_gets_the_samples_on_both_channels():
 
     sound = library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, pitch='C5')
     assert sound.samples_int16 is not None
-    frames = pygame.sndarray.array(sound.mixer_sound())
+    frames = pygame.sndarray.array(required(sound.mixer_sound(), what='the pygame sound'))
 
     assert frames.shape == (len(sound.samples_int16), 2)
     np.testing.assert_array_equal(frames[:, 0], sound.samples_int16)
@@ -564,12 +569,12 @@ def test_a_48000_hz_mixer_compiles_at_its_rate_with_another_identity():
 
     at_48000 = library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, pitch='C5')
 
-    assert at_44100.spec.sample_rate == 44100
-    assert at_48000.spec.sample_rate == 48000
+    assert required(at_44100.spec, what='the spec').sample_rate == 44100
+    assert required(at_48000.spec, what='the spec').sample_rate == 48000
     assert at_48000 is not at_44100
     assert at_48000.identity_key != at_44100.identity_key
-    assert len(at_48000.samples_int16) == pytest.approx(
-        len(at_44100.samples_int16) * 48000 / 44100, abs=2
+    assert len(required(at_48000.samples_int16, what='the samples at 48 kHz')) == pytest.approx(
+        len(required(at_44100.samples_int16, what='the samples at 44.1 kHz')) * 48000 / 44100, abs=2
     )
     assert library.statistics().compiles == 2
 
@@ -581,7 +586,7 @@ def test_a_sound_at_another_rate_than_the_mixer_is_resampled_to_keep_its_pitch()
     sound = library.sound(PULSE_INSTRUMENT, scene_sound_directory=None, pitch='C5')
     start_mixer(frequency=48000)
 
-    mixer_sound = sound.mixer_sound()
+    mixer_sound = required(sound.mixer_sound(), what='the pygame sound')
 
     assert mixer_sound.get_length() == pytest.approx(sound.length, abs=0.01)
 
@@ -605,7 +610,7 @@ def test_the_fixture_sfx_slap_decodes_without_a_mixer(no_mixer):
     sound = library.sound('sfx_slap', scene_sound_directory=FIXTURE_SOUNDS)
 
     assert sound.is_compiled
-    assert len(sound.samples_int16) == 400
+    assert len(required(sound.samples_int16, what='the compiled samples')) == 400
     assert sound.sample_rate == 44100
     assert sound.peak > 0.0
 
