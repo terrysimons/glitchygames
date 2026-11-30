@@ -330,5 +330,6 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     the editor (the attribute-name check now covers the handler); undo jumped back past later
     steps on another frame, and a paint undone off the canvas changed the shown frame (one undo
     timeline, the owner's choice: bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
-  - Next: the owner's yes to take `src/apps/bitmappy/tests` off ty's exclude list, then the later
-    folder steps.
+  - `src/apps/bitmappy/tests` is off ty's exclude list (the owner's yes, 2026-11-29:
+    `"!src/apps/bitmappy/tests/"` in `[tool.ty]`): the repository's `ty check` reports a planted
+    error there. Step 2 is done; next, the later folder steps.

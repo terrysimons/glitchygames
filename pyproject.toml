@@ -853,6 +853,7 @@ exclude = [
   "src/games/*/tests",
   "src/demos/*/tests",
   "src/apps/*/tests",
+  "!src/apps/bitmappy/tests/",
   ".venv",
   ".nox",
 ]
