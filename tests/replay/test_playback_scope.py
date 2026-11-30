@@ -463,13 +463,16 @@ class TestPlaybackErrors:
         del frames[0][SCENE_START_FIELD]
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
             assert not start_playback(
                 manager=manager,
                 header=header,
                 frames=frames,
-                then=manager.active_scene,
+                then=required(manager.active_scene, what='the running scene'),
                 options=PlaybackOptions(start_frame=len(frames)),
             )
             step(manager)
@@ -484,7 +487,10 @@ class TestPlaybackErrors:
         frames[0][SCENE_START_FIELD]['scene_class'] = 'NoSuchScene'
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
         assert 'no loaded scene class matches NoSuchScene' in caplog.text
 
@@ -499,7 +505,10 @@ class TestPlaybackErrors:
         frames[0][SCENE_START_FIELD]['scene'] = 'no-such-game.counting'
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
         assert 'no loaded scene class matches CountingScene' in caplog.text
         assert 'logical name no-such-game.counting' in caplog.text
@@ -509,10 +518,14 @@ class TestPlaybackErrors:
         not_a_recording.write_text('not gzip', encoding='utf-8')
         with running_scene(CountingScene) as manager:
             assert not start_playback_from_recording(
-                manager=manager, path=tmp_path / 'missing.jsonl.gz', then=manager.active_scene
+                manager=manager,
+                path=tmp_path / 'missing.jsonl.gz',
+                then=required(manager.active_scene, what='the running scene'),
             )
             assert not start_playback_from_recording(
-                manager=manager, path=not_a_recording, then=manager.active_scene
+                manager=manager,
+                path=not_a_recording,
+                then=required(manager.active_scene, what='the running scene'),
             )
         assert 'cannot be read' in caplog.text
 
@@ -523,7 +536,10 @@ class TestPlaybackErrors:
         del header['random_seed']
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
         assert 'cannot be replayed' in caplog.text
 
@@ -1005,13 +1021,13 @@ class TestPolledInputInAPlayback:
         with running_scene(InputReadingScene) as manager:
             live_input = dataclasses.replace(IDLE_INPUT, mouse_position=SCRIPTED_MOUSE_POSITION)
             mocker.patch.object(active_sources(), 'input_snapshot', return_value=live_input)
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, InputReadingScene)
             step(manager, frames=2)
             assert live_scene.mouse_positions[-1] == SCRIPTED_MOUSE_POSITION
             start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
             step(manager)
-            playback_scene = manager.active_scene
+            playback_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(playback_scene, InputReadingScene)
             # Its first tick reads the input before the recording's first frame: idle
             assert playback_scene.mouse_positions == [IDLE_INPUT.mouse_position]
@@ -1179,7 +1195,7 @@ class TestContinuousMidiControlsDuringAScope:
         frames = len(messages) + 2
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=frames)
         with running_scene(MidiMarkerScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, MidiMarkerScene)
             assert start_playback_from_recording(
                 manager=manager, path=recording_path, then=live_scene
@@ -1197,7 +1213,7 @@ class TestContinuousMidiControlsDuringAScope:
     def test_ports_are_kept_apart(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(MidiMarkerScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, MidiMarkerScene)
             assert start_playback_from_recording(
                 manager=manager, path=recording_path, then=live_scene
@@ -1221,7 +1237,7 @@ class TestContinuousMidiControlsDuringAScope:
         """A MIDIIN the live game posted before the scope stays held beside a later one."""
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(MidiMarkerScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, MidiMarkerScene)
             assert start_playback_from_recording(
                 manager=manager, path=recording_path, then=live_scene
@@ -1237,7 +1253,7 @@ class TestContinuousMidiControlsDuringAScope:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any, *, is_live: bool) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, MidiMarkerScene)
 
             def step_with(*events: pygame.event.Event) -> None:
@@ -1598,7 +1614,7 @@ class TestScopePostsNeverReachTheLiveGame:
             tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=UpdatePostingScene
         )
         with running_scene(LiveUserEventScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             supervisor = LivePostingSupervisor(ends_the_scope=True)
             manager.add_supervisor(supervisor=supervisor)
@@ -1624,7 +1640,7 @@ class TestScopePostsNeverReachTheLiveGame:
             tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=UpdatePostingScene
         )
         with running_scene(LiveUserEventScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             supervisor = LivePostingSupervisor(ends_the_scope=False)
             manager.add_supervisor(supervisor=supervisor)
@@ -1661,7 +1677,7 @@ class TestScopePostsNeverReachTheLiveGame:
         session_path = tmp_path / 'session.jsonl.gz'
 
         def play_in_the_session(manager: Any) -> list[dict[str, Any]]:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             supervisor = LivePostingSupervisor(ends_the_scope=ends_the_scope, poster=poster)
             manager.add_supervisor(supervisor=supervisor)
@@ -1705,7 +1721,7 @@ class TestScopePostsNeverReachTheLiveGame:
         session_path = tmp_path / 'session.jsonl.gz'
 
         def play_in_the_session(manager: Any) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             step(manager, frames=LIVE_FRAMES_BEFORE)
             start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
@@ -1743,7 +1759,7 @@ class TestScopePostsNeverReachTheLiveGame:
             tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=UpdatePostingScene
         )
         with running_scene(LiveUserEventScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             assert start_playback_from_recording(
                 manager=manager, path=recording_path, then=live_scene
@@ -1784,7 +1800,9 @@ class TestScopePostsNeverReachTheLiveGame:
         def play_in_the_session(manager: Any) -> None:
             step(manager, frames=LIVE_FRAMES_BEFORE)
             start_playback_from_recording(
-                manager=manager, path=recording_path, then=manager.active_scene
+                manager=manager,
+                path=recording_path,
+                then=required(manager.active_scene, what='the running scene'),
             )
             step(manager, frames=SHORT_RECORDED_FRAMES + LIVE_FRAMES_AFTER)
             assert manager.playback_session is None
@@ -1816,7 +1834,7 @@ class TestScopePostsNeverReachTheLiveGame:
             tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=UpdatePostingScene
         )
         with running_scene(LiveUserEventScene) as manager:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, LiveUserEventScene)
             start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
             step(manager, frames=SHORT_RECORDED_FRAMES)
@@ -1927,7 +1945,7 @@ class TestALiveSupervisorsInputIsThePlayers:
     def test_a_supervisors_press_ends_a_demo(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             supervisor = ScopeInputPostingSupervisor(events=[press(pygame.K_SPACE)])
             manager.add_supervisor(supervisor=supervisor)
             manager.play_recording(path=recording_path, then=title_scene)
@@ -1957,7 +1975,7 @@ class TestALiveSupervisorsInputIsThePlayers:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any, *, is_live: bool) -> None:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             supervisor = ScopeInputPostingSupervisor(events=[press(pygame.K_SPACE)])
             if is_live:
                 manager.add_supervisor(supervisor=supervisor)
@@ -1981,7 +1999,7 @@ class TestALiveSupervisorsInputIsThePlayers:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any, *, is_live: bool) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, KeyReleaseCountingScene)
             supervisor = ScopeInputPostingSupervisor(events=[release(pygame.K_SPACE)])
             if is_live:
@@ -2007,7 +2025,7 @@ class TestALiveSupervisorsInputIsThePlayers:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any, *, is_live: bool) -> None:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             step(manager, frames=LIVE_FRAMES_BEFORE)
             manager.play_recording(path=recording_path, then=title_scene)
             if is_live:
@@ -2158,7 +2176,7 @@ class TestASupervisorPostsAnyEvent:
         received: dict[bool, list[tuple[int, dict[str, Any]]]] = {}
 
         def play_with_or_without_the_supervisor(manager: Any, *, is_live: bool) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             supervisor = CallCountingInputPostingSupervisor(
                 events=[supervisor_game_event()], posting_call=posting_call
@@ -2196,7 +2214,7 @@ class TestASupervisorPostsAnyEvent:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             step(manager, frames=LIVE_FRAMES_BEFORE)
             manager.play_recording(path=recording_path, then=live_scene)
@@ -2223,7 +2241,7 @@ class TestASupervisorPostsAnyEvent:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             step(manager, frames=LIVE_FRAMES_BEFORE)
             start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
@@ -2247,7 +2265,7 @@ class TestASupervisorPostsAnyEvent:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             step(manager, frames=LIVE_FRAMES_BEFORE)
             manager.play_recording(path=recording_path, then=live_scene)
@@ -2282,7 +2300,7 @@ class TestASupervisorPostsAnyEvent:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
 
         def play_in_the_session(manager: Any) -> None:
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             step(manager, frames=LIVE_FRAMES_BEFORE)
             start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
@@ -2309,7 +2327,7 @@ class TestASupervisorPostsAnyEvent:
             assert replay_sources is not None
             assert engine.rebaseline is not None
             engine.trace_recorder = engine.rebaseline.start_recording()
-            live_scene = manager.active_scene
+            live_scene = required(manager.active_scene, what='the running scene')
             assert isinstance(live_scene, GameEventCountingScene)
             play_in_the_session(manager)
             replay_sources.finish_run()
@@ -2619,7 +2637,7 @@ class TestUnusableRequests:
                 manager=manager,
                 header=header,
                 frames=frames,
-                then=manager.active_scene,
+                then=required(manager.active_scene, what='the running scene'),
                 options=PlaybackOptions(start_frame=LATER_SCENE_FRAME),
             )
         assert 'cannot be replayed' in caplog.text
@@ -2808,7 +2826,10 @@ class TestScenesThatBeganMidRun:
         del frames[0][SCENE_START_FIELD]['first_logic_frame']
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
         assert 'cannot be aligned' in caplog.text
 
@@ -2820,7 +2841,10 @@ class TestScenesThatBeganMidRun:
         frames[0][SCENE_START_FIELD]['unknown_field'] = 1
         with running_scene(CountingScene) as manager:
             assert not start_playback(
-                manager=manager, header=header, frames=frames, then=manager.active_scene
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=required(manager.active_scene, what='the running scene'),
             )
             step(manager)
             assert manager.playback_session is None
@@ -2965,7 +2989,9 @@ class TestScopeHousekeeping:
             assert manager._playback_requesting_scene is None
             # Terminated with a request pending
             start_playback_from_recording(
-                manager=manager, path=recording_path, then=manager.active_scene
+                manager=manager,
+                path=recording_path,
+                then=required(manager.active_scene, what='the running scene'),
             )
             manager.terminate()
             assert manager._playback_requesting_scene is None
@@ -3112,7 +3138,7 @@ class TestPlayRecordingDemos:
     def test_a_demo_runs_and_returns(self, tmp_path):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             manager.play_recording(path=recording_path, then=title_scene)
             step(manager)
             assert manager.playback_session is not None
@@ -3126,7 +3152,7 @@ class TestPlayRecordingDemos:
         """Two reasons to end in one frame: the first found (the key, at the pump) is kept."""
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             manager.play_recording(path=recording_path, then=title_scene)
             # The scope's frames: the last recorded one reads the press
             step(manager, frames=SHORT_RECORDED_FRAMES - 1)
@@ -3150,7 +3176,7 @@ class TestPlayRecordingDemos:
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             manager.play_recording(path=recording_path, then=title_scene)
             step(manager)
             assert manager.playback_session is not None
@@ -3169,7 +3195,7 @@ class TestPlayRecordingDemos:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
         key_down = mocker.spy(CountingScene, 'on_key_down_event')
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             manager.play_recording(path=recording_path, then=title_scene)
             step(manager, frames=2)
             assert manager.playback_session is not None
@@ -3186,8 +3212,13 @@ class TestPlayRecordingDemos:
         broken_path = tmp_path / 'broken.jsonl.gz'
         broken_path.write_bytes(b'not a trace')
         with running_scene(CountingScene) as manager:
-            manager.play_recording(path=broken_path, then=manager.active_scene)
-            manager.play_recording(path=tmp_path / 'missing.jsonl.gz', then=manager.active_scene)
+            manager.play_recording(
+                path=broken_path, then=required(manager.active_scene, what='the running scene')
+            )
+            manager.play_recording(
+                path=tmp_path / 'missing.jsonl.gz',
+                then=required(manager.active_scene, what='the running scene'),
+            )
             step(manager)
             assert manager.playback_session is None
             assert manager.last_playback_outcome is None
@@ -3207,7 +3238,7 @@ class TestPlayRecordingDemos:
                 manager=manager,
                 header=header,
                 frames=frames,
-                then=manager.active_scene,
+                then=required(manager.active_scene, what='the running scene'),
             )
             step(manager)
             assert manager.playback_session is None
@@ -3224,7 +3255,7 @@ class TestPlayRecordingDemos:
                 manager=manager,
                 header=header,
                 frames=frames,
-                then=manager.active_scene,
+                then=required(manager.active_scene, what='the running scene'),
             )
             step(manager)
             assert manager.playback_session is None
@@ -3238,7 +3269,7 @@ class TestPlayRecordingDemos:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=20)
         tamper_sprite_in_frame(recording_path=recording_path, frame_number=TAMPERED_FRAME + 1)
         with running_scene(CountingScene) as manager:
-            title_scene = manager.active_scene
+            title_scene = required(manager.active_scene, what='the running scene')
             manager.play_recording(path=recording_path, then=title_scene)
             step(manager, frames=TAMPERED_FRAME + 4)
             assert manager.active_scene is title_scene
@@ -3257,7 +3288,9 @@ class TestPlayRecordingDemos:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
         cut_off_after_frame(recording_path=recording_path, frame_number=SHORT_RECORDED_FRAMES - 1)
         with caplog.at_level(logging.INFO), running_scene(CountingScene) as manager:
-            manager.play_recording(path=recording_path, then=manager.active_scene)
+            manager.play_recording(
+                path=recording_path, then=required(manager.active_scene, what='the running scene')
+            )
             step(manager, frames=SHORT_RECORDED_FRAMES + 1)
             assert outcome_reason(manager) == 'truncated'
         assert 'truncated' in caplog.text
@@ -3277,7 +3310,7 @@ class TestPlayRecordingDemos:
             tmp_path=tmp_path, frames=RECORDED_FRAMES, scene_class=SwitchingCountingScene
         )
         with running_scene(KeyReleaseCountingScene) as manager:
-            live_game = manager.active_scene
+            live_game = required(manager.active_scene, what='the running scene')
             game_over = GameOverScene(options=manager.OPTIONS)
             manager.switch_to_scene(game_over)
             assert manager.previous_scene is live_game
@@ -3300,7 +3333,7 @@ class TestPlayRecordingDemos:
             tmp_path=tmp_path, frames=RECORDED_FRAMES, scene_class=SwitchingCountingScene
         )
         with running_scene(KeyReleaseCountingScene) as manager:
-            game = manager.active_scene
+            game = required(manager.active_scene, what='the running scene')
             assert game is not None
             setup = mocker.spy(game, 'setup')
             cleanup = mocker.spy(game, 'cleanup')
@@ -3320,8 +3353,12 @@ class TestPlayRecordingDemos:
     def test_a_demo_asked_for_during_a_demo_is_refused(self, tmp_path, caplog):
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
         with running_scene(CountingScene) as manager:
-            manager.play_recording(path=recording_path, then=manager.active_scene)
-            manager.play_recording(path=recording_path, then=manager.active_scene)
+            manager.play_recording(
+                path=recording_path, then=required(manager.active_scene, what='the running scene')
+            )
+            manager.play_recording(
+                path=recording_path, then=required(manager.active_scene, what='the running scene')
+            )
             step(manager)
             assert manager.playback_session is not None
         assert 'already starting or playing' in caplog.text

@@ -14,6 +14,7 @@ import pygame
 import pytest
 
 from glitchygames.audio.instrument import Instrument
+from glitchygames.checks import required
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
 from glitchygames.events import FPSEVENT
 from glitchygames.input import devices as devices_module
@@ -53,7 +54,12 @@ from glitchygames.replay.playback import (
     start_playback_from_recording,
 )
 from glitchygames.replay.silence import FrameSilencer
-from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, press, release
+from glitchygames.replay.tools.golden_traces import (
+    FRAME_SECONDS,
+    GoldenTraceSceneManager,
+    press,
+    release,
+)
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sources import active_sources
@@ -82,7 +88,7 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.events.base import HashableEvent
+    from glitchygames.events.base import HashableEvent, KeyEvent
     from glitchygames.replay.playback import PlaybackSources
 
 INSTANT_REPLAY_TEST_SECONDS = 10.0
@@ -137,7 +143,7 @@ class InstantCountingScene(CountingScene):
     INSTANT_REPLAY_SECONDS: ClassVar[float | None] = INSTANT_REPLAY_TEST_SECONDS
 
     @override
-    def on_key_down_event(self: Self, event: HashableEvent) -> None:
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
         """Pause on P, as a game's pause key does."""
         if event.key == pygame.K_p:
             self.pause()
@@ -223,7 +229,7 @@ class InstantSelfReplayingScene(KeyReleaseCountingScene):
     INSTANT_REPLAY_SECONDS: ClassVar[float | None] = INSTANT_REPLAY_TEST_SECONDS
 
     @override
-    def on_key_down_event(self: Self, event: HashableEvent) -> None:
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
         """Ask for an instant replay of this scene on R."""
         if event.key != pygame.K_r:
             super().on_key_down_event(event)
@@ -261,7 +267,7 @@ class InstantGoalScene(KeyReleaseCountingScene):
             self._show_instant_replay()
 
     @override
-    def on_key_down_event(self: Self, event: HashableEvent) -> None:
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
         """Ask for an instant replay on R."""
         if event.key == pygame.K_r:
             self._show_instant_replay()
@@ -278,7 +284,7 @@ class InstantEndingScene(InstantKeyReleaseScene):
     """Asks to end any playback on E, from its own key handler (scene code, not a supervisor)."""
 
     @override
-    def on_key_down_event(self: Self, event: HashableEvent) -> None:
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
         """Ask to end the playback on E."""
         if event.key == pygame.K_e:
             SceneManager().end_playback()
@@ -294,7 +300,7 @@ class InstantShakingScene(InstantSelfReplayingScene):
     """
 
     @override
-    def on_key_down_event(self: Self, event: HashableEvent) -> None:
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
         """Start the long shake on S, the short WORLD shake on W."""
         if event.key == pygame.K_s:
             self.shake(GOAL_SHAKE, targets=ShakeTarget.WORLD | ShakeTarget.SCREEN)
@@ -1483,7 +1489,7 @@ class TestReplayingTheSession:
         assert replayed_recording.frames == live_recording.frames
 
     @staticmethod
-    def _play(*, manager: SceneManager) -> None:
+    def _play(*, manager: GoldenTraceSceneManager) -> None:
         """Run frames with a key pressed and released among them."""
         step(manager, frames=2)
         step(manager, press(pygame.K_SPACE))
@@ -1524,7 +1530,7 @@ class EndingSupervisor:
             self.manager.end_playback()
 
 
-def scope_frames(*, manager: SceneManager) -> Iterator[PlaybackSources]:
+def scope_frames(*, manager: GoldenTraceSceneManager) -> Iterator[PlaybackSources]:
     """Run frames while a playback scope plays, yielding its doors before each frame.
 
     Yields:
@@ -1579,12 +1585,12 @@ class TestInstantReplay:
             assert manager.playback_session is None
 
     @pytest.mark.draws_frames
-    def test_instant_replay_refused_once_the_scene_turns_it_off(self, caplog):
+    def test_instant_replay_refused_once_the_scene_turns_it_off(self, caplog, mocker):
         """A scene that sets INSTANT_REPLAY_SECONDS to None mid-run offers no instant replay."""
         with running_scene(InstantCountingScene) as manager:
             step(manager, frames=INSTANT_LIVE_FRAMES)
             live_scene = active_counting_scene(manager)
-            live_scene.INSTANT_REPLAY_SECONDS = None
+            mocker.patch.object(live_scene, 'INSTANT_REPLAY_SECONDS', None)
             assert manager.instant_replay_journal is not None
             with caplog.at_level(logging.INFO):
                 assert not manager.instant_replay()
@@ -1830,7 +1836,7 @@ class TestInstantReplay:
             assert replay_sources.result.divergence is None, replay_sources.result.report()
 
     @staticmethod
-    def _play(*, manager: SceneManager) -> None:
+    def _play(*, manager: GoldenTraceSceneManager) -> None:
         """Play to the goal's instant replay, then show one more on R."""
         step(manager, frames=GOAL_TICK + 1)
         assert manager.playback_session is not None
@@ -1978,10 +1984,12 @@ class TestControlEventsAcrossAScope:
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=JOURNALED_FRAMES)
         session_path = tmp_path / 'session.jsonl.gz'
 
-        def play_in_the_session(manager: SceneManager) -> None:
+        def play_in_the_session(manager: GoldenTraceSceneManager) -> None:
             step(manager, frames=2)
             start_playback_from_recording(
-                manager=manager, path=recording_path, then=manager.active_scene
+                manager=manager,
+                path=recording_path,
+                then=required(manager.active_scene, what='the running scene'),
             )
             step(manager, frames=JOURNALED_FRAMES + 2)
             assert manager.playback_session is None
