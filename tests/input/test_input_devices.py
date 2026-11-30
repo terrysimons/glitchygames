@@ -370,6 +370,11 @@ class TestSynchronize:
 
         assert [device.instance_id for device in changes.added] == [5]
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 5 was not opened through the devices door; ignored',
+    )
     def test_a_device_the_door_did_not_open_is_ignored(self, caplog):
         """A device without a door descriptor (opened around the door) is never added."""
         _install()
@@ -382,6 +387,11 @@ class TestSynchronize:
         assert changes.added == ()
         assert 'Device 5 was not opened through the devices door' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 9 was not opened through the devices door; ignored',
+    )
     def test_a_controller_the_door_did_not_open_is_ignored(self, caplog):
         """A controller without a door descriptor is never added either."""
         _install()
@@ -394,6 +404,11 @@ class TestSynchronize:
         assert changes.added == ()
         assert 'Device 9 was not opened through the devices door' in caplog.text
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        'Device 5 was not opened through the devices door; ignored',
+    )
     def test_auto_mode_reads_a_device_without_a_descriptor_as_not_waiting(self, caplog):
         """In auto mode the mapping question needs the descriptor; without one it is skipped."""
         _install()
@@ -490,6 +505,11 @@ class TestRecordedDevices:
         )
         assert recorded_devices(options={}, scene_start_devices=None).input_mode is InputMode.AUTO
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.input_devices',
+        "The recording names an unknown input mode 'paddle'; using auto",
+    )
     def test_an_unknown_mode_is_auto_and_logged(self, caplog):
         with caplog.at_level('WARNING', logger='game.input.input_devices'):
             recorded = recorded_devices(options={'input_mode': 'paddle'}, scene_start_devices=None)

@@ -122,6 +122,11 @@ def test_replay_controller_offers_the_controller_surface():
     assert controller.as_joystick().get_instance_id() == 7
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration joystick_count(None) is not in the recording; answering 1',
+)
 def test_replay_registry_never_opens_real_hardware(mocker):
     """A replay registry answers with stand-ins and never touches pygame devices."""
     real_joystick = mocker.patch('pygame.joystick.Joystick')
@@ -154,6 +159,16 @@ def test_replay_enumeration_answers_in_recorded_order_then_repeats_the_last():
     assert registry.is_controller(device_index=1) is True
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration is_controller(0) is not in the recording; answering False',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    "Device enumeration name_for_index(0) is not in the recording; answering 'Test Pad'",
+)
 def test_replay_enumeration_never_recorded_warns_once_per_key(caplog):
     """An unrecorded call answers from the descriptors and warns once per call and index."""
     registry = ReplayDeviceRegistry(descriptors=[PAD], enumeration_answers=[])
@@ -164,6 +179,9 @@ def test_replay_enumeration_never_recorded_warns_once_per_key(caplog):
     assert caplog.text.count('is_controller(0) is not in the recording') == 1
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.input.devices', 'Device 3 is not in the recording; using a named stand-in'
+)
 def test_replay_registry_unknown_device_gets_a_named_stand_in(caplog):
     """Opening a device the recording never saw gives a named stand-in and a warning."""
     registry = ReplayDeviceRegistry(descriptors=[], enumeration_answers=[])
@@ -504,6 +522,16 @@ def test_replay_registry_has_no_enumeration_answers_to_hand_out():
     assert registry.take_enumeration_answers() == []
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration joystick_count(None) is not in the recording; answering 2',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    "The recording opened a device at device index 0 again (instance 8, 'Replugged Pad'); keepi",
+)
 def test_descriptors_sharing_a_device_index_are_all_kept_in_order(caplog):
     """A reused device index (unplug, replug) keeps both devices, warns, and counts both."""
     replugged = DeviceDescriptor(
@@ -741,6 +769,11 @@ def test_import_sdl_controller_module_is_none_when_it_cannot_import(mocker, capl
     assert 'pygame._sdl2.controller is unavailable' in caplog.text
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    "Device enumeration name_for_index(1) is not in the recording; answering 'Stand-in Game Pad",
+)
 def test_a_stand_in_registry_hands_a_recorder_what_it_opened_and_answered():
     """Stand-ins tell a recorder their answers and opened devices once each, as live play does."""
     registry = stand_in_registry(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
@@ -866,6 +899,9 @@ def test_a_missing_midi_port_is_remembered_as_none(mocker):
     assert replay.midi_port_info(port_id=9) is None
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.input.devices', 'MIDI ports, more than the 1024 one can have; answering 0'
+)
 @pytest.mark.parametrize('count', [MAXIMUM_MIDI_PORT_COUNT + 1, 200_000])
 def test_an_absurd_recorded_midi_port_count_is_no_ports_and_one_warning(caplog, count):
     """No port is asked about: a search would warn about each id the recording does not hold."""
@@ -917,6 +953,31 @@ def test_replay_answers_midi_enumeration_as_recorded(mocker):
     assert midi_module.mock_calls == []
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_input_id(None) is not in the recording; answering -1',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_output_id(None) is not in the recording; answering -1',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_count(None) is not in the recording; answering 0',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(0) is not in the recording; answering None',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(1) is not in the recording; answering None',
+)
 def test_replay_without_recorded_midi_answers_has_no_ports(caplog):
     """A recording with no MIDI answers has no ports, and says so once per call."""
     replay = ReplayDeviceRegistry(descriptors=[], enumeration_answers=[])
@@ -944,6 +1005,11 @@ def test_a_recorded_midi_failure_raises_again_in_replay(mocker):
         replay.midi_port_count()
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(1) is not in the recording; answering None',
+)
 def test_malformed_recorded_midi_values_answer_as_no_ports():
     """A recorded value of the wrong shape is no port, no count and no default."""
     replay = ReplayDeviceRegistry(
@@ -1019,6 +1085,41 @@ def test_midi_port_info_round_trips_through_an_answer_value():
     assert MidiPortInfo.from_answer_value(None) is None
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_input_id(None) is not in the recording; answering 0',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_output_id(None) is not in the recording; answering 1',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_count(None) is not in the recording; answering 2',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(-1) is not in the recording; answering None',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    "Device enumeration midi_port_info(0) is not in the recording; answering ['CoreMIDI', 'Keys",
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    "Device enumeration midi_port_info(1) is not in the recording; answering ['CoreMIDI', 'Synt",
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(2) is not in the recording; answering None',
+)
 def test_a_stand_in_registry_answers_midi_from_its_ports_and_tells_the_recorder():
     """Stand-in MIDI answers come from midi_ports (id = position) and are kept for a recorder."""
     registry = stand_in_registry(descriptors=[], midi_ports=[KEYS_PORT, SYNTH_PORT])
@@ -1029,6 +1130,31 @@ def test_a_stand_in_registry_answers_midi_from_its_ports_and_tells_the_recorder(
     assert registry.midi_port_info(port_id=-1) is None
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_input_id(None) is not in the recording; answering -1',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration default_midi_output_id(None) is not in the recording; answering -1',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_count(None) is not in the recording; answering 0',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(0) is not in the recording; answering None',
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'Device enumeration midi_port_info(1) is not in the recording; answering None',
+)
 def test_a_stand_in_registry_has_no_midi_ports_by_default():
     """Without midi_ports a stand-in registry counts none and has no defaults."""
     assert _ask_midi(install_stand_in_devices(descriptors=[])) == (0, None, None, -1, -1)
@@ -1198,6 +1324,9 @@ def test_a_replay_learns_ports_opened_in_frames_and_hands_them_to_a_recorder_onc
     assert replay.take_opened_midi_ports() == []
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.input.devices', 'MIDI port 3 is not in the recording; using a named stand-in'
+)
 def test_a_replay_names_a_port_the_recording_never_opened(caplog):
     """An open of an unrecorded port gets a named stand-in and one warning (the game diverged)."""
     replay = ReplayDeviceRegistry(descriptors=[], enumeration_answers=[])
@@ -1520,6 +1649,9 @@ def test_a_live_read_with_no_opened_input_touches_nothing(mocker):
     midi_module.Input.assert_not_called()
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.input.devices', 'MIDI input port 0 (Keys) failed and is no longer read'
+)
 def test_a_live_port_that_raises_is_dropped_once_and_the_others_still_read(mocker, caplog):
     """A port raising a plain Exception is dropped (logged once, with id and name)."""
     keys = FakePortMidiInput(messages=[([0x90, 60, 100, 0], 1)], fails=True)
@@ -1582,6 +1714,9 @@ def test_a_live_port_that_says_waiting_but_reads_nothing_does_not_loop_forever(m
     keys.read.assert_called_once_with(MIDI_READ_BATCH)
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.input.devices', 'MIDI input port 0 (Keys) failed and is no longer read'
+)
 def test_a_failing_live_port_is_dropped_even_when_portmidi_cannot_name_it_any_more(mocker, caplog):
     """The port's name is kept from its open: a vanished device's info lookup is never needed."""
     keys = FakePortMidiInput(messages=[([0x90, 60, 100, 0], 1)], fails=True)
@@ -1602,6 +1737,9 @@ def test_a_failing_live_port_is_dropped_even_when_portmidi_cannot_name_it_any_mo
     assert 'port 0 (Keys)' in failures[0]
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.input.devices', 'MIDI input port 0 (Keys) failed and is no longer read'
+)
 def test_what_a_port_gave_before_it_failed_is_delivered_in_that_frame(mocker):
     """A port returning one full batch and then raising: the batch arrives, then it is dropped."""
     burst = [([0x90, 60, 100, 0], timestamp) for timestamp in range(MIDI_READ_BATCH + 10)]
@@ -1645,6 +1783,10 @@ def test_closing_the_midi_ports_touches_nothing_when_portmidi_never_started(mock
     assert midi_module.mock_calls == []
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'game.input.devices', 'MIDI input port 0 (Keys) failed to close'
+)
+@pytest.mark.expected_log('WARNING', 'game.input.devices', 'MIDI output port 1 failed to close')
 def test_ports_that_fail_to_close_are_logged_the_rest_close_and_portmidi_quits(mocker, caplog):
     """PortMidi's Close raises a plain Exception: every failure is logged, all ports are tried."""
     midi_module = _patch_portmidi_ports(mocker)
@@ -1883,6 +2025,11 @@ def _numbered(*, count, first=0):
     return [([0x90, 60, 100, 0], number) for number in range(first, first + count)]
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 0 (Keys) overflowed: the game fell behind and input was lost',
+)
 @pytest.mark.parametrize('message', OVERFLOW_MESSAGES, ids=['bytes', 'text'])
 def test_an_overflowed_port_is_told_from_the_read_and_read_on(mocker, caplog, message):
     """Full, then refused: everything queued arrives, the loss is logged, later input arrives.
@@ -1909,6 +2056,11 @@ def test_an_overflowed_port_is_told_from_the_read_and_read_on(mocker, caplog, me
     assert [record.levelname for record in caplog.records] == ['WARNING']
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 0 (Keys) overflowed: the game fell behind and input was lost',
+)
 def test_what_arrives_after_the_overflow_is_read_in_the_same_frame(mocker):
     """Reading goes on after the overflow is met."""
     keys = FakePortMidiInput(messages=_numbered(count=MIDI_READ_BATCH), capacity=MIDI_READ_BATCH)
@@ -1988,6 +2140,11 @@ def test_the_cap_takes_a_whole_portmidi_buffer_and_its_overflow_in_one_frame():
     assert MIDI_MESSAGES_PER_PORT_PER_FRAME % MIDI_READ_BATCH == 0
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 0 (Keys) overflowed: the game fell behind and input was lost',
+)
 def test_a_port_that_only_overflows_does_not_hold_the_frame(mocker, caplog):
     """Two overflows end the port's read for this frame: it is not dropped, and is read again."""
     keys = FloodingPort(overflows=True)
@@ -2005,6 +2162,17 @@ def test_a_port_that_only_overflows_does_not_hold_the_frame(mocker, caplog):
     assert len(_overflow_warnings(caplog)) == 1
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 0 (Keys) overflowed: the game fell behind and input was lost',
+    count=2,
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 1 (Pads) overflowed: the game fell behind and input was lost',
+)
 def test_a_burst_of_overflows_is_logged_once_and_the_next_burst_again(mocker, caplog):
     """Per port; a burst ends after MIDI_OVERFLOW_QUIET_READS reads without an overflow."""
     keys = FakePortMidiInput(capacity=MIDI_READ_BATCH)
@@ -2034,6 +2202,9 @@ def test_a_burst_of_overflows_is_logged_once_and_the_next_burst_again(mocker, ca
         assert len(_overflow_warnings(caplog)) == 3
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'game.input.devices', 'MIDI input port 0 (Keys) failed and is no longer read'
+)
 @pytest.mark.parametrize('message', [b'PortMidi: Host error', 'PortMidi: Host error'])
 def test_any_other_failure_still_drops_the_port(mocker, caplog, message):
     """A port failing otherwise is a device that went away: dropped, as before."""
@@ -2054,6 +2225,11 @@ def test_any_other_failure_still_drops_the_port(mocker, caplog, message):
     assert [record.levelname for record in caplog.records] == ['ERROR']
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'game.input.devices',
+    'MIDI input port 0 (Keys) overflowed: the game fell behind and input was lost',
+)
 def test_the_stand_in_port_overflows_as_portmidi_does(caplog):
     """Full at 4096: more is refused, what was queued arrives, a read raises once, then it works."""
     registry = stand_in_registry(descriptors=[], midi_ports=[KEYS_PORT])

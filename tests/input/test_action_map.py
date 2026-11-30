@@ -642,6 +642,11 @@ class TestPersistence:
         assert restored.input_mode is InputMode.AUTO
         assert restored.get_action(_key_down(pygame.K_SPACE)) == 'jump'
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.action_map',
+        "The saved action map names an unknown input mode 'paddle'; using auto",
+    )
     def test_an_unknown_saved_mode_loads_in_auto_and_is_logged(self, caplog) -> None:
         with caplog.at_level('WARNING', logger='game.input.action_map'):
             restored = ActionMap.from_dict({SETTINGS_KEY: {'input_mode': 'paddle'}})
@@ -683,6 +688,9 @@ class TestPersistence:
     def test_without_any_deadzone_the_default_is_used(self) -> None:
         assert ActionMap.from_dict({}).deadzone == DEFAULT_DEADZONE
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.input.action_map', 'The saved action map names an unusable deadzone'
+    )
     @pytest.mark.parametrize('saved', ['wide', -0.1, True])
     def test_an_unusable_saved_deadzone_is_skipped_and_logged(self, saved, caplog) -> None:
         with caplog.at_level('WARNING', logger='game.input.action_map'):
@@ -1203,6 +1211,11 @@ class TestTriggerAxisBinding:
         with pytest.raises(ValueError, match='must be positive'):
             ActionMap().bind('fire', controller_axis=(TRIGGER_AXIS, threshold), trigger=True)
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.action_map',
+        "The saved action map has a trigger binding for 'fire' with a threshold of -0.5",
+    )
     def test_a_saved_trigger_with_a_threshold_that_is_not_positive_is_skipped(
         self, caplog: pytest.LogCaptureFixture
     ) -> None:
