@@ -17,7 +17,7 @@ import sys
 import types
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pygame
 import pytest
@@ -114,7 +114,7 @@ class StandInOwner(metaclass=ReadOnlyViews):
 
     def keep(self, kept: int | None) -> None:
         """Hold the instance's own ``kept`` (declared here, as an engine declares its game)."""
-        self.kept: int | None = kept
+        self.kept: Any = kept
 
 
 class StandInScene(Scene):

@@ -370,3 +370,27 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - A planted type error in `tests/pixels`, `tests/templates` and the text input demo's tests is
     reported by the repository's `ty check`; the folders pass on the dummy and cocoa drivers
     (368 passed); `nox -s static-analysis` clean.
+- 2026-11-29, step 5, the top-level files (`tests/*.py`, 152 test files and their support modules)
+  240 -> 0, with the warning guard on and off ty's exclude list (the owner's yes).
+  - The guard: each file opts in with `pytestmark = pytest.mark.usefixtures('declared_warnings_only')`
+    (a conftest there would turn it on for every folder below); the fixture is its own plugin,
+    `tests/declared_warnings_only.py`. 79 tests declare their warnings, all error paths. It found
+    one real bug: the CRT power-on's static clipped on a mixer at 22,050 and 32,000 Hz; the static
+    now normalizes, and `tests/test_workspace_sound_peaks.py` checks the engine's own sounds at
+    four rates.
+  - ty: `"tests/*.py"` in `src.include` and `"!tests/*.py"` in `exclude` (a planted error is
+    reported; the subfolders stay unchecked).
+  - Suppressions, each the owner's yes and the only viable way: the nox stand-in session (11
+    calls), the frozen BundledDemo write, the import probe (CPython's private loader; a module
+    named with a number and its sys.modules entry), the two process-wide harness patches. The
+    owner's rule (2026-11-29): a suppression only where it is the only viable way to write the
+    test; a yes covers only the case asked about. Two refused-write checks suppressed on a yes
+    never given were removed (an existing test covered them; coverage unchanged), and the frozen
+    flag tests now check the declarations instead of writing.
+  - Everything else was fixed with real types: real doors, sprites, scenes, fonts and images for
+    the stand-ins; typed helper keywords (`Unpack`'d TypedDicts); declared test-double subclasses;
+    `required()` for optionals. A capture-device double now sends miniaudio's `array.array`.
+  - Checks: the top-level files pass on dummy and cocoa (10795 passed); the whole suite 39,906
+    passed at 100% before the guard; `nox -s static-analysis` clean (it had failed from
+    a2f6c4db2, a declaration basedpyright rejects, until the fix here: the engine's `Any`
+    pattern for an instance's own value over a class-only view).
