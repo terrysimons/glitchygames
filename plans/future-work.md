@@ -2754,3 +2754,22 @@ decided, for the day a live game runs inside another:
   not: a write after a game's own `close()` raises live and is dropped in a replay, and
   `ReplayMidiOutput` has no `abort()`, so a game calling it gets AttributeError in a replay or a
   playback scope. Hand out an output handle: `abort` accepted, `close` closing nothing.
+
+## The engine's own sounds cached once, for every game (the owner, 2026-11-29)
+
+The CRT power-on's sounds are the engine's, not a game's, yet the disk cache keeps a copy in each
+game's folder: a fill of the 12 workspace games wrote the same click (`95f6d999...wav`) 12 times
+(`tests/test_workspace_sound_peaks.py`'s planted run, 2026-11-29). In memory they are already
+once per process (`AudioEngine.engine_sound`, `ENGINE_SOUND_CACHE`). The owner: engine-scoped
+sounds such as the power-on's belong to the engine, cached once and reused by every game.
+
+- Why it is per game today: the owner's 2026-11-15 decision (`audio/disk_cache.py` docstring,
+  rule 1): one folder per game, so a game's limit and pruning touch only its own files; the
+  engine's own sounds were accepted as about 0.5 MB per game. That reason still holds for game
+  sounds; only the engine's move.
+- Shape to settle: an engine folder beside the games' (`<root>/engine/sounds/<render version>/`),
+  its own limit and pruning; `engine_sound` reads and writes it; `cache_inventory` (`inventory`,
+  `clear`, `verify`, `fill`) and the `sound-cache-*` tools list and clear it; a fill writes it once
+  per run instead of once per game; the sound-peaks test reads it.
+- Tests: two games' fills write the power-on's files once; a game's prune never removes them; a
+  render version change ignores the old engine folder as it does a game's.
