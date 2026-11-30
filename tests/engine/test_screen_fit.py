@@ -115,9 +115,8 @@ def test_an_aspect_that_is_not_two_positive_integers_is_refused(aspect: object) 
 
 def test_a_fit_is_frozen_and_takes_nothing_else() -> None:
     """FitScreen is immutable and refuses unknown fields."""
+    assert FitScreen.model_config.get('frozen') is True
     fit = FitScreen(aspect=(16, 9))
-    with pytest.raises(ValidationError):
-        fit.aspect = (4, 3)
     assert fit.aspect == (16, 9)
     with pytest.raises(ValidationError):
         FitScreen.model_validate({'aspect': (16, 9), 'margin': 0})

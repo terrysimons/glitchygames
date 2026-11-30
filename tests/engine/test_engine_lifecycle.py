@@ -362,12 +362,10 @@ def engine_whose_run_raises(*, mocker, run_error: BaseException | None) -> GameE
     """Build a real engine whose game's first frame raises ``run_error`` (None: quits).
 
     Returns:
-        The engine, with ``_shutdown`` spied on.
+        The engine.
 
     """
-    engine = build_engine(mocker, game=first_frame_game(run_error=run_error))
-    mocker.spy(engine, '_shutdown')
-    return engine
+    return build_engine(mocker, game=first_frame_game(run_error=run_error))
 
 
 @pytest.mark.usefixtures('engine_run_environment')
@@ -377,12 +375,13 @@ class TestStartExitStatus:
     def test_an_uncaught_exception_exits_as_an_internal_error_after_teardown(self, mocker, caplog):
         run_error = RuntimeError('the game broke')
         engine = engine_whose_run_raises(mocker=mocker, run_error=run_error)
+        shutdown = mocker.spy(engine, '_shutdown')
         with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as exit_info:
             engine.start()
         assert exit_info.value.code == ExitCode.INTERNAL_ERROR
         assert exit_info.value.__cause__ is run_error
         assert f'Exiting with {ExitCode.INTERNAL_ERROR.describe()}' in caplog.text
-        engine._shutdown.assert_called_once_with(run_ended_by=ExitCode.INTERNAL_ERROR.describe())
+        shutdown.assert_called_once_with(run_ended_by=ExitCode.INTERNAL_ERROR.describe())
         crash_records = [record for record in caplog.records if record.exc_info is not None]
         assert len(crash_records) == 1
         assert crash_records[0].exc_info[1] is run_error
@@ -393,20 +392,22 @@ class TestStartExitStatus:
         engine = engine_whose_run_raises(
             mocker=mocker, run_error=SystemExit(ExitCode.REPLAY_DIVERGED)
         )
+        shutdown = mocker.spy(engine, '_shutdown')
         with pytest.raises(SystemExit) as exit_info:
             engine.start()
         assert exit_info.value.code == ExitCode.REPLAY_DIVERGED
-        engine._shutdown.assert_called_once_with(
+        shutdown.assert_called_once_with(
             run_ended_by=ExitCode.describe_status(ExitCode.REPLAY_DIVERGED)
         )
 
     def test_a_keyboard_interrupt_exits_as_interrupted_after_teardown(self, mocker, caplog):
         """Ctrl-C is never an internal error: it exits INTERRUPTED once teardown has run."""
         engine = engine_whose_run_raises(mocker=mocker, run_error=KeyboardInterrupt())
+        shutdown = mocker.spy(engine, '_shutdown')
         with caplog.at_level(logging.INFO), pytest.raises(SystemExit) as exit_info:
             engine.start()
         assert exit_info.value.code == ExitCode.INTERRUPTED
-        engine._shutdown.assert_called_once_with(run_ended_by=ExitCode.INTERRUPTED.describe())
+        shutdown.assert_called_once_with(run_ended_by=ExitCode.INTERRUPTED.describe())
         assert f'Exiting with {ExitCode.INTERRUPTED.describe()}' in caplog.text
         assert all(record.exc_info is None for record in caplog.records)
         assert BUG_REPORT_HINT not in caplog.text

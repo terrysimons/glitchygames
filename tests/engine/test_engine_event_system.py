@@ -32,7 +32,7 @@ from glitchygames.sources import active_sources
 from tests.input.stand_in_devices import install_stand_in_devices
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Generator
 
 # GameEngine parses sys.argv when it is constructed: a small window (the conftest puts the
 # 800x600 test display back after the test), no frame pacing, quiet logs
@@ -171,7 +171,7 @@ class MidiRecordingScene(RecordingScene):
 
 def constructed_engine(
     *, mocker, game: type[Scene], arguments: tuple[str, ...] = ()
-) -> Iterator[GoldenTraceEngine]:
+) -> Generator[GoldenTraceEngine]:
     """Construct a real engine for a game; afterwards put pygame's blocked types back.
 
     The engine is GoldenTraceEngine (glitchygames/replay/tools/golden_traces.py): GameEngine
@@ -625,7 +625,9 @@ class TestNativeWindowMessages:
             assert pygame.event.get_blocked(pygame.SYSWMEVENT) is True
             process_posted(engine, [pygame.event.Event(pygame.SYSWMEVENT, msg='dropped')])
 
-            assert engine.scene_manager.active_scene.received == []
+            scene = engine.scene_manager.active_scene
+            assert isinstance(scene, RecordingScene)
+            assert scene.received == []
             # Every other type stays allowed
             assert pygame.event.get_blocked(pygame.ACTIVEEVENT) is False
         finally:

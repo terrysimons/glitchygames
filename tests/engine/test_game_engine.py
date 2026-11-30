@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, override
 
 import pygame
+import pygame._sdl2.controller
 import pytest
 
 from glitchygames.backgrounds import (
@@ -53,6 +54,7 @@ from glitchygames.backgrounds import (
     active_default_background_pattern,
     background_pattern_surface,
 )
+from glitchygames.checks import required
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -327,7 +329,7 @@ class TestGameEngineInitializeArguments:
     def test_initialize_arguments_game_without_args_method(self, mocker, caplog):
         """A game without an args() class method gets the engine's options only."""
 
-        class NoArgsGame:
+        class NoArgsGame(Scene):
             NAME = 'NoArgsGame'
             VERSION = '1.0'
             TARGET_FPS = None
@@ -351,7 +353,7 @@ class TestGameEngineInitializeArguments:
         logger here has no handler, as in a game's own process (pytest's are put back after).
         """
 
-        class NoArgsGame:
+        class NoArgsGame(Scene):
             NAME = 'NoArgsGame'
             VERSION = '1.0'
             TARGET_FPS = None
@@ -643,13 +645,19 @@ class TestGameEngineDisplayMethods:
         """Test GameEngine screen_width property."""
         engine = _make_engine(mocker)
         assert engine.screen_width == 800
-        assert engine.screen_width == pygame.display.get_surface().get_width()
+        assert (
+            engine.screen_width
+            == required(pygame.display.get_surface(), what='the display').get_width()
+        )
 
     def test_screen_height_property(self, mocker):
         """Test GameEngine screen_height property."""
         engine = _make_engine(mocker)
         assert engine.screen_height == 600
-        assert engine.screen_height == pygame.display.get_surface().get_height()
+        assert (
+            engine.screen_height
+            == required(pygame.display.get_surface(), what='the display').get_height()
+        )
 
     def test_initialize_display_update_mode(self, mocker):
         """initialize_display opens the real display at the resolution and presents by update."""
@@ -3907,7 +3915,9 @@ class TestFpsHistogramArgument:
         action = next(
             action for action in parser._actions if '--fps-histogram' in action.option_strings
         )
-        assert list(action.choices) == [mode.value for mode in FpsHistogramMode]
+        assert list(required(action.choices, what='the choices')) == [
+            mode.value for mode in FpsHistogramMode
+        ]
 
     def test_start_passes_the_mode_to_the_performance_manager(self, mocker):
         """Test start() calls set_histogram_mode with the parsed option."""
