@@ -71,6 +71,7 @@ from glitchygames.replay.tools.golden_traces import (
 from glitchygames.scene_start import SceneStart
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import active_sources, install_sources
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.state import DiskSaveManager, MemorySaveManager
 from glitchygames.state.sandbox import open_saves
 from glitchygames.supervision import BREAKPOINT_KIND
@@ -190,7 +191,7 @@ class Script:
         return frame_number
 
 
-class Marker(pygame.sprite.DirtySprite):
+class Marker(RootSprite):
     """A small sprite that moves one pixel right every logic frame."""
 
     def __init__(self, *, x: int) -> None:
@@ -201,6 +202,11 @@ class Marker(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Do nothing: Scene.update() calls this on every sprite, and this one has none."""
+
+
+def open_the_recording_tests_saves() -> None:
+    """Open the recording test's save store, as a game's action does."""
+    open_saves(app_name='recording-test')
 
 
 class ScriptedTransition(FadeTransition):
@@ -884,7 +890,7 @@ class TestRecordingThroughTheEngine:
         recording_path = tmp_path / 'session.jsonl.gz'
         with engine_run_environment(mocker):
             Script.action_frame = 0
-            Script.action = lambda: open_saves(app_name='recording-test')
+            Script.action = open_the_recording_tests_saves
             _schedule_quit_in_arrival()
             run_engine('--record-trace', str(recording_path), '--random-seed', str(RANDOM_SEED))
         frames = read_trace_result(path=recording_path).trace['frames']

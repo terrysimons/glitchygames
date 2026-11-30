@@ -25,7 +25,7 @@ import functools
 import gzip
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pygame
 import pytest
@@ -1056,8 +1056,18 @@ def rect_sized_to_its_scaled_image(difference: TraceDifference, frame: FrameWorl
     return resized is not None and resized.baseline == resized.current
 
 
+class NamedWorldRule(Protocol):
+    """A world rule, a named function: its name goes into the judged rule's."""
+
+    __name__: str
+
+    def __call__(self, difference: TraceDifference, frame: FrameWorldSample, /) -> bool:
+        """Judge the difference in this frame."""
+        ...
+
+
 def judged_without_the_scaled_size(
-    rule: Callable[[TraceDifference, FrameWorldSample], bool],
+    rule: NamedWorldRule,
 ) -> Callable[[TraceDifference, FrameWorldSample], bool]:
     """Judge a position rule as if #59 had not resized the scaled sprite's rect.
 

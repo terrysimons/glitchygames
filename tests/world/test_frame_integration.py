@@ -19,6 +19,7 @@ import pytest
 
 from glitchygames import live_sources as live_sources_module
 from glitchygames.camera import Camera2D, FollowAxes
+from glitchygames.checks import required
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import collision_rect_offset
 from glitchygames.color import BLACK, WHITE
@@ -1271,7 +1272,9 @@ class TestTransitionCapture:
     @pytest.mark.parametrize(
         'scene_class', [OffScreenPlayerScene, HiddenOffScreenPlayerScene], ids=['shown', 'hidden']
     )
-    def test_captures_never_uncull_an_off_screen_world_player(self, scene_class: type[Scene]):
+    def test_captures_never_uncull_an_off_screen_world_player(
+        self, scene_class: type[OffScreenPlayerScene]
+    ):
         """The captures hide a world player with hidden, restored afterwards, never visible."""
         with running_scene(scene_class) as manager:
             step(manager, frames=2)
@@ -1400,7 +1403,7 @@ class TestWorldShakeOnAStillCamera:
 
             scene.shake(STILL_CAMERA_SHAKE, targets=ShakeTarget.WORLD)
             assert scene.camera.shake_effect.rumble_levels != (0.0, 0.0)
-            drawn_positions: list[tuple[int, int]] = []
+            drawn_positions: list[tuple[float, float]] = []
             for _frame in range(STILL_CAMERA_SHAKE_FRAMES):
                 step(manager)
                 drawn_positions.append(scene.world_sprite.rect.topleft)
@@ -1754,10 +1757,11 @@ class TestGhostsInTheFrame:
             ghost = GhostSprite(track=track, image_for=ghost_square)
             ghost.scene = scene
             scene.all_sprites.add(ghost)
-            drawn: list[tuple[tuple[int, int], tuple[int, int]]] = []
+            drawn: list[tuple[tuple[float, float], tuple[float, float]]] = []
             for _frame in range(GHOST_RECORDED_FRAMES):
                 step(manager)
-                drawn.append((ghost.rect.topleft, scene.player.rect.topleft))
+                ghost_rect = required(ghost.rect, what="the ghost's rect")
+                drawn.append((ghost_rect.topleft, scene.player.rect.topleft))
         assert all(ghost_topleft == player_topleft for ghost_topleft, player_topleft in drawn)
         assert ghost.visible
         assert ghost.hidden is False

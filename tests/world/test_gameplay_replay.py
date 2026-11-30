@@ -25,7 +25,7 @@ from pydantic import ValidationError
 
 from glitchygames import logical_names, recording_history
 from glitchygames.build_info import RevisionSource, engine_source_revision
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.debug import DebugPanel
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
@@ -165,6 +165,7 @@ from tests.world.test_gameplay_recording import (
     FAKE_CLOCK_STEP_SECONDS,
     RANDOM_SEED,
     RUN_ENGINE_ARGUMENTS,
+    ArrivalRecordedScene,
     DepartureRecordedScene,
     Marker,
     Script,
@@ -784,7 +785,7 @@ def add_second_marker(*, visible: bool, drawn_behind: bool) -> Callable[[], None
     """
 
     def add() -> None:
-        scene = SceneManager().active_scene
+        scene = required(SceneManager().active_scene, what='the running scene')
         second_marker = Marker(x=50)
         second_marker.visible = int(visible)
         scene.all_sprites.add(second_marker)
@@ -1135,6 +1136,7 @@ class TestRoundTrip:
 
         def place_marker_from_clocks() -> None:
             scene = SceneManager().active_scene
+            assert isinstance(scene, ArrivalRecordedScene)
             marker = scene.marker
             marker.rect.x = int(engine_clock.wall_clock_epoch_seconds() * 1000) % 1000
             marker.rect.y = int(engine_clock.elapsed_seconds() * 1000) % 1000
@@ -1924,6 +1926,18 @@ class TestReplayFps:
         assert options == {'replay_fps': REAL_REPLAY_FPS}
 
 
+def as_another_game(trace: dict[str, Any]) -> None:
+    """Rewrite a recording's header as another game's: its logical name gone, another class."""
+    trace.pop('game')
+    trace['game_class'] = 'SomeOtherGame'
+
+
+def as_a_game_from_another_module(trace: dict[str, Any]) -> None:
+    """Rewrite a recording's header as a same-named game's from another module."""
+    trace.pop('game')
+    trace['game_module'] = 'some_other_package.game'
+
+
 def stand_in_game(*, name: str, module: str) -> type:
     """A plain class standing in for a game class (not a Scene: no subclass walk finds it)."""
     return type(name, (), {'__module__': module})
@@ -2041,7 +2055,7 @@ class TestRefusals:
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         rewrite_recording(
             recording_path=recording_path,
-            change=lambda trace: (trace.pop('game'), trace.update(game_class='SomeOtherGame')),
+            change=as_another_game,
         )
         with pytest.raises(SystemExit) as exit_info:
             replay_session(recording_path=recording_path, mocker=mocker)
@@ -2053,10 +2067,7 @@ class TestRefusals:
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         rewrite_recording(
             recording_path=recording_path,
-            change=lambda trace: (
-                trace.pop('game'),
-                trace.update(game_module='some_other_package.game'),
-            ),
+            change=as_a_game_from_another_module,
         )
         with pytest.raises(SystemExit) as exit_info:
             replay_session(recording_path=recording_path, mocker=mocker)
@@ -3333,8 +3344,7 @@ class TestReplayReport:
         options = ReplayOptions(headless=True, digest_path='digests.jsonl')
         assert options.digest_path == Path('digests.jsonl')
         assert options.exit_policy is ReplayExitPolicy.RESULT
-        with pytest.raises(ValidationError):
-            options.headless = False
+        assert ReplayOptions.model_config.get('frozen') is True
         with pytest.raises(ValidationError):
             ReplayOptions(fps_source='sometimes')
         with pytest.raises(ValidationError):
@@ -5149,6 +5159,7 @@ class TestEventMerge:
             2,
         )
         assert divergence.expected is None
+        assert isinstance(divergence.actual, dict)
         assert divergence.actual['type'] == pygame.USEREVENT + 42
 
     @pytest.mark.draws_frames
@@ -7103,8 +7114,7 @@ class TestRebaseline:
             f'Rebaselined 7 frames to {new_path}: the run differs (at 7: length recording '
             'frames expected 10, got 7)'
         )
-        with pytest.raises(ValidationError):
-            summary.frames_differing = 3
+        assert type(summary).model_config.get('frozen') is True
 
     @pytest.mark.draws_frames
     def test_a_partial_file_that_is_the_recording_is_refused(self, mocker, tmp_path, caplog):

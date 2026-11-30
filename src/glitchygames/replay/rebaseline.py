@@ -275,7 +275,7 @@ def rebaseline_header(
     original_header: Mapping[str, Any],
     original_path: Path,
     measurement_run: MeasurementRun,
-    game_class: type[Scene],
+    game_class: type,
     original_recording: RecordedFrames | None = None,
 ) -> dict[str, Any]:
     """Return the header of a recording rebaselined from another (rule 3).
@@ -298,7 +298,7 @@ def rebaseline_header(
         original_path: OLD's file.
         measurement_run: This run's provenance, put in front of OLD's ``measurement_runs``
             (its ``rebaselined_from`` is set to the header's, so both name OLD one way).
-        game_class: The game that ran (its names are written into NEW's header).
+        game_class: The game that ran (only its names are read and written into NEW's header).
         original_recording: OLD's complete frames, decoded, and whether OLD was cut off part
             way (``ReplaySources.recording``), or None (no frames, not cut off): the frames'
             count is OLD's newest run's ``frame_count``, and every earlier run without a

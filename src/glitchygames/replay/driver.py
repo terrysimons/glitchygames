@@ -3176,7 +3176,7 @@ def modules_not_compared(
 
 
 def check_recorded_game(
-    *, header: Mapping[str, Any], game_class: type[Scene], is_rebaseline: bool = False
+    *, header: Mapping[str, Any], game_class: type, is_rebaseline: bool = False
 ) -> None:
     """Refuse a recording of another game.
 
@@ -3194,7 +3194,7 @@ def check_recorded_game(
 
     Args:
         header: The recording's header fields.
-        game_class: The game being started.
+        game_class: The game being started (only its names are read: any class).
         is_rebaseline: True during a ``--rebaseline`` (rule 17).
 
     Raises:
