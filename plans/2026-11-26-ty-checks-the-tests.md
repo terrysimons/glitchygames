@@ -503,3 +503,11 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     declarations.
   - Checks: 451 passed on dummy and cocoa (the cocoa run ran this folder's drawing tests);
     `nox -s static-analysis` clean.
+- 2026-11-30, `tests/ai` 9 -> 0, with the warning guard on (`tests/ai/conftest.py`) and off ty's
+  exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change: cleaned AI responses read with `required()`, removing eight ty
+    suppressions (one already stale); the fake service's answer annotated; the quiet handler's
+    `log_message` matches `BaseHTTPRequestHandler`'s under `@override`.
+  - The guard: 8 records declared (AI responses repaired at load, a training example that cannot
+    be formatted).
+  - Checks: 172 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
