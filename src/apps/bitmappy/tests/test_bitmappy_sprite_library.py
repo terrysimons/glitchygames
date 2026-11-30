@@ -12,6 +12,7 @@ import logging
 import numpy as np
 import pygame
 import pytest
+from src.apps.bitmappy.tests.sprite_library_support import SPRITE_LIBRARY_FILE_COUNT
 
 from bitmappy import SPRITE_CONFIG_DIR
 from glitchygames.display_mode import set_display_mode
@@ -23,12 +24,6 @@ PIXEL_INTEGRITY_THRESHOLD = 100.0  # every pixel draws exactly as expected
 MAX_REASONABLE_DIMENSION = 1000
 MAX_ASPECT_RATIO = 10.0
 MIN_ASPECT_RATIO = 0.1
-# The library's size when it moved with Bitmappy (2026-10-26)
-# 70 since slime_jump.toml, a byte-identical copy of slime-jump.toml, was deleted (2026-11-26);
-# 69 since the owner deleted static.toml (2026-11-27); 66 since the owner retired girl,
-# grass_tuft2 and save-sparkle with the upgraded library (2026-11-27); 67 with the owner's
-# tardigrade, added on 2026-11-28
-SPRITE_LIBRARY_FILE_COUNT = 67
 
 LOG = logging.getLogger(__name__)
 
