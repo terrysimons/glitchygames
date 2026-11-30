@@ -52,19 +52,17 @@ class Speed:
         self.y *= scalar
         return self
 
-    def __radd__(self: Self, other: Speed | float) -> float:
-        """Add another value to Speed (right addition).
+    def __radd__(self: Self, other: Speed | float) -> Speed:
+        """Add this Speed to a number on its left: the same Speed as ``self + other``.
 
         Args:
             other: The value to add to this Speed.
 
         Returns:
-            float: The sum of the other value and the Speed's y component.
+            Speed: This Speed moved by ``other`` on both axes.
 
         """
-        if isinstance(other, (int, float)):
-            return other + self.y
-        return NotImplemented
+        return self + other
 
     def __neg__(self: Self) -> Speed:
         """Negate the Speed object.
