@@ -7,7 +7,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import pygame
 import pytest
@@ -29,10 +29,13 @@ from glitchygames.ai_link import (
 )
 from glitchygames.feature_flags import flag_state, take_flag_options
 from glitchygames.host import HostSources
+from glitchygames.live_sources import LiveSources
 from tests.ai_service_stand_in import SERVICE_KEY, install
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
+
+    from glitchygames.input.state import InputSnapshot
 
 # Every install here runs its control script, on Windows too (tests/ai_service_stand_in.py)
 pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
@@ -629,18 +632,34 @@ def test_a_run_without_ai_never_imports_websockets_or_the_ai_layer():
     assert not [line for line in top_level if 'websockets' in line or 'ai_host' in line]
 
 
-class FakeInnerSources:
-    """The few door members the AI's subclass reaches through."""
+class FakeInnerSources(LiveSources):
+    """Live doors answering a scripted batch, and scripted polled input when given."""
 
-    random_seed = 1
-
-    def __init__(self, *, events: list[pygame.event.Event]) -> None:
-        """Hold the batch to answer with."""
+    def __init__(
+        self, *, events: list[pygame.event.Event], polled: InputSnapshot | None = None
+    ) -> None:
+        """Hold the batch to answer with, and the polled input if any."""
+        super().__init__(random_seed=1)
         self.events = events
+        self.polled = polled
 
+    @override
     def pump_events(self) -> list[pygame.event.Event]:
-        """Return the batch."""
+        """Return the batch.
+
+        Returns:
+            The batch.
+        """
         return self.events
+
+    @override
+    def input_snapshot(self) -> InputSnapshot:
+        """Return the scripted polled input, else the live one.
+
+        Returns:
+            The snapshot.
+        """
+        return self.polled if self.polled is not None else super().input_snapshot()
 
 
 def test_the_ai_doors_are_host_doors(tmp_path):

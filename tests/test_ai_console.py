@@ -1794,11 +1794,7 @@ class TestTheDoors:
             The doors.
 
         """
-        inner = FakeInnerSources(events=events)
-        inner.input_snapshot = lambda: polled
-        inner.draws_overlay = False
-        inner.draw_overlay = lambda *, surface: None
-        inner.end_frame = lambda **_arguments: None
+        inner = FakeInnerSources(events=events, polled=polled)
         return AiHostSources(
             inner=inner, link=AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path))
         )
@@ -1815,9 +1811,11 @@ class TestTheDoors:
         doors.draw_overlay(surface=surface)
         assert surface.get_at((315, 235))[:3] == (200, 0, 0)
 
-        doors.inner.events = [key_event(pygame.KEYDOWN, GRAVE)]
+        inner = doors.inner
+        assert isinstance(inner, FakeInnerSources)
+        inner.events = [key_event(pygame.KEYDOWN, GRAVE)]
         assert doors.pump_events() == []
-        doors.inner.events = []
+        inner.events = []
 
         assert doors.draws_overlay is True
         doors.draw_overlay(surface=surface)

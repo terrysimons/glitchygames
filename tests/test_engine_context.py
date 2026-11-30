@@ -145,7 +145,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from glitchygames.engine import GameEngine
-    from glitchygames.input.devices import DeviceDescriptor
+    from glitchygames.input.devices import DeviceDescriptor, MidiPortDescriptor
 
 # A slot of this test module's own (declared once, as the module is imported, like every slot)
 COUNTER_SLOT_NAME = 'tests.engine_context.counter'
@@ -707,7 +707,7 @@ class HeardObserver:
         self.heard_namespaces.append(namespace)
 
     def on_device_answer(
-        self, *, answer: EnumerationAnswer, opened: DeviceDescriptor | None
+        self, *, answer: EnumerationAnswer, opened: DeviceDescriptor | MidiPortDescriptor | None
     ) -> None:
         """Keep an answer given.
 
