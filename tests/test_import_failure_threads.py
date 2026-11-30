@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.checks import required
 from tests.import_failure_threads import (
     INTERPRETER_SECTION_TITLE,
     LOAD_SECTION_TITLE,
@@ -110,8 +111,9 @@ def test_an_ident_threading_does_not_know_is_described_with_its_stack():
     thread = threading.current_thread()
     frame = sys._getframe()
 
-    report = unknown_thread_report(threads=[thread], frames={thread.ident: frame, 7: frame})
-    none = unknown_thread_report(threads=[thread], frames={thread.ident: frame})
+    ident = required(thread.ident, what="the running thread's ident")
+    report = unknown_thread_report(threads=[thread], frames={ident: frame, 7: frame})
+    none = unknown_thread_report(threads=[thread], frames={ident: frame})
 
     assert report.startswith('ident 7 (not a threading thread)\n')
     assert __file__ in report

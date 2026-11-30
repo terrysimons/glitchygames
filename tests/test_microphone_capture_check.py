@@ -7,6 +7,7 @@ generator exactly as miniaudio's capture thread does; everything else runs for r
 
 from __future__ import annotations
 
+import array
 import math
 import os
 import struct
@@ -37,9 +38,9 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
-
     from pytest_mock import MockerFixture
+
+    from glitchygames.audio.controller_audio import CaptureCallbackGenerator
 
 SCRIPT_PATH = Path(__file__).parent.parent / 'scripts' / 'microphone_capture_check.py'
 # A generous limit for a child process that only parses its arguments
@@ -86,12 +87,18 @@ class StandInCaptureDevice:
         self.is_closed = False
         self.instances.append(self)
 
-    def start(self: Self, receiver: Generator[None, bytes]) -> None:
-        """Send each chunk in, as miniaudio's capture thread does (or raise ``start_error``)."""
+    def start(self: Self, receiver: CaptureCallbackGenerator) -> None:
+        """Send each chunk in, as miniaudio's capture thread does (or raise ``start_error``).
+
+        miniaudio sends each chunk as an ``array.array`` of the capture format's samples (its
+        ``CaptureDevice._data_callback``: ``samples.frombytes(data)``, then ``send(samples)``).
+        """
         if self.start_error is not None:
             raise self.start_error
         for chunk in self.chunks:
-            receiver.send(bytearray(chunk))
+            samples = array.array('h')  # SIGNED16, the check's capture format
+            samples.frombytes(chunk)
+            receiver.send(samples)
 
     def close(self: Self) -> None:
         """Mark the device closed."""

@@ -259,6 +259,9 @@ def door_bypasses(
     Returns:
         The bypasses found, sorted, each once per line.
 
+    Raises:
+        TypeError: A node with no line names something (only statements and expressions can).
+
     """
     tree = ast.parse(source_path.read_text(encoding='utf-8'))
     bindings = import_bindings(tree=tree, watched_modules=WATCHED_DOOR_MODULES)
@@ -275,6 +278,12 @@ def door_bypasses(
             )
             if name is not None and _is_bypass(name):
                 names.append(name)
+        if not names:
+            continue
+        # Only statements and expressions name anything here, and both have a line
+        if not isinstance(node, (ast.stmt, ast.expr)):
+            msg = f'a {type(node).__name__} named {names}: only a statement or expression can'
+            raise TypeError(msg)
         found.extend(
             f'{node.lineno}: {name}'
             for name in names
