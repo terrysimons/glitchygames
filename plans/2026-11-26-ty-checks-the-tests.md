@@ -394,3 +394,17 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     passed at 100% before the guard; `nox -s static-analysis` clean (it had failed from
     a2f6c4db2, a declaration basedpyright rejects, until the fix here: the engine's `Any`
     pattern for an instance's own value over a class-only view).
+- 2026-11-29, `tests/replay` 97 -> 0, with the warning guard on (`tests/replay/conftest.py`) and off
+  ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed: the shared `ScreenSprite` (`tests/world/test_frame_integration.py`) and `Wanderer` stand
+    on `RootSprite`; the running scene, a ghost's image and rect, the mixer's format, the viewer's
+    opened tick and a run's host are read with `required()`; key handlers take `KeyEvent`; helpers
+    that step a golden manager say so; GhostSample's frozen-ness is checked from its declaration.
+  - The owner's answers: the Windows-path tests keep a `PureWindowsPath` passed to functions typed
+    `Path` (they read files), one ty suppression per call (11), the only way to test Windows names
+    off Windows; `record_trace`'s unknown-hook refusal (caught by `RecordTraceHooks` for typed
+    callers) is removed with its only test.
+  - The guard: 87 tests declare their warnings, all error paths; MIDI enumeration a recording holds
+    ports for but no answers is answered from the recorded ports (not the machine's), one warning
+    per question.
+  - Checks: 1639 passed on dummy and cocoa; `nox -s static-analysis` clean.
