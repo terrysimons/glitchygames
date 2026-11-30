@@ -21,6 +21,7 @@ from glitchygames.ai.sprite_generator import (
     pixel_row_problems,
     validate_ai_response,
 )
+from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.sprite_text import (
     pixel_row_repairs_of_text,
@@ -228,20 +229,20 @@ class TestResponseCleaning:
         """Test removal of markdown code blocks."""
         content = '```toml\n[sprite]\nname = "test"\n```'
 
-        result = clean_ai_response(content)
+        result = required(clean_ai_response(content), what='the cleaned response')
 
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
-        assert 'name = "test"' in result  # type: ignore[unsupported-operator]
+        assert '```' not in result
+        assert '[sprite]' in result
+        assert 'name = "test"' in result
 
     def test_remove_backticks_only(self):
         """Test removal of code fences."""
         content = '```\n[sprite]\nname = "test"\n```'
 
-        result = clean_ai_response(content)
+        result = required(clean_ai_response(content), what='the cleaned response')
 
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
+        assert '```' not in result
+        assert '[sprite]' in result
 
     def test_remove_leading_text(self):
         """Test removal of leading explanatory text."""
@@ -251,7 +252,7 @@ class TestResponseCleaning:
 
         assert result is not None
         assert result.startswith('[sprite]')
-        assert "Here's your sprite" not in result  # type: ignore[unsupported-operator]
+        assert "Here's your sprite" not in result
 
     def test_preserve_valid_toml(self):
         """Test that valid TOML is preserved."""
@@ -1045,9 +1046,9 @@ class TestCleanAiResponse:
 
     def test_remove_code_fences(self):
         content = '```toml\n[sprite]\nname = "test"\n```'
-        result = clean_ai_response(content)
-        assert '```' not in result  # type: ignore[unsupported-operator]
-        assert '[sprite]' in result  # type: ignore[unsupported-operator]
+        result = required(clean_ai_response(content), what='the cleaned response')
+        assert '```' not in result
+        assert '[sprite]' in result
 
     def test_remove_leading_text(self):
         content = 'Here is your sprite:\n[sprite]\nname = "test"'
