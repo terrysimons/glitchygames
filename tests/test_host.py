@@ -29,15 +29,19 @@ from glitchygames.host import (
     TickPacer,
     whole_ticks_per_frame,
 )
+from glitchygames.input.devices import ReplayDeviceRegistry
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.live_sources import LiveSources
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
+from glitchygames.state.sandbox import MemorySaveManager
 from glitchygames.timing import DEFAULT_TARGET_FPS
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from glitchygames.input.devices import DeviceRegistry
+    from glitchygames.input.state import InputSnapshot
     from glitchygames.state.manager import SaveManager
 
 SIXTY_HERTZ_SECONDS = 1 / 60
@@ -65,8 +69,9 @@ class RecordingDoors:
         """Start with no calls recorded."""
         self.random_seed = 1234
         self.calls: list[tuple[str, dict[str, Any]]] = []
-        self.registry = object()
-        self.store = object()
+        # Distinct answers of the doors' own types, so each forwarded answer is told apart
+        self.registry = ReplayDeviceRegistry(descriptors=[], enumeration_answers=[])
+        self.store = MemorySaveManager(app_name='recording-doors', snapshot={})
         self.snapshot = IDLE_INPUT
         self.now = datetime(2026, 10, 23, tzinfo=UTC)
 
@@ -76,7 +81,7 @@ class RecordingDoors:
     @property
     def opened_save_namespaces(self: Self) -> dict[str, SaveManager]:
         self._record('opened_save_namespaces')
-        return {'game': self.store}  # type: ignore[dict-item]
+        return {'game': self.store}
 
     @property
     def captures_scene_starts(self: Self) -> bool:
@@ -127,15 +132,15 @@ class RecordingDoors:
     def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
         self._record('draw_overlay', surface=surface)
 
-    def input_snapshot(self: Self) -> object:
+    def input_snapshot(self: Self) -> InputSnapshot:
         self._record('input_snapshot')
         return self.snapshot
 
-    def devices(self: Self) -> object:
+    def devices(self: Self) -> DeviceRegistry:
         self._record('devices')
         return self.registry
 
-    def saves(self: Self, *, namespace: str) -> object:
+    def saves(self: Self, *, namespace: str) -> SaveManager:
         self._record('saves', namespace=namespace)
         return self.store
 
