@@ -10,6 +10,7 @@ import math
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite, SpeedUpSettings, SpeedUpTrigger
@@ -105,7 +106,7 @@ class TestImageFormat:
     def test_ball_image_matches_display_format_with_colorkey(self):
         """No convert() call is needed: the image already uses the display's pixel masks."""
         ball = make_ball(world_x=40, world_y=90)
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         assert ball.image.get_masks() == display.get_masks()
         assert ball.image.get_bitsize() == display.get_bitsize()
         # The key's alpha follows the display format (255 on dummy's XRGB, 0 on cocoa's ARGB)
@@ -122,7 +123,7 @@ class TestImageFormat:
 
     def test_paddle_image_matches_display_format(self, paddle):
         """The paddle image is likewise in display format and fully drawn."""
-        display = pygame.display.get_surface()
+        display = required(pygame.display.get_surface(), what='the display')
         assert paddle.image.get_masks() == display.get_masks()
         assert paddle.image.get_at((0, 0))[:3] == (255, 255, 255)
 
