@@ -257,7 +257,9 @@ def run_lit_frames(
             draw_lighting_panel(
                 surface=frame_surface.copy(),
                 overlay=overlay,
-                info=frame_info(mouse_position=(second.rect.left + 1, second.rect.top + 1)),
+                info=frame_info(
+                    mouse_position=(int(second.rect.left) + 1, int(second.rect.top) + 1)
+                ),
                 scene=scene,
                 screen_offset=(0, 0),
             )
@@ -313,9 +315,13 @@ def test_without_the_mouse_on_a_lit_sprite_the_panel_shows_the_first(mocker) -> 
     no_mouse = strip_and_parameters(mouse_position=None)
     assert rendered[7].startswith('sprite: AnimatedSprite (first lit)')
     rendered.clear()
-    on_the_first = strip_and_parameters(mouse_position=(first.rect.left + 1, first.rect.top + 1))
+    on_the_first = strip_and_parameters(
+        mouse_position=(int(first.rect.left) + 1, int(first.rect.top) + 1)
+    )
     assert rendered[7].startswith('sprite: AnimatedSprite (under the mouse)')
-    on_the_second = strip_and_parameters(mouse_position=(second.rect.left + 1, second.rect.top + 1))
+    on_the_second = strip_and_parameters(
+        mouse_position=(int(second.rect.left) + 1, int(second.rect.top) + 1)
+    )
 
     assert off_the_lamps == no_mouse == on_the_first
     assert on_the_second != on_the_first
@@ -336,7 +342,7 @@ def test_a_hidden_sprite_under_the_mouse_is_not_shown(mocker) -> None:
         draw_lighting_panel(
             surface=pygame.Surface((640, 480)),
             overlay=overlay,
-            info=frame_info(mouse_position=(second.rect.left + 1, second.rect.top + 1)),
+            info=frame_info(mouse_position=(int(second.rect.left) + 1, int(second.rect.top) + 1)),
             scene=scene,
             screen_offset=(0, 0),
         )

@@ -7,6 +7,7 @@ import pytest
 
 from glitchygames.camera import Camera2D
 from glitchygames.collision.layers import CollisionManager, get_sprite_collision_rect
+from glitchygames.debug.overlay import load_debug_font
 from glitchygames.debug.panels import (
     AIRBORNE_COLOR,
     ARROW_COLOR,
@@ -20,8 +21,9 @@ from glitchygames.debug.panels import (
 )
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
-from glitchygames.sprites import AnimatedSprite, FrameAnchor
+from glitchygames.sprites import FrameAnchor
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.spawned import SpawnedSprite
 from glitchygames.world import position_world_sprites
 
 SURFACE_SIZE = (400, 300)
@@ -35,6 +37,17 @@ class WorldSprite:
         self.world_x = world_x
         self.world_y = world_y
         self.rect = pygame.Rect(round(world_x), round(world_y), width, height)
+
+
+class ImageWorldSprite(WorldSprite):
+    """A world sprite with an image (whose visible pixels may be fewer than its rect)."""
+
+    def __init__(self, *, world_x, world_y, image: pygame.Surface):
+        """Place it, the size of its image."""
+        super().__init__(
+            world_x=world_x, world_y=world_y, width=image.get_width(), height=image.get_height()
+        )
+        self.image = image
 
 
 def place_through_camera(sprite, camera):
@@ -199,7 +212,7 @@ class TestScreenRectFor:
 
     def test_anchored_animated_sprite_outline_is_its_drawn_hitbox(self):
         """A FrameAnchor sprite's rect includes draw_offset; the outline counts it once."""
-        sprite = AnimatedSprite()
+        sprite = SpawnedSprite()
         frames = []
         for frame_hitbox in (pygame.Rect(0, 0, 10, 20), pygame.Rect(2, 0, 6, 14)):
             surface = pygame.Surface((10, 20), pygame.SRCALPHA)
@@ -356,9 +369,9 @@ class TestCollisionPanel:
         Their image's visible pixels are only a 6x6 box in the middle, but the game never
         collides them through the collision manager, so the trimmed box would mislead.
         """
-        loose = WorldSprite(world_x=100, world_y=40)
-        loose.image = pygame.Surface((20, 20), pygame.SRCALPHA)
-        loose.image.fill((255, 255, 255, 255), pygame.Rect(7, 7, 6, 6))
+        image = pygame.Surface((20, 20), pygame.SRCALPHA)
+        image.fill((255, 255, 255, 255), pygame.Rect(7, 7, 6, 6))
+        loose = ImageWorldSprite(world_x=100, world_y=40, image=image)
         far_sprite = WorldSprite(world_x=300, world_y=200)
         scene = build_scene(camera=camera, layers={'a': [far_sprite]}, extra_sprites=[loose])
         draw_collision(surface=surface, scene=scene, camera=camera, font=font)
@@ -463,7 +476,7 @@ class TestRealFont:
     def test_both_panels_draw_with_real_font(self, surface, camera):
         """A render() signature mismatch cannot hide behind a mock."""
         pygame.font.init()
-        real_font = pygame.font.Font(None, 16)
+        real_font = load_debug_font()
         sprite = PhysicsSprite(body=Body(velocity_x=300), world_x=100, world_y=100)
         scene = build_scene(camera=camera, layers={'a': [sprite]})
         draw_collision(surface=surface, scene=scene, camera=camera, font=real_font)
