@@ -408,3 +408,17 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     ports for but no answers is answered from the recorded ports (not the machine's), one warning
     per question.
   - Checks: 1639 passed on dummy and cocoa; `nox -s static-analysis` clean.
+- 2026-11-29, `tests/world` 77 -> 0, with the warning guard on (`tests/world/conftest.py`) and off
+  ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed: the plain test sprites stand on `RootSprite` (the deliberately incomplete
+    `MissingWorldYSprite` and `PositionlessSprite` stay, as does the `Mover` inside a child game's
+    source string); `WorldSprite` declares the engine's opt-in `hidden` and `pixel_snap_mode`;
+    header rewrites are functions; the world rule wrapper takes a `NamedWorldRule` protocol;
+    frozen `ReplayOptions` and `RebaselineSummary` are checked from their declarations.
+  - `check_recorded_game` and `rebaseline_header` take `game_class: type`: they read only the
+    class's names, and the tests' stand-in game is a plain class so no walk of `Scene`'s
+    subclasses finds it (the owner kept this widening, 2026-11-29, over suppressing 13 calls).
+  - Suppressed with the owner's yes: `camera.follow` given a positionless sprite and
+    `ReplayOptions` given a bad and an unknown option (refusals real untyped input reaches).
+  - The guard: 73 tests declare their warnings, all error paths.
+  - Checks: 908 passed on dummy and cocoa; `nox -s static-analysis` clean.
