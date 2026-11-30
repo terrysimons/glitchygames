@@ -1022,7 +1022,6 @@ def fake_device_hardware(mocker):
 class TestDeviceDispatchReplays:
     """Which layer dispatches each device's events is recorded and replayed identically."""
 
-    @pytest.mark.expected_log('WARNING', 'game.controllers', 'Controller', count=2)
     @pytest.mark.draws_frames
     def test_a_session_with_a_stick_and_a_pad_replays_with_the_same_dispatch(
         self, mocker, tmp_path
