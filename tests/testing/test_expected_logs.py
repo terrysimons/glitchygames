@@ -326,3 +326,27 @@ def test_a_guarded_folder_allows_and_counts_warnings_from_the_machines_audio(pyt
     result.stdout.fnmatch_lines([
         "*expected_logs: 3 warnings from the machine's audio allowed*",
     ])
+
+
+HEADLESS_RESTART_INNER_TESTS = f"""
+import logging
+
+
+def test_a_headless_engine_on_a_native_run():
+    logging.getLogger('game.engine').warning({HEADLESS_RESTART_MESSAGE!r})
+"""
+
+
+def test_a_guarded_folder_allows_and_counts_headless_restarts(pytester):
+    """Through pytest: a --headless restart fails no test; the summary counts it."""
+    pytester.makeconftest(GUARDED_FOLDER_CONFTEST)
+    pytester.makepyfile(test_inner=HEADLESS_RESTART_INNER_TESTS)
+
+    result = pytester.runpytest_inprocess(
+        '-p', 'glitchygames.testing.expected_logs', '-p', 'no:randomly'
+    )
+
+    result.assert_outcomes(passed=1)
+    result.stdout.fnmatch_lines([
+        "*expected_logs: 1 --headless restarts of the harness's pygame allowed (a native run)*",
+    ])
