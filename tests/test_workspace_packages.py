@@ -21,6 +21,8 @@ from scripts.workspace_packages import (
 
 from tests import engine_source
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 ROOT_PYPROJECT = """

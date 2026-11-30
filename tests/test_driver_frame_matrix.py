@@ -48,6 +48,8 @@ from tests.test_compare_driver_frames import RED, frame, record, save_colour_fra
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 NODE_A = 'tests/test_a.py::test_cocoa_differs'
 NODE_B = 'tests/test_a.py::test_x11_differs[a|b]'
 NODE_C = 'tests/test_c.py::test_agrees'

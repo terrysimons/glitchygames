@@ -22,7 +22,11 @@ from __future__ import annotations
 import ast
 from collections import Counter
 
+import pytest
+
 from tests.ast_scanning import PROJECT_ROOT
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 ENGINE_SOURCE = PROJECT_ROOT / 'src' / 'glitchygames'
 # The shared rule itself

@@ -21,6 +21,8 @@ from scripts import ci_change_scope
 from glitchygames.process import OutputCapture, run_command
 from tests.ledger_repositories import PROJECT_ROOT, git
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # Changes of Markdown only: plans, bugs, the docs' prose, the rules, the root files, a member's
 MARKDOWN_PATHS = (
     'plans/future-work.md',

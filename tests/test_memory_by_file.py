@@ -9,6 +9,8 @@ import pytest
 
 from tests import memory_by_file
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class ScriptedResident:
     """Resident-memory readings served in order, as the recorder reads them."""

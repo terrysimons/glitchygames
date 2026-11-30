@@ -41,6 +41,8 @@ from glitchygames.recording_history import (
 )
 from glitchygames.timing import PacingTimer, SleepModel
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 FRAME = {
     'frame': 3,
     'dt': 0.016,

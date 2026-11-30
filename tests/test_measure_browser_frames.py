@@ -30,6 +30,8 @@ from scripts.measure_browser_frames import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class TestDevToolsPort:
     """Where Chrome's DevTools listen, from its standard error."""

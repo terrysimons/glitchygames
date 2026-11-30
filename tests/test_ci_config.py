@@ -29,6 +29,8 @@ from tests.ledger_repositories import environment_without_git_variables, git
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The pipeline's configuration: the workflows, continued from the setup configuration, which only
 # chooses what runs (tests/test_ci_change_scope.py; docs-only changes skip the test jobs)

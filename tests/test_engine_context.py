@@ -147,6 +147,8 @@ if TYPE_CHECKING:
     from glitchygames.engine import GameEngine
     from glitchygames.input.devices import DeviceDescriptor, MidiPortDescriptor
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # A slot of this test module's own (declared once, as the module is imported, like every slot)
 COUNTER_SLOT_NAME = 'tests.engine_context.counter'
 COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(name=COUNTER_SLOT_NAME, factory=list)
@@ -1411,7 +1413,19 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
 }
 
 
-@pytest.mark.parametrize('slot_name', sorted(ISOLATION_CHECKS))
+@pytest.mark.parametrize(
+    'slot_name',
+    [
+        # Its check posts a key and a mouse motion no scene handles, to see where each is counted
+        pytest.param(
+            slot_name,
+            marks=pytest.mark.expected_log('WARNING', 'game.events', 'Unhandled Event', count=2),
+        )
+        if slot_name == 'glitchygames.events.base.unhandled_event_types'
+        else slot_name
+        for slot_name in sorted(ISOLATION_CHECKS)
+    ],
+)
 def test_no_slot_value_leaks_between_two_contexts(slot_name):
     """Two contexts beside the default one: each keeps its own value of the slot."""
     ISOLATION_CHECKS[slot_name](

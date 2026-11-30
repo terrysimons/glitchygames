@@ -9,6 +9,7 @@ move things off them by naming other drivers, which works on any run.
 import os
 
 import pygame
+import pytest
 
 from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
@@ -35,6 +36,8 @@ from tests.sdl_driver_isolation import (
     live_sdl_driver_state,
     restore_run_sdl_drivers,
 )
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # Driver names no run uses: a run state naming them makes the live drivers differ from the run's
 OTHER_VIDEO_DRIVER = 'other-video-driver'

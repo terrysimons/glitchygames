@@ -17,6 +17,8 @@ from scripts.frame_phase_probe import (
     surface_format,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 FRAME_SECONDS = 1 / 60
 
 

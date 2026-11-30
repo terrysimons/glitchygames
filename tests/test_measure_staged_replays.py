@@ -34,6 +34,8 @@ from tests.test_recording_metrics import ledger_row
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The machine the stand-in rows were measured on (ledger_row's)
 MACHINE = ledger_row().machine
 # The goldens the stand-in measurement measures (the repository holds a file for each): their

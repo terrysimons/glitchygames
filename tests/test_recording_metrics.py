@@ -66,6 +66,8 @@ from glitchygames.recording_metrics import (
 from glitchygames.tracing import FRAMES_FIELD, read_trace
 from tests.interrupted_writes import cut_writes_short
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # A stand-in project's moved recording, old path -> new ([tool.glitchygames] recording-renames)
 STAND_IN_RECORDING_RENAMES = {
     'tests/fixtures/replays/a-game/golden.jsonl.gz': (

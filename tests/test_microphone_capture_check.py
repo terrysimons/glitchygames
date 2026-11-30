@@ -42,6 +42,8 @@ if TYPE_CHECKING:
 
     from glitchygames.audio.controller_audio import CaptureCallbackGenerator
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 SCRIPT_PATH = Path(__file__).parent.parent / 'scripts' / 'microphone_capture_check.py'
 # A generous limit for a child process that only parses its arguments
 SCRIPT_TIMEOUT_SECONDS = 60.0

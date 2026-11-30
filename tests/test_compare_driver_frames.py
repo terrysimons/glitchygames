@@ -53,6 +53,8 @@ from glitchygames.testing.frame_fingerprints import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 FRAME_SIZE = (4, 3)
 RED = (200, 30, 40)
 GREEN = (20, 180, 60)

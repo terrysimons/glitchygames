@@ -40,6 +40,8 @@ from glitchygames.scenes import Scene
 from tests import demo_runs, harness
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 LUCID_CIRCUIT = 'lucid-circuit'
 BROWSER = 'emscripten'
 ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
@@ -562,6 +564,7 @@ def test_a_games_flags_are_its_command_lines():
     assert flag_state(name=LUCID_CIRCUIT).on
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.usefixtures('engine_run_environment')
 @pytest.mark.parametrize(('earlier', 'failed'), [('--no-', '--'), ('--', '--no-')])
 def test_an_engine_that_fails_to_build_leaves_the_earlier_flags(tmp_path, earlier, failed):
@@ -586,6 +589,7 @@ def test_an_engine_that_fails_to_build_leaves_the_earlier_flags(tmp_path, earlie
     assert before.on is (earlier == '--')
 
 
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
 @pytest.mark.usefixtures('engine_run_environment')
 def test_a_first_engine_that_fails_to_build_leaves_nothing_asked(tmp_path):
     """The context answers the default again."""

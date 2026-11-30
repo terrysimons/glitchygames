@@ -4,6 +4,8 @@ import pytest
 
 from glitchygames.file_header import HEADER_TABLE, FileHeaderError, make_header, read_file_header
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 CURRENT_VERSION = 3
 LEGACY_VERSION = 0
 

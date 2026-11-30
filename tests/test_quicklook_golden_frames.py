@@ -11,8 +11,11 @@ from __future__ import annotations
 
 import importlib.util
 from pathlib import Path
+from types import MappingProxyType
 
 import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 GOLDEN_DIRECTORY = REPOSITORY_ROOT / 'src/quicklook/Tests/SpriteCoreTests/Golden'
@@ -43,7 +46,30 @@ def test_every_golden_sprite_has_its_json():
     assert sprite_stems == json_stems
 
 
-@pytest.mark.parametrize('golden_sprite', GOLDEN_SPRITES, ids=lambda path: path.name)
+# The edge-case sprites whose rows the loader repairs (a warning each), and how many repairs
+REPAIRED_ROWS = MappingProxyType({
+    'ragged-animated.toml': 1,
+    'ragged-static.toml': 1,
+    'rows-edge-cases.toml': 8,
+    'rows-static-pyramid.toml': 1,
+})
+GOLDEN_SPRITE_CASES = tuple(
+    pytest.param(
+        path,
+        marks=pytest.mark.expected_log(
+            'WARNING',
+            'game.sprites.animated',
+            'pixel rows repaired',
+            count=REPAIRED_ROWS[path.name],
+        ),
+    )
+    if path.name in REPAIRED_ROWS
+    else path
+    for path in GOLDEN_SPRITES
+)
+
+
+@pytest.mark.parametrize('golden_sprite', GOLDEN_SPRITE_CASES, ids=lambda path: path.name)
 def test_a_golden_regenerates_from_its_own_sprite(golden_sprite):
     """The tool's JSON for the golden sprite equals the committed JSON, byte for byte."""
     # The test harness provides the display the static-sprite path's convert() needs

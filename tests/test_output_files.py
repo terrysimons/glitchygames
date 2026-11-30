@@ -19,6 +19,8 @@ from tests.interrupted_writes import cut_writes_short
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class TestOutputRefusal:
     """output_refusal checks a file can be written and leaves what it found as it was."""

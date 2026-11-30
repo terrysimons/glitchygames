@@ -22,6 +22,8 @@ from tests.repository_sprite_files import (
     repository_sprite_file_id,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 TRACKED_SPRITE_FILES = [
     sprite_file
     for sprite_file in REPOSITORY_SPRITE_FILES

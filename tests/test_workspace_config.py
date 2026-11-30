@@ -48,6 +48,8 @@ from tests.workspace_sources import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Bitmappy's package when it was in the engine (it is the member src/apps/bitmappy now)
 BITMAPPY_PACKAGE = 'glitchygames.bitmappy'

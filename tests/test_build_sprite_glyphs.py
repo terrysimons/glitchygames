@@ -5,6 +5,8 @@ from scripts import build_sprite_glyphs as script
 
 from glitchygames.sprites import glyphs
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 def test_the_frozen_runs_are_what_the_script_derives_on_this_python():
     """The committed runs equal a fresh derivation: a rule or exclusion change must regenerate."""

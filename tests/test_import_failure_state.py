@@ -17,6 +17,8 @@ from tests.import_failure_state import HOW_TO_READ, collections_report, modules_
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PACKAGE = 'import_state_probe'
 
 

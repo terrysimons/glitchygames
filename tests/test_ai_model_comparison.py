@@ -39,6 +39,8 @@ from glitchygames.ai_link import ServiceLocations
 if TYPE_CHECKING:
     from collections.abc import Buffer
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class _QuestionChanges(TypedDict, total=False):
     """A question's fields a test sets: each replaces the filled-in one."""

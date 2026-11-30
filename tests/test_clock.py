@@ -34,6 +34,8 @@ from glitchygames.sources import (
 )
 from glitchygames.state import MemorySaveManager
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # Every door and clock module, each imported first and alone in a fresh interpreter: an import
 # cycle between them fails here instead of at game start (layering rule, core Task 2)
 DOOR_MODULES = (

@@ -37,6 +37,8 @@ from scripts.driver_configurations import (
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import CompletedProcess, TimeoutExpired
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 LIBRARY = Path('/cache/sdl-x11/2.32.10/install/lib/libSDL2-2.0.0.dylib')
 
 

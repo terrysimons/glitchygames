@@ -53,6 +53,8 @@ from tests.import_load_probe import (
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 PACKAGE = 'import_load_probe_stand_in'

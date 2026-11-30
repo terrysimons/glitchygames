@@ -20,6 +20,8 @@ from tests.workspace_sources import scanned_source_files, write_project_with_mem
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The one module that may name a constant so: it declares FEATURE_FLAGS
 DECLARING_MODULE = 'feature_flags.py'
 # Each reads the flags, or a feature's gate on one, of the engine context current at the call

@@ -24,6 +24,8 @@ from tests.slow_window_manager import (
     install_window_manager,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 ORIGINAL_SIZE = (320, 240)
 REQUESTED_SIZE = (400, 300)
 WIDENED_SIZE = (408, 300)

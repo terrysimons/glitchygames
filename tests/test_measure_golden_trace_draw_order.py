@@ -24,6 +24,8 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.driver import DrawOrderPair
 from glitchygames.tracing import read_trace
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 def _sprite(sprite_id: str, *, visible: bool = True) -> dict[str, Any]:
     return {'id': sprite_id, 'rect': [0, 0, 4, 4], 'visible': visible}

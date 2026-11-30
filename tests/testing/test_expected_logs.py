@@ -350,3 +350,38 @@ def test_a_guarded_folder_allows_and_counts_headless_restarts(pytester):
     result.stdout.fnmatch_lines([
         "*expected_logs: 1 --headless restarts of the harness's pygame allowed (a native run)*",
     ])
+
+
+MARKED_FILE_HEADER = """
+import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+"""
+
+
+def test_a_file_marked_with_the_guard_fixture_is_guarded_without_a_conftest(pytester):
+    """Through pytest: a file opting in by its pytestmark is held to its declarations."""
+    pytester.makepyfile(test_inner=MARKED_FILE_HEADER + INNER_TESTS)
+
+    result = pytester.runpytest_inprocess(
+        '-p',
+        'glitchygames.testing.expected_logs',
+        '-p',
+        'tests.declared_warnings_only',
+        '-p',
+        'no:randomly',
+    )
+
+    result.assert_outcomes(passed=4, errors=2)
+    result.stdout.fnmatch_lines(['*undeclared: WARNING inner: Disk nearly full: 2 MB left*'])
+
+
+def test_a_file_without_the_marker_is_not_guarded(pytester):
+    """Only the files that opt in: the same tests unmarked log what they like."""
+    pytester.makepyfile(test_inner=INNER_TESTS)
+
+    result = pytester.runpytest_inprocess(
+        '-p', 'glitchygames.testing.expected_logs', '-p', 'no:randomly'
+    )
+
+    result.assert_outcomes(passed=4)

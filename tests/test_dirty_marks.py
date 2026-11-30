@@ -18,6 +18,8 @@ from glitchygames.dirty_marks import (
     mark_dirty_for_redraw,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 @pytest.mark.parametrize('before', [DIRTY_CLEAN, DIRTY_REDRAW_ONCE, DIRTY_ALWAYS_REDRAW])
 def test_a_mark_raises_to_one_and_never_lowers(before):

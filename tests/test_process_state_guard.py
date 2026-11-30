@@ -71,6 +71,7 @@ import builtins
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from pydantic import BaseModel, ConfigDict
 
 from tests.ast_scanning import PROJECT_ROOT
@@ -79,6 +80,8 @@ from tests.workspace_sources import scanned_source_files, write_project_with_mem
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # A constant's name (rule 2's tables, and the names rule 4 does not read as a class)
 CONSTANT_NAME = re.compile(r'_*[A-Z][A-Z0-9_]*')

@@ -6,6 +6,8 @@ import pytest
 
 from glitchygames.removed_names import RemovedName
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 OLD_SPEED_MESSAGE = 'Walker.old_speed is now Walker.speed: set speed instead'
 # Read and written by name, as a caller's old code would: the type checkers flag a direct use
 OLD_NAME = 'old_speed'

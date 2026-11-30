@@ -52,6 +52,8 @@ from scripts.build_sdl_x11 import (
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import CompletedProcess, TimeoutExpired
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 TEST_VERSION = '9.9.9'
 # The real build steps run curl and make (macOS has both; a slim Linux image may not)
 NEEDS_BUILD_TOOLS = pytest.mark.skipif(

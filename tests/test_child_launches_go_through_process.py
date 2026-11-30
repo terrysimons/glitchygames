@@ -18,8 +18,12 @@ import ast
 import os
 from pathlib import Path, PurePosixPath
 
+import pytest
+
 from glitchygames.process import OutputCapture, run_command
 from tests.ast_scanning import PROJECT_ROOT, import_bindings, qualified_name
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 GIT_TIMEOUT_SECONDS = 60
 # The modules whose process-starting calls are looked for

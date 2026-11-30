@@ -38,6 +38,8 @@ from glitchygames.crt_power_on import (
     should_play,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 @pytest.mark.parametrize(
     ('mode', 'video_driver', 'options', 'plays'),
@@ -331,6 +333,11 @@ def test_the_mode_comes_from_the_option_then_the_environment(option, environment
     assert resolve_mode(option=option, environment=environment) is mode
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.crt_power_on',
+    'GLITCHYGAMES_CRT_POWER_ON=sometimes is not one of auto, on, off',
+)
 def test_a_bad_environment_value_falls_back_to_auto_with_a_warning(caplog):
     """A typo in the variable must not stop every game from starting."""
     mode = resolve_mode(option=None, environment={CRT_POWER_ON_VARIABLE: 'sometimes'})

@@ -14,6 +14,8 @@ import pytest
 
 from glitchygames.process import OutputCapture, run_command
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The inner run's limit: long enough for its test to start its child and record it
 INNER_LIMIT_SECONDS = 3

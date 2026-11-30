@@ -53,6 +53,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The view descriptors, by the name a class body calls them with
 READ_ONLY_VIEW_NAME = 'ReadOnlyView'
 CLASS_ONLY_VIEW_NAME = 'ClassOnlyView'

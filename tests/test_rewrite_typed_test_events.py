@@ -10,7 +10,10 @@ from __future__ import annotations
 
 import textwrap
 
+import pytest
 from scripts.rewrite_typed_test_events import rewritten_source, untyped_constructions
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def _source(text: str) -> str:

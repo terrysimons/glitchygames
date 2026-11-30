@@ -5,6 +5,8 @@ import tomllib
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 ANIMATION_DEMO_SCRIPTS = (
     'scripts.animation_demo',
     'scripts.animation_scene_demo',

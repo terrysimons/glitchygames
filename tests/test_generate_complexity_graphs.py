@@ -58,6 +58,8 @@ from tests.mkdocs_config_support import fresh_mkdocs_config
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The fixture repository's wily configuration: this repository's operators, its one package
 FIXTURE_WILY_CONFIGURATION = """[wily]
 path = src/glitchygames
@@ -177,6 +179,11 @@ def test_rank_modules_keeps_path_order_for_equal_totals():
     ]
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'scripts.generate_complexity_graphs',
+    "radon could not measure glitchygames/broken.py: {'error': 'invalid syntax'}",
+)
 def test_rank_modules_leaves_out_a_module_radon_could_not_parse(caplog):
     """A module radon reports an error for is left out, with a warning."""
     radon_report: RadonReport = {

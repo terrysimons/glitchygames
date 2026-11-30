@@ -16,6 +16,7 @@ import functools
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from scripts.workspace_packages import workspace_members
 
 from glitchygames.engine_context import declared_context_slots
@@ -39,6 +40,8 @@ from tests.workspace_sources import scanned_source_files, write_project_with_mem
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # The dict a member's tests name their slots' isolation checks in (CLAUDE.md, Engine Context)
 MEMBER_ISOLATION_CHECKS_NAME = 'MEMBER_ISOLATION_CHECKS'

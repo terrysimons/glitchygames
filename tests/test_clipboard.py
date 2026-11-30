@@ -16,6 +16,8 @@ from glitchygames.clipboard import (
     system_clipboard,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class TestInProcessClipboard:
     """Text copied in this process pastes in this process."""

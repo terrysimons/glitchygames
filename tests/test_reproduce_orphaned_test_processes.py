@@ -28,6 +28,8 @@ from glitchygames.exit_codes import ExitCode
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # How long a killed process may take to be reaped by launchd (or init)
 GONE_WITHIN_SECONDS = 10.0
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's

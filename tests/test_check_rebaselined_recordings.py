@@ -27,6 +27,8 @@ from glitchygames.tracing import TraceWriter
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 NODE_A = 'tests/test_a.py::test_a'
 NODE_B = 'tests/test_b.py::test_b'
 

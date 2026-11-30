@@ -113,6 +113,8 @@ from tests.stand_in_harness_games import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 WINDOW_SIZE = (16, 16)
 TEST_JOYSTICK_INSTANCE_ID = 7
 # The event type posts_are_tracked() probes the tracker with: its own, so taking the probe back
@@ -764,6 +766,7 @@ class TestEventOrigin:
 class TestRecorderWriteFailures:
     """A recording that cannot be written part way (the disk fills): BUGS.md #82."""
 
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
     def test_a_failed_frame_write_raises_and_keeps_the_frames_before(
         self, tmp_path, mocker, event_queue
     ):
@@ -785,6 +788,7 @@ class TestRecorderWriteFailures:
         assert result.is_complete
         assert len(result.trace['frames']) == 1
 
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
     def test_a_failed_close_is_noted_not_raised(self, tmp_path, mocker, caplog):
         """The teardown goes on; the engine reads write_failed and exits CANNOT_WRITE_OUTPUT."""
         recorder = GameplayRecorder(path=tmp_path / 'play.jsonl.gz', header={})
@@ -799,6 +803,7 @@ class TestRecorderWriteFailures:
         assert recorder.write_failed is True
         assert 'could not be written' in caplog.text
 
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
     def test_a_close_that_fails_after_a_failed_frame_write_is_logged_once(
         self, tmp_path, mocker, caplog
     ):
@@ -1336,6 +1341,7 @@ class TestRecordingSources:
             assert field not in first
             assert field not in second
 
+    @pytest.mark.expected_log('WARNING', 'game.input.devices', 'Device enumeration midi_port_info')
     def test_midi_ports_and_their_answers_survive_a_recording_file_round_trip(self, tmp_path):
         """MIDI answers (a list-valued one too) and opened ports are written, read and replayed.
 

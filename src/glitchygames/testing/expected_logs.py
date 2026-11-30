@@ -24,6 +24,11 @@ torn down after, the other fixtures there and those a test asks for (their recor
     def every_warning_is_expected(request: pytest.FixtureRequest) -> Generator[None]:
         yield from expected_logs.only_declared_warnings(request.node)
 
+A file whose folder's conftest would turn it on for every folder below (the top of ``tests/``)
+turns it on for itself instead, with tests/declared_warnings_only.py's fixture::
+
+    pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 The handler sits on the root logger, so it sees every record that propagates there, whatever
 ``caplog`` or the live log settings do.
 

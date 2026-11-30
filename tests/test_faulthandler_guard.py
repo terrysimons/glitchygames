@@ -12,6 +12,8 @@ from tests.faulthandler_guard import LEFT_OFF, faulthandler_left_on
 if TYPE_CHECKING:
     from typing import TextIO
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 class LeakingTestError(RuntimeError):
     """Raised by a test that turned faulthandler off first."""

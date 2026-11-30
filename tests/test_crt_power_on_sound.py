@@ -70,6 +70,8 @@ if TYPE_CHECKING:
     from glitchygames.audio.engine import AudioFrameAccount
     from glitchygames.audio.library import Sound
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # 60 frames a second over the 1.2 s sequence: the progress each frame draws
 SIXTY_FRAMES_A_SECOND = 73
 # Feature spec 12.1: (progress point, the sounds that start there), the test pattern's timeline

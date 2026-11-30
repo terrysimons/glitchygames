@@ -36,6 +36,8 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.tools import command
 from tests.audio.library_support import start_mixer, stop_mixer
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 
 

@@ -32,6 +32,8 @@ from tests.child_process_guard import (
     sweep_processes_naming,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # How long a test waits for a child to write its line, or for a stopped process to be gone
 WAIT_SECONDS = 10.0
 POLL_SECONDS = 0.05

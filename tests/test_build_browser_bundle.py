@@ -59,6 +59,8 @@ from scripts.workspace_packages import (
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 COMMIT = 'a' * 40
 WHEEL_NAME = 'pygame_ce-2.5.8.post1-cp314-cp314-pyemscripten_2026_0_wasm32.whl'
 

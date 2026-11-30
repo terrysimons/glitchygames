@@ -37,6 +37,8 @@ from tests.circleci_test_split import (
 )
 from tests.leaked_state_guard import environment_holds
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 INNER_RUN_ARGUMENTS = ('-p', 'tests.circleci_test_split', '-p', 'no:randomly', '--assert=plain')
 # Two inner test files; the stand-in splitters below keep test_kept's tests
 INNER_TESTS = {

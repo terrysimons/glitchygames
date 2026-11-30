@@ -23,6 +23,8 @@ from tests.garbage_collection import (
     release_test_instance,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 STEP_BYTES = 16
 HEAP_STEP_BYTES = 32
 

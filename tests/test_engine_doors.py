@@ -38,6 +38,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The repository's engine source (the scan reads source files, so it reads the checkout's)
 PACKAGE = PROJECT_ROOT / ENGINE_DIRECTORY
 

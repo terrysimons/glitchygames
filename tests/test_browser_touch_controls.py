@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 
+import pytest
 from scripts.build_browser_bundle import (
     GAMES,
     TOUCH_KEYS,
@@ -20,6 +21,8 @@ from scripts.build_browser_bundle import (
 )
 
 from tests.touch_controls import SCANCODE_BY_CODE
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # The games with no touch layout, each with its reason
 GAMES_WITHOUT_TOUCH_CONTROLS = {

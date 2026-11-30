@@ -25,6 +25,8 @@ import pytest
 
 from tests.ast_scanning import PROJECT_ROOT, untranslated_text_calls
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 SOURCE = PROJECT_ROOT / 'src'
 PACKAGE_ROOTS = [SOURCE / 'glitchygames'] + [
     member / 'src'

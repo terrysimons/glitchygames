@@ -40,6 +40,8 @@ from glitchygames.ui.text_widgets import TextLine
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 
 def as_json(value: object) -> Any:
     """Round-trip a result through JSON, which also proves it is JSON.

@@ -44,6 +44,8 @@ if TYPE_CHECKING:
     from glitchygames.input.state import InputSnapshot
     from glitchygames.state.manager import SaveManager
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 SIXTY_HERTZ_SECONDS = 1 / 60
 HUNDRED_TWENTY_HERTZ_SECONDS = 1 / 120
 HUNDRED_FORTY_FOUR_HERTZ_SECONDS = 1 / 144

@@ -11,10 +11,13 @@ import shutil
 import zipfile
 from pathlib import Path
 
+import pytest
 from scripts.git_checkout import files_not_ignored
 from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 from glitchygames.process import OutputCapture, run_command
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_SOUND_WHEEL_PATHS = (

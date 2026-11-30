@@ -51,7 +51,7 @@ from tests.services.test_sprite_generation_service import VALID_STATIC_TOML
 from tests.test_ai_link import FakeInnerSources
 
 # Every install here can run its control script, on Windows too (tests/ai_service_stand_in.py)
-pytestmark = pytest.mark.usefixtures('stand_in_ai_control_scripts')
+pytestmark = pytest.mark.usefixtures('declared_warnings_only', 'stand_in_ai_control_scripts')
 
 WAIT_SECONDS = 10.0
 GRAVE = pygame.K_BACKQUOTE
@@ -1152,6 +1152,7 @@ def test_history_is_named_for_the_games_package(console, scene):
     assert console._history_path().name == 'glitchygames.jsonl'
 
 
+@pytest.mark.expected_log('ERROR', 'game.ai_console', 'The AI console failed')
 def test_a_worker_failure_reaches_the_screen(console):
     """A disk error is text, not a dead thread."""
 
@@ -2022,6 +2023,11 @@ def test_a_sprite_that_cannot_be_saved_still_appears(tmp_path, scene):
     assert [spawn.sprite_name for spawn in posted_spawns()] == ['heart']
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.services.sprite_generation',
+    'AI response validation failed: Missing [sprite] section',
+)
 def test_a_failed_generation_posts_nothing(tmp_path, scene):
     """The service's own error, and no spawn."""
     console = sprite_console(tmp_path=tmp_path, scene=scene, replies=['no sprite here'])
@@ -2046,6 +2052,7 @@ def test_a_sprite_whose_text_does_not_build_posts_nothing(tmp_path, scene, mocke
     assert not (tmp_path / 'sprites').exists()
 
 
+@pytest.mark.expected_log('ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed')
 def test_an_unreachable_service_is_named(tmp_path, scene):
     """The AI service's address, and that it cannot be reached."""
     console = sprite_console(
@@ -2148,6 +2155,7 @@ def test_a_sprite_whose_name_is_not_text_fails_naming_the_field(tmp_path, scene)
     assert console.running is None
 
 
+@pytest.mark.expected_log('ERROR', 'game.ai_console', 'Generating a sprite failed')
 def test_an_unexpected_worker_failure_ends_the_sprite_request(tmp_path, scene, mocker):
     """Whatever the worker raises, the request fails and the next one can start."""
     console = sprite_console(tmp_path=tmp_path, scene=scene, replies=[VALID_STATIC_TOML])

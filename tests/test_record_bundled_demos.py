@@ -51,6 +51,8 @@ from glitchygames.ui import InputBox
 from tests.leaked_state_guard import environment_holds
 from tests.workspace_expectations import EXPECTED_BUNDLED_DEMOS
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 JOYSTICK_DRIVER_VARIABLES = ('SDL_JOYSTICK_HIDAPI', 'SDL_JOYSTICK_MFI', 'SDL_JOYSTICK_IOKIT')
 DEMO_NAME_FOR_SESSION_TESTS = 'session-test.jsonl.gz'
 

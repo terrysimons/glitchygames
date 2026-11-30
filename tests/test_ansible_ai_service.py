@@ -47,6 +47,8 @@ if TYPE_CHECKING:
     from _pytest.mark.structures import ParameterSet
     from pytest_mock import MockerFixture
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 ANSIBLE = PROJECT_ROOT / 'ansible'
 ROLES = ANSIBLE / 'roles'

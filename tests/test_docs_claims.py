@@ -30,6 +30,8 @@ from tests.ledger_repositories import git
 if TYPE_CHECKING:
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 ENGINE_CAMERA = """\
 class Camera2D:
     def __init__(self):

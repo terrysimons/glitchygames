@@ -26,6 +26,8 @@ from glitchygames.backgrounds import (
 )
 from glitchygames.engine_context import EngineContext
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PATTERN_SIZE = (800, 600)
 ODD_SIZES = [(1, 1), (7, 3), (13, 29), (641, 479)]
 

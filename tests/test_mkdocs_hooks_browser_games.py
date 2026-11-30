@@ -15,6 +15,8 @@ from scripts import mkdocs_hooks
 from tests.explorer_site import EXPLORER_PAGE_FILES, make_explorer_site
 from tests.mkdocs_config_support import fresh_mkdocs_config
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 # The commit the docs build from, in these tests, and another one
 HEAD = 'a' * 40
 OTHER_COMMIT = 'b' * 40

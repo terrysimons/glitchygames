@@ -26,6 +26,8 @@ from tests.module_removals import (
     LoadInProgress,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 # A stand-in module's name: nothing imports it

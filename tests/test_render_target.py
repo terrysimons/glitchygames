@@ -10,6 +10,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
+import pytest
 
 from glitchygames.engine_context import EngineContext
 from glitchygames.live_sources import LiveSources
@@ -29,6 +30,8 @@ from glitchygames.sprites import Sprite
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # An inner context's render target: smaller than any test display, so a size read from the
 # window could never pass for it

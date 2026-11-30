@@ -9,6 +9,8 @@ import pytest
 
 from tests.collection_logger_levels import is_project_logger, project_logger_settings
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 

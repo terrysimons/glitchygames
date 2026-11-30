@@ -18,6 +18,8 @@ import pytest
 import glitchygames
 from tests.module_copies_guard import dotted_project_coverage_sources, modules_loaded_twice
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SUBPROCESS_TIMEOUT_SECONDS = 120.0
 

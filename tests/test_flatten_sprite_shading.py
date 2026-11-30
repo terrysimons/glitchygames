@@ -11,6 +11,7 @@ from __future__ import annotations
 import textwrap
 from pathlib import Path
 
+import pytest
 from scripts.flatten_sprite_shading import (
     flattened_document,
     flattened_path,
@@ -20,6 +21,8 @@ from scripts.flatten_sprite_shading import (
 )
 
 from glitchygames.sprites import sprite_toml
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 KEY = sprite_toml.TRANSPARENCY_KEY_GLYPH
 

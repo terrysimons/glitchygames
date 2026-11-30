@@ -25,6 +25,8 @@ from tests.import_failure_threads import (
 )
 from tests.module_removals import NOT_RECORDED
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 ALL_SECTION_TITLES = (

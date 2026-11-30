@@ -14,6 +14,7 @@ import os
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
+import pytest
 from scripts import instrument_audit_pages_manifest
 from scripts.instrument_audit_pages_manifest import (
     MANIFEST_COLUMNS,
@@ -27,8 +28,9 @@ from glitchygames.exit_codes import ExitCode
 if TYPE_CHECKING:
     from pathlib import Path
 
-    import pytest
     from pytest_mock import MockerFixture
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 RANGE_SOURCE = 'https://en.wikipedia.org/wiki/Kazoo'
 SOUND_SOURCE = 'https://example.org/kazoo'

@@ -16,12 +16,16 @@ import importlib.util
 import types
 from typing import TYPE_CHECKING, Any
 
+import pytest
+
 from tests.harness import PROJECT_ROOT
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from pytest_mock import MockerFixture
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 BROWSER_STORAGE_PATH = PROJECT_ROOT / 'browser' / 'browser_storage.py'
 # Event-loop turns a test may take to settle; past it the test fails loudly instead of hanging

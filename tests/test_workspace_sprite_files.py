@@ -82,6 +82,8 @@ from tests.workspace_sprite_files import (
     sprite_file_id,
 )
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 BITMAPPY_LIBRARY_PREFIX = 'apps/bitmappy/src/bitmappy/resources/sprites/'
 # Every actual sprite file (tests/repository_sprite_files.py): every tracked sprite file found by
 # content, all but the listed ones (tests/repository_sprite_files.py)

@@ -20,8 +20,12 @@ import os
 import tomllib
 from pathlib import Path, PurePosixPath
 
+import pytest
+
 from glitchygames.process import OutputCapture, run_command
 from tests.ast_scanning import PROJECT_ROOT
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 GIT_TIMEOUT_SECONDS = 60
 ASSERT_RULE = 'S101'

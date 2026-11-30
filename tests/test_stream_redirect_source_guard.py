@@ -23,6 +23,8 @@ import pytest
 
 from tests.ast_scanning import PROJECT_ROOT
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 REDIRECT_NAMES = frozenset({'redirect_stdout', 'redirect_stderr'})
 MESSAGE = "use pytest's capsys or capfd: live logging overwrites a redirect_stdout/redirect_stderr"
 # Folders that hold installed packages or tool caches, not the repository's tests

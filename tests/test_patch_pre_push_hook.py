@@ -39,6 +39,8 @@ from glitchygames.process import OutputCapture, run_command, start_command, stop
 if TYPE_CHECKING:
     from typing import TextIO
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 BURST_BYTES = 512 * 1024
 # The slow reader: 4 KiB per millisecond at most, far slower than a writer's write calls
 READ_CHUNK_BYTES = 4096

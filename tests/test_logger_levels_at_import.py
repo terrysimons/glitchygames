@@ -26,11 +26,15 @@ import os
 import sys
 from typing import TYPE_CHECKING
 
+import pytest
+
 from glitchygames.logical_names import MEMBER_LAYERS
 from glitchygames.process import OutputCapture, run_command
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # Importing every module takes several seconds (pygame, FastAPI, numpy)
 CHILD_TIMEOUT_SECONDS = 300.0

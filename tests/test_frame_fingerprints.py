@@ -52,6 +52,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PLUGIN_MODULE = 'glitchygames.testing.frame_fingerprints'
 RED = (200, 30, 40)
 GREEN = (20, 180, 60)

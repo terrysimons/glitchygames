@@ -14,6 +14,10 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # The one module that may write a sprite header: the writer itself
 WRITER_MODULE = PROJECT_ROOT / 'src' / 'glitchygames' / 'sprites' / 'sprite_toml.py'
