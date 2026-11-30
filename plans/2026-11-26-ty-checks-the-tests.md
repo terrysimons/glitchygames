@@ -511,3 +511,10 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - The guard: 8 records declared (AI responses repaired at load, a training example that cannot
     be formatted).
   - Checks: 172 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-11-30, `tests/collision` 6 -> 0, with the warning guard on (`tests/collision/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - Fixed, no product change: the image stand-ins declare `TRIM_TRANSPARENT_HITBOX` (the
+    engine reads it from the instance or the class, `collision/bounds.py`); a declared
+    `ImageHitboxSprite` replaces a suppressed attribute write; the display read with `required()`.
+  - Checks: 717 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
