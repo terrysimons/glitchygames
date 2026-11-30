@@ -437,3 +437,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     RebaselineSummary, a compile's tables (`MappingProxyType`), `animation_order` (no setter).
   - The guard: 47 tests declare their warnings, all repairs and refusals the tests exercise.
   - Checks: 1643 passed; `nox -s static-analysis` clean.
+- 2026-11-29, `tests/ui` 33 -> 0, with the warning guard on (`tests/ui/conftest.py`) and off ty's
+  exclude list (the owner's yes; a planted error is reported).
+  - Fixed: typed events and parents (a declared parent elsewhere on screen; declared recording
+    stand-ins for the input box, tab and menu protocols in place of setattr ones); the display and
+    images read with `required()`; a real `Scene` for the pause overlay; two unused ty
+    suppressions removed.
+  - The owner's answer: two tests setting `TextBoxSprite.text_box = None` (ruled out by its type)
+    removed with the `update()` guard only they reached; `text_widgets.py` stays at 100%.
+  - The guard: five tests declare their warnings (wrongly typed names, an unavailable clipboard).
+  - Checks: 847 passed on dummy and cocoa; `nox -s static-analysis` clean.
