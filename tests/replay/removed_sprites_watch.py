@@ -88,7 +88,7 @@ def main() -> None:
             watch.check()
         return real_id_for(self, sprite)
 
-    tracing.StableSpriteIds.id_for = watching_id_for  # ty: ignore[invalid-assignment]
+    tracing.StableSpriteIds.id_for = watching_id_for
     sys.argv = [console_script, '--replay-trace', recording, '--headless', '--log-level', 'error']
     with contextlib.suppress(SystemExit):
         game_entry_point(console_script=console_script).load()()

@@ -33,7 +33,7 @@ import pygame
 import pytest
 
 from glitchygames.argument_types import percent_from_zero_to_one_hundred
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.exit_codes import ExitCode
@@ -2350,7 +2350,8 @@ def test_live_play_frame_numbers_match_a_recording_of_the_same_run(color_game, m
         ),
     )
     assert live_run_succeeded(run=live), live.exit_status
-    assert recorded_frame_count(path=new) == live.engine.host.sources.frames_ended
+    host = required(live.engine.host, what="the live run's host")
+    assert recorded_frame_count(path=new) == host.sources.frames_ended
 
     replayed = watched_replay(
         mocker=mocker,

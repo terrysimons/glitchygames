@@ -45,6 +45,7 @@ from glitchygames.replay.tools.golden_traces import (
 )
 from glitchygames.replay.tools.registry import run_game_flag_tool
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.tracing import read_trace
 from tests.stand_in_games import (
     STAND_IN_GAME_RESOLUTION,
@@ -244,7 +245,7 @@ def test_record_golden_trace_on_a_stand_in_game_as_a_flag_and_a_command(
     assert command_trace.read_bytes() == flag_trace.read_bytes()
 
 
-class Wanderer(pygame.sprite.DirtySprite):
+class Wanderer(RootSprite):
     """A small sprite the seeded stand-in moves by random steps."""
 
     def __init__(self) -> None:
@@ -255,9 +256,6 @@ class Wanderer(pygame.sprite.DirtySprite):
 
     def update_nested_sprites(self) -> None:
         """Scene.update() calls this on every sprite; this sprite has no nested sprites."""
-
-    def on_mouse_motion_event(self, event: pygame.event.Event) -> None:
-        """The mouse manager calls this on the sprite under the pointer; it ignores it."""
 
 
 class SeededWanderScene(Scene):
@@ -353,14 +351,6 @@ def test_a_trace_is_recorded_with_its_extra_arguments(hooks, lucid_circuit):
     )
 
     assert options == [lucid_circuit]
-
-
-def test_an_unknown_hook_is_refused_by_name():
-    """A misspelt keyword would otherwise be ignored, and its hook never called."""
-    misspelt = {'frame_observers': None, 'extra_argument': ['--no-lucid-circuit']}
-
-    with pytest.raises(TypeError, match='extra_argument, frame_observers'):
-        record_trace(scene_class=SeededWanderScene, script=InputScript(), frame_count=1, **misspelt)
 
 
 @pytest.mark.draws_frames

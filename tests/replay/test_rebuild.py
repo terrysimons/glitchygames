@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.debug import DebugPanel
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
@@ -505,7 +506,7 @@ def dummy_mixer():
 
 def write_silent_wave(*, path: Path) -> None:
     """Write one second of 16-bit stereo silence as a WAV file (for pygame.mixer.music)."""
-    frequency, _, channels = pygame.mixer.get_init()
+    frequency, _, channels = required(pygame.mixer.get_init(), what="the mixer's format")
     with wave.open(str(path), 'wb') as wave_file:
         wave_file.setnchannels(channels)
         wave_file.setsampwidth(2)

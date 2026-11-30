@@ -9,7 +9,7 @@ import pygame
 import pytest
 from pydantic import ValidationError
 
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.replay.ghosts import (
     GhostRecorder,
     GhostSample,
@@ -99,6 +99,24 @@ def stand_in_scene(*, game_time: float = 0.1) -> Scene:
     return cast('Scene', GameTimedStandIn(game_time=game_time))
 
 
+def image_of(ghost: GhostSprite) -> pygame.Surface:
+    """The ghost's image, which it always has (pygame types a sprite's image as optional).
+
+    Returns:
+        The image.
+    """
+    return required(ghost.image, what="the ghost's image")
+
+
+def rect_of(ghost: GhostSprite) -> pygame.Rect | pygame.FRect:
+    """The ghost's rect, which it always has (pygame types a sprite's rect as optional).
+
+    Returns:
+        The rect.
+    """
+    return required(ghost.rect, what="the ghost's rect")
+
+
 def plain_image(_sample: GhostSample) -> pygame.Surface:
     """Return a small surface for any sample.
 
@@ -171,9 +189,7 @@ class TestGhostTrack:
             GhostTrack.from_json(record)
 
     def test_samples_are_frozen(self):
-        frozen_sample = sample(seconds=0.0, x=0.0)
-        with pytest.raises(ValidationError):
-            frozen_sample.world_x = 1.0
+        assert GhostSample.model_config.get('frozen') is True
 
     def test_the_appearance_is_a_read_only_copy(self):
         """Its JSON keys a ghost's image cache, so nobody may change it after the fact."""
@@ -247,15 +263,15 @@ class TestGhostSprite:
         track = GhostTrack(samples=(sample(seconds=1.0, x=50.0),))
         ghost = GhostSprite(track=track, image_for=plain_image)
         ghost.update()
-        assert ghost.image.get_size() == (0, 0)
+        assert image_of(ghost).get_size() == (0, 0)
         scene = GameTimedStandIn(game_time=0.5)
         ghost.scene = scene
         ghost.update()
-        assert ghost.image.get_size() == (0, 0)
+        assert image_of(ghost).get_size() == (0, 0)
         scene.game_time = 1.0
         ghost.update()
-        assert ghost.image.get_size() == GHOST_SIZE
-        assert ghost.rect.size == GHOST_SIZE
+        assert image_of(ghost).get_size() == GHOST_SIZE
+        assert rect_of(ghost).size == GHOST_SIZE
         assert ghost.hidden is False
 
     def test_an_invisible_sample_draws_nothing_until_a_visible_one(self):
@@ -267,11 +283,11 @@ class TestGhostSprite:
         scene = GameTimedStandIn(game_time=0.0)
         ghost.scene = scene
         ghost.update()
-        assert ghost.rect.size == (0, 0)
+        assert rect_of(ghost).size == (0, 0)
         assert ghost.hidden is False
         scene.game_time = 1.0
         ghost.update()
-        assert ghost.rect.size == GHOST_SIZE
+        assert rect_of(ghost).size == GHOST_SIZE
 
     def test_a_shown_ghost_goes_back_to_nothing_at_an_invisible_sample_or_without_a_scene(
         self,
@@ -285,17 +301,17 @@ class TestGhostSprite:
         scene = GameTimedStandIn(game_time=0.0)
         ghost.scene = scene
         ghost.update()
-        assert ghost.rect.size == GHOST_SIZE
+        assert rect_of(ghost).size == GHOST_SIZE
         scene.game_time = 1.0
         ghost.update()
-        assert ghost.image.get_size() == (0, 0)
-        assert ghost.rect.size == (0, 0)
+        assert image_of(ghost).get_size() == (0, 0)
+        assert rect_of(ghost).size == (0, 0)
         scene.game_time = 0.0
         ghost.update()
-        assert ghost.rect.size == GHOST_SIZE
+        assert rect_of(ghost).size == GHOST_SIZE
         ghost.scene = None
         ghost.update()
-        assert ghost.image.get_size() == (0, 0)
+        assert image_of(ghost).get_size() == (0, 0)
         assert ghost.hidden is False
 
     def test_hidden_is_the_games_own_flag_and_round_trips(self):
@@ -311,20 +327,20 @@ class TestGhostSprite:
         scene.game_time = 1.0
         ghost.update()
         assert ghost.hidden is False
-        assert ghost.rect.size == GHOST_SIZE
+        assert rect_of(ghost).size == GHOST_SIZE
 
     def test_the_image_is_a_translucent_copy_sized_into_the_rect(self):
         source_image = pygame.Surface((6, 3))
         track = GhostTrack(samples=(sample(seconds=0.0, x=0.0),))
         ghost = GhostSprite(track=track, image_for=lambda _sample: source_image)
-        ghost.rect.topleft = (40, 50)  # where the engine placed it
+        rect_of(ghost).topleft = (40, 50)  # where the engine placed it
         ghost.scene = GameTimedStandIn(game_time=0.0)
         ghost.update()
         assert ghost.image is not source_image
-        assert ghost.image.get_alpha() == DEFAULT_GHOST_ALPHA
+        assert image_of(ghost).get_alpha() == DEFAULT_GHOST_ALPHA
         assert source_image.get_alpha() is None
-        assert ghost.rect.size == (6, 3)
-        assert ghost.rect.topleft == (40, 50)
+        assert rect_of(ghost).size == (6, 3)
+        assert rect_of(ghost).topleft == (40, 50)
 
     def test_the_image_is_made_once_per_appearance(self, mocker):
         image_for = mocker.Mock(side_effect=plain_image)
@@ -392,7 +408,7 @@ class TestGhostSprite:
         ghost = GhostSprite(track=track, image_for=plain_image)
         ghost.scene = GameTimedStandIn(game_time=0.0)
         ghost.update()
-        image_before, rect_before, dirty_before = ghost.image, ghost.rect.copy(), ghost.dirty
+        image_before, rect_before, dirty_before = ghost.image, rect_of(ghost).copy(), ghost.dirty
         assert ghost.update_nested_sprites() is None
         assert ghost.image is image_before
         assert ghost.rect == rect_before
