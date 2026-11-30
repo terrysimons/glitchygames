@@ -334,6 +334,7 @@ class TestGameOverSceneRestart:
         assert _take_quit_events() == []
         _draw_the_active_scene(scene_manager)
 
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'No previous scene found to restart')
     @pytest.mark.draws_frames
     def test_restart_without_a_previous_scene_warns_and_stays(self, caplog):
         """With no previous scene to restart, play_again logs a warning and switches nowhere."""
