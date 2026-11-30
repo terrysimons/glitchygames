@@ -19,6 +19,7 @@ from glitchygames.backgrounds import (
     paint_default_background,
     set_active_default_background_pattern,
 )
+from glitchygames.checks import required
 from glitchygames.crt_power_on import (
     CRT_POWER_ON_VARIABLE,
     DOT_STAGE_START,
@@ -207,6 +208,15 @@ def measured_clock(mocker, *, step: float) -> None:
     )
 
 
+def _display() -> pygame.Surface:
+    """The harness's display, which every test here draws on.
+
+    Returns:
+        The display surface.
+    """
+    return required(pygame.display.get_surface(), what='the display')
+
+
 def shows_the_default_background(surface: pygame.Surface) -> bool:
     """Whether the surface shows exactly the settled picture."""
     expected = pygame.Surface(surface.get_size())
@@ -217,7 +227,7 @@ def shows_the_default_background(surface: pygame.Surface) -> bool:
 @pytest.mark.draws_frames
 def test_it_plays_to_the_end_one_frame_per_tick(mocker):
     """Each frame draws the moment the clock says and waits a frame; it ends settled."""
-    screen = pygame.display.get_surface()
+    screen = _display()
     measured_clock(mocker, step=FRAME_SECONDS)
     flips = mocker.spy(pygame.display, 'flip')
     pauses: list[float] = []
@@ -234,7 +244,7 @@ def test_it_plays_to_the_end_one_frame_per_tick(mocker):
 @pytest.mark.draws_frames
 def test_a_key_or_button_skips_to_the_settled_picture(mocker):
     """A key press ends it at once, on the settled picture; the press is dropped."""
-    screen = pygame.display.get_surface()
+    screen = _display()
     measured_clock(mocker, step=FRAME_SECONDS)
     events = ScriptedEvents(
         batches=[[], [], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)]]
@@ -261,7 +271,7 @@ def test_every_kind_of_button_skips(mocker, event_type):
     measured_clock(mocker, step=FRAME_SECONDS)
     events = ScriptedEvents(batches=[[pygame.event.Event(event_type)]])
 
-    outcome = play_power_on(screen=pygame.display.get_surface(), sources=events, sleep=never_wait)
+    outcome = play_power_on(screen=_display(), sources=events, sleep=never_wait)
 
     assert outcome is PowerOnOutcome.SKIPPED
 
@@ -276,7 +286,7 @@ def test_closing_the_window_ends_it_as_a_quit(mocker):
         ]
     )
 
-    outcome = play_power_on(screen=pygame.display.get_surface(), sources=events, sleep=never_wait)
+    outcome = play_power_on(screen=_display(), sources=events, sleep=never_wait)
 
     assert outcome is PowerOnOutcome.QUIT
 
@@ -284,7 +294,7 @@ def test_closing_the_window_ends_it_as_a_quit(mocker):
 @pytest.mark.draws_frames
 def test_the_async_player_awaits_one_tick_per_frame(mocker):
     """In a browser (start_async) each frame waits for the next animation frame instead."""
-    screen = pygame.display.get_surface()
+    screen = _display()
     measured_clock(mocker, step=FRAME_SECONDS)
     ticks: list[int] = []
 
@@ -373,6 +383,14 @@ class RecordingSoundCues:
         """Return the values passed to one kind of call, in order."""
         return [value for called, value in self.calls if called == kind]
 
+    def progresses(self) -> list[float]:
+        """Return the progresses the frames drew, in order (a progress is never None).
+
+        Returns:
+            The progresses.
+        """
+        return [required(value, what='a progress') for value in self.values('at_progress')]
+
 
 @pytest.mark.draws_frames
 def test_each_frame_cues_the_sound_with_the_progress_it_draws(mocker):
@@ -381,14 +399,14 @@ def test_each_frame_cues_the_sound_with_the_progress_it_draws(mocker):
     cues = RecordingSoundCues()
 
     outcome = play_power_on(
-        screen=pygame.display.get_surface(),
+        screen=_display(),
         sources=ScriptedEvents(batches=[]),
         sleep=never_wait,
         sound_cues=cues,
     )
 
     assert outcome is PowerOnOutcome.FINISHED
-    progresses = cues.values('at_progress')
+    progresses = cues.progresses()
     # Alternating, one of each per frame, ending on the settled moment
     assert cues.kinds() == ['at_progress', 'frame'] * len(progresses)
     assert progresses == sorted(progresses)
@@ -408,9 +426,7 @@ def test_a_skip_fades_the_sound_instead_of_cueing_the_rest(mocker):
         batches=[[], [], [pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)]]
     )
 
-    outcome = play_power_on(
-        screen=pygame.display.get_surface(), sources=events, sleep=never_wait, sound_cues=cues
-    )
+    outcome = play_power_on(screen=_display(), sources=events, sleep=never_wait, sound_cues=cues)
 
     assert outcome is PowerOnOutcome.SKIPPED
     assert cues.kinds() == ['at_progress', 'frame', 'at_progress', 'frame', 'skip', 'frame']
@@ -423,9 +439,7 @@ def test_closing_the_window_fades_the_sound_too(mocker):
     cues = RecordingSoundCues()
     events = ScriptedEvents(batches=[[pygame.event.Event(pygame.QUIT)]])
 
-    outcome = play_power_on(
-        screen=pygame.display.get_surface(), sources=events, sleep=never_wait, sound_cues=cues
-    )
+    outcome = play_power_on(screen=_display(), sources=events, sleep=never_wait, sound_cues=cues)
 
     assert outcome is PowerOnOutcome.QUIT
     assert cues.kinds() == ['skip', 'frame']
@@ -443,7 +457,7 @@ def test_the_async_player_cues_the_sound_too(mocker):
 
     outcome = asyncio.run(
         play_power_on_async(
-            screen=pygame.display.get_surface(),
+            screen=_display(),
             sources=ScriptedEvents(batches=[]),
             wait_for_tick=wait_for_tick,
             sound_cues=cues,
@@ -460,9 +474,7 @@ def test_without_sound_cues_it_plays_silently(mocker):
     """No cues (the sound off, or never made): the picture plays exactly as before."""
     measured_clock(mocker, step=FRAME_SECONDS)
 
-    outcome = play_power_on(
-        screen=pygame.display.get_surface(), sources=ScriptedEvents(batches=[]), sleep=never_wait
-    )
+    outcome = play_power_on(screen=_display(), sources=ScriptedEvents(batches=[]), sleep=never_wait)
 
     assert outcome is PowerOnOutcome.FINISHED
 
@@ -515,7 +527,7 @@ def test_idle_work_runs_after_each_frame_and_the_sleep_is_what_it_left(mocker):
         counter.now += 0.004  # the work takes 4 ms
 
     outcome = play_power_on(
-        screen=pygame.display.get_surface(),
+        screen=_display(),
         sources=ScriptedEvents(batches=[]),
         sleep=pauses.append,
         idle_work=idle_work,
@@ -540,7 +552,7 @@ def test_idle_work_longer_than_a_frame_sleeps_nothing(mocker):
         counter.now += FRAME_SECONDS * 3
 
     play_power_on(
-        screen=pygame.display.get_surface(),
+        screen=_display(),
         sources=ScriptedEvents(batches=[]),
         sleep=pauses.append,
         idle_work=idle_work,
@@ -562,7 +574,7 @@ def test_the_async_player_does_idle_work_before_each_tick(mocker):
 
     asyncio.run(
         play_power_on_async(
-            screen=pygame.display.get_surface(),
+            screen=_display(),
             sources=ScriptedEvents(batches=[]),
             wait_for_tick=wait_for_tick,
             idle_work=lambda budget: order.append(f'work {budget}'),
