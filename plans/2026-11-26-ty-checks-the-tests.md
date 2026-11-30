@@ -360,3 +360,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     sounds kept once per game is a to-do (plans/future-work.md, the owner's call).
   - Checks: `tests/audio` passes on the dummy and cocoa drivers (3441 passed); the whole suite
     39,899 passed; `nox -s static-analysis` clean.
+- 2026-11-29, the seven folders already at 0 findings, with the warning guard on, are off ty's
+  exclude list (the owner's yes): `tests/color`, `tests/interfaces`, `tests/pixels`,
+  `tests/services`, `tests/state`, `tests/templates` and `src/demos/text-input-demo/tests`.
+  - 29 tests declare their warnings, all error paths: unreadable or invalid save files and high
+    scores, AI calls that fail or reply badly, a sprite that does not parse, a failed temporary
+    file. `test_sandbox.py`'s five unreadable slot cases declare theirs on the parametrization
+    (`UNREADABLE_SLOTS`); none is a normal action logging a warning.
+  - A planted type error in `tests/pixels`, `tests/templates` and the text input demo's tests is
+    reported by the repository's `ty check`; the folders pass on the dummy and cocoa drivers
+    (368 passed); `nox -s static-analysis` clean.

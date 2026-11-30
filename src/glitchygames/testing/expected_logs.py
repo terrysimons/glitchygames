@@ -38,7 +38,9 @@ summary the same way, held to its count when declared. The engine's start-up opt
 (``ENGINE_START_RECORDS``: CRITICAL, so it always
 shows, on every start by design) is allowed too, and not counted: it is no sign of a problem.
 Folders with the guard: Bitmappy's tests
-(``src/apps/bitmappy/tests``), ``tests/events``, ``tests/scenes`` and ``tests/audio``
+(``src/apps/bitmappy/tests``), ``src/demos/text-input-demo/tests``, and in ``tests/``: ``audio``,
+``color``, ``events``, ``interfaces``, ``pixels``, ``scenes``, ``services``, ``state`` and
+``templates``
 (plans/2026-11-26-ty-checks-the-tests.md brings it to each folder in turn).
 """
 
