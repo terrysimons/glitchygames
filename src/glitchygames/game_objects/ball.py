@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import logging
 import math
-from dataclasses import dataclass
 from enum import Enum, Flag, auto
 from typing import TYPE_CHECKING, NamedTuple, Self, assert_never, override
 
@@ -16,6 +15,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.library import Sound
 
 import pygame
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames.collision.detection import get_collision_rect, snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
@@ -202,8 +202,7 @@ class SpeedUpSchedule(Enum):
     MINIMUM_GAP = 'minimum_gap'
 
 
-@dataclass(frozen=True)
-class SpeedUpSettings:
+class SpeedUpSettings(BaseModel):
     """How and when a ball speeds up.
 
     Attributes:
@@ -218,6 +217,8 @@ class SpeedUpSettings:
 
     """
 
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
     triggers: SpeedUpTrigger = SpeedUpTrigger.NONE
     curve: SpeedUpCurve = SpeedUpCurve.EXPONENTIAL
     axes: SpeedUpAxes = SpeedUpAxes.BOTH
@@ -226,8 +227,12 @@ class SpeedUpSettings:
     schedule: SpeedUpSchedule = SpeedUpSchedule.FIXED_RATE
     max_speed: float | None = None
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_ranges(self) -> Self:
         """Reject settings that would stop, reverse, or break the ball.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If a field is outside its valid range.
@@ -244,6 +249,7 @@ class SpeedUpSettings:
         ):
             msg = f'max_speed must be None or a positive number, got {self.max_speed}'
             raise ValueError(msg)
+        return self
 
 
 def speed_up_step_ratio(curve: SpeedUpCurve, multiplier: float, completed_steps: int) -> float:
@@ -298,8 +304,7 @@ class ServeVerticalDirection(Enum):
     EITHER = 'either'  # Chosen at random for each serve
 
 
-@dataclass(frozen=True)
-class ServeSettings:
+class ServeSettings(BaseModel):
     """Where and how a ball is served by reset() and serve().
 
     The defaults suit Pong-style games: a diagonal serve 15-60 degrees above or below
@@ -318,6 +323,8 @@ class ServeSettings:
 
     """
 
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
     minimum_angle_degrees: float = 15.0
     maximum_angle_degrees: float = 60.0
     horizontal: ServeHorizontalDirection = ServeHorizontalDirection.EITHER
@@ -325,8 +332,12 @@ class ServeSettings:
     speed: float = 250.0
     spawn_margin: int = 50
 
-    def __post_init__(self) -> None:
+    @model_validator(mode='after')
+    def _check_ranges(self) -> Self:
         """Reject serve settings outside their valid ranges.
+
+        Returns:
+            The settings, unchanged.
 
         Raises:
             ValueError: If a field is outside its valid range.
@@ -349,6 +360,7 @@ class ServeSettings:
         if self.spawn_margin < 0:
             msg = f'spawn_margin must be >= 0, got {self.spawn_margin}'
             raise ValueError(msg)
+        return self
 
 
 class BallSprite(Sprite):
