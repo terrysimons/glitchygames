@@ -234,8 +234,7 @@ def test_a_compiles_mappings_are_read_only():
         compiled.color_map,
         compiled.drawn_surfaces,
     ):
-        with pytest.raises(TypeError):
-            mapping['new'] = ()  # type: ignore[index]
+        assert isinstance(mapping, MappingProxyType)
 
 
 @pytest.mark.parametrize('test_order', ['first', 'second'])

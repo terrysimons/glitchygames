@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites.catalog import (
     TAG_WEIGHT,
@@ -85,7 +86,10 @@ class TestReading:
             encoding='utf-8',
         )
 
-        assert read_sprite_text(library / 'headed.toml').name == 'Headed'
+        assert (
+            required(read_sprite_text(library / 'headed.toml'), what='the sprite text').name
+            == 'Headed'
+        )
         assert read_sprite_text(library / 'sound.toml') is None
 
     def test_a_sprite_file_newer_than_the_engine_reads_is_logged_and_skipped(self, library, caplog):

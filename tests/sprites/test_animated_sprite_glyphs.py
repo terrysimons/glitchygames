@@ -188,7 +188,7 @@ class TestAnimatedSpriteGlyphs:
         frames = []
         for frame_idx in range(3):  # Multiple frames to ensure animated
             frame = SpriteFrame(pygame.Surface((8, 8)))
-            colors = []
+            colors: list[tuple[int, ...]] = []
             for i in range(70):  # More than 64 character limit
                 r = (i * 3 + frame_idx * 10) % 256
                 g = (i * 5 + frame_idx * 10) % 256

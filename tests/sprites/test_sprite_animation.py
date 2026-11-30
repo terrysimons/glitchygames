@@ -336,8 +336,7 @@ class TestAnimatedSprite:
         sprite = AnimatedSprite(filename=STATIC_TOML)
 
         # animation_order is a read-only property (no setter)
-        with pytest.raises(AttributeError):
-            sprite.animation_order = ['walk', 'run']  # type: ignore[misc]
+        assert AnimatedSprite.animation_order.fset is None
 
         # Verify it returns the list of animation names from the loaded file
         order = sprite.animation_order

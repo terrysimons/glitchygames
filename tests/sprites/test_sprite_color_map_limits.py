@@ -84,7 +84,7 @@ class TestCharacterLimitEnforcement:
             colors.append((r, g, b))
 
         # Set up pixel data
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
         for y in range(8):
             for x in range(8):
                 color_index = (x + y) % len(colors)
@@ -257,7 +257,7 @@ class TestCharacterLimitEnforcement:
             colors.append((r, g, b))
 
         # Set up pixel data
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
         for y_pos in range(height):
             for x_pos in range(width):
                 color_index = (x_pos + y_pos) % len(colors)
@@ -307,7 +307,7 @@ class TestCharacterLimitEnforcement:
             colors.append((r, g, b))
 
         # Set up pixel data
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
         for y in range(8):
             for x in range(8):
                 color_index = (x + y) % len(colors)
@@ -367,7 +367,7 @@ class TestCharacterLimitEnforcement:
             (255, 255, 255),  # White
         ]
 
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
         for y in range(4):
             for x in range(4):
                 color_index = (x + y) % len(colors)
@@ -404,7 +404,7 @@ class TestCharacterLimitEnforcement:
             (0, 0, 255),  # Blue - should map to 'D'
         ]
 
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
         for y in range(4):
             for x in range(4):
                 color_index = (x + y) % len(colors)
