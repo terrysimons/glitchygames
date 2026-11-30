@@ -460,3 +460,16 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     hint test now empties and refills the root handlers in place (a monkeypatch swap brought the
     guard's handler back after its teardown; the leak check caught it).
   - Checks: 803 passed on dummy and cocoa; `nox -s static-analysis` clean.
+- 2026-11-30, `tests/game_objects` 27 -> 0, with the warning guard on
+  (`tests/game_objects/conftest.py`) and off ty's exclude list (the owner's yes; a planted error is
+  reported).
+  - Fixed: bounce-sound tests count plays through a `RecordedPlays` player attached to a real
+    engine `Sound` (`Sound.attach_player`), in place of a raw pygame sound of ten seconds'
+    silence kept playing for BUGS.md #258: no timing left. Typed game-over events, a real
+    constructed engine for the game-over scene, the display read with `required()`.
+  - The owner's answer: `SpeedUpSettings` and `ServeSettings` converted from frozen dataclasses
+    to frozen pydantic models (validators keep their messages), so the frozen test checks the
+    declaration; its variant is built with `model_validate`, which still validates.
+  - The guard: one restart warning declared.
+  - Checks: 4169 passed on dummy and cocoa; every user of the settings (7368 tests) passed;
+    `nox -s static-analysis` clean.
