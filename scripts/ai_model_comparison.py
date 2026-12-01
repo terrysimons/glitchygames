@@ -36,6 +36,7 @@ from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+import httpcore2  # ruff: ignore[unused-import]  # pyright: ignore[reportUnusedImport] - forces eager load; lazy httpx2 init races threads on Windows
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
