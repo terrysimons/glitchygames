@@ -18,6 +18,7 @@ import pygame.freetype
 import pygame.sysfont
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.debug.overlay import load_debug_font
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine_context import EngineContext
@@ -146,6 +147,14 @@ def rendered_size(*, font_file: Path, size: int, text: str = SAMPLE_TEXT) -> tup
     return pygame.font.Font(font_file, size).size(text)
 
 
+class QuietTabParent:
+    """A tab control's parent that ignores tab changes (its protocol's one handler)."""
+
+    def on_tab_change_event(self, tab: object) -> None:
+        """Ignore the change."""
+        del tab
+
+
 class TestBundledFontPath:
     """bundled_font_path names the bundled Bitstream Vera files."""
 
@@ -235,6 +244,7 @@ class TestDefaultFontWithoutFontconfig:
         loaded_font = FontManager.font({'font_name': 'VeraBd', 'font_size': 20})
 
         fontconfig_unavailable.assert_not_called()
+        assert isinstance(loaded_font, pygame.freetype.Font)
         assert Path(loaded_font.path) == BUNDLED_FONT_DIRECTORY / 'VeraBd.ttf'
         assert loaded_font.size == 20
 
@@ -988,6 +998,7 @@ class TestLinesShareABaseline:
         would move the baseline, so it grows equally above and below.
         """
         font = FontManager.font({'font_name': 'Vera', 'font_size': size})
+        assert isinstance(font, pygame.freetype.Font)
         plain_ink, _ = font.render('AEC', fgcolor=(255, 255, 255))
         accented_ink, _accented_rect = font.render('ÀÉÇ', fgcolor=(255, 255, 255))
 
@@ -1109,13 +1120,12 @@ class TestEngineSitesFollowTheFontSystem:
         from glitchygames.ui import TabControlSprite
 
         FontManager.set_font_system(font_system=font_system)
-        tab_control = TabControlSprite(
-            x=0, y=0, width=100, height=30, parent=types.SimpleNamespace()
-        )
+        tab_control = TabControlSprite(x=0, y=0, width=100, height=30, parent=QuietTabParent())
 
         tab_control.update()
 
-        assert tab_control._tab_font.is_freetype is (font_system == 'freetype')
+        tab_font = required(tab_control._tab_font, what="the tab control's font")
+        assert tab_font.is_freetype is (font_system == 'freetype')
 
     def test_the_input_box(self, font_system, display_for_sprites):
         FontManager.set_font_system(font_system=font_system)
