@@ -593,3 +593,15 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Fixed, no product change and no suppression: the platformer's acceleration read with
     `required()`.
   - Checks: 48 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-02, `tests/timing` 1 -> 0, with the warning guard on (`tests/timing/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - The owner's answers: `PygameTimer` takes `get_ticks` and `delay` as `FastTimer` takes its
+    counter and sleep, in place of a test replacing its private `_pg`. Injecting surfaced a door
+    bypass `_pg` had hidden (the doors scan failed on `pygame.time.get_ticks` in `timing.py`), so
+    the defaults are new `clock.raw_ticks_milliseconds()`/`raw_delay()` in the time door; a
+    planted read elsewhere fails the gate. `plans/future-work.md`'s "pygame's clock through the
+    door too" is rewritten: `PygameTimer` done, `SceneManager`'s pacing `Clock` still outside.
+  - Checks: 139 passed on dummy (no test here draws frames); timing, engine, clock, doors and
+    process-state tests (927) passed; `timing.py` and `clock.py` at 100%; `nox -s
+    static-analysis` clean.
