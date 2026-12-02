@@ -64,15 +64,20 @@ def toml_frame_colors(animation_file: str) -> list[tuple[int, int, int]]:
     return frame_colors
 
 
-def region_colors(surface: pygame.Surface, region: pygame.Rect) -> set[tuple[int, int, int]]:
-    """Read the distinct colours inside a region of a surface, in bulk.
+def region_colors(
+    surface: pygame.Surface, region: pygame.Rect | pygame.FRect
+) -> set[tuple[int, int, int]]:
+    """Read the distinct colors inside a region of a surface, in bulk.
 
     Returns:
-        set[tuple[int, int, int]]: The RGB colours present in the region.
+        set[tuple[int, int, int]]: The RGB colors present in the region.
 
     """
     region_pixels = pygame.surfarray.array3d(surface.subsurface(region)).reshape(-1, 3)
-    return {tuple(int(channel) for channel in color) for color in np.unique(region_pixels, axis=0)}
+    return {
+        (int(red), int(green), int(blue))
+        for red, green, blue in np.unique(region_pixels, axis=0).tolist()
+    }
 
 
 # Constants for test thresholds
