@@ -535,3 +535,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     their path or render tuple is read; a declared `QuietTabParent`; the tab font read with
     `required()`.
   - Checks: 167 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-01, `tests/testing` 4 -> 0, with the warning guard on (`tests/testing/conftest.py`)
+  and off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change: `SolidSprite` stands on `RootSprite` and builds its own picture.
+  - The guard found a test fault: the shared `ANIMATED_SPRITE`'s transition had no `when`, so it
+    was skipped with a warning wherever it loaded. Completed; fixing it exposed that
+    `save_altered` silently did nothing when its text was absent (the dropped-transitions test
+    would pass for the wrong reason), so it now raises `LookupError`. Four of the guard's own
+    tests declare the records their in-process inner runs log.
+  - Checks: 190 passed on dummy and cocoa (this folder's drawing tests ran there);
+    `nox -s static-analysis` clean.
