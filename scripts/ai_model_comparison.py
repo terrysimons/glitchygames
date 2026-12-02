@@ -36,6 +36,7 @@ from collections.abc import Callable, Generator, Sequence
 from pathlib import Path
 from typing import Any, cast
 
+import httpcore2  # ruff: ignore[unused-import] — httpx2 lazily imports this in HTTPTransport.__init__; importing it here ensures it is in sys.modules before any patch.dict(sys.modules) snapshot, preventing a Windows CPython KeyError on first use (bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md)
 import httpx2
 from pydantic import BaseModel, ConfigDict, Field
 
