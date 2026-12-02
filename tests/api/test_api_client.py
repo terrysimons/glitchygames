@@ -273,6 +273,11 @@ blue = 0
         captured = capsys.readouterr()
         assert 'Sprite Preview' in captured.out
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.api.client',
+        'Could not render ASCII preview: the sprite preview: version 3 is newer',
+    )
     def test_display_refuses_a_sprite_header_it_cannot_read_without_crashing(self, capsys):
         """A newer file is not previewed as if it were old: the preview logs and prints nothing."""
         newer_version = CURRENT_SPRITE_FORMAT_VERSION + 1
@@ -283,6 +288,11 @@ blue = 0
 
         assert 'Sprite Preview' not in capsys.readouterr().out
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.api.client',
+        'Could not render ASCII preview: the sprite preview is not valid TOML',
+    )
     def test_display_invalid_toml_logs_warning(self):
         """Test that invalid TOML content logs a warning instead of crashing."""
         # display_sprite_ascii catches exceptions internally
@@ -469,15 +479,39 @@ class TestMainCli:
     @pytest.mark.parametrize(
         ('request_error_factory', 'expected_exit_code'),
         [
-            (lambda: AIProviderError('down', provider='local'), ExitCode.SERVICE_UNAVAILABLE),
-            (lambda: FileNotFoundError(2, 'No such file', 'x.png'), ExitCode.MISSING_INPUT),
-            (lambda: PermissionError(13, 'Permission denied'), ExitCode.UNUSABLE_INPUT),
-            (
+            pytest.param(
+                lambda: AIProviderError('down', provider='local'),
+                ExitCode.SERVICE_UNAVAILABLE,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', 'is unavailable: down'
+                ),
+                id='ai service',
+            ),
+            pytest.param(
+                lambda: FileNotFoundError(2, 'No such file', 'x.png'),
+                ExitCode.MISSING_INPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', 'Input file not found: x.png'
+                ),
+                id='missing file',
+            ),
+            pytest.param(
+                lambda: PermissionError(13, 'Permission denied'),
+                ExitCode.UNUSABLE_INPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', 'Error: [Errno 13] Permission denied'
+                ),
+                id='unreadable file',
+            ),
+            pytest.param(
                 lambda: UnicodeDecodeError('utf-8', b'\xff', 0, 1, 'invalid start byte'),
                 ExitCode.UNUSABLE_INPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', "Error: 'utf-8' codec can't decode"
+                ),
+                id='undecodable file',
             ),
         ],
-        ids=['ai service', 'missing file', 'unreadable file', 'undecodable file'],
     )
     def test_main_request_errors_never_escape(
         self, mocker, request_error_factory, expected_exit_code
@@ -487,6 +521,11 @@ class TestMainCli:
 
         assert main(['test prompt']) == expected_exit_code
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.api.client',
+        "Error: 'utf-8' codec can't decode byte 0xff in position 0: invalid start byte",
+    )
     def test_main_a_toml_that_is_not_text_is_unusable_input(self, tmp_path):
         """A .toml whose bytes are not UTF-8 cannot be read as a sprite."""
         not_text = tmp_path / 'binary.toml'
@@ -494,6 +533,9 @@ class TestMainCli:
 
         assert main(['--extract-frames', str(not_text)]) == ExitCode.UNUSABLE_INPUT
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', "Error: [Errno 21] Is a directory: '"
+    )
     def test_main_extract_frames_from_a_directory_is_unusable_input(self, tmp_path):
         """An input path that exists but cannot be read as a file is unusable, not missing."""
         assert main(['--extract-frames', str(tmp_path)]) == ExitCode.UNUSABLE_INPUT
@@ -513,6 +555,9 @@ class TestMainCli:
         result = main(['test prompt', '-q'])
         assert result == ExitCode.SUCCESS
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Generation failed: Generation failed'
+    )
     def test_main_generate_failure(self, mocker):
         """Test handling of failed generation response."""
         mocker.patch(
@@ -526,6 +571,9 @@ class TestMainCli:
         result = main(['test prompt', '-q'])
         assert result == ExitCode.GENERATION_REJECTED
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Input file not found: /nonexistent/file.apng'
+    )
     def test_main_extract_frames_file_not_found(self):
         """Test extract-frames with missing file."""
         result = main(['--extract-frames', '/nonexistent/file.apng'])
@@ -940,6 +988,9 @@ class TestHandleExtractFrames:
         assert result == ExitCode.SUCCESS
         mock_save.assert_called_once()
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Extraction failed: Bad APNG data'
+    )
     def test_extraction_failure_response(self, mocker):
         """Test handling of failed extraction response."""
         parsed_args = self._make_parsed_args(mocker)
@@ -954,6 +1005,9 @@ class TestHandleExtractFrames:
 
         assert result == ExitCode.EXTRACTION_REJECTED
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Input file not found: file not found'
+    )
     def test_extraction_file_not_found(self, mocker):
         """Test handling of FileNotFoundError."""
         parsed_args = self._make_parsed_args(mocker)
@@ -967,6 +1021,9 @@ class TestHandleExtractFrames:
 
         assert result == ExitCode.MISSING_INPUT
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Error: [Errno 13] Permission denied'
+    )
     def test_extraction_unreadable_file(self, mocker):
         """A file that exists but cannot be read is unusable input."""
         parsed_args = self._make_parsed_args(mocker)
@@ -980,6 +1037,7 @@ class TestHandleExtractFrames:
 
         assert result == ExitCode.UNUSABLE_INPUT
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.client', 'Error: disk error')
     def test_extraction_os_error_with_verbose_traceback(self, mocker, capsys):
         """Test that verbose mode prints traceback on OSError."""
         parsed_args = self._make_parsed_args(mocker, verbose=True)
@@ -1023,11 +1081,33 @@ class TestHandleExtractFramesOutput:
     @pytest.mark.parametrize(
         ('save_error', 'expected_exit_code'),
         [
-            (OSError('disk full'), ExitCode.CANNOT_WRITE_OUTPUT),
-            (FileNotFoundError('directory vanished'), ExitCode.CANNOT_WRITE_OUTPUT),
-            (binascii.Error('incorrect padding'), ExitCode.UNUSABLE_INPUT),
+            pytest.param(
+                OSError('disk full'),
+                ExitCode.CANNOT_WRITE_OUTPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', 'Cannot write the output: disk full'
+                ),
+                id='disk full',
+            ),
+            pytest.param(
+                FileNotFoundError('directory vanished'),
+                ExitCode.CANNOT_WRITE_OUTPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR',
+                    'glitchygames.api.client',
+                    'Cannot write the output: directory vanished',
+                ),
+                id='directory vanished',
+            ),
+            pytest.param(
+                binascii.Error('incorrect padding'),
+                ExitCode.UNUSABLE_INPUT,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'glitchygames.api.client', 'The response is malformed'
+                ),
+                id='bad base64 from the server',
+            ),
         ],
-        ids=['disk full', 'directory vanished', 'bad base64 from the server'],
     )
     def test_frame_write_failures(self, mocker, tmp_path, save_error, expected_exit_code):
         parsed_args = argparse.Namespace(
@@ -1133,6 +1213,9 @@ class TestHandleGenerateSprite:
         call_kwargs = mock_generate.call_args.kwargs
         assert call_kwargs['model'] == 'anthropic:claude-sonnet-4-5'
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Generation failed: Model unavailable'
+    )
     def test_generation_failure(self, mocker):
         """Test handling of failed generation response."""
         parsed_args = self._make_parsed_args(mocker)
@@ -1256,6 +1339,7 @@ class TestMainCliExtended:
         output_formats = call_args[0][1]
         assert output_formats == ['toml']
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.client', 'Cannot write the output: ')
     @pytest.mark.parametrize(
         'write_error',
         [OSError('disk full'), FileNotFoundError('no such directory')],
@@ -1273,6 +1357,7 @@ class TestMainCliExtended:
 
         assert result == ExitCode.CANNOT_WRITE_OUTPUT
 
+    @pytest.mark.expected_log('ERROR', 'glitchygames.api.client', 'Error: bad value')
     def test_main_value_error(self, mocker):
         """A response that cannot be decoded is unusable input."""
         mocker.patch(
@@ -1284,6 +1369,9 @@ class TestMainCliExtended:
 
         assert result == ExitCode.UNUSABLE_INPUT
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', "The response is malformed: TypeError('type mismatch')"
+    )
     def test_main_verbose_with_error_prints_traceback(self, mocker, capsys):
         """A malformed server response (TypeError) prints its traceback in verbose mode."""
         mocker.patch(
@@ -1301,6 +1389,9 @@ class TestMainCliExtended:
         captured = capsys.readouterr()
         assert 'Traceback' in captured.err or 'type mismatch' in captured.err
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Unexpected error in the sprite client'
+    )
     def test_main_client_bug_is_an_internal_error(self, mocker, caplog):
         """An exception no handler expects is a client bug: INTERNAL_ERROR, with its traceback."""
         client_bug = AttributeError('no such attribute')
@@ -1466,6 +1557,11 @@ class TestWithoutAServer:
         suffixes = sorted(path.suffix for path in tmp_path.rglob('*') if path.is_file())
         assert suffixes == ['.png', '.toml']
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.api.client',
+        'is unavailable: Failed to initialize AI cli',
+    )
     def test_an_ai_service_not_installed_is_unavailable_and_named(self, mocker, caplog):
         """Review focus 1: the address it needs is in what it says."""
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
@@ -1481,6 +1577,11 @@ class TestWithoutAServer:
         assert 'http://127.0.0.1:23231' in caplog.text
         assert not _tracebacks_shown(caplog)  # an expected failure is one line
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.api.client',
+        'is unavailable: AI generation failed',
+    )
     def test_the_ai_services_own_error_is_unavailable_with_its_message(self, ai_answering, caplog):
         """Review focus 2: an unknown model, as the service says it."""
         from glitchygames.ai.local_service import LocalAIServiceError
@@ -1493,6 +1594,12 @@ class TestWithoutAServer:
         assert 'unknown model bonsai-99' in caplog.text
         assert not _tracebacks_shown(caplog)  # an expected failure is one line
 
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.api.client', 'Generation failed: PNG rendering failed'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'PNG rendering failed: x'
+    )
     def test_png_only_with_rendering_failing_is_rejected(self, ai_answering, mocker):
         """Review focus 4: nothing usable came back."""
         from glitchygames.services.renderer_service import RenderResult
@@ -1505,6 +1612,14 @@ class TestWithoutAServer:
 
         assert main(['a heart', '-f', 'png']) == ExitCode.GENERATION_REJECTED
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.api.client',
+        'Extraction failed: Invalid APNG file: the data does not start with the PNG signature',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.api.sprite_requests', 'Refused APNG data without the PNG signature'
+    )
     def test_extracting_a_file_that_is_not_a_png_is_rejected(self, tmp_path):
         """Review focus 5: no server, and the refusal is the extraction's."""
         not_a_png = tmp_path / 'notes.png'
@@ -1526,6 +1641,19 @@ class TestWithoutAServer:
             'blink_frame_001.png',
         ]
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'glitchygames.api.client',
+        'Extraction failed: Invalid sprite file: Failed to render sprite: Invalid sprite file',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.api.sprite_requests',
+        'Refused a .toml that does not render: Failed to render sprite: Invalid sprite file',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.renderer', 'Failed to render sprite: Invalid sprite file'
+    )
     def test_extracting_a_toml_that_is_not_a_sprite_is_rejected(self, tmp_path, caplog):
         """Review focus 5: a .toml with no sprite in it, said in one line."""
         not_a_sprite = tmp_path / 'settings.toml'

@@ -78,6 +78,14 @@ def _services(*, reply: str | Exception) -> tuple[SpriteGenerationService, Rende
     return generation_service, RendererService()
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.api.sprite_requests', 'Generation failed: Missing [sprite] section'
+)
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.services.sprite_generation',
+    'AI response validation failed: Missing [sprite] section',
+)
 def test_a_failed_generation_is_an_unsuccessful_response():
     """The service's error is the response's; no sprite comes back."""
     generation_service, renderer_service = _services(reply='no sprite here')
@@ -109,6 +117,7 @@ def test_toml_only_returns_the_toml_and_no_image():
     assert response.png_base64 is None
 
 
+@pytest.mark.expected_log('WARNING', 'glitchygames.api.sprite_requests', 'PNG rendering failed: x')
 def test_png_only_with_rendering_failing_is_unsuccessful(mocker):
     """Nothing usable comes back, so the response says it failed (review focus 4)."""
     generation_service, renderer_service = _services(reply=STATIC_SPRITE)
@@ -141,6 +150,9 @@ def test_an_absolute_output_path_is_refused(tmp_path):
         )
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.api.sprite_requests', 'Refused APNG data without the PNG signature'
+)
 def test_an_apng_without_the_png_signature_is_unsuccessful():
     """Bytes that are not a PNG come back as a failure naming the signature, never raised."""
     response = extract_frames_response(apng_base64=base64.b64encode(b'not a png').decode())
@@ -206,6 +218,10 @@ def test_a_one_frame_animation_keeps_its_interval():
     assert [(frame.index, frame.delay_ms) for frame in response.frames] == [(0, 300)]
 
 
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.api.sprite_requests', 'Refused a .toml that does not render'
+)
+@pytest.mark.expected_log('WARNING', 'glitchygames.services.renderer', 'Failed to render sprite')
 @pytest.mark.parametrize(
     'toml_content',
     [
@@ -225,6 +241,11 @@ def test_a_sprite_file_of_the_wrong_shape_is_unsuccessful(toml_content):
     assert response.error
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.api.sprite_requests',
+    'Refused a .toml sprite: Invalid sprite file: frame 0 of animation 0 has a frame_interval t',
+)
 def test_a_frame_the_renderer_cannot_time_is_unsuccessful(mocker):
     """A frame whose duration the renderer reports as not known (None) is refused, not raised.
 
@@ -256,6 +277,14 @@ def test_a_frame_the_renderer_cannot_time_is_unsuccessful(mocker):
     assert 'frame 0 of animation 0' in response.error
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.api.sprite_requests',
+    'Refused a .toml that does not render: Failed to render sprite: Invalid sprite file',
+)
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.services.renderer', 'Failed to render sprite: Invalid sprite file'
+)
 def test_toml_that_is_not_a_sprite_is_unsuccessful():
     """A .toml that parses but holds no sprite comes back as a failure, never raised."""
     response = extract_toml_frames_response(
@@ -267,6 +296,12 @@ def test_toml_that_is_not_a_sprite_is_unsuccessful():
     assert response.error.startswith('Invalid sprite file')
 
 
+@pytest.mark.expected_log(
+    'WARNING',
+    'glitchygames.api.sprite_requests',
+    'Refused a .toml that does not render: Failed to render sprite:',
+)
+@pytest.mark.expected_log('WARNING', 'glitchygames.services.renderer', 'Failed to render sprite:')
 def test_text_that_is_not_a_sprite_is_unsuccessful():
     """A .toml that is not a sprite comes back as a failure, never raised."""
     response = extract_toml_frames_response(
