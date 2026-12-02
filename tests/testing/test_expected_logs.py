@@ -274,6 +274,9 @@ def test_declares_what_it_does_not_log():
 """
 
 
+# The inner run is in this process, so its tests' records reach this folder's guard too: each
+# outer test declares the ones its inner tests log
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full: 2 MB left', count=2)
 def test_a_guarded_folder_fails_a_test_whose_warnings_differ_from_its_declarations(pytester):
     """Through pytest: a declared warning passes; an undeclared one or a missing one fails."""
     pytester.makeconftest(GUARDED_FOLDER_CONFTEST)
@@ -310,6 +313,7 @@ def test_and_a_real_warning_too():
 """
 
 
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full: 2 MB left')
 def test_a_guarded_folder_allows_and_counts_warnings_from_the_machines_audio(pytester):
     """Through pytest: the machine's audio fails no test; the summary counts what was allowed."""
     pytester.makeconftest(GUARDED_FOLDER_CONFTEST)
@@ -359,6 +363,7 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 """
 
 
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full: 2 MB left', count=2)
 def test_a_file_marked_with_the_guard_fixture_is_guarded_without_a_conftest(pytester):
     """Through pytest: a file opting in by its pytestmark is held to its declarations."""
     pytester.makepyfile(test_inner=MARKED_FILE_HEADER + INNER_TESTS)
@@ -376,6 +381,7 @@ def test_a_file_marked_with_the_guard_fixture_is_guarded_without_a_conftest(pyte
     result.stdout.fnmatch_lines(['*undeclared: WARNING inner: Disk nearly full: 2 MB left*'])
 
 
+@pytest.mark.expected_log('WARNING', 'inner', 'Disk nearly full: 2 MB left', count=2)
 def test_a_file_without_the_marker_is_not_guarded(pytester):
     """Only the files that opt in: the same tests unmarked log what they like."""
     pytester.makepyfile(test_inner=INNER_TESTS)
