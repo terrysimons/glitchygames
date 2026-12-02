@@ -275,11 +275,42 @@ def next_frame_deadline_ns(*, previous_deadline_ns: int | None, period_ns: int, 
 class PygameTimer:
     """Legacy pygame-based timer backend."""
 
-    def __init__(self) -> None:
-        """Initialize the PygameTimer by importing pygame."""
-        import pygame  # local import to avoid hard dependency at import-time
+    def __init__(
+        self,
+        *,
+        get_ticks: Callable[[], int] | None = None,
+        delay: Callable[[int], object] | None = None,
+    ) -> None:
+        """Initialize the PygameTimer on pygame's clock (or the clock and delay given).
 
-        self._pg = pygame
+        Args:
+            get_ticks: Milliseconds since pygame started; None is glitchygames/clock.py's
+                ``raw_ticks_milliseconds``, looked up on every reading (a test passes a fake
+                clock's, or patches ``glitchygames.clock.raw_ticks_milliseconds``).
+            delay: The whole-millisecond sleep; None is glitchygames/clock.py's ``raw_delay``,
+                looked up on every sleep.
+
+        """
+        self._get_ticks = get_ticks
+        self._delay = delay
+
+    def _ticks(self: Self) -> int:
+        """Return the milliseconds since pygame started, from the clock given or pygame's.
+
+        Returns:
+            int: The milliseconds.
+
+        """
+        if self._get_ticks is not None:
+            return self._get_ticks()
+        return clock.raw_ticks_milliseconds()
+
+    def _delay_milliseconds(self: Self, milliseconds: int) -> None:
+        """Sleep whole milliseconds with the delay given or pygame's."""
+        if self._delay is not None:
+            self._delay(milliseconds)
+            return
+        clock.raw_delay(milliseconds)
 
     def pacing_timer(self: Self) -> PacingTimer:
         """Describe this timer for a recording's provenance.
@@ -305,7 +336,7 @@ class PygameTimer:
             int: The current time in nanoseconds.
 
         """
-        return self._pg.time.get_ticks() * 1_000_000
+        return self._ticks() * 1_000_000
 
     def start_frame(self, target_fps: float) -> int:
         """Return the frame period in nanoseconds for the given target FPS.
@@ -343,7 +374,7 @@ class PygameTimer:
         """
         remaining_ns = deadline_ns - self.ns_now()
         if remaining_ns > 0:
-            self._pg.time.delay(remaining_ns // 1_000_000)
+            self._delay_milliseconds(remaining_ns // 1_000_000)
         return self.ns_now()
 
 

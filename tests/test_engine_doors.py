@@ -140,8 +140,8 @@ ALLOWED_BYPASSES: dict[str, frozenset[str]] = {
     'live_sources.py': frozenset({'pygame.event.get', 'pygame.fastevent.get'}),
     'recording.py': frozenset({'pygame.event.post'}),  # post_event, the one poster
     # The door for time: the clocks, and the raw functions pacing, measurement and diagnostics
-    # call (the time module and datetime's now are read here and nowhere else)
-    'clock.py': DATETIME_CLOCK_READS | {ANY_TIME_MODULE_USE},
+    # call (the time module, datetime's now and pygame's ticks are read here and nowhere else)
+    'clock.py': DATETIME_CLOCK_READS | {ANY_TIME_MODULE_USE, 'pygame.time.get_ticks'},
 }
 
 # Functions (by file, then by name) allowed to use a bypass inside their body only, with the reason
@@ -449,7 +449,7 @@ def test_function_allowance_covers_only_that_function(tmp_path):
 
 
 def test_the_clock_module_is_the_only_reader_of_time():
-    """Only glitchygames/clock.py may use the time module or read datetime's now.
+    """Only glitchygames/clock.py may use the time module or read datetime's now or pygame's ticks.
 
     Its raw reads are each found by the scan without its allowance (so the allowance is not
     vacuous), and no other file or function has any time allowance.
@@ -462,9 +462,10 @@ def test_the_clock_module_is_the_only_reader_of_time():
         'time.perf_counter',
         'time.sleep',
         'datetime.datetime.now',
+        'pygame.time.get_ticks',
     }
     assert door_bypasses(source_path=clock_path, allowed=_allowed('clock.py')) == []
-    time_allowances = DATETIME_CLOCK_READS | {ANY_TIME_MODULE_USE}
+    time_allowances = DATETIME_CLOCK_READS | {ANY_TIME_MODULE_USE, 'pygame.time.get_ticks'}
     assert {
         location for location, names in ALLOWED_BYPASSES.items() if names & time_allowances
     } == {'clock.py'}
@@ -688,7 +689,10 @@ def test_every_allowed_function_exists():
 
 def test_allowed_files_are_exact_paths():
     """An allow-list entry matches its exact path only (no directory is exempt)."""
-    assert _allowed('clock.py') == DATETIME_CLOCK_READS | {ANY_TIME_MODULE_USE}
+    assert _allowed('clock.py') == DATETIME_CLOCK_READS | {
+        ANY_TIME_MODULE_USE,
+        'pygame.time.get_ticks',
+    }
     assert _allowed('scenes/clock.py') == frozenset()
     assert _allowed('timing.py') == frozenset()
     assert _allowed('bitmappy/editor.py') == frozenset()

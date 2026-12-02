@@ -1370,16 +1370,16 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   `plans/2026-10-17-screen-shake-and-synth.md`): the audio probe capture mode and the spin-window
   power idea.
 - **pygame's clock through the door too** (left from `feature/clock-door`, 2026-10-28: "move the
-  calls behind the door"; the `time` module and `datetime`'s now are read only in
-  `src/glitchygames/clock.py` now). `pygame.time` stays outside it: `SceneManager.__init__`'s
-  pacing fallback `pygame.time.Clock` (allowed by function in `tests/test_engine_doors.py`) and
-  `PygameTimer` (`--timer-backend pygame`), which calls `pygame.time.get_ticks`/`delay` through
-  its own `self._pg`, a path the doors scan cannot follow. Moving them means raw
-  `clock.raw_ticks_milliseconds()`/`raw_delay()` functions and a `PygameTimer` that takes them as
-  parameters, as `FastTimer` takes `read_counter_ns`/`sleep`. Not fenced: `asyncio.sleep` (the
-  package has none today; its async loops wait for the host's tick) and third-party code's own
-  clock reads (tenacity stamps each retry's start with `time.monotonic()`; only its sleep is
-  ours, through `sleep=`).
+  calls behind the door"; the `time` module, `datetime`'s now and pygame's ticks are read only in
+  `src/glitchygames/clock.py` now). **Done** 2026-12-01 (plans/2026-11-26-ty-checks-the-tests.md,
+  `tests/timing`; the owner's call): `PygameTimer` (`--timer-backend pygame`) takes `get_ticks`
+  and `delay` as `FastTimer` takes `read_counter_ns`/`sleep`, None resolving at call time to
+  `clock.raw_ticks_milliseconds()`/`raw_delay()`; before, it called `pygame.time` through its own
+  `self._pg`, a path the doors scan could not follow. **Still outside:** `SceneManager.__init__`'s
+  pacing fallback `pygame.time.Clock` (allowed by function in `tests/test_engine_doors.py`). Not
+  fenced: `asyncio.sleep` (the package has none today; its async loops wait for the host's tick)
+  and third-party code's own clock reads (tenacity stamps each retry's start with
+  `time.monotonic()`; only its sleep is ours, through `sleep=`).
 
 ## Sprite tags (user request, 2026-11-02)
 
