@@ -572,3 +572,10 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Fixed, no product change and no suppression: the FPS histogram's numbers read through
     `required(re.search(...))`.
   - Checks: 110 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-01, `tests/transitions` 2 -> 0, with the warning guard on
+  (`tests/transitions/conftest.py`; nothing to declare, and a planted undeclared warning failed,
+  so it runs) and off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: the recording surface's `blit` matches
+    pygame's signature (`pygame.typing`'s `Point` and `RectLike`) under `@override`; the recorded
+    area read as a `Rect` through `required()`.
+  - Checks: 41 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
