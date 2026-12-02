@@ -2814,3 +2814,13 @@ the paddle hit reads `getattr(paddle, 'snd', None)`. The fix: declare `snd: Soun
 set it (None without a sound), and read `if self.snd is not None:` with no suppression; check the
 AI introspection list (`ai_introspection.py`, which names `snd`) still reads it. Found while
 bringing `tests/game_objects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
+
+## Shake and RumbleSettings are frozen dataclasses (found 2026-12-01)
+
+`Shake` and `RumbleSettings` (`effects/shake.py`) are frozen standard-library dataclasses checked
+in `__post_init__`, against the rule that data classes are pydantic models (`SpeedUpSettings` and
+`ServeSettings` were converted for the same reason, 2026-11-30). Converting them: frozen
+`BaseModel`s with `ConfigDict(frozen=True, extra='forbid')`, the range checks as after-validators
+keeping their messages (pydantic's `ValidationError` is a `ValueError`), tests that build variants
+with `dataclasses.replace` moved to `model_validate` (which still validates; `model_copy` would
+not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
