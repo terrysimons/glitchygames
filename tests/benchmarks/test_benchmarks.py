@@ -236,8 +236,9 @@ class _BenchmarkWorldSprite(pygame.sprite.DirtySprite):
         super().__init__()
         self.world_x = world_x
         self.world_y = world_y
-        self.image = pygame.Surface((8, 8))
-        self.rect = self.image.get_rect()
+        image = pygame.Surface((8, 8))
+        self.image = image
+        self.rect = image.get_rect()
 
 
 def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):

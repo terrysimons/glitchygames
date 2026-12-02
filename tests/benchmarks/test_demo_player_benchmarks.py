@@ -51,6 +51,7 @@ import pytest
 from glitchygames import clock
 from glitchygames.audio import reserve_inner_game_channels
 from glitchygames.audio.engine import default_channel_partition
+from glitchygames.checks import required
 from glitchygames.demo_player import DemoPlayer, DemoState, poster_frame
 from glitchygames.inner_game import InnerGame, InnerGameState
 from glitchygames.replay.pacer import INNER_FRAME_BUDGET_SECONDS, TickBudget
@@ -189,7 +190,10 @@ def print_lines(
         A function printing its lines to the terminal.
 
     """
-    terminal = request.config.pluginmanager.get_plugin('terminalreporter')
+    terminal = required(
+        request.config.pluginmanager.get_plugin('terminalreporter'),
+        what="pytest's terminal reporter",
+    )
 
     def print_past_the_capture(lines: list[str]) -> None:
         with capsys.disabled():
