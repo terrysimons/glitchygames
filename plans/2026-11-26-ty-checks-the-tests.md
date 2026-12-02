@@ -545,3 +545,9 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     tests declare the records their in-process inner runs log.
   - Checks: 190 passed on dummy and cocoa (this folder's drawing tests ran there);
     `nox -s static-analysis` clean.
+- 2026-12-01, `tests/effects` 3 -> 0, with the warning guard on (`tests/effects/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: shake and rumble variants built with
+    `dataclasses.replace` (which reruns their checks) in place of dict spreads.
+  - Checks: 183 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
