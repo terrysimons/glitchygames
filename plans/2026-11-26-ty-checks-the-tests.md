@@ -551,3 +551,11 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Fixed, no product change and no suppression: shake and rumble variants built with
     `dataclasses.replace` (which reruns their checks) in place of dict spreads.
   - Checks: 183 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-01, `tests/animation` 2 -> 0, with the warning guard on (`tests/animation/conftest.py`)
+  and off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: `region_colors` unpacks each pixel's channels
+    and takes either rect type.
+  - The guard: 3 tests declare the skipped or unparsable transitions and the failing coroutine
+    close they set out to reach.
+  - Checks: 168 passed on dummy and cocoa (this folder's drawing tests ran there);
+    `nox -s static-analysis` clean.
