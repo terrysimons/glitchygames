@@ -559,3 +559,10 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     close they set out to reach.
   - Checks: 168 passed on dummy and cocoa (this folder's drawing tests ran there);
     `nox -s static-analysis` clean.
+- 2026-12-01, `tests/benchmarks` 2 -> 0, with the warning guard on (`tests/benchmarks/conftest.py`;
+  nothing to declare, run normally or timed, and a planted undeclared warning failed, so it runs)
+  and off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: a local image; pytest's terminal reporter read
+    with `required()`.
+  - Checks: 34 passed, 16 skipped on dummy and cocoa; timed (`-n 0 --benchmark-only`) 48 passed;
+    `nox -s static-analysis` clean.
