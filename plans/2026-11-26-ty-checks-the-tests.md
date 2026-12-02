@@ -579,3 +579,11 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     pygame's signature (`pygame.typing`'s `Point` and `RectLike`) under `@override`; the recorded
     area read as a `Rect` through `required()`.
   - Checks: 41 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-01, `tests/api` 1 -> 0, with the warning guard on (`tests/api/conftest.py`) and off
+  ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change: the resize test checks `Image.Resampling.NEAREST`, as the client
+    passes, in place of the old alias behind a suppression.
+  - The guard: 52 tests declare the client's refusals and failures, refused sprite requests and
+    AI provider errors (per case where the records differ; never a temporary path).
+  - Checks: 194 passed on dummy, twice (no test here draws frames); `nox -s static-analysis`
+    clean.
