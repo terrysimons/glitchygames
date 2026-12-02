@@ -43,7 +43,8 @@ ANIMATED_SPRITE = (
     'pixels = """\n#.\n##\n"""\n\n'
     '[[animation.frame]]\nnamespace = "walk"\nframe_index = 1\nframe_interval = 0.75\n'
     'pixels = """\n.#\n##\n"""\n\n'
-    '[[transition]]\nfrom = "walk"\nto = "walk"\n\n'
+    # A complete transition (from, to and when): one missing its when is skipped with a warning
+    '[[transition]]\nfrom = "walk"\nto = "walk"\nwhen = "timer > 1.0"\n\n'
     f'{COLORS_SECTION}'
 )
 
@@ -100,7 +101,9 @@ def save_altered(*, mocker, find: str, replace: str) -> None:
     """Make ``AnimatedSprite.save`` write the sprite's source with ``find`` replaced.
 
     The real writer keeps everything, so a lossy save is injected: the saved file is the
-    original text altered the way a lossy writer would alter it.
+    original text altered the way a lossy writer would alter it. A ``find`` not in the text
+    raises LookupError (not AssertionError, which the checks under test raise): a silent
+    no-op would make the "lossy" save faithful and the test pass for the wrong reason.
     """
     original_text_by_name: dict[str, str] = {}
     real_init = AnimatedSprite.__init__
@@ -114,6 +117,9 @@ def save_altered(*, mocker, find: str, replace: str) -> None:
     def altered_save(self, filename: str, file_format: str = 'toml') -> None:
         del file_format
         text = original_text_by_name[self.remembered_source]
+        if find not in text:
+            message = f'{find!r} is not in {self.remembered_source}: nothing would be altered'
+            raise LookupError(message)
         Path(filename).write_text(text.replace(find, replace), encoding='utf-8')
 
     mocker.patch.object(AnimatedSprite, '__init__', remembering_init)
@@ -621,7 +627,9 @@ class TestTransitions:
         """A writer that drops the [[transition]] sections fails, naming the file."""
         sprite_file = write_sprite(directory=tmp_path, name='walker.toml', text=ANIMATED_SPRITE)
         save_altered(
-            mocker=mocker, find='[[transition]]\nfrom = "walk"\nto = "walk"\n\n', replace=''
+            mocker=mocker,
+            find='[[transition]]\nfrom = "walk"\nto = "walk"\nwhen = "timer > 1.0"\n\n',
+            replace='',
         )
         saved_directory = tmp_path / 'saved'
         saved_directory.mkdir()
