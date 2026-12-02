@@ -6,6 +6,7 @@ import re
 
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext, default_context
 from glitchygames.performance.adaptive_clamping import (
     FPS_HISTORY_MAX_SIZE,
@@ -1063,7 +1064,10 @@ class TestHistogramModes:
         assert len(rows) == 10
         assert '100-199 FPS' in rows[0]
         assert '1000-1100 FPS' in rows[-1]
-        assert [int(re.search(r'FPS\s+(\d+) frames', row).group(1)) for row in rows] == [
+        assert [
+            int(required(re.search(r'FPS\s+(\d+) frames', row), what='a frame count').group(1))
+            for row in rows
+        ] == [
             1,
             0,
             1,
@@ -1142,7 +1146,7 @@ class TestHistogramModes:
         lines = self._printed_lines(mocker)
 
         percentages = [
-            float(re.search(r'\(\s*([\d.]+)%\)', line).group(1))
+            float(required(re.search(r'\(\s*([\d.]+)%\)', line), what='a percentage').group(1))
             for line in lines
             if ' frames (' in line
         ]
