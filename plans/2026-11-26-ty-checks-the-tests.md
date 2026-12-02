@@ -528,3 +528,10 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `NotImplemented` branch). `speed.py` stays at 100%.
   - Checks: 72 passed on dummy (no test here draws frames); every `Speed` user (7421 tests)
     passed; `nox -s static-analysis` clean.
+- 2026-12-01, `tests/fonts` 5 -> 0, with the warning guard on (`tests/fonts/conftest.py`;
+  nothing to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude
+  list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: loaded fonts checked to be freetype before
+    their path or render tuple is read; a declared `QuietTabParent`; the tab font read with
+    `required()`.
+  - Checks: 167 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
