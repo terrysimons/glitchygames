@@ -566,3 +566,9 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     with `required()`.
   - Checks: 34 passed, 16 skipped on dummy and cocoa; timed (`-n 0 --benchmark-only`) 48 passed;
     `nox -s static-analysis` clean.
+- 2026-12-01, `tests/performance` 2 -> 0, with the warning guard on
+  (`tests/performance/conftest.py`; nothing to declare, and a planted undeclared warning failed,
+  so it runs) and off ty's exclude list (the owner's yes; a planted error is reported).
+  - Fixed, no product change and no suppression: the FPS histogram's numbers read through
+    `required(re.search(...))`.
+  - Checks: 110 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
