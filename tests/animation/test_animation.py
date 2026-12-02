@@ -509,6 +509,9 @@ class TestBehaviorScheduler:
         assert scheduler.context.animation_complete is True
         assert scheduler.context.dt == 0.25
 
+    @pytest.mark.expected_log(
+        'ERROR', 'game.animation.scheduler', 'Error closing behavior coroutine'
+    )
     def test_cancel_logs_an_error_raised_while_closing(self, caplog):
         """A behavior whose cleanup raises is still cancelled; the error is logged."""
 
@@ -708,6 +711,9 @@ class TestAnimationStateMachine:
         assert state_machine.current_state == 'running'
         assert state_machine.time_in_state == 0.0
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.animation.state_machine', 'Skipping incomplete transition'
+    )
     @pytest.mark.parametrize(
         'incomplete_transition',
         [
@@ -732,6 +738,11 @@ class TestAnimationStateMachine:
         assert 'Skipping incomplete transition' in caplog.text
         assert state_machine.current_state == 'jumping'
 
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.animation.state_machine',
+        "Failed to parse transition expression 'velocity_x >'",
+    )
     def test_load_from_toml_skips_an_unparsable_expression(self, caplog):
         """A when expression that does not parse is logged and skipped; later ones load."""
         state_machine = AnimationStateMachine(FakeSprite())
