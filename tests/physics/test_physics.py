@@ -5,6 +5,7 @@ from typing import cast
 
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.physics import (
     AccelerationBehavior,
     BoundsConstraint,
@@ -440,7 +441,9 @@ class TestComposability:
             ground_y=1000.0,
             body_height=48.0,
         )
-        accel = body.get_behavior(AccelerationBehavior)
+        accel = required(
+            body.get_behavior(AccelerationBehavior), what="the platformer's acceleration"
+        )
         accel.target_velocity_x = 200.0
 
         for _ in range(60):
