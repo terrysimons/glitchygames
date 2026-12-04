@@ -615,3 +615,21 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     give-up lost a race under load ~107; it now gives up once its stand-in's child exists
     (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md, its recurrence).
   - Checks: 124 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
+- 2026-12-03, this branch's member test folders, each at 0 with the warning guard on, re-included,
+  and `[tool.ty.src]` tidied (the owner's yes): `src/demos/mascot-demo-art/tests` (20 -> 0),
+  `src/demos/mascot-demo/tests` (26), `src/games/drawing-fire/tests` (1),
+  `src/games/paddleslap/tests` (2), `src/games/mr-muncher/tests` (4), `src/demos/dt-demo/tests`
+  (0). The owner scoped it to the members this branch changes; the zombies game, Brave Adventurer,
+  Clockwork Keep and the joystick and sound-board demos stay excluded, by name.
+  - Fixed, no product change and no suppression: pose refusals through `Pose.model_validate`;
+    whole-pixel `pygame.Rect`s for ranges; typed pieces and `WanderBehavior` narrowing; a real
+    PaddleSlap `Game` and real Mr. Muncher level settings in place of stand-ins.
+  - The guard: Mr. Muncher's ~35 "plays without its projector" warnings came from its scene
+    fixtures having no live voice pool (probed: `ValueError`, 0 live channels), unlike a real run;
+    both fixtures give the scene one live voice now, the projector fixture no longer starts a
+    second projector, and only the no-free-voice test declares the warning.
+  - Tidy: all of `tests/` is one `"tests"` include (its 33 entries, `tests/*` and 34 exceptions
+    gone); `src/apps` (only Bitmappy, already checked) needs no lines; exclude names the five
+    members left. Planted errors: reported in each of the six and under `tests/`, not in the
+    zombies tests.
+  - Checks: each folder on dummy and cocoa; `nox -s static-analysis` clean.
