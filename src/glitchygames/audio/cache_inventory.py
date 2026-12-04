@@ -17,7 +17,7 @@ Rules:
    branch with a bumped render version shares the platform cache folder), and removing its files
    would make the two engines recompile everything on every launch.
 4. ``clear`` removes cache folders only: one game's, every game's, or only the stale ones. A
-   game's start clears its own stale versions (``engine._disk_layer``), beside pruning, which
+   game's start clears its own stale versions (``engine._disk_layers``), beside pruning, which
    looks only at the current version's folder.
 4a. The listening WAVs (glitchygames/audio/listening) are listed apart
    (``CacheInventory.listening``: ``<root>/listening/<render version>/``, stale as rule 3

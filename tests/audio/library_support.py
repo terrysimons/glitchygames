@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import wave
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypedDict, Unpack
 
 import numpy as np
 import pygame
@@ -16,6 +16,9 @@ from glitchygames.audio.pitch import Tuning
 from glitchygames.audio.waves import current_wave_registry
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from glitchygames.audio.disk_cache import DiskSoundCache
     from glitchygames.audio.synth import FloatArray
 
 PULSE_INSTRUMENT = Instrument(wave='square', envelope='pluck')
@@ -47,13 +50,20 @@ def float_render(sound: Sound) -> FloatArray:
     return copy.samples_float
 
 
+class LibraryOptions(TypedDict, total=False):
+    """What a test may give a library beyond the usual: absent, the library's own default."""
+
+    is_playing: Callable[[Sound], bool]
+    disk: DiskSoundCache
+    engine_disk: DiskSoundCache
+
+
 def make_library(
     cache=CacheMode.RAM,
     *,
     memory_limit_bytes=256 * 1024 * 1024,
     tuning_source=None,
-    is_playing=None,
-    disk=None,
+    **options: Unpack[LibraryOptions],
 ) -> tuple[SoundLibrary, AudioAccountant]:
     """Build a library over the current context's wave registry.
 
@@ -68,8 +78,7 @@ def make_library(
         waves=current_wave_registry(),
         tuning_source=tuning_source if tuning_source is not None else (lambda: default_tuning),
         memory_limit_bytes=memory_limit_bytes,
-        **({'is_playing': is_playing} if is_playing is not None else {}),
-        **({'disk': disk} if disk is not None else {}),
+        **options,
     )
     return library, accountant
 
