@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
+    ENGINE_CACHE_FOLDER,
     LISTENING_FOLDER,
     SOUND_SUFFIX,
     SOUNDS_FOLDER,
@@ -287,6 +288,37 @@ def clear(
     return ClearReport(
         removed_sounds=sum(folder.sound_count for folder in chosen),
         freed_bytes=sum(folder.size_bytes for folder in chosen),
+    )
+
+
+def keep_newest_engine_versions(*, root: Path | str, render_version: int) -> ClearReport:
+    """Remove the engine folder's render versions but a launch's own and the newest other one.
+
+    The engine folder is shared by games that may carry different engine builds, so a launch does
+    not sweep it as a game sweeps its own folder: two builds alternating then never recompile each
+    other's sounds (the owner, 2026-12-03; plans/2026-12-03-engine-sound-cache.md). A launch never
+    removes its own version, even when newer ones exist.
+
+    Args:
+        root: The cache root, a path or its text.
+        render_version: The launch's own render version.
+
+    Returns:
+        What was removed.
+    """
+    engine_folders = [
+        folder for folder in inventory(root=root).folders if folder.game == ENGINE_CACHE_FOLDER
+    ]
+    others = sorted(
+        (folder for folder in engine_folders if folder.render_version != render_version),
+        key=lambda folder: folder.render_version,
+    )
+    removed = others[:-1]
+    for folder in removed:
+        shutil.rmtree(folder.path, ignore_errors=True)
+    return ClearReport(
+        removed_sounds=sum(folder.sound_count for folder in removed),
+        freed_bytes=sum(folder.size_bytes for folder in removed),
     )
 
 

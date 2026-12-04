@@ -12,8 +12,18 @@ import numpy as np
 import pytest
 
 from glitchygames.audio import cache_inventory, engine
-from glitchygames.audio.cache_inventory import clear, fill, inventory, verify
-from glitchygames.audio.disk_cache import DiskSoundCache, sounds_directory
+from glitchygames.audio.cache_inventory import (
+    clear,
+    fill,
+    inventory,
+    keep_newest_engine_versions,
+    verify,
+)
+from glitchygames.audio.disk_cache import (
+    DiskSoundCache,
+    engine_sounds_directory,
+    sounds_directory,
+)
 
 RATE = 44100
 # The render version these tests take as current, whatever the real one is, so two older ones
@@ -41,6 +51,128 @@ def _write_sounds(root: Path, *, game: str, version: int, count: int, frames: in
             peak=0.5,
             sample_rate=RATE,
         )
+
+
+def _write_engine_sounds(root: Path, *, version: int, count: int) -> Path:
+    """Write ``count`` sounds into the engine folder for a render version, as an engine would.
+
+    Returns:
+        The version's folder.
+    """
+    folder = engine_sounds_directory(root=root, render_version=version)
+    cache = DiskSoundCache(directory=folder, limit_bytes=64 * 1024 * 1024)
+    for index in range(count):
+        cache.write(
+            identity_key=f'{index:02x}' + 'e' * 30,
+            samples_int16=np.zeros(100, dtype=np.int16),
+            peak=0.5,
+            sample_rate=RATE,
+        )
+    return folder
+
+
+def _engine_versions(root: Path) -> set[int]:
+    """Return the engine folder's render versions on disk.
+
+    Returns:
+        The versions.
+    """
+    return {
+        folder.render_version for folder in inventory(root=root).folders if folder.game == 'engine'
+    }
+
+
+def test_a_launch_keeps_its_own_and_the_newest_other_engine_version(tmp_path):
+    """Versions 3, 5 and 6 with 6 running: 5 and 6 stay, 3 goes, its sounds counted."""
+    for version in (3, 5, 6):
+        _write_engine_sounds(tmp_path, version=version, count=2)
+
+    report = keep_newest_engine_versions(root=tmp_path, render_version=6)
+
+    assert _engine_versions(tmp_path) == {5, 6}
+    assert report.removed_sounds == 2
+    assert report.freed_bytes > 0
+
+
+def test_a_launch_on_an_older_version_keeps_its_own(tmp_path):
+    """A game on version 4 beside 6 and 7 keeps its own 4 and the newest other, 7."""
+    for version in (4, 6, 7):
+        _write_engine_sounds(tmp_path, version=version, count=1)
+
+    keep_newest_engine_versions(root=str(tmp_path), render_version=4)
+
+    assert _engine_versions(tmp_path) == {4, 7}
+
+
+def test_a_lone_engine_version_is_kept(tmp_path):
+    """One other version and none of the launch's own: it is the newest other, so it stays."""
+    _write_engine_sounds(tmp_path, version=2, count=1)
+
+    report = keep_newest_engine_versions(root=tmp_path, render_version=5)
+
+    assert _engine_versions(tmp_path) == {2}
+    assert report.removed_sounds == 0
+
+
+def test_keeping_the_engine_versions_never_touches_a_games_folders(tmp_path):
+    """A game's stale folder is the game's own sweep's business."""
+    _write_sounds(tmp_path, game='paddleslap', version=1, count=1)
+    for version in (1, 2, 3):
+        _write_engine_sounds(tmp_path, version=version, count=1)
+
+    keep_newest_engine_versions(root=tmp_path, render_version=3)
+
+    assert sounds_directory(root=tmp_path, game='paddleslap', render_version=1).is_dir()
+
+
+def test_clearing_a_game_leaves_the_engine_folder(tmp_path):
+    """sound-cache-clear --game X leaves the engine's sounds (the owner, 2026-11-29)."""
+    _write_sounds(tmp_path, game='paddleslap', version=CURRENT, count=1)
+    engine_folder = _write_engine_sounds(tmp_path, version=CURRENT, count=1)
+
+    clear(root=tmp_path, game='paddleslap')
+
+    assert engine_folder.is_dir()
+
+
+def test_a_full_clear_removes_the_engine_folder(tmp_path):
+    """A clear of everything takes the engine's folder too, and leaves no empty engine folder."""
+    _write_engine_sounds(tmp_path, version=CURRENT, count=1)
+
+    clear(root=tmp_path)
+
+    assert not (tmp_path / 'engine').exists()
+
+
+def test_a_stale_only_clear_removes_the_engine_folders_older_versions(tmp_path):
+    """An explicit stale-only clear removes the engine folder's older versions, all of them."""
+    for version in (CURRENT - 2, CURRENT - 1, CURRENT):
+        _write_engine_sounds(tmp_path, version=version, count=1)
+
+    clear(root=tmp_path, stale_only=True)
+
+    assert _engine_versions(tmp_path) == {CURRENT}
+
+
+def test_the_inventory_lists_the_engine_folder_as_its_own_entry(tmp_path):
+    """The engine folder is listed beside the games', under its own name."""
+    _write_engine_sounds(tmp_path, version=CURRENT, count=3)
+    _write_sounds(tmp_path, game='paddleslap', version=CURRENT, count=1)
+
+    folders = {folder.game: folder for folder in inventory(root=tmp_path).folders}
+
+    assert set(folders) == {'engine', 'paddleslap'}
+    assert folders['engine'].sound_count == 3
+
+
+def test_verify_checks_the_engine_folders_files(tmp_path):
+    """A damaged engine file is found by a verify of everything and by one of the engine."""
+    folder = _write_engine_sounds(tmp_path, version=CURRENT, count=1)
+    damaged = next(folder.rglob('*.wav'))
+    damaged.write_bytes(b'not a wav')
+
+    assert [file.path for file in verify(root=tmp_path).damaged] == [damaged]
+    assert [file.path for file in verify(root=tmp_path, game='engine').damaged] == [damaged]
 
 
 def test_an_empty_or_missing_root_holds_nothing(tmp_path):
