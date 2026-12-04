@@ -42,6 +42,7 @@ import pytest
 from glitchygames.audio.disk_cache import (
     SOUND_CACHE_ROOT_VARIABLE,
     DiskSoundCache,
+    engine_sounds_directory,
     sounds_directory,
 )
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
@@ -1009,7 +1010,7 @@ def check_sound_migrate(world: World, run: Run) -> None:
 # there and never counted as written in the project
 SOUND_CACHE_FOLDER = 'sound-cache'
 # What a fill writes for the stand-in, which declares no sounds: the CRT power-on's (both
-# backgrounds')
+# backgrounds'), the engine's own, into the engine folder (plans/2026-12-03-engine-sound-cache.md)
 POWER_ON_SOUNDS = 6
 
 
@@ -1104,10 +1105,26 @@ def check_sound_cache_clear(world: World, run: Run) -> None:
     assert len(stand_in_sounds(world)) == 2
 
 
+def engine_folder_sounds(world: World) -> list[Path]:
+    """The engine folder's cache files, for the current render version.
+
+    Returns:
+        Their paths, in order.
+    """
+    folder = engine_sounds_directory(
+        root=sound_cache_root(world), render_version=AUDIO_RENDER_VERSION
+    )
+    return sorted(folder.rglob('*.wav'))
+
+
 def check_sound_cache_fill(world: World, run: Run) -> None:
-    """The stand-in's folder holds the power-on's sounds, compiled ahead of its first launch."""
+    """The power-on's sounds are compiled ahead of the first launch, once, in the engine folder.
+
+    The stand-in declares no sounds of its own, so its own folder holds none.
+    """
     assert run.status == ExitCode.SUCCESS, run.output + run.errors
-    assert len(stand_in_sounds(world)) == POWER_ON_SOUNDS
+    assert len(engine_folder_sounds(world)) == POWER_ON_SOUNDS
+    assert stand_in_sounds(world) == []
     assert f'{PACKAGE}: {POWER_ON_SOUNDS} sounds written' in run.output, run.output
 
 

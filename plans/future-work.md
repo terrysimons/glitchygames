@@ -2755,10 +2755,14 @@ decided, for the day a live game runs inside another:
   `ReplayMidiOutput` has no `abort()`, so a game calling it gets AttributeError in a replay or a
   playback scope. Hand out an output handle: `abort` accepted, `close` closing nothing.
 
-## The engine's own sounds cached once, for every game (the owner, 2026-11-29)
+## ~~The engine's own sounds cached once, for every game~~ (the owner, 2026-11-29)
 
-Designed 2026-12-03: plans/2026-12-03-engine-sound-cache.md (approach, render guard and the
-engine folder's sweep decided; awaiting the owner's approval, then its plan).
+**Done** 2026-12-04 (`feature/mascot-demo`): design plans/2026-12-03-engine-sound-cache.md, plan
+plans/2026-12-03-engine-sound-cache-implementation.md. The engine's own sounds live once in
+`<root>/engine/sounds/<render version>/` (8 MB limit; a launch keeps its own version and the
+newest other), read and written through a second disk cache; `fill` and the tools know the
+folder; tests/audio/test_engine_sound_renders.py fails a render change until
+`AUDIO_RENDER_VERSION` is bumped. The record below is the to-do as it stood.
 
 The owner: what the engine owns is cached once and reused, so later runs and other games never
 compile shared sounds again at boot; the CRT power-on's are the first, not the only ones (UI,

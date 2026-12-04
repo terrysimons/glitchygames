@@ -5,11 +5,13 @@ plans/2026-11-14-sound-cache-on-first-use.md, decision 8: the logic is ``audio.c
 and print what it says. Each is a registry tool, so both forms exist:
 
 - ``<game> --sound-cache-<action>`` works on that game's own folder: its package
-  (``identity.game_package``) and, for ``fill``, its declared sounds (``Scene.SOUNDS``).
+  (``identity.game_package``) and, for ``fill``, its declared sounds (``Scene.SOUNDS``); ``fill``
+  also writes the engine's own sounds once into the engine folder (``disk_cache`` rule 1), which
+  a game's ``clear`` leaves.
 - ``glitchygames sound-cache-<action> --game GAME`` runs each named game that way, as a child.
 - ``glitchygames sound-cache-<action>`` with no game: ``list``, ``size``, ``verify`` and
-  ``clear`` work on the whole cache root (every game's folders, stale versions and ``no-game``
-  included); ``fill`` needs each game's sounds, so it runs the project's
+  ``clear`` work on the whole cache root (every game's folders, the engine folder, stale
+  versions and ``no-game`` included); ``fill`` needs each game's sounds, so it runs the project's
   ``[tool.glitchygames] games``, each as a child.
 
 The root is ``GLITCHYGAMES_SOUND_CACHE_ROOT``'s (``disk_cache.sound_cache_root``; children inherit

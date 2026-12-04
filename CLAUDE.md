@@ -220,7 +220,7 @@ git, a git archive, or a build stamp; held by every recorded run.
   (`<root>/<game package>/sounds/<render version>/`), read back on later launches; a read writes
   nothing. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform cache folder;
   empty: no disk layer, which the test harness sets; a test wanting the disk uses the
-  `disk_sound_cache` fixture). Compiled samples are shared process-wide (`ENGINE_SOUND_CACHE`).
+  `disk_sound_cache` fixture). The engine's own sounds are kept once, in `<root>/engine/sounds/`.
   Cache operations are one API, `audio/cache_inventory.py` (`inventory`, `clear`, `verify`,
   `fill`); the `sound-cache-{list,size,verify,clear,fill}` tools only call it. The listening
   WAVs (every instrument's range, the pipe demos and tunes) are `audio/listening/`, rendered by
@@ -241,8 +241,8 @@ screenshots or traces. Scenes and sprites may add `debug_draw(surface, camera)`.
 default TV test pattern (or channel 3), never black, because black can't be told from "nothing
 rendered". Scenes that want black set `background_color` explicitly. The CRT power-on sequence
 (`crt_power_on.py`, sound in `crt_power_on_sound.py`) plays before every game, skipped on the
-dummy driver and before replays/recordings; its sounds compile once per process
-(`ENGINE_SOUND_CACHE`).
+dummy driver and before replays/recordings; its sounds compile once per machine (the disk
+cache's engine folder, guarded by tests/audio/test_engine_sound_renders.py; `ENGINE_SOUND_CACHE`).
 
 **Pixel snapping** (`pixel_snap.py`): `Scene.PIXEL_SNAP_MODE`, per-sprite `pixel_snap_mode`.
 
