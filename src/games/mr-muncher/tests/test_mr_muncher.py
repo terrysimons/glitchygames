@@ -135,6 +135,9 @@ def scene(save_directory):
     """
     reset_streams(seed=TEST_SEED)
     level = MrMuncherScene(options={'input_mode': 'joystick'})
+    # One live voice, as a real run's pool has: the projector starts when play does (a test of
+    # running without one empties it itself)
+    level.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
     yield level
     # The game never ends here (SceneManager.terminate releases them in a real run), so the
     # projector a test started, or stopped with a fade no frame finishes, is released, as the
@@ -371,7 +374,6 @@ class TestStartingALevel:
         assert again._saved_high_scores() == [{'score': 7777, 'level': 2}]
 
     def test_play_starts_the_projector(self, scene):
-        scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
         _tick(scene, seconds=scene.ready_seconds + FRAME_SECONDS)
         assert scene.projector is not None
         assert scene.projector.is_playing
@@ -403,6 +405,11 @@ class TestStartingALevel:
             assert projector.is_playing
             assert not projector.is_paused
 
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game',
+        'No live voice or audio available; Mr. Muncher plays without its projector',
+    )
     def test_without_a_free_voice_it_plays_without_its_projector(self, scene, caplog):
         scene.scene_manager._live_audio = LiveAudio(channel_indices=())
         _tick(scene, seconds=scene.ready_seconds + FRAME_SECONDS)
@@ -826,8 +833,7 @@ class TestProjector:
 
     @pytest.fixture
     def projector_scene(self, playing):
-        playing.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
-        playing._start_projector()
+        # Play started the projector on the scene fixture's live voice
         assert playing.projector is not None
         return playing
 
@@ -1236,6 +1242,16 @@ def test_the_projector_is_heard_at_its_chosen_volume_when_centred():
     assert right == pytest.approx(left)
 
 
+@pytest.mark.expected_log(
+    'ERROR',
+    'glitchygames.state.high_scores',
+    'High score not saved, the saved table was left as it is: The high_scores save holds an inv',
+)
+@pytest.mark.expected_log(
+    'ERROR',
+    'glitchygames.state.high_scores',
+    'The saved high scores are refused, the best is 0 for now: The high_scores save holds an in',
+)
 def test_a_refused_high_score_table_still_starts_the_game_and_shows_this_score(caplog):
     """Refused (the default): the best is 0 at start, no save at the end, this game is shown."""
     saves = saves_holding({'scores': [{'score': 50, 'level': 1}, {'score': 40, 'lvl': 2}]})
