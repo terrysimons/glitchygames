@@ -128,6 +128,8 @@ SAMPLE_POINT = (8, 100)
 STAND_IN_SIZE = (320, 240)
 # The frame stream token's length (compare.FRAME_STREAM_TOKEN_LENGTH), for parametrize ids
 FRAME_STREAM_TOKEN_LENGTH_FOR_TESTS = 32
+# How long a stand-in child may take to stream its frame and end, however loaded the machine
+CHILD_ENDS_WITHIN_SECONDS = 60.0
 # How long the end-to-end children may run
 CHILD_TIMEOUT_SECONDS = 120.0
 # Every frame time of a recording the watched replays present: exactly one paced frame, so the
@@ -1765,11 +1767,15 @@ def test_frames_that_will_be_dropped_are_not_decoded(color_game, mocker):
 STALLING_CHILD = """\
 import socket, sys, time
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
-connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
+connection = socket.socket()
+# Room for the whole message, so one send hands it all to the system at once: by the time the
+# token is read, the frame is there too, however late the child is scheduled after (the read
+# timeout starts at the token)
+connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+connection.connect(('127.0.0.1', int(port)))
 # One frame (frame 0) at NEW's size, then nothing more, never closing
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240)))
-connection.sendall(bytes(320 * 240 * 3))
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240))
+connection.sendall(token.encode('ascii') + header + bytes(320 * 240 * 3))
 time.sleep(60)
 """
 
@@ -1777,9 +1783,10 @@ OVERSIZED_CHILD = """\
 import socket, sys, time
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
 connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
-# A header claiming a 1000x1000 frame (not NEW's 320x240), and no pixels
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 1000, 1000)))
+# A header claiming a 1000x1000 frame (not NEW's 320x240), and no pixels: sent with the token in
+# one send, so it is there when the token is read (the read timeout starts at the token)
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 1000, 1000))
+connection.sendall(token.encode('ascii') + header)
 time.sleep(60)
 """
 
@@ -1943,40 +1950,59 @@ def test_sizes_that_cannot_be_compared_are_warned_about(color_game, tmp_path, ca
 
 # A child that connects late (after the test's stranger), streams one frame at NEW's size and
 # ends at once: it has ended before the stranger's token wait does
-QUICK_CHILD = """\
-import socket, sys, time
-time.sleep(0.3)
+def quick_child_after(go: Path) -> str:
+    """Return a child that waits for ``go`` to exist, then streams frame 0 and ends.
+
+    Returns:
+        The child's Python source.
+
+    """
+    return f"""\
+import pathlib, socket, sys, time
+go = pathlib.Path({str(go)!r})
+while not go.exists():
+    time.sleep(0.01)
 port, token = sys.argv[sys.argv.index('--replay-frame-stream') + 1].split(':')
-connection = socket.create_connection(('127.0.0.1', int(port)))
-connection.sendall(token.encode('ascii'))
-connection.sendall(b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240)))
-connection.sendall(bytes(320 * 240 * 3))
+connection = socket.socket()
+# Room for the whole frame, so it is handed to the system and the child can end before anyone
+# accepts the connection
+connection.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 1 << 20)
+connection.connect(('127.0.0.1', int(port)))
+header = b''.join(number.to_bytes(4, 'little') for number in (0, 320, 240))
+connection.sendall(token.encode('ascii') + header + bytes(320 * 240 * 3))
 connection.close()
 """
 
 
 @pytest.mark.expected_log('WARNING', 'game.replay', 'Comparing with')
 def test_a_silent_connection_that_stays_open_is_refused_after_the_token_wait(
-    color_game, mocker, caplog
+    color_game, mocker, caplog, tmp_path
 ):
     """A connection sending nothing, never closing, is refused once its wait ends; then the child.
 
-    The child connected and ended during that wait: its connection, still waiting to be
-    accepted, is read all the same (an ended child is not one that never connected).
+    The child connected and ended while that connection waited first in line: its connection,
+    still waiting to be accepted, is read all the same (an ended child is not one that never
+    connected). The order is made, not hoped for: the child connects only once the stranger has,
+    and the onion skin starts accepting only once the child has ended (a 0.3-second head start and
+    a 2-second wait could lose to a slow start under load).
     """
-    mocker.patch.object(compare, 'TOKEN_TIMEOUT_SECONDS', 2.0)
+    mocker.patch.object(compare, 'TOKEN_TIMEOUT_SECONDS', 0.5)
+    go = tmp_path / 'go'
     onion_skin = OnionSkin(
         old_path=color_game.old,
         alpha_percent=DEFAULT_COMPARE_ALPHA_PERCENT,
-        game_command=[sys.executable, '-c', QUICK_CHILD],
+        game_command=[sys.executable, '-c', quick_child_after(go)],
         pause_at_frame=None,
     )
     try:
         onion_skin.begin()
         address = onion_skin.command[onion_skin.command.index('--replay-frame-stream') + 1]
         port, _ = address.split(':')
-        # Connects before the child (which waits first), and stays open, silent
+        # First in line, and stays open, silent
         with socket.create_connection((compare.FRAME_STREAM_HOST, int(port))):
+            go.touch()
+            process = required(onion_skin.process, what="the onion skin's child")
+            process.wait(timeout=CHILD_ENDS_WITHIN_SECONDS)
             onion_skin.draw(surface=surface_of(color=NEW_RED), frame_index=0)
     finally:
         onion_skin.stop()

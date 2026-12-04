@@ -68,9 +68,15 @@ grace and timeout each test uses against the time the stop took, and keep the lo
     event (`tests/test_ai_link.py` 256, 318, 357), game time rather than the wall clock (instant
     replay, the zombies title's idle), or a planted thread that outlives the grace
     (`tests/test_leaked_state_guard.py` 304).
-  - 3 share the race, all in `tests/replay/tools/test_compare_trace.py`, none seen failing:
-    1822 (`CHILD_READ_TIMEOUT_SECONDS` 0.5: the stalling child's first frame) and 1792 (the
-    oversized child's header) lose only if the child is paused half a second between connecting
-    and sending; 1967 (`TOKEN_TIMEOUT_SECONDS` 2.0) needs the quick child (0.3 s sleep) to connect
-    within the stranger's token wait, and past it would likely still pass while no longer testing
-    its claim (a child that connected and ended during the wait is read).
+  - 3 shared the race, all in `tests/replay/tools/test_compare_trace.py`, none seen failing:
+    the stalling child's first frame and the oversized child's header were read under a 0.5 s
+    timeout that starts at the token, so a child paused between its token and its data lost (a
+    planted 1-second pause failed both); the quick child had to connect within the stranger's
+    2-second token wait, and past it the test would have passed without testing its claim.
+  - **Fixed** (2026-12-03, the owner's call: all three): the stalling and oversized children send
+    token and data in one send, with a send buffer that holds it all, so the data is there when
+    the token is read; the quick child waits for a go-file the test creates once its stranger has
+    connected, and the test waits for the child to end before the onion skin accepts anything,
+    so the order is made, not hoped for. Planted slow children (1 s before connecting, a 3 s slow
+    start) pass; a planted product defect (giving up on an ended child before reading its waiting
+    connection) still fails the third test.
