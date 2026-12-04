@@ -181,8 +181,14 @@ def test_member_tests_get_the_tests_relaxations(member):
     # src/games/*/tests/**/*.py: one glob per layer (games, demos, apps)
     layer = repository_path(member.directory.parent)
     assert per_file_ignores[f'{layer}/*/tests/**/*.py'] == per_file_ignores['tests/**/*.py']
-    # ty leaves tests out (it misreads mocker.patch), a member's as tests/ (pre-flight C12)
-    assert f'{layer}/*/tests' in root_pyproject()['tool']['ty']['src']['exclude']
+    # ty checks a member's tests as it checks tests/: the member's path, which holds them, is
+    # included, and only a folder still on the way to zero findings is excluded, by name
+    # (plans/2026-11-26-ty-checks-the-tests.md; pre-flight C12 left all tests out because ty
+    # misread mocker.patch, which it no longer does)
+    ty_source = root_pyproject()['tool']['ty']['src']
+    assert 'tests' in ty_source['include']
+    assert repository_path(member.directory) in ty_source['include']
+    assert f'{layer}/*/tests' not in ty_source['exclude']
 
     environments = pyright_configuration()['executionEnvironments']
     roots = [environment['root'] for environment in environments]
@@ -207,6 +213,17 @@ def test_member_tests_get_the_tests_relaxations(member):
         # A src layout's packages are not at the member's root, where pyright looks first
         if import_root != member.directory:
             assert repository_path(import_root) in member_extra_paths
+
+
+def test_ty_excludes_only_member_tests_not_yet_checked():
+    """The ty exclude list names whole member test folders (and tool folders), nothing stale.
+
+    Each is a member's tests on the way to zero findings (plans/2026-11-26-ty-checks-the-tests.md);
+    one that reaches it comes off the list, so a name here must still be a member's tests.
+    """
+    member_tests = {repository_path(member.tests_directory) for member in MEMBERS}
+    excluded = set(root_pyproject()['tool']['ty']['src']['exclude']) - {'.venv', '.nox'}
+    assert excluded <= member_tests, sorted(excluded - member_tests)
 
 
 @pytest.mark.parametrize('member', MEMBERS, ids=member_name)
