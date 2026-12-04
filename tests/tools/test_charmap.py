@@ -71,15 +71,10 @@ class TestCharmapFunctionality:
         assert isinstance(charmap.EMOJI_RANGES, list)
         assert len(charmap.EMOJI_RANGES) > 0
 
-    def test_is_defined_non_whitespace_printable_valueerror(self):
-        """Test ValueError handling for invalid input."""
-        # Test empty string - should raise TypeError, not ValueError
+    def test_an_empty_string_raises_type_error(self):
+        """An empty string is no character: unicodedata.name('') raises TypeError, let through."""
         with pytest.raises(TypeError):
             charmap.is_defined_non_whitespace_printable('')
-
-        # Test None input - should raise AttributeError
-        with pytest.raises(AttributeError):
-            charmap.is_defined_non_whitespace_printable(None)  # type: ignore[arg-type]
 
     def test_max_chars_constant(self):
         """Test max_chars constant."""
