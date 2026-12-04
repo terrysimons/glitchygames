@@ -230,10 +230,13 @@ def light_key(*, light_set: LightSet, sprite: AnimatedSprite) -> tuple[object, .
     """
     return lights_for_sprite(
         light_set=light_set,
-        sprite_world_x=sprite.rect.x,
-        sprite_world_y=sprite.rect.y,
+        sprite_world_x=int(sprite.rect.x),
+        sprite_world_y=int(sprite.rect.y),
         scale=sprite.scale,
-        sprite_size=(sprite.rect.width // sprite.scale, sprite.rect.height // sprite.scale),
+        sprite_size=(
+            int(sprite.rect.width) // sprite.scale,
+            int(sprite.rect.height) // sprite.scale,
+        ),
     ).key()
 
 
@@ -429,9 +432,11 @@ def test_each_firefly_wanders_independently() -> None:
 
     assert [frame[1:] for frame in flying] == [frame[1:] for frame in one_still]
     assert {frame[0] for frame in one_still} == {one_still[0][0]}
-    assert len({each.body.behaviors[0].stream_name for each in scene.fireflies[1:]}) == (
-        DEFAULT_FIREFLIES - 1
-    )
+    wanders = [each.body.behaviors[0] for each in scene.fireflies[1:]]
+    assert all(isinstance(wander, WanderBehavior) for wander in wanders)
+    assert len({
+        wander.stream_name for wander in wanders if isinstance(wander, WanderBehavior)
+    }) == (DEFAULT_FIREFLIES - 1)
     assert [wander_stream_name(index=index) for index in range(2)] == [
         'mascot_demo.firefly.0.wander',
         'mascot_demo.firefly.1.wander',

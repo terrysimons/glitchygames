@@ -11,6 +11,8 @@ The owl keeps its controls and its edge limits.
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pygame
 import pytest
 
@@ -30,6 +32,9 @@ from mascot_demo.forest import (
     ForestPieceSprite,
     UnknownForestPieceError,
 )
+
+if TYPE_CHECKING:
+    from glitchygames.sprites import AnimatedSprite
 
 # The owl's figure is this many native pixels a side, centered in its frame (the demo's spec)
 FIGURE_NATIVE_SIZE = 32
@@ -206,7 +211,7 @@ def layer_of(scene: mascot_demo.Game, sprite: pygame.sprite.Sprite) -> int:
     return scene.all_sprites.get_layer_of_sprite(sprite)
 
 
-def front_pixel_point(front: pygame.sprite.Sprite, behind: pygame.sprite.Sprite) -> tuple[int, int]:
+def front_pixel_point(front: AnimatedSprite, behind: AnimatedSprite) -> tuple[int, int]:
     """Return a screen point where both sprites draw an opaque pixel, of different colors.
 
     Returns:
@@ -216,7 +221,7 @@ def front_pixel_point(front: pygame.sprite.Sprite, behind: pygame.sprite.Sprite)
         AssertionError: If there is no such point (the test could not check the order).
 
     """
-    overlap = front.rect.clip(behind.rect)
+    overlap = pygame.Rect(front.rect.clip(behind.rect))
     for y_position in range(overlap.top, overlap.bottom):
         for x_position in range(overlap.left, overlap.right):
             front_pixel = front.image.get_at((x_position - front.rect.x, y_position - front.rect.y))

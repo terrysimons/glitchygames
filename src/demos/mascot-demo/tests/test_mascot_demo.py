@@ -20,6 +20,7 @@ import pygame
 import pytest
 
 import mascot_demo
+from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import current_context
@@ -981,16 +982,18 @@ def test_the_screen_shows_the_owl_pixels_and_the_name(scene: mascot_demo.Game) -
     scene.render(scene.screen)
 
     owl = scene.active_owl
+    # The owl is drawn at whole pixels: its rect as a Rect
+    owl_rect = pygame.Rect(owl.rect)
     sampled = 0
-    for x_position in range(0, owl.rect.width, 7):
-        for y_position in range(0, owl.rect.height, 7):
+    for x_position in range(0, owl_rect.width, 7):
+        for y_position in range(0, owl_rect.height, 7):
             pixel = owl.image.get_at((x_position, y_position))
             if pixel.a == 255:
-                shown = scene.screen.get_at((owl.rect.x + x_position, owl.rect.y + y_position))
+                shown = scene.screen.get_at((owl_rect.x + x_position, owl_rect.y + y_position))
                 assert tuple(shown)[:3] == tuple(pixel)[:3]
                 sampled += 1
     assert sampled > 20
-    name_area = scene.name_line.rect
+    name_area = pygame.Rect(scene.name_line.rect)
     assert any(
         tuple(scene.screen.get_at((x_position, y_position)))[:3] != GUNMETAL_BLUE
         for x_position in range(name_area.left, name_area.right)
@@ -1034,7 +1037,7 @@ def test_the_background_behind_the_forest_is_gunmetal_blue(scene: mascot_demo.Ga
     test_mascot_demo_forest.py checks that no edge shows the background), so the color is read
     from the scene, not from the screen.
     """
-    assert tuple(scene.background_color)[:3] == GUNMETAL_BLUE
+    assert tuple(required(scene.background_color, what='the background color'))[:3] == GUNMETAL_BLUE
 
 
 @pytest.mark.draws_frames
@@ -1220,7 +1223,7 @@ def test_no_name_covers_its_owl(scene_on_any_window: mascot_demo.Game) -> None:
     scene = scene_on_any_window
     for _ in OWL_NAMES:
         owl = scene.active_owl
-        overlap = owl.rect.clip(scene.name_line.rect)
+        overlap = pygame.Rect(owl.rect.clip(scene.name_line.rect))
         covered = [
             (x_position, y_position)
             for x_position in range(overlap.left, overlap.right)

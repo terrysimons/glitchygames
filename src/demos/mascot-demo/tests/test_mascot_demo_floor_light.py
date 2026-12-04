@@ -26,6 +26,7 @@ import pygame
 import pytest
 
 import mascot_demo
+from glitchygames.checks import required
 from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -835,7 +836,8 @@ def test_a_flying_firefly_never_misses_the_pool_cache_once_each_level_is_pooled(
     assert patch.lighting.pools is FOREST_LIGHT_POOL_SETTINGS
     # No lit frame of the patch's size was ever put in the lit-frame cache (each key begins with
     # the lights' key, which begins with the frame's size)
-    patch_size = ('size', *patch.get_current_frame().read_only_image.get_size())
+    frame = required(patch.get_current_frame(), what="the patch's frame")
+    patch_size = ('size', *frame.read_only_image.get_size())
     assert len(LIT_FRAME_CACHE) > 0
     lights_keys = [cast('tuple[object, ...]', key[0]) for key in LIT_FRAME_CACHE._values]
     assert all(lights_key[0] != patch_size for lights_key in lights_keys)
@@ -853,9 +855,8 @@ def firefly_pool_reach(scene: mascot_demo.Game) -> float:
     """
     patch = the_patch(scene)
     assert patch.lighting is not None
-    lights = patch.lighting.lights_for(
-        sprite_size=patch.get_current_frame().read_only_image.get_size(), flipped=False
-    )
+    frame = required(patch.get_current_frame(), what="the patch's frame")
+    lights = patch.lighting.lights_for(sprite_size=frame.read_only_image.get_size(), flipped=False)
     light = lights.points[0]
     identity = point_identity(light=light, steps=lights.steps)
     return light_pool_reach(

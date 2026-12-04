@@ -274,7 +274,7 @@ def lit_to_unlit(piece: AnimatedSprite) -> float:
     return float(drawn[mask].sum() / stored[mask].sum())
 
 
-def put_firefly_beside(scene: mascot_demo.Game, piece: AnimatedSprite) -> None:
+def put_firefly_beside(scene: mascot_demo.Game, piece: ForestPieceSprite) -> None:
     """Move the firefly's body just left of a piece's center and hold it there (no flight).
 
     Its left half then faces the light.
