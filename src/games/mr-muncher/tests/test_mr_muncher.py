@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import logging
 import os
-import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -20,6 +19,7 @@ import pytest
 import mr_muncher
 from glitchygames.audio.live import LiveAudio
 from glitchygames.camera import Camera2D
+from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import (
     ControllerAxisEvent,
@@ -81,6 +81,7 @@ from mr_muncher.game import (
     Phase,
     maze_geometry,
 )
+from mr_muncher.levels import settings_for_level
 from mr_muncher.maze import Direction, build_maze
 from tests.state.recording_saves import saves_holding
 
@@ -934,9 +935,9 @@ class TestGameOverScreen:
         screen = self._screen(final_score=500, best=900)
         screen.scene_manager.switch_to_scene(screen)
         getattr(screen, handler)(HashableEvent(event_type, instance_id=0, joy=0, button=button))
-        active = screen.scene_manager.active_scene
+        active = required(screen.scene_manager.active_scene, what='the active scene')
         assert isinstance(active, MrMuncherScene) is restarts
-        active.render(active.screen)
+        active.render(required(active.screen, what="the scene's screen"))
 
 
 class TestWholeGames:
@@ -1240,7 +1241,7 @@ def test_a_refused_high_score_table_still_starts_the_game_and_shows_this_score(c
     saves = saves_holding({'scores': [{'score': 50, 'level': 1}, {'score': 40, 'lvl': 2}]})
     scene = object.__new__(mr_muncher_game.MrMuncherScene)
     scene.saves, scene.options, scene.score = saves, {}, 70
-    scene.settings = types.SimpleNamespace(level=5)
+    scene.settings = settings_for_level(5)
 
     with caplog.at_level(logging.ERROR, logger='glitchygames.state.high_scores'):
         best = scene._best_saved_score()

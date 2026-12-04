@@ -100,10 +100,13 @@ def pixels_of(surface: pygame.Surface) -> list[tuple[int, int, int]]:
     """Read a one-row surface's RGB pixels.
 
     Returns:
-        The pixels' colours.
+        The pixels' colors.
 
     """
-    return [tuple(surface.get_at((x, 0)))[:3] for x in range(surface.get_width())]
+    return [
+        (color.r, color.g, color.b)
+        for color in (surface.get_at((x, 0)) for x in range(surface.get_width()))
+    ]
 
 
 def test_a_scheme_recolors_each_part_by_its_role(swatch_set, surface):
