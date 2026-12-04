@@ -2757,6 +2757,9 @@ decided, for the day a live game runs inside another:
 
 ## The engine's own sounds cached once, for every game (the owner, 2026-11-29)
 
+Designed 2026-12-03: plans/2026-12-03-engine-sound-cache.md (approach, render guard and the
+engine folder's sweep decided; awaiting the owner's approval, then its plan).
+
 The owner: what the engine owns is cached once and reused, so later runs and other games never
 compile shared sounds again at boot; the CRT power-on's are the first, not the only ones (UI,
 pause screen, transitions, the console as the engine gains sounds). Today the disk cache keeps
