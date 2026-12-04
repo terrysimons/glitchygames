@@ -605,3 +605,13 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Checks: 139 passed on dummy (no test here draws frames); timing, engine, clock, doors and
     process-state tests (927) passed; `timing.py` and `clock.py` at 100%; `nox -s
     static-analysis` clean.
+- 2026-12-03, `tests/tools` 1 -> 0, with the warning guard on (`tests/tools/conftest.py`; nothing
+  to declare, and a planted undeclared warning failed, so it runs) and off ty's exclude list (the
+  owner's yes; a planted error is reported). With it, every folder of `tests/` is under ty
+  (checked across all of `tests/`); the members' test folders (`src/*/*/tests`) are still excluded.
+  - The owner's answer: a test half passing `None` (Python's own `AttributeError`, no charmap code)
+    removed; the empty-string half kept and renamed. `charmap.py` stays at 100%.
+  - Also, from the whole-suite run after `tests/timing`: the orphan reproducer test's 5-second
+    give-up lost a race under load ~107; it now gives up once its stand-in's child exists
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md, its recurrence).
+  - Checks: 124 passed on dummy (no test here draws frames); `nox -s static-analysis` clean.
