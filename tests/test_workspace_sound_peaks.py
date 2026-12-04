@@ -28,6 +28,7 @@ from glitchygames.audio.disk_cache import (
     DiskSoundCache,
 )
 from glitchygames.audio.engine import AudioEngine
+from glitchygames.audio.engine_sounds import engine_sound_requests
 from glitchygames.audio.render import FULL_SCALE
 from glitchygames.audio.voices import ChannelPartition
 from glitchygames.backgrounds import BackgroundPattern
@@ -74,8 +75,13 @@ def test_no_shipped_sound_peaks_above_full_scale(tmp_path, monkeypatch):
 
     assert status == ExitCode.SUCCESS
     files = sorted(tmp_path.rglob(f'*{SOUND_SUFFIX}'))
-    # Every game compiles at least the CRT power-on's sounds: a fill that measured nothing fails
-    assert len({path.relative_to(tmp_path).parts[0] for path in files}) == len(_project_games())
+    # The engine's own sounds are kept once, in the engine folder, for every game (a fill that
+    # measured nothing fails); a game's folder holds only its own sounds, so a game with none has
+    # no folder (plans/2026-12-03-engine-sound-cache.md)
+    engine_files = [path for path in files if path.relative_to(tmp_path).parts[0] == 'engine']
+    assert len(engine_files) == len(engine_sound_requests())
+    game_folders = {path.relative_to(tmp_path).parts[0] for path in files} - {'engine'}
+    assert len(game_folders) <= len(_project_games())
     clipping = {
         str(path.relative_to(tmp_path)): peak
         for path in files

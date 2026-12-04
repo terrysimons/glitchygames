@@ -51,10 +51,12 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
     ENGINE_CACHE_FOLDER,
+    ENGINE_DISK_CACHE_LIMIT_BYTES,
     LISTENING_FOLDER,
     SOUND_SUFFIX,
     SOUNDS_FOLDER,
     DiskSoundCache,
+    engine_sounds_directory,
     file_problem,
     sounds_directory,
 )
@@ -369,7 +371,10 @@ def verify(*, root: Path | str, game: str | None = None) -> VerifyReport:
 
 
 def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> FillReport:
-    """Put a game's sounds, and the CRT power-on's, in its folder ahead of time (rule 6).
+    """Put a game's sounds in its folder, and the engine's own in the engine folder, ahead of time.
+
+    Rule 6. The engine's own sounds (``engine_sounds.engine_sound_requests``) are kept once for
+    every game (plans/2026-12-03-engine-sound-cache.md): a second game's fill finds them kept.
 
     Args:
         root: The cache root, a path or its text.
@@ -380,29 +385,24 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
         What was written, already kept and skipped.
     """
     from glitchygames.audio.engine import AudioEngine
+    from glitchygames.audio.engine_sounds import engine_sound_requests
     from glitchygames.audio.library import CacheMode
     from glitchygames.audio.voices import ChannelPartition
-    from glitchygames.backgrounds import BackgroundPattern
-    from glitchygames.crt_power_on_sound import crt_sound_schedule
 
     root = Path(root)
     folder = sounds_directory(root=root, game=game_name, render_version=AUDIO_RENDER_VERSION)
-    kept_before = {path.stem for path in folder.rglob(f'*{SOUND_SUFFIX}')}
+    engine_folder = engine_sounds_directory(root=root, render_version=AUDIO_RENDER_VERSION)
+    kept_before = _kept_keys(folder, engine_folder)
     audio = AudioEngine(
         partition=ChannelPartition(live=(), library=(), legacy_count=0),
         cache=CacheMode.DISK,
         game_name=game_name,
         disk_root=root,
     )
-    power_on = {
-        crt_sound.name: crt_sound
-        for background in BackgroundPattern
-        for crt_sound in crt_sound_schedule(background=background)
-    }
     requested = [
         *(
-            audio.engine_sound(crt_sound.instrument, pitch=crt_sound.pitch, length=crt_sound.length)
-            for crt_sound in power_on.values()
+            audio.engine_sound(request.instrument, pitch=request.pitch, length=request.length)
+            for request in engine_sound_requests()
         ),
         *(audio.sound(source) for source in sounds),
     ]
@@ -411,8 +411,11 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
         for sound in requested
         if not sound.is_live and sound.recorded_file is None
     }
-    disk = DiskSoundCache(directory=folder, limit_bytes=DISK_CACHE_LIMIT_BYTES)
+    game_disk = DiskSoundCache(directory=folder, limit_bytes=DISK_CACHE_LIMIT_BYTES)
+    engine_disk = DiskSoundCache(directory=engine_folder, limit_bytes=ENGINE_DISK_CACHE_LIMIT_BYTES)
     for key, sound in cacheable.items():
+        # What the process store already held was not written by its request: write it here
+        disk = engine_disk if sound.is_engine_sound else game_disk
         if disk.path_for(identity_key=key).exists() or sound.samples_int16 is None:
             continue
         disk.write(
@@ -422,7 +425,7 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
             sample_rate=sound.sample_rate,
         )
     # Counted from the folder, not from what was meant to be written
-    kept_after = {path.stem for path in folder.rglob(f'*{SOUND_SUFFIX}')}
+    kept_after = _kept_keys(folder, engine_folder)
     already_kept = len(kept_before & cacheable.keys())
     return FillReport(
         folder=folder,
@@ -430,6 +433,15 @@ def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> 
         already_kept=already_kept,
         skipped=len({sound.identity_key for sound in requested}) - len(cacheable),
     )
+
+
+def _kept_keys(*folders: Path) -> set[str]:
+    """Return the identity keys of the sounds kept in some folders.
+
+    Returns:
+        The keys.
+    """
+    return {path.stem for folder in folders for path in folder.rglob(f'*{SOUND_SUFFIX}')}
 
 
 def _child_folders(folder: Path) -> list[Path]:

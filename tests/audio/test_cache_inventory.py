@@ -528,8 +528,11 @@ def _declared_sounds():
 POWER_ON_SOUNDS = 6
 
 
-def test_fill_writes_a_games_sounds_and_the_power_ons_into_its_folder(tmp_path):
-    """So even a first launch reads every sound (the slow machine's first-launch stall)."""
+def test_fill_writes_a_games_sounds_into_its_folder_and_the_power_ons_into_the_engines(tmp_path):
+    """So even a first launch reads every sound (the slow machine's first-launch stall).
+
+    The CRT power-on's are the engine's own: kept once, in the engine folder, for every game.
+    """
     from glitchygames.audio.library import ENGINE_SOUND_CACHE
 
     ENGINE_SOUND_CACHE.clear()
@@ -539,7 +542,9 @@ def test_fill_writes_a_games_sounds_and_the_power_ons_into_its_folder(tmp_path):
     folder = sounds_directory(root=tmp_path, game='clockwork_keep', render_version=CURRENT)
     assert report.folder == folder
     assert (report.written, report.already_kept, report.skipped) == (2 + POWER_ON_SOUNDS, 0, 2)
-    assert len(list(folder.rglob('*.wav'))) == 2 + POWER_ON_SOUNDS
+    assert len(list(folder.rglob('*.wav'))) == 2
+    engine_folder = engine_sounds_directory(root=tmp_path, render_version=CURRENT)
+    assert len(list(engine_folder.rglob('*.wav'))) == POWER_ON_SOUNDS
 
 
 def test_a_second_fill_writes_nothing(tmp_path):
@@ -592,3 +597,20 @@ def test_after_a_fill_a_games_first_start_reads_every_sound(tmp_path, monkeypatc
 
     statistics = audio.sounds.statistics()
     assert (statistics.disk_hits, statistics.disk_writes) == (2, 0)
+
+
+def test_two_games_fills_write_each_engine_sound_once(tmp_path):
+    """Two games' fills: the engine folder holds each engine sound once, no game folder any."""
+    from glitchygames.audio.engine_sounds import engine_sound_requests
+    from glitchygames.audio.library import ENGINE_SOUND_CACHE
+
+    ENGINE_SOUND_CACHE.clear()
+    first = fill(root=tmp_path, game_name='game_a', sounds=[])
+    second = fill(root=tmp_path, game_name='game_b', sounds=[])
+
+    engine_folder = engine_sounds_directory(root=tmp_path, render_version=CURRENT)
+    assert len(list(engine_folder.rglob('*.wav'))) == len(engine_sound_requests())
+    assert list((tmp_path / 'game_a').rglob('*.wav')) == []
+    assert list((tmp_path / 'game_b').rglob('*.wav')) == []
+    assert first.written == len(engine_sound_requests())
+    assert (second.written, second.already_kept) == (0, len(engine_sound_requests()))
