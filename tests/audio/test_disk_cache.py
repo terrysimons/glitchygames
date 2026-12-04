@@ -404,3 +404,16 @@ def test_an_observer_that_stopped_is_told_nothing_more(tmp_path: Path) -> None:
     disk_cache.stop_observing_sound_writes(observer=observer)
 
     assert told == [cache.path_for(identity_key=KEY)]
+
+
+def test_the_engine_folder_sits_beside_the_games(tmp_path):
+    """The engine's sounds have one folder, beside the games'."""
+    assert disk_cache.engine_sounds_directory(root=tmp_path, render_version=3) == (
+        tmp_path / 'engine' / 'sounds' / '3'
+    )
+
+
+def test_no_game_may_be_named_engine(tmp_path):
+    """A game named engine would share the engine's folder: refused."""
+    with pytest.raises(ValueError, match='engine'):
+        disk_cache.sounds_directory(root=tmp_path, game='engine', render_version=1)

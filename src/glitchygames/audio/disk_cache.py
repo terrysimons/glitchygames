@@ -7,7 +7,10 @@ plans/2026-11-14-sound-cache-on-first-use.md (built before M2, opt-in). The rule
    rate that any WAV reader opens. The caller names the directory: one per game, versioned by
    the audio render version (``<cache>/<game>/sounds/<render_version>/``, ``sounds_directory``),
    so a render change never reads an old file and a game's limit and pruning touch only its own
-   files (the owner, 2026-11-15; the engine's own sounds are kept once per game, about 0.5 MB).
+   files (the owner, 2026-11-15). The engine's own sounds (``engine_sound``) are kept once for
+   every game in the engine folder beside the games', ``<cache>/engine/sounds/<render_version>/``
+   (``engine_sounds_directory``, its own limit; plans/2026-12-03-engine-sound-cache.md), so no
+   game may be named ``engine``.
 2. Each file also carries the compile's exact peak, a little-endian float64 in a private RIFF
    chunk (``gGpk``, which WAV readers skip), because a sound's peak must never depend on the
    cache and 16-bit samples alone cannot give it back. Float samples are not kept.
@@ -148,6 +151,11 @@ SOUNDS_FOLDER: Final[str] = 'sounds'
 LISTENING_FOLDER = 'listening'
 # The disk layer's size limit, pruned to at startup (impl spec 6.4, the owner's 64 MB)
 DISK_CACHE_LIMIT_BYTES: Final[int] = 64 * 1024 * 1024
+# The engine's own sounds' folder under the root, beside the games' (rule 1): shared by every game
+ENGINE_CACHE_FOLDER: Final[str] = 'engine'
+# Its size limit: the CRT power-on's sounds are 403 KiB at one rate, so 8 MiB holds them at the
+# four rates games use about five times over, with room for the engine's sounds to come
+ENGINE_DISK_CACHE_LIMIT_BYTES: Final[int] = 8 * 1024 * 1024
 
 
 def sound_cache_root() -> Path | None:
@@ -175,13 +183,29 @@ def sounds_directory(*, root: Path, game: str, render_version: int) -> Path:
         ``<root>/<game>/sounds/<render_version>``.
 
     Raises:
-        ValueError: The game name is empty, ``.`` or ``..``, or has anything but letters,
-            digits, ``_``, ``-`` and ``.``.
+        ValueError: The game name is empty, ``.`` or ``..``, has anything but letters, digits,
+            ``_``, ``-`` and ``.``, or is ``engine`` (the engine's folder).
     """
     if GAME_FOLDER_NAME.fullmatch(game) is None or game in {'.', '..'}:
         message = f'a game cache folder is one plain name (letters, digits, _ - .), got {game!r}'
         raise ValueError(message)
+    if game == ENGINE_CACHE_FOLDER:
+        message = f'no game may be named {game!r}: it is the engine folder, shared by every game'
+        raise ValueError(message)
     return root / game / SOUNDS_FOLDER / str(render_version)
+
+
+def engine_sounds_directory(*, root: Path, render_version: int) -> Path:
+    """Name the folder the engine's own sounds of one render version live in (rule 1).
+
+    Args:
+        root: The cache root (``sound_cache_root``).
+        render_version: The audio render version.
+
+    Returns:
+        ``<root>/engine/sounds/<render_version>``.
+    """
+    return root / ENGINE_CACHE_FOLDER / SOUNDS_FOLDER / str(render_version)
 
 
 class CachedSamples(BaseModel):
