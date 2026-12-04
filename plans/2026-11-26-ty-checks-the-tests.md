@@ -633,3 +633,6 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     members left. Planted errors: reported in each of the six and under `tests/`, not in the
     zombies tests.
   - Checks: each folder on dummy and cocoa; `nox -s static-analysis` clean.
+  - Follow-up: `tests/test_workspace_config.py` pinned the old layer globs in ty's exclude (for
+    pre-flight C12's mocker.patch reason, gone); restated as "a member's tests are checked as
+    `tests/` is", plus a new check that exclude names only member test folders (nothing stale).
