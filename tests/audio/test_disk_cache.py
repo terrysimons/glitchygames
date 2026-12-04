@@ -222,14 +222,30 @@ def test_reading_a_file_writes_nothing(tmp_path: Path) -> None:
 
 
 def test_pruning_removes_temporary_files_a_killed_writer_left(tmp_path: Path) -> None:
-    """A killed writer's temporary file never stays."""
+    """A killed writer's temporary file, older than any write takes, never stays."""
     (tmp_path / KEY[:2]).mkdir(parents=True)
     leftover = tmp_path / KEY[:2] / f'{KEY}.wav.writing-12345'
     leftover.write_bytes(b'half a sound')
+    os.utime(leftover, (1_000_000, 1_000_000))
 
     make_cache(tmp_path).prune()
 
     assert not leftover.exists()
+
+
+def test_pruning_spares_a_temporary_file_another_writer_is_still_writing(tmp_path: Path) -> None:
+    """A fresh temporary file is another process's write in progress, so it stays.
+
+    The engine folder is shared by every game: a game starting must not delete a write another
+    game is making.
+    """
+    (tmp_path / KEY[:2]).mkdir(parents=True)
+    in_progress = tmp_path / KEY[:2] / f'{KEY}.wav.writing-12345'
+    in_progress.write_bytes(b'half a sound')
+
+    make_cache(tmp_path).prune()
+
+    assert in_progress.exists()
 
 
 def test_pruning_an_absent_folder_does_nothing(tmp_path: Path) -> None:

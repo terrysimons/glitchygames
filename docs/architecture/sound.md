@@ -307,7 +307,9 @@ where (the zombies game: 9 MiB on a first launch, down from 20 MiB with the floa
 
 A game's start also removes its own folders for older render versions: only an older engine
 wrote them. A newer version's folder is kept, since another engine on the machine (a branch with
-a bumped render version) may share the root.
+a bumped render version) may share the root. The engine folder is shared by games that may carry
+different engine builds, so a start keeps its own render version there and the newest other one,
+removing the rest: two builds alternating never recompile each other's sounds.
 
 ### Managing the disk cache
 

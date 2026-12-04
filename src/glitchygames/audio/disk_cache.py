@@ -73,6 +73,7 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import clock
 from glitchygames.state.paths import get_cache_directory
 
 if TYPE_CHECKING:
@@ -151,6 +152,9 @@ SOUNDS_FOLDER: Final[str] = 'sounds'
 LISTENING_FOLDER = 'listening'
 # The disk layer's size limit, pruned to at startup (impl spec 6.4, the owner's 64 MB)
 DISK_CACHE_LIMIT_BYTES: Final[int] = 64 * 1024 * 1024
+# A temporary file older than this is a killed writer's, removed by a prune; a newer one may be
+# another process's write in progress (a write takes milliseconds; the lock waits 5 seconds)
+STALE_TEMPORARY_FILE_SECONDS: Final[float] = 60.0
 # The engine's own sounds' folder under the root, beside the games' (rule 1): shared by every game
 ENGINE_CACHE_FOLDER: Final[str] = 'engine'
 # Its size limit: the CRT power-on's sounds are 403 KiB at one rate, so 8 MiB holds them at the
@@ -350,11 +354,19 @@ class DiskSoundCache:
         return sum(path.stat().st_size for path in self._sound_files())
 
     def prune(self) -> None:
-        """Remove temporary files, then the oldest written sounds until under the limit."""
+        """Remove stale temporary files, then the oldest written sounds until under the limit.
+
+        Only a temporary file older than ``STALE_TEMPORARY_FILE_SECONDS`` is a killed writer's: a
+        newer one may be another process's write in progress, which the engine folder, shared by
+        every game, must keep (plans/2026-12-03-engine-sound-cache.md).
+        """
         if not self._directory.is_dir():
             return
+        stale_before = clock.raw_wall_clock_time().timestamp() - STALE_TEMPORARY_FILE_SECONDS
         for leftover in self._directory.glob(f'*/*{TEMPORARY_MARKER}*'):
-            leftover.unlink(missing_ok=True)
+            with contextlib.suppress(FileNotFoundError):
+                if leftover.stat().st_mtime < stale_before:
+                    leftover.unlink(missing_ok=True)
         files = sorted(
             ((path.stat().st_mtime, path.stat().st_size, path) for path in self._sound_files()),
             key=operator.itemgetter(0),

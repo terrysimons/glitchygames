@@ -7,10 +7,11 @@ switch. A clipping sound distorts, so a shipped one is a bug in that sound. The 
 plain three-note chord on a full-level instrument peaks at about 2.3.
 
 The sounds are the ones ``glitchygames sound-cache-fill`` compiles for every game in
-``[tool.glitchygames] games``: each game's declared sounds (``Scene.SOUNDS``) and the CRT
-power-on's. Each cached file holds its compile's exact peak, taken before any clipping
-(``render.render_sound``), read back here through the disk cache's own reader. Each game runs as
-a child, as the command runs it: nothing here imports a member.
+``[tool.glitchygames] games``: each game's declared sounds (``Scene.SOUNDS``), in its folder, and
+the engine's own (``engine_sounds.engine_sound_requests``: the CRT power-on's), once in the engine
+folder (plans/2026-12-03-engine-sound-cache.md). Each cached file holds its compile's exact peak,
+taken before any clipping (``render.render_sound``), read back here through the disk cache's own
+reader. Each game runs as a child, as the command runs it: nothing here imports a member.
 """
 
 from __future__ import annotations
@@ -31,10 +32,9 @@ from glitchygames.audio.engine import AudioEngine
 from glitchygames.audio.engine_sounds import engine_sound_requests
 from glitchygames.audio.render import FULL_SCALE
 from glitchygames.audio.voices import ChannelPartition
-from glitchygames.backgrounds import BackgroundPattern
-from glitchygames.crt_power_on_sound import crt_sound_schedule
 from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.tools import command
+from glitchygames.testing.engine_sound_renders import GUARDED_SAMPLE_RATES
 from tests.audio.library_support import start_mixer, stop_mixer
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -67,21 +67,22 @@ def _peak(path: Path) -> float:
     return cached.peak
 
 
-def test_no_shipped_sound_peaks_above_full_scale(tmp_path, monkeypatch):
+def test_no_shipped_sound_peaks_above_full_scale(tmp_path, monkeypatch, capfd):
     """Fill every game's sounds into an empty cache root; no file's peak is above full scale."""
     monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path))
 
     status = command.main(['sound-cache-fill', '--project-root', str(REPOSITORY_ROOT)])
 
     assert status == ExitCode.SUCCESS
+    # A fill that measured nothing fails: every game's fill ran (one report line each, from its
+    # child), the engine folder holds every engine sound once, and games' own sounds were written
+    # (a game declaring none has no folder of its own)
+    reports = [line for line in capfd.readouterr().out.splitlines() if ' sounds written, ' in line]
+    assert len(reports) == len(_project_games())
     files = sorted(tmp_path.rglob(f'*{SOUND_SUFFIX}'))
-    # The engine's own sounds are kept once, in the engine folder, for every game (a fill that
-    # measured nothing fails); a game's folder holds only its own sounds, so a game with none has
-    # no folder (plans/2026-12-03-engine-sound-cache.md)
     engine_files = [path for path in files if path.relative_to(tmp_path).parts[0] == 'engine']
     assert len(engine_files) == len(engine_sound_requests())
-    game_folders = {path.relative_to(tmp_path).parts[0] for path in files} - {'engine'}
-    assert len(game_folders) <= len(_project_games())
+    assert {path.relative_to(tmp_path).parts[0] for path in files} - {'engine'}
     clipping = {
         str(path.relative_to(tmp_path)): peak
         for path in files
@@ -90,8 +91,8 @@ def test_no_shipped_sound_peaks_above_full_scale(tmp_path, monkeypatch):
     assert clipping == {}
 
 
-# The rates a mixer may run at: pygame's and SDL's usual ones, the engine's (44,100 Hz) among them
-MIXER_RATES = (22050, 32000, 44100, 48000)
+# The rates a mixer may run at: the reference-render guard's (testing/engine_sound_renders.py)
+MIXER_RATES = GUARDED_SAMPLE_RATES
 
 
 @pytest.mark.parametrize('rate', MIXER_RATES)
@@ -104,16 +105,11 @@ def test_the_engines_own_sounds_stay_within_full_scale_at_every_mixer_rate(rate)
     start_mixer(frequency=rate, channels=2)
     try:
         audio = AudioEngine(partition=ChannelPartition(live=(), library=(), legacy_count=0))
-        power_on = {
-            crt_sound.name: crt_sound
-            for background in BackgroundPattern
-            for crt_sound in crt_sound_schedule(background=background)
-        }
         peaks = {
-            name: audio.engine_sound(
-                crt_sound.instrument, pitch=crt_sound.pitch, length=crt_sound.length
+            request.name: audio.engine_sound(
+                request.instrument, pitch=request.pitch, length=request.length
             ).peak
-            for name, crt_sound in power_on.items()
+            for request in engine_sound_requests()
         }
         audio.close(wait_seconds=0.0)
     finally:

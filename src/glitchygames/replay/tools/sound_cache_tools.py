@@ -246,7 +246,8 @@ def sound_cache_fill_on_the_game(*, options: dict[str, Any], game: type[Scene] |
         report = fill(root=root, game_name=name, sounds=scene_class.SOUNDS)
         _say_line(
             f'{name}: {report.written} sounds written, {report.already_kept} already kept, '
-            f'{report.skipped} never cached, in {report.folder}'
+            f'{report.skipped} never cached, in {report.folder} and the engine folder '
+            f'{report.engine_folder}'
         )
         return ExitCode.SUCCESS
 

@@ -16,6 +16,7 @@ import pygame
 import pytest
 
 from glitchygames.audio.engine import AudioEngine
+from glitchygames.audio.engine_sounds import engine_sound_requests
 from glitchygames.audio.library import CacheMode
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
 from glitchygames.audio.voices import ChannelPartition
@@ -34,8 +35,9 @@ from tests.audio.library_support import start_mixer, stop_mixer
 # Long enough for four mixer starts and compiles on a busy machine
 CHILD_TIMEOUT_SECONDS = 120.0
 FIXTURE = Path(__file__).parent / 'fixtures' / 'engine_sound_renders.toml'
-# A change a listener could hear: 0.1 dB louder
+# Changes a listener could hear: 0.1 dB louder; 5 cents sharp
 PLANTED_GAIN = 10 ** (0.1 / 20)
+PLANTED_CENTS = 5
 
 
 def _figures_at(rate: int):
@@ -77,6 +79,34 @@ def test_a_planted_render_change_fails_the_guard():
     }
 
     assert figure_differences(actual=louder, recorded=recorded) != []
+
+
+def test_every_pitched_engine_sound_is_caught_slightly_sharp(mocker):
+    """Each pitched engine sound 5 cents sharp, at the same level, is outside the tolerance.
+
+    A listener can hear a few cents; the guard must see it in every pitched sound, not only in
+    some. Peak and RMS see it today through each sound's envelope and how its cycles fall across
+    the blocks (all four guarded rates were probed, 2026-12-04); a new engine sound they cannot
+    see fails here, asking for a pitch-sensitive figure. The engine's sounds give their pitch in
+    hertz, so the change is made to each request's pitch.
+    """
+    in_tune = _figures_at(44100)
+    sharp_requests = tuple(
+        request
+        if request.pitch is None
+        else request.model_copy(update={'pitch': request.pitch * 2 ** (PLANTED_CENTS / 1200)})
+        for request in engine_sound_requests()
+    )
+    mocker.patch.object(engine_sound_renders, 'engine_sound_requests', return_value=sharp_requests)
+    sharp = _figures_at(44100)
+
+    caught = {
+        line.split(' ')[0].removesuffix(':')
+        for line in figure_differences(actual=sharp, recorded=in_tune)
+    }
+    pitched = {request.name for request in engine_sound_requests() if request.pitch is not None}
+    assert pitched
+    assert pitched <= caught, f'not caught 5 cents sharp: {sorted(pitched - caught)}'
 
 
 def test_the_recorder_adds_a_new_version(tmp_path):

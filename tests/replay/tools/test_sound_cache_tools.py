@@ -469,7 +469,11 @@ def test_fill_on_the_game_writes_its_sounds_into_its_folder(cache_root, capsys):
     assert len(list(folder.rglob('*.wav'))) == 1
     engine_folder = engine_sounds_directory(root=cache_root, render_version=CURRENT)
     assert len(list(engine_folder.rglob('*.wav'))) == 6
-    assert capsys.readouterr().out.startswith(f'{THIS_GAME}: 7 sounds written, 0 already kept')
+    output = capsys.readouterr().out
+    assert output.startswith(f'{THIS_GAME}: 7 sounds written, 0 already kept')
+    # Where they went: the game's folder and, for the engine's own, the engine folder
+    assert str(folder) in output
+    assert str(engine_folder) in output
 
 
 @pytest.mark.expected_log('ERROR', 'game.tools', 'is empty, so there is no sound cache')
