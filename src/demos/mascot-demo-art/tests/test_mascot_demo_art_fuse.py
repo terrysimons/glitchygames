@@ -77,4 +77,4 @@ def test_the_eye_names_are_the_pupils_and_the_hot_glare():
         owl.owl_rows('s', owl.Pose(eye_left='glare', eye_right='glare'))
     )
     with pytest.raises(pydantic.ValidationError):
-        owl.Pose(eye_left='blink')
+        owl.Pose.model_validate({'eye_left': 'blink'})

@@ -84,7 +84,7 @@ def test_each_eye_style_draws_its_own_eyes_and_an_unknown_one_is_refused():
 
     assert len(set(drawn.values())) == len(styles)
     with pytest.raises(pydantic.ValidationError):
-        owl.Pose(eye_left='spiral')
+        owl.Pose.model_validate({'eye_left': 'spiral'})
 
 
 def test_an_open_beak_in_profile_shows_its_lower_half():

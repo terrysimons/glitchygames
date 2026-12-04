@@ -69,6 +69,6 @@ def test_the_eye_names_are_the_shapes_and_the_dark_socket():
     """The names are EYE_GLYPHS' and ''; an unknown name or wing style is refused."""
     assert set(typing.get_args(owl.EyeName.__value__)) == {*owl.EYE_GLYPHS, ''}
     with pytest.raises(pydantic.ValidationError):
-        owl.Pose(eye_left='blink')
+        owl.Pose.model_validate({'eye_left': 'blink'})
     with pytest.raises(pydantic.ValidationError):
-        owl.Pose(wings='tucked')
+        owl.Pose.model_validate({'wings': 'tucked'})

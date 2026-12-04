@@ -52,7 +52,7 @@ def test_a_dark_eye_draws_nothing_in_its_socket():
 def test_an_unknown_eye_style_is_refused():
     """A style Nyx has no shape for is refused when the pose is made."""
     with pytest.raises(pydantic.ValidationError, match='eye_left'):
-        Pose(eye_left='squint')
+        Pose.model_validate({'eye_left': 'squint'})
 
 
 def plus_star_canvas(*, around: str) -> tuple[Canvas, tuple[int, int]]:

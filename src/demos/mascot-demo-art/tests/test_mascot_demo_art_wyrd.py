@@ -53,7 +53,7 @@ def test_an_anger_vein_of_size_zero_draws_nothing():
 def test_an_unknown_wing_mode_is_refused():
     """The wings are folded, spread or none: another value is refused."""
     with pytest.raises(ValidationError):
-        Pose(wings='flapping')
+        Pose.model_validate({'wings': 'flapping'})
 
 
 def test_no_threads_draws_no_gold_threads():

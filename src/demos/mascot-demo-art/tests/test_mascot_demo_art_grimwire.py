@@ -35,7 +35,7 @@ def test_draw_owl_spreads_and_flaps_its_wings_when_asked():
     assert spread != folded
     assert flapped != spread
     with pytest.raises(pydantic.ValidationError):
-        owl.Pose(direction='up')
+        owl.Pose.model_validate({'direction': 'up'})
 
 
 def test_draw_owl_without_a_shadow_draws_none():
@@ -66,7 +66,9 @@ def test_a_cover_is_etched_only_when_asked_and_big_enough(panel, etched):
 def test_the_pose_mirrors_the_west_facing_directions():
     """West-facing directions draw the canonical view flipped; the others do not."""
     mirrored = {
-        direction for direction in owl.DIRECTION_VIEWS if owl.Pose(direction=direction).mirror
+        direction
+        for direction in owl.DIRECTION_VIEWS
+        if owl.Pose.model_validate({'direction': direction}).mirror
     }
 
     assert mirrored == {

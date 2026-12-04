@@ -57,9 +57,9 @@ def test_an_eye_on_the_faces_middle_takes_its_inner_side_from_its_own_side():
 def test_an_unknown_eye_style_or_wing_mode_is_refused():
     """The eye styles and wing modes are fixed lists: another value is refused."""
     with pytest.raises(ValidationError):
-        Pose(eye_style='squint')
+        Pose.model_validate({'eye_style': 'squint'})
     with pytest.raises(ValidationError):
-        Pose(wings='none')
+        Pose.model_validate({'wings': 'none'})
 
 
 def test_a_glance_past_the_iris_drops_the_highlight_off_the_eye():

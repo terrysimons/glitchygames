@@ -30,7 +30,7 @@ def test_a_dark_eye_draws_no_shape_in_its_socket():
 def test_an_unknown_eye_style_is_refused():
     """A style Patch has no shape for is refused when the pose is made."""
     with pytest.raises(pydantic.ValidationError, match='eye_left'):
-        Pose(eye_left='squint')
+        Pose.model_validate({'eye_left': 'squint'})
 
 
 def test_a_three_quarter_head_draws_the_short_beak_wedge():

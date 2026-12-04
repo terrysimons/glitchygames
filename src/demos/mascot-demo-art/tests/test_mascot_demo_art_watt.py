@@ -39,7 +39,7 @@ def test_a_three_quarter_head_draws_the_short_beak_wedge():
 def test_an_unknown_wing_mode_is_refused():
     """The wings are folded, spread or none: another value is refused."""
     with pytest.raises(ValidationError):
-        Pose(wings='flapping')
+        Pose.model_validate({'wings': 'flapping'})
 
 
 def test_an_eye_name_the_owl_cannot_draw_is_refused_not_drawn_dark():

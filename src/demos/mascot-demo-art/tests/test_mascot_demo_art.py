@@ -427,10 +427,14 @@ def literal_strings(*, source: str, name: str) -> list[str]:
 
     """
     for node in ast.walk(ast.parse(source)):
-        targets = [node.target] if isinstance(node, ast.AnnAssign) else getattr(node, 'targets', [])
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = [node.target] if isinstance(node, ast.AnnAssign) else node.targets
         if not any(isinstance(target, ast.Name) and target.id == name for target in targets):
             continue
         value = node.value
+        if value is None:
+            continue  # an annotation with no value assigns nothing
         if isinstance(value, ast.Call):
             (generator,) = value.args
             assert isinstance(generator, ast.GeneratorExp)

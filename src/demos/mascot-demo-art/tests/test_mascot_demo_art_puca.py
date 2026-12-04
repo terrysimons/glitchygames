@@ -20,7 +20,7 @@ def test_the_eye_names_a_pose_takes_are_the_plain_eyes_and_the_eye_shapes():
     """EyeName lists exactly PLAIN_EYES and EYE_GLYPHS, and refuses any other name."""
     assert set(typing.get_args(owl.EyeName.__value__)) == owl.PLAIN_EYES | set(owl.EYE_GLYPHS)
     with pytest.raises(ValidationError):
-        Pose(eye_left='wink')
+        Pose.model_validate({'eye_left': 'wink'})
 
 
 def test_no_shadow_draws_no_ground_shadow():
