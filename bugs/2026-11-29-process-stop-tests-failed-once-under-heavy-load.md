@@ -58,6 +58,19 @@ grace and timeout each test uses against the time the stop took, and keep the lo
   start. Shown both ways: the planted slow start now passes, and a planted missing sweep in the
   script still fails it ("the script left the stand-in test's child running"). The give-up after a
   real timeout stays tested by `test_a_run_that_never_reaches_the_moment_is_reported`.
-- **Sweep, not finished**: 19 other tests shorten a timeout (`git grep` for patched
-  `*TIMEOUT*`/`*SECONDS*` constants); most shorten it so a failure path fires quickly, which cannot
-  lose this race. Each was not checked for a read that depends on a child reaching a point first.
+- **Sweep** (2026-12-03, all 19 other tests that patch a `*TIMEOUT*`/`*SECONDS*` constant):
+  - 16 cannot lose this race: a patched clock or mocks (`tests/ai/test_local_service.py` 172,
+    `tests/test_leaked_state_guard.py` 894, `tests/test_process.py` 552,
+    `tests/replay/tools/test_compare_trace.py` 2033), a lock the test itself holds
+    (`tests/audio/test_sound_cache.py` 821), an outcome that holds whether or not the child got
+    anywhere (`tests/test_ai_behaviour.py` 956, `tests/ai/test_local_service.py` 156,
+    `test_compare_trace.py` 1597 and 1994), shortened delays followed by a bounded wait for the
+    event (`tests/test_ai_link.py` 256, 318, 357), game time rather than the wall clock (instant
+    replay, the zombies title's idle), or a planted thread that outlives the grace
+    (`tests/test_leaked_state_guard.py` 304).
+  - 3 share the race, all in `tests/replay/tools/test_compare_trace.py`, none seen failing:
+    1822 (`CHILD_READ_TIMEOUT_SECONDS` 0.5: the stalling child's first frame) and 1792 (the
+    oversized child's header) lose only if the child is paused half a second between connecting
+    and sending; 1967 (`TOKEN_TIMEOUT_SECONDS` 2.0) needs the quick child (0.3 s sleep) to connect
+    within the stranger's token wait, and past it would likely still pass while no longer testing
+    its claim (a child that connected and ended during the wait is read).
