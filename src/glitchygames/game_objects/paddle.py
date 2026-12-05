@@ -83,8 +83,8 @@ class BasePaddle[MoveT: (Horizontal, Vertical)](Sprite):
                 sprite_file=sprite_file, size=(int(self.width), int(self.height))
             )
             self._sprite_look.draw_onto(image=self.image, tint=color)
-        if collision_sound is not None:
-            self.snd = collision_sound
+        # The sound a ball plays hitting this paddle, None for a silent one: always there to read
+        self.snd: Sound | None = collision_sound
         # Create Speed object based on axis type
         speed_obj = Speed(speed, 0) if axis is Horizontal else Speed(0, speed)
         self._move: MoveT = axis(speed_obj)

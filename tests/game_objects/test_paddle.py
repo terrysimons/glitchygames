@@ -127,8 +127,8 @@ class TestPaddleBasicFunctionality(BasePaddleTest):
             height=SIZE_20,
         )
 
-        # Should not have collision sound
-        assert not hasattr(paddle, 'snd')
+        # Always there to read: None for a silent paddle
+        assert paddle.snd is None
 
 
 class TestPaddleDrawing(BasePaddleTest):

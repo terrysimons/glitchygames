@@ -2818,7 +2818,16 @@ as `RootSprite`'s other handlers are, unless the sprite has `terminate`, with a 
 sprite given a quit event does not raise. The file also has two identical quit-event tests
 (`TestSpriteQuitEvent` and a later class): one could go.
 
-## A ball's and paddle's collision sound is undeclared (found 2026-11-30)
+## ~~A ball's and paddle's collision sound is undeclared~~ (found 2026-11-30)
+
+**Done** 2026-12-05: `BallSprite.snd` and `BasePaddle.snd` are declared `Sound | None` and always
+set (None for a silent one); the wall bounce and PaddleSlap's two ball-collision plays read
+`snd is not None`, their `hasattr` checks and three type-checker suppressions gone. The paddle hit
+keeps `getattr(paddle, 'snd', None)`: `handle_paddle_collision` takes any `Sprite`. Sweep of the
+same class (a `hasattr` needing a suppression): 14 lines in 7 files remain, 2 in the engine
+(`events/voice_backends/voice_portaudio.py`, `ui/text_widgets.py`) and 12 in Bitmappy (mostly an
+animated sprite's private `_animations`, and AI responses). The record below is the to-do as it
+stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

@@ -150,8 +150,8 @@ class TestBallSpriteInitialization:
         """Test BallSprite initialization without collision sound."""
         ball = BallSprite()
 
-        # Should not have snd attribute when no collision sound provided
-        assert not hasattr(ball, 'snd')
+        # Always there to read: None for a silent ball
+        assert ball.snd is None
 
 
 class TestBallSpriteColor:

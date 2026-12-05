@@ -814,7 +814,7 @@ class Game(Scene):
         dx = ball2.world_x - ball1.world_x
         dy = ball2.world_y - ball1.world_y
         distance = math.hypot(dx, dy)
-        if hasattr(ball1, 'snd') and ball1.snd is not None:  # type: ignore[reportUnnecessaryComparison]
+        if ball1.snd is not None:
             ball1.snd.play()
         normal_x = dx / distance
         normal_y = dy / distance
@@ -855,7 +855,7 @@ class Game(Scene):
             return
 
         # Play collision sound
-        if hasattr(ball1, 'snd') and ball1.snd is not None:  # type: ignore[reportUnnecessaryComparison]
+        if ball1.snd is not None:
             ball1.snd.play()
 
         # Collision normal (unit vector from ball1 center to ball2 center)

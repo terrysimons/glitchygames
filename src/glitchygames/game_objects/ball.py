@@ -454,8 +454,8 @@ class BallSprite(Sprite):
         self._pixel_snap_mode = pixel_snap_mode
         self.world_x = float(x)
         self.world_y = float(y)
-        if collision_sound is not None:
-            self.snd = collision_sound
+        # The wall-bounce sound, None for a silent ball: always there to read
+        self.snd: Sound | None = collision_sound
         self.color = WHITE
 
         # Configure boundary bouncing behavior
@@ -873,7 +873,7 @@ class BallSprite(Sprite):
 
     def _finish_wall_bounce(self: Self) -> None:
         """Play the bounce sound, apply any WALL_BOUNCE speed-up, then call on_wall_bounce."""
-        if hasattr(self, 'snd') and self.snd is not None:  # type: ignore[reportUnnecessaryComparison]
+        if self.snd is not None:
             self.snd.play()
         self._apply_triggered_speed_up(SpeedUpTrigger.WALL_BOUNCE)
         if self.on_wall_bounce is not None:
