@@ -2844,7 +2844,12 @@ set it (None without a sound), and read `if self.snd is not None:` with no suppr
 AI introspection list (`ai_introspection.py`, which names `snd`) still reads it. Found while
 bringing `tests/game_objects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
 
-## Shake and RumbleSettings are frozen dataclasses (found 2026-12-01)
+## ~~Shake and RumbleSettings are frozen dataclasses~~ (found 2026-12-01)
+
+**Done** 2026-12-05: both are frozen pydantic models (`extra='forbid'`), their checks
+after-validators with the same messages; the two tests that built variants with
+`dataclasses.replace` use `model_validate`, and a test pins frozen and forbid on both. No caller
+built either positionally. The record below is the to-do as it stood.
 
 `Shake` and `RumbleSettings` (`effects/shake.py`) are frozen standard-library dataclasses checked
 in `__post_init__`, against the rule that data classes are pydantic models (`SpeedUpSettings` and

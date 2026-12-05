@@ -1,6 +1,5 @@
 """Tests for screen shake math."""
 
-import dataclasses
 import math
 import random
 
@@ -28,6 +27,13 @@ def _shaker(**kwargs):
     return ScreenShake(random_source=random.Random(SEED), **kwargs)
 
 
+@pytest.mark.parametrize('model', [Shake, RumbleSettings], ids=['shake', 'rumble'])
+def test_the_settings_are_frozen_models_refusing_unknown_fields(model):
+    """Settings are frozen pydantic models (the project's data classes) that refuse extra fields."""
+    assert model.model_config.get('frozen') is True
+    assert model.model_config.get('extra') == 'forbid'
+
+
 class TestShakeValidation:
     """Constructor validation for shake settings."""
 
@@ -37,9 +43,9 @@ class TestShakeValidation:
     )
     def test_invalid_values_raise(self, field, value):
         valid = Shake(style=ShakeStyle.NOISE, strength=5.0, duration=0.5, frequency=10.0)
-        # replace() builds a new Shake, so its checks run on the changed field
+        # model_validate builds a new Shake, so its checks run on the changed field
         with pytest.raises(ValueError, match=field):
-            dataclasses.replace(valid, **{field: value})
+            Shake.model_validate(valid.model_dump() | {field: value})
 
     @pytest.mark.parametrize('value', [-0.01, 1.01])
     def test_rumble_settings_range(self, value):
@@ -316,7 +322,9 @@ class TestRumbleStrengthScaling:
         shaker = _shaker(maximum_offset=32.0)
         rumble = RumbleSettings(low_frequency=1.0, high_frequency=0.5)
         if scale_with_strength is not None:
-            rumble = dataclasses.replace(rumble, scale_with_strength=scale_with_strength)
+            rumble = RumbleSettings.model_validate(
+                rumble.model_dump() | {'scale_with_strength': scale_with_strength}
+            )
         shaker.add(
             Shake(
                 style=ShakeStyle.JITTER,
