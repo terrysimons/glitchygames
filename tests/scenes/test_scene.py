@@ -1847,50 +1847,42 @@ class TestHandleFramePacing:
 
         mock_log_jitter.assert_called_once_with(mock_timer, 2_000_100, 2_000_000)
 
-    def test_handle_frame_pacing_fallback_with_target_fps(self, mocker):
-        """Test frame pacing falls back to clock.tick when no timer but target_fps > 0."""
-        manager = SceneManager()
-        manager.target_fps = 60
+    def test_a_manager_without_an_engine_paces_through_the_clock_door(self, mocker):
+        """The fallback timer waits with glitchygames.clock's delay, not a clock of its own.
 
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
+        A 50 ms period from tick 1000 ms waits 50 ms through ``clock.raw_delay``.
+        """
+        manager = SceneManager()
+        mocker.patch('glitchygames.clock.raw_ticks_milliseconds', return_value=1000)
+        delay = mocker.patch('glitchygames.clock.raw_delay')
 
         manager._handle_frame_pacing(
-            timer=None,
-            period_ns=0,
+            timer=manager.fallback_pacing_timer,
+            period_ns=50_000_000,
             prev_deadline_ns=None,
             paced_seconds=None,
         )
 
-        mock_clock_tick.assert_called_once_with(60)
+        delay.assert_called_once_with(50)
 
-    def test_handle_frame_pacing_fallback_unlimited_fps(self, mocker):
-        """Test frame pacing falls back to clock.tick() when no timer and target_fps is 0."""
+    def test_handle_frame_pacing_uncapped_with_a_timer_waits_for_nothing(self, mocker):
+        """A 0 ns period (target 0 FPS) has no deadline: the timer is neither asked nor slept."""
         manager = SceneManager()
         manager.target_fps = 0
-
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
+        mock_timer = mocker.Mock()
 
         manager._handle_frame_pacing(
-            timer=None,
-            period_ns=0,
-            prev_deadline_ns=None,
-            paced_seconds=None,
+            timer=mock_timer, period_ns=0, prev_deadline_ns=None, paced_seconds=None
         )
 
-        mock_clock_tick.assert_called_once_with()
+        mock_timer.compute_deadline.assert_not_called()
+        mock_timer.sleep_until_next.assert_not_called()
 
     def test_handle_frame_pacing_never_waits_for_an_unpaced_frame(self, mocker):
-        """paced_seconds 0.0 (a headless replay): no timer deadline and no clock tick."""
+        """paced_seconds 0.0 (a headless replay): no timer deadline and no sleep."""
         manager = SceneManager()
         manager.target_fps = 60
         mock_timer = mocker.Mock()
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
 
         manager._handle_frame_pacing(
             timer=mock_timer,
@@ -1904,16 +1896,12 @@ class TestHandleFramePacing:
 
         mock_timer.compute_deadline.assert_not_called()
         mock_timer.sleep_until_next.assert_not_called()
-        mock_clock_tick.assert_not_called()
 
-    def test_handle_frame_pacing_never_mixes_backends_for_a_sub_nanosecond_period(self, mocker):
-        """A positive period that rounds to 0 ns with a timer: no deadline and no clock tick."""
+    def test_handle_frame_pacing_waits_for_nothing_for_a_sub_nanosecond_period(self, mocker):
+        """A positive period that rounds to 0 ns with a timer: no deadline and no sleep."""
         manager = SceneManager()
         manager.target_fps = 60
         mock_timer = mocker.Mock()
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
 
         manager._handle_frame_pacing(
             timer=mock_timer, period_ns=0, prev_deadline_ns=None, paced_seconds=1e-10
@@ -1921,21 +1909,6 @@ class TestHandleFramePacing:
 
         mock_timer.compute_deadline.assert_not_called()
         mock_timer.sleep_until_next.assert_not_called()
-        mock_clock_tick.assert_not_called()
-
-    def test_handle_frame_pacing_without_a_timer_ticks_at_the_paced_period(self, mocker):
-        """A positive paced period replaces the target FPS for the pygame clock."""
-        manager = SceneManager()
-        manager.target_fps = 60
-        # The pacing clock is real time: a stand-in records the tick it is asked for
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        mock_clock_tick = manager.pacing_fallback_clock.tick
-
-        manager._handle_frame_pacing(
-            timer=None, period_ns=0, prev_deadline_ns=None, paced_seconds=0.25
-        )
-
-        mock_clock_tick.assert_called_once_with(4.0)
 
 
 class TestFinishFrameMeasurement:
@@ -2050,15 +2023,10 @@ class TestPostFpsEvent:
         assert posted[0].fps == pytest.approx(1.0 / 0.016)
 
     def test_post_fps_event_never_falls_back_to_the_clock(self, mocker):
-        """A zero frame time posts 0 FPS: pygame's pacing clock is never consulted.
-
-        The clock is real time a replay cannot serve (see SceneManager._post_fps_event).
-        """
+        """A zero frame time posts 0 FPS, never a real-time clock's (a replay cannot serve one)."""
         manager = SceneManager()
         manager.dt = 0  # dt is zero: no frame time to measure FPS from
 
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 60.0
         pygame.event.clear()  # the real queue: only this test's posts
 
         manager._post_fps_event()
@@ -2066,7 +2034,6 @@ class TestPostFpsEvent:
         posted = pygame.event.get(eventtype=FPSEVENT)
         assert len(posted) == 1
         assert posted[0].fps == 0.0
-        manager.pacing_fallback_clock.get_fps.assert_not_called()
 
 
 class TestTrackPerformance:
@@ -2103,21 +2070,6 @@ class TestTrackPerformance:
         assert recorded_values[0] != recorded_values[1]
         assert abs(recorded_values[0] - 400.0) < 1e-6
         assert abs(recorded_values[1] - 412.5) < 1e-6
-
-    def test_track_performance_does_not_call_clock_get_fps(self, mocker):
-        """Pygame's 10-frame clock counter is never consulted."""
-        manager = SceneManager()
-        manager.dt = 0.016
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 999.0
-        mock_get_fps = manager.pacing_fallback_clock.get_fps
-        track_fps_from_event = self._patch_performance_manager(mocker)
-
-        manager._track_performance(processing_time=0.008)
-
-        mock_get_fps.assert_not_called()
-        recorded_fps = track_fps_from_event.call_args.args[1]
-        assert abs(recorded_fps - 62.5) < 1e-6
 
     def test_track_performance_zero_dt_records_zero(self, mocker):
         """A zero dt records 0.0 rather than dividing by zero."""
@@ -2454,15 +2406,12 @@ class TestSceneManagerPostFpsEvent:
         """With a zero dt _post_fps_event posts 0 FPS, never pygame's clock.get_fps."""
         manager = SceneManager()
         manager.dt = 0
-        manager.pacing_fallback_clock = mocker.Mock(spec=pygame.time.Clock)
-        manager.pacing_fallback_clock.get_fps.return_value = 60.0
 
         pygame.event.clear()  # the real queue: only this test's posts
         manager._post_fps_event()
         posted = pygame.event.get(eventtype=FPSEVENT)
         assert len(posted) == 1
         assert posted[0].fps == 0.0
-        manager.pacing_fallback_clock.get_fps.assert_not_called()
 
 
 class TestSceneManagerUpdateDisplay:

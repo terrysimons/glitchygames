@@ -1375,8 +1375,12 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   `tests/timing`; the owner's call): `PygameTimer` (`--timer-backend pygame`) takes `get_ticks`
   and `delay` as `FastTimer` takes `read_counter_ns`/`sleep`, None resolving at call time to
   `clock.raw_ticks_milliseconds()`/`raw_delay()`; before, it called `pygame.time` through its own
-  `self._pg`, a path the doors scan could not follow. **Still outside:** `SceneManager.__init__`'s
-  pacing fallback `pygame.time.Clock` (allowed by function in `tests/test_engine_doors.py`). Not
+  `self._pg`, a path the doors scan could not follow. **Also done** 2026-12-05 (the owner's call):
+  `SceneManager`'s pacing fallback `pygame.time.Clock` is gone. Pacing without an engine timer
+  (a bare manager, or a timer that failed to start) uses the manager's `fallback_pacing_timer`, a
+  `PygameTimer`, and its allowlist entry in `tests/test_engine_doors.py` is removed. Triage found a
+  bug: an uncapped run (`--target-fps 0`) with a timer still ticked the pygame clock every frame,
+  a real-time read nothing used. `test_uncapped_target_never_sleeps` had pinned that tick. Not
   fenced: `asyncio.sleep` (the package has none today; its async loops wait for the host's tick)
   and third-party code's own clock reads (tenacity stamps each retry's start with
   `time.monotonic()`; only its sleep is ours, through `sleep=`).

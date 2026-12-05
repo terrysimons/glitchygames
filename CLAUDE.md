@@ -155,7 +155,7 @@ so replays serve the same values.
   `raw_*` are the engine's own.
 - Import the module (`from glitchygames import clock`, call `clock.raw_sleep(...)`), never a
   function by name, and never name a local `clock` where the module is imported (SceneManager's
-  pygame pacing clock is `pacing_fallback_clock`). `clock.py` is the only file that may use `time` or read `datetime` now.
+  pacing without an engine timer is `fallback_pacing_timer`). `clock.py` is the only file that may use `time` or read `datetime` now.
 - A function that waits or measures takes its sleep/counter as a parameter defaulting to None,
   resolved at call time. Tests pass a fake or patch `glitchygames.clock.<function>`, never `time`.
 

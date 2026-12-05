@@ -838,9 +838,6 @@ class TestHistogramBucketing:
         self.instance.set_current_scene('Scene')
         assert AdaptiveClamping() is self.instance
         manager = SceneManager()
-        # The real pacing clock was never ticked, so its get_fps() reads 0.0: every recorded
-        # value matching 1/dt shows the FPS came from dt, not from the clock
-        assert manager.pacing_fallback_clock.get_fps() == 0.0
         expected_fps_values = [400.0 + frame_index * 2.5 for frame_index in range(20)]
 
         for expected_fps in expected_fps_values:

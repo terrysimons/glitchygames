@@ -31,7 +31,7 @@ from glitchygames.sources import (
     frame_clock_seconds,
     install_sources,
 )
-from glitchygames.timing import next_frame_deadline_ns
+from glitchygames.timing import PygameTimer, next_frame_deadline_ns
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -85,8 +85,12 @@ class FakeClock:
         self.seconds += seconds
 
 
-class FakeTimer:
-    """A timer backend on the fake clock: sleeping moves the clock to the deadline."""
+class FakeTimer(PygameTimer):
+    """A timer backend on the fake clock: sleeping moves the clock to the deadline.
+
+    A PygameTimer so it can also stand in for the manager's fallback_pacing_timer; it overrides
+    every method pacing calls, so nothing reads pygame's clock.
+    """
 
     def __init__(self, *, clock: FakeClock) -> None:
         """Create the timer on a fake clock.
@@ -95,6 +99,7 @@ class FakeTimer:
             clock: The fake clock the timer reads and advances.
 
         """
+        super().__init__()
         self.clock = clock
         self.start_frame_targets: list[float] = []
         self.compute_deadline_calls: list[tuple[int | None, int]] = []
@@ -277,7 +282,9 @@ class FrameDriver:
         )
         # A plain scene: its identity camera follows nothing, so the camera steps move nothing
         self.manager.active_scene = Scene(options={})
-        self.manager.pacing_fallback_clock = mocker.Mock()
+        # Without an engine timer the manager paces with its own fallback timer: the same fake,
+        # so every test reads one record of starts, deadlines and sleeps
+        self.manager.fallback_pacing_timer = self.timer
         # terminate() switches to no scene, which resets dt after the loop; only the loop counts
         mocker.patch.object(self.manager, 'terminate')
         self.logic_dts: list[float] = []
@@ -625,31 +632,27 @@ class TestPacing:
         assert previous_deadlines[1:] == driver.timer.sleep_deadlines[:-1]
 
     def test_uncapped_target_never_sleeps(self, driver_factory):
-        """Target 0 FPS never calls sleep_until_next; the clock ticks without a limit."""
+        """Target 0 FPS has no deadline to wait for: no sleep, and no other clock read for it."""
         driver = driver_factory(target_fps=0.0)
 
         driver.run(frame_count=FRAMES_TO_RUN)
 
         assert driver.timer.sleep_deadlines == []
         assert driver.timer.compute_deadline_calls == []
-        assert driver.manager.pacing_fallback_clock.tick.call_count == FRAMES_TO_RUN
-        for tick_call in driver.manager.pacing_fallback_clock.tick.call_args_list:
-            assert tick_call.args == ()
         # Uncapped frames are still measured start to start: the start reading, the work and
         # the processing reading (the first frame also spans start()'s second reading)
         samples = _closing_samples(driver)
         assert samples[0] == 3 * CLOCK_READING_SECONDS + FRAME_WORK_SECONDS
         assert samples[1:] == [2 * CLOCK_READING_SECONDS + FRAME_WORK_SECONDS] * (FRAMES_TO_RUN - 1)
 
-    def test_no_timer_backend_paces_with_the_pygame_clock(self, driver_factory):
-        """Without a timer backend, the pygame clock paces at the target FPS."""
+    def test_no_timer_backend_paces_with_the_fallback_timer(self, driver_factory):
+        """Without an engine timer, the manager's fallback timer paces at the target FPS."""
         driver = driver_factory(target_fps=60.01, use_timer=False)
 
         driver.run(frame_count=3)
 
-        assert [
-            tick_call.args for tick_call in driver.manager.pacing_fallback_clock.tick.call_args_list
-        ] == [(60.01,)] * 3
+        assert driver.timer.start_frame_targets == [60.01, 60.01, 60.01]
+        assert len(driver.timer.sleep_deadlines) == 3
         assert len(_closing_samples(driver)) == 3
 
     def test_sources_pacing_override_replaces_the_target(self, driver_factory, mocker):
@@ -661,26 +664,27 @@ class TestPacing:
 
         assert driver.timer.sleep_deadlines == []
         assert driver.timer.compute_deadline_calls == []
-        driver.manager.pacing_fallback_clock.tick.assert_not_called()
 
-    def test_unpaced_frames_without_a_timer_never_tick_the_clock(self, driver_factory, mocker):
-        """Without a timer backend, an unpaced frame skips the pygame clock (it would sleep)."""
+    def test_unpaced_frames_without_a_timer_never_sleep(self, driver_factory, mocker):
+        """Without an engine timer, an unpaced frame never waits on the fallback timer either."""
         driver = driver_factory(target_fps=EXACT_TARGET_FPS, use_timer=False)
         mocker.patch.object(active_sources(), 'paced_frame_seconds', return_value=0.0)
 
         driver.run(frame_count=FRAMES_TO_RUN)
 
-        driver.manager.pacing_fallback_clock.tick.assert_not_called()
+        assert driver.timer.sleep_deadlines == []
+        assert driver.timer.compute_deadline_calls == []
 
     def test_a_positive_paced_period_replaces_the_target(self, driver_factory, mocker):
-        """Without a timer backend, a paced period of 0.05 s ticks the pygame clock at 20 FPS."""
+        """Without an engine timer, a paced period of 0.05 s is the fallback timer's period."""
         driver = driver_factory(target_fps=EXACT_TARGET_FPS, use_timer=False)
         mocker.patch.object(active_sources(), 'paced_frame_seconds', return_value=0.05)
 
         driver.run(frame_count=FRAMES_TO_RUN)
 
-        assert driver.manager.pacing_fallback_clock.tick.call_count == FRAMES_TO_RUN
-        driver.manager.pacing_fallback_clock.tick.assert_called_with(pytest.approx(20.0))
+        assert [period for _, period in driver.timer.compute_deadline_calls] == [
+            50_000_000
+        ] * FRAMES_TO_RUN
 
     def test_a_positive_paced_period_sets_the_timer_deadlines(self, driver_factory, mocker):
         """With a timer backend, a paced period of 1/32 s is the deadline period (not 1/64 s)."""

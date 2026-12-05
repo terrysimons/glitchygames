@@ -146,11 +146,6 @@ ALLOWED_BYPASSES: dict[str, frozenset[str]] = {
 
 # Functions (by file, then by name) allowed to use a bypass inside their body only, with the reason
 ALLOWED_FUNCTION_BYPASSES: dict[str, dict[str, frozenset[str]]] = {
-    'scenes/scene.py': {
-        # The pacing fallback clock (SceneManager.__init__): it only paces (tick), its
-        # get_time and get_fps are never read (SceneManager._track_performance says why)
-        '__init__': frozenset({'pygame.time.Clock'}),
-    },
     # The golden-trace harness is the scripted player and the host, outside the game: it posts
     # the input script's events into the real queue before each frame (the frame's pump reads
     # them through the door, as it reads a player's), and drops the host environment's events

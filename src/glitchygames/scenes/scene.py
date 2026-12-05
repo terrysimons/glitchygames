@@ -82,7 +82,7 @@ from glitchygames.sources import (
 )
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
-from glitchygames.timing import DEFAULT_TARGET_FPS
+from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
 from glitchygames.world import aim_camera, is_world_positioned, position_world_sprites
 
 if TYPE_CHECKING:
@@ -362,7 +362,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # The requested switch, as its next scene and its transition
         self._pending_transition: tuple[Scene | None, Transition] | None = None
 
-        self.pacing_fallback_clock: pygame.time.Clock = pygame.time.Clock()
+        # Paces a frame when the engine has no timer (a bare manager, or the engine's timer
+        # failed to start): the pygame backend, which reads time through glitchygames.clock
+        self.fallback_pacing_timer: PygameTimer = PygameTimer()
 
         # SCREEN shake lives here (not on a scene) so it outlives scene switches
         self.screen_shake: ScreenShake = ScreenShake()
@@ -1846,26 +1848,26 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         *,
         paced_seconds: float | None,
     ) -> None:
-        """Handle frame pacing via timer or fallback to pygame clock.
+        """Wait for this frame's deadline on the timer (the engine's, or the fallback timer).
 
         Only paces: the frame is measured afterwards, by _finish_frame, with
         raw_counter_seconds().
 
         Args:
-            timer: The timer backend instance (or None)
-            period_ns: Frame period in nanoseconds (0 if no timer)
+            timer: The timer backend instance (None only for an unpaced step)
+            period_ns: Frame period in nanoseconds (0: no deadline to wait for)
             prev_deadline_ns: Previous frame deadline in nanoseconds (or None)
             paced_seconds: The doors' pacing for this frame (``paced_frame_seconds``): None
-                paces to the target FPS, 0.0 (or less) never waits (no timer deadline and no
-                clock tick: a headless replay), a positive period paces to it (``period_ns``
-                already holds it for the timer backend; the pygame clock ticks at
-                ``1 / paced_seconds``).
+                paces to the target FPS, 0.0 (or less) never waits (a headless replay), a
+                positive period paces to it (``period_ns`` already holds it).
 
         """
         # Unpaced: a headless replay's frame times come from the recording, so waiting would
-        # only take real time. Even the clock fallback below would wait (tick(target_fps) sleeps)
+        # only take real time
         if paced_seconds is not None and paced_seconds <= 0.0:
             return
+        # A 0 ns period has no deadline: an uncapped run (target 0 FPS), or a positive paced
+        # period shorter than half a nanosecond. Nothing waits, and no other clock is read
         if timer is not None and period_ns > 0:
             # Cast timer to Any since it has dynamic methods (compute_deadline, etc.)
             timer_any: Any = timer
@@ -1879,18 +1881,6 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # Optional jitter logging
             if self.engine_options.get('log_timer_jitter', False):
                 self._log_jitter_stats(timer, wake_ns, deadline_ns)
-        elif timer is not None and paced_seconds is not None:
-            # A positive paced period shorter than half a nanosecond rounds to a 0 ns period:
-            # nothing to wait for. Never fall back to the pygame clock while a timer backend
-            # paces the run (mixing the two clocks)
-            pass
-        # Fallback to pygame clock for FPS measurement if no timer
-        elif paced_seconds is not None:
-            self.pacing_fallback_clock.tick(1 / paced_seconds)
-        elif self.target_fps > 0:
-            self.pacing_fallback_clock.tick(self.target_fps)
-        else:
-            self.pacing_fallback_clock.tick()
 
     def _track_performance(self: Self, processing_time: float) -> None:
         """Feed this frame's FPS to the performance manager.
@@ -1899,7 +1889,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             processing_time: Actual processing time in seconds
 
         """
-        # Deliberately NOT self.pacing_fallback_clock.get_fps(). pygame's Clock.get_fps():
+        # Never a pygame.time.Clock's get_fps() (the manager once kept one for pacing):
         #   1. recomputes only every 10 tick() calls, so each value repeats for 10 frames,
         #   2. is 10000 / (milliseconds for the last 10 ticks), so values are quantized
         #      (357 = 10000/28, 385 = 10000/26, 500 = 10000/20, ...), and
@@ -1983,10 +1973,13 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # The hold is not part of the next frame's measured time
             return clock.raw_counter_seconds()
 
-        # Frame pacing using timer backend when available
-        # None without an engine (a bare SceneManager) or before the engine made its timer
+        # Frame pacing: the engine's timer backend, or the manager's own fallback timer without
+        # one (a bare SceneManager, or the engine's timer failed to start); none when unpaced
         game_engine = self.game_engine
-        timer = game_engine.timer if game_engine is not None and paced else None
+        timer = None
+        if paced:
+            engine_timer = game_engine.timer if game_engine is not None else None
+            timer = engine_timer if engine_timer is not None else self.fallback_pacing_timer
         # The doors may pace the frame themselves (0.0: not at all, in a headless replay);
         # an unpaced step is never paced here
         paced_seconds = active_sources().paced_frame_seconds() if paced else 0.0
@@ -2945,9 +2938,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """Post FPS event."""
         # From the frame time alone, as _track_performance does: it comes through the doors
         # (_performance_frame_seconds), so a replay posts the recorded value (or, with
-        # --replay-fps real, this machine's). Not self.pacing_fallback_clock.get_fps() for a zero
-        # frame time: that is pygame's real-time pacing clock (and stale; see
-        # _track_performance), which a replay cannot serve
+        # --replay-fps real, this machine's). A zero frame time posts 0.0, never a real-time
+        # clock's FPS (stale, see _track_performance), which a replay cannot serve
         performance_frame_seconds = self._performance_frame_seconds()
         fps_value = 1.0 / performance_frame_seconds if performance_frame_seconds > 0 else 0.0
 
