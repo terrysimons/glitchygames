@@ -30,6 +30,10 @@ def engine_sound_requests() -> tuple[EngineSoundRequest, ...]:
 
     Returns:
         The requests: today the CRT power-on's, over every background, in schedule order.
+
+    Raises:
+        ValueError: One name stands for two different sounds: only one would be filled and
+            guarded, so the name must change.
     """
     # Imported here: crt_power_on_sound imports the audio package
     from glitchygames.backgrounds import BackgroundPattern
@@ -38,13 +42,14 @@ def engine_sound_requests() -> tuple[EngineSoundRequest, ...]:
     by_name: dict[str, EngineSoundRequest] = {}
     for background in BackgroundPattern:
         for crt_sound in crt_sound_schedule(background=background):
-            by_name.setdefault(
-                crt_sound.name,
-                EngineSoundRequest(
-                    name=crt_sound.name,
-                    instrument=crt_sound.instrument,
-                    pitch=crt_sound.pitch,
-                    length=crt_sound.length,
-                ),
+            request = EngineSoundRequest(
+                name=crt_sound.name,
+                instrument=crt_sound.instrument,
+                pitch=crt_sound.pitch,
+                length=crt_sound.length,
             )
+            kept = by_name.setdefault(request.name, request)
+            if kept != request:
+                message = f'{request.name!r} names two different engine sounds: give one a new name'
+                raise ValueError(message)
     return tuple(by_name.values())

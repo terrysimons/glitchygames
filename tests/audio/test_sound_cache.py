@@ -1014,7 +1014,7 @@ def test_a_damaged_engine_file_is_compiled_again_and_replaced(tmp_path):
     assert file_problem(path.read_bytes()) is None
 
 
-def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch, tmp_path):
+def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch):
     """No cache root (the harness's empty setting): no disk layer, engine sounds still compile."""
     from glitchygames.audio.disk_cache import SOUND_CACHE_ROOT_VARIABLE
 
@@ -1026,7 +1026,7 @@ def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch, 
 
     assert audio.cache_mode is CacheMode.RAM
     assert sound.samples_int16 is not None
-    assert list(tmp_path.iterdir()) == []
+    assert audio.sounds.statistics().disk_writes == 0
 
 
 def test_the_browser_builds_and_uses_the_engine_cache(mocker, tmp_path):
@@ -1086,3 +1086,22 @@ def test_a_second_writer_of_an_engine_sound_logs_no_warning(mocker, tmp_path, ca
     assert sound.samples_int16 is not None
     assert not path.exists()
     assert [record for record in caplog.records if record.levelname == 'WARNING'] == []
+
+
+def test_a_game_named_engine_is_refused_before_it_sweeps_anything(tmp_path):
+    """The name is refused first: a game named engine never runs a sweep of the engine folder."""
+    from glitchygames.audio.disk_cache import engine_sounds_directory
+    from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+
+    stale = engine_sounds_directory(root=tmp_path, render_version=AUDIO_RENDER_VERSION - 1)
+    _disk(stale).write(
+        identity_key='ab' + 'c' * 30,
+        samples_int16=np.zeros(10, dtype=np.int16),
+        peak=0.1,
+        sample_rate=44100,
+    )
+
+    with pytest.raises(ValueError, match='engine'):
+        _engine_audio(tmp_path, game='engine')
+
+    assert list(stale.rglob('*.wav'))

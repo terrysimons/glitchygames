@@ -138,6 +138,10 @@ def _disk_layers(
             SOUND_CACHE_ROOT_VARIABLE,
         )
         return None
+    # Named first: a name the cache refuses (``engine``, the engine folder's) sweeps nothing
+    game_directory = sounds_directory(
+        root=root, game=game_name, render_version=AUDIO_RENDER_VERSION
+    )
     # Pruning looks only at the current version's folder: sweep this game's older ones
     swept = clear_cache(root=root, game=game_name, stale_only=True)
     if swept.removed_sounds:
@@ -156,10 +160,7 @@ def _disk_layers(
             engine_swept.removed_sounds,
             engine_swept.freed_bytes,
         )
-    game_layer = DiskSoundCache(
-        directory=sounds_directory(root=root, game=game_name, render_version=AUDIO_RENDER_VERSION),
-        limit_bytes=DISK_CACHE_LIMIT_BYTES,
-    )
+    game_layer = DiskSoundCache(directory=game_directory, limit_bytes=DISK_CACHE_LIMIT_BYTES)
     engine_layer = DiskSoundCache(
         directory=engine_sounds_directory(root=root, render_version=AUDIO_RENDER_VERSION),
         limit_bytes=ENGINE_DISK_CACHE_LIMIT_BYTES,
