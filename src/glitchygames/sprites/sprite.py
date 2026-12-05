@@ -444,20 +444,6 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
         """
         self.log.debug('%s: Mouse Chord Down Event: %s', type(self), event)
 
-    def on_quit_event(self: Self, event: HashableEvent) -> None:
-        """Handle a quit event.
-
-        Args:
-            event (pygame.event.Event): The event to handle.
-
-        """
-        # QUIT             none
-        self.log.debug('%s: %s', type(self), event)
-        # terminate() exists on scenes (SceneInterface), not on Sprite: a sprite that also
-        # mixes in a scene's interface ends it here. Cast to Any to allow dynamic dispatch.
-        game: Any = self
-        game.terminate()
-
     def on_active_event(self: Self, event: ActiveEvent) -> None:
         """Handle an active event.
 

@@ -69,8 +69,8 @@ class TestSpriteEventHandlers:
         """Test system event handlers."""
         sprite = Sprite(x=0, y=0, width=10, height=10)
 
-        # Test system event handlers exist
-        assert hasattr(sprite, 'on_quit_event')
+        # Quit events go to the game alone: a sprite has no handler (test_sprite_core.py says why)
+        assert not hasattr(sprite, 'on_quit_event')
         # These window event handlers don't exist in the current Sprite class
         assert not hasattr(sprite, 'on_window_shown')
         assert not hasattr(sprite, 'on_window_hidden')

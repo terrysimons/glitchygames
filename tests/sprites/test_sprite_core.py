@@ -694,30 +694,13 @@ class TestSpriteCallbackHandlers:
         sprite.on_left_mouse_button_up_event(event)
 
 
-class TerminatingSprite(Sprite):
-    """A sprite that also has a scene's terminate: the case Sprite.on_quit_event serves.
+def test_a_plain_sprite_has_no_quit_handler():
+    """Quit events go to the game alone (events/game.py), so a sprite has no handler for one.
 
-    A plain Sprite has no terminate (plans/future-work.md: on_quit_event on a plain sprite).
+    Sprite's old one called terminate(), which only scenes have: a quit reaching a plain sprite
+    raised AttributeError, and nothing ever sent one (removed 2026-12-05, plans/future-work.md).
     """
-
-    def __init__(self) -> None:
-        """A small sprite that counts its terminations."""
-        super().__init__(x=0, y=0, width=10, height=10)
-        self.terminations = 0
-
-    def terminate(self) -> None:
-        """Count the termination."""
-        self.terminations += 1
-
-
-class TestSpriteQuitEvent:
-    """Test Sprite on_quit_event calls terminate."""
-
-    def test_on_quit_event_calls_terminate(self, mocker):
-        """Test on_quit_event calls terminate method."""
-        sprite = TerminatingSprite()
-        sprite.on_quit_event(mocker.Mock())
-        assert sprite.terminations == 1
+    assert not hasattr(Sprite(x=0, y=0, width=4, height=4), 'on_quit_event')
 
 
 class TestSpriteStr:
@@ -1067,16 +1050,6 @@ class TestSpriteUpdateNestedSprites:
         sprite = Sprite(x=0, y=0, width=10, height=10)
         # Base implementation is a no-op
         sprite.update_nested_sprites()
-
-
-class TestSpriteOnQuitCallsTerminate:
-    """Test Sprite.on_quit_event calls terminate."""
-
-    def test_on_quit_event_calls_terminate_via_mock(self, mocker):
-        """Test on_quit_event invokes terminate method."""
-        sprite = TerminatingSprite()
-        sprite.on_quit_event(mocker.Mock())
-        assert sprite.terminations == 1
 
 
 class TestBitmappySpriteInflateFromFileWithToml:

@@ -2800,7 +2800,14 @@ each in every game's folder; in memory they are already once per process
   them; a render version change ignores the old engine folder; a concurrent same-key write logs
   nothing; the render-hash guard fails on a planted render change.
 
-## Sprite.on_quit_event on a plain sprite (found 2026-11-29)
+## ~~Sprite.on_quit_event on a plain sprite~~ (found 2026-11-29)
+
+**Done** 2026-12-05 (the owner's call: remove it). Reproduced: a plain `Sprite` given a QUIT
+raised `AttributeError`. Nothing ever sent one (the engine routes QUIT to the game alone,
+`events/game.py`), no interface requires the handler, and its only callers were the two tests with
+`TerminatingSprite`. The handler, both tests and `TerminatingSprite` are gone;
+`test_a_plain_sprite_has_no_quit_handler` pins that a sprite has none. A sweep found no other
+`Any` cast of `self` reaching a method the class lacks. The record below is the to-do as it stood.
 
 `Sprite.on_quit_event` calls `self.terminate()` through an `Any` cast, but `Sprite` has no
 `terminate` (it is a scene's, `SceneInterface`): a quit event that reached a plain sprite would
