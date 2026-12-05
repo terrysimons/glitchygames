@@ -481,6 +481,23 @@ class TestMultiLineTextBoxRealRendering:
 
         assert _has_text_pixels(textbox.image, top=5, bottom=5 + textbox._get_line_height())
 
+    def test_lines_are_spaced_at_the_fonts_own_line_height(self):
+        """The default (freetype) font's line height, never its point size (2026-12-05)."""
+        textbox = _real_textbox(text='A\nB')
+        font_line_height = textbox.font.get_sized_height(0)
+
+        textbox.update()
+
+        assert textbox._get_line_height() == font_line_height
+        assert textbox.visible_lines == (TEST_TEXTBOX_HEIGHT - 10) // font_line_height
+        # The second line's ink starts in its own row, one font line below the first
+        assert not _has_text_pixels(
+            textbox.image, top=5 + font_line_height - 1, bottom=5 + font_line_height
+        )
+        assert _has_text_pixels(
+            textbox.image, top=5 + font_line_height, bottom=5 + 2 * font_line_height
+        )
+
     def test_a_blank_line_is_skipped_but_keeps_its_height(self):
         textbox = _real_textbox(text='A\n\nB')
         line_height = textbox._get_line_height()

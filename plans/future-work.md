@@ -2836,7 +2836,14 @@ set (None for a silent one); the wall bounce and PaddleSlap's two ball-collision
 keeps `getattr(paddle, 'snd', None)`: `handle_paddle_collision` takes any `Sprite`. Sweep of the
 same class (a `hasattr` needing a suppression): 14 lines in 7 files remain, 2 in the engine
 (`events/voice_backends/voice_portaudio.py`, `ui/text_widgets.py`) and 12 in Bitmappy (mostly an
-animated sprite's private `_animations`, and AI responses). The record below is the to-do as it
+animated sprite's private `_animations`, and AI responses). **`ui/text_widgets.py` done**
+2026-12-05 (the owner's call), and it hid a bug: `MultiLineTextBox` spaced lines at a freetype
+font's point size (14 px) instead of its line height (16 px), since freetype has no
+`get_linesize`; a font of neither kind got a guessed 24 px. `fonts.font_manager.line_height` now
+reads either kind and refuses anything else, and the `GameFont` protocol no longer claims
+`get_linesize` (the type checkers found no other caller relying on it; games' `TextFont`s have
+their own). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
+and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 remain. The record below is the to-do as it
 stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing

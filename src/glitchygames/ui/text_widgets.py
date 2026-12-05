@@ -19,6 +19,7 @@ from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
     TextFont,
     level_on_line_box,
+    line_height,
     pad_to_line_height,
     relative_font,
 )
@@ -873,14 +874,8 @@ class MultiLineTextBox(BitmappySprite):
 
         # Add scroll tracking
         self.scroll_offset: int = 0
-        # Calculate line height - handle both pygame.font and pygame.freetype
-        if hasattr(self.font, 'get_linesize'):
-            line_height: int = self.font.get_linesize()
-        else:
-            # For freetype fonts, use the size attribute (it's a float, not a tuple)
-            line_height = int(getattr(self.font, 'size', 24))
         # Account for top/bottom padding (5px each = 10px total)
-        self.visible_lines: int = int((self.height - 10) // line_height)
+        self.visible_lines: int = int((self.height - 10) // self._get_line_height())
 
         # Create scrollbar component
         scrollbar_width = 8
@@ -1157,10 +1152,8 @@ class MultiLineTextBox(BitmappySprite):
             Line height in pixels.
 
         """
-        if hasattr(self.font, 'get_linesize'):
-            return self.font.get_linesize()
-        # For freetype fonts, use the size attribute (it's a float, not a tuple)
-        return int(self.font.size) if hasattr(self.font, 'size') else 24  # type: ignore[arg-type]
+        # The font's own line height (freetype's is not its point size)
+        return line_height(font=self.font)
 
     def _get_border_color(self) -> tuple[int, int, int]:
         """Get the border color based on active/hover state.

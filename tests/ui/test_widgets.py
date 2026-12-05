@@ -3972,11 +3972,12 @@ class TestMultiLineTextBoxCursorNavigation:
 
         assert result == len(textbox._text)
 
-    def test_get_line_height_freetype_fallback(self):
-        """Test _get_line_height uses a freetype font's size (it has no get_linesize)."""
+    def test_get_line_height_of_a_freetype_font(self):
+        """A freetype font (no get_linesize) gives its sized height, not its point size."""
         textbox = self._make_textbox()
         assert not hasattr(textbox.font, 'get_linesize')
-        assert textbox._get_line_height() == int(textbox.font.size)
+        assert textbox._get_line_height() == textbox.font.get_sized_height(0)
+        assert textbox._get_line_height() != int(textbox.font.size)
 
     def test_get_line_height_of_a_pygame_font(self):
         """_get_line_height uses a pygame.font font's line size."""
@@ -4005,11 +4006,12 @@ class TestMultiLineTextBoxCursorNavigation:
 
         assert textbox.cursor_pos == len('Line1\n')
 
-    def test_get_line_height_no_size_attribute(self):
-        """Test _get_line_height returns 24 when the font names no line height."""
+    def test_get_line_height_refuses_a_font_that_names_none(self):
+        """A font of neither kind is refused, never given a guessed 24-pixel line."""
         textbox = self._make_textbox()
         textbox.font = _FontWithoutSize(textbox.font)
-        assert textbox._get_line_height() == 24
+        with pytest.raises(TypeError, match='line height'):
+            textbox._get_line_height()
 
 
 class TestMultiLineTextBoxScrolling:
@@ -4179,16 +4181,12 @@ class TestMultiLineTextBoxMouseEvents:
 
         assert textbox.cursor_pos == 6
 
-    def test_mouse_down_line_height_no_size_fallback(self):
-        """Test mouse down uses 24 as the line height for a font that names none.
-
-        When the font has neither get_linesize nor size, the click falls back to 24.
-        """
+    def test_mouse_down_on_the_second_line_at_the_fonts_line_height(self):
+        """A click one font line down lands on the second line (the freetype font's height)."""
         textbox = self._make_textbox(text='first\nsecond')
-        textbox.font = _FontWithoutSize(textbox.font)
-        # 30 pixels down is the second line with 24-pixel lines (the first with 14-pixel ones)
+        font_line_height = textbox.font.get_sized_height(0)
         textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + 30))
+            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + font_line_height + 1))
         )
         assert textbox.is_active is True
         assert textbox.cursor_pos == len('first\n')

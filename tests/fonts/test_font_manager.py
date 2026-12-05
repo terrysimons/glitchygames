@@ -22,7 +22,7 @@ from glitchygames.checks import required
 from glitchygames.debug.overlay import load_debug_font
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine_context import EngineContext
-from glitchygames.fonts import FontManager
+from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -1297,3 +1297,32 @@ class TestTheThreeFontSystems:
 
         assert font_manager is not None
         assert FontManager.get_font_system() == 'auto'
+
+
+def test_line_height_of_a_freetype_font_is_its_sized_height():
+    """pygame.freetype has no get_linesize: its line height is get_sized_height()."""
+    from glitchygames.fonts.font_manager import line_height
+
+    point_size = 14
+    font = pygame.freetype.Font(bundled_font_path(font_name='Vera'), point_size)
+
+    assert line_height(font=cast('GameFont', font)) == font.get_sized_height(0)
+    # Not the point size, which the text box used before (2026-12-05)
+    assert line_height(font=cast('GameFont', font)) != point_size
+
+
+def test_line_height_of_a_pygame_font_is_its_linesize():
+    """A pygame.font font reports its own line height."""
+    from glitchygames.fonts.font_manager import line_height
+
+    font = pygame.font.Font(bundled_font_path(font_name='Vera'), 14)
+
+    assert line_height(font=cast('GameFont', font)) == font.get_linesize()
+
+
+def test_line_height_refuses_a_font_of_neither_kind():
+    """Anything else is a bug: refused, never a guessed height."""
+    from glitchygames.fonts.font_manager import line_height
+
+    with pytest.raises(TypeError, match='line height'):
+        line_height(font=cast('GameFont', object()))

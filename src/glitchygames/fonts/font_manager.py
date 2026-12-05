@@ -37,7 +37,8 @@ from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 class GameFont(Protocol):
     """Protocol describing the font interface used throughout GlitchyGames.
 
-    Both pygame.font.Font and pygame.freetype.Font satisfy this protocol.
+    Both pygame.font.Font and pygame.freetype.Font satisfy this protocol. Their line heights
+    differ in name (pygame.freetype has no get_linesize), so read one with ``line_height``.
     """
 
     def render(
@@ -65,10 +66,6 @@ class GameFont(Protocol):
         """Get the bounding rectangle for rendered text."""
         ...
 
-    def get_linesize(self) -> int:
-        """Get the line height for the font."""
-        ...
-
     def size(self, text: str) -> tuple[int, int]:
         """Get the size of rendered text."""
         ...
@@ -80,6 +77,31 @@ class GameFont(Protocol):
     def metrics(self, text: str) -> list[tuple[int, ...] | None]:
         """Get each character's metrics (pygame.font; the advance is at index 4)."""
         ...
+
+
+def line_height(*, font: GameFont) -> int:
+    """Return the distance in pixels between lines of the font, whichever kind it is.
+
+    pygame.font calls it ``get_linesize()``; pygame.freetype has no such method, and its point
+    size (``size``) is not a line height: ``get_sized_height()`` is (a 14-point Vera is 16).
+
+    Args:
+        font: A pygame.font or pygame.freetype font.
+
+    Returns:
+        The line height in pixels.
+
+    Raises:
+        TypeError: The font is neither kind, so no line height can be read from it.
+
+    """
+    if isinstance(font, pygame.freetype.Font):
+        # 0: the font's own size
+        return font.get_sized_height(0)
+    if isinstance(font, pygame.font.Font):
+        return font.get_linesize()
+    message = f'no line height for a {type(font).__name__}: not a pygame.font or freetype font'
+    raise TypeError(message)
 
 
 from glitchygames.events import FontEvents, ResourceManager  # ruff: ignore[module-import-not-at-top-of-file]
