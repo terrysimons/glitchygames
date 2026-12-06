@@ -37,6 +37,11 @@ a = Analysis(
     datas=[
         # Fonts — font_manager.py resolves via Path(__file__).parent / 'bitstream_vera'
         ('src/glitchygames/fonts/bitstream_vera', 'glitchygames/fonts/bitstream_vera'),
+        # The font catalog and the bundled core faces — catalog.py reads catalog.toml beside
+        # itself, and each entry's bundled path (core/<family>/<file>) is relative to it;
+        # PyInstaller collects no data files by itself
+        ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts'),
+        ('src/glitchygames/fonts/core', 'glitchygames/fonts/core'),
         # Color palettes — palette.py resolves via Path(__file__).parent / 'resources'
         ('src/glitchygames/color/resources', 'glitchygames/color/resources'),
         # Editor assets — eraser.toml, raspberry.toml, icons

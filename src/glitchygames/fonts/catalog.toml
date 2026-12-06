@@ -84,3 +84,324 @@ bytes = 63208
 [[font.files.sources]]
 kind = "bundled"
 path = "bitstream_vera/VeraBI.ttf"
+
+[[font]]
+id = "noto-sans-regular"
+family = "Noto Sans"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/noto-sans/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "fe8c022f48d8dd29f17b744d16f9346f4357e16f7d4f7be58b000ae7c291b614"
+bytes = 629024
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/noto-sans/NotoSans-Regular.ttf"
+
+[[font]]
+id = "noto-sans-bold"
+family = "Noto Sans"
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/noto-sans/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "13a813c49624ae3ba3c5c6e72c5ebffc4b9e1e6ea32f421c04069b037c6ad431"
+bytes = 630968
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/noto-sans/NotoSans-Bold.ttf"
+
+[[font]]
+id = "atkinson-hyperlegible-next-regular"
+family = "Atkinson Hyperlegible Next"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/atkinson-hyperlegible-next/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "60f8c1a1b2e7da47ff7af95c3e5b5b1232ca5b3771e93eb587784f08fb1e6650"
+bytes = 48064
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+
+[[font]]
+id = "atkinson-hyperlegible-next-bold"
+family = "Atkinson Hyperlegible Next"
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/atkinson-hyperlegible-next/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "4ba7415b7095e546720446b6d47daa95d6f482d9fd40c729793e21d67cc9f366"
+bytes = 47968
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Bold.ttf"
+
+[[font]]
+id = "lexend-regular"
+family = "Lexend"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/lexend/OFL.txt"
+reserved_font_name = "RevReading Lexend"
+
+[[font.files]]
+format = "ttf"
+sha256 = "5f9ed62e28658e53a02cc8751566821e8515af753f18b02014669ed0341c9f5b"
+bytes = 78356
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/lexend/Lexend-Regular.ttf"
+
+[[font]]
+id = "jetbrains-mono-regular"
+family = "JetBrains Mono"
+weight = 400
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/jetbrains-mono/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "b6b1ff4ddefe36d7f2a6174e1d001cab374e594519ee9049af028d577b64c5f5"
+bytes = 114904
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/jetbrains-mono/JetBrainsMono-Regular.ttf"
+
+[[font]]
+id = "jetbrains-mono-bold"
+family = "JetBrains Mono"
+weight = 700
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/jetbrains-mono/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "a2349098b9e45419e7bf0e2958d6c4937a049dded37387b08be725be4c7615f3"
+bytes = 114828
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/jetbrains-mono/JetBrainsMono-Bold.ttf"
+
+[[font]]
+id = "noto-sans-mono-regular"
+family = "Noto Sans Mono"
+weight = 400
+italic = false
+kinds = ["monospace"]
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/noto-sans-mono/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "11b5d661e57865bce89d3f103a654cfa4faf9347abebac252e30742be1e657b2"
+bytes = 405892
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/noto-sans-mono/NotoSansMono-Regular.ttf"
+
+[[font]]
+id = "press-start-2p-regular"
+family = "Press Start 2P"
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 8
+scripts = ["Cyrl", "Grek", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/press-start-2p/OFL.txt"
+reserved_font_name = "Press Start 2P"
+
+[[font.files]]
+format = "ttf"
+sha256 = "8d0248e41694fdd875dbcde859ee1bae5982ecfdc6c7e5e451b48950d29ba95a"
+bytes = 116008
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/press-start-2p/PressStart2P-Regular.ttf"
+
+[[font]]
+id = "monogram-regular"
+family = "Monogram"
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 16
+scripts = ["Grek", "Latn"]
+
+[font.license]
+spdx = "CC0-1.0"
+text = "core/monogram/LICENSE.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "eb506dd378fc5dbc813cb9fb6bdb2da576fc7b6f53176fd9e5c0b7be73779b1a"
+bytes = 60904
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/monogram/monogram-extended.ttf"
+
+[[font]]
+id = "pixelify-sans-regular"
+family = "Pixelify Sans"
+weight = 400
+italic = false
+kinds = ["pixel"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/pixelify-sans/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "4835fe7fdb13aad2c9081d1cb6b2317f244b299b7ec9c6c275aaf5d67dd3bad1"
+bytes = 51312
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/pixelify-sans/PixelifySans-Regular.ttf"
+
+[[font]]
+id = "silkscreen-regular"
+family = "Silkscreen"
+weight = 400
+italic = false
+kinds = ["pixel"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/silkscreen/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "49567408600809e25147e9225ac4f37f410e2df45a750696c45027531fb65f1b"
+bytes = 31960
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/silkscreen/Silkscreen-Regular.ttf"
+
+[[font]]
+id = "bungee-regular"
+family = "Bungee"
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/bungee/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "b90c3ca443713b070cb1dec6a3bb1ef7572c2b565c431d9a85d74bbfa07e24cc"
+bytes = 118080
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/bungee/Bungee-Regular.ttf"
+
+[[font]]
+id = "russo-one-regular"
+family = "Russo One"
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Cyrl", "Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/russo-one/OFL.txt"
+reserved_font_name = "Russo"
+
+[[font.files]]
+format = "ttf"
+sha256 = "ba5a79c9a716c4c6cbf88539bbbcd6a60412d4e4b7b9362a252b575e80e6d87a"
+bytes = 37480
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/russo-one/RussoOne-Regular.ttf"
+
+[[font]]
+id = "orbitron-regular"
+family = "Orbitron"
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "core/orbitron/OFL.txt"
+reserved_font_name = "Orbitron"
+
+[[font.files]]
+format = "ttf"
+sha256 = "739162ac8e6fcadb559226f2fee57f55baad126728cec901b321042c7224088e"
+bytes = 24716
+
+[[font.files.sources]]
+kind = "bundled"
+path = "core/orbitron/Orbitron-Regular.ttf"

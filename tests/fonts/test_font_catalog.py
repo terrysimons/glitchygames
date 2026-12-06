@@ -4,6 +4,8 @@ import hashlib
 import shutil
 from typing import TYPE_CHECKING
 
+import pygame
+import pygame.freetype
 import pytest
 from pydantic import ValidationError
 
@@ -71,6 +73,57 @@ def test_engine_catalog_holds_the_four_vera_faces():
     identifiers = {entry.id for entry in engine_catalog().fonts}
 
     assert {'vera', 'verabd', 'verait', 'verabi'} <= identifiers
+
+
+CORE_FACE_KINDS = {
+    'noto-sans-regular': {'readable'},
+    'noto-sans-bold': {'readable'},
+    'atkinson-hyperlegible-next-regular': {'readable'},
+    'atkinson-hyperlegible-next-bold': {'readable'},
+    'lexend-regular': {'readable'},
+    'jetbrains-mono-regular': {'monospace'},
+    'jetbrains-mono-bold': {'monospace'},
+    'noto-sans-mono-regular': {'monospace'},
+    'press-start-2p-regular': {'pixel'},
+    'monogram-regular': {'pixel'},
+    'pixelify-sans-regular': {'pixel'},
+    'silkscreen-regular': {'pixel'},
+    'bungee-regular': {'display'},
+    'russo-one-regular': {'display'},
+    'orbitron-regular': {'display'},
+}
+CORE_FONT_POINT_SIZE = 14
+
+
+@pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
+def test_core_face_is_cataloged_with_its_kinds(font_id: str):
+    """Each bundled core face is in the engine catalog with the kinds the design names."""
+    entry = engine_catalog().entry(font_id=font_id)
+
+    assert entry is not None
+    assert set(entry.kinds) == CORE_FACE_KINDS[font_id]
+
+
+@pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
+def test_core_face_loads_and_renders_in_both_renderers(font_id: str):
+    """Each core face loads in pygame.font and pygame.freetype and draws a non-empty line."""
+    catalog = engine_catalog()
+    entry = catalog.entry(font_id=font_id)
+    assert entry is not None
+    bundled_path = catalog.bundled_path(file=entry.files[0])
+    assert bundled_path is not None
+
+    pygame.font.init()
+    pygame.freetype.init()
+    surface = pygame.font.Font(str(bundled_path), CORE_FONT_POINT_SIZE).render(
+        'Hamburgefonts', antialias=True, color=(255, 255, 255)
+    )
+    freetype_surface, _ = pygame.freetype.Font(str(bundled_path), CORE_FONT_POINT_SIZE).render(
+        'Hamburgefonts', (255, 255, 255)
+    )
+
+    assert surface.get_width() > 0
+    assert freetype_surface.get_width() > 0
 
 
 def test_entry_lookup_ignores_case():
