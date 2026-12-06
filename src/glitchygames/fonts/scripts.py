@@ -54,6 +54,9 @@ def covered_scripts(
     Returns:
         The ISO 15924 codes of the scripts the face fully covers.
     """
+    # FreeType is process-global; a caller with no pygame setup (a command-line tool) has none.
+    if not pygame.freetype.get_init():
+        pygame.freetype.init()
     # Read through GameFont: pygame's stubs say get_metrics never returns None for a character
     # the face lacks, but it does (see ink_extent).
     font = cast('GameFont', font_factory(font_path, COVERAGE_CHECK_FONT_SIZE))

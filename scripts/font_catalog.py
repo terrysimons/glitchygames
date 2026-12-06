@@ -17,11 +17,11 @@ from __future__ import annotations
 import argparse
 import hashlib
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from pathlib import Path
-from typing import get_args, override
+from typing import get_args
 
-import pygame.freetype
+import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict
 
@@ -117,10 +117,8 @@ def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -
         FontEntry: The entry that was written.
 
     Raises:
-        ValueError: If the id already exists in the catalog.
+        ValueError: If the id already exists or the candidate catalog fails validation.
     """
-    if not pygame.freetype.get_init():
-        pygame.freetype.init()
     font_bytes = font_path.read_bytes()
     entry = FontEntry.model_validate({
         'id': new_entry.font_id,
@@ -150,15 +148,18 @@ def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -
         message = f'font id {new_entry.font_id!r} already exists in {catalog_path}'
         raise ValueError(message)
 
-    # Appending text keeps every existing comment and byte of the file as it was.
+    # Appending text keeps every existing comment and byte of the file as it was. The candidate
+    # is validated in a temporary file beside the catalog, then moved over it in one step, so a
+    # candidate that fails validation never reaches the catalog.
     separator = '' if not existing_text.strip() else '\n'
-    catalog_path.write_text(
-        existing_text.rstrip('\n') + '\n' + separator + _entry_document(entry=entry),
-        encoding='utf-8',
-    )
-
-    # Prove the written file still parses and validates (raises if not).
-    load_catalog(path=catalog_path)
+    candidate_text = existing_text.rstrip('\n') + '\n' + separator + _entry_document(entry=entry)
+    candidate_path = catalog_path.with_name(f'{catalog_path.name}.candidate')
+    candidate_path.write_text(candidate_text, encoding='utf-8')
+    try:
+        load_catalog(path=candidate_path)
+        candidate_path.replace(catalog_path)
+    finally:
+        candidate_path.unlink(missing_ok=True)
     return entry
 
 
@@ -227,7 +228,7 @@ def parse_github(*, text: str) -> GithubSource:
 
 
 def _parse_bundled(value: str) -> FontSource:
-    """Parse ``--bundled PATH``.
+    """Parse ``--bundled PATH`` (argparse ``type=``).
 
     Args:
         value: The command-line value.
@@ -239,7 +240,7 @@ def _parse_bundled(value: str) -> FontSource:
 
 
 def _parse_fontsource_value(value: str) -> FontSource:
-    """Parse ``--fontsource``'s value.
+    """Parse ``--fontsource``'s value (argparse ``type=``).
 
     Args:
         value: The command-line value.
@@ -251,7 +252,7 @@ def _parse_fontsource_value(value: str) -> FontSource:
 
 
 def _parse_github_value(value: str) -> FontSource:
-    """Parse ``--github``'s value.
+    """Parse ``--github``'s value (argparse ``type=``).
 
     Args:
         value: The command-line value.
@@ -260,53 +261,6 @@ def _parse_github_value(value: str) -> FontSource:
         FontSource: The GitHub source.
     """
     return parse_github(text=value)
-
-
-class _AppendSource(argparse.Action):
-    """Append a parsed source to one shared list, so sources keep their command-line order."""
-
-    def __init__(
-        self,
-        option_strings: Sequence[str],
-        dest: str,
-        *,
-        parse: Callable[[str], FontSource],
-        metavar: str,
-    ) -> None:
-        """Remember how to parse this option's value.
-
-        Args:
-            option_strings: The option's flags.
-            dest: The shared list's attribute name.
-            parse: Turns the command-line value into a source.
-            metavar: The value's placeholder in the help text.
-        """
-        super().__init__(option_strings, dest, metavar=metavar)
-        self._parse = parse
-
-    @override
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: str | Sequence[str] | None,
-        option_string: str | None = None,
-    ) -> None:
-        """Parse the value and append it to the shared list.
-
-        Args:
-            parser: The parser, used to report a malformed value.
-            namespace: Where the shared list lives.
-            values: The command-line value.
-            option_string: The flag that was given.
-        """
-        try:
-            source = self._parse(str(values))
-        except ValueError as error:
-            parser.error(f'{option_string}: {error}')
-        sources = list(getattr(namespace, self.dest, None) or [])
-        sources.append(source)
-        setattr(namespace, self.dest, sources)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -336,22 +290,22 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument(
         '--bundled',
         dest='sources',
-        action=_AppendSource,
-        parse=_parse_bundled,
+        action='append',
+        type=_parse_bundled,
         metavar='PATH',
     )
     add.add_argument(
         '--fontsource',
         dest='sources',
-        action=_AppendSource,
-        parse=_parse_fontsource_value,
+        action='append',
+        type=_parse_fontsource_value,
         metavar='ID:VERSION:SUBSET:WEIGHT:STYLE',
     )
     add.add_argument(
         '--github',
         dest='sources',
-        action=_AppendSource,
-        parse=_parse_github_value,
+        action='append',
+        type=_parse_github_value,
         metavar='REPOSITORY:TAG:ASSET',
     )
     return parser
@@ -389,8 +343,9 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sources=sources,
             ),
         )
-    except ValueError as error:
-        parser.exit(status=1, message=f'font_catalog: {error}\n')
+    except (ValueError, OSError, pygame.error) as error:
+        sys.stderr.write(f'font_catalog: {error}\n')
+        return 1
     sys.stdout.write(f'added {entry.id} ({entry.files[0].bytes} bytes)\n')
     return 0
 

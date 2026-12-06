@@ -10,6 +10,8 @@ from glitchygames.fonts.scripts import SCRIPT_CHARACTERS, covered_scripts
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from pytest_mock import MockerFixture
+
 
 def test_vera_covers_latin_but_not_greek_or_cyrillic():
     """Bitstream Vera is a Latin face: it has no Greek or Cyrillic letters."""
@@ -60,3 +62,24 @@ def test_script_characters_match_the_required_sets():
     assert set(cyrillic) == {chr(code_point) for code_point in range(0x410, 0x450)} | set(
         'ЁёЇїІіЄєЎў'
     )
+
+
+def test_covered_scripts_initializes_freetype_when_it_is_not_initialized(
+    mocker: MockerFixture,
+) -> None:
+    """A caller with no pygame setup (a command-line tool) still gets an answer."""
+    mocker.patch('pygame.freetype.get_init', return_value=False)
+    init = mocker.patch('pygame.freetype.init')
+
+    covered_scripts(font_path=BUNDLED_FONT_DIRECTORY / 'Vera.ttf')
+
+    init.assert_called_once_with()
+
+
+def test_covered_scripts_leaves_an_initialized_freetype_alone(mocker: MockerFixture) -> None:
+    """FreeType is process-global: an initialized one is never re-initialized."""
+    init = mocker.patch('pygame.freetype.init')
+
+    covered_scripts(font_path=BUNDLED_FONT_DIRECTORY / 'Vera.ttf')
+
+    init.assert_not_called()

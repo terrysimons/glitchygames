@@ -5,19 +5,23 @@ from __future__ import annotations
 import hashlib
 import shutil
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-import pygame.freetype
 import pytest
 from pydantic import ValidationError
 from scripts.font_catalog import NewFontEntry, add_entry, main
 
 from glitchygames.fonts.catalog import (
     BundledSource,
+    FontCatalog,
     FontsourceSource,
     GithubSource,
     load_catalog,
 )
 from glitchygames.fonts.scripts import covered_scripts
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 VERA_PATH = (
     Path(__file__).parents[1] / 'src' / 'glitchygames' / 'fonts' / 'bitstream_vera' / 'Vera.ttf'
@@ -218,10 +222,7 @@ def test_main_reports_a_duplicate_id_with_a_failing_status(catalog_path: Path) -
     ]  # fmt: skip
     assert main(arguments) == 0
 
-    with pytest.raises(SystemExit) as raised:
-        main(arguments)
-
-    assert raised.value.code == 1
+    assert main(arguments) == 1
 
 
 @pytest.mark.parametrize(
@@ -286,14 +287,77 @@ def test_new_font_entry_refuses_an_unknown_field() -> None:
         })
 
 
-def test_add_entry_works_from_a_cold_start_with_freetype_uninitialized(
-    catalog_path: Path,
+def test_a_candidate_that_fails_validation_leaves_the_catalog_unchanged(
+    catalog_path: Path, mocker: MockerFixture
 ) -> None:
-    """Run as a command, the tool has no pygame setup: it initializes FreeType itself."""
-    pygame.freetype.quit()
-    try:
-        _add_vera(catalog_path=catalog_path)
-    finally:
-        pygame.freetype.init()
+    """The catalog is replaced only after the candidate loads: a failure leaves it byte for byte."""
+    before = catalog_path.read_bytes()
+    real_load_catalog = load_catalog
+    calls: list[Path] = []
 
-    assert load_catalog(path=catalog_path).entry(font_id='vera-copy') is not None
+    def load_unless_candidate(*, path: Path) -> FontCatalog:
+        calls.append(path)
+        if path != catalog_path:
+            message = 'candidate rejected'
+            raise ValueError(message)
+        return real_load_catalog(path=path)
+
+    mocker.patch('scripts.font_catalog.load_catalog', side_effect=load_unless_candidate)
+
+    with pytest.raises(ValueError, match='candidate rejected'):
+        _add_vera(catalog_path=catalog_path)
+
+    assert catalog_path.read_bytes() == before
+    assert len(calls) == 2
+    assert sorted(path.name for path in catalog_path.parent.iterdir()) == [
+        'Vera.ttf',
+        'catalog.toml',
+    ]
+
+
+@pytest.mark.parametrize('missing', ['font', 'catalog'])
+def test_main_reports_a_missing_file_with_a_failing_status(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str], missing: str
+) -> None:
+    """A missing font or catalog is a one-line failure, not a traceback."""
+    font_path = catalog_path.parent / ('absent.ttf' if missing == 'font' else 'Vera.ttf')
+    catalog = catalog_path.parent / ('catalog.toml' if missing == 'font' else 'absent.toml')
+
+    status = main([
+        'add',
+        '--catalog', str(catalog),
+        '--font-path', str(font_path),
+        '--id', 'x',
+        '--family', 'Vera',
+        '--kind', 'readable',
+        '--spdx', 'Bitstream-Vera',
+        '--license-text', 'COPYRIGHT.TXT',
+        '--bundled', 'Vera.ttf',
+    ])  # fmt: skip
+
+    assert status == 1
+    assert capsys.readouterr().err.startswith('font_catalog: ')
+
+
+def test_main_reports_a_corrupt_font_with_a_failing_status(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file FreeType cannot open is a one-line failure, not a traceback."""
+    corrupt = catalog_path.parent / 'corrupt.ttf'
+    corrupt.write_bytes(b'not a font')
+
+    status = main([
+        'add',
+        '--catalog', str(catalog_path),
+        '--font-path', str(corrupt),
+        '--id', 'x',
+        '--family', 'Vera',
+        '--kind', 'readable',
+        '--spdx', 'Bitstream-Vera',
+        '--license-text', 'COPYRIGHT.TXT',
+        '--bundled', 'corrupt.ttf',
+    ])  # fmt: skip
+
+    assert status == 1
+    assert capsys.readouterr().err.startswith('font_catalog: ')
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
