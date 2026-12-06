@@ -21,10 +21,13 @@ from glitchygames.backgrounds import (
     BackgroundPattern,
     active_default_background_pattern,
     background_pattern_surface,
+    draw_channel_three,
     paint_default_background,
     set_active_default_background_pattern,
 )
 from glitchygames.engine_context import EngineContext
+from glitchygames.fonts import resolver as resolver_module
+from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -146,6 +149,21 @@ class TestChannelThree:
 
         assert surface.get_size() == size
         assert rgb_at(surface, x=0, y=size[1] - 1) == VCR_BLUE
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'verabd'", count=1)
+    def test_the_digits_font_file_is_hash_checked(self, tmp_path, mocker):
+        """The digit's Vera Bold comes through the font resolver: a corrupt file is refused."""
+        catalog = engine_catalog_with_corrupt_file(
+            folder=tmp_path, corrupt_file='bitstream_vera/VeraBd.ttf'
+        )
+        mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+        surface = pygame.Surface(PATTERN_SIZE)
+
+        with EngineContext(name='corrupt-vera-bold').active():
+            draw_channel_three(surface=surface)
+
+        green_mask = pygame.mask.from_threshold(surface, (*OSD_GREEN, 255), (1, 1, 1, 255))
+        assert green_mask.count() > 0
 
 
 class TestCacheAndDefault:

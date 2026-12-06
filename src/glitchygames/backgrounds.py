@@ -28,7 +28,6 @@ import dataclasses
 import functools
 from enum import StrEnum
 from fractions import Fraction
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
@@ -39,9 +38,8 @@ from glitchygames.opacity import make_opaque
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-# The bundled bold font (the debug overlay finds Vera.ttf the same way): this module is a leaf,
-# so it does not import the font manager
-CHANNEL_THREE_FONT_PATH = Path(__file__).parent / 'fonts' / 'bitstream_vera' / 'VeraBd.ttf'
+# The catalog id of the digit's font, the bundled Bitstream Vera Sans Bold
+CHANNEL_THREE_FONT_ID = 'verabd'
 
 # 75% colour bars, 8-bit RGB (191 = 75% of 255)
 BAR_GREY = (191, 191, 191)
@@ -228,10 +226,17 @@ def draw_channel_three(*, surface: pygame.Surface) -> None:
         surface: The surface drawn on.
 
     """
+    # Imported here: this module stays a leaf at import time (the harness and the display canvas
+    # import it before any font is wanted)
+    from glitchygames.fonts.font_manager import bundled_font_path
+
     surface.fill(VCR_BLUE)
     width, height = surface.get_size()
     font_size = max(1, _scaled_edge(length=height, fraction=CHANNEL_THREE_FONT_FRACTION))
-    font = pygame.font.Font(CHANNEL_THREE_FONT_PATH, font_size)
+    # Through the font resolver, so the file is hash-checked (a broken one draws with Vera, after
+    # one ERROR); pygame.font, not FontManager, keeps the digit's hard-edged rendering
+    font_file = bundled_font_path(font_name=CHANNEL_THREE_FONT_ID)
+    font = pygame.font.Font(font_file, font_size)
     # Never antialiased, whatever --font-antialias says (FontManager.antialias()): a VCR's
     # on-screen display drew the channel number with a character generator's hard-edged
     # pixels, and the screen copies that look
