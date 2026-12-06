@@ -1146,20 +1146,17 @@ def check_resolved_font_paths(*, first: EngineContext, second: EngineContext) ->
 
 
 def check_shaped_fonts(*, first: EngineContext, second: EngineContext) -> None:
-    """Each context opens its own shaped fonts, and the default context its own."""
+    """Each context opens its own shaped font for the same file, size and text (the default too)."""
     default_entries = dict(default_context().value(slot=SHAPED_FONTS_SLOT))
+    key = (None, 12, None, pygame.DIRECTION_LTR)
     with first.active():
-        first_font = shaped_font(
-            font_file=None, point_size=12, script=None, direction=pygame.DIRECTION_LTR
-        )
+        first_font = shaped_font(font_file=None, point_size=12, script=None, direction=key[3])
     with second.active():
-        second_font = shaped_font(
-            font_file=None, point_size=14, script=None, direction=pygame.DIRECTION_LTR
-        )
+        second_font = shaped_font(font_file=None, point_size=12, script=None, direction=key[3])
 
     assert first_font is not second_font
-    assert set(first.value(slot=SHAPED_FONTS_SLOT)) == {(None, 12, None, pygame.DIRECTION_LTR)}
-    assert set(second.value(slot=SHAPED_FONTS_SLOT)) == {(None, 14, None, pygame.DIRECTION_LTR)}
+    assert set(first.value(slot=SHAPED_FONTS_SLOT)) == {key}
+    assert set(second.value(slot=SHAPED_FONTS_SLOT)) == {key}
     assert default_context().value(slot=SHAPED_FONTS_SLOT) == default_entries
 
 

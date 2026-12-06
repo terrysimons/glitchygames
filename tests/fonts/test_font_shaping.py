@@ -21,6 +21,8 @@ from glitchygames.fonts.shaping import (
 from tests.fonts.font_fixtures import fixture_font_path
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from pytest_mock import MockerFixture
 
 ARABIC_WORD = 'سلام'
@@ -43,9 +45,25 @@ def shaping_build(mocker: MockerFixture) -> None:
     )
 
 
-def _plain_render(*, font_file, text):
+def _plain_render(*, font_file: Path | None, text: str) -> pygame.Surface:
+    """Render a line unshaped, antialiased, with a fresh font."""
     font = pygame.font.Font(font_file, POINT_SIZE)
     return font.render(text, antialias=True, color=WHITE)
+
+
+def _plain_render_no_antialias(*, font_file: Path | None, text: str) -> pygame.Surface:
+    """Render a line unshaped, not antialiased, with a fresh font."""
+    return pygame.font.Font(font_file, POINT_SIZE).render(text, antialias=False, color=WHITE)
+
+
+def _alpha_values(*, surface: pygame.Surface) -> set[int]:
+    """Give the distinct alpha values of a surface's pixels."""
+    converted = surface.convert_alpha()
+    return {
+        converted.get_at((x, y)).a
+        for x in range(converted.get_width())
+        for y in range(converted.get_height())
+    }
 
 
 @pytest.mark.parametrize('text', ['Hello', ''])
@@ -116,20 +134,21 @@ def test_devanagari_conjunct_differs_from_unshaped(shaping_build: None):
     ) != pygame.image.tobytes(unshaped, 'RGBA')
 
 
-def test_thai_and_hebrew_render_without_error(shaping_build: None):
+@pytest.mark.parametrize(
+    ('font_id', 'text'),
+    [('noto-sans-thai-regular', 'สวัสดี'), ('noto-sans-hebrew-regular', 'שלום')],
+)
+def test_thai_and_hebrew_render_without_error(shaping_build: None, font_id: str, text: str):
     """The other two scripts draw a non-empty surface."""
-    for font_id, text in (
-        ('noto-sans-thai-regular', 'สวัสดี'),
-        ('noto-sans-hebrew-regular', 'שלום'),
-    ):
-        surface = render_shaped_line(
-            font_file=fixture_font_path(font_id=font_id),
-            point_size=POINT_SIZE,
-            text=text,
-            color=WHITE,
-            antialias=True,
-        )
-        assert surface.get_width() > 0
+    surface = render_shaped_line(
+        font_file=fixture_font_path(font_id=font_id),
+        point_size=POINT_SIZE,
+        text=text,
+        color=WHITE,
+        antialias=True,
+    )
+
+    assert surface.get_width() > 0
 
 
 def test_same_file_and_size_reuse_one_font_object(shaping_build: None, mocker: MockerFixture):
@@ -224,10 +243,6 @@ def test_mixed_line_keeps_its_latin_in_reading_order(shaping_build: None):
     assert pygame.image.tobytes(mixed_left, 'RGBA') == pygame.image.tobytes(plain_padded, 'RGBA')
 
 
-def _plain_render_no_antialias(*, font_file, text):
-    return pygame.font.Font(font_file, POINT_SIZE).render(text, antialias=False, color=WHITE)
-
-
 def test_color_and_antialias_are_honored(shaping_build: None):
     """The color reaches the render: every inked pixel has it."""
     font_file = fixture_font_path(font_id='noto-sans-hebrew-regular')
@@ -242,3 +257,17 @@ def test_color_and_antialias_are_honored(shaping_build: None):
         if surface.get_at((x, y)).a > 0
     }
     assert colors == {(255, 0, 0)}
+
+
+def test_antialias_off_draws_no_blended_edge_pixels(shaping_build: None):
+    """Antialias off gives only fully inked or empty pixels; antialias on blends the edges."""
+    font_file = fixture_font_path(font_id='noto-sans-hebrew-regular')
+    smooth = render_shaped_line(
+        font_file=font_file, point_size=POINT_SIZE, text='שלום', color=WHITE, antialias=True
+    )
+    hard = render_shaped_line(
+        font_file=font_file, point_size=POINT_SIZE, text='שלום', color=WHITE, antialias=False
+    )
+
+    assert _alpha_values(surface=hard) <= {0, 255}
+    assert len(_alpha_values(surface=smooth)) > 2
