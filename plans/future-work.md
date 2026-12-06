@@ -2887,3 +2887,16 @@ Fontsource and GitHub as fallbacks. Fontsource itself recommends self-hosting, a
 shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
 docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
 mirror is refreshed and checked against the pinned hashes.
+
+## A /font command in the console (the owner, 2026-12-05)
+
+The in-game console (`ai_console.py`, backtick; today read-only but for `/sprite`) gains
+`/font <face>`: switch the running game's font to a catalog face by id (`/font noto-sans-regular`,
+`/font press-start-2p-regular`), with `/font` alone listing the faces available (cached, bundled
+or the game's own) and the current one. Needs the font library's resolver
+(plans/2026-12-05-font-library.md, sub-plan 1) and, for faces not yet on disk, its fetcher and
+loading screen (sub-plans 3 and 8). Open: a font change alters every frame's pixels, so it must
+reach replays the way `/sprite` does (a recorded event, `events/sprite_spawn.py`) or be marked
+presentation and kept out of compared frames; whether it changes `--font-name` for the session
+only or is saved; and how text widgets that measured their lines re-measure (the text box keeps
+its ink extent per font, so it re-measures on a new font already).
