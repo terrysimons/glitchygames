@@ -1831,6 +1831,82 @@ class TestGamePackageScope:
         assert outside == expected_outside
 
     @pytest.mark.usefixtures('game_scene')
+    @pytest.mark.parametrize('entry_point', ['font', 'pygame_font', 'text_font'])
+    @pytest.mark.parametrize('game_first', [True, False], ids=['game-first', 'no-game-first'])
+    def test_two_games_never_share_a_vera_fallback_through_any_entry_point(
+        self, mocker, entry_point, game_first
+    ):
+        """A system font that cannot load draws with each game's own ``vera`` file.
+
+        Gap: the two-games test above asks only names a catalog resolves, never one that takes
+        the fallback, whose font was cached under a settings-only key: the game that asked
+        first decided the file every other game was served.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=FileNotFoundError('no font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=FileNotFoundError('no font'))
+        game_vera = required(bundled_font_path(font_name='vera'), what='the game vera file')
+
+        def drawn_file() -> Path | None:
+            font_config = {'font_name': 'NoSuchFace', 'font_size': 16}
+            if entry_point == 'text_font':
+                return font_file_of(font=FontManager.text_font(font_config=font_config))
+            if entry_point == 'font':
+                return font_file_of(font=FontManager.font(font_config))
+            return font_file_of(font=FontManager.pygame_font(font_config))
+
+        def drawn_file_outside() -> Path | None:
+            with EngineContext(name='other-game').active():
+                return drawn_file()
+
+        if game_first:
+            inside, outside = drawn_file(), drawn_file_outside()
+        else:
+            outside = drawn_file_outside()
+            inside = drawn_file()
+
+        assert inside == game_vera
+        assert outside == DEFAULT_FONT_FILE
+
+    @pytest.mark.usefixtures('game_scene')
+    def test_every_cached_font_is_keyed_on_the_file_it_was_made_from(self, mocker):
+        """The class invariant: no process-wide font is reachable from a game of another file.
+
+        Two games whose catalogs give ``vera`` different files ask every entry point in every
+        font system, for a catalog name and for a system font that cannot load (the Vera
+        fallback). Every cache entry's key must end with the file its font draws from, so a
+        lookup (which builds the key from its own game's file) can only reach its own game's
+        fonts. Only a system font pygame found by name may go unkeyed; none loads here.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=FileNotFoundError('no font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=TypeError('no font'))
+
+        def ask_every_entry_point() -> None:
+            for font_name in ('Vera', 'NoSuchFace'):
+                font_config = {'font_name': font_name, 'font_size': 15}
+                FontManager.font(font_config)
+                FontManager.pygame_font(font_config)
+                for font_system in ('auto', 'pygame', 'freetype'):
+                    FontManager.set_font_system(font_system=font_system)
+                    FontManager.text_font(font_config=font_config)
+
+        ask_every_entry_point()
+        with EngineContext(name='other-game').active():
+            ask_every_entry_point()
+
+        drawn_files = {
+            key: font_file_of(font=cast('GameFont | TextFont', font))
+            for key, font in FontManager._font_cache.items()
+        }
+        assert len(drawn_files) == 20
+        assert {path.name for path in drawn_files.values() if path is not None} == {
+            'Vera.ttf',
+            'VeraBd.ttf',
+        }
+        assert all(
+            path is not None and key.endswith(f'@{path}') for key, path in drawn_files.items()
+        )
+
+    @pytest.mark.usefixtures('game_scene')
     def test_every_key_from_a_resolved_file_contains_that_files_path(self):
         FontManager.font({'font_name': 'Vera', 'font_size': 16})
         FontManager.pygame_font({'font_name': 'Vera', 'font_size': 16})

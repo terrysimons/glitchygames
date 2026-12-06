@@ -2888,12 +2888,16 @@ sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, sc
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 
-- **Pre-existing bug, first on the next branch; needs a regression test proven to fail first,
-  then the fix:** the Vera-fallback branch of `pygame_font` / `get_font`
-  (`fonts/font_manager.py`, the Vera fallback near the `PYGAME_FONT_FILES` writes) is cached
-  under a settings-only key, while its file depends on the game's resolution of "vera": a game
-  whose catalog overrides `vera` could be served another game's Vera object (master decision 5's
-  class). Found in sub-plan 2's Task 6 review, not fixed there.
+- **Done (2026-12-06, fix/font-vera-fallback-cache-key):** the Vera fallback (a system font
+  SysFont cannot load) of `font`, `pygame_font` and `text_font` was cached under a settings-only
+  key while its file depends on the game's resolution of "vera", so a game whose catalog
+  overrides `vera` was served another game's Vera font (master decision 5's class; found in
+  sub-plan 2's Task 6 review). Now `font` and `pygame_font` share one loader
+  (`FontManager._cached_font`) that keys every font made from a file on that file
+  (`font_source_file`, which remembers a failed system font per context in
+  `SYSTEM_FONT_FALLBACKS_SLOT`), and `text_font` keys on its drawing font's file. Regression
+  tests and the class invariant: `tests/fonts/test_font_manager.py` (two games, every entry
+  point, both orders; every cache entry keyed on its font's file).
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,

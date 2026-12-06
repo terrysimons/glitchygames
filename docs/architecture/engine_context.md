@@ -243,7 +243,11 @@ Read on an instance, a class view answers that object's own state (`engine.OPTIO
   member; module- or class-level mutable state that is neither a slot nor listed with its audit
   row and reason fails the suite.
 - `tests/test_shared_font_cache_guard.py`: nothing changes a cached font's style in place, so the
-  process-wide font caches (audit row R9) stay safe to share.
+  process-wide font caches (audit row R9) stay safe to share. Every entry of the font cache made
+  from a file is keyed on that file (`font_cache_key`, the file from `font_source_file`, Vera
+  fallback included), so a game whose catalog overrides a name never reaches another game's
+  font: `tests/fonts/test_font_manager.py`'s
+  `test_every_cached_font_is_keyed_on_the_file_it_was_made_from`.
 - `tests/test_suite_collection.py`: no living document writes a read-only view.
 
 Each game's performance report covers that game alone (its context's `AdaptiveClamping()`); an
