@@ -187,6 +187,23 @@ def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, 
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'none of its files has a usable path', count=1)
+def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
+    game_package: str, mocker: MockerFixture
+):
+    """A game entry none of whose files gives a path (none cached or bundled) logs once."""
+    engine_vera = _engine_vera_path()
+    mocker.patch.object(
+        resolver,
+        'ensure_cached',
+        side_effect=lambda *, catalog, **_keywords: (
+            None if catalog.directory != ENGINE_CATALOG_PATH.parent else engine_vera
+        ),
+    )
+
+    assert resolve_font_file(font_name='vera', game_package=game_package) == engine_vera
+
+
 def test_a_probe_failure_is_not_blamed_on_the_games_font(
     game_package: str, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ):

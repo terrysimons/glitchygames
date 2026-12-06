@@ -445,6 +445,7 @@ def test_the_digits_of_a_right_to_left_line_keep_their_order(shaping_build: None
             ],
         ),
         ('Hi ١٢٣', [('Hi ', None, pygame.DIRECTION_LTR), ('١٢٣', 'Arab', pygame.DIRECTION_LTR)]),
+        ('سلام Hi', [('سلام', 'Arab', pygame.DIRECTION_RTL), (' Hi', None, pygame.DIRECTION_LTR)]),
         (
             'Hi שלום ok',
             [
