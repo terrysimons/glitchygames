@@ -63,7 +63,11 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
 4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
    cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
    (or copied) again.
-5. **A game's own fonts win**: if a game ships a font, the engine tries it first.
+5. **A game's own fonts win, in that game only**: if a game ships a font, the engine tries it
+   first, everywhere the game draws text, engine screens included (its channel 3 digit, the
+   pause screen, the debug overlay); it never reaches another game, exactly as a game's sounds
+   don't (the owner, 2026-12-05). Every process-wide cache of something drawn with a resolved
+   font is keyed on that font's file (the font cache, the background pattern cache).
 6. **Formats**: TTF, OTF and WOFF load in the browser build; WOFF2 does not (its FreeType has no
    brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers (measured 2026-12-05), and
    WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB WOFF and

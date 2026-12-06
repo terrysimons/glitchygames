@@ -36,7 +36,7 @@ from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.opacity import make_opaque
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from pathlib import Path
 
 # The catalog id of the digit's font, the bundled Bitstream Vera Sans Bold
 CHANNEL_THREE_FONT_ID = 'verabd'
@@ -217,26 +217,24 @@ def draw_test_pattern(*, surface: pygame.Surface) -> None:
     _fill_strip(surface=surface, blocks=BOTTOM_BLOCKS, top=reversed_bars_bottom, bottom=height)
 
 
-def draw_channel_three(*, surface: pygame.Surface) -> None:
+def draw_channel_three(*, surface: pygame.Surface, font_file: Path | None = None) -> None:
     """Draw the channel 3 blue screen: blue, with a big green "3" in the upper-right corner.
 
     pygame.font must be started (pygame.init() starts it).
 
     Args:
         surface: The surface drawn on.
+        font_file: The digit's font file; None resolves it for the running game
+            (``channel_three_font_file``).
 
     """
-    # Imported here: this module stays a leaf at import time (the harness and the display canvas
-    # import it before any font is wanted)
-    from glitchygames.fonts.font_manager import bundled_font_path
-
     surface.fill(VCR_BLUE)
     width, height = surface.get_size()
     font_size = max(1, _scaled_edge(length=height, fraction=CHANNEL_THREE_FONT_FRACTION))
-    # Through the font resolver, so the file is hash-checked (a broken one draws with Vera, after
-    # one ERROR); pygame.font, not FontManager, keeps the digit's hard-edged rendering
-    font_file = bundled_font_path(font_name=CHANNEL_THREE_FONT_ID)
-    font = pygame.font.Font(font_file, font_size)
+    # pygame.font, not FontManager, keeps the digit's hard-edged rendering
+    font = pygame.font.Font(
+        channel_three_font_file() if font_file is None else font_file, font_size
+    )
     # Never antialiased, whatever --font-antialias says (FontManager.antialias()): a VCR's
     # on-screen display drew the channel number with a character generator's hard-edged
     # pixels, and the screen copies that look
@@ -252,20 +250,31 @@ def draw_channel_three(*, surface: pygame.Surface) -> None:
                 surface.blit(stamped, digit_rect.move(offset + stroke_x, offset + stroke_y))
 
 
-# How each pattern is drawn
-PATTERN_DRAWERS: dict[BackgroundPattern, Callable[..., None]] = {
-    BackgroundPattern.TEST_PATTERN: draw_test_pattern,
-    BackgroundPattern.CHANNEL_THREE: draw_channel_three,
-}
+def channel_three_font_file() -> Path | None:
+    """Return the file the channel 3 digit is drawn with, for the running game.
+
+    Through the font resolver, so the file is hash-checked (a broken one draws with Vera, after
+    one ERROR) and a game's own catalog wins for that game (its ``verabd``), never for another.
+
+    Returns:
+        The resolved Vera Bold, or None for pygame's default font.
+    """
+    # Imported here: this module stays a leaf at import time (the harness and the display canvas
+    # import it before any font is wanted)
+    from glitchygames.fonts.font_manager import bundled_font_path
+
+    return bundled_font_path(font_name=CHANNEL_THREE_FONT_ID)
 
 
-@functools.lru_cache(maxsize=PATTERN_CACHE_SIZE)
 def background_pattern_surface(
     *, pattern: BackgroundPattern, size: tuple[int, int]
 ) -> pygame.Surface:
-    """Return the pattern drawn at a size, from a per-size cache.
+    """Return the pattern drawn at a size, from a process-wide cache.
 
-    The surface is shared: copy it (blit it) and never draw on it.
+    The cache is keyed on the font file a pattern draws with as well as the pattern and size, so
+    a game whose own catalog overrides the channel 3 digit's font sees its copy, and another game
+    in the same process (the Arcade's) never gets it. The surface is shared: copy it (blit it)
+    and never draw on it.
 
     Args:
         pattern: The pattern.
@@ -275,8 +284,30 @@ def background_pattern_surface(
         pygame.Surface: The opaque pattern.
 
     """
+    font_file = channel_three_font_file() if pattern is BackgroundPattern.CHANNEL_THREE else None
+    return _drawn_pattern_surface(pattern=pattern, size=size, font_file=font_file)
+
+
+def clear_background_pattern_cache() -> None:
+    """Forget every cached pattern surface (each is drawn again when next asked for)."""
+    _drawn_pattern_surface.cache_clear()
+
+
+@functools.lru_cache(maxsize=PATTERN_CACHE_SIZE)
+def _drawn_pattern_surface(
+    *, pattern: BackgroundPattern, size: tuple[int, int], font_file: Path | None
+) -> pygame.Surface:
+    """Draw a pattern at a size with a font file (cached per all three; see the caller).
+
+    Returns:
+        pygame.Surface: The opaque pattern.
+
+    """
     surface = pygame.Surface(size)
-    PATTERN_DRAWERS[pattern](surface=surface)
+    if pattern is BackgroundPattern.CHANNEL_THREE:
+        draw_channel_three(surface=surface, font_file=font_file)
+    else:
+        draw_test_pattern(surface=surface)
     # Text is alpha-blended onto it, which leaves alpha 0 on a surface in the format of a
     # display with per-pixel alpha (cocoa's): black holes in the window (glitchygames/opacity.py)
     make_opaque(surface=surface)

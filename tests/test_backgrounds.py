@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import sys
 from fractions import Fraction
 
 import pygame
@@ -21,13 +23,18 @@ from glitchygames.backgrounds import (
     BackgroundPattern,
     active_default_background_pattern,
     background_pattern_surface,
+    clear_background_pattern_cache,
     draw_channel_three,
     paint_default_background,
     set_active_default_background_pattern,
 )
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import resolver as resolver_module
-from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file
+from glitchygames.fonts.catalog import engine_catalog
+from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
+from glitchygames.opacity import make_opaque
+from glitchygames.scenes import Scene
+from tests.fonts.test_font_manager import engine_catalog_with_corrupt_file, run_engine_of
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -164,6 +171,88 @@ class TestChannelThree:
 
         green_mask = pygame.mask.from_threshold(surface, (*OSD_GREEN, 255), (1, 1, 1, 255))
         assert green_mask.count() > 0
+
+
+OVERRIDING_GAME_PACKAGE = 'standin_channel_three_game'
+
+
+def write_game_overriding_vera_bold(*, folder):
+    """Write a stand-in game whose own catalog names ``verabd`` as the regular Vera file.
+
+    Returns:
+        type[Scene]: The game's scene class (module ``<package>.game``).
+    """
+    engine_vera = engine_catalog().entry(font_id='vera')
+    assert engine_vera is not None
+    (vera_file,) = engine_vera.files
+    package_folder = folder / OVERRIDING_GAME_PACKAGE
+    (package_folder / 'fonts').mkdir(parents=True)
+    (package_folder / '__init__.py').write_text('', encoding='utf-8')
+    (package_folder / 'fonts' / 'catalog.toml').write_text(
+        f"""[[font]]
+id = "verabd"
+family = "Stand-in Game Sans"
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "COPYRIGHT.TXT"
+
+[[font.files]]
+format = "ttf"
+sha256 = "{vera_file.sha256}"
+bytes = {vera_file.bytes}
+
+[[font.files.sources]]
+kind = "bundled"
+path = "Vera.ttf"
+""",
+        encoding='utf-8',
+    )
+    for file_name in ('Vera.ttf', 'COPYRIGHT.TXT'):
+        (package_folder / 'fonts' / file_name).write_bytes(
+            (BUNDLED_FONT_DIRECTORY / file_name).read_bytes()
+        )
+    return type('OverridingGameScene', (Scene,), {'__module__': f'{OVERRIDING_GAME_PACKAGE}.game'})
+
+
+class TestChannelThreePerGame:
+    """A game's font override wins in its own channel 3 and never reaches another game's."""
+
+    def test_a_games_override_wins_for_it_and_never_reaches_another_game(
+        self, tmp_path, monkeypatch
+    ):
+        clear_background_pattern_cache()
+        game_class = write_game_overriding_vera_bold(folder=tmp_path)
+        try:
+            with monkeypatch.context() as scoped_patch:
+                scoped_patch.syspath_prepend(str(tmp_path))
+                with EngineContext(name='overriding-game').active():
+                    run_engine_of(game=game_class)
+                    in_the_game = background_pattern_surface(
+                        pattern=BackgroundPattern.CHANNEL_THREE, size=PATTERN_SIZE
+                    )
+                    game_pixels = hashlib.sha256(
+                        pygame.image.tobytes(in_the_game, 'RGB')
+                    ).hexdigest()
+        finally:
+            sys.modules.pop(OVERRIDING_GAME_PACKAGE, None)
+        with EngineContext(name='another-game').active():
+            elsewhere = background_pattern_surface(
+                pattern=BackgroundPattern.CHANNEL_THREE, size=PATTERN_SIZE
+            )
+            other_pixels = hashlib.sha256(pygame.image.tobytes(elsewhere, 'RGB')).hexdigest()
+        clear_background_pattern_cache()
+        engine_only = pygame.Surface(PATTERN_SIZE)
+        draw_channel_three(surface=engine_only)
+        make_opaque(surface=engine_only)
+
+        # The game's copy wins in its own channel 3; the other game keeps the engine's digit
+        assert game_pixels != other_pixels
+        assert other_pixels == hashlib.sha256(pygame.image.tobytes(engine_only, 'RGB')).hexdigest()
 
 
 class TestCacheAndDefault:

@@ -1241,8 +1241,9 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
         ),
     },
     'backgrounds.py': {
-        'background_pattern_surface': (
-            'R7: the background pattern by (pattern, size), copied by every reader and never '
+        '_drawn_pattern_surface': (
+            'R7: the background pattern by (pattern, size, the font file it draws with), so a '
+            "game's own font override reaches only that game; copied by every reader and never "
             'drawn on.'
         ),
     },
