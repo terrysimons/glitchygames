@@ -215,6 +215,39 @@ def _file_problems(*, catalog: FontCatalog, entry: FontEntry) -> list[str]:
     return problems
 
 
+def _checked_file_count(*, catalog: FontCatalog) -> int:
+    """Count the bundled files whose hash and size the checks above compare.
+
+    Returns:
+        int: How many files across the catalog have a bundled path to check.
+    """
+    return sum(
+        1
+        for entry in catalog.fonts
+        for font_file in entry.files
+        if catalog.bundled_path(file=font_file) is not None
+    )
+
+
+def _vacuous_check_problems(*, catalog: FontCatalog) -> list[str]:
+    """Find reasons the parametrized checks would pass or skip without checking anything.
+
+    Returns:
+        list[str]: One message per reason; empty when the checks have real work to do.
+    """
+    problems: list[str] = []
+    if not catalog.fonts:
+        problems.append('the catalog has no entries, so every parametrized check is skipped')
+    if _checked_file_count(catalog=catalog) < 1:
+        problems.append('no entry has a bundled file, so no hash or size is compared')
+    problems.extend(
+        f'{entry.id}: declares no script, so the coverage check passes on an empty set'
+        for entry in catalog.fonts
+        if not entry.scripts
+    )
+    return problems
+
+
 def _missing_scripts(*, catalog: FontCatalog, entry: FontEntry) -> frozenset[str]:
     """Find declared scripts that no bundled file of the entry covers.
 
@@ -367,3 +400,29 @@ def test_a_named_reserved_font_name_passes(tmp_path: Path):
     )
 
     assert license_problems(entry=named, catalog=catalog) == []
+
+
+def test_engine_catalog_checks_are_not_vacuous():
+    """The engine catalog has entries, bundled files to hash, and declared scripts to cover."""
+    assert _vacuous_check_problems(catalog=engine_catalog()) == []
+
+
+def test_an_empty_catalog_is_reported_as_vacuous(tmp_path: Path):
+    """Planted defect: a catalog with no fonts fails the guard on purpose."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=''))
+
+    problems = _vacuous_check_problems(catalog=catalog)
+
+    assert len(problems) == 2
+
+
+def test_an_entry_without_scripts_is_reported_as_vacuous(tmp_path: Path):
+    """Planted defect: an entry declaring no script fails the guard on purpose."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    scriptless = catalog.fonts[0].model_copy(update={'scripts': frozenset()})
+    catalog = catalog.model_copy(update={'fonts': (scriptless,)})
+
+    problems = _vacuous_check_problems(catalog=catalog)
+
+    assert len(problems) == 1
+    assert 'declares no script' in problems[0]
