@@ -16,7 +16,9 @@ a path is that folder, empty is no disk cache (bundled files read in place; the 
 it empty).
 
 License rule: accept a license that allows free redistribution (commercial preferred); flag
-restricted ones for the owner; reject a face with no license text or a fee.
+restricted ones for the owner; reject a face with no license text or a fee. A restricted face the
+owner approves (Aonchló, 2026-12-06) is fetch-only: downloaded from its own site on the player's
+machine after the player says yes, never bundled, mirrored, subset or converted.
 
 Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is drawn through
 `fonts/shaping.py` (`font_manager.shaped_line`) by the engine's text sites (TextFont,

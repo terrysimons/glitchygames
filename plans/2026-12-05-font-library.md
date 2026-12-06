@@ -345,9 +345,20 @@ Each gets its own implementation plan, linking back here; ordered by what they u
 5. **Script packs**, one at a time, Japanese first (the language RPG): readable, pixel and display
    faces per script, cataloged with sources, browser-sized choices noted (Ark Pixel's 0.55 MB
    10 px CJK; subsetting otherwise, which needs fontTools and RFN-free faces).
+   Irish (the owner, 2026-12-06): Aonchló GC (Vincent Morley, Gaelchló; OTF 8.0, regular, bold,
+   italic; https://www.gaelchlo.com/aongc.zip) is **fetch-only**: its terms
+   (gaelchlo.com/clonna.html) forbid modifying or distributing it without Gaelchló's permission,
+   so it is downloaded from gaelchlo.com on the player's machine after the player says yes in the
+   loading screen's consent prompt (sub-plan 3, Task 9), and never bundled, mirrored, subset or
+   converted. It needs the `url` source kind and the catalog's fetch-only flag (the license check
+   requires the flag on such a license; bundling, the mirror and the builds refuse a flagged
+   face). Its terms allow any Celtic-language content and non-commercial content otherwise: the
+   catalog records that use limit. Read any license file inside the zip when cataloging it. Its
+   dotted consonants come from a discretionary ligature: check the renderer turns it on. A note to
+   Gaelchló asking leave to redistribute it (which would lift the fetch-only flag) is the owner's.
 6. **Right-to-left**: the full bidi pass in place of sub-plan 2's direction-run rule, gated on
    the owner's review of the library's license.
-7. **Our mirror**: the to-do in plans/future-work.md.
+7. **Our mirror**: the to-do in plans/future-work.md; it never carries a fetch-only face.
 8. **The loading screen's vignettes and polish**: the animated pixel-art scenes on the simple
    screen sub-plan 3 builds (it already drives the fetcher and shows progress); designed with the
    owner (which games, how long, what moves), as presentation.

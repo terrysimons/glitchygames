@@ -69,6 +69,10 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
 9. **Everything a license requires is obtained and kept with the face**, beyond the license text:
    attribution or credit text, NOTICE files, copyright notices, author and FONTLOG files where the
    license names them. The rule is in "License artifacts" below.
+10. **A fetch-only face is downloaded only with the player's yes**: a face whose license forbids
+   our redistributing it (Aonchló GC for Irish, sub-plan 5) is fetched from its own site on the
+   player's machine after a consent prompt in the loading screen, never bundled, mirrored, subset
+   or converted (Task 9). Faces we may redistribute need no prompt.
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -465,6 +469,20 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   disabled cache). On failure the screen names the fonts that could not be fetched for one second
   of frames at most, then the game starts and the failures are logged (the fallback chain
   answers); the next launch tries again.
+- **The consent prompt for fetch-only faces** (the owner, 2026-12-06: decision 10). A face whose
+  catalog entry is fetch-only (its license forbids our redistributing it; Aonchló in sub-plan 5)
+  is never downloaded without the player's yes. When the plan holds one, the loading screen first
+  asks, per face: the face's name, designer and foundry, the site it comes from, its use terms
+  from the catalog, and two choices, "Download it" (fetch it into `font_cache_root`; never asked
+  again once cached) and "Use the plain font" (the fallback chain answers this launch; asked again
+  next launch unless the player picks "don't ask again", stored in the engine's cache root, never
+  in the package). Faces we may redistribute are fetched without asking. Never prompted, and never
+  fetched: replays, `--headless`, the dummy driver, `--no-font-downloads`, and
+  `GLITCHYGAMES_FONT_DOWNLOADS=never`. `font-cache-fill` fetches a fetch-only face only with an
+  explicit `--accept-terms <face-id>` (the operator's yes). Interface:
+  `consent_needed(*, requests) -> tuple[FontRequest, ...]`, `ConsentAnswer` (frozen:
+  `face_id`, `choice: Literal['download', 'plain', 'never_ask']`), the prompt drawn by
+  `loading_screen.py` and answered by keys or mouse.
 - It is presentation: nothing it draws or reads is recorded, and it never runs in a replay or
   under `--headless` (downloads are off there). It runs in the main thread; the loop only pumps
   events and steps the session, so the window stays responsive and nothing sleeps beyond the
@@ -481,6 +499,11 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   instead of blocking; two engine contexts in one process (the Arcade): one's loader never answers
   for the other; the recording of a run made after a loading screen is the same as one made with
   everything cached (presentation is not recorded).
+  Consent (a fixture fetch-only entry): the prompt appears before any connection for that face;
+  "Use the plain font" makes no connection and the fallback face draws; "Download it" fetches and
+  the next launch shows no prompt; "don't ask again" is stored under the cache root and honored;
+  each never-prompted mode makes no prompt and no connection; a redistributable face is fetched
+  with no prompt; `font-cache-fill` refuses a fetch-only face without `--accept-terms`.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement**, updating the host's docstring and `docs/architecture/` host page.
 - [ ] **Step 4: Run** tests/fonts, tests/test_host.py, the engine start tests, tests/audio's startup
