@@ -453,6 +453,19 @@ def _has_text_pixels(surface, *, top, bottom):
     return found
 
 
+def _text_rows(surface):
+    """Return the rows (x 5..59, rows 2 to height - 2, inside the border) holding bright text.
+
+    Returns:
+        list[int]: The rows, top to bottom.
+    """
+    red_values = pygame.surfarray.pixels_red(surface)
+    inside_the_border = range(2, surface.get_height() - 2)
+    rows = [int(row) for row in inside_the_border if (red_values[5:60, row] > 128).any()]
+    del red_values
+    return rows
+
+
 def _rgb_at(surface, position):
     """Return the RGB colour of one pixel (the alpha is not the point here).
 
@@ -481,22 +494,41 @@ class TestMultiLineTextBoxRealRendering:
 
         assert _has_text_pixels(textbox.image, top=5, bottom=5 + textbox._get_line_height())
 
-    def test_lines_are_spaced_at_the_fonts_own_line_height(self):
-        """The default (freetype) font's line height, never its point size (2026-12-05)."""
-        textbox = _real_textbox(text='A\nB')
-        font_line_height = textbox.font.get_sized_height(0)
+    def test_lines_are_spaced_to_fit_the_fonts_real_ink(self):
+        """The default Vera 14 needs 17 px: 'A-grave' rises 14 above the baseline, 'J' drops 3.
 
-        textbox.update()
+        Not its point size (14) nor its stated line height (16), which let accented capitals
+        reach into the line above (2026-12-05).
+        """
+        textbox = _real_textbox(text='A')
 
-        assert textbox._get_line_height() == font_line_height
-        assert textbox.visible_lines == (TEST_TEXTBOX_HEIGHT - 10) // font_line_height
-        # The second line's ink starts in its own row, one font line below the first
-        assert not _has_text_pixels(
-            textbox.image, top=5 + font_line_height - 1, bottom=5 + font_line_height
-        )
-        assert _has_text_pixels(
-            textbox.image, top=5 + font_line_height, bottom=5 + 2 * font_line_height
-        )
+        assert textbox._get_line_height() == 17
+        assert textbox.visible_lines == (TEST_TEXTBOX_HEIGHT - 10) // 17
+
+    def test_accented_capitals_never_share_a_row_with_the_line_above(self):
+        """Two lines of the tallest and deepest glyphs: line two's ink starts below line one's."""
+        tallest_and_deepest = 'ÀÅÃĨJĢ_gjy'
+        single = _real_textbox(text=tallest_and_deepest)
+        single.update()
+        double = _real_textbox(text=f'{tallest_and_deepest}\n{tallest_and_deepest}')
+        double.update()
+        line_one_rows = _text_rows(single.image)
+        both_rows = _text_rows(double.image)
+        line_two_rows = [row for row in both_rows if row not in line_one_rows]
+
+        assert line_two_rows
+        assert min(line_two_rows) > max(line_one_rows)
+        # The same ink, one line further down
+        assert line_two_rows == [row + double._get_line_height() for row in line_one_rows]
+
+    def test_lines_without_capitals_share_the_baseline(self):
+        """'ace' sits on the same baseline as 'Ace' (a render is cropped to its ink)."""
+        lower = _real_textbox(text='ace')
+        lower.update()
+        capital = _real_textbox(text='Ace')
+        capital.update()
+
+        assert max(_text_rows(lower.image)) == max(_text_rows(capital.image))
 
     def test_a_blank_line_is_skipped_but_keeps_its_height(self):
         textbox = _real_textbox(text='A\n\nB')

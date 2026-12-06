@@ -1299,30 +1299,109 @@ class TestTheThreeFontSystems:
         assert FontManager.get_font_system() == 'auto'
 
 
-def test_line_height_of_a_freetype_font_is_its_sized_height():
-    """pygame.freetype has no get_linesize: its line height is get_sized_height()."""
-    from glitchygames.fonts.font_manager import line_height
-
-    point_size = 14
-    font = pygame.freetype.Font(bundled_font_path(font_name='Vera'), point_size)
-
-    assert line_height(font=cast('GameFont', font)) == font.get_sized_height(0)
-    # Not the point size, which the text box used before (2026-12-05)
-    assert line_height(font=cast('GameFont', font)) != point_size
+# The ranges ink_extent measures: Basic Latin, Latin-1, Latin Extended-A and -B, and Latin
+# Extended Additional (Vietnamese stacked accents)
+MEASURED_TEXT = ''.join(
+    chr(code)
+    for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
+    for code in range(first, last + 1)
+)
 
 
-def test_line_height_of_a_pygame_font_is_its_linesize():
-    """A pygame.font font reports its own line height."""
-    from glitchygames.fonts.font_manager import line_height
+def test_ink_extent_of_vera_14_is_measured_not_stated():
+    """Vera 14's real ink: 'A-grave' rises 14 above the baseline and 'J' drops 3 (17 px).
 
-    font = pygame.font.Font(bundled_font_path(font_name='Vera'), 14)
+    The font states 16 (get_sized_height) and its glyph box 18; neither is the ink.
+    """
+    from glitchygames.fonts.font_manager import ink_extent
 
-    assert line_height(font=cast('GameFont', font)) == font.get_linesize()
+    font = pygame.freetype.Font(bundled_font_path(font_name='Vera'), 14)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert (extent.rise, extent.drop, extent.height) == (14, 3, 17)
 
 
-def test_line_height_refuses_a_font_of_neither_kind():
+@pytest.mark.parametrize('font_name', ['Vera', 'VeraBd', 'VeraIt', 'VeraBI', None])
+@pytest.mark.parametrize('point_size', [10, 14, 24])
+def test_every_measured_glyph_fits_the_freetype_ink_extent(font_name, point_size):
+    """No glyph the font has in the measured ranges rises or drops past the extent.
+
+    None is pygame's own default font, whose stated height (11 px at 10 points) is far short of
+    its ink (18 px: 'A-ring' rises 13, 'G-cedilla' drops 5).
+    """
+    from glitchygames.fonts.font_manager import ink_extent
+
+    font_path = None if font_name is None else bundled_font_path(font_name=font_name)
+    font = pygame.freetype.Font(font_path, point_size)
+    # The protocol states what pygame does: no metrics (None) for a glyph the font lacks
+    game_font = cast('GameFont', font)
+
+    extent = ink_extent(font=game_font)
+
+    for character in MEASURED_TEXT:
+        if game_font.get_metrics(character)[0] is None:
+            continue
+        ink = font.get_rect(character)
+        assert ink.y <= extent.rise, character
+        assert ink.height - ink.y <= extent.drop, character
+
+
+@pytest.mark.parametrize('point_size', [10, 14, 24])
+def test_every_pygame_font_render_fits_its_ink_extent(point_size):
+    """pygame.font's baseline is its ascent (the rise); no glyph's render is taller than the extent.
+
+    Vera 24's '_' renders 29 pixels where the font states 28, so the extent is measured.
+    """
+    from glitchygames.fonts.font_manager import ink_extent
+
+    font = pygame.font.Font(bundled_font_path(font_name='Vera'), point_size)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert extent.rise == font.get_ascent()
+    for character in MEASURED_TEXT:
+        assert font.size(character)[1] <= extent.height, character
+    assert extent.height == max(font.size(character)[1] for character in MEASURED_TEXT)
+
+
+def test_a_freetype_font_without_latin_glyphs_keeps_its_stated_heights():
+    """With nothing to measure, the extent is the font's stated ascender and descender."""
+    from glitchygames.fonts.font_manager import ink_extent
+
+    class NoLatinGlyphs(pygame.freetype.Font):
+        """A real font reporting no glyph for any measured character."""
+
+        def get_metrics(self, text, size=0):
+            """Report every character missing.
+
+            Returns:
+                list[None]: No metrics, one per character.
+            """
+            return [None] * len(text)
+
+    font = NoLatinGlyphs(bundled_font_path(font_name='Vera'), 14)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert (extent.rise, extent.drop) == (font.get_sized_ascender(0), -font.get_sized_descender(0))
+
+
+def test_line_height_is_the_ink_extents_height():
+    """line_height is the extent's height for either kind."""
+    from glitchygames.fonts.font_manager import ink_extent, line_height
+
+    for font in (
+        pygame.freetype.Font(bundled_font_path(font_name='Vera'), 14),
+        pygame.font.Font(bundled_font_path(font_name='Vera'), 14),
+    ):
+        game_font = cast('GameFont', font)
+        assert line_height(font=game_font) == ink_extent(font=game_font).height
+
+
+def test_ink_extent_refuses_a_font_of_neither_kind():
     """Anything else is a bug: refused, never a guessed height."""
-    from glitchygames.fonts.font_manager import line_height
+    from glitchygames.fonts.font_manager import ink_extent
 
     with pytest.raises(TypeError, match='line height'):
-        line_height(font=cast('GameFont', object()))
+        ink_extent(font=cast('GameFont', object()))

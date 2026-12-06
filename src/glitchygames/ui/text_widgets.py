@@ -17,9 +17,10 @@ from glitchygames.color import WHITE
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
+    InkExtent,
     TextFont,
+    ink_extent,
     level_on_line_box,
-    line_height,
     pad_to_line_height,
     relative_font,
 )
@@ -874,6 +875,8 @@ class MultiLineTextBox(BitmappySprite):
 
         # Add scroll tracking
         self.scroll_offset: int = 0
+        # The font the ink extent was measured for, and the extent (see _ink_extent)
+        self._measured_ink_extent: tuple[GameFont, InkExtent] | None = None
         # Account for top/bottom padding (5px each = 10px total)
         self.visible_lines: int = int((self.height - 10) // self._get_line_height())
 
@@ -1145,15 +1148,30 @@ class MultiLineTextBox(BitmappySprite):
 
             self.dirty = 2
 
+    def _ink_extent(self) -> InkExtent:
+        """Return the current font's ink extent, measured once per font.
+
+        Measuring renders the font's glyphs (a few milliseconds), and update() runs every frame,
+        so it is kept with the font it was measured for: a new font is measured again.
+
+        Returns:
+            The rise and drop of the current font's ink.
+
+        """
+        measured = self._measured_ink_extent
+        if measured is None or measured[0] is not self.font:
+            measured = (self.font, ink_extent(font=self.font))
+            self._measured_ink_extent = measured
+        return measured[1]
+
     def _get_line_height(self) -> int:
-        """Get the line height for the current font.
+        """Get the line height for the current font: no glyph reaches into the next line.
 
         Returns:
             Line height in pixels.
 
         """
-        # The font's own line height (freetype's is not its point size)
-        return line_height(font=self.font)
+        return self._ink_extent().height
 
     def _get_border_color(self) -> tuple[int, int, int]:
         """Get the border color based on active/hover state.
@@ -1189,21 +1207,29 @@ class MultiLineTextBox(BitmappySprite):
         end_idx = int(self.scroll_offset + self.visible_lines)
         visible_lines = lines[start_idx:end_idx]
 
+        # Every line's baseline sits the font's rise below the line's top
+        rise = self._ink_extent().rise
         y_offset = 5
         for line in visible_lines:
             if line:  # Only render non-empty lines
                 if hasattr(self.font, 'get_rect'):
                     render_result = self.font.render(line, text_color)
                     if isinstance(render_result, tuple):
-                        text_surface = render_result[0]
+                        # A freetype render is cropped to its ink, whose top is ink.y above the
+                        # baseline: lowered by the rest of the rise, 'ace' shares 'Ace's baseline
+                        text_surface, ink = render_result
+                        line_top = y_offset + rise - ink.y
                     else:  # pragma: no cover - a freetype font's render returns (surface, rect)
                         text_surface = render_result
+                        line_top = y_offset
                 else:
+                    # pygame.font renders the whole line box, its baseline at the ascent (the rise)
                     font_result = self.font.render(
                         line, antialias=FontManager.antialias(), color=text_color
                     )
                     text_surface = font_result[0] if isinstance(font_result, tuple) else font_result
-                self.image.blit(text_surface, (5, y_offset))
+                    line_top = y_offset
+                self.image.blit(text_surface, (5, line_top))
             y_offset += line_height
 
     def _update_cursor_blink(self, current_time: int, line_height: int) -> None:

@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 import pygame
 import pygame.freetype
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
@@ -79,29 +80,86 @@ class GameFont(Protocol):
         ...
 
 
-def line_height(*, font: GameFont) -> int:
-    """Return the distance in pixels between lines of the font, whichever kind it is.
+# The characters ink_extent renders to find a freetype font's real rise and drop: Basic Latin,
+# Latin-1, Latin Extended-A and -B, and Latin Extended Additional (Vietnamese stacked accents)
+INK_MEASURED_TEXT = ''.join(
+    chr(code)
+    for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
+    for code in range(first, last + 1)
+)
 
-    pygame.font calls it ``get_linesize()``; pygame.freetype has no such method, and its point
-    size (``size``) is not a line height: ``get_sized_height()`` is (a 14-point Vera is 16).
+
+class InkExtent(BaseModel):
+    """How far a font's ink reaches above and below its baseline, in pixels."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    rise: int  # Pixels from the line's top to its baseline: the highest glyph's top
+    drop: int  # Pixels from the baseline to the line's bottom: the deepest glyph's bottom
+
+    @property
+    def height(self: Self) -> int:
+        """The line's height: no glyph of the font reaches past it."""
+        return self.rise + self.drop
+
+
+def ink_extent(*, font: GameFont) -> InkExtent:
+    """Measure how far the font's ink reaches above and below the baseline.
+
+    pygame.freetype states its heights unreliably for accents: Vera 14 states 16 pixels
+    (``get_sized_height``) and an 18-pixel glyph box, but its ink needs 17 ('A-grave' rises 14
+    above the baseline, 'J' drops 3); pygame's own default font states 11 at 10 points and needs
+    18. So each glyph it has in ``INK_MEASURED_TEXT`` is rendered and the highest and deepest
+    kept (about 1 to 3 ms: measure once per font, not every frame). pygame.font puts every
+    render's baseline at its ascent and clips ink above it (Vera 14's 'A-grave' loses its top
+    pixel), but grows a render downwards for a deeper glyph (Vera 24's '_' makes it 29 pixels,
+    its stated height 28): its rise is the ascent, its drop the deepest render below it.
 
     Args:
         font: A pygame.font or pygame.freetype font.
 
     Returns:
-        The line height in pixels.
+        The rise and drop.
 
     Raises:
         TypeError: The font is neither kind, so no line height can be read from it.
 
     """
     if isinstance(font, pygame.freetype.Font):
-        # 0: the font's own size
-        return font.get_sized_height(0)
+        rise = drop = 0
+        for character in INK_MEASURED_TEXT:
+            # None: the font has no glyph for it (it would draw a missing-glyph box)
+            if font.get_metrics(character)[0] is None:
+                continue
+            ink = font.get_rect(character)
+            rise = max(rise, ink.y)
+            drop = max(drop, ink.height - ink.y)
+        if rise + drop == 0:
+            # A font with no Latin glyph at all: the heights it states
+            return InkExtent(rise=font.get_sized_ascender(0), drop=-font.get_sized_descender(0))
+        return InkExtent(rise=rise, drop=drop)
     if isinstance(font, pygame.font.Font):
-        return font.get_linesize()
+        ascent = font.get_ascent()
+        render_height = font.get_height()
+        # pygame.font has metrics for every character (a missing one draws as a box): all count
+        for character in INK_MEASURED_TEXT:
+            render_height = max(render_height, font.size(character)[1])
+        return InkExtent(rise=ascent, drop=render_height - ascent)
     message = f'no line height for a {type(font).__name__}: not a pygame.font or freetype font'
     raise TypeError(message)
+
+
+def line_height(*, font: GameFont) -> int:
+    """Return the distance in pixels between lines of the font, so no glyph touches the next.
+
+    Args:
+        font: A pygame.font or pygame.freetype font.
+
+    Returns:
+        The line height in pixels (``ink_extent``'s height: measure once per font).
+
+    """
+    return ink_extent(font=font).height
 
 
 from glitchygames.events import FontEvents, ResourceManager  # ruff: ignore[module-import-not-at-top-of-file]

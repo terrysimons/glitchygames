@@ -25,6 +25,7 @@ from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import (
     DEFAULT_FONT_NAME,
+    ink_extent,
 )
 from glitchygames.input.state import (
     InputSnapshot,
@@ -3973,17 +3974,25 @@ class TestMultiLineTextBoxCursorNavigation:
         assert result == len(textbox._text)
 
     def test_get_line_height_of_a_freetype_font(self):
-        """A freetype font (no get_linesize) gives its sized height, not its point size."""
+        """A freetype font (no get_linesize) gives its measured ink height, not its point size."""
         textbox = self._make_textbox()
         assert not hasattr(textbox.font, 'get_linesize')
-        assert textbox._get_line_height() == textbox.font.get_sized_height(0)
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height
         assert textbox._get_line_height() != int(textbox.font.size)
 
+    def test_a_new_font_is_measured_again(self):
+        """The kept extent belongs to the font it was measured for: a new font gets its own."""
+        textbox = self._make_textbox()
+        freetype_height = textbox._get_line_height()
+        textbox.font = _pygame_font()
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height
+        assert textbox._get_line_height() != freetype_height
+
     def test_get_line_height_of_a_pygame_font(self):
-        """_get_line_height uses a pygame.font font's line size."""
+        """A pygame.font font's measured ink height: 18 for Vera 14, where it states 17."""
         textbox = self._make_textbox()
         textbox.font = _pygame_font()
-        assert textbox._get_line_height() == textbox.font.get_linesize()
+        assert textbox._get_line_height() == ink_extent(font=textbox.font).height == 18
 
     def test_box_built_with_a_pygame_font_sizes_its_lines_from_it(self, mocker):
         """A text box made while the default font is a pygame.font font uses its line size."""
@@ -3992,13 +4001,13 @@ class TestMultiLineTextBoxCursorNavigation:
 
         textbox = _small_multiline_text_box(text='Line1\nLine2')
 
-        assert textbox.visible_lines == (100 - 10) // font.get_linesize()
+        assert textbox.visible_lines == (100 - 10) // ink_extent(font=font).height
 
     def test_click_with_a_pygame_font_picks_the_line_from_its_line_size(self):
         """A click on the second line of a pygame.font text box puts the cursor on that line."""
         textbox = self._make_textbox()
         textbox.font = _pygame_font()
-        line_height = textbox.font.get_linesize()
+        line_height = ink_extent(font=textbox.font).height
 
         textbox.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5 + 1, TEST_Y + 5 + line_height + 2))
@@ -4184,7 +4193,7 @@ class TestMultiLineTextBoxMouseEvents:
     def test_mouse_down_on_the_second_line_at_the_fonts_line_height(self):
         """A click one font line down lands on the second line (the freetype font's height)."""
         textbox = self._make_textbox(text='first\nsecond')
-        font_line_height = textbox.font.get_sized_height(0)
+        font_line_height = ink_extent(font=textbox.font).height
         textbox.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + font_line_height + 1))
         )

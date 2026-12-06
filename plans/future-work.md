@@ -2837,12 +2837,19 @@ keeps `getattr(paddle, 'snd', None)`: `handle_paddle_collision` takes any `Sprit
 same class (a `hasattr` needing a suppression): 14 lines in 7 files remain, 2 in the engine
 (`events/voice_backends/voice_portaudio.py`, `ui/text_widgets.py`) and 12 in Bitmappy (mostly an
 animated sprite's private `_animations`, and AI responses). **`ui/text_widgets.py` done**
-2026-12-05 (the owner's call), and it hid a bug: `MultiLineTextBox` spaced lines at a freetype
-font's point size (14 px) instead of its line height (16 px), since freetype has no
-`get_linesize`; a font of neither kind got a guessed 24 px. `fonts.font_manager.line_height` now
-reads either kind and refuses anything else, and the `GameFont` protocol no longer claims
-`get_linesize` (the type checkers found no other caller relying on it; games' `TextFont`s have
-their own). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
+2026-12-05 (the owner's calls), and it hid bugs: `MultiLineTextBox` spaced lines at a freetype
+font's point size (14 px), since freetype has no `get_linesize`; a font of neither kind got a
+guessed 24 px; and each freetype line, cropped to its ink, sat at the line's top, so baselines
+wandered ('ace' higher than 'Ace'). Fonts state accent heights unreliably (Vera 14 states 16 px,
+its ink needs 17; pygame's default font states 11 at 10 points and needs 18), so the owner chose
+no overlap by measurement: `fonts.font_manager.ink_extent` renders each Latin glyph a font has
+(Basic Latin through Latin Extended Additional) once and keeps the highest rise and deepest drop;
+pygame.font's rise is its ascent and its drop its deepest render. The text box keeps the extent
+per font, spaces lines by its height and puts every baseline at its rise. `line_height` returns
+the extent's height and refuses a font of neither kind, and the `GameFont` protocol no longer
+claims `get_linesize` (no other caller relied on it; games' `TextFont`s have their own). Left as
+pygame's own behavior: pygame.font clips ink above its ascent (Vera 14's 'A-grave' loses its top
+pixel). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
 and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 remain. The record below is the to-do as it
 stood.
 
