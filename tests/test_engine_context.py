@@ -76,6 +76,7 @@ from glitchygames.fonts.font_manager import (
     RESOLVED_FONT_PATHS_SLOT,
     bundled_font_path,
 )
+from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
@@ -1144,6 +1145,24 @@ def check_resolved_font_paths(*, first: EngineContext, second: EngineContext) ->
     assert default_context().value(slot=RESOLVED_FONT_PATHS_SLOT) == default_entries
 
 
+def check_shaped_fonts(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context opens its own shaped fonts, and the default context its own."""
+    default_entries = dict(default_context().value(slot=SHAPED_FONTS_SLOT))
+    with first.active():
+        first_font = shaped_font(
+            font_file=None, point_size=12, script=None, direction=pygame.DIRECTION_LTR
+        )
+    with second.active():
+        second_font = shaped_font(
+            font_file=None, point_size=14, script=None, direction=pygame.DIRECTION_LTR
+        )
+
+    assert first_font is not second_font
+    assert set(first.value(slot=SHAPED_FONTS_SLOT)) == {(None, 12, None, pygame.DIRECTION_LTR)}
+    assert set(second.value(slot=SHAPED_FONTS_SLOT)) == {(None, 14, None, pygame.DIRECTION_LTR)}
+    assert default_context().value(slot=SHAPED_FONTS_SLOT) == default_entries
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1416,6 +1435,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.events.base.shared_instances': check_shared_instances,
     'glitchygames.fonts.font_manager.options': check_font_options,
     'glitchygames.fonts.font_manager.resolved_paths': check_resolved_font_paths,
+    'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,
