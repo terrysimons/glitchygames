@@ -1405,6 +1405,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/ai_behaviour/tools.py',
     ),
     'tests/test_ai_model_comparison.py': ('scripts/ai_model_comparison.py',),
+    'tests/test_font_catalog_tool.py': ('scripts/font_catalog.py',),
     'tests/test_flatten_sprite_shading.py': ('scripts/flatten_sprite_shading.py',),
     'tests/test_rewrite_typed_test_events.py': (
         'scripts/git_checkout.py',

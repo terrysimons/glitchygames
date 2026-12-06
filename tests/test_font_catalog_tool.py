@@ -1,0 +1,299 @@
+"""The font catalog tool: it measures a font file, validates, and appends with comments kept."""
+
+from __future__ import annotations
+
+import hashlib
+import shutil
+from pathlib import Path
+
+import pygame.freetype
+import pytest
+from pydantic import ValidationError
+from scripts.font_catalog import NewFontEntry, add_entry, main
+
+from glitchygames.fonts.catalog import (
+    BundledSource,
+    FontsourceSource,
+    GithubSource,
+    load_catalog,
+)
+from glitchygames.fonts.scripts import covered_scripts
+
+VERA_PATH = (
+    Path(__file__).parents[1] / 'src' / 'glitchygames' / 'fonts' / 'bitstream_vera' / 'Vera.ttf'
+)
+STARTING_CATALOG = '# Header comment\n\n# Another comment\n'
+
+
+@pytest.fixture
+def catalog_path(tmp_path: Path) -> Path:
+    """Make a catalog folder holding a commented, empty catalog and a copy of Vera.
+
+    Args:
+        tmp_path: The test's folder.
+
+    Returns:
+        Path: The catalog file.
+    """
+    shutil.copy(VERA_PATH, tmp_path / 'Vera.ttf')
+    path = tmp_path / 'catalog.toml'
+    path.write_text(STARTING_CATALOG, encoding='utf-8')
+    return path
+
+
+def _add_vera(*, catalog_path: Path, font_id: str = 'vera-copy') -> None:
+    add_entry(
+        catalog_path=catalog_path,
+        font_path=catalog_path.parent / 'Vera.ttf',
+        new_entry=NewFontEntry(
+            font_id=font_id,
+            family='Bitstream Vera Sans',
+            weight=400,
+            italic=False,
+            kinds=['readable'],
+            grid=None,
+            spdx='Bitstream-Vera',
+            license_text='COPYRIGHT.TXT',
+            reserved_font_name=None,
+            sources=[BundledSource(kind='bundled', path='Vera.ttf')],
+        ),
+    )
+
+
+def test_add_entry_measures_the_file_and_load_catalog_accepts_it(catalog_path: Path) -> None:
+    """The entry's hash, size, format and scripts are the file's own."""
+    _add_vera(catalog_path=catalog_path)
+
+    entry = load_catalog(path=catalog_path).entry(font_id='vera-copy')
+    assert entry is not None
+    font_file = catalog_path.parent / 'Vera.ttf'
+    assert entry.files[0].sha256 == hashlib.sha256(font_file.read_bytes()).hexdigest()
+    assert entry.files[0].bytes == font_file.stat().st_size
+    assert entry.files[0].format == 'ttf'
+    assert entry.scripts == covered_scripts(font_path=font_file)
+
+
+def test_add_entry_returns_the_written_entry(catalog_path: Path) -> None:
+    """The returned entry is what the catalog loads, optional fields and source order kept."""
+    entry = add_entry(
+        catalog_path=catalog_path,
+        font_path=catalog_path.parent / 'Vera.ttf',
+        new_entry=NewFontEntry(
+            font_id='pixel-face',
+            family='Pixel',
+            weight=400,
+            italic=True,
+            kinds=['pixel', 'display'],
+            grid=8,
+            spdx='OFL-1.1',
+            license_text='https://example.test/license',
+            reserved_font_name='Pixel',
+            sources=[
+                BundledSource(kind='bundled', path='Vera.ttf'),
+                FontsourceSource(
+                    kind='fontsource',
+                    font_id='pixel',
+                    version='1.0.0',
+                    subset='latin',
+                    weight=400,
+                    style='italic',
+                ),
+                GithubSource(kind='github', repository='owner/name', tag='v1', asset='Pixel.ttf'),
+            ],
+        ),
+    )
+
+    assert load_catalog(path=catalog_path).entry(font_id='pixel-face') == entry
+    assert [source.kind for source in entry.files[0].sources] == [
+        'bundled',
+        'fontsource',
+        'github',
+    ]
+    assert entry.license.reserved_font_name == 'Pixel'
+    assert entry.grid == 8
+
+
+def test_add_entry_refuses_an_existing_id_and_leaves_the_file_alone(catalog_path: Path) -> None:
+    """A duplicate id raises and the file is untouched."""
+    _add_vera(catalog_path=catalog_path)
+    before = catalog_path.read_text(encoding='utf-8')
+
+    with pytest.raises(ValueError, match='already exists'):
+        _add_vera(catalog_path=catalog_path)
+
+    assert catalog_path.read_text(encoding='utf-8') == before
+
+
+def test_add_entry_validates_before_writing(catalog_path: Path) -> None:
+    """An entry the models reject is never written."""
+    with pytest.raises(ValueError, match='grid'):
+        add_entry(
+            catalog_path=catalog_path,
+            font_path=catalog_path.parent / 'Vera.ttf',
+            new_entry=NewFontEntry(
+                font_id='bad',
+                family='Bad',
+                weight=400,
+                italic=False,
+                kinds=['readable'],
+                grid=8,
+                spdx='OFL-1.1',
+                license_text='x',
+                reserved_font_name=None,
+                sources=[BundledSource(kind='bundled', path='Vera.ttf')],
+            ),
+        )
+
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def test_add_entry_keeps_comments_and_earlier_entries(catalog_path: Path) -> None:
+    """Comments and earlier entries survive an add."""
+    _add_vera(catalog_path=catalog_path, font_id='first')
+    _add_vera(catalog_path=catalog_path, font_id='second')
+
+    text = catalog_path.read_text(encoding='utf-8')
+    assert text.startswith(STARTING_CATALOG)
+    # The catalog's layout: license table, then files, then each file's sources.
+    headers = [line for line in text.splitlines() if line.startswith('[')]
+    assert headers[:4] == ['[[font]]', '[font.license]', '[[font.files]]', '[[font.files.sources]]']
+    assert [entry.id for entry in load_catalog(path=catalog_path).fonts] == ['first', 'second']
+
+
+def test_add_entry_rejects_a_catalog_whose_font_key_is_not_an_array(tmp_path: Path) -> None:
+    """A catalog whose font key is not an array of tables is refused."""
+    shutil.copy(VERA_PATH, tmp_path / 'Vera.ttf')
+    path = tmp_path / 'catalog.toml'
+    path.write_text('font = 3\n', encoding='utf-8')
+
+    with pytest.raises(ValueError, match='font'):
+        _add_vera(catalog_path=path)
+
+
+def test_main_add_writes_the_entry_with_sources_in_command_line_order(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The add subcommand does what add_entry does, sources in the given order."""
+    status = main([
+        'add',
+        '--catalog', str(catalog_path),
+        '--font-path', str(catalog_path.parent / 'Vera.ttf'),
+        '--id', 'vera-cli',
+        '--family', 'Bitstream Vera Sans',
+        '--weight', '400',
+        '--kind', 'readable',
+        '--kind', 'display',
+        '--spdx', 'Bitstream-Vera',
+        '--license-text', 'COPYRIGHT.TXT',
+        '--github', 'owner/name:v1:Vera.ttf',
+        '--bundled', 'Vera.ttf',
+        '--fontsource', 'vera:5.0.0:latin:400:normal',
+    ])  # fmt: skip
+
+    assert status == 0
+    assert 'vera-cli' in capsys.readouterr().out
+    entry = load_catalog(path=catalog_path).entry(font_id='vera-cli')
+    assert entry is not None
+    assert [source.kind for source in entry.files[0].sources] == [
+        'github',
+        'bundled',
+        'fontsource',
+    ]
+    assert entry.kinds == {'readable', 'display'}
+    assert entry.license.reserved_font_name is None
+
+
+def test_main_reports_a_duplicate_id_with_a_failing_status(catalog_path: Path) -> None:
+    """A duplicate id exits with status 1."""
+    arguments = [
+        'add',
+        '--catalog', str(catalog_path),
+        '--font-path', str(catalog_path.parent / 'Vera.ttf'),
+        '--id', 'dup',
+        '--family', 'Vera',
+        '--kind', 'readable',
+        '--spdx', 'Bitstream-Vera',
+        '--license-text', 'COPYRIGHT.TXT',
+        '--bundled', 'Vera.ttf',
+    ]  # fmt: skip
+    assert main(arguments) == 0
+
+    with pytest.raises(SystemExit) as raised:
+        main(arguments)
+
+    assert raised.value.code == 1
+
+
+@pytest.mark.parametrize(
+    'bad_source',
+    [
+        ['--fontsource', 'vera:5.0.0:latin'],
+        ['--github', 'owner/name'],
+        ['--fontsource', 'vera:5.0.0:latin:heavy:normal'],
+    ],
+)
+def test_main_rejects_a_malformed_source(catalog_path: Path, bad_source: list[str]) -> None:
+    """A malformed source value exits with the usage status and writes nothing."""
+    with pytest.raises(SystemExit) as raised:
+        main([
+            'add',
+            '--catalog', str(catalog_path),
+            '--font-path', str(catalog_path.parent / 'Vera.ttf'),
+            '--id', 'x',
+            '--family', 'Vera',
+            '--kind', 'readable',
+            '--spdx', 'Bitstream-Vera',
+            '--license-text', 'COPYRIGHT.TXT',
+            *bad_source,
+        ])  # fmt: skip
+
+    assert raised.value.code == 2
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def test_main_requires_a_source(catalog_path: Path) -> None:
+    """An add with no source exits with the usage status."""
+    with pytest.raises(SystemExit) as raised:
+        main([
+            'add',
+            '--catalog', str(catalog_path),
+            '--font-path', str(catalog_path.parent / 'Vera.ttf'),
+            '--id', 'x',
+            '--family', 'Vera',
+            '--kind', 'readable',
+            '--spdx', 'Bitstream-Vera',
+            '--license-text', 'COPYRIGHT.TXT',
+        ])  # fmt: skip
+
+    assert raised.value.code == 2
+
+
+def test_new_font_entry_refuses_an_unknown_field() -> None:
+    """The parameters model is strict: a misspelled field is an error, not ignored."""
+    with pytest.raises(ValidationError, match='extra_forbidden'):
+        NewFontEntry.model_validate({
+            'font_id': 'x',
+            'family': 'X',
+            'weight': 400,
+            'italic': False,
+            'kinds': ['readable'],
+            'grid': None,
+            'spdx': 'OFL-1.1',
+            'license_text': 'x',
+            'reserved_font_name': None,
+            'sources': [{'kind': 'bundled', 'path': 'x.ttf'}],
+            'surprise': 1,
+        })
+
+
+def test_add_entry_works_from_a_cold_start_with_freetype_uninitialized(
+    catalog_path: Path,
+) -> None:
+    """Run as a command, the tool has no pygame setup: it initializes FreeType itself."""
+    pygame.freetype.quit()
+    try:
+        _add_vera(catalog_path=catalog_path)
+    finally:
+        pygame.freetype.init()
+
+    assert load_catalog(path=catalog_path).entry(font_id='vera-copy') is not None
