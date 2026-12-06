@@ -1,5 +1,7 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
+import hashlib
+import shutil
 from typing import TYPE_CHECKING
 
 import pytest
@@ -8,9 +10,12 @@ from pydantic import ValidationError
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     FontCatalog,
+    FontEntry,
     engine_catalog,
     load_catalog,
 )
+from glitchygames.fonts.font_licenses import license_problems
+from glitchygames.fonts.scripts import covered_scripts
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -186,3 +191,179 @@ def test_a_duplicate_id_fails_to_load_naming_the_id(tmp_path: Path):
 
     with pytest.raises(ValueError, match='sample'):
         load_catalog(path=path)
+
+
+def _file_problems(*, catalog: FontCatalog, entry: FontEntry) -> list[str]:
+    """Compare each bundled file's SHA-256 and size with its catalog row.
+
+    Returns:
+        list[str]: One message per mismatch or missing file; empty when all match.
+    """
+    problems: list[str] = []
+    for font_file in entry.files:
+        path = catalog.bundled_path(file=font_file)
+        if path is None:
+            continue
+        if not path.is_file():
+            problems.append(f'{entry.id}: bundled file {path} is missing')
+            continue
+        content = path.read_bytes()
+        if hashlib.sha256(content).hexdigest() != font_file.sha256:
+            problems.append(f'{entry.id}: SHA-256 of {path.name} differs from the catalog')
+        if len(content) != font_file.bytes:
+            problems.append(f'{entry.id}: size of {path.name} differs from the catalog')
+    return problems
+
+
+def _missing_scripts(*, catalog: FontCatalog, entry: FontEntry) -> frozenset[str]:
+    """Find declared scripts that no bundled file of the entry covers.
+
+    Returns:
+        frozenset[str]: The declared scripts the bundled files lack.
+    """
+    covered: set[str] = set()
+    for font_file in entry.files:
+        path = catalog.bundled_path(file=font_file)
+        if path is not None:
+            covered |= covered_scripts(font_path=path)
+    return entry.scripts - covered
+
+
+def _copy_vera_catalog(*, destination: Path, spdx: str = 'Bitstream-Vera', scripts: str = '"Latn"'):
+    """Copy the Vera entry, its font and its license text into a new catalog folder.
+
+    Returns:
+        FontCatalog: The copied catalog, with the requested license id and scripts.
+    """
+    shutil.copytree(ENGINE_CATALOG_PATH.parent / 'bitstream_vera', destination / 'bitstream_vera')
+    text = ENGINE_CATALOG_PATH.read_text(encoding='utf-8')
+    first_entry = text.split('[[font]]')[1]
+    first_entry = first_entry.replace('scripts = ["Latn"]', f'scripts = [{scripts}]')
+    first_entry = first_entry.replace('spdx = "Bitstream-Vera"', f'spdx = "{spdx}"')
+    catalog_path = destination / 'catalog.toml'
+    catalog_path.write_text('[[font]]' + first_entry, encoding='utf-8')
+    return load_catalog(path=catalog_path)
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_bundled_files_match_their_catalog_rows(entry: FontEntry):
+    """Every bundled file's SHA-256 and size match its catalog row."""
+    assert _file_problems(catalog=engine_catalog(), entry=entry) == []
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_faces_cover_the_scripts_they_declare(entry: FontEntry):
+    """Each face has every character of every script its entry declares."""
+    assert _missing_scripts(catalog=engine_catalog(), entry=entry) == frozenset()
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_engine_licenses_have_no_problems(entry: FontEntry):
+    """Each engine entry's license is accepted (or reviewed) and its text exists."""
+    assert license_problems(entry=entry, catalog=engine_catalog()) == []
+
+
+def test_one_changed_byte_fails_the_hash_check(tmp_path: Path):
+    """Planted defect: flipping one byte of a copied font is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    font_path = tmp_path / 'bitstream_vera' / 'Vera.ttf'
+    content = bytearray(font_path.read_bytes())
+    content[-1] ^= 0xFF
+    font_path.write_bytes(bytes(content))
+
+    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+
+    assert any('SHA-256' in problem for problem in problems)
+
+
+def test_a_truncated_file_fails_the_size_check(tmp_path: Path):
+    """Planted defect: a shorter copied font is reported as a size mismatch."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    font_path = tmp_path / 'bitstream_vera' / 'Vera.ttf'
+    font_path.write_bytes(font_path.read_bytes()[:-1])
+
+    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+
+    assert any('size' in problem for problem in problems)
+
+
+def test_a_missing_file_is_reported(tmp_path: Path):
+    """Planted defect: a catalog row whose bundled file is gone is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    (tmp_path / 'bitstream_vera' / 'Vera.ttf').unlink()
+
+    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+
+    assert any('missing' in problem for problem in problems)
+
+
+def test_declaring_an_uncovered_script_fails_the_coverage_check(tmp_path: Path):
+    """Planted defect: Vera declared as covering Greek is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path, scripts='"Latn", "Grek"')
+
+    assert _missing_scripts(catalog=catalog, entry=catalog.fonts[0]) == {'Grek'}
+
+
+def test_a_restricted_license_without_review_fails(tmp_path: Path):
+    """Planted defect: a non-commercial license with no review note is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path, spdx='CC-BY-NC-4.0')
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('CC-BY-NC-4.0' in problem for problem in problems)
+
+
+def test_a_restricted_license_with_review_passes(tmp_path: Path):
+    """A license outside the accepted set is fine once the owner's review note is recorded."""
+    catalog = _copy_vera_catalog(destination=tmp_path, spdx='CC-BY-NC-4.0')
+    entry = catalog.fonts[0]
+    reviewed = entry.model_copy(
+        update={'license': entry.license.model_copy(update={'review': 'owner accepted'})}
+    )
+
+    assert license_problems(entry=reviewed, catalog=catalog) == []
+
+
+def test_a_missing_license_text_file_fails(tmp_path: Path):
+    """Planted defect: a license text path that does not exist is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    (tmp_path / 'bitstream_vera' / 'COPYRIGHT.TXT').unlink()
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('COPYRIGHT.TXT' in problem for problem in problems)
+
+
+def test_a_license_text_url_is_not_checked_for_existence(tmp_path: Path):
+    """A license stated on a page (https URL) needs no file."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    entry = catalog.fonts[0]
+    linked = entry.model_copy(
+        update={'license': entry.license.model_copy(update={'text': 'https://example.com/license'})}
+    )
+
+    assert license_problems(entry=linked, catalog=catalog) == []
+
+
+def test_an_empty_reserved_font_name_fails(tmp_path: Path):
+    """Planted defect: a blank Reserved Font Name is reported."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    entry = catalog.fonts[0]
+    blank = entry.model_copy(
+        update={'license': entry.license.model_copy(update={'reserved_font_name': '  '})}
+    )
+
+    problems = license_problems(entry=blank, catalog=catalog)
+
+    assert any('reserved' in problem for problem in problems)
+
+
+def test_a_named_reserved_font_name_passes(tmp_path: Path):
+    """A non-empty Reserved Font Name is fine."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    entry = catalog.fonts[0]
+    named = entry.model_copy(
+        update={'license': entry.license.model_copy(update={'reserved_font_name': 'Vera'})}
+    )
+
+    assert license_problems(entry=named, catalog=catalog) == []
