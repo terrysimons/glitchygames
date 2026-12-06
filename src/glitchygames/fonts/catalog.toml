@@ -1,0 +1,86 @@
+# The engine's font catalog: every font the engine knows, its license and where each file
+# comes from. scripts/font_catalog.py writes this file; edit through that tool.
+
+[[font]]
+id = "vera"
+family = "Bitstream Vera Sans"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.files]]
+format = "ttf"
+sha256 = "c4c45690b345435b2cba52ecabe275f05e49b389b39fe68ad03afbb551288d3d"
+bytes = 65932
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/Vera.ttf"
+
+[[font]]
+id = "verabd"
+family = "Bitstream Vera Sans"
+weight = 700
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.files]]
+format = "ttf"
+sha256 = "cc037385e4d55bfde89b13e03091ee93bf40c0c52ddd391ff031ab276f13b8e9"
+bytes = 58716
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraBd.ttf"
+
+[[font]]
+id = "verait"
+family = "Bitstream Vera Sans"
+weight = 400
+italic = true
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.files]]
+format = "ttf"
+sha256 = "2adc684d518f45232c4ad1f56522f5a82a6904c31940373e1b7030beee20fb3a"
+bytes = 63684
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraIt.ttf"
+
+[[font]]
+id = "verabi"
+family = "Bitstream Vera Sans"
+weight = 700
+italic = true
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "Bitstream-Vera"
+text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.files]]
+format = "ttf"
+sha256 = "fca0d4eeac1ced7e75e1b2274c869a351d2d83b5ed1f61d249e7bcc477c33ebe"
+bytes = 63208
+
+[[font.files.sources]]
+kind = "bundled"
+path = "bitstream_vera/VeraBI.ttf"
