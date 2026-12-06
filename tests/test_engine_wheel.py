@@ -16,6 +16,7 @@ from scripts.git_checkout import files_not_ignored
 from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 from glitchygames.process import OutputCapture, run_command
+from glitchygames.testing.sprite_files import is_sprite_text
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -67,6 +68,45 @@ def entry_points_in_group(*, text: str, group: str) -> dict[str, str]:
     return entries
 
 
+def stray_sprite_files(*, toml_texts: dict[str, str]) -> list[str]:
+    """Return the engine wheel's sprite files outside ``assets/``, found by their content.
+
+    A TOML file is a sprite file when its content says so (``is_sprite_text``: a ``[sprite]``
+    table, a ``[glitchygames]`` header of kind ``sprite``, or animation frames), so another TOML
+    data file the engine ships (the font catalog) is not one.
+
+    Args:
+        toml_texts: Each TOML file's path in the wheel -> its text.
+
+    Returns:
+        The sprite files' paths outside ``glitchygames/assets/``, in name order.
+
+    """
+    return sorted(
+        name
+        for name, text in toml_texts.items()
+        if not name.startswith(f'{ENGINE_PACKAGE}/assets/') and is_sprite_text(text=text)
+    )
+
+
+def test_a_sprite_file_outside_assets_is_stray_and_other_toml_is_not():
+    """The stray-sprite check fails a sprite placed outside assets/, never the font catalog."""
+    sprite_text = (PROJECT_ROOT / 'src' / 'glitchygames' / 'assets' / 'eraser.toml').read_text(
+        encoding='utf-8'
+    )
+    catalog_text = (PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml').read_text(
+        encoding='utf-8'
+    )
+
+    assert stray_sprite_files(
+        toml_texts={
+            f'{ENGINE_PACKAGE}/assets/eraser.toml': sprite_text,
+            f'{ENGINE_PACKAGE}/library/eraser.toml': sprite_text,
+            f'{ENGINE_PACKAGE}/fonts/catalog.toml': catalog_text,
+        }
+    ) == [f'{ENGINE_PACKAGE}/library/eraser.toml']
+
+
 def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
     """The engine wheel ships the engine, its four sounds and its two sprites, and no member.
 
@@ -94,6 +134,9 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
             if name.endswith(f'.dist-info/{ENTRY_POINTS_FILE_NAME}') and name.count('/') == 1
         ]
         entry_points_text = archive.read(entry_points_name).decode('utf-8')
+        toml_texts = {
+            name: archive.read(name).decode('utf-8') for name in names if name.endswith('.toml')
+        }
     top_level_names = {name.split('/', maxsplit=1)[0] for name in names}
     assert {name for name in top_level_names if not name.endswith('.dist-info')} == {ENGINE_PACKAGE}
 
@@ -109,13 +152,8 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
         name for name in names if name.split('/')[1:2] and name.split('/')[1] in member_packages
     ]
 
-    # The engine's only TOML sprites are in assets/; a sprite library elsewhere is a member's
-    stray_sprite_files = [
-        name
-        for name in names
-        if name.endswith('.toml') and not name.startswith(f'{ENGINE_PACKAGE}/assets/')
-    ]
-    assert not stray_sprite_files
+    # The engine's only sprites are in assets/; a sprite library elsewhere is a member's
+    assert not stray_sprite_files(toml_texts=toml_texts)
     sprites = sorted(
         name
         for name in names

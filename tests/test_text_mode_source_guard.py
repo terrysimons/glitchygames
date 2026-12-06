@@ -72,6 +72,14 @@ ALLOWED_BINARY = {
         1,
         'reads a JSON placement for pydantic, which takes bytes; line ends are JSON whitespace',
     ),
+    ('glitchygames/fonts/font_cache.py', '_is_valid_copy'): (
+        1,
+        "hashes a font file's bytes",
+    ),
+    ('glitchygames/fonts/font_cache.py', '_verified_bundled_content'): (
+        1,
+        "hashes a font file's bytes",
+    ),
     ('glitchygames/output_files.py', 'output_refusal'): (
         1,
         "opens the output 'ab' only to learn whether it can be written; writes nothing",
