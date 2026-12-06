@@ -94,13 +94,14 @@ class TestExtractResponseContent:
     @pytest.mark.expected_log(
         'ERROR', 'test.bitmappy_additional', 'No choices in response or empty choices'
     )
-    def test_no_choices_attribute(self, logger):
-        """Test response without choices attribute."""
+    def test_choices_is_an_empty_tuple(self, logger):
+        """A response whose choices is an empty tuple (any Sequence) has no choices."""
 
-        class NoChoicesResponse:
-            pass
+        @dataclass
+        class MockResponse:
+            choices: tuple
 
-        result = _extract_response_content(NoChoicesResponse(), logger)
+        result = _extract_response_content(MockResponse(choices=()), logger)
         assert result.content is None
         assert result.error == 'No choices in response'
 

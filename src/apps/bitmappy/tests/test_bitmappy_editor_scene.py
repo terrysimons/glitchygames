@@ -40,7 +40,7 @@ from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
     CHECKERBOARD_LIGHT,
@@ -2282,19 +2282,21 @@ class TestEnsureDefaultAnimationExists:
 
     def test_already_has_animations(self, mock_editor, mocker):
         """Does nothing when animations already exist."""
-        animated_sprite = mocker.Mock()
-        animated_sprite._animations = {'walk': [mocker.Mock()]}
+        animated_sprite = AnimatedSprite()
+        walk_frames = [SpriteFrame(pygame.Surface((1, 1)))]
+        animated_sprite.animation_data = {'walk': walk_frames}
         mock_editor.film_strip_coordinator._ensure_default_animation_exists(animated_sprite)
-        # Should not modify existing animations
+        assert animated_sprite.animation_data == {'walk': walk_frames}
+        assert 'default' not in animated_sprite.animation_data
 
     def test_creates_default_animation(self, mock_editor, mocker):
         """Creates default animation when none exist."""
-        animated_sprite = mocker.Mock()
-        animated_sprite.animation_data = {}
+        animated_sprite = AnimatedSprite()
         mock_editor.canvas.pixels_across = 16
         mock_editor.canvas.pixels_tall = 16
         mock_editor.film_strip_coordinator._ensure_default_animation_exists(animated_sprite)
-        assert 'default' in animated_sprite._animations
+        assert list(animated_sprite.animation_data) == ['default']
+        assert len(animated_sprite.animation_data['default']) == 1
 
 
 # ===========================================================================

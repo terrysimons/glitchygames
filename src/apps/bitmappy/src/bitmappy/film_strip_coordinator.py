@@ -299,7 +299,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         default_frame = SpriteFrame(frame_surface)
         default_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (frame_width * frame_height))
 
-        animated_sprite._animations = {'default': [default_frame]}  # type: ignore[reportPrivateUsage]
+        animated_sprite.animation_data = {'default': [default_frame]}
         animated_sprite._animation_order = ['default']  # type: ignore[reportPrivateUsage]
         animated_sprite.frame_manager.current_animation = 'default'
         animated_sprite.frame_manager.current_frame = 0

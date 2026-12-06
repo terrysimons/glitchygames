@@ -20,6 +20,7 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
+from glitchygames.ai.local_service import ChatChoice, ChatMessage
 from glitchygames.sprites import BitmappySprite
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
@@ -363,18 +364,23 @@ class TestBuildRetryPrompt:
         assert 'Make a cool mushroom sprite' in result
 
 
-class TestExtractResponseContent:
-    """Test _extract_response_content function."""
+class ChatResponseDouble:
+    """A declared double of the ``ChatResponse`` protocol: it has the ``choices`` it is given."""
 
-    def test_valid_response(self, mocker):
+    def __init__(self, choices: list[object]) -> None:
+        """Keep the choices."""
+        self.choices = choices
+
+
+class TestExtractResponseContent:
+    """Test _extract_response_content function, built from the ChatResponse contract."""
+
+    def test_valid_response(self):
         """Test extracting content from a valid response."""
         log = logging.getLogger('test')
-        message = mocker.Mock()
-        message.content = '[sprite]\nname = "test"'
-        choice = mocker.Mock()
-        choice.message = message
-        response = mocker.Mock()
-        response.choices = [choice]
+        response = ChatResponseDouble([
+            ChatChoice(message=ChatMessage(content='[sprite]\nname = "test"'))
+        ])
 
         result = _extract_response_content(response, log)
         assert isinstance(result, AIResponse)
@@ -382,51 +388,32 @@ class TestExtractResponseContent:
         assert result.error is None
 
     @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
-    def test_empty_choices(self, mocker):
+    def test_empty_choices(self):
         """Test response with empty choices list."""
         log = logging.getLogger('test')
-        response = mocker.Mock()
-        response.choices = []
 
-        result = _extract_response_content(response, log)
+        result = _extract_response_content(ChatResponseDouble([]), log)
         assert result.content is None
-        assert result.error is not None
-
-    @pytest.mark.expected_log('ERROR', 'test', 'No choices in response or empty choices')
-    def test_no_choices_attribute(self, mocker):
-        """Test response without choices attribute."""
-        log = logging.getLogger('test')
-        response = mocker.Mock(spec=[])  # No attributes
-
-        result = _extract_response_content(response, log)
-        assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No choices in response'
 
     @pytest.mark.expected_log('ERROR', 'test', "No 'message' attribute in choice")
-    def test_no_message_attribute(self, mocker):
-        """Test choice without message attribute."""
+    def test_choice_without_message(self):
+        """A choice that carries no message is reported, not raised."""
         log = logging.getLogger('test')
-        choice = mocker.Mock(spec=[])  # No attributes
-        response = mocker.Mock()
-        response.choices = [choice]
 
-        result = _extract_response_content(response, log)
+        result = _extract_response_content(ChatResponseDouble([object()]), log)
         assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No message in response choice'
 
     @pytest.mark.expected_log('ERROR', 'test', "No 'content' attribute in message")
-    def test_no_content_attribute(self, mocker):
-        """Test message without content attribute."""
+    def test_message_without_content(self):
+        """A message that carries no content (the contract allows None) is reported."""
         log = logging.getLogger('test')
-        message = mocker.Mock(spec=[])  # No attributes
-        choice = mocker.Mock()
-        choice.message = message
-        response = mocker.Mock()
-        response.choices = [choice]
+        response = ChatResponseDouble([ChatChoice(message=ChatMessage())])
 
         result = _extract_response_content(response, log)
         assert result.content is None
-        assert result.error is not None
+        assert result.error == 'No content in response message'
 
 
 class TestColorDistanceStaticMethod:

@@ -13,8 +13,11 @@ import signal
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
+from pydantic import ValidationError
+
 from glitchygames import clock
 from glitchygames.ai import get_sprite_size_hint
+from glitchygames.ai.local_service import ChatChoice
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
@@ -119,11 +122,11 @@ def _is_non_retryable_ai_error(error: BaseException) -> bool:
     )
 
 
-def _create_ai_retry_decorator(
+def _create_ai_retry_decorator[ResultT](
     log: logging.Logger,
     *,
     sleep: Callable[[float], None] | None = None,
-) -> Callable[[Callable[..., object]], Callable[..., object]]:
+) -> Callable[[Callable[..., ResultT]], Callable[..., ResultT]]:
     """Create a retry decorator for AI requests with exponential backoff.
 
     A retryable error (a server error, a timeout, rate limiting) is retried up to
@@ -265,7 +268,7 @@ def _process_ai_request(
 
     # Apply retry decorator to the API call function
     @retry_decorator
-    def _retryable_api_call() -> object:
+    def _retryable_api_call() -> ChatResponse:
         return _make_ai_api_call(request, client, log)
 
     try:
@@ -542,30 +545,36 @@ def build_retry_prompt(original_prompt: str, validation_error: str) -> str:
     return retry_prompt
 
 
-def _extract_response_content(response: object, log: logging.Logger) -> AIResponse:
+def _extract_response_content(response: ChatResponse, log: logging.Logger) -> AIResponse:
     """Extract content from AI response.
+
+    The response is the local service's ``ChatResponse``: it always has ``choices``, whose
+    items are read through ``ChatChoice`` (a choice with no message is refused there).
 
     Returns:
         AIResponse: The result.
 
     """
-    if not hasattr(response, 'choices') or not response.choices:  # type: ignore[union-attr]
+    if not response.choices:
         log.error('No choices in response or empty choices')
         return AIResponse(content=None, error='No choices in response')
 
-    first_choice: Any = response.choices[0]  # type: ignore[union-attr] # ty: ignore[not-subscriptable]
-    if not hasattr(first_choice, 'message'):  # type: ignore[arg-type]
+    first_choice: ChatChoice | None
+    try:
+        first_choice = ChatChoice.model_validate(response.choices[0], from_attributes=True)
+    except ValidationError:
+        first_choice = None
+    if first_choice is None:
         log.error("No 'message' attribute in choice")
         return AIResponse(content=None, error='No message in response choice')
 
-    message = first_choice.message  # type: ignore[reportUnknownMemberType]
-    if not hasattr(message, 'content'):  # type: ignore[arg-type]
+    content = first_choice.message.content
+    if content is None:
         log.error("No 'content' attribute in message")
         return AIResponse(content=None, error='No content in response message')
 
-    content = message.content  # type: ignore[reportUnknownMemberType]
-    log.info('Response content length: %s', len(content) if content else 0)  # type: ignore[arg-type]
-    return AIResponse(content=content)  # type: ignore[arg-type]
+    log.info('Response content length: %s', len(content))
+    return AIResponse(content=content)
 
 
 def run_ai_worker_process(
