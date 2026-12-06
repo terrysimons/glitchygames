@@ -19,6 +19,8 @@ from glitchygames.fonts.resolver import GAME_FONT_CATALOG, game_catalog, resolve
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from pytest_mock import MockerFixture
+
 ENGINE_FOLDER = ENGINE_CATALOG_PATH.parent
 _PACKAGE_COUNTER = itertools.count()
 
@@ -204,13 +206,12 @@ def test_engine_entry_with_no_usable_file_is_none(monkeypatch: pytest.MonkeyPatc
 
 
 def test_files_are_tried_in_ttf_otf_woff_order_and_woff2_is_skipped(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, mocker: MockerFixture
 ):
     """Where WOFF2 does not load, the first of ttf, otf, woff wins; no woff2."""
-    monkeypatch.setattr(
-        resolver,
-        'front_end_capabilities',
-        lambda: FrontEndCapabilities(loads_woff2=False, shapes_text=False),
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
     )
     entry = engine_catalog().entry(font_id='vera')
     assert entry is not None
@@ -270,7 +271,12 @@ path = "probe.woff2"
 
 @pytest.mark.parametrize(('loads_woff2', 'expected_suffix'), [(True, '.woff2'), (False, '.ttf')])
 def test_woff2_is_preferred_only_where_it_loads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, loads_woff2: bool, expected_suffix: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    mocker: MockerFixture,
+    *,
+    loads_woff2: bool,
+    expected_suffix: str,
 ):
     """An entry with WOFF2 and TTF files resolves to the WOFF2 only when the front end loads it."""
     ttf_source = probe_file_path(font_id='probe-ttf')
@@ -289,27 +295,25 @@ def test_woff2_is_preferred_only_where_it_loads(
     )
     catalog = load_catalog(path=tmp_path / 'catalog.toml')
     monkeypatch.setattr(resolver, 'engine_catalog', lambda: catalog)
-    monkeypatch.setattr(
-        resolver,
-        'front_end_capabilities',
-        lambda: FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
     )
     result = resolve_font_file(font_name='probe-both', game_package=None)
     assert result is not None
     assert result.suffix == expected_suffix
 
 
-def test_preferred_formats_order_follows_the_capability(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize(
+    ('loads_woff2', 'expected'),
+    [(True, ('woff2', 'ttf', 'otf', 'woff')), (False, ('ttf', 'otf', 'woff'))],
+)
+def test_preferred_formats_order_follows_the_capability(
+    mocker: MockerFixture, *, loads_woff2: bool, expected: tuple[str, ...]
+):
     """The order is woff2, ttf, otf, woff where WOFF2 loads, else ttf, otf, woff."""
-    for loads_woff2, expected in (
-        (True, ('woff2', 'ttf', 'otf', 'woff')),
-        (False, ('ttf', 'otf', 'woff')),
-    ):
-        monkeypatch.setattr(
-            resolver,
-            'front_end_capabilities',
-            lambda loads_woff2=loads_woff2: FrontEndCapabilities(
-                loads_woff2=loads_woff2, shapes_text=False
-            ),
-        )
-        assert resolver.preferred_formats() == expected
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
+    )
+    assert resolver.preferred_formats() == expected

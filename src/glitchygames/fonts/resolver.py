@@ -30,7 +30,8 @@ log: logging.Logger = logging.getLogger('game.fonts')
 
 # Where a game package keeps its font catalog, relative to the package
 GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
-# The formats tried, in order, where the front end cannot load WOFF2 (``preferred_formats``)
+# Formats tried, in order, when the front end cannot load WOFF2; ``preferred_formats`` adds WOFF2
+# first where it can
 FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
 
 
