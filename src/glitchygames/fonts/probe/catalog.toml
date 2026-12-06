@@ -1,0 +1,44 @@
+# The capability probe's own catalog (not the engine catalog: nobody selects the probe).
+# scripts/font_catalog.py writes this file; edit through that tool.
+
+[[font]]
+id = "probe-ttf"
+family = "GlitchyGames Probe"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = []
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "b7e8ec7356218c55c66634d08cf43e4d343066c8bde7eb41640bbd650bc5a73c"
+bytes = 4536
+
+[[font.files.sources]]
+kind = "bundled"
+path = "probe.ttf"
+
+[[font]]
+id = "probe-woff2"
+family = "GlitchyGames Probe"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = []
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "woff2"
+sha256 = "adf7692310a86a22658a8f397bec75d3a08401acfb02c707511ceb65c5e59203"
+bytes = 2320
+
+[[font.files.sources]]
+kind = "bundled"
+path = "probe.woff2"

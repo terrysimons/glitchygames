@@ -1,6 +1,5 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
-import hashlib
 import shutil
 from typing import TYPE_CHECKING
 
@@ -18,6 +17,7 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.font_licenses import license_problems
 from glitchygames.fonts.scripts import covered_scripts
+from tests.fonts.catalog_checks import file_problems
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -272,28 +272,6 @@ def test_a_duplicate_id_fails_to_load_naming_the_id(tmp_path: Path):
         load_catalog(path=path)
 
 
-def _file_problems(*, catalog: FontCatalog, entry: FontEntry) -> list[str]:
-    """Compare each bundled file's SHA-256 and size with its catalog row.
-
-    Returns:
-        list[str]: One message per mismatch or missing file; empty when all match.
-    """
-    problems: list[str] = []
-    for font_file in entry.files:
-        path = catalog.bundled_path(file=font_file)
-        if path is None:
-            continue
-        if not path.is_file():
-            problems.append(f'{entry.id}: bundled file {path} is missing')
-            continue
-        content = path.read_bytes()
-        if hashlib.sha256(content).hexdigest() != font_file.sha256:
-            problems.append(f'{entry.id}: SHA-256 of {path.name} differs from the catalog')
-        if len(content) != font_file.bytes:
-            problems.append(f'{entry.id}: size of {path.name} differs from the catalog')
-    return problems
-
-
 def _checked_file_count(*, catalog: FontCatalog) -> int:
     """Count the bundled files whose hash and size the checks above compare.
 
@@ -360,7 +338,7 @@ def _copy_vera_catalog(*, destination: Path, spdx: str = 'Bitstream-Vera', scrip
 @pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
 def test_bundled_files_match_their_catalog_rows(entry: FontEntry):
     """Every bundled file's SHA-256 and size match its catalog row."""
-    assert _file_problems(catalog=engine_catalog(), entry=entry) == []
+    assert file_problems(catalog=engine_catalog(), entry=entry) == []
 
 
 @pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
@@ -383,7 +361,7 @@ def test_one_changed_byte_fails_the_hash_check(tmp_path: Path):
     content[-1] ^= 0xFF
     font_path.write_bytes(bytes(content))
 
-    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+    problems = file_problems(catalog=catalog, entry=catalog.fonts[0])
 
     assert any('SHA-256' in problem for problem in problems)
 
@@ -394,7 +372,7 @@ def test_a_truncated_file_fails_the_size_check(tmp_path: Path):
     font_path = tmp_path / 'bitstream_vera' / 'Vera.ttf'
     font_path.write_bytes(font_path.read_bytes()[:-1])
 
-    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+    problems = file_problems(catalog=catalog, entry=catalog.fonts[0])
 
     assert any('size' in problem for problem in problems)
 
@@ -404,7 +382,7 @@ def test_a_missing_file_is_reported(tmp_path: Path):
     catalog = _copy_vera_catalog(destination=tmp_path)
     (tmp_path / 'bitstream_vera' / 'Vera.ttf').unlink()
 
-    problems = _file_problems(catalog=catalog, entry=catalog.fonts[0])
+    problems = file_problems(catalog=catalog, entry=catalog.fonts[0])
 
     assert any('missing' in problem for problem in problems)
 

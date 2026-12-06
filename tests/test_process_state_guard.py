@@ -1324,6 +1324,12 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     'events/sprite_spawn.py': {
         'SPRITE_SPAWN_EVENT': EVENT_TYPE_TABLE,
     },
+    'fonts/capabilities.py': {
+        'front_end_capabilities': (
+            'R9: a property of the pygame build (WOFF2 loading, text shaping), the same for '
+            'every game and engine context.'
+        ),
+    },
     'fonts/font_manager.py': {
         'FontManager._font_cache': (
             'R9: fonts by their settings, one cache per process (the owner, 2026-10-25).'
