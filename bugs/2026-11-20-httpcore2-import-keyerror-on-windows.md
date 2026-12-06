@@ -41,11 +41,14 @@
   collector ran 12 generation-0 and 1 generation-1 collections since the test began (21 and 3,532
   objects): a finalizer had chances to run; whether one ran during the import is not known. It does
   not show whether the entry was there when the pop ran. It says nothing of the other three.
-- **Status**: Open (root cause not found; four sightings, all on Windows and all on the first import
-  of httpcore2 in a worker; a triage tool is in, 2026-11-20, branch
-  `fix/httpcore2-import-keyerror-triage`; it records the known removals too since 2026-11-24,
-  branch `triage/sys-modules-watcher`, and the points of each import, branch
-  `triage/import-probe`; none of it is a fix)
+- **Status**: Mitigated (root cause not found; four sightings, all on Windows and all on the first
+  import of httpcore2 in a worker; two mitigations applied 2026-12-06: (1) `httpcore2` is
+  pre-imported in `tests/harness.py`, removing the "first import in a worker" timing entirely;
+  (2) all `patch.dict(sys.modules)` calls in the test suite (except the two files that test the
+  recorder itself) replaced with per-key `monkeypatch.setitem`/`delitem`, removing the whole-dict
+  restore race; a guard test in `tests/test_workspace_config.py` prevents new occurrences; the
+  triage tool remains in (`fix/httpcore2-import-keyerror-triage`, `triage/sys-modules-watcher`,
+  `triage/import-probe`) to diagnose any future sighting)
 - **Priority**: Medium (a CI flake; the same class can break any import in the suite)
 - **What the error means**: importlib's `_load_unlocked` runs the module, then does
   `module = sys.modules.pop(spec.name)`. A `KeyError` there means that, for the pop, the module's

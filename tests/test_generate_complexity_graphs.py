@@ -1108,10 +1108,9 @@ def test_an_unknown_setting_stops_the_build(mocker, setting):
         mkdocs_hooks.complexity_graphs_wanted()
 
 
-def test_the_mkdocs_hook_loads_the_graph_script_once(mocker):
+def test_the_mkdocs_hook_loads_the_graph_script_once(monkeypatch):
     """The script is loaded from its file the first time and reused after (as mkdocs reloads)."""
-    mocker.patch.dict(sys.modules)
-    sys.modules.pop(mkdocs_hooks.GRAPH_SCRIPT_MODULE_NAME, None)
+    monkeypatch.delitem(sys.modules, mkdocs_hooks.GRAPH_SCRIPT_MODULE_NAME, raising=False)
 
     first = mkdocs_hooks.load_graph_script()
     second = mkdocs_hooks.load_graph_script()
@@ -1124,8 +1123,14 @@ class CachedArgument:
     """An object a module cache is keyed by, as griffe's caches are keyed by a build's classes."""
 
 
-def module_with_a_filled_cache(*, name: str) -> tuple[types.ModuleType, weakref.ref]:
+def module_with_a_filled_cache(
+    *, name: str, monkeypatch: pytest.MonkeyPatch
+) -> tuple[types.ModuleType, weakref.ref]:
     """Return a module named ``name`` with one cache entry, and a weak reference to its key.
+
+    Args:
+        name: The module name.
+        monkeypatch: Registers the sys.modules entry for cleanup after the test.
 
     Returns:
         The module (already in sys.modules) and the weak reference.
@@ -1138,21 +1143,22 @@ def module_with_a_filled_cache(*, name: str) -> tuple[types.ModuleType, weakref.
         return id(argument)
 
     module.__dict__['cached_lookup'] = cached_lookup
-    sys.modules[name] = module
+    monkeypatch.setitem(sys.modules, name, module)
     argument = CachedArgument()
     cached_lookup(argument)
     return module, weakref.ref(argument)
 
 
-def test_the_mkdocs_hook_frees_the_documentation_caches_after_a_build(mocker, tmp_path):
+def test_the_mkdocs_hook_frees_the_documentation_caches_after_a_build(
+    mocker, tmp_path, monkeypatch
+):
     """After a build, griffe's and mkdocstrings' module caches are emptied, freeing their keys."""
-    mocker.patch.dict(sys.modules)
     # No browser games built: the hook copies none. The hook also checks the built explorer
     # pages, so the site is one holding them, never the checkout's (a fresh CI checkout has none)
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', tmp_path / 'no games')
     config = MkDocsConfig()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
-    module, key = module_with_a_filled_cache(name='griffe._fake_extension')
+    module, key = module_with_a_filled_cache(name='griffe._fake_extension', monkeypatch=monkeypatch)
 
     mkdocs_hooks.on_post_build(config=config)
     gc.collect()
@@ -1161,15 +1167,16 @@ def test_the_mkdocs_hook_frees_the_documentation_caches_after_a_build(mocker, tm
     assert key() is None
 
 
-def test_the_mkdocs_hook_leaves_other_modules_caches_alone(mocker, tmp_path):
+def test_the_mkdocs_hook_leaves_other_modules_caches_alone(mocker, tmp_path, monkeypatch):
     """Only griffe's and mkdocstrings' caches are emptied."""
-    mocker.patch.dict(sys.modules)
     # No browser games built: the hook copies none. The hook also checks the built explorer
     # pages, so the site is one holding them, never the checkout's (a fresh CI checkout has none)
     mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', tmp_path / 'no games')
     config = MkDocsConfig()
     config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
-    module, key = module_with_a_filled_cache(name='unrelated_package.lookups')
+    module, key = module_with_a_filled_cache(
+        name='unrelated_package.lookups', monkeypatch=monkeypatch
+    )
 
     mkdocs_hooks.on_post_build(config=config)
 

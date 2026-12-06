@@ -35,6 +35,7 @@ os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
 
+import httpcore2  # ruff: ignore[unused-import] — pre-load: first import of httpcore2 races sys.modules restores
 import pygame
 
 import glitchygames

@@ -439,7 +439,7 @@ def color_game(tmp_path, monkeypatch, mocker, recorded_old) -> ColorGame:
     game = install_color_game(install_directory=tmp_path / 'site-packages')
     use_stand_in_game(install_directory=game.install_directory, monkeypatch=monkeypatch)
     # Imported here for the watched replays; gone from sys.modules after the test
-    mocker.patch.dict(sys.modules)
+    monkeypatch.delitem(sys.modules, PACKAGE, raising=False)
     module = importlib.import_module(PACKAGE)
     old = copy_recording(recording=recorded_old, path=tmp_path / 'old.jsonl.gz')
     return ColorGame(
@@ -532,7 +532,7 @@ def test_a_steadied_recording_replays_however_slow_the_machine_recording_it(
     )
     write_steady_frame_times(recording=recording)
     use_stand_in_game(install_directory=game.install_directory, monkeypatch=monkeypatch)
-    mocker.patch.dict(sys.modules)
+    monkeypatch.delitem(sys.modules, PACKAGE, raising=False)
     module = importlib.import_module(PACKAGE)
 
     replay = replay_through_engine(

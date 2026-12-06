@@ -349,12 +349,12 @@ WHITE = (255, 255, 255)
 HOME_PAGE_EXAMPLE_FRAMES = 10
 
 
-def home_page_example_scene(*, directory: Path, mocker) -> type[Any]:
+def home_page_example_scene(*, directory: Path, monkeypatch) -> type[Any]:
     """Import the home page's example from a file, as a reader would save it; its scene class.
 
     Args:
         directory: Where to write the example (``tmp_path``).
-        mocker: Registers the module in ``sys.modules`` for this test only.
+        monkeypatch: Registers the module in ``sys.modules`` for this test only.
 
     Returns:
         The example's ``BitrotAdventures`` scene class.
@@ -368,7 +368,7 @@ def home_page_example_scene(*, directory: Path, mocker) -> type[Any]:
     assert specification is not None
     assert specification.loader is not None
     module = importlib.util.module_from_spec(specification)
-    mocker.patch.dict(sys.modules, {'bitrot_adventures': module})
+    monkeypatch.setitem(sys.modules, 'bitrot_adventures', module)
     specification.loader.exec_module(module)
     return module.BitrotAdventures
 
@@ -389,12 +389,12 @@ def run_home_page_example_frames(*, manager: Any, count: int) -> None:
 
 
 @pytest.mark.draws_frames
-def test_the_home_page_example_draws_a_pixel_the_arrow_keys_move(tmp_path, mocker):
+def test_the_home_page_example_draws_a_pixel_the_arrow_keys_move(tmp_path, monkeypatch):
     """docs/index.md says its example draws a pixel and moves it with key events: it does.
 
     The example runs headless through the engine's frame loop, as saved from the page.
     """
-    scene_class = home_page_example_scene(directory=tmp_path, mocker=mocker)
+    scene_class = home_page_example_scene(directory=tmp_path, monkeypatch=monkeypatch)
 
     with golden_game(scene_class=scene_class, random_seed=1) as manager:
         run_home_page_example_frames(manager=manager, count=1)
@@ -1311,3 +1311,63 @@ def test_the_screen_guard_finds_every_spelling(tmp_path):
         f'{key}:5: pygame.display.get_surface',
         f'{key}:6: pygame.display.get_surface',
     ]
+
+
+# Files whose intentional use of patch.dict(sys.modules) is exempt from the guard below:
+# test_module_removals.py tests the recorder that detects these calls;
+# test_import_failure_threads.py tests the import failure triage tool
+_PATCH_DICT_SYS_MODULES_ALLOWED = frozenset({
+    'tests/test_module_removals.py',
+    'tests/test_import_failure_threads.py',
+})
+
+
+def _is_patch_dict_sys_modules_call(node: ast.AST) -> bool:
+    """Return True if ``node`` is a ``*.patch.dict(sys.modules, ...)`` call."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    if not (isinstance(func, ast.Attribute) and func.attr == 'dict'):
+        return False
+    receiver = func.value
+    if not (isinstance(receiver, ast.Attribute) and receiver.attr == 'patch'):
+        return False
+    if not node.args:
+        return False
+    first_arg = node.args[0]
+    return (
+        isinstance(first_arg, ast.Attribute)
+        and first_arg.attr == 'modules'
+        and isinstance(first_arg.value, ast.Name)
+        and first_arg.value.id == 'sys'
+    )
+
+
+def test_no_test_uses_patch_dict_sys_modules():
+    """patch.dict(sys.modules) makes whole-dict restores that race with concurrent imports.
+
+    Use monkeypatch.setitem/delitem instead
+    (bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md).
+    """
+    testpaths = root_pyproject()['tool']['pytest']['ini_options']['testpaths']
+    offenders = []
+    for testpath in testpaths:
+        for path in sorted((PROJECT_ROOT / testpath).rglob('*.py')):
+            rel = path.relative_to(PROJECT_ROOT).as_posix()
+            if rel in _PATCH_DICT_SYS_MODULES_ALLOWED:
+                continue
+            try:
+                tree = ast.parse(path.read_text(encoding='utf-8'), filename=str(path))
+            except SyntaxError:
+                continue
+            offenders.extend(
+                f'{rel}:{node.lineno}'
+                for node in ast.walk(tree)
+                if _is_patch_dict_sys_modules_call(node)
+            )
+    assert not offenders, (
+        'These tests use patch.dict(sys.modules), which makes whole-dict restores that race '
+        'with concurrent imports on Windows '
+        '(bugs/2026-11-20-httpcore2-import-keyerror-on-windows.md).\n'
+        'Use monkeypatch.setitem/delitem instead:\n' + '\n'.join(offenders)
+    )
