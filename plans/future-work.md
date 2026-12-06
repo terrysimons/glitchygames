@@ -2920,3 +2920,18 @@ reach replays the way `/sprite` does (a recorded event, `events/sprite_spawn.py`
 presentation and kept out of compared frames; whether it changes `--font-name` for the session
 only or is saved; and how text widgets that measured their lines re-measure (the text box keeps
 its ink extent per font, so it re-measures on a new font already).
+
+## The engine holds the game behind the host's proxy (the owner, 2026-12-05)
+
+Today `GameEngine.game` is a plain public attribute holding the game's own scene class
+(`engine/game_engine.py`), read directly for the caption, icon, name, inner-game count and window
+messages, by the sound cache (each game's folder, `scenes/scene.py`) and by the font lookup
+(`fonts/font_manager.py` `current_game_package`, the one place fonts reach the game). The owner's
+direction: the engine and everything outside the game reach it only through a wrapped proxy game
+object owned by the game host (`host.py`), and the real game is stored in a name-mangled dunder
+attribute so a direct reference is hard to get. This fits the host's purpose (an outer layer acting
+on the game without the game knowing: plans/2026-10-23-game-host-and-browser-runner.md). Open,
+for its plan: why the real game must be hard to reach (the game unable to tamper with its wrapper,
+or every outside access, AI input and injection included, seen by the wrapper), which decides
+whether a dunder is enough or the proxy controls access more strictly; and every reader moving to
+the proxy together (the engine's, the sound cache's and fonts', which stay in agreement).
