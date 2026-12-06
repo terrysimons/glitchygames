@@ -63,6 +63,26 @@ Carried from the Part 2 session (#109), to settle in the re-audit or the phase 0
   other documents may cite the numbers. **Done**: main has no duplicate numbers (checked
   2026-11-08).
 
+## Per-game binaries and CI builds (the owner, 2026-12-06: a to-do for now)
+
+Asked: fix `bitmappy.spec`, give every game a `.spec`, and build each game's per-platform binary in
+CI from its spec. Design approved by the owner (2026-12-06); held as a to-do, no branch yet (when
+started: `feature/game-binaries`, stacked on `fix/bitmappy-bundle-listening-tunes`, which changes
+the Bitmappy spec and its packaging guard).
+- The stamp: `bitmappy.spec` never bundles `glitchygames/_build_info.json`, so a frozen app reports
+  no source revision. The shared engine data includes it; it exists only during a build.
+- One thin spec per game beside its project (`src/games/<game>/<game>.spec`; Bitmappy's moves to
+  `src/apps/bitmappy/`), the engine data defined once in a shared build helper, each spec adding
+  its entry script (`freeze_support()` first) and its own sprites, sounds and demos. Demos
+  (`src/demos`) not included unless the owner asks.
+- `nox -s build-binary -- <game>...` (no names: all) inside one stamp; `build` follows.
+- CI: the existing build steps (Linux, Windows, macOS) build every spec, store each binary, and run
+  each headless to replay its golden and print its revision; split into one build job per platform
+  if the test jobs grow too long.
+- Guards: every game in `src/games` has a spec; the packaging sweep runs on every spec.
+- Run-time data stays in the engine's cache locations, never paths into the bundle.
+- Verify on macOS and Linux (`nox -s test-linux-ci`) locally; Windows only once pushed.
+
 ## Gameplay replay wrap-up (done)
 
 Merged 2026-10-22: `feature/engine-world-space` as PR #94 (`cd5e5f97`) and
