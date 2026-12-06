@@ -1,0 +1,328 @@
+# The engine's font library: design (master plan)
+
+Status: approved by the owner (2026-12-05). Branch `feature/mascot-demo`. It records
+the owner's decisions from the 2026-12-05 brainstorm and is the master plan: each sub-plan below
+gets its own implementation plan once this is approved, linking back here. Research (licenses,
+sizes, coverage, browser findings, about 100 candidates):
+`.superpowers/font-research/2026-12-05-font-candidates.md` (git-ignored; the facts this design
+relies on are restated here). Its opening paragraph's architecture ("the wheel ships every
+supported font") predates the owner's decision to download instead: this document is current.
+
+## Intent
+
+Games made with the engine can draw text in any language with fonts that suit games: pixel
+fonts drawn on a grid, readable fonts for menus and dialogue (accessibility included), display
+fonts for titles, and monospace for consoles and overlays. The owner's aim is the most
+comprehensive freely distributable multilingual game font library there is, Japanese and every
+other script included (the owner, 2026-12-05). Today the engine bundles four Bitstream Vera faces
+(276 KB), and a font name it cannot find falls back to pygame's default font.
+
+## Goals
+
+- A game asks for a font by name (or by role and script) and gets it, whichever source holds it:
+  the game's own files, the engine's bundled core, or a download the engine verified.
+- Every game runs offline: the engine ships a small core (Latin, Greek, Cyrillic), so the game
+  starts and its core-script text draws; other scripts show boxes until their fonts are fetched
+  (decision 10).
+- Fonts beyond the core are not distributed in the engine: the wrapper game downloads what a game
+  declares, from Fontsource or the font's GitHub release, pinned by version and SHA-256, into a
+  cache outside the engine (the owner, 2026-12-05).
+- Text in scripts that need shaping (Arabic, Indic, Thai and others) draws correctly where the
+  running pygame-ce can shape it, and right-to-left text reads in the right order.
+- Browser builds work: each font says whether it can run in the browser, and a browser game
+  fetches or carries only its own fonts.
+
+## Non-goals
+
+- Font editing or font creation tools.
+- Variation axes of variable fonts (neither pygame module exposes them): static files only.
+- Emoji in color (a later idea).
+- Our own mirror of the downloads: a to-do (plans/future-work.md, "Self-host the font
+  downloads"); the manifest leaves room for it as the first source.
+
+## Anti-goals (a failure even if it works)
+
+- A game that crashes, or draws nothing, because a font could not be fetched or loaded.
+- A test, a replay or a headless run touching the network.
+- A font whose bytes changed silently: every file is checked against its pinned SHA-256.
+- A browser game downloading fonts it does not use.
+- Shipping a font whose license does not allow free redistribution.
+
+## The owner's decisions (2026-12-05)
+
+1. **Every kind of game text**: pixel, readable, display (and monospace), and as many scripts as
+   possible.
+2. **License rule** (memory `font-license-policy`): accept any license, standard or the author's
+   own, that allows free and open redistribution, commercial use preferred (Misaki's and k8x12's
+   "unlimited permission" texts pass); flag for the owner's review any that allows distribution
+   but restricts it (non-commercial, no derivatives, attribution-only terms); reject fonts with no
+   license text or a fee (the 04b fonts; Zpix).
+3. **Download, not distribute**: the wrapper game (`GameHost`) downloads the fonts a game
+   uses that are not already on disk. Sources: Fontsource and GitHub releases. A mirror of our
+   own is a to-do.
+4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
+   cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
+   (or copied) again.
+5. **A game's own fonts win**: if a game ships a font, the engine tries it first.
+6. **Formats**: TTF, OTF and WOFF load in the browser build; WOFF2 does not (its FreeType has no
+   brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers (measured 2026-12-05), and
+   WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB WOFF and
+   29 KB TTF), so desktop fetches WOFF2 where offered.
+7. **Layers per front end**: what each front end (desktop, browser) can do is factored into its
+   own layer, not scattered through the font code.
+8. **Browser compatibility is a property, not a filter**: a compelling desktop-only font is
+   still welcome, marked desktop-only with the reason.
+9. **A loading screen while fonts download**: the wrapper game shows one while it fetches a
+   game's fonts, with small 2D pixel-art vignettes from our own games, in the spirit of the
+   loading screens of Breath of the Wild and Tears of the Kingdom (a living scene while you wait),
+   not a copy of their look (the owner, 2026-12-05).
+10. **Offline before a first download: boxes are accepted** (the owner, 2026-12-05). A script the
+   core lacks shows boxes until a launch with network fetches its font; the loading screen says
+   fonts are loading and the fetch is tried. No offline fallback font for every script is bundled;
+   revisit if it becomes a problem.
+
+## Approaches considered
+
+1. **All fonts in the engine package.** Simplest code, but the wheel passes PyPI's 100 MB
+   default file limit once CJK is in, and every clone of the repository (already 518 MB of
+   history) carries every font forever.
+2. **Engine plus font packages installed with it.** Keeps each wheel under PyPI's limit, but the
+   repository still grows by every font.
+3. **Download what a game uses, at run time, from pinned sources, with a small shipped core
+   (chosen).** Nothing large is distributed or committed; the cost is a network fetch on first
+   use, so offline play falls back to the core, and tests, replays and headless runs never fetch.
+
+The owner chose 3 (2026-12-05), with the core (the designer's proposal) as the offline fallback.
+
+## Design
+
+Five layers, each with one job; each later sub-plan builds one or two of them.
+
+### 1. The catalog (what fonts exist)
+
+One manifest file in the engine, `src/glitchygames/fonts/catalog.toml` (read with tomllib,
+written by tools through tomlkit), validated at load by a strict pydantic schema. One entry per
+face:
+
+- `id` (stable, lowercase: `noto-sans-jp-regular`), `family`, `style` (weight, italic).
+- `kinds`: any of `readable`, `pixel`, `display`, `monospace`; for a pixel font its `grid`
+  (pixel height it is drawn at, integer multiples only).
+- `scripts`: ISO 15924 codes it covers (`Latn`, `Grek`, `Cyrl`, `Jpan`, `Arab`, ...), checked
+  against the font's character map by a test.
+- `license`: an SPDX identifier, or `LicenseRef-<name>` for an accepted custom text; the license
+  text's path or URL; `reserved_font_name` (an OFL RFN: the file is shipped and cached unmodified,
+  never subset or renamed); `review` (absent when the license rule accepts it; otherwise the
+  owner's recorded decision and date).
+- `files`: one per format offered, each with `format` (`ttf`, `otf`, `woff`, `woff2`, `bdf`...),
+  `sha256`, `bytes`, and its `sources` in order of preference (`bundled` path; `fontsource` id,
+  version, subset, weight and style; `github` repository, release tag and asset name; later our
+  mirror).
+- `desktop`/`browser`: derived, not typed in (a test computes them from the formats and the
+  shaping a script needs), so they cannot drift.
+
+The engine never reads font files it has not cataloged, except a game's own (layer 5).
+
+### 2. Sources and the fetcher (where bytes come from)
+
+- One module (`fonts/fetch.py`) is the only code that opens a network connection for fonts. It
+  takes a catalog file entry, tries its sources in order, and keeps the bytes only if their
+  SHA-256 matches; otherwise it tries the next source and finally reports the font unavailable.
+- Fontsource: the versioned jsDelivr URL
+  `https://cdn.jsdelivr.net/fontsource/fonts/{id}@{version}/{subset}-{weight}-{style}.{ext}`
+  (no key). GitHub: the release asset URL. Our mirror slots in first when it exists.
+- Network use is a product setting, on by default for live runs, off with a flag
+  (`--no-font-downloads`; `feature_flags.py`, never read at import) and off under `--headless`,
+  in replays and in the test harness, which points the fetcher at nowhere and fails any test that
+  reaches it (a guard like `tests/test_ai_service_isolation_guard.py`). Tests use doubles built
+  from Fontsource's and GitHub's documented responses.
+- Fetches happen at load, before the first scene (the wrapper game already runs before the
+  game), with a short timeout per source, never mid-frame and never during a replay. A recording
+  names the fonts and their hashes in its header (not in the compared trace); a replay whose
+  named fonts are missing refuses to start rather than fetching. A recording made before this
+  change has no font record and runs as it always did, so the goldens and bundled demos need no
+  re-recording (the designer's call).
+- The browser does not fetch at run time in the first version: a browser game carries its
+  declared fonts in its bundle (sub-plan 4), so the fetcher has no browser implementation. A
+  run-time browser fetch (Pyodide's `pyfetch`) is a later option (the designer's call).
+
+### 3. The cache (where fonts live on disk)
+
+- `<root>/fonts/<id>/<sha256 prefix>.<format>`, under the same platform cache root as the sound
+  cache. Its own variable, `GLITCHYGAMES_FONT_CACHE_ROOT` (unset: the platform cache folder; empty:
+  no disk cache, bundled core only; the harness sets it empty, as it does for sounds).
+- The bundled core is copied into the cache when missing or modified (the owner's rule), so every
+  font is read from one place; a fetched font is written there once verified.
+- A file is checked against its manifest SHA-256 when a game first asks for that font in a
+  process, not every font at launch (hashing is about 3 GB/s on the development Mac; a Raspberry
+  Pi 4 has no SHA instructions and is measured before this is settled).
+- Writes are atomic (temporary file, rename), as the sound cache's are; prune is a tool, never
+  automatic, since fonts are small beside sounds and refetching costs the network.
+- Operations are one API (`fonts/font_cache.py`: `inventory`, `verify`, `clear`, `fill`) and the
+  `font-cache-{list,verify,clear,fill}` tools only call it (the `TOOLS` registry, like the sound
+  cache's). `fill` fetches a game's declared fonts ahead of time: for offline machines and builds.
+
+### 4. Front-end capabilities (what this pygame-ce can do)
+
+Probed once per process from the running build, never assumed from the platform name:
+
+- Formats: whether WOFF2 loads (a tiny bundled WOFF2 sample, a few hundred bytes, tried with each
+  renderer); TTF, OTF and WOFF are required.
+- Shaping: whether `pygame.font` shapes (its `set_script`, and SDL_ttf's HarfBuzz) and whether
+  bidirectional reordering is needed in Python (SDL_ttf 2.x has none).
+- The result picks the format the fetcher asks for (WOFF2 on desktop when offered, else TTF/OTF/
+  WOFF) and which renderer draws a script. Desktop and browser are the two front ends today; the
+  probe is tested with each answer (both branches), and the browser's answers are checked in the
+  browser test run.
+
+### 5. The resolver and rendering (which font draws which text)
+
+- Lookup order for a font name: the game's own fonts (files it ships, declared in its
+  `[tool.glitchygames] fonts` table) → the cache → the bundled core → a fetch (where allowed) →
+  the fallback chain. A failure at any step is logged once with the file and reason and falls
+  through; text always draws.
+- Fallback chain by role and script: the core face for the role if it covers the script, then
+  the catalog's readable face for that script if cached, then GNU Unifont (when cached) for
+  coverage of last resort, then Vera.
+- Rendering: a line containing any character of a script that needs shaping is drawn whole with
+  `pygame.font` (with `set_script` and direction), wherever the capability layer says it shapes;
+  HarfBuzz shapes the Latin in it too, so a line is never split into runs in the first version
+  (the designer's call: per-run switching is a later refinement if a mixed line looks wrong). The
+  existing `--font-system` choice applies to every other line. Right-to-left text is reordered
+  before drawing (sub-plan 6).
+- A face's ink extent (rise and drop) is measured over the characters of the scripts it declares
+  by the catalog tool and stored in its catalog entry, so the engine reads it instead of
+  measuring at run time (a CJK face has tens of thousands of glyphs). The catalog test re-measures
+  every face in full and compares, marked as a slow test if it needs to be (the designer's call).
+  A text box spaces its lines by the largest extent among the fonts it may draw with.
+- A game declares the fonts it uses (ids, or role plus scripts) in `[tool.glitchygames] fonts`,
+  so tools and builds know them without running the game.
+
+### The loading screen (the wrapper game)
+
+- When a live game's declared fonts are not all in the cache and downloads are allowed, the
+  wrapper game shows a loading screen while the fetcher runs: a short animated pixel-art vignette
+  drawn from our own games' sprites (the mascot owl, Mr. Muncher, the zombies and others), chosen
+  at random. Original art only, never another game's.
+- Progress shows both ways (the owner, 2026-12-05): a progress bar filled by bytes received of
+  bytes needed (the catalog knows every file's size, so the total is known before the first
+  request), with the count of fonts done of fonts needed beside it; and a spinner that turns
+  whenever the bar cannot move, while a host has not yet answered or a retry waits on the next
+  source, so the screen never looks frozen.
+- It runs before the game, after the CRT power-on, using the wrapper's own frame loop; it is
+  presentation (never recorded, never in a replay; downloads are off there anyway), and a fetch
+  never blocks a frame (it runs between frames in small steps or on the loop's idle time; the
+  game stays single-threaded).
+- When a fetch fails (offline, a host down, a hash mismatch), the screen says which fonts could
+  not be fetched, briefly, and the game starts with the fallback chain; the next launch tries
+  again.
+- With every declared font already cached, there is no loading screen: the game starts at once.
+- The loading screen is one game class run by the wrapper: it owns the loader logic (driving
+  the fetcher, its progress, its failures) and its vignettes. The vignettes exist only to serve
+  it, so they are not a separate library (the owner, 2026-12-05: YAGNI).
+
+### Builds
+
+- The engine wheel ships the core (about 3 MB) and the catalog; nothing else.
+- The browser bundle and the Bitmappy binary carry the core plus the game's declared fonts (taken
+  from the cache by `fill`), in a format their front end loads (never WOFF2 for the browser). A
+  game declaring none gets the core.
+
+### The core (shipped; proposed, the owner may change it)
+
+All OFL-1.1 unless noted, every file under 1 MB, Latin, Greek and Cyrillic, about 3 MB:
+Vera (kept as the default; permissive Bitstream license), Noto Sans Regular and Bold, Atkinson
+Hyperlegible Next Regular and Bold, Lexend Regular (RFN), JetBrains Mono Regular and Bold, Noto
+Sans Mono Regular, Press Start 2P (RFN, 8x8), Monogram (CC0), Pixelify Sans, Silkscreen, Bungee,
+Russo One (RFN), Orbitron (RFN). Coverage marked unverified in the research is checked by the
+catalog's character-map test before a face is listed.
+
+### Building the catalog
+
+A catalog tool (a development tool, not a game option) fetches each candidate file from its
+sources, computes its SHA-256, size, character-map scripts and ink extent, and writes the entry;
+the result is committed and reviewed like any data. Development may use the network for this;
+tests and CI never do. A separate manual check (a nox session, not in the pre-push gate or CI)
+confirms each source still answers with the pinned bytes (the designer's call).
+
+## Licenses
+
+- The catalog records each face's license; a test fails a face whose license is neither on the
+  accepted list nor carries a recorded owner review. A face needs its license text: from the
+  repository's license file or, where there is none, the author's page stating it (Monogram's CC0
+  is stated on its author's page; the URL is recorded), so a CC0 or custom text accepted by the
+  rule needs no review entry (the designer's call).
+- A reserved-name face is never subset, in the browser bundle either: the core's four are small
+  enough to carry whole.
+- A bundled face ships with its license text beside it (as `bitstream_vera/COPYRIGHT.TXT` does);
+  a fetched face's license text is fetched and cached with it.
+- `scripts/check_licenses.py` covers Python packages only; fonts are checked by the catalog test
+  instead (a separate subject, its own test file).
+- A Python dependency this work needs (a bidi library, perhaps fontTools for subsetting) goes
+  through `check_licenses.py` as usual; python-bidi may be LGPL, which that policy fails until
+  the owner reviews it.
+
+## Sub-plans, by impact
+
+Each gets its own implementation plan, linking back here; ordered by what they unblock.
+
+1. **Catalog, cache and bundled core**: the manifest and its schema and tests (hashes, character
+   maps, licenses), the cache with its copy-if-missing-or-modified rule, the core faces shipped,
+   and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
+   offline at once.
+2. **Front-end capabilities and rendering by script**: the probe, `pygame.font` for scripts that
+   need shaping, `ink_extent` per script.
+3. **The fetcher and the cache tools**: Fontsource and GitHub sources, verification, the network
+   switch and harness guard, `font-cache-*` tools, replay refusal.
+4. **Builds**: declared fonts into the browser bundle and the Bitmappy binary.
+5. **Script packs**, one at a time, Japanese first (the language RPG): readable, pixel and display
+   faces per script, cataloged with sources, browser-sized choices noted (Ark Pixel's 0.55 MB
+   10 px CJK; subsetting otherwise, which needs fontTools and RFN-free faces).
+6. **Right-to-left**: the bidi pass, gated on the owner's review of the library's license.
+7. **Our mirror**: the to-do in plans/future-work.md.
+8. **The loading screen**: one game class with the loader logic and its vignettes, after
+   sub-plan 3 (it drives the fetcher); the vignettes are designed with the owner (which games, how
+   long, what moves), as presentation.
+
+## Tests named as behaviors (all sub-plans)
+
+- Every catalog file's SHA-256 matches its bundled bytes; a changed byte fails.
+- Every face covers the scripts it declares (character map), and every glyph in them fits its
+  ink extent.
+- A face whose license is neither accepted nor reviewed fails the catalog test.
+- A cached file with one changed byte is replaced from the core, or refetched, on first use.
+- The resolver tries the game's font first; an unloadable game font falls through with one log.
+- With downloads off (the harness, `--headless`, a replay, the flag), no connection is opened;
+  a test reaching the fetcher fails.
+- A fetched file with the wrong hash is discarded and the next source tried; all failing, the
+  fallback draws.
+- The capability probe's both answers (WOFF2 or not; shaping or not) pick the right format and
+  renderer.
+- Arabic, Devanagari and Thai sample strings render joined and reordered on a shaping build
+  (pixel checks against reference renders, the same way the sound renders are guarded).
+- A browser bundle contains exactly the core plus its game's declared fonts, none in WOFF2.
+- The bar's fill is bytes received over the catalog's total for the missing fonts, ending full;
+  the spinner turns while no byte arrives and stops once the bar moves.
+- A live game with an uncached declared font shows the loading screen, then starts; with every
+  font cached it starts with no loading screen; a failed fetch is named on the screen and the
+  game still starts.
+
+## Risks and open points
+
+- The browser findings come from Emscripten's port sources on `main`, not the revision Pyodide
+  314 pins, and nothing was run: sub-plan 2's browser test confirms them first.
+- Fontsource's TTF is not confirmed for every subset and weight; the catalog lists only files
+  that exist (a tool checks each source answers with the pinned hash).
+- Hosts move or drop files: pinned hashes catch changes, the fallback keeps games running, and the
+  mirror to-do removes the dependence.
+- Privacy: a live game contacts jsDelivr or GitHub (no personal data; the hosts see the address
+  and the fonts asked for). The flag turns it off; the docs say so.
+- Hashing cost on a Raspberry Pi: measured before the first-use check is settled.
+- Offline before a game's fonts were ever fetched: boxes, by the owner's decision 10. If that
+  becomes a problem, bundling GNU Unifont (about 5 MB) as the last fallback is the known answer.
+- Licenses held by the research until read at the source (Pixel Operator, Unscii, JF Dot,
+  m3x6/m6x11) are not cataloged until then.
+
+## Left to the builder
+
+File and module names beyond those named above, the exact schema field spellings, timeouts,
+log wording, and which reference strings each script's render test uses.

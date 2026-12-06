@@ -2876,3 +2876,14 @@ in `__post_init__`, against the rule that data classes are pydantic models (`Spe
 keeping their messages (pydantic's `ValidationError` is a `ValueError`), tests that build variants
 with `dataclasses.replace` moved to `model_validate` (which still validates; `model_copy` would
 not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
+
+## Self-host the font downloads (the owner, 2026-12-05)
+
+The font library (brainstormed 2026-12-05; research in the git-ignored
+`.superpowers/font-research/2026-12-05-font-candidates.md`) downloads each font a game declares
+from Fontsource (its jsDelivr CDN) or the font's GitHub release, pinned by version and SHA-256.
+**To do:** replicate those files on a host we control and make it the first source, with
+Fontsource and GitHub as fallbacks. Fontsource itself recommends self-hosting, and a mirror keeps
+shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
+docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
+mirror is refreshed and checked against the pinned hashes.
