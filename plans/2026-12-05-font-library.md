@@ -124,6 +124,14 @@ The engine never reads font files it has not cataloged, except a game's own (lay
 
 ### 2. Sources and the fetcher (where bytes come from)
 
+- The fetcher is async (the owner, 2026-12-05): its downloads are `asyncio` coroutines, so a
+  slow host never stops the single-threaded loop and the loading screen's spinner keeps turning.
+  On desktop the loading screen owns an event loop and advances it a few milliseconds each frame
+  (the frame stays single-threaded: no threads); `GameHost.run_async`, the browser's loop, can
+  await the same coroutines when a run-time browser fetch arrives. The HTTP client is decided in
+  sub-plan 3's plan: an async library such as httpx (BSD-3-Clause; its h11 and anyio are already
+  in uv.lock) through `scripts/check_licenses.py`, or `asyncio` streams with `ssl` if a new
+  dependency is not worth it (GitHub's release downloads redirect, which a library handles).
 - One module (`fonts/fetch.py`) is the only code that opens a network connection for fonts. It
   takes a catalog file entry, tries its sources in order, and keeps the bytes only if their
   SHA-256 matches; otherwise it tries the next source and finally reports the font unavailable.
