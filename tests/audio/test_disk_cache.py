@@ -276,11 +276,11 @@ def test_each_written_size_matches_its_layout(size: int, layout: str) -> None:
 
 def test_an_unset_root_is_the_platform_cache_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without GLITCHYGAMES_SOUND_CACHE_ROOT, sounds go in the platform's cache folder."""
-    from glitchygames.state.paths import get_cache_directory
+    from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
     monkeypatch.delenv(disk_cache.SOUND_CACHE_ROOT_VARIABLE, raising=False)
 
-    assert disk_cache.sound_cache_root() == get_cache_directory(disk_cache.CACHE_APP_NAME)
+    assert disk_cache.sound_cache_root() == get_cache_directory(CACHE_APP_NAME)
 
 
 def test_a_root_set_to_a_path_is_that_folder(

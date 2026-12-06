@@ -74,7 +74,7 @@ import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
-from glitchygames.state.paths import get_cache_directory
+from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -142,10 +142,9 @@ GAME_FOLDER_NAME: Final[re.Pattern[str]] = re.compile(r'[A-Za-z0-9_.-]+')
 WRITE_LOCK_TIMEOUT_SECONDS: Final[float] = 5.0
 
 log: logging.Logger = logging.getLogger('game.audio.disk_cache')
-# Rule 6: where the cache lives, and the app name its platform folder is named after (one cache
-# per machine, shared by every game: a sound's identity names everything that makes it)
+# Rule 6: where the cache lives (the app name its platform folder is named after is
+# state.paths.CACHE_APP_NAME: one cache per machine, shared by every game)
 SOUND_CACHE_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_SOUND_CACHE_ROOT'
-CACHE_APP_NAME: Final[str] = 'glitchygames'
 SOUNDS_FOLDER: Final[str] = 'sounds'
 # The listening WAVs' folder under the root, beside the games' (glitchygames/audio/listening):
 # <root>/listening/<render version>/, no size limit, never pruned

@@ -22,7 +22,7 @@ from glitchygames.fonts.font_cache import (
     ensure_cached,
     font_cache_root,
 )
-from glitchygames.state.paths import get_cache_directory
+from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 
 def _vera() -> tuple[FontCatalog, FontEntry, FontFile]:
@@ -57,7 +57,7 @@ def _flip_one_byte(*, path: Path) -> None:
 def test_cache_root_unset_is_the_platform_cache_folder(monkeypatch: pytest.MonkeyPatch):
     """An unset variable names the platform cache folder the sound cache uses."""
     monkeypatch.delenv(FONT_CACHE_ROOT_VARIABLE, raising=False)
-    assert font_cache_root() == get_cache_directory('glitchygames')
+    assert font_cache_root() == get_cache_directory(CACHE_APP_NAME)
 
 
 def test_cache_root_set_is_that_path(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
@@ -249,3 +249,22 @@ def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, mocker):
     with pytest.raises(OSError, match='refused'):
         font_cache._write_atomically(destination=tmp_path / 'sub' / 'x.ttf', content=b'abc')
     assert list((tmp_path / 'sub').iterdir()) == []
+
+
+def test_a_cached_copy_that_cannot_be_read_is_a_miss_not_an_error(tmp_path: Path, mocker):
+    """A copy deleted or locked by a concurrent process is a miss, repaired from the bundle."""
+    catalog, entry, file = _vera()
+    cached = _cached(catalog=catalog, entry=entry, file=file, root=tmp_path)
+    real_read_bytes = Path.read_bytes
+    refusals_left = [1]
+
+    def read_bytes_refusing_the_cached_copy_once(path: Path) -> bytes:
+        if path == cached and refusals_left[0]:
+            refusals_left[0] -= 1
+            message = 'locked by another process'
+            raise PermissionError(message)
+        return real_read_bytes(path)
+
+    mocker.patch.object(Path, 'read_bytes', read_bytes_refusing_the_cached_copy_once)
+    result = ensure_cached(catalog=catalog, entry=entry, file=file, root=tmp_path)
+    assert result == cached

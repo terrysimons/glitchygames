@@ -30,8 +30,7 @@ import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.audio.disk_cache import CACHE_APP_NAME
-from glitchygames.state.paths import get_cache_directory
+from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 if TYPE_CHECKING:
     from glitchygames.fonts.catalog import FontCatalog, FontEntry, FontFile
@@ -77,7 +76,19 @@ def cached_font_path(*, root: Path, entry: FontEntry, file: FontFile) -> Path:
     return root / FONTS_FOLDER / entry.id / f'{file.sha256[:HASH_PREFIX_LENGTH]}.{file.format}'
 
 
-def _matches(*, content: bytes, file: FontFile) -> bool:
+def _is_valid_copy(*, path: Path, file: FontFile) -> bool:
+    """Check a cached copy whole.
+
+    A copy that cannot be read (deleted or locked by another process between looks) is a miss,
+    never an error.
+
+    Returns:
+        bool: Whether the file is readable and hashes to the catalog's SHA-256.
+    """
+    try:
+        content = path.read_bytes()
+    except OSError:
+        return False
     return hashlib.sha256(content).hexdigest() == file.sha256
 
 
@@ -143,7 +154,7 @@ def ensure_cached(
     """
     bundled = catalog.bundled_path(file=file)
     cached = None if root is None else cached_font_path(root=root, entry=entry, file=file)
-    if cached is not None and cached.is_file() and _matches(content=cached.read_bytes(), file=file):
+    if cached is not None and _is_valid_copy(path=cached, file=file):
         return cached
     if bundled is None:
         return None
@@ -155,7 +166,7 @@ def ensure_cached(
     except OSError as error:
         log.warning('Font cache %s is not writable (%s); using the bundled file', root, error)
         return bundled
-    if not _matches(content=cached.read_bytes(), file=file):
+    if not _is_valid_copy(path=cached, file=file):
         log.warning(
             'Cached font %s does not match its SHA-256 after writing; using %s', cached, bundled
         )
