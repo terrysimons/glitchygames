@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+**Status: done 2026-12-05** (Tasks 1 to 8; known gaps in `plans/future-work.md`, "The font library").
+
 **Goal:** Text in scripts that need shaping (Arabic, Devanagari, Thai) draws joined and correctly
 spaced wherever the running pygame-ce can shape it, the engine knows what its front end can load
 and shape, and text boxes leave room for every script's marks.
@@ -48,7 +50,7 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
   (text-mode, engine wheel, no `sys.path` edits, Bitmappy packaging, process-state,
   engine-context) before calling a task done (memory `repository-guards-catch-what-targeted-runs-miss`).
 
-## Rulings recorded here (and written into the master plan by Task 8)
+## Rulings (written into the master plan by Task 8)
 
 - **Stored ink extents wait for sub-plan 5.** The master moved "measured by the catalog tool and
   stored in the catalog" to sub-plan 2; but the scripts this plan adds have small faces (hundreds
@@ -60,6 +62,18 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
   OFL), not in the engine: the core stays Latin/Greek/Cyrillic until the script packs.
 - **One shaped script per line**: when a line holds several shaping scripts, the first found sets
   `set_script` (HarfBuzz still shapes the line; mixed-script lines are a later refinement).
+- **The probe has its own catalog** (`fonts/probe/catalog.toml`), not rows in the engine catalog:
+  the probe is not a selectable font, and the engine catalog's guard rejects entries declaring no
+  scripts. The probe font "GlitchyGames Probe" is cut from Noto Sans Arabic (OFL, no Reserved Font
+  Name).
+- **Noto Sans holds Devanagari** (owner decision, 2026-12-05): the bundled Noto Sans covers the
+  Devanagari block, so its text-box lines grow even for Latin text (14 pt 17/5 to 17/7, 24 pt
+  26/6 to 26/10); accepted. The catalog was corrected through the new
+  `scripts/font_catalog.py refresh-scripts`; the invariant is that a bundled entry's declared
+  scripts equal the scripts its files cover.
+- **Text-box spacing for shaped faces**: a face with glyphs of a shaping script gets the larger of
+  its own ink extent and the `pygame.font` shaped extent, decided once per face so line height
+  never changes while typing.
 
 ## Review Focus
 
@@ -95,16 +109,16 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
   `scripts_in_text(*, text: str) -> tuple[str, ...]` (the scripts of its characters in order of
   first appearance; characters outside every range ignored).
 
-- [ ] **Step 1: Write the failing tests**: `scripts_in_text(text='abc')` is `('Latn',)`;
+- [x] **Step 1: Write the failing tests**: `scripts_in_text(text='abc')` is `('Latn',)`;
   `scripts_in_text(text='Hi سلام')` is `('Latn', 'Arab')`; digits and spaces alone give `()`;
   every `SCRIPT_CHARACTERS` character of a script lies in that script's `SCRIPT_RANGES` (an
   invariant over all scripts); `SHAPED_SCRIPTS` and `RIGHT_TO_LEFT_SCRIPTS` are subsets of
   `SCRIPT_RANGES`' keys.
-- [ ] **Step 2: Run** `uv run pytest tests/fonts/test_font_scripts.py -q -n 0 --dummy-only --no-cov`. Expected: FAIL (names missing).
-- [ ] **Step 3: Implement** in `scripts.py` (module-level constants read-only: `MappingProxyType`
+- [x] **Step 2: Run** `uv run pytest tests/fonts/test_font_scripts.py -q -n 0 --dummy-only --no-cov`. Expected: FAIL (names missing).
+- [x] **Step 3: Implement** in `scripts.py` (module-level constants read-only: `MappingProxyType`
   for the mappings, frozensets).
-- [ ] **Step 4: Run** Step 2's command and the process-state guard. Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 4: Run** Step 2's command and the process-state guard. Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 2: Test fixture fonts for the shaping scripts
 
@@ -122,22 +136,23 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
 - Produces: `FIXTURE_CATALOG_PATH: Final[Path]` and `fixture_font_path(*, font_id: str) -> Path`
   in `tests/fonts/font_fixtures.py` (a support module; tests import it by qualified path).
 
-- [ ] **Step 1: Write the failing tests**: the fixture catalog loads; every fixture file matches
+- [x] **Step 1: Write the failing tests**: the fixture catalog loads; every fixture file matches
   its hash and size; each covers its script (`covered_scripts` includes `Arab`, `Hebr`, `Deva`,
   `Thai` respectively); `license_problems` is empty for each.
-- [ ] **Step 2: Run.** Expected: FAIL (catalog missing).
-- [ ] **Step 3: Download, check each license, add with the tool.** If the tool's coverage shows a
+- [x] **Step 2: Run.** Expected: FAIL (catalog missing).
+- [x] **Step 3: Download, check each license, add with the tool.** If the tool's coverage shows a
   face lacking its script, stop and report.
-- [ ] **Step 4: Run** the new tests and the repository guards. Expected: PASS.
-- [ ] **Step 5: Commit** (fonts, licenses, catalog, support module, tests).
+- [x] **Step 4: Run** the new tests and the repository guards. Expected: PASS.
+- [x] **Step 5: Commit** (fonts, licenses, catalog, support module, tests).
 
 ### Task 3: The capability probe
 
 **Files:**
 - Create: `src/glitchygames/fonts/capabilities.py`, `src/glitchygames/fonts/probe/` (a probe font
   cut from Noto Sans Arabic to the four letters of "سلام" plus space, as `probe.ttf` and
-  `probe.woff2`, with the OFL text), and the probe files' rows in the engine catalog
-  (`src/glitchygames/fonts/catalog.toml`, ids `probe-ttf` and `probe-woff2`, kinds `readable`)
+  `probe.woff2`, with the OFL text), and the probe's own catalog `src/glitchygames/fonts/probe/catalog.toml`
+  (ids `probe-ttf` and `probe-woff2`, kinds `readable`, no scripts; `PROBE_CATALOG_PATH`,
+  `PROBE_TEXT` in `capabilities.py`)
 - Modify: `tests/test_process_state_guard.py` (the audit row for the probe's cache)
 - Test: `tests/fonts/test_font_capabilities.py`
 
@@ -160,16 +175,17 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   are narrower: the measured 61 vs 85 px fact); any error (no `set_script`, a pygame error) means
   False.
 
-- [ ] **Step 1: Write the failing tests**: on this desktop build both answers are True; with
+- [x] **Step 1: Write the failing tests**: on this desktop build both answers are True; with
   `pygame.freetype.Font` patched to raise for the WOFF2 file, `loads_woff2` is False; with
   `pygame.font.Font.set_script` unavailable (patched to raise `pygame.error`), `shapes_text` is
-  False and nothing propagates; the probe files are in the engine catalog and pass its hash and
-  license tests (Task 3 of sub-plan 1's parametrized checks pick them up). Each answer test clears
+  False and nothing propagates (any error, TypeError and ValueError included, means False; a
+  missing probe file still propagates); the probe catalog's files pass hash, size and license
+  checks and each has a glyph for every character of `PROBE_TEXT`. Each answer test clears
   the cache first (`front_end_capabilities.cache_clear()`).
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Cut the probe fonts, add them, implement.**
-- [ ] **Step 4: Run** tests/fonts and the repository guards. Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Cut the probe fonts, add them, implement.**
+- [x] **Step 4: Run** tests/fonts and the repository guards. Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 4: The resolver prefers WOFF2 where it loads
 
@@ -182,13 +198,13 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
 - Produces: the resolver's file order is `woff2, ttf, otf, woff` when `loads_woff2`, else
   `ttf, otf, woff` (WOFF2 never chosen where it does not load).
 
-- [ ] **Step 1: Write the failing tests**: a tmp catalog whose entry lists the probe's WOFF2 and
+- [x] **Step 1: Write the failing tests**: a tmp catalog whose entry lists the probe's WOFF2 and
   TTF files resolves to the WOFF2 when capabilities say it loads, and to the TTF when patched to
   say it doesn't.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** tests/fonts. Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** tests/fonts. Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 5: The shaping helper
 
@@ -206,10 +222,11 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   only when every letter of the line is from a `RIGHT_TO_LEFT_SCRIPTS` script, else
   `DIRECTION_LTR`, rendered). `line_direction(*, text: str) -> int` (the pygame direction constant)
   is public for the tests and sub-plan 6. The `pygame.font.Font` objects are kept in a
-  `ContextSlot` dict keyed on `(font_file, point_size)` (per engine context, keyed on the file:
-  master decision 5), with its isolation check in `tests/test_engine_context.py`.
+  `ContextSlot` dict keyed on `(font_file, point_size, script, direction)` (per engine context,
+  keyed on the file: master decision 5; script and direction are set before the font is cached,
+  since `tests/test_shared_font_cache_guard.py` forbids restyling a cached font), with its isolation check in `tests/test_engine_context.py`.
 
-- [ ] **Step 1: Write the failing tests** (fixture fonts from Task 2): `needs_shaping` is False
+- [x] **Step 1: Write the failing tests** (fixture fonts from Task 2): `needs_shaping` is False
   for Latin, True for Arabic, Devanagari, Thai and Hebrew (direction only), False for all when
   capabilities say no; Arabic "سلام" renders narrower through `render_shaped_line` than through an
   unshaped `pygame.font` render of the same file and size; a Devanagari conjunct ("क्ष") renders
@@ -217,10 +234,10 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   contexts don't share it; Vera asked for Arabic draws (boxes) without error; `line_direction` is
   RTL for "سلام" and "سلام 42!", LTR for "Hi سلام" and "abc"; a mixed "Hi سلام" render's left
   part matches a plain left-to-right render of "Hi" in that font (the Latin is not reversed).
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** tests/fonts and the guards. Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** tests/fonts and the guards. Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 6: The text sites ask the shaping helper first
 
@@ -233,7 +250,12 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
 
 **Interfaces:**
 - Consumes: Task 5.
-- Produces: each site, for a line where `needs_shaping(text=...)`, draws
+- Produces: one shared branch, `font_manager.shaped_line` (with `font_file_of`,
+  `font_point_size_of`; `FontManager.PYGAME_FONT_FILES` is a process-wide weak map from a
+  pygame.font object to its file, a fixed fact of that object, so it cannot name another game's
+  file; audit row): `TextFont.render` (so `render_line` and `TextLine`), `render_label` through
+  `render_shaped_label` (so `TextSprite`) and `MultiLineTextBox` (baseline on the line's rise) use
+  it. Each site, for a line where `needs_shaping(text=...)`, draws
   `render_shaped_line(font_file=<the font's resolved file>, point_size=<its size>, ...)` instead of
   its own render; otherwise unchanged. The font's file: a freetype font's `.path`; a pygame.font
   font made by FontManager, the file FontManager resolved for its configuration
@@ -241,17 +263,17 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   resolves. A freetype line's baseline placement in the text box is kept for shaped lines too
   (the shaped surface's baseline is at the `pygame.font` ascent: place it so the baselines match).
 
-- [ ] **Step 1: Write the failing tests**: a TextFont line, a TextSprite and a multi-line text box
+- [x] **Step 1: Write the failing tests**: a TextFont line, a TextSprite and a multi-line text box
   each given "سلام" with a fixture Arabic font draw the same pixels as `render_shaped_line` for
   that file and size (joined); a Latin line's pixels are unchanged from before (compare with the
   site's previous render path); with capabilities saying no shaping, the Arabic line draws through
   the site's own render without error; a mixed "Hi سلام" line is drawn by the shaping path.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** tests/fonts, tests/ui, src/apps/bitmappy/tests, the demo member tests and
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** tests/fonts, tests/ui, src/apps/bitmappy/tests, the demo member tests and
   the repository guards. Expected: PASS; Latin goldens and screenshots unchanged (run
   `uv run glitchygames verify` if any golden draws a text box).
-- [ ] **Step 5: Commit.**
+- [x] **Step 5: Commit.**
 
 ### Task 7: Ink spacing covers the new scripts
 
@@ -266,15 +288,15 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   larger of its font's extent and the extent of the `pygame.font` font of the same file and size
   when any of its lines needs shaping.
 
-- [ ] **Step 1: Write the failing tests**: every glyph of the Thai and Devanagari fixture faces in
+- [x] **Step 1: Write the failing tests**: every glyph of the Thai and Devanagari fixture faces in
   their ranges fits their measured extent (the invariant sub-plan 1 has for Latin); two lines of
   the tallest-and-deepest Thai text ("ปฏิ์ญู", with marks above and below) in a text box with the
   Thai fixture font share no ink row; a Latin-only font's extent is unchanged (Vera 14 stays 14 and
   3).
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** tests/fonts, tests/ui and the guards. Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** tests/fonts, tests/ui and the guards. Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 8: Docs and the master plan
 
@@ -285,9 +307,9 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   `fonts/shaping.py`), `plans/2026-12-05-font-library.md` (rewrite in place: stored ink extents
   move to sub-plan 5; the probe's browser check moves to sub-plan 4; sub-plan 2 done),
   `plans/future-work.md` (the font library entry: sub-plan 2 done)
-- [ ] **Step 1:** Write them; the docs build (`uv run mkdocs build --strict --config-file zensical.yml`) passes.
-- [ ] **Step 2:** The whole suite (`uv run pytest --dummy-only -q`): 0 failed, 100% coverage.
-- [ ] **Step 3: Commit.**
+- [x] **Step 1:** Write them; the docs build (`uv run mkdocs build --strict --config-file zensical.yml`) passes.
+- [x] **Step 2:** The whole suite (`uv run pytest --dummy-only -q`): 0 failed, 100% coverage.
+- [x] **Step 3: Commit.**
 
 ## Self-review notes
 

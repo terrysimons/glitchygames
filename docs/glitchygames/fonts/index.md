@@ -25,7 +25,7 @@ lives in `src/glitchygames/fonts/bitstream_vera/`.
 | Kind | Face (ids) | Scripts | License |
 | --- | --- | --- | --- |
 | readable | Bitstream Vera Sans (`vera`, `verabd`, and two more) | Latin | Bitstream Vera |
-| readable | Noto Sans (`noto-sans-regular`, `noto-sans-bold`) | Latin, Greek, Cyrillic | OFL-1.1 |
+| readable | Noto Sans (`noto-sans-regular`, `noto-sans-bold`) | Latin, Greek, Cyrillic, Devanagari | OFL-1.1 |
 | readable | Atkinson Hyperlegible Next (`-regular`, `-bold`) | Latin | OFL-1.1 |
 | readable | Lexend (`lexend-regular`) | Latin | OFL-1.1, Reserved Font Name "RevReading Lexend" |
 | monospace | JetBrains Mono (`-regular`, `-bold`) | Latin, Greek, Cyrillic | OFL-1.1 |
@@ -110,6 +110,79 @@ uv run python -m <game module> --font-name noto-sans-regular
 remembers the answer for the rest of the engine context, so the resolver runs once per name.
 `bundled_font_path(font_name=...)` returns the verified path (Vera's, or pygame's default font's,
 in place of a broken file), or None for a name no catalog has.
+
+## Scripts and shaping
+
+`glitchygames.fonts.scripts` knows seven scripts by their ISO 15924 codes: `Latn`, `Grek`, `Cyrl`,
+`Arab`, `Hebr`, `Deva` and `Thai`. `scripts_in_text(text=...)` lists the scripts a line holds, in
+order of first appearance (digits, spaces and punctuation belong to none). `SHAPED_SCRIPTS`
+(Arabic, Devanagari, Thai) are the scripts whose letters join, reorder or stack, and
+`RIGHT_TO_LEFT_SCRIPTS` (Arabic, Hebrew) are written right to left.
+
+A line holding any such script is drawn whole by `glitchygames.fonts.shaping` with `pygame.font`
+(HarfBuzz, through `set_script` and `set_direction`), because `pygame.freetype` does not shape.
+Every text site asks first: `TextFont.render` (so `render_line` and `TextLine`), `render_label`
+(and so `TextSprite`) and the multi-line text box. `needs_shaping(text=...)` is False for any other
+line and on a build that cannot shape; such a line, Arabic included, draws through the site's own
+render, unjoined, without an error. The shaped fonts are cached per engine context, keyed on the
+font file, the point size, the script and the direction, so a game's own font never reaches another
+game.
+
+- **One script per line.** When a line holds several shaping scripts, the first one found is given
+  to `set_script`.
+- **Mixed lines.** `DIRECTION_RTL` is set only when every letter of the line is from a
+  right-to-left script. A line mixing Latin with Arabic or Hebrew is drawn left to right: its Arabic
+  still joins and its Latin stays in reading order. Putting the right-to-left words of a mixed line
+  in order (bidi) waits for sub-plan 6 of the font library.
+- **A face without the script** (Vera asked for Arabic) draws what it has, boxes, with no error and
+  no log line.
+
+### The capability probe
+
+`glitchygames.fonts.capabilities.front_end_capabilities()` probes the running pygame build once per
+process and returns a frozen `FrontEndCapabilities`: `loads_woff2` (both `pygame.font` and
+`pygame.freetype` open a WOFF2 file) and `shapes_text` (an Arabic word renders narrower with
+`set_script('Arab')` and right-to-left direction than without). Any error while probing, including
+`TypeError` and `ValueError`, means False. A missing probe file is a packaging defect and
+propagates.
+
+The probe's two files are listed in the probe's own catalog,
+`src/glitchygames/fonts/probe/catalog.toml` (`probe-ttf`, `probe-woff2`), not in the engine
+catalog: nobody selects the probe, and the engine catalog rejects an entry declaring no scripts.
+The probe catalog is still checked for hashes, sizes and licenses, and each file for a glyph of every
+character of the probe word (`PROBE_TEXT`). The probe font, family "GlitchyGames Probe", is cut from
+Noto Sans Arabic to the letters of the probe word (OFL-1.1, no Reserved Font Name, so subsetting
+is allowed); its license text is `probe/OFL.txt`.
+
+The resolver reads the probe: `preferred_formats()` is `woff2, ttf, otf, woff` where WOFF2 loads
+and `ttf, otf, woff` where it does not, so desktop takes the smaller WOFF2 file of an entry that has
+both, and WOFF2 is never chosen where it cannot load.
+
+### Text box spacing
+
+A multi-line text box spaces its lines so no glyph reaches into the next line. Its font's ink
+extent now covers the Arabic, Hebrew, Devanagari and Thai ranges as well. A face holding glyphs
+of a shaping script gets the larger of its own extent and the extent of the `pygame.font` font that
+draws its shaped lines, decided once per face so the line height never changes while text is typed.
+
+The bundled Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
+(the owner accepted this, 2026-12-05):
+
+| Noto Sans size | Rise / drop before | Rise / drop now |
+| --- | --- | --- |
+| 14 pt | 17 / 5 | 17 / 7 |
+| 24 pt | 26 / 6 | 26 / 10 |
+
+Faces with none of the shaping scripts (Vera, a Latin pixel face) keep their extents.
+
+### Known limits
+
+Measuring (`size()`, wrapping, cursor positions, fitted layouts) is still unshaped; for every
+shipped face the shaped line is never wider, so there is only slack, never clipping. Shaped lines
+lose synthetic bold and italic and use `FontManager.antialias()`. A system font found by name with
+no file shapes in pygame's default face. Devanagari at 14 pt may lose a row or two at the top, and
+a combining-mark cluster a Latin face lacks can reach the next line. The full list is in
+`plans/future-work.md`, "The font library".
 
 ## The catalog tool
 

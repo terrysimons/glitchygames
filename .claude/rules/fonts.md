@@ -18,4 +18,7 @@ it empty).
 License rule: accept a license that allows free redistribution (commercial preferred); flag
 restricted ones for the owner; reject a face with no license text or a fee.
 
+Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is drawn through
+`fonts/shaping.py`, never by a site's own render.
+
 See `docs/glitchygames/fonts/index.md` and the master plan `plans/2026-12-05-font-library.md`.

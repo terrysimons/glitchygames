@@ -182,14 +182,16 @@ The engine never reads font files it has not cataloged, except a game's own (lay
 
 Probed once per process from the running build, never assumed from the platform name:
 
-- Formats: whether WOFF2 loads (a tiny bundled WOFF2 sample, a few hundred bytes, tried with each
-  renderer); TTF, OTF and WOFF are required.
-- Shaping: whether `pygame.font` shapes (its `set_script`, and SDL_ttf's HarfBuzz) and whether
-  bidirectional reordering is needed in Python (SDL_ttf 2.x has none).
+- Formats: whether WOFF2 loads (a tiny bundled WOFF2 sample, a few kilobytes, tried with each
+  renderer); TTF, OTF and WOFF are required. The probe's files are listed in the probe's own
+  catalog (`fonts/probe/catalog.toml`), not the engine's: it is not a selectable font (the owner
+  and the controller, 2026-12-05).
+- Shaping: whether `pygame.font` shapes (its `set_script`, and SDL_ttf's HarfBuzz). Bidirectional
+  reordering in Python is needed regardless (SDL_ttf 2.x has none; sub-plan 6).
 - The result picks the format the fetcher asks for (WOFF2 on desktop when offered, else TTF/OTF/
   WOFF) and which renderer draws a script. Desktop and browser are the two front ends today; the
-  probe is tested with each answer (both branches), and the browser's answers are checked in the
-  browser test run.
+  probe is tested with each answer (both branches) on desktop by doubles, and the browser's answers
+  are checked in sub-plan 4's browser build and run.
 
 ### 5. The resolver and rendering (which font draws which text)
 
@@ -202,19 +204,22 @@ Probed once per process from the running build, never assumed from the platform 
 - Fallback chain by role and script: the core face for the role if it covers the script, then
   the catalog's readable face for that script if cached, then GNU Unifont (when cached) for
   coverage of last resort, then Vera.
-- Rendering: a line containing any character of a script that needs shaping is drawn whole with
-  `pygame.font` (with `set_script` and direction), wherever the capability layer says it shapes;
+- Rendering: a line containing any character of a script that needs shaping (or a right-to-left
+  one) is drawn whole with `pygame.font` (with `set_script`, the first such script found, and
+  direction), wherever the capability layer says it shapes; the direction is right-to-left only
+  when every letter is from a right-to-left script, so a mixed line is drawn left to right;
   HarfBuzz shapes the Latin in it too, so a line is never split into runs in the first version
   (the designer's call: per-run switching is a later refinement if a mixed line looks wrong). The
   existing `--font-system` choice applies to every other line. Right-to-left text is reordered
   before drawing (sub-plan 6).
-- A face's ink extent (rise and drop) is measured over the characters of the scripts it declares
-  by the catalog tool and stored in its catalog entry, so the engine reads it instead of
-  measuring at run time (a CJK face has tens of thousands of glyphs). The catalog test re-measures
-  every face in full and compares, marked as a slow test if it needs to be (the designer's call).
-  Stored from sub-plan 2 (per-script measuring) on; the core's Latin faces are measured at run
-  time until then.
-  A text box spaces its lines by the largest extent among the fonts it may draw with.
+- A face's ink extent (rise and drop) is measured at run time, once per font, over the characters
+  of the scripts the engine draws (Latin, Greek, Cyrillic, Arabic, Hebrew, Devanagari, Thai).
+  Storing it in the catalog entry waits for sub-plan 5 (the owner's ruling, 2026-12-05): the
+  faces so far have hundreds of glyphs, and only a CJK face of tens of thousands makes run-time
+  measuring slow; the catalog test will then re-measure every face in full and compare, marked as
+  a slow test if it needs to be (the designer's call). A text box spaces its lines by the larger
+  of its font's extent and the shaped font's, decided once per face. The bundled Noto Sans holds
+  Devanagari, so its box lines are taller even for Latin text (the owner, 2026-12-05).
 - A game declares the engine fonts it uses on its scene class, `FONTS` (catalog ids), as it
   declares `SOUNDS`, so tools and builds read them from the class without running the game. Not
   `[tool.glitchygames]`: that table is the repository's settings and is not in a game's wheel
@@ -294,8 +299,13 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    maps, licenses), the cache with its copy-if-missing-or-modified rule, the core faces shipped,
    and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
    offline at once.
-2. **Front-end capabilities and rendering by script** (plan: `plans/2026-12-05-font-library-2-capabilities-and-scripts.md`): the probe, `pygame.font` for scripts that
-   need shaping, `ink_extent` per script.
+2. **Done 2026-12-05.** **Front-end capabilities and rendering by script** (plan: `plans/2026-12-05-font-library-2-capabilities-and-scripts.md`): the probe (its own
+   catalog, `fonts/probe/catalog.toml`), the resolver's WOFF2 preference, `pygame.font` shaping for
+   Arabic, Devanagari and Thai (Hebrew for direction) at every text site, and run-time ink spacing
+   for the new scripts. Decided on the way: stored ink extents moved to sub-plan 5 (measured at
+   run time, once per font, until CJK faces make that slow), the probe's browser check moved to
+   sub-plan 4, bidi stays sub-plan 6, and the fallback chain by role and script and `FONTS` stay
+   in sub-plan 3. Known gaps: `plans/future-work.md`, "The font library".
 3. **The fetcher and the cache tools**: Fontsource and GitHub sources, verification, the network
    switch and harness guard, `font-cache-*` tools, replay refusal.
 4. **Builds**: declared fonts into the browser bundle and the Bitmappy binary.
@@ -334,7 +344,9 @@ Each gets its own implementation plan, linking back here; ordered by what they u
 ## Risks and open points
 
 - The browser findings come from Emscripten's port sources on `main`, not the revision Pyodide
-  314 pins, and nothing was run: sub-plan 2's browser test confirms them first.
+  314 pins, and nothing was run: sub-plan 4's browser run confirms them first (moved from
+  sub-plan 2, 2026-12-05), together with whether weak references to `pygame.font.Font`
+  (`FontManager.PYGAME_FONT_FILES`) work there.
 - Fontsource's TTF is not confirmed for every subset and weight; the catalog lists only files
   that exist (a tool checks each source answers with the pinned hash).
 - Hosts move or drop files: pinned hashes catch changes, the fallback keeps games running, and the

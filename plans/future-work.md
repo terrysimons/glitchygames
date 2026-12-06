@@ -2881,9 +2881,35 @@ not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-
 
 Master plan: plans/2026-12-05-font-library.md (the engine's catalog, cache, fetcher, shaping,
 script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled core) was done
-2026-12-05. **To do:** sub-plans 2 to 8, in the master's order: front-end capabilities and
-rendering by script, the fetcher and cache tools, builds, script packs (Japanese first),
-right-to-left, our mirror (the entry below) and the loading screen.
+2026-12-05, and so was sub-plan 2 (front-end capabilities and rendering by script). **To do:**
+sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
+(Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
+
+**To do (found in sub-plan 2; all known gaps, none clips on a shipped face):**
+
+- Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
+  widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
+  Measure shaped, with the pixel-width tests that prove it.
+- Shaped lines lose synthetic bold and italic, and use `FontManager.antialias()` rather than a
+  freetype font's own flag.
+- A system font found by name with no file shapes in pygame's default face.
+- Weak references to `pygame.font.Font` (`FontManager.PYGAME_FONT_FILES`) are unverified in the
+  browser build: check in sub-plan 4 (builds).
+- Devanagari at 14 pt may lose one or two top rows in `pygame.font` (ascent clipping); line
+  spacing cannot fix it.
+- Combining-mark clusters a Latin face lacks can render up to 40 px tall at 14 pt and reach the
+  next line.
+- A styled (bold or oblique) face's shaped extent is not measured, and a system `pygame.font`
+  text-box font gets no larger height.
+- `TextFont`/`TextLine` and the single-line widgets space by `get_height`, not by ink extent.
+- Pygame's default font (used only when Vera fails) grows 24/8 to 24/9 in a text box at 24 pt.
+- The fixture-font hash test reads `entry.files[0]` only (one file per entry today).
+- **Pre-existing bug, needs a regression test proven to fail first, then the fix:** the
+  Vera-fallback branch of `pygame_font` / `get_font` (`fonts/font_manager.py`, the Vera fallback
+  near the `PYGAME_FONT_FILES` writes) is cached under a settings-only key, while its file depends
+  on the game's resolution of "vera": a game whose catalog overrides `vera` could be served
+  another game's Vera object (master decision 5's class). Found in sub-plan 2's Task 6 review,
+  not fixed there.
 
 **To do (found in sub-plan 1's final review):**
 
