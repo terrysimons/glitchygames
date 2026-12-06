@@ -30,7 +30,9 @@ import pygame
 import pygame.freetype
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.fonts.resolver import resolve_font_file
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
 
@@ -177,16 +179,6 @@ BUNDLED_FONT_DIRECTORY = Path(__file__).parent / 'bitstream_vera'
 # or times out under load) and renders the same on every machine (BUGS.md #156).
 DEFAULT_FONT_NAME = 'Vera'
 
-# Bundled font names (lowercase) and their files. A font_name matching one of these (in any
-# case) loads the bundled file; any other name is a system font, looked up with SysFont.
-BUNDLED_FONT_FILE_NAMES: dict[str, str] = {
-    'vera': 'Vera.ttf',
-    'verabd': 'VeraBd.ttf',
-    'verait': 'VeraIt.ttf',
-    'verabi': 'VeraBI.ttf',
-}
-
-
 # The size a font configuration that names none gets
 DEFAULT_FONT_SIZE = 14
 
@@ -284,20 +276,63 @@ def _font_options() -> dict[str, Any]:
     return current_context().value(slot=FONT_OPTIONS_SLOT)
 
 
-def bundled_font_path(*, font_name: str) -> Path | None:
-    """Return the file of a bundled font, or None when the name is not a bundled font.
+def current_game_package() -> str | None:
+    """Return the top-level package of the game now running in this engine context.
 
-    Args:
-        font_name: A font name, in any case (e.g. 'Vera', 'VeraBd').
+    Read at call time: the current context's scene manager's active scene's package (as the sound
+    cache's game folder is, scenes/scene.py). The imports are made here because the scenes and
+    replay packages import this module.
 
     Returns:
-        The bundled font's file, or None for any other name (a system font).
+        The package name, or None when the context has no scene manager or no active scene.
 
     """
-    file_name = BUNDLED_FONT_FILE_NAMES.get(font_name.lower())
-    if file_name is None:
-        return None
-    return BUNDLED_FONT_DIRECTORY / file_name
+    from glitchygames.replay.tools.identity import game_package
+    from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT
+
+    for scene_manager in current_context().value(slot=SCENE_MANAGERS_SLOT).values():
+        if scene_manager is not None and scene_manager.active_scene is not None:
+            return game_package(game=scene_manager.active_scene)
+    return None
+
+
+def bundled_font_path(*, font_name: str) -> Path | None:
+    """Return the file of a font the engine knows, or None when the name is not in a catalog.
+
+    The running game's own font catalog answers first, then the engine's (``fonts/resolver.py``).
+
+    Args:
+        font_name: A font name, in any case (e.g. 'Vera', 'VeraBd', 'noto-sans-regular').
+
+    Returns:
+        The font's verified file, or None for any other name (a system font).
+
+    """
+    return resolve_font_file(font_name=font_name, game_package=current_game_package())
+
+
+def _default_font_path() -> Path:
+    """Return the file of the ``vera`` face, the fallback when a named font cannot load.
+
+    Returns:
+        The path, through the same resolver call as any other name.
+
+    """
+    return required(bundled_font_path(font_name='vera'), what='the bundled Vera font file')
+
+
+def _scoped_cache_key(*, cache_key: str) -> str:
+    """Return a font cache key scoped to the running game.
+
+    A game's catalog can change which file a name means, and the cache is process-wide, so two
+    games in one process must not share an entry. With no game the key is unchanged.
+
+    Returns:
+        The key, prefixed with the game package when there is one.
+
+    """
+    game_package = current_game_package()
+    return cache_key if game_package is None else f'{game_package}:{cache_key}'
 
 
 # The text helpers the engine, its games and its tools share (plans/2026-11-20-game-code-into-the-
@@ -969,7 +1004,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         settings = cls.font_settings(font_config)
-        cache_key = settings.cache_key
+        cache_key = _scoped_cache_key(cache_key=settings.cache_key)
 
         # Check cache first
         if cache_key in FontManager._font_cache:
@@ -1013,7 +1048,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             loaded_font = cast(
                 'GameFont',
                 _styled_freetype_font(
-                    font_path=BUNDLED_FONT_DIRECTORY / BUNDLED_FONT_FILE_NAMES['vera'],
+                    font_path=_default_font_path(),
                     settings=settings,
                 ),
             )
@@ -1034,7 +1069,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         settings = cls.font_settings(font_config)
-        cache_key = f'pygame_{settings.cache_key}'
+        cache_key = _scoped_cache_key(cache_key=f'pygame_{settings.cache_key}')
 
         # Check cache first
         if cache_key in FontManager._font_cache:
@@ -1065,9 +1100,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         except TypeError, FileNotFoundError:
             # Fall back to the bundled Vera, as the freetype path does (pygame's own default font,
             # freesansbold, would be a different face from every other text)
-            fallback_font = pygame.font.Font(
-                BUNDLED_FONT_DIRECTORY / BUNDLED_FONT_FILE_NAMES['vera'], settings.pygame_font_size
-            )
+            fallback_font = pygame.font.Font(_default_font_path(), settings.pygame_font_size)
             fallback_font.set_bold(settings.bold)
             fallback_font.set_italic(settings.italic)
             loaded_font = cast('GameFont', fallback_font)

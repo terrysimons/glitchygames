@@ -7,6 +7,7 @@ table (the fake_system_fonts fixture), so they never depend on the fonts this ma
 """
 
 import argparse
+import sys
 import types
 import warnings
 from pathlib import Path
@@ -35,8 +36,11 @@ from glitchygames.fonts.font_manager import (
     pad_to_line_height,
     render_line,
 )
+from glitchygames.fonts.resolver import resolve_font_file
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
+from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
+from tests.fonts.test_font_resolver import GAME_CATALOG_TEXT
 
 # A system font name no machine has: the fake_system_fonts fixture registers it in pygame's
 # system font table, pointing at the bundled bold Vera so the tests can tell it apart from the
@@ -1405,3 +1409,104 @@ def test_ink_extent_refuses_a_font_of_neither_kind():
 
     with pytest.raises(TypeError, match='line height'):
         ink_extent(font=cast('GameFont', object()))
+
+
+CORE_NOTO_SANS_REGULAR_FILE_NAME = 'NotoSans-Regular.ttf'
+
+
+class TestCatalogNames:
+    """A catalog id loads the catalog's file in both font systems; it is never a system font."""
+
+    @pytest.fixture
+    def no_system_font_lookup(self, mocker):
+        """Fail any test that asks pygame for a system font."""
+        mocker.patch.object(
+            pygame.freetype, 'SysFont', side_effect=AssertionError('freetype SysFont called')
+        )
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=AssertionError('SysFont called'))
+
+    def test_a_core_face_loads_its_file_in_both_font_systems(self, no_system_font_lookup):
+        engine_path = resolve_font_file(font_name='noto-sans-regular', game_package=None)
+        assert engine_path is not None
+
+        freetype_font = FontManager.font({'font_name': 'noto-sans-regular', 'font_size': 18})
+        pygame_font = FontManager.pygame_font({'font_name': 'noto-sans-regular', 'font_size': 18})
+
+        assert Path(cast('pygame.freetype.Font', freetype_font).path) == engine_path
+        assert isinstance(pygame_font, pygame.font.Font)
+        assert pygame_font.render('Glitchy', antialias=True, color=(255, 255, 255)).get_width() > 0
+
+    @pytest.mark.parametrize('font_name', ['Vera', 'vera'])
+    def test_vera_loads_the_same_file_and_pixels_as_before(self, font_name, no_system_font_lookup):
+        assert bundled_font_path(font_name=font_name) == DEFAULT_FONT_FILE
+        loaded_font = cast(
+            'pygame.font.Font',
+            FontManager.pygame_font({'font_name': font_name, 'font_size': 20}),
+        )
+        reference = pygame.font.Font(DEFAULT_FONT_FILE, 20)
+        white = (255, 255, 255)
+
+        loaded_pixels = pygame.image.tobytes(
+            loaded_font.render(SAMPLE_TEXT, antialias=True, color=white), 'RGBA'
+        )
+        reference_pixels = pygame.image.tobytes(
+            reference.render(SAMPLE_TEXT, antialias=True, color=white), 'RGBA'
+        )
+
+        assert loaded_pixels == reference_pixels
+
+    def test_the_bundled_font_directory_constant_still_names_the_vera_folder(self):
+        assert DEFAULT_FONT_FILE.is_file()
+
+
+class TestGamePackageScope:
+    """The active scene's game package picks the game's own catalog and keys the font cache."""
+
+    @pytest.fixture
+    def game_scene(self, tmp_path, monkeypatch):
+        """A scene of a stand-in game whose catalog names ``vera`` as the bold file.
+
+        Yields:
+            Scene: The scene, active in a fresh engine context's scene manager.
+        """
+        package_name = 'standin_font_scope_game'
+        package_folder = tmp_path / package_name
+        (package_folder / 'fonts').mkdir(parents=True)
+        (package_folder / '__init__.py').write_text('', encoding='utf-8')
+        (package_folder / 'fonts' / 'catalog.toml').write_text(GAME_CATALOG_TEXT, encoding='utf-8')
+        for file_name in ('VeraBd.ttf', 'COPYRIGHT.TXT'):
+            (package_folder / 'fonts' / file_name).write_bytes(
+                (BUNDLED_FONT_DIRECTORY / file_name).read_bytes()
+            )
+        monkeypatch.syspath_prepend(str(tmp_path))
+        scene_class = type('StandInGameScene', (Scene,), {'__module__': f'{package_name}.game'})
+        with EngineContext(name='font-scope').active():
+            manager = SceneManager()
+            manager.active_scene = scene_class()
+            yield manager.active_scene
+        sys.modules.pop(package_name, None)
+
+    def test_without_a_scene_manager_the_engine_file_answers(self):
+        with EngineContext(name='no-scene').active():
+            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
+
+    def test_without_an_active_scene_the_engine_file_answers(self):
+        with EngineContext(name='empty-manager').active():
+            SceneManager().active_scene = None
+            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
+
+    def test_the_games_catalog_wins_inside_its_scene(self, game_scene):
+        font_path = bundled_font_path(font_name='Vera')
+
+        assert font_path is not None
+        assert font_path.name == 'VeraBd.ttf'
+        assert font_path.parent.name == 'fonts'
+        assert game_scene is not None
+
+    def test_two_games_never_share_a_cached_font(self, game_scene):
+        inside = FontManager.font({'font_name': 'Vera', 'font_size': 16})
+        with EngineContext(name='other-game').active():
+            outside = FontManager.font({'font_name': 'Vera', 'font_size': 16})
+
+        assert Path(cast('pygame.freetype.Font', inside).path).name == 'VeraBd.ttf'
+        assert Path(cast('pygame.freetype.Font', outside).path) == DEFAULT_FONT_FILE

@@ -49,7 +49,8 @@ def game_catalog(*, game_package: str | None) -> FontCatalog | None:
         return None
     try:
         package_root = importlib.resources.files(game_package)
-    except ImportError:
+    except ImportError, TypeError:
+        # TypeError: a game run as a script is package ``__main__``, which has no import spec
         return None
     resource = package_root.joinpath(GAME_FONT_CATALOG)
     if not resource.is_file():

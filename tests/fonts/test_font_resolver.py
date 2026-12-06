@@ -3,6 +3,7 @@
 import itertools
 import shutil
 import sys
+import types
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -107,6 +108,18 @@ def test_game_catalog_is_none_without_a_package():
 def test_game_catalog_is_none_for_a_package_that_cannot_be_imported():
     """A package that does not exist has no catalog (and logs nothing)."""
     assert game_catalog(game_package='no_such_game_package_anywhere') is None
+
+
+def test_game_catalog_is_none_for_a_game_run_as_a_script(monkeypatch: pytest.MonkeyPatch):
+    """A game run as ``python script.py`` is package ``__main__``, which has no import spec.
+
+    ``importlib.resources.files`` raises TypeError for it (found in a Bitmappy recording run).
+    """
+    script_module = types.ModuleType('standin_script_main')
+    script_module.__spec__ = None
+    monkeypatch.setitem(sys.modules, 'standin_script_main', script_module)
+
+    assert game_catalog(game_package='standin_script_main') is None
 
 
 def test_game_catalog_is_none_for_a_package_without_fonts(tmp_path: Path, monkeypatch):
