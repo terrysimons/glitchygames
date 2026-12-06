@@ -1,0 +1,116 @@
+
+[[font]]
+id = "noto-sans-arabic-regular"
+family = "Noto Sans Arabic"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Arab"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "noto-sans-arabic/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "40b54820d53b3c2e40e437cc47afe084a8a8997a90656a593f16982a030dace2"
+bytes = 151388
+
+[[font.files.sources]]
+kind = "bundled"
+path = "noto-sans-arabic/arabic-400-normal.ttf"
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-arabic"
+version = "5.3.0"
+subset = "arabic"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-hebrew-regular"
+family = "Noto Sans Hebrew"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Hebr"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "noto-sans-hebrew/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "47202b2373dbd7f2aa17958ff4585ade5020eda652016fcb9425356534894e10"
+bytes = 17220
+
+[[font.files.sources]]
+kind = "bundled"
+path = "noto-sans-hebrew/hebrew-400-normal.ttf"
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-hebrew"
+version = "5.3.0"
+subset = "hebrew"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-devanagari-regular"
+family = "Noto Sans Devanagari"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Deva"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "noto-sans-devanagari/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "de3b255978ea080faf14c20966d421200d45a90b6d91adc47d83d030d8061df9"
+bytes = 189564
+
+[[font.files.sources]]
+kind = "bundled"
+path = "noto-sans-devanagari/devanagari-400-normal.ttf"
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-devanagari"
+version = "5.3.0"
+subset = "devanagari"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-thai-regular"
+family = "Noto Sans Thai"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Thai"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "noto-sans-thai/OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "701ae675851cf42d80a822a583b99811be33987cde095a3d9dc10f72fc9d535a"
+bytes = 20488
+
+[[font.files.sources]]
+kind = "bundled"
+path = "noto-sans-thai/thai-400-normal.ttf"
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-thai"
+version = "5.3.0"
+subset = "thai"
+weight = 400
+style = "normal"
