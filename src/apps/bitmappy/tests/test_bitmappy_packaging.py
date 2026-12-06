@@ -9,6 +9,7 @@ import pytest
 
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR
+from glitchygames.audio.listening import pipe_tunes
 from glitchygames.fonts.capabilities import PROBE_CATALOG_PATH
 from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, load_catalog
 from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
@@ -254,3 +255,100 @@ def test_the_spec_bundles_every_engine_font_file_read_at_run_time():
 
     assert PROBE_CATALOG_PATH.resolve() in files
     assert _unpackaged_files(files=files, datas=_spec_datas()) == []
+
+
+# Engine data files the frozen Bitmappy does not bundle, each with why no run-time path of the
+# frozen app reads it (checked 2026-12-06 by grepping src/glitchygames for readers). A new
+# non-Python file under src/glitchygames fails the sweep below until it is bundled in
+# bitmappy.spec or named here with its reason.
+UNBUNDLED_ENGINE_DATA = {
+    'py.typed': 'a typing marker for installed wheels; nothing reads it',
+    '_git_archival.txt': 'git archive metadata; the frozen app carries a build stamp instead',
+    'ai/': 'documentation beside the AI code',
+    'templates/': 'cookiecutter templates the engine never reads at run time',
+    'resources/sounds/': (
+        'sounds only the games load (tests/test_engine_resources.py); no reader in the engine '
+        'or in Bitmappy'
+    ),
+    'christmas_tree.spr': 'a sprite no engine code loads (examples and tests only)',
+    'hi.spr': 'a sprite no engine code loads (examples and tests only)',
+    'ini.spr': 'a sprite no engine code loads (examples and tests only)',
+    'save.spr': 'a sprite no engine code loads (examples and tests only)',
+    'sprite.spr': 'a sprite no engine code loads (examples and tests only)',
+    'thingy.spr': 'a sprite no engine code loads (examples and tests only)',
+    'yaml.spr': 'a sprite no engine code loads (examples and tests only)',
+    'color/resources/README.md': 'documentation beside the palettes',
+}
+
+
+def _engine_data_files() -> list[Path]:
+    """Return every non-Python file in the engine package, resolved.
+
+    Returns:
+        list[Path]: The files, sorted.
+
+    """
+    engine_root = (PROJECT_ROOT / 'src' / 'glitchygames').resolve()
+    return sorted(
+        file.resolve()
+        for file in engine_root.rglob('*')
+        if file.is_file()
+        and file.suffix not in {'.py', '.pyc'}
+        and '__pycache__' not in file.parts
+        and file.name != '.DS_Store'
+    )
+
+
+def _unaccounted_engine_data(*, datas: list[tuple[str, str]]) -> list[str]:
+    """Return the engine data files neither bundled by datas nor named in UNBUNDLED_ENGINE_DATA.
+
+    Returns:
+        list[str]: The files, as paths under glitchygames/.
+
+    """
+    source_root = (PROJECT_ROOT / 'src').resolve()
+    engine_root = source_root / 'glitchygames'
+    bundled = _bundled_files(datas=datas)
+    unaccounted: list[str] = []
+    for file in _engine_data_files():
+        bundle_path = PurePosixPath(file.relative_to(source_root).as_posix())
+        relative = file.relative_to(engine_root).as_posix()
+        if bundled.get(bundle_path) == file:
+            continue
+        if any(relative == name or relative.startswith(name) for name in UNBUNDLED_ENGINE_DATA):
+            continue
+        unaccounted.append(bundle_path.as_posix())
+    return unaccounted
+
+
+def test_an_unbundled_engine_data_file_is_reported():
+    """The sweep names a data folder the spec leaves out, and accepts it once bundled."""
+    tunes = ('src/glitchygames/audio/listening/tunes', 'glitchygames/audio/listening/tunes')
+    other_datas = [pair for pair in _spec_datas() if pair[0] != tunes[0]]
+
+    missing = _unaccounted_engine_data(datas=other_datas)
+
+    assert 'glitchygames/audio/listening/tunes/index.json' in missing
+    assert _unaccounted_engine_data(datas=[*other_datas, tunes]) == []
+
+
+def test_every_engine_data_file_is_bundled_or_named_as_unread():
+    """Every engine data file the frozen app can read is in bitmappy.spec's datas.
+
+    The listening tunes (pipe_tunes.TUNES_DIRECTORY, read by --listening-pipes, a flag on every
+    game including Bitmappy) were missing because only fonts were checked; this covers every
+    non-Python file in the engine package.
+    """
+    assert _unaccounted_engine_data(datas=_spec_datas()) == []
+
+
+def test_the_spec_bundles_every_listening_tune_the_index_names():
+    """Each tune file the listening index names is held where the frozen engine reads it."""
+    tune_files = [
+        (pipe_tunes.TUNES_DIRECTORY / str(entry['file'])).resolve()
+        for entry in pipe_tunes.tune_entries()
+    ]
+    tune_files.append((pipe_tunes.TUNES_DIRECTORY / pipe_tunes.TUNES_INDEX_FILE).resolve())
+
+    assert len(tune_files) > 1
+    assert _unpackaged_files(files=tune_files, datas=_spec_datas()) == []

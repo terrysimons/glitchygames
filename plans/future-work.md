@@ -2905,10 +2905,12 @@ first:**
 - `ink_extent` measures every character of the shaping scripts' ranges once per font and size;
   adding the Arabic and Hebrew presentation forms (2026-12-06) raised the Noto Sans Arabic
   fixture's cost from 1 to 3 ms to 15 to 21 ms on a desktop. Stored extents (sub-plan 5) remove it.
-- The Bitmappy binary does not bundle `src/glitchygames/audio/listening/tunes/` (read by
-  `pipe_tunes.TUNES_DIRECTORY`): `--listening-pipes` in the frozen app would fail. Found by
-  sub-plan 2's packaging sweep (the guard covers the engine's font files only); bundle it or say
-  the listening tools are development-only.
+- Fixed (2026-12-06, `fix/bitmappy-bundle-listening-tunes`): `bitmappy.spec` now bundles
+  `src/glitchygames/audio/listening/tunes/` (`--listening-pipes` is a flag on every game, Bitmappy
+  included, so it is reachable frozen). The test gap was that the packaging guard covered only
+  font files; `test_every_engine_data_file_is_bundled_or_named_as_unread` now sweeps every
+  non-Python file in the engine package: bundled in the spec's datas or named, with a reason, in
+  `UNBUNDLED_ENGINE_DATA`.
 - Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
   widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
   Measure shaped, with the pixel-width tests that prove it.
