@@ -114,13 +114,16 @@ in place of a broken file), or None for a name no catalog has.
 ## Scripts and shaping
 
 `glitchygames.fonts.scripts` knows seven scripts by their ISO 15924 codes: `Latn`, `Grek`, `Cyrl`,
-`Arab`, `Hebr`, `Deva` and `Thai`. `scripts_in_text(text=...)` lists the scripts a line holds, in
-order of first appearance (digits, spaces and punctuation belong to none). `SHAPED_SCRIPTS`
+`Arab`, `Hebr`, `Deva` and `Thai` (Arabic and Hebrew include their presentation forms, Arabic also
+Arabic Extended-A). `scripts_in_text(text=...)` lists the scripts a line holds, in order of first
+appearance (digits, spaces and punctuation belong to none); it searches one compiled pattern per
+script, built from `SCRIPT_RANGES` by `character_ranges`, as every other script pattern is. `SHAPED_SCRIPTS`
 (Arabic, Devanagari, Thai) are the scripts whose letters join, reorder or stack, and
 `RIGHT_TO_LEFT_SCRIPTS` (Arabic, Hebrew) are written right to left.
 
-A line holding any such script is drawn whole by `glitchygames.fonts.shaping` with `pygame.font`
+A line holding any such script is drawn by `glitchygames.fonts.shaping` with `pygame.font`
 (HarfBuzz, through `set_script` and `set_direction`), because `pygame.freetype` does not shape.
+`render_shaped_line` returns a `ShapedLine`: the surface and its baseline row.
 Every text site asks first: `TextFont.render` (so `render_line` and `TextLine`), `render_label`
 (and so `TextSprite`) and the multi-line text box. `needs_shaping(text=...)` is False for any other
 line and on a build that cannot shape; such a line, Arabic included, draws through the site's own
@@ -128,12 +131,16 @@ render, unjoined, without an error. The shaped fonts are cached per engine conte
 font file, the point size, the script and the direction, so a game's own font never reaches another
 game.
 
-- **One script per line.** When a line holds several shaping scripts, the first one found is given
+- **Direction runs.** `line_runs(text=...)` cuts a line into runs, each shaped in its own script
+  and direction and laid side by side. A line is right to left when every letter is from a
+  right-to-left script, else left to right. In a left-to-right line, right-to-left letters and the
+  spaces, digits and punctuation between them form one right-to-left run, so `Hi سلام عليكم!` keeps
+  its Latin in reading order and its two Arabic words joined, right to left, in order. Inside a
+  right-to-left run or line, each number is a left-to-right run, so `سلام ٤٥٦` reads ٤٥٦. Full
+  bidi (embedding levels, nesting, mirrored brackets) is sub-plan 6 of the font library; the
+  module's docstring lists where the simple rule differs from it.
+- **One script per run.** When a run holds several shaping scripts, the first one found is given
   to `set_script`.
-- **Mixed lines.** `DIRECTION_RTL` is set only when every letter of the line is from a
-  right-to-left script. A line mixing Latin with Arabic or Hebrew is drawn left to right: its Arabic
-  still joins and its Latin stays in reading order. Putting the right-to-left words of a mixed line
-  in order (bidi) waits for sub-plan 6 of the font library.
 - **A face without the script** (Vera asked for Arabic) draws what it has, boxes, with no error and
   no log line.
 

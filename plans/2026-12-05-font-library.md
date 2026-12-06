@@ -205,13 +205,14 @@ Probed once per process from the running build, never assumed from the platform 
   the catalog's readable face for that script if cached, then GNU Unifont (when cached) for
   coverage of last resort, then Vera.
 - Rendering: a line containing any character of a script that needs shaping (or a right-to-left
-  one) is drawn whole with `pygame.font` (with `set_script`, the first such script found, and
-  direction), wherever the capability layer says it shapes; the direction is right-to-left only
-  when every letter is from a right-to-left script, so a mixed line is drawn left to right;
-  HarfBuzz shapes the Latin in it too, so a line is never split into runs in the first version
-  (the designer's call: per-run switching is a later refinement if a mixed line looks wrong). The
-  existing `--font-system` choice applies to every other line. Right-to-left text is reordered
-  before drawing (sub-plan 6).
+  one) is drawn with `pygame.font` wherever the capability layer says it shapes, cut into
+  direction runs: runs of right-to-left letters (with the spaces, digits and punctuation between
+  them) and runs of everything else, each shaped in its own script (`set_script`, the first such
+  script in the run) and direction, laid out in the line's direction, which is right to left
+  only when every letter is from a right-to-left script; a right-to-left run keeps its numbers
+  left to right (the owner, 2026-12-06: direction runs now; the rule is in
+  `fonts/shaping.py`'s docstring). The existing `--font-system` choice applies to every other
+  line. Full bidi (embedding levels, nesting, mirrored brackets) is sub-plan 6.
 - A face's ink extent (rise and drop) is measured at run time, once per font, over the characters
   of the scripts the engine draws (Latin, Greek, Cyrillic, Arabic, Hebrew, Devanagari, Thai).
   Storing it in the catalog entry waits for sub-plan 5 (the owner's ruling, 2026-12-05): the
@@ -304,7 +305,7 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    Arabic, Devanagari and Thai (Hebrew for direction) at every text site, and run-time ink spacing
    for the new scripts. Decided on the way: stored ink extents moved to sub-plan 5 (measured at
    run time, once per font, until CJK faces make that slow), the probe's browser check moved to
-   sub-plan 4, bidi stays sub-plan 6, and the fallback chain by role and script and `FONTS` stay
+   sub-plan 4, lines draw by direction runs (the owner, 2026-12-06) and full bidi stays sub-plan 6, and the fallback chain by role and script and `FONTS` stay
    in sub-plan 3. Known gaps: `plans/future-work.md`, "The font library".
 3. **The fetcher and the cache tools**: Fontsource and GitHub sources, verification, the network
    switch and harness guard, `font-cache-*` tools, replay refusal.
@@ -312,7 +313,8 @@ Each gets its own implementation plan, linking back here; ordered by what they u
 5. **Script packs**, one at a time, Japanese first (the language RPG): readable, pixel and display
    faces per script, cataloged with sources, browser-sized choices noted (Ark Pixel's 0.55 MB
    10 px CJK; subsetting otherwise, which needs fontTools and RFN-free faces).
-6. **Right-to-left**: the bidi pass, gated on the owner's review of the library's license.
+6. **Right-to-left**: the full bidi pass in place of sub-plan 2's direction-run rule, gated on
+   the owner's review of the library's license.
 7. **Our mirror**: the to-do in plans/future-work.md.
 8. **The loading screen**: one game class with the loader logic and its vignettes, after
    sub-plan 3 (it drives the fetcher); the vignettes are designed with the owner (which games, how

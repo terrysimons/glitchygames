@@ -2885,8 +2885,30 @@ script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled
 sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
 (Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
 
-**To do (found in sub-plan 2; all known gaps, none clips on a shipped face):**
+**To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
+first:**
 
+- **Pre-existing bug, first on the next branch; needs a regression test proven to fail first,
+  then the fix:** the Vera-fallback branch of `pygame_font` / `get_font`
+  (`fonts/font_manager.py`, the Vera fallback near the `PYGAME_FONT_FILES` writes) is cached
+  under a settings-only key, while its file depends on the game's resolution of "vera": a game
+  whose catalog overrides `vera` could be served another game's Vera object (master decision 5's
+  class). Found in sub-plan 2's Task 6 review, not fixed there.
+- Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
+  number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
+  bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
+  brackets are not mirrored, and a run holding two shaping scripts is shaped in the first
+  (`fonts/shaping.py`'s docstring).
+- Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
+  `tests/fonts/test_font_capabilities.py::test_this_desktop_build_loads_woff2_and_shapes_text`
+  on each Pi (it asserts both answers True, which holds for a HarfBuzz and brotli build).
+- `ink_extent` measures every character of the shaping scripts' ranges once per font and size;
+  adding the Arabic and Hebrew presentation forms (2026-12-06) raised the Noto Sans Arabic
+  fixture's cost from 1 to 3 ms to 15 to 21 ms on a desktop. Stored extents (sub-plan 5) remove it.
+- The Bitmappy binary does not bundle `src/glitchygames/audio/listening/tunes/` (read by
+  `pipe_tunes.TUNES_DIRECTORY`): `--listening-pipes` in the frozen app would fail. Found by
+  sub-plan 2's packaging sweep (the guard covers the engine's font files only); bundle it or say
+  the listening tools are development-only.
 - Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
   widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
   Measure shaped, with the pixel-width tests that prove it.
@@ -2904,12 +2926,6 @@ sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, sc
 - `TextFont`/`TextLine` and the single-line widgets space by `get_height`, not by ink extent.
 - Pygame's default font (used only when Vera fails) grows 24/8 to 24/9 in a text box at 24 pt.
 - The fixture-font hash test reads `entry.files[0]` only (one file per entry today).
-- **Pre-existing bug, needs a regression test proven to fail first, then the fix:** the
-  Vera-fallback branch of `pygame_font` / `get_font` (`fonts/font_manager.py`, the Vera fallback
-  near the `PYGAME_FONT_FILES` writes) is cached under a settings-only key, while its file depends
-  on the game's resolution of "vera": a game whose catalog overrides `vera` could be served
-  another game's Vera object (master decision 5's class). Found in sub-plan 2's Task 6 review,
-  not fixed there.
 
 **To do (found in sub-plan 1's final review):**
 
