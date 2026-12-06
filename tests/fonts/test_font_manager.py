@@ -59,6 +59,7 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
 from tests.fonts.font_fixtures import (
+    fixture_catalog,
     fixture_font_path,
     font_manager_pygame_font,
     ink_pixels,
@@ -1337,13 +1338,24 @@ class TestTheThreeFontSystems:
         assert FontManager.get_font_system() == 'auto'
 
 
-# The scripts whose lines the shaping helper draws: ink_extent measures all of their characters
+# The scripts whose lines the shaping helper draws: ink_extent measures their characters but the
+# presentation forms (U+FB1D-U+FEFF), which shaping never draws (it draws the font's own glyphs)
 SHAPING_DRAWN_SCRIPTS = ('Arab', 'Hebr', 'Deva', 'Thai')
+PRESENTATION_FORMS = range(0xFB1D, 0xFEFF + 1)
 SHAPING_DRAWN_SCRIPT_TEXT = ''.join(
     chr(code)
     for script in SHAPING_DRAWN_SCRIPTS
     for first, last in SCRIPT_RANGES[script]
     for code in range(first, last + 1)
+    if code not in PRESENTATION_FORMS
+)
+# The presentation forms SCRIPT_RANGES holds (detected, never measured)
+PRESENTATION_FORMS_TEXT = ''.join(
+    chr(code)
+    for script in SHAPING_DRAWN_SCRIPTS
+    for first, last in SCRIPT_RANGES[script]
+    for code in range(first, last + 1)
+    if code in PRESENTATION_FORMS
 )
 # The ranges ink_extent measures: Basic Latin, Latin-1, Latin Extended-A and -B, and Latin
 # Extended Additional (Vietnamese stacked accents), then the shaping helper's scripts
@@ -1366,6 +1378,66 @@ def test_the_measured_text_holds_every_character_of_the_shaping_helpers_scripts(
     """Arabic, Hebrew, Devanagari and Thai lines are drawn by pygame.font: all are measured."""
     assert set(SHAPING_DRAWN_SCRIPT_TEXT) <= set(INK_MEASURED_TEXT)
     assert set(INK_MEASURED_TEXT) == set(MEASURED_TEXT)
+    assert PRESENTATION_FORMS_TEXT
+    assert not set(PRESENTATION_FORMS_TEXT) & set(INK_MEASURED_TEXT)
+
+
+def _shipped_face_files() -> list[Path]:
+    """Return every face the engine ships (the core catalog's files, Vera) and the test fixtures.
+
+    Returns:
+        list[Path]: The font files, sorted.
+    """
+    files = set(BUNDLED_FONT_DIRECTORY.glob('*.ttf'))
+    for catalog in (load_catalog(path=ENGINE_CATALOG_PATH), fixture_catalog()):
+        for entry in catalog.fonts:
+            files.update(
+                path
+                for font_file in entry.files
+                if (path := catalog.bundled_path(file=font_file)) is not None
+            )
+    return sorted(files)
+
+
+def test_ink_extent_reads_the_measured_text_when_called(mocker):
+    """The forms invariant patches INK_MEASURED_TEXT: a patched text is what gets measured.
+
+    Without this, a measurement that stopped reading the module's text would pass the invariant
+    vacuously. 'a' alone reaches neither as high nor as low as the whole text on Vera.
+    """
+    font = cast('GameFont', pygame.freetype.Font(bundled_font_path(font_name='Vera'), 14))
+    whole = ink_extent(font=font)
+    mocker.patch.object(font_manager_module, 'INK_MEASURED_TEXT', 'a')
+
+    only_a = ink_extent(font=font)
+
+    assert only_a.rise < whole.rise
+    assert only_a.drop < whole.drop
+
+
+@pytest.mark.parametrize('font_system', ['freetype', 'pygame.font'])
+@pytest.mark.parametrize('point_size', [14, 24])
+@pytest.mark.parametrize('font_path', _shipped_face_files(), ids=lambda path: path.name)
+def test_presentation_forms_add_no_ink_on_any_shipped_face(
+    mocker, font_path, point_size, font_system
+):
+    """Invariant: measuring the presentation forms too changes no shipped face's extent.
+
+    The forms are left out of INK_MEASURED_TEXT (shaping draws the font's own glyphs, not them);
+    this holds that out to every face the engine ships and every fixture, in both font systems.
+    """
+    font = cast(
+        'GameFont',
+        pygame.freetype.Font(font_path, point_size)
+        if font_system == 'freetype'
+        else pygame.font.Font(font_path, point_size),
+    )
+    without_forms = ink_extent(font=font)
+    mocker.patch.object(
+        font_manager_module, 'INK_MEASURED_TEXT', INK_MEASURED_TEXT + PRESENTATION_FORMS_TEXT
+    )
+
+    assert ink_extent(font=font) == without_forms
 
 
 @pytest.mark.parametrize(('font_id', 'script'), STACKED_MARK_FACES)

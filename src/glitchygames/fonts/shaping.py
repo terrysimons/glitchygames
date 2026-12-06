@@ -81,13 +81,22 @@ _RIGHT_TO_LEFT_RUN = re.compile(
 _NUMBER = re.compile(r'\d(?:[.,\u066b\u066c]?\d)*')
 
 
+# Left out of the measured text: the Alphabetic (Hebrew) and Arabic presentation forms. They
+# stay in SCRIPT_RANGES, so a line written in them is detected and shaped, but shaping draws the
+# font's own glyphs (chosen through its GSUB table), never these code points, and their ink is
+# the base letters' on every shipped face (an invariant test in tests/fonts/test_font_manager.py),
+# while measuring them cost the Arabic fixture 15 to 20 ms a font and size
+INK_UNMEASURED_PRESENTATION_FORMS: range = range(0xFB1D, 0xFEFF + 1)
+
 # Every character of every SCRIPT_RANGES range of a shaped or right-to-left script, from that
-# table: ink_extent measures them, as pygame.font draws the lines holding them
+# table, but the presentation forms: ink_extent measures them, as pygame.font draws the lines
+# holding them
 SHAPING_SCRIPT_TEXT: str = ''.join(
     chr(code)
     for script in sorted(_SHAPING_SCRIPTS)
     for first, last in SCRIPT_RANGES[script]
     for code in range(first, last + 1)
+    if code not in INK_UNMEASURED_PRESENTATION_FORMS
 )
 
 
