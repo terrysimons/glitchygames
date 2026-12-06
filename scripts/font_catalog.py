@@ -4,12 +4,15 @@ The catalog (``src/glitchygames/fonts/catalog.toml``) is written only through th
 tomlkit so the file's comments survive. The tool measures the font file itself (SHA-256, byte
 count, covered scripts), validates the new entry through the catalog models, refuses an id that
 already exists, and re-loads the catalog after writing to prove it still parses.
+``refresh-scripts`` sets existing entries' ``scripts`` to what their bundled files cover now
+(after ``SCRIPT_CHARACTERS`` gains a script, a face that has it must declare it).
 
 Usage:
     uv run python -m scripts.font_catalog add --font-path FILE --id ID --family NAME \\
         --weight 400 --kind readable --spdx OFL-1.1 --license-text DIR/OFL.txt \\
         --bundled DIR/File.ttf [--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE] \\
         [--github REPOSITORY:TAG:ASSET] [--reserved-font-name NAME] [--review TEXT]
+    uv run python -m scripts.font_catalog refresh-scripts [--catalog PATH] [--id ID]
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from typing import get_args
 import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict
+from tomlkit.items import AoT
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import (
@@ -170,6 +174,81 @@ def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -
     return entry
 
 
+class ScriptsChange(BaseModel):
+    """One entry whose declared scripts ``refresh_scripts`` corrected.
+
+    Attributes:
+        font_id: The entry's id.
+        before: The scripts it declared, sorted.
+        after: The scripts its bundled files cover, sorted (what it declares now).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    font_id: str
+    before: tuple[str, ...]
+    after: tuple[str, ...]
+
+
+def refresh_scripts(*, catalog_path: Path, font_id: str | None) -> list[ScriptsChange]:
+    """Set each entry's ``scripts`` to the scripts its bundled files cover.
+
+    An entry with no bundled file has nothing to measure and is left as written. The catalog is
+    edited through tomlkit (every comment and other value kept), validated in a candidate file
+    and moved over the catalog in one step; a catalog with nothing to correct is not rewritten.
+
+    Args:
+        catalog_path: The catalog TOML file.
+        font_id: The one entry to refresh (any case), or None for every entry.
+
+    Returns:
+        list[ScriptsChange]: The entries changed, in catalog order.
+
+    Raises:
+        ValueError: If ``font_id`` names no entry, or the candidate catalog fails validation.
+    """
+    catalog = load_catalog(path=catalog_path)
+    if font_id is not None and catalog.entry(font_id=font_id) is None:
+        message = f'font id {font_id!r} is not in {catalog_path}'
+        raise ValueError(message)
+    document = tomlkit.parse(catalog_path.read_text(encoding='utf-8'))
+    # load_catalog accepted the file, so without an array of font tables it has no entry
+    font_tables = document.item('font') if 'font' in document else None
+    if not isinstance(font_tables, AoT):
+        return []
+    changes: list[ScriptsChange] = []
+    for entry, font_table in zip(catalog.fonts, font_tables.body, strict=True):
+        if font_id is not None and entry.id.lower() != font_id.lower():
+            continue
+        bundled_paths = [
+            path
+            for path in (catalog.bundled_path(file=font_file) for font_file in entry.files)
+            if path is not None
+        ]
+        if not bundled_paths:
+            continue
+        covered_scripts_set: set[str] = set()
+        for path in bundled_paths:
+            covered_scripts_set |= covered_scripts(font_path=path)
+        covered = sorted(covered_scripts_set)
+        if covered != sorted(entry.scripts):
+            font_table['scripts'] = covered
+            changes.append(
+                ScriptsChange(
+                    font_id=entry.id, before=tuple(sorted(entry.scripts)), after=tuple(covered)
+                )
+            )
+    if changes:
+        candidate_path = catalog_path.with_name(f'{catalog_path.name}.candidate')
+        candidate_path.write_text(tomlkit.dumps(document), encoding='utf-8')
+        try:
+            load_catalog(path=candidate_path)
+            candidate_path.replace(catalog_path)
+        finally:
+            candidate_path.unlink(missing_ok=True)
+    return changes
+
+
 def _split_fields(*, text: str, count: int, option: str) -> list[str]:
     """Split a colon-separated command-line value into exactly ``count`` fields.
 
@@ -274,7 +353,7 @@ def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser.
 
     Returns:
-        argparse.ArgumentParser: The parser, with an ``add`` subcommand.
+        argparse.ArgumentParser: The parser, with ``add`` and ``refresh-scripts`` subcommands.
     """
     parser = argparse.ArgumentParser(
         prog='font_catalog', description=(__doc__ or '').split('\n')[0]
@@ -320,7 +399,35 @@ def build_parser() -> argparse.ArgumentParser:
         type=_parse_github_value,
         metavar='REPOSITORY:TAG:ASSET',
     )
+    refresh = subcommands.add_parser(
+        'refresh-scripts',
+        help="Set entries' scripts to what their bundled files cover now.",
+    )
+    refresh.add_argument('--catalog', type=Path, default=ENGINE_CATALOG_PATH)
+    refresh.add_argument(
+        '--id', dest='font_id', help='refresh only this entry (default: every entry)'
+    )
     return parser
+
+
+def _run_refresh_scripts(*, catalog_path: Path, font_id: str | None) -> int:
+    """Run ``refresh-scripts`` and report each changed entry on a line.
+
+    Returns:
+        int: ``ExitCode.SUCCESS``, or ``ExitCode.UNUSABLE_INPUT`` when refused.
+    """
+    try:
+        changes = refresh_scripts(catalog_path=catalog_path, font_id=font_id)
+    except (ValueError, OSError, pygame.error) as error:
+        sys.stderr.write(f'font_catalog: {error}\n')
+        return ExitCode.UNUSABLE_INPUT
+    if not changes:
+        sys.stdout.write('no entry changed\n')
+    for change in changes:
+        sys.stdout.write(
+            f'{change.font_id}: {" ".join(change.before)} -> {" ".join(change.after)}\n'
+        )
+    return ExitCode.SUCCESS
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -332,11 +439,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     Returns:
         int: ``ExitCode.SUCCESS``, or ``ExitCode.UNUSABLE_INPUT`` when the entry is refused (a
             duplicate id, an invalid entry, a font file that cannot be read or opened, a catalog
-            that cannot be read or written).
+            that cannot be read or written, an id ``refresh-scripts`` cannot find).
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
     options = parser.parse_args(arguments)
+    if options.command == 'refresh-scripts':
+        return _run_refresh_scripts(catalog_path=options.catalog, font_id=options.font_id)
     sources = options.sources
     if not sources:
         parser.error('give at least one of --bundled, --fontsource, --github')

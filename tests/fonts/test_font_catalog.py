@@ -305,18 +305,40 @@ def _vacuous_check_problems(*, catalog: FontCatalog) -> list[str]:
     return problems
 
 
-def _missing_scripts(*, catalog: FontCatalog, entry: FontEntry) -> frozenset[str]:
-    """Find declared scripts that no bundled file of the entry covers.
+def _bundled_files_scripts(*, catalog: FontCatalog, entry: FontEntry) -> frozenset[str]:
+    """Find the scripts the entry's bundled files cover, together.
 
     Returns:
-        frozenset[str]: The declared scripts the bundled files lack.
+        frozenset[str]: The scripts any bundled file of the entry covers.
     """
     covered: set[str] = set()
     for font_file in entry.files:
         path = catalog.bundled_path(file=font_file)
         if path is not None:
             covered |= covered_scripts(font_path=path)
-    return entry.scripts - covered
+    return frozenset(covered)
+
+
+def _missing_scripts(*, catalog: FontCatalog, entry: FontEntry) -> frozenset[str]:
+    """Find declared scripts that no bundled file of the entry covers.
+
+    Returns:
+        frozenset[str]: The declared scripts the bundled files lack.
+    """
+    return entry.scripts - _bundled_files_scripts(catalog=catalog, entry=entry)
+
+
+def _bundled_entries(*, catalog: FontCatalog) -> list[FontEntry]:
+    """List the entries with at least one bundled file (the ones whose coverage can be measured).
+
+    Returns:
+        list[FontEntry]: The entries, in catalog order.
+    """
+    return [
+        entry
+        for entry in catalog.fonts
+        if any(catalog.bundled_path(file=font_file) is not None for font_file in entry.files)
+    ]
 
 
 def _copy_vera_catalog(*, destination: Path, spdx: str = 'Bitstream-Vera', scripts: str = '"Latn"'):
@@ -345,6 +367,33 @@ def test_bundled_files_match_their_catalog_rows(entry: FontEntry):
 def test_faces_cover_the_scripts_they_declare(entry: FontEntry):
     """Each face has every character of every script its entry declares."""
     assert _missing_scripts(catalog=engine_catalog(), entry=entry) == frozenset()
+
+
+@pytest.mark.parametrize(
+    'entry', _bundled_entries(catalog=engine_catalog()), ids=lambda entry: entry.id
+)
+def test_declared_scripts_are_exactly_the_scripts_the_bundled_files_cover(entry: FontEntry):
+    """A face declares every script it can draw, not only a subset of them.
+
+    The text box leaves room for the marks of every script a face can draw (Noto Sans holds the
+    whole Devanagari block, so its lines are spaced for Devanagari marks), so a catalog that
+    under-declares a face's scripts misstates what the face does on screen.
+    """
+    assert entry.scripts == _bundled_files_scripts(catalog=engine_catalog(), entry=entry)
+
+
+def test_the_engine_catalog_has_bundled_entries_to_compare():
+    """The equality check above has real work to do."""
+    assert _bundled_entries(catalog=engine_catalog())
+
+
+def test_under_declaring_a_covered_script_fails_the_equality_check(tmp_path: Path):
+    """Planted defect: Vera declaring none of its scripts fails it; the subset check passes."""
+    catalog = _copy_vera_catalog(destination=tmp_path)
+    entry = catalog.fonts[0].model_copy(update={'scripts': frozenset()})
+
+    assert _missing_scripts(catalog=catalog, entry=entry) == frozenset()
+    assert entry.scripts != _bundled_files_scripts(catalog=catalog, entry=entry)
 
 
 @pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)

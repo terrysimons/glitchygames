@@ -91,7 +91,7 @@ family = "Noto Sans"
 weight = 400
 italic = false
 kinds = ["readable"]
-scripts = ["Cyrl", "Grek", "Latn"]
+scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
@@ -112,7 +112,7 @@ family = "Noto Sans"
 weight = 700
 italic = false
 kinds = ["readable"]
-scripts = ["Cyrl", "Grek", "Latn"]
+scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"

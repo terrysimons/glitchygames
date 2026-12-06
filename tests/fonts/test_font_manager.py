@@ -1415,6 +1415,24 @@ def test_every_render_of_a_stacked_mark_face_fits_its_pygame_font_ink_extent(
             assert font.size(chr(code))[1] <= extent.height, chr(code)
 
 
+def test_ink_extent_of_noto_sans_14_leaves_room_for_its_devanagari_marks():
+    """Bundled Noto Sans holds the whole Devanagari block: its marks drop 7 below the baseline.
+
+    Latin alone needs 17 and 5; the owner accepted the taller spacing (2026-12-05): a face that
+    can draw Devanagari leaves room for its marks, on any build and for any text.
+    """
+    from glitchygames.fonts.font_manager import ink_extent
+
+    engine_catalog = load_catalog(path=ENGINE_CATALOG_PATH)
+    entry = required(engine_catalog.entry(font_id='noto-sans-regular'), what='Noto Sans entry')
+    font_path = required(engine_catalog.bundled_path(file=entry.files[0]), what='its bundled file')
+    font = pygame.freetype.Font(font_path, 14)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert (extent.rise, extent.drop) == (17, 7)
+
+
 def test_ink_extent_of_vera_14_in_pygame_font_is_unchanged_by_scripts_it_lacks():
     """pygame.font draws a missing glyph as a box: Vera's Thai boxes leave its extent as it was.
 

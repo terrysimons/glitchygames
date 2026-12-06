@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 from pydantic import ValidationError
-from scripts.font_catalog import NewFontEntry, add_entry, main
+from scripts.font_catalog import NewFontEntry, ScriptsChange, add_entry, main, refresh_scripts
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import (
@@ -390,3 +390,151 @@ def test_main_reports_a_corrupt_font_with_a_failing_status(
     assert status == ExitCode.UNUSABLE_INPUT
     assert capsys.readouterr().err.startswith('font_catalog: ')
     assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def _declare_scripts(*, catalog_path: Path, font_id: str, scripts: str) -> None:
+    """Make an entry declare other scripts (a stale catalog: the defect refresh-scripts fixes).
+
+    Args:
+        catalog_path: The catalog file.
+        font_id: The entry to change.
+        scripts: The TOML array's contents, such as ``'"Grek", "Latn"'``.
+    """
+    text = catalog_path.read_text(encoding='utf-8')
+    head, entry_start, rest = text.partition(f'id = "{font_id}"')
+    rest = rest.replace('scripts = ["Latn"]', f'scripts = [{scripts}]', 1)
+    catalog_path.write_text(head + entry_start + rest, encoding='utf-8')
+
+
+@pytest.mark.parametrize(
+    ('stale_scripts', 'declared_before'),
+    [
+        pytest.param('"Grek", "Latn"', ('Grek', 'Latn'), id='over_declared'),
+        pytest.param('', (), id='under_declared'),
+    ],
+)
+def test_refresh_scripts_sets_each_entry_to_what_its_bundled_files_cover(
+    catalog_path: Path, stale_scripts: str, declared_before: tuple[str, ...]
+) -> None:
+    """A stale entry's scripts become the bundled file's measured scripts; comments survive."""
+    _add_vera(catalog_path=catalog_path, font_id='stale')
+    _add_vera(catalog_path=catalog_path, font_id='current')
+    _declare_scripts(catalog_path=catalog_path, font_id='stale', scripts=stale_scripts)
+
+    changes = refresh_scripts(catalog_path=catalog_path, font_id=None)
+
+    vera_scripts = covered_scripts(font_path=catalog_path.parent / 'Vera.ttf')
+    assert changes == [
+        ScriptsChange(
+            font_id='stale',
+            before=declared_before,
+            after=tuple(sorted(vera_scripts)),
+        )
+    ]
+    catalog = load_catalog(path=catalog_path)
+    assert all(entry.scripts == vera_scripts for entry in catalog.fonts)
+    assert catalog_path.read_text(encoding='utf-8').startswith(STARTING_CATALOG)
+
+
+def test_refresh_scripts_of_a_current_catalog_leaves_the_file_byte_for_byte(
+    catalog_path: Path,
+) -> None:
+    """Nothing to correct: no change reported and not a byte rewritten."""
+    _add_vera(catalog_path=catalog_path)
+    before = catalog_path.read_bytes()
+
+    assert refresh_scripts(catalog_path=catalog_path, font_id=None) == []
+    assert catalog_path.read_bytes() == before
+
+
+def test_refresh_scripts_of_an_empty_catalog_changes_nothing(catalog_path: Path) -> None:
+    """A catalog with no entry (only comments) has nothing to refresh and is not rewritten."""
+    assert refresh_scripts(catalog_path=catalog_path, font_id=None) == []
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def test_refresh_scripts_with_an_id_changes_only_that_entry(catalog_path: Path) -> None:
+    """--id limits the refresh to one entry (any case); the others stay as written."""
+    _add_vera(catalog_path=catalog_path, font_id='first')
+    _add_vera(catalog_path=catalog_path, font_id='second')
+    _declare_scripts(catalog_path=catalog_path, font_id='first', scripts='"Grek", "Latn"')
+    _declare_scripts(catalog_path=catalog_path, font_id='second', scripts='"Grek", "Latn"')
+
+    changes = refresh_scripts(catalog_path=catalog_path, font_id='SECOND')
+
+    assert [change.font_id for change in changes] == ['second']
+    catalog = load_catalog(path=catalog_path)
+    assert {entry.id: sorted(entry.scripts) for entry in catalog.fonts} == {
+        'first': ['Grek', 'Latn'],
+        'second': ['Latn'],
+    }
+
+
+def test_refresh_scripts_leaves_an_entry_without_a_bundled_file(catalog_path: Path) -> None:
+    """An entry with no bundled file has nothing to measure: its declared scripts stay."""
+    add_entry(
+        catalog_path=catalog_path,
+        font_path=catalog_path.parent / 'Vera.ttf',
+        new_entry=NewFontEntry(
+            font_id='download-only',
+            family='Bitstream Vera Sans',
+            weight=400,
+            italic=False,
+            kinds=['readable'],
+            grid=None,
+            spdx='Bitstream-Vera',
+            license_text='COPYRIGHT.TXT',
+            reserved_font_name=None,
+            review=None,
+            sources=[
+                FontsourceSource.model_validate({
+                    'kind': 'fontsource',
+                    'font_id': 'vera',
+                    'version': '5.0.0',
+                    'subset': 'latin',
+                    'weight': 400,
+                    'style': 'normal',
+                })
+            ],
+        ),
+    )
+    _declare_scripts(catalog_path=catalog_path, font_id='download-only', scripts='"Grek", "Latn"')
+
+    assert refresh_scripts(catalog_path=catalog_path, font_id=None) == []
+
+
+def test_refresh_scripts_refuses_an_unknown_id(catalog_path: Path) -> None:
+    """An id the catalog lacks is refused, the file untouched."""
+    _add_vera(catalog_path=catalog_path)
+    before = catalog_path.read_bytes()
+
+    with pytest.raises(ValueError, match='absent'):
+        refresh_scripts(catalog_path=catalog_path, font_id='absent')
+    assert catalog_path.read_bytes() == before
+
+
+def test_main_refresh_scripts_reports_each_change(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The subcommand writes the corrected scripts and prints one line per changed entry."""
+    _add_vera(catalog_path=catalog_path, font_id='stale')
+    _declare_scripts(catalog_path=catalog_path, font_id='stale', scripts='"Grek", "Latn"')
+
+    status = main(['refresh-scripts', '--catalog', str(catalog_path)])
+
+    assert status == ExitCode.SUCCESS
+    assert capsys.readouterr().out == 'stale: Grek Latn -> Latn\n'
+    assert main(['refresh-scripts', '--catalog', str(catalog_path)]) == ExitCode.SUCCESS
+    assert capsys.readouterr().out == 'no entry changed\n'
+
+
+def test_main_refresh_scripts_reports_an_unknown_id_with_a_failing_status(
+    catalog_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unknown id is a one-line failure, not a traceback."""
+    _add_vera(catalog_path=catalog_path)
+
+    status = main(['refresh-scripts', '--catalog', str(catalog_path), '--id', 'absent'])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert capsys.readouterr().err.startswith('font_catalog: ')

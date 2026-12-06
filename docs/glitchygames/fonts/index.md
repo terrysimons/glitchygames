@@ -130,7 +130,20 @@ uv run python -m scripts.font_catalog add \
 owner's review of a restricted license (stored as the entry's `[font.license] review`), since a
 restricted license is flagged for the owner and the catalog is written only by this tool. The tool
 exits with `ExitCode.SUCCESS`, or `ExitCode.UNUSABLE_INPUT` with a one-line message when it
-refuses the entry. Tests and CI never use the
+refuses the entry.
+
+`refresh-scripts` sets existing entries' `scripts` to what their bundled files cover now, for
+example after a new script joins the coverage check (`SCRIPT_CHARACTERS`) and a face turns out to
+have it. It prints one line per changed entry and rewrites nothing when every entry is current.
+An entry with no bundled file is left as written. `--id ID` refreshes one entry, and `--catalog`
+works as it does for `add`. The catalog tests require every bundled entry's declared scripts to
+equal what its files cover.
+
+```sh
+uv run python -m scripts.font_catalog refresh-scripts [--catalog PATH] [--id ID]
+```
+
+Tests and CI never use the
 network. The accepted-license check (`ACCEPTED_FONT_LICENSES`, `license_problems`) runs in the
 catalog tests, not in the tool.
 
