@@ -8,6 +8,7 @@ table (the fake_system_fonts fixture), so they never depend on the fonts this ma
 
 import argparse
 import contextlib
+import shutil
 import sys
 import types
 import warnings
@@ -23,9 +24,12 @@ import pytest
 from glitchygames.checks import required
 from glitchygames.debug.overlay import load_debug_font
 from glitchygames.display_mode import set_display_mode
-from glitchygames.engine_context import EngineContext
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts import font_manager as font_manager_module
+from glitchygames.fonts import resolver as resolver_module
+from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, FontCatalog, load_catalog
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -33,6 +37,7 @@ from glitchygames.fonts.font_manager import (
     SMALLEST_FONT_SIZE,
     bundled_font,
     bundled_font_path,
+    current_game_package,
     fitted_font,
     font_cache_key,
     level_on_line_box,
@@ -41,12 +46,15 @@ from glitchygames.fonts.font_manager import (
 )
 from glitchygames.fonts.resolver import resolve_font_file
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
 from tests.fonts.test_font_resolver import GAME_CATALOG_TEXT
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+
+    from glitchygames.engine import GameEngine
 
 # A system font name no machine has: the fake_system_fonts fixture registers it in pygame's
 # system font table, pointing at the bundled bold Vera so the tests can tell it apart from the
@@ -1469,14 +1477,24 @@ class TestCatalogNames:
 STAND_IN_GAME_PACKAGE = 'standin_font_scope_game'
 
 
-@contextlib.contextmanager
-def stand_in_game_scene(*, folder: Path) -> Generator[Scene]:
-    """Make a stand-in game (its catalog names ``vera`` as the bold file) and run its scene.
+class FontRecordingScene(Scene):
+    """A scene that records the file ``Vera`` resolves to in its ``setup()``."""
 
-    The package is on ``sys.path`` and in ``sys.modules`` only inside the block.
+    font_path_in_setup: Path | None = None
 
-    Yields:
-        Scene: The scene, active in a fresh engine context's scene manager.
+    def setup(self) -> None:
+        """Ask for the font, as a game making its fonts in ``setup()`` does."""
+        self.font_path_in_setup = bundled_font_path(font_name='Vera')
+
+
+def write_stand_in_game_package(*, folder: Path) -> type[FontRecordingScene]:
+    """Write a stand-in game package (its catalog names ``vera`` as the bold file) in a folder.
+
+    Its scene records the file ``Vera`` resolves to in its ``setup()``, as a game making its
+    fonts there does.
+
+    Returns:
+        type[FontRecordingScene]: The game's scene class (module ``<package>.game``).
     """
     package_folder = folder / STAND_IN_GAME_PACKAGE
     (package_folder / 'fonts').mkdir(parents=True)
@@ -1486,40 +1504,100 @@ def stand_in_game_scene(*, folder: Path) -> Generator[Scene]:
         (package_folder / 'fonts' / file_name).write_bytes(
             (BUNDLED_FONT_DIRECTORY / file_name).read_bytes()
         )
-    scene_class = type(
-        'StandInGameScene', (Scene,), {'__module__': f'{STAND_IN_GAME_PACKAGE}.game'}
+    return type(
+        'StandInGameScene', (FontRecordingScene,), {'__module__': f'{STAND_IN_GAME_PACKAGE}.game'}
     )
-    sys.path.insert(0, str(folder))
+
+
+def run_engine_of(*, game: type[Scene]) -> None:
+    """Make the current engine context's engine a stand-in whose game is ``game``.
+
+    Only the engine's ``game`` (the scene class GameEngine is given) is read by the font lookup.
+    """
+    stand_in_engine = cast('GameEngine', types.SimpleNamespace(game=game))
+    current_context().value(slot=CURRENT_ENGINE_SLOT).engine = stand_in_engine
+
+
+@contextlib.contextmanager
+def stand_in_game_scene(*, folder: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[Scene]:
+    """Make a stand-in game and run its scene under a stand-in engine in a fresh engine context.
+
+    The package is on ``sys.path`` (through ``monkeypatch``, undone as the block ends) and in
+    ``sys.modules`` only inside the block.
+
+    Yields:
+        Scene: The game's scene, active in the context's scene manager.
+    """
+    scene_class = write_stand_in_game_package(folder=folder)
     try:
-        with EngineContext(name='font-scope').active():
-            manager = SceneManager()
-            manager.active_scene = scene_class()
-            yield manager.active_scene
+        with monkeypatch.context() as scoped_patch:
+            scoped_patch.syspath_prepend(str(folder))
+            with EngineContext(name='font-scope').active():
+                run_engine_of(game=scene_class)
+                manager = SceneManager()
+                manager.active_scene = scene_class()
+                yield manager.active_scene
     finally:
-        sys.path.remove(str(folder))
         sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
 
 
 class TestGamePackageScope:
-    """The active scene's game package picks the game's own catalog and keys the font cache."""
+    """The running engine's game picks the game's own catalog and keys the font cache."""
 
     @pytest.fixture
-    def game_scene(self, tmp_path):
+    def game_scene(self, tmp_path, monkeypatch):
         """A scene of a stand-in game whose catalog names ``vera`` as the bold file.
 
         Yields:
             Scene: The scene, active in a fresh engine context's scene manager.
         """
-        with stand_in_game_scene(folder=tmp_path) as scene:
+        with stand_in_game_scene(folder=tmp_path, monkeypatch=monkeypatch) as scene:
             yield scene
 
-    def test_the_stand_in_game_leaves_nothing_behind(self, tmp_path):
+    def test_the_stand_in_game_leaves_nothing_behind(self, tmp_path, monkeypatch):
         path_before = list(sys.path)
-        with stand_in_game_scene(folder=tmp_path):
+        with stand_in_game_scene(folder=tmp_path, monkeypatch=monkeypatch):
             bundled_font_path(font_name='Vera')
+            assert str(tmp_path) in sys.path
             assert STAND_IN_GAME_PACKAGE in sys.modules
         assert STAND_IN_GAME_PACKAGE not in sys.modules
         assert sys.path == path_before
+
+    def test_a_font_asked_for_in_the_games_setup_uses_the_games_catalog(
+        self, tmp_path, monkeypatch
+    ):
+        """SceneManager runs setup() before it makes the scene active: the engine's game answers."""
+        scene_class = write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='font-setup').active():
+                run_engine_of(game=scene_class)
+                scene = scene_class()
+                SceneManager().switch_to_scene(scene)
+                font_path = required(scene.font_path_in_setup, what='the setup font path')
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
+
+        assert font_path.name == 'VeraBd.ttf'
+        assert font_path.parent.parent.name == STAND_IN_GAME_PACKAGE
+
+    @pytest.mark.usefixtures('game_scene')
+    def test_the_games_catalog_wins_while_the_pause_scene_is_up(self):
+        """The engine's own scenes (pause, game over, dialogs) use the running game's fonts."""
+        scene_manager = SceneManager()
+        scene_manager.active_scene = PauseScene()
+
+        font_path = required(bundled_font_path(font_name='Vera'), what='the game file')
+
+        assert font_path.name == 'VeraBd.ttf'
+        assert font_path.parent.parent.name == STAND_IN_GAME_PACKAGE
+
+    def test_a_game_in_the_engines_own_package_has_no_game_catalog(self):
+        """The engine's catalog is never loaded a second time as a game's."""
+        with EngineContext(name='engine-game').active():
+            run_engine_of(game=PauseScene)
+            assert current_game_package() is None
+            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
 
     @pytest.mark.usefixtures('game_scene')
     def test_a_games_lookup_is_memoized_apart_from_no_game(self, mocker):
@@ -1533,14 +1611,17 @@ class TestGamePackageScope:
             assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
         assert spy.call_count == 1
 
-    def test_without_a_scene_manager_the_engine_file_answers(self):
-        with EngineContext(name='no-scene').active():
-            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
-
-    def test_without_an_active_scene_the_engine_file_answers(self):
-        with EngineContext(name='empty-manager').active():
-            SceneManager().active_scene = None
-            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
+    def test_without_an_engine_the_engine_file_answers(self, tmp_path, monkeypatch):
+        """A game's scene active with no engine running: no game, so the engine's catalog."""
+        scene_class = write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='no-engine').active():
+                SceneManager().active_scene = scene_class()
+                assert current_game_package() is None
+                assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
 
     @pytest.mark.usefixtures('game_scene')
     def test_the_games_catalog_wins_inside_its_scene(self):
@@ -1613,3 +1694,113 @@ class TestResolvedPathMemo:
             bundled_font_path(font_name='Vera')
 
         assert spy.call_count == 1
+
+
+ENGINE_FONTS_FOLDER = ENGINE_CATALOG_PATH.parent
+
+
+def engine_catalog_with_corrupt_file(*, folder: Path, corrupt_file: str) -> FontCatalog:
+    """Copy the engine catalog with Vera and Noto Sans, one bundled file's first byte flipped.
+
+    Args:
+        folder: Where the copy is made.
+        corrupt_file: The corrupted file's path relative to the catalog's folder.
+
+    Returns:
+        FontCatalog: The copy, loaded (its other faces' files are not copied).
+    """
+    shutil.copy(ENGINE_CATALOG_PATH, folder / ENGINE_CATALOG_PATH.name)
+    for data_folder in ('bitstream_vera', 'core/noto-sans'):
+        shutil.copytree(ENGINE_FONTS_FOLDER / data_folder, folder / data_folder)
+    corrupted = folder / corrupt_file
+    content = bytearray(corrupted.read_bytes())
+    content[0] ^= 0xFF
+    corrupted.write_bytes(bytes(content))
+    return load_catalog(path=folder / ENGINE_CATALOG_PATH.name)
+
+
+def pygame_pixels(font: pygame.font.Font) -> bytes:
+    """Render SAMPLE_TEXT in white with a pygame.font font.
+
+    Returns:
+        bytes: The render's RGBA bytes.
+    """
+    return pygame.image.tobytes(font.render(SAMPLE_TEXT, antialias=True, color=WHITE), 'RGBA')
+
+
+WHITE = (255, 255, 255)
+
+
+class TestABrokenEngineFont:
+    """A corrupt or missing engine font logs one ERROR and draws with Vera: the game still runs."""
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
+    def test_a_corrupt_core_face_draws_with_vera(self, tmp_path, mocker):
+        catalog = engine_catalog_with_corrupt_file(
+            folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
+        )
+        mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+        vera_copy = tmp_path / 'bitstream_vera' / 'Vera.ttf'
+
+        with EngineContext(name='corrupt-noto').active():
+            FontManager.OPTIONS['font_name'] = 'noto-sans-regular'
+            freetype_font = cast(
+                'pygame.freetype.Font',
+                FontManager.font({'font_name': 'noto-sans-regular', 'font_size': 14}),
+            )
+            line = bundled_font(bold=False, size=14)
+
+            assert Path(freetype_font.path) == vera_copy
+            assert pygame_pixels(cast('pygame.font.Font', line.font)) == pygame_pixels(
+                pygame.font.Font(vera_copy, 14)
+            )
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
+    def test_a_failed_font_is_not_read_again(self, tmp_path, mocker):
+        catalog = engine_catalog_with_corrupt_file(
+            folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
+        )
+        mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+
+        with EngineContext(name='corrupt-noto-memo').active():
+            for size in (14, 20):
+                FontManager.pygame_font({'font_name': 'noto-sans-regular', 'font_size': size})
+                FontManager.font({'font_name': 'noto-sans-regular', 'font_size': size})
+
+        asked_names = [call.kwargs['font_name'] for call in spy.call_args_list]
+        assert asked_names.count('noto-sans-regular') == 1
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'vera'", count=1)
+    def test_a_corrupt_vera_draws_with_pygames_default_font(self, tmp_path, mocker):
+        catalog = engine_catalog_with_corrupt_file(
+            folder=tmp_path, corrupt_file='bitstream_vera/Vera.ttf'
+        )
+        mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+        pygame_default_file = Path(pygame.__file__).parent / pygame.font.get_default_font()
+
+        with EngineContext(name='corrupt-vera').active():
+            freetype_font = cast('pygame.freetype.Font', FontManager.font())
+            line = bundled_font(bold=False, size=14)
+
+            assert Path(freetype_font.path) == pygame_default_file
+            assert pygame_pixels(cast('pygame.font.Font', line.font)) == pygame_pixels(
+                pygame.font.Font(pygame_default_file, 14)
+            )
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'vera'", count=1)
+    def test_a_missing_core_face_and_a_corrupt_vera_still_draw_text(self, tmp_path, mocker):
+        catalog = engine_catalog_with_corrupt_file(
+            folder=tmp_path, corrupt_file='bitstream_vera/Vera.ttf'
+        )
+        (tmp_path / 'core' / 'noto-sans' / 'NotoSans-Regular.ttf').unlink()
+        mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
+
+        with EngineContext(name='missing-noto').active():
+            default_line = bundled_font(bold=False, size=14)
+            FontManager.OPTIONS['font_name'] = 'noto-sans-regular'
+            noto_line = bundled_font(bold=False, size=14)
+
+            assert default_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
+            assert noto_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0

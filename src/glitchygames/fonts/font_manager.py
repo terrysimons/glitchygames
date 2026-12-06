@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.fonts.resolver import resolve_font_file
+from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
 
@@ -276,10 +276,16 @@ def _font_options() -> dict[str, Any]:
     return current_context().value(slot=FONT_OPTIONS_SLOT)
 
 
+# The catalog id of the font drawn when a named font cannot load
+FALLBACK_FONT_ID = 'vera'
+
+# The engine's own top-level package: a game in it (the engine's scenes) has no game catalog
+ENGINE_PACKAGE = __name__.partition('.')[0]
+
 # The font files names resolved to, per engine context: (name in lower case, game package) to the
-# verified path, or None for a name no catalog has (a system font). Resolving parses a catalog and
-# hashes the file (about 0.7 ms), and get_font asks every frame, so each name resolves once per
-# context and game.
+# verified path (or the file drawn in its place when it failed: bundled_font_path), or None for a
+# name no catalog has (a system font). Resolving parses a catalog and hashes the file (about
+# 0.7 ms), and get_font asks every frame, so each name resolves once per context and game.
 RESOLVED_FONT_PATHS_SLOT: ContextSlot[dict[tuple[str, str | None], Path | None]] = ContextSlot(
     name='glitchygames.fonts.font_manager.resolved_paths', factory=dict
 )
@@ -288,52 +294,86 @@ RESOLVED_FONT_PATHS_SLOT: ContextSlot[dict[tuple[str, str | None], Path | None]]
 def current_game_package() -> str | None:
     """Return the top-level package of the game now running in this engine context.
 
-    Read at call time: the current context's scene manager's active scene's package (as the sound
-    cache's game folder is, scenes/scene.py). The imports are made here because the scenes and
-    replay packages import this module.
+    Read at call time from the current context's game engine: the package of the game it was
+    given (``GameEngine(game=...)``), as the sound cache's game folder is (scenes/scene.py). Not
+    the active scene: SceneManager runs a scene's ``setup()`` before making it active, and the
+    engine's own scenes (pause, game over, dialogs) are in package ``glitchygames``. The imports
+    are made here because the engine and replay packages import this module.
 
     Returns:
-        The package name, or None when the context has no scene manager or no active scene. With
-        several scene managers (one per class) the first with an active scene answers.
+        The package name, or None when the context has no engine (or its engine no game), or
+        the game is in the engine's own package (the engine's catalog is never a game's).
 
     """
+    from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
     from glitchygames.replay.tools.identity import game_package
-    from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT
 
-    for scene_manager in current_context().value(slot=SCENE_MANAGERS_SLOT).values():
-        if scene_manager is not None and scene_manager.active_scene is not None:
-            return game_package(game=scene_manager.active_scene)
-    return None
+    game_engine = current_context().value(slot=CURRENT_ENGINE_SLOT).engine
+    if game_engine is None or game_engine.game is None:
+        return None
+    package = game_package(game=game_engine.game)
+    return None if package == ENGINE_PACKAGE else package
 
 
 def bundled_font_path(*, font_name: str) -> Path | None:
     """Return the file of a font the engine knows, or None when the name is not in a catalog.
 
     The running game's own font catalog answers first, then the engine's (``fonts/resolver.py``).
+    A name that resolves to a file that cannot be used (a bundled file whose SHA-256 differs from
+    its catalog's, or one that cannot be read) never stops the game (the owner, 2026-12-05): one
+    ERROR names the font and the reason, and the name means Vera's file from then on in this
+    engine context and game, or pygame's own default font's when Vera is the one that failed.
 
     Args:
         font_name: A font name, in any case (e.g. 'Vera', 'VeraBd', 'noto-sans-regular').
 
     Returns:
-        The font's verified file, or None for any other name (a system font).
+        The font's verified file (or the file drawn in its place), or None for any other name
+        (a system font).
 
     """
     game_package = current_game_package()
     memo_key = (font_name.lower(), game_package)
     resolved_paths = current_context().value(slot=RESOLVED_FONT_PATHS_SLOT)
     if memo_key not in resolved_paths:
-        resolved_paths[memo_key] = resolve_font_file(font_name=font_name, game_package=game_package)
+        try:
+            resolved_paths[memo_key] = resolve_font_file(
+                font_name=font_name, game_package=game_package
+            )
+        except CorruptBundledFontError, OSError:
+            # Remembered like any answer, so the broken file is not read again on every call
+            replacement = (
+                pygame_default_font_path()
+                if memo_key[0] == FALLBACK_FONT_ID
+                else _default_font_path()
+            )
+            # The traceback's last line names the file and the reason
+            log.exception('Engine font %r failed; drawing with %s', memo_key[0], replacement)
+            resolved_paths[memo_key] = replacement
     return resolved_paths[memo_key]
+
+
+def pygame_default_font_path() -> Path:
+    """Return the file of pygame's own default font, the last fallback when Vera cannot load.
+
+    Returns:
+        The file ``pygame.font.Font(None, size)`` loads, inside the pygame package.
+
+    """
+    return Path(pygame.__file__).parent / pygame.font.get_default_font()
 
 
 def _default_font_path() -> Path:
     """Return the file of the ``vera`` face, the fallback when a named font cannot load.
 
     Returns:
-        The path, through the same resolver call as any other name.
+        The path, through the same resolver call as any other name (pygame's default font's
+        file when Vera's cannot be used: ``bundled_font_path``).
 
     """
-    return required(bundled_font_path(font_name='vera'), what='the bundled Vera font file')
+    return required(
+        bundled_font_path(font_name=FALLBACK_FONT_ID), what='the bundled Vera font file'
+    )
 
 
 def font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | None) -> str:
@@ -566,9 +606,11 @@ def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
     At the default options this is Bitstream Vera (Vera Bold when ``bold``), loaded from its
     file. A --font-name that is a catalog id (the game's own catalog, then the engine's, e.g.
     noto-sans-regular) picks that face (bold asked of Vera is VeraBd); any other name is a system
-    font, bold when asked. --font-bold and --font-italic pick the real
-    bold and italic faces. The size is scaled by --font-dpi, and by --font-size too when
-    ``relative`` (a site whose size is a proportion of the default size, ``DEFAULT_FONT_SIZE``).
+    font, bold when asked. --font-bold and --font-italic pick Vera's real bold and italic faces;
+    on any other catalog id they embolden or slant that face synthetically (picking the family's
+    real bold or italic member is a to-do: plans/future-work.md). The size is scaled by
+    --font-dpi, and by --font-size too when ``relative`` (a site whose size is a proportion of the
+    default size, ``DEFAULT_FONT_SIZE``).
     --font-system picks the renderer: ``auto`` (the default) pygame.font, ``pygame`` pygame.font
     with lines padded to a shared baseline, ``freetype`` pygame.freetype (see ``TextFont``); the
     result is a ``TextFont`` in every case. The font is cached: asking again returns the same
@@ -588,7 +630,8 @@ def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
     font_size = relative_font_size(size=size) if relative else size
     font_config: dict[str, Any] = {'font_name': name, 'font_size': font_size}
     # --font-bold and --font-italic count as asked by the site, so a site that did not ask for
-    # bold looks as one that did under --font-bold (the real bold face, never a synthetic one)
+    # bold looks as one that did under --font-bold (Vera's real bold face; another catalog id is
+    # emboldened by the renderer)
     bold = bold or bool(options.get('font_bold'))
     italic = bool(options.get('font_italic'))
     bundled_style = BUNDLED_FACE_STYLES.get(name.lower())

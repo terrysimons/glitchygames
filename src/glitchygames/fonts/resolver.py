@@ -7,7 +7,9 @@ catalog, and returns a verified path (``ensure_cached``) or None.
 A game entry that fails (its catalog cannot be loaded, a bundled file does not match its hash, or
 none of its files has a path) logs one warning naming the game package, the font id and the
 reason, and the engine's entry of that id answers. An engine entry that fails with
-``CorruptBundledFontError`` propagates: a broken engine install must not be hidden.
+``CorruptBundledFontError`` propagates: a broken engine install must not be hidden here.
+``FontManager`` (``bundled_font_path``) catches it, logs it at ERROR and draws with Vera, so the
+game still runs.
 """
 
 from __future__ import annotations
@@ -44,6 +46,11 @@ def game_catalog(*, game_package: str | None) -> FontCatalog | None:
 
     A catalog file that cannot be read (``OSError``) or is not valid (``ValueError``) propagates;
     ``resolve_font_file`` turns that into one warning.
+
+    The package is read on the filesystem only: the catalog and its fonts are opened as paths
+    (``Path(str(resource))``), which holds for an installed or editable package and for today's
+    PyInstaller and browser builds, whose packages are folders. A game imported from a zip file
+    (a zip importer) would need its catalog and fonts read through ``Traversable`` instead.
     """
     if game_package is None:
         return None
