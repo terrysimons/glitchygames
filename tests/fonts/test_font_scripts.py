@@ -4,11 +4,13 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pygame.freetype
+import pytest
 
 from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 from glitchygames.fonts.scripts import (
     RIGHT_TO_LEFT_SCRIPTS,
     SCRIPT_CHARACTERS,
+    SCRIPT_PATTERNS,
     SCRIPT_RANGES,
     SHAPED_SCRIPTS,
     covered_scripts,
@@ -169,3 +171,43 @@ def test_script_constants_are_read_only():
     """Module-level script tables are read-only views, not plain dicts."""
     assert isinstance(SCRIPT_CHARACTERS, MappingProxyType)
     assert isinstance(SCRIPT_RANGES, MappingProxyType)
+
+
+BASIC_MULTILINGUAL_PLANE_END = 0xFFFF
+
+
+def test_each_script_pattern_matches_exactly_its_ranges():
+    """Invariant: each script's pattern matches exactly the code points of its ranges.
+
+    Every code point of the Basic Multilingual Plane, against plain range comparison.
+    """
+    disagreeing = [
+        (hex(code_point), script)
+        for code_point in range(BASIC_MULTILINGUAL_PLANE_END + 1)
+        for script, ranges in SCRIPT_RANGES.items()
+        if (SCRIPT_PATTERNS[script].match(chr(code_point)) is not None)
+        != any(first <= code_point <= last for first, last in ranges)
+    ]
+
+    assert disagreeing == []
+
+
+@pytest.mark.parametrize(
+    ('character', 'script'),
+    [
+        ('\u08a0', 'Arab'),  # Arabic Extended-A: beh with small v below
+        ('\ufb50', 'Arab'),  # Arabic Presentation Forms-A: alef wasla isolated
+        ('\ufdf2', 'Arab'),  # Arabic Presentation Forms-A: the Allah ligature
+        ('\ufefb', 'Arab'),  # Arabic Presentation Forms-B: lam-alef isolated
+        ('\ufb2a', 'Hebr'),  # Alphabetic Presentation Forms: shin with shin dot
+    ],
+)
+def test_presentation_forms_and_arabic_extended_a_are_their_script(character: str, script: str):
+    """Arabic and Hebrew presentation forms and Arabic Extended-A belong to their script."""
+    assert scripts_in_text(text=character) == (script,)
+
+
+@pytest.mark.parametrize('character', ['\ufd3e', '\ufd3f', '\ufeff'])
+def test_common_characters_inside_the_presentation_blocks_name_no_script(character: str):
+    """The ornate parentheses and the byte order mark are Common (Unicode Scripts.txt)."""
+    assert scripts_in_text(text=character) == ()

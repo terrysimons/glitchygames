@@ -7,13 +7,14 @@ catalog entry checked against it stays valid.
 
 from __future__ import annotations
 
+import re
 from types import MappingProxyType
 from typing import TYPE_CHECKING, cast
 
 import pygame.freetype
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from glitchygames.fonts.font_manager import GameFont
@@ -68,8 +69,20 @@ SCRIPT_RANGES: Mapping[str, tuple[tuple[int, int], ...]] = MappingProxyType({
     ),
     'Grek': ((0x0370, 0x03FF),),
     'Cyrl': ((0x0400, 0x04FF),),
-    'Arab': ((0x0600, 0x06FF), (0x0750, 0x077F)),
-    'Hebr': ((0x0590, 0x05FF),),
+    # Arabic, Arabic Supplement, Arabic Extended-A, and the presentation forms (A without its
+    # Common ornate parentheses U+FD3E-U+FD3F, B without the byte order mark U+FEFF), as
+    # Unicode's Scripts.txt assigns them
+    'Arab': (
+        (0x0600, 0x06FF),
+        (0x0750, 0x077F),
+        (0x08A0, 0x08FF),
+        (0xFB50, 0xFD3D),
+        (0xFD40, 0xFDCF),
+        (0xFDF0, 0xFDFF),
+        (0xFE70, 0xFEFC),
+    ),
+    # Hebrew, and its presentation forms in Alphabetic Presentation Forms
+    'Hebr': ((0x0590, 0x05FF), (0xFB1D, 0xFB4F)),
     'Deva': ((0x0900, 0x097F),),
     'Thai': ((0x0E00, 0x0E7F),),
 })
@@ -79,6 +92,34 @@ SHAPED_SCRIPTS: frozenset[str] = frozenset({'Arab', 'Deva', 'Thai'})
 
 # Scripts written right to left.
 RIGHT_TO_LEFT_SCRIPTS: frozenset[str] = frozenset({'Arab', 'Hebr'})
+
+
+def character_ranges(*, scripts: Iterable[str]) -> str:
+    """Give the SCRIPT_RANGES ranges of some scripts as the inside of a regex character class.
+
+    Every pattern that asks which script a character is in is built from this, so no second
+    table of ranges exists.
+
+    Args:
+        scripts: ISO 15924 codes from ``SCRIPT_RANGES``.
+
+    Returns:
+        The ranges as ``first-last`` pairs of characters (Latin's begin ``A-Za-z``), for use
+        inside ``[...]`` or ``[^...]``.
+    """
+    return ''.join(
+        f'{re.escape(chr(first))}-{re.escape(chr(last))}'
+        for script in sorted(scripts)
+        for first, last in SCRIPT_RANGES[script]
+    )
+
+
+# One compiled character class per script, from SCRIPT_RANGES: a line's scripts are found by one
+# search each (C speed), where scanning each character against the ranges in Python cost about
+# 30 microseconds for a 37-character Arabic line, paid by every shaped line every frame
+SCRIPT_PATTERNS: Mapping[str, re.Pattern[str]] = MappingProxyType({
+    script: re.compile(f'[{character_ranges(scripts=(script,))}]') for script in SCRIPT_RANGES
+})
 
 
 def scripts_in_text(*, text: str) -> tuple[str, ...]:
@@ -91,14 +132,12 @@ def scripts_in_text(*, text: str) -> tuple[str, ...]:
         The ISO 15924 codes of its characters' scripts in order of first appearance; characters
         outside every script range (digits, spaces, punctuation) are ignored.
     """
-    found: dict[str, None] = {}
-    for character in text:
-        code_point = ord(character)
-        for code, ranges in SCRIPT_RANGES.items():
-            if any(first <= code_point <= last for first, last in ranges):
-                found.setdefault(code)
-                break
-    return tuple(found)
+    first_positions = [
+        (found.start(), script)
+        for script, pattern in SCRIPT_PATTERNS.items()
+        if (found := pattern.search(text)) is not None
+    ]
+    return tuple(script for _position, script in sorted(first_positions))
 
 
 def covered_scripts(
