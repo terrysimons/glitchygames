@@ -401,9 +401,11 @@ HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
         'test; a reset before the check could drop a report it should see'
     ),
     'glitchygames.audio.voices.inner_channels': (
-        'never written in the default context: only an inner context takes inner channels '
-        '(is_inner_context() guards both callers, and the harness resets the render target '
-        'that decides it) or a heard set (InnerGame, inside its own context)'
+        'never holds anything in the default context: only an inner context takes inner '
+        'channels (is_inner_context() guards both callers, and the harness resets the render '
+        'target that decides it) or a heard set (InnerGame, inside its own context); '
+        'set_audible(audible=False) there (audio/route.py) only writes an empty plain_plays '
+        '(stop_plain_plays_and_mute_the_live_pool)'
     ),
     'glitchygames.backgrounds.default_pattern': (
         'set back to the canvas pattern by set_active_default_background_pattern (autouse)'
