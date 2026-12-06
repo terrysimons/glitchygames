@@ -2911,6 +2911,13 @@ first:**
   font files; `test_every_engine_data_file_is_bundled_or_named_as_unread` now sweeps every
   non-Python file in the engine package: bundled in the spec's datas or named, with a reason, in
   `UNBUNDLED_ENGINE_DATA`.
+- The frozen Bitmappy has no revision source: `bitmappy.spec` bundles neither
+  `_build_info.json` (the build stamp `nox -s build-binary` writes into `src/glitchygames/` around
+  the build) nor a usable `_git_archival.txt`, and a frozen app is not a git checkout, so
+  `build_info.source_revision` should answer `RevisionSource.UNKNOWN` there (from reading the spec
+  and build_info.py; the binary was not built or run). Not a one-line fix: the stamp exists only
+  during a build, and the packaging test requires every datas source to exist, so it needs a
+  build-time datas entry. Decide with the owner.
 - Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
   widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
   Measure shaped, with the pixel-width tests that prove it.
