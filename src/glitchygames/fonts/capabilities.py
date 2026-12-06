@@ -29,6 +29,8 @@ _PROBE_ERRORS: Final[tuple[type[Exception], ...]] = (
     OSError,
     RuntimeError,
     AttributeError,
+    TypeError,
+    ValueError,
 )
 
 
@@ -71,9 +73,12 @@ def probe_file_path(*, font_id: str) -> Path:
     raise ValueError(message)
 
 
-def _open_woff2() -> None:
-    """Open the probe's WOFF2 file in both renderers (a refusal raises, uncaught here)."""
-    woff2_path = str(probe_file_path(font_id='probe-woff2'))
+def _open_woff2(*, woff2_path: str) -> None:
+    """Open the probe's WOFF2 file in both renderers (a refusal raises, uncaught here).
+
+    Args:
+        woff2_path: The probe's WOFF2 file.
+    """
     pygame.font.init()
     pygame.freetype.init()
     pygame.font.Font(woff2_path, PROBE_FONT_SIZE)
@@ -86,24 +91,27 @@ def _loads_woff2() -> bool:
     Returns:
         bool: True when neither renderer raises.
     """
+    # Found outside the try: a missing probe file is a packaging defect and must propagate.
+    woff2_path = str(probe_file_path(font_id='probe-woff2'))
     try:
-        _open_woff2()
+        _open_woff2(woff2_path=woff2_path)
     except _PROBE_ERRORS:
         return False
     return True
 
 
-def _probe_text_width(*, shaped: bool) -> int:
+def _probe_text_width(*, font_path: str, shaped: bool) -> int:
     """Render the probe word at the probe size and measure it.
 
     Args:
+        font_path: The probe's TrueType file.
         shaped: Whether to ask for Arabic shaping and right-to-left direction.
 
     Returns:
         int: The rendered width in pixels.
     """
     pygame.font.init()
-    font = pygame.font.Font(str(probe_file_path(font_id='probe-ttf')), PROBE_FONT_SIZE)
+    font = pygame.font.Font(font_path, PROBE_FONT_SIZE)
     if shaped:
         font.set_script(PROBE_SCRIPT)
         font.set_direction(pygame.DIRECTION_RTL)
@@ -116,9 +124,11 @@ def _shapes_text() -> bool:
     Returns:
         bool: True when the shaped render is narrower; False on any error.
     """
+    # Found outside the try: a missing probe file is a packaging defect and must propagate.
+    font_path = str(probe_file_path(font_id='probe-ttf'))
     try:
-        shaped_width = _probe_text_width(shaped=True)
-        unshaped_width = _probe_text_width(shaped=False)
+        shaped_width = _probe_text_width(font_path=font_path, shaped=True)
+        unshaped_width = _probe_text_width(font_path=font_path, shaped=False)
     except _PROBE_ERRORS:
         return False
     return shaped_width < unshaped_width

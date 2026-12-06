@@ -9,6 +9,7 @@ import pytest
 from glitchygames.fonts.capabilities import (
     PROBE_CATALOG_PATH,
     PROBE_FONT_SIZE,
+    PROBE_SCRIPT,
     PROBE_TEXT,
     FrontEndCapabilities,
     front_end_capabilities,
@@ -101,9 +102,9 @@ def test_shaping_makes_the_probe_word_narrower_than_without():
     """The invariant the probe rests on: joined letters are narrower than unjoined ones."""
     pygame.font.init()
     font_path = str(probe_file_path(font_id='probe-ttf'))
-    unshaped_font = pygame.font.Font(font_path, 32)
-    shaped_font = pygame.font.Font(font_path, 32)
-    shaped_font.set_script('Arab')
+    unshaped_font = pygame.font.Font(font_path, PROBE_FONT_SIZE)
+    shaped_font = pygame.font.Font(font_path, PROBE_FONT_SIZE)
+    shaped_font.set_script(PROBE_SCRIPT)
     shaped_font.set_direction(pygame.DIRECTION_RTL)
 
     unshaped_width = unshaped_font.render(
@@ -123,6 +124,34 @@ def test_the_probe_is_not_in_the_engine_catalog():
     engine_ids = {entry.id for entry in engine_catalog().fonts}
 
     assert engine_ids.isdisjoint(PROBE_FONT_IDS)
+
+
+@pytest.mark.parametrize('error_type', [AttributeError, TypeError, ValueError])
+def test_any_error_from_set_script_means_text_is_not_shaped(
+    mocker: MockerFixture, error_type: type[Exception]
+):
+    """A build whose set_script is absent or has another signature answers False, never raises."""
+
+    class BuildWithOtherShaping(pygame.font.Font):
+        """A real font whose set_script fails with the given error type."""
+
+        def set_script(self, script_code):
+            """Fail as a build with no or a different set_script does (the parametrized error)."""
+            raise error_type
+
+    mocker.patch('pygame.font.Font', new=BuildWithOtherShaping)
+
+    assert front_end_capabilities().shapes_text is False
+
+
+def test_a_missing_probe_file_is_a_packaging_defect_and_propagates(mocker: MockerFixture):
+    """The probe's own lookup failure is not a build capability: it is not swallowed."""
+    mocker.patch(
+        'glitchygames.fonts.capabilities.probe_file_path', side_effect=ValueError('no probe file')
+    )
+
+    with pytest.raises(ValueError, match='no probe file'):
+        front_end_capabilities()
 
 
 @pytest.mark.parametrize('font_id', PROBE_FONT_IDS)
