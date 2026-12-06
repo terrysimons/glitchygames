@@ -787,6 +787,10 @@ class TestMultiLineTextBoxAsksTheShapingHelperFirst:
 # below ญ
 THAI_STACKED_MARKS = 'ปฏิ์ญู'
 
+# Devanagari reaching above and below: a reph, the vowel sign i and a candrabindu over ka, the
+# vowel sign vocalic r under ka, and the vowel sign u under the conjunct hra
+DEVANAGARI_STACKED_MARKS = 'र्किँकृह्रु'
+
 
 def _thai_font(*, font_kind, mocker, point_size):
     """Return the fixture Thai face (a script subset: no Latin glyphs) in a font system.
@@ -794,7 +798,18 @@ def _thai_font(*, font_kind, mocker, point_size):
     Returns:
         The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
     """
-    font_path = fixture_font_path(font_id='noto-sans-thai-regular')
+    return _script_font(
+        font_id='noto-sans-thai-regular', font_kind=font_kind, mocker=mocker, point_size=point_size
+    )
+
+
+def _script_font(*, font_id, font_kind, mocker, point_size):
+    """Return a fixture script face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    font_path = fixture_font_path(font_id=font_id)
     if font_kind == 'freetype':
         return pygame.freetype.Font(font_path, point_size)
     return font_manager_pygame_font(mocker=mocker, font_path=font_path, size=point_size)
@@ -817,20 +832,29 @@ def _ink_rows(surface):
 
 
 class TestMultiLineTextBoxStacksMarksWithoutTouching:
-    """Thai marks above and below the line: two lines never share an ink row."""
+    """Thai and Devanagari marks above and below the line: two lines never share an ink row."""
 
     @pytest.mark.parametrize('point_size', [14, 32])
     @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
-    def test_two_lines_of_stacked_thai_marks_share_no_ink_row(self, mocker, font_kind, point_size):
+    @pytest.mark.parametrize(
+        ('font_id', 'text'),
+        [
+            ('noto-sans-thai-regular', THAI_STACKED_MARKS),
+            ('noto-sans-devanagari-regular', DEVANAGARI_STACKED_MARKS),
+        ],
+    )
+    def test_two_lines_of_stacked_marks_share_no_ink_row(
+        self, mocker, font_id, text, font_kind, point_size
+    ):
         """The drawn pixels: line one's lowest ink row is above line two's highest."""
         patch_shaping_capabilities(mocker=mocker, shapes_text=True)
-        font = _thai_font(font_kind=font_kind, mocker=mocker, point_size=point_size)
-
-        line_one_rows = _ink_rows(_text_box_drawn_in(font=font, text=THAI_STACKED_MARKS).image)
-        # The first line blank (a blank line is skipped, keeping its height): only line two drawn
-        line_two_rows = _ink_rows(
-            _text_box_drawn_in(font=font, text=f'\n{THAI_STACKED_MARKS}').image
+        font = _script_font(
+            font_id=font_id, font_kind=font_kind, mocker=mocker, point_size=point_size
         )
+
+        line_one_rows = _ink_rows(_text_box_drawn_in(font=font, text=text).image)
+        # The first line blank (a blank line is skipped, keeping its height): only line two drawn
+        line_two_rows = _ink_rows(_text_box_drawn_in(font=font, text=f'\n{text}').image)
 
         assert line_one_rows
         assert line_two_rows

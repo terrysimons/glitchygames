@@ -19,6 +19,8 @@ License rule: accept a license that allows free redistribution (commercial prefe
 restricted ones for the owner; reject a face with no license text or a fee.
 
 Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is drawn through
-`fonts/shaping.py`, never by a site's own render.
+`fonts/shaping.py` (`font_manager.shaped_line`) by the engine's text sites (TextFont,
+render_label, the text box), never by their own render. Lines are cut into direction runs
+(`shaping.line_runs`; its docstring states the rule); full bidi is sub-plan 6.
 
 See `docs/glitchygames/fonts/index.md` and the master plan `plans/2026-12-05-font-library.md`.

@@ -41,7 +41,12 @@ def fresh_capabilities() -> Iterator[None]:
 
 
 def test_this_desktop_build_loads_woff2_and_shapes_text():
-    """On the desktop build both answers are True."""
+    """On this desktop build both answers are True.
+
+    It holds for a pygame-ce wheel built with HarfBuzz and brotli (the macOS, Linux and Windows
+    desktop wheels, 2026-12-05). The Raspberry Pi wheels are unverified: a to-do in
+    plans/future-work.md runs this on the Pis.
+    """
     capabilities = front_end_capabilities()
 
     assert capabilities == FrontEndCapabilities(loads_woff2=True, shapes_text=True)

@@ -127,7 +127,10 @@ def ink_extent(*, font: GameFont) -> InkExtent:
     (``get_sized_height``) and an 18-pixel glyph box, but its ink needs 17 ('A-grave' rises 14
     above the baseline, 'J' drops 3); pygame's own default font states 11 at 10 points and needs
     18. So each glyph it has in ``INK_MEASURED_TEXT`` is rendered and the highest and deepest
-    kept (about 1 to 4 ms: measure once per font, not every frame). pygame.font puts every
+    kept: measure once per font, never every frame. On a desktop (2026-12-06) that took about
+    1 ms for Vera, which has few of the glyphs, and 12 to 27 ms for Noto Sans or the Noto Sans
+    Arabic fixture (more glyphs, larger sizes slower); a Pi or a loaded machine is slower still
+    (a review measured 40 to 90 ms for Noto Sans). pygame.font puts every
     render's baseline at its ascent and clips ink above it (Vera 14's 'A-grave' loses its top
     pixel), but grows a render downwards for a deeper glyph (Vera 24's '_' makes it 29 pixels,
     its stated height 28): its rise is the ascent, its drop the deepest render below it.

@@ -34,6 +34,7 @@ from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
     DEFAULT_FONT_NAME,
+    INK_MEASURED_TEXT,
     SMALLEST_FONT_SIZE,
     TextFont,
     bundled_font,
@@ -43,7 +44,9 @@ from glitchygames.fonts.font_manager import (
     font_cache_key,
     font_file_of,
     font_point_size_of,
+    ink_extent,
     level_on_line_box,
+    line_height,
     pad_to_line_height,
     render_label,
     render_line,
@@ -1361,8 +1364,6 @@ STACKED_MARK_FACES = (
 
 def test_the_measured_text_holds_every_character_of_the_shaping_helpers_scripts():
     """Arabic, Hebrew, Devanagari and Thai lines are drawn by pygame.font: all are measured."""
-    from glitchygames.fonts.font_manager import INK_MEASURED_TEXT
-
     assert set(SHAPING_DRAWN_SCRIPT_TEXT) <= set(INK_MEASURED_TEXT)
     assert set(INK_MEASURED_TEXT) == set(MEASURED_TEXT)
 
@@ -1377,8 +1378,6 @@ def test_every_glyph_of_a_stacked_mark_face_fits_its_freetype_ink_extent(
     The fixture faces are script subsets with no Latin glyph, so before their own scripts were
     measured the extent was their stated heights, which Devanagari's marks exceed.
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     font = pygame.freetype.Font(fixture_font_path(font_id=font_id), point_size)
     game_font = cast('GameFont', font)
 
@@ -1403,8 +1402,6 @@ def test_every_render_of_a_stacked_mark_face_fits_its_pygame_font_ink_extent(
     font_id, script, point_size
 ):
     """pygame.font's extent: the ascent, and no character's render taller than its height."""
-    from glitchygames.fonts.font_manager import ink_extent
-
     font = pygame.font.Font(fixture_font_path(font_id=font_id), point_size)
 
     extent = ink_extent(font=cast('GameFont', font))
@@ -1421,8 +1418,6 @@ def test_ink_extent_of_noto_sans_14_leaves_room_for_its_devanagari_marks():
     Latin alone needs 17 and 5; the owner accepted the taller spacing (2026-12-05): a face that
     can draw Devanagari leaves room for its marks, on any build and for any text.
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     engine_catalog = load_catalog(path=ENGINE_CATALOG_PATH)
     entry = required(engine_catalog.entry(font_id='noto-sans-regular'), what='Noto Sans entry')
     font_path = required(engine_catalog.bundled_path(file=entry.files[0]), what='its bundled file')
@@ -1438,8 +1433,6 @@ def test_ink_extent_of_vera_14_in_pygame_font_is_unchanged_by_scripts_it_lacks()
 
     Vera 14's pygame.font extent: its ascent (13) and 'J's render, 5 below it (18 px).
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     font = pygame.font.Font(bundled_font_path(font_name='Vera'), 14)
 
     extent = ink_extent(font=cast('GameFont', font))
@@ -1452,8 +1445,6 @@ def test_ink_extent_of_vera_14_is_measured_not_stated():
 
     The font states 16 (get_sized_height) and its glyph box 18; neither is the ink.
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     font = pygame.freetype.Font(bundled_font_path(font_name='Vera'), 14)
 
     extent = ink_extent(font=cast('GameFont', font))
@@ -1469,8 +1460,6 @@ def test_every_measured_glyph_fits_the_freetype_ink_extent(font_name, point_size
     None is pygame's own default font, whose stated height (11 px at 10 points) is far short of
     its ink (18 px: 'A-ring' rises 13, 'G-cedilla' drops 5).
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     font_path = None if font_name is None else bundled_font_path(font_name=font_name)
     font = pygame.freetype.Font(font_path, point_size)
     # The protocol states what pygame does: no metrics (None) for a glyph the font lacks
@@ -1492,8 +1481,6 @@ def test_every_pygame_font_render_fits_its_ink_extent(point_size):
 
     Vera 24's '_' renders 29 pixels where the font states 28, so the extent is measured.
     """
-    from glitchygames.fonts.font_manager import ink_extent
-
     font = pygame.font.Font(bundled_font_path(font_name='Vera'), point_size)
 
     extent = ink_extent(font=cast('GameFont', font))
@@ -1506,7 +1493,6 @@ def test_every_pygame_font_render_fits_its_ink_extent(point_size):
 
 def test_a_freetype_font_without_latin_glyphs_keeps_its_stated_heights():
     """With nothing to measure, the extent is the font's stated ascender and descender."""
-    from glitchygames.fonts.font_manager import ink_extent
 
     class NoLatinGlyphs(pygame.freetype.Font):
         """A real font reporting no glyph for any measured character."""
@@ -1528,8 +1514,6 @@ def test_a_freetype_font_without_latin_glyphs_keeps_its_stated_heights():
 
 def test_line_height_is_the_ink_extents_height():
     """line_height is the extent's height for either kind."""
-    from glitchygames.fonts.font_manager import ink_extent, line_height
-
     for font in (
         pygame.freetype.Font(bundled_font_path(font_name='Vera'), 14),
         pygame.font.Font(bundled_font_path(font_name='Vera'), 14),
@@ -1540,8 +1524,6 @@ def test_line_height_is_the_ink_extents_height():
 
 def test_ink_extent_refuses_a_font_of_neither_kind():
     """Anything else is a bug: refused, never a guessed height."""
-    from glitchygames.fonts.font_manager import ink_extent
-
     with pytest.raises(TypeError, match='line height'):
         ink_extent(font=cast('GameFont', object()))
 
@@ -2094,27 +2076,24 @@ class TestRenderLabelAsksTheShapingHelperFirst:
         )
 
     def test_a_freetype_label_puts_the_shaped_baseline_on_the_fonts_ascender(self, mocker):
-        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        """A shaped label's ink sits where freetype's own label puts the same glyph.
+
+        An isolated alef is one glyph shaped or not, so the shaped label (pygame.font's
+        render on the freetype line box) and freetype's own label must ink the same rows and
+        have the same size: measured pixels, not the implementation's placement formula.
+        """
+        alef = '\u0627'
         font_path = _arabic_font_path()
-        font = pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
-        shaped = _shaped(font_path=font_path, text=ARABIC_WORD)
-        shaped_ascent = pygame.font.Font(font_path, SHAPED_POINT_SIZE).get_ascent()
+        font = cast('GameFont', pygame.freetype.Font(font_path, SHAPED_POINT_SIZE))
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        own_label = render_label(font=font, text=alef, color=WHITE)
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
 
-        label = render_label(font=cast('GameFont', font), text=ARABIC_WORD, color=WHITE)
+        shaped_label = render_label(font=font, text=alef, color=WHITE)
 
-        assert ink_pixels(surface=label) == ink_pixels(surface=shaped)
-        ascender = font.get_sized_ascender(0)
-        descender_depth = -font.get_sized_descender(0)
-        overhang = max(
-            0, shaped_ascent - ascender, shaped.get_height() - shaped_ascent - descender_depth
-        )
-        # The ink sits as far below the label's baseline row as below the shaped baseline
-        label_baseline = ascender + overhang
-        assert (
-            label.get_bounding_rect().y - label_baseline
-            == shaped.get_bounding_rect().y - shaped_ascent
-        )
-        assert label.get_height() == ascender + descender_depth + 2 * overhang
+        assert shaped_label.get_height() == own_label.get_height()
+        assert shaped_label.get_bounding_rect().y == own_label.get_bounding_rect().y
+        assert shaped_label.get_bounding_rect().height == own_label.get_bounding_rect().height
 
     def test_without_shaping_a_label_draws_through_its_own_render(self, mocker):
         patch_shaping_capabilities(mocker=mocker, shapes_text=False)
