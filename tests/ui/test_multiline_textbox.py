@@ -712,8 +712,9 @@ def _text_box_drawn_in(*, font, text):
 def _expected_shaped_text_box(*, font, text):
     """Draw what the box should show: the shaped line, its baseline on the font's rise.
 
-    The box puts every line's baseline the font's rise (ink_extent) below the line's top; the
-    shaped line's baseline is at the shaped pygame.font font's ascent.
+    The box puts every line's baseline its rise below the line's top: the higher of the font's
+    rise (ink_extent) and the shaped pygame.font font's ascent, as the build shapes and the face
+    has Arabic glyphs; the shaped line's baseline is at that font's ascent.
 
     Returns:
         pygame.Surface: The box's background with the shaped line on it.
@@ -729,7 +730,8 @@ def _expected_shaped_text_box(*, font, text):
     shaped_ascent = pygame.font.Font(font_path, SHAPED_POINT_SIZE).get_ascent()
     expected = pygame.Surface((TEST_TEXTBOX_WIDTH, TEST_TEXTBOX_HEIGHT), pygame.SRCALPHA)
     expected.fill(TEXT_BOX_BACKGROUND)
-    line_top = TEXT_BOX_PADDING + ink_extent(font=font).rise - shaped_ascent
+    box_rise = max(ink_extent(font=font).rise, shaped_ascent)
+    line_top = TEXT_BOX_PADDING + box_rise - shaped_ascent
     expected.blit(shaped, (TEXT_BOX_PADDING, line_top))
     return expected
 
@@ -779,3 +781,87 @@ class TestMultiLineTextBoxAsksTheShapingHelperFirst:
 
         assert shaping_render.call_count == 0
         assert drawn == surface_pixels(surface=text_box.image)
+
+
+# The tallest and deepest Thai text: ฏ and ญ reach below the line, ิ and ์ stack above ฏ, ู hangs
+# below ญ
+THAI_STACKED_MARKS = 'ปฏิ์ญู'
+
+
+def _thai_font(*, font_kind, mocker, point_size):
+    """Return the fixture Thai face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    font_path = fixture_font_path(font_id='noto-sans-thai-regular')
+    if font_kind == 'freetype':
+        return pygame.freetype.Font(font_path, point_size)
+    return font_manager_pygame_font(mocker=mocker, font_path=font_path, size=point_size)
+
+
+def _ink_rows(surface):
+    """Return the rows inside the text area (COMPARED_AREA) holding any pixel but the background.
+
+    Returns:
+        list[int]: The rows, top to bottom.
+    """
+    rgb_pixels = pygame.surfarray.pixels3d(surface)
+    area = rgb_pixels[
+        COMPARED_AREA.left : COMPARED_AREA.right, COMPARED_AREA.top : COMPARED_AREA.bottom
+    ]
+    differs = (area != BACKGROUND_RGB).any(axis=2).any(axis=0)
+    rows = [COMPARED_AREA.top + int(row) for row, inked in enumerate(differs) if inked]
+    del area, rgb_pixels
+    return rows
+
+
+class TestMultiLineTextBoxStacksMarksWithoutTouching:
+    """Thai marks above and below the line: two lines never share an ink row."""
+
+    @pytest.mark.parametrize('point_size', [14, 32])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_two_lines_of_stacked_thai_marks_share_no_ink_row(self, mocker, font_kind, point_size):
+        """The drawn pixels: line one's lowest ink row is above line two's highest."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _thai_font(font_kind=font_kind, mocker=mocker, point_size=point_size)
+
+        line_one_rows = _ink_rows(_text_box_drawn_in(font=font, text=THAI_STACKED_MARKS).image)
+        # The first line blank (a blank line is skipped, keeping its height): only line two drawn
+        line_two_rows = _ink_rows(
+            _text_box_drawn_in(font=font, text=f'\n{THAI_STACKED_MARKS}').image
+        )
+
+        assert line_one_rows
+        assert line_two_rows
+        assert max(line_one_rows) < min(line_two_rows)
+
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_the_line_height_does_not_change_when_thai_is_typed(self, mocker, font_kind):
+        """A face that has Thai spaces every line for shaped lines, so typing never moves lines."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _thai_font(font_kind=font_kind, mocker=mocker, point_size=SHAPED_POINT_SIZE)
+        latin_only = _text_box_drawn_in(font=font, text='abc')
+
+        thai = _text_box_drawn_in(font=font, text=THAI_STACKED_MARKS)
+
+        assert thai._get_line_height() == latin_only._get_line_height()
+
+    def test_without_shaping_a_thai_face_is_spaced_by_its_own_ink(self, mocker):
+        """No shaping: the box's own render draws every line, so the font's extent is the line."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font = _thai_font(font_kind='freetype', mocker=mocker, point_size=SHAPED_POINT_SIZE)
+
+        text_box = _text_box_drawn_in(font=font, text=THAI_STACKED_MARKS)
+
+        assert text_box._get_line_height() == ink_extent(font=font).height
+
+    @pytest.mark.parametrize('shapes_text', [True, False])
+    def test_a_latin_face_keeps_its_line_height_when_thai_is_typed(self, mocker, shapes_text):
+        """Vera has no Thai: its box stays 17 px (Latin layouts and goldens are unchanged)."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=shapes_text)
+
+        text_box = _real_textbox(text=THAI_STACKED_MARKS)
+        text_box.update()
+
+        assert text_box._get_line_height() == 17

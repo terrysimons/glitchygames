@@ -34,7 +34,13 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
-from glitchygames.fonts.shaping import needs_shaping, shaped_line_font
+from glitchygames.fonts.shaping import (
+    SHAPING_SCRIPT_TEXT,
+    build_shapes_text,
+    needs_shaping,
+    shaped_font,
+    shaped_line_font,
+)
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
 
@@ -84,12 +90,18 @@ class GameFont(Protocol):
         ...
 
 
-# The characters ink_extent renders to find a freetype font's real rise and drop: Basic Latin,
-# Latin-1, Latin Extended-A and -B, and Latin Extended Additional (Vietnamese stacked accents)
-INK_MEASURED_TEXT = ''.join(
-    chr(code)
-    for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
-    for code in range(first, last + 1)
+# The characters ink_extent renders to find a font's real rise and drop: Basic Latin, Latin-1,
+# Latin Extended-A and -B, and Latin Extended Additional (Vietnamese stacked accents), then every
+# character of the scripts the shaping helper draws (Arabic, Devanagari, Hebrew and Thai: marks
+# above and below the line). A font lacking a script skips its characters (freetype) or draws
+# them as boxes no taller than its line (pygame.font), so a Latin font's extent is unchanged.
+INK_MEASURED_TEXT = (
+    ''.join(
+        chr(code)
+        for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
+        for code in range(first, last + 1)
+    )
+    + SHAPING_SCRIPT_TEXT
 )
 
 
@@ -114,7 +126,7 @@ def ink_extent(*, font: GameFont) -> InkExtent:
     (``get_sized_height``) and an 18-pixel glyph box, but its ink needs 17 ('A-grave' rises 14
     above the baseline, 'J' drops 3); pygame's own default font states 11 at 10 points and needs
     18. So each glyph it has in ``INK_MEASURED_TEXT`` is rendered and the highest and deepest
-    kept (about 1 to 3 ms: measure once per font, not every frame). pygame.font puts every
+    kept (about 1 to 4 ms: measure once per font, not every frame). pygame.font puts every
     render's baseline at its ascent and clips ink above it (Vera 14's 'A-grave' loses its top
     pixel), but grows a render downwards for a deeper glyph (Vera 24's '_' makes it 29 pixels,
     its stated height 28): its rise is the ascent, its drop the deepest render below it.
@@ -151,6 +163,45 @@ def ink_extent(*, font: GameFont) -> InkExtent:
         return InkExtent(rise=ascent, drop=render_height - ascent)
     message = f'no line height for a {type(font).__name__}: not a pygame.font or freetype font'
     raise TypeError(message)
+
+
+def ink_extent_with_shaped_lines(*, font: GameFont) -> InkExtent:
+    """Measure the ink of a site's lines when some of them may be drawn by the shaping helper.
+
+    A shaped line is drawn by pygame.font, of the same file and size, its baseline at that font's
+    ascent; its marks can stack above and below where the font's own glyphs reach (Thai's sara i
+    and thanthakhat over a letter). So for a freetype font with any glyph of a script the shaping
+    helper draws, on a build that shapes, the extent is the larger of the font's own and the
+    pygame.font font's, rise and drop each, whatever the text: the line height never changes
+    while a line is typed. A font without those scripts (a Latin face) keeps its own extent: a
+    line of its missing-glyph boxes is shaped, but its layout is unchanged. A pygame.font font's
+    shaped lines are drawn by a font of its own file and size, so its own extent already holds
+    them.
+
+    Args:
+        font: A pygame.font or pygame.freetype font.
+
+    Returns:
+        The rise and drop (measure once per font, as ``ink_extent``).
+
+    """
+    extent = ink_extent(font=font)
+    if not isinstance(font, pygame.freetype.Font) or not build_shapes_text():
+        return extent
+    # None per character the face lacks: a face with none of the scripts draws no shaped glyph
+    if all(metrics is None for metrics in font.get_metrics(SHAPING_SCRIPT_TEXT)):
+        return extent
+    shaping_font = shaped_font(
+        font_file=font_file_of(font=font),
+        point_size=font_point_size_of(font=font),
+        script=None,
+        direction=pygame.DIRECTION_LTR,
+    )
+    # GameFont describes pygame.font fonts too (pygame's stubs differ): FontManager's own cast
+    shaped_extent = ink_extent(font=cast('GameFont', shaping_font))
+    return InkExtent(
+        rise=max(extent.rise, shaped_extent.rise), drop=max(extent.drop, shaped_extent.drop)
+    )
 
 
 def line_height(*, font: GameFont) -> int:

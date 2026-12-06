@@ -19,7 +19,7 @@ from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
     InkExtent,
     TextFont,
-    ink_extent,
+    ink_extent_with_shaped_lines,
     level_on_line_box,
     pad_to_line_height,
     relative_font,
@@ -1156,18 +1156,21 @@ class MultiLineTextBox(BitmappySprite):
             self.dirty = 2
 
     def _ink_extent(self) -> InkExtent:
-        """Return the current font's ink extent, measured once per font.
+        """Return the current font's ink extent, with room for shaped lines, measured once per font.
 
-        Measuring renders the font's glyphs (a few milliseconds), and update() runs every frame,
-        so it is kept with the font it was measured for: a new font is measured again.
+        A line needing shaping is drawn by pygame.font (``ink_extent_with_shaped_lines``: the
+        extent covers it for a face that has such a script, whatever the text, so lines never move
+        while one is typed). Measuring renders the font's glyphs (a few milliseconds), and
+        update() runs every frame, so it is kept with the font it was measured for: a new font is
+        measured again.
 
         Returns:
-            The rise and drop of the current font's ink.
+            The rise and drop of the current font's ink and its shaped lines' ink.
 
         """
         measured = self._measured_ink_extent
         if measured is None or measured[0] is not self.font:
-            measured = (self.font, ink_extent(font=self.font))
+            measured = (self.font, ink_extent_with_shaped_lines(font=self.font))
             self._measured_ink_extent = measured
         return measured[1]
 

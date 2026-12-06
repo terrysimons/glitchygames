@@ -53,6 +53,25 @@ SHAPING_CHARACTER_PATTERN: re.Pattern[str] = re.compile(
 )
 
 
+# Every character of every SCRIPT_RANGES range of a shaped or right-to-left script, from that
+# table: ink_extent measures them, as pygame.font draws the lines holding them
+SHAPING_SCRIPT_TEXT: str = ''.join(
+    chr(code)
+    for script in sorted(SHAPED_SCRIPTS | RIGHT_TO_LEFT_SCRIPTS)
+    for first, last in SCRIPT_RANGES[script]
+    for code in range(first, last + 1)
+)
+
+
+def build_shapes_text() -> bool:
+    """Tell whether this build shapes text (the front end's probe).
+
+    Returns:
+        True when lines holding a shaped or right-to-left script take the shaping path.
+    """
+    return front_end_capabilities().shapes_text
+
+
 def needs_shaping(*, text: str) -> bool:
     """Tell whether a line takes the shaping path.
 
@@ -64,7 +83,7 @@ def needs_shaping(*, text: str) -> bool:
     """
     if SHAPING_CHARACTER_PATTERN.search(text) is None:
         return False
-    return front_end_capabilities().shapes_text
+    return build_shapes_text()
 
 
 def line_direction(*, text: str) -> int:

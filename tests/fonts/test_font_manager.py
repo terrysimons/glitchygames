@@ -49,6 +49,7 @@ from glitchygames.fonts.font_manager import (
     render_line,
 )
 from glitchygames.fonts.resolver import resolve_font_file
+from glitchygames.fonts.scripts import SCRIPT_RANGES
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
@@ -1333,13 +1334,99 @@ class TestTheThreeFontSystems:
         assert FontManager.get_font_system() == 'auto'
 
 
-# The ranges ink_extent measures: Basic Latin, Latin-1, Latin Extended-A and -B, and Latin
-# Extended Additional (Vietnamese stacked accents)
-MEASURED_TEXT = ''.join(
+# The scripts whose lines the shaping helper draws: ink_extent measures all of their characters
+SHAPING_DRAWN_SCRIPTS = ('Arab', 'Hebr', 'Deva', 'Thai')
+SHAPING_DRAWN_SCRIPT_TEXT = ''.join(
     chr(code)
-    for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
+    for script in SHAPING_DRAWN_SCRIPTS
+    for first, last in SCRIPT_RANGES[script]
     for code in range(first, last + 1)
 )
+# The ranges ink_extent measures: Basic Latin, Latin-1, Latin Extended-A and -B, and Latin
+# Extended Additional (Vietnamese stacked accents), then the shaping helper's scripts
+MEASURED_TEXT = (
+    ''.join(
+        chr(code)
+        for first, last in ((0x21, 0x7E), (0xA1, 0x24F), (0x1E00, 0x1EFF))
+        for code in range(first, last + 1)
+    )
+    + SHAPING_DRAWN_SCRIPT_TEXT
+)
+# The fixture faces of scripts with marks above and below the line, and their scripts
+STACKED_MARK_FACES = (
+    pytest.param('noto-sans-thai-regular', 'Thai', id='thai'),
+    pytest.param('noto-sans-devanagari-regular', 'Deva', id='devanagari'),
+)
+
+
+def test_the_measured_text_holds_every_character_of_the_shaping_helpers_scripts():
+    """Arabic, Hebrew, Devanagari and Thai lines are drawn by pygame.font: all are measured."""
+    from glitchygames.fonts.font_manager import INK_MEASURED_TEXT
+
+    assert set(SHAPING_DRAWN_SCRIPT_TEXT) <= set(INK_MEASURED_TEXT)
+    assert set(INK_MEASURED_TEXT) == set(MEASURED_TEXT)
+
+
+@pytest.mark.parametrize(('font_id', 'script'), STACKED_MARK_FACES)
+@pytest.mark.parametrize('point_size', [14, 24, 32])
+def test_every_glyph_of_a_stacked_mark_face_fits_its_freetype_ink_extent(
+    font_id, script, point_size
+):
+    """No Thai or Devanagari glyph (marks above and below included) reaches past the extent.
+
+    The fixture faces are script subsets with no Latin glyph, so before their own scripts were
+    measured the extent was their stated heights, which Devanagari's marks exceed.
+    """
+    from glitchygames.fonts.font_manager import ink_extent
+
+    font = pygame.freetype.Font(fixture_font_path(font_id=font_id), point_size)
+    game_font = cast('GameFont', font)
+
+    extent = ink_extent(font=game_font)
+
+    measured = 0
+    for first, last in SCRIPT_RANGES[script]:
+        for code in range(first, last + 1):
+            character = chr(code)
+            if game_font.get_metrics(character)[0] is None:
+                continue
+            measured += 1
+            ink = font.get_rect(character)
+            assert ink.y <= extent.rise, character
+            assert ink.height - ink.y <= extent.drop, character
+    assert measured > 0, 'the face must have glyphs of its script'
+
+
+@pytest.mark.parametrize(('font_id', 'script'), STACKED_MARK_FACES)
+@pytest.mark.parametrize('point_size', [14, 24, 32])
+def test_every_render_of_a_stacked_mark_face_fits_its_pygame_font_ink_extent(
+    font_id, script, point_size
+):
+    """pygame.font's extent: the ascent, and no character's render taller than its height."""
+    from glitchygames.fonts.font_manager import ink_extent
+
+    font = pygame.font.Font(fixture_font_path(font_id=font_id), point_size)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert extent.rise == font.get_ascent()
+    for first, last in SCRIPT_RANGES[script]:
+        for code in range(first, last + 1):
+            assert font.size(chr(code))[1] <= extent.height, chr(code)
+
+
+def test_ink_extent_of_vera_14_in_pygame_font_is_unchanged_by_scripts_it_lacks():
+    """pygame.font draws a missing glyph as a box: Vera's Thai boxes leave its extent as it was.
+
+    Vera 14's pygame.font extent: its ascent (13) and 'J's render, 5 below it (18 px).
+    """
+    from glitchygames.fonts.font_manager import ink_extent
+
+    font = pygame.font.Font(bundled_font_path(font_name='Vera'), 14)
+
+    extent = ink_extent(font=cast('GameFont', font))
+
+    assert (extent.rise, extent.drop, extent.height) == (13, 5, 18)
 
 
 def test_ink_extent_of_vera_14_is_measured_not_stated():
