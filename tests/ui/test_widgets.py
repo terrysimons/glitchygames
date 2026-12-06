@@ -4731,7 +4731,7 @@ def _shaped(*, font_path, text, color=WHITE):
         text=text,
         color=color,
         antialias=FontManager.antialias(),
-    )
+    ).surface
 
 
 def _transparent_text_sprite(*, text, font_kind, mocker):
@@ -4813,7 +4813,7 @@ class TestTextSpriteAsksTheShapingHelperFirst:
     def test_a_latin_line_is_drawn_as_before(self, mocker, active):
         """Latin never reaches the shaping helper and its pixels are the sprite's own render."""
         patch_shaping_capabilities(mocker=mocker, shapes_text=True)
-        shaping_render = mocker.spy(font_manager_module, 'shaped_line_font')
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
         sprite = _text_sprite(text='Hello World')
         sprite.is_active = active
 

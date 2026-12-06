@@ -36,10 +36,11 @@ from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
 from glitchygames.fonts.shaping import (
     SHAPING_SCRIPT_TEXT,
+    ShapedLine,
     build_shapes_text,
     needs_shaping,
+    render_shaped_line,
     shaped_font,
-    shaped_line_font,
 )
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
@@ -698,20 +699,6 @@ def font_point_size_of(
     raise TypeError(message)
 
 
-class ShapedLine(BaseModel):
-    """A line drawn by the shaping helper, and where its baseline is.
-
-    Attributes:
-        surface: The render: pygame.font's whole line box, transparent behind the text.
-        ascent: The rows from the render's top to its baseline (the shaped font's ascent).
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
-
-    surface: pygame.Surface
-    ascent: int
-
-
 def shaped_line(
     *, font: GameFont | TextFont, text: str, color: tuple[int, ...], antialias: bool
 ) -> ShapedLine | None:
@@ -727,19 +714,19 @@ def shaped_line(
         antialias: Whether to smooth the edges.
 
     Returns:
-        The shaped line (what ``render_shaped_line`` draws for the font's file and size), or
-        None when the line does not need shaping (or this build does not shape): the site then
-        draws it with its own render, as before.
+        The shaped line (``render_shaped_line`` for the font's file and size), or None when
+        the line does not need shaping (or this build does not shape): the site then draws it
+        with its own render, as before.
 
     """
     if not needs_shaping(text=text):
         return None
-    # The font render_shaped_line draws with: rendered here so its ascent is the same object's
-    shaping_font = shaped_line_font(
-        font_file=font_file_of(font=font), point_size=font_point_size_of(font=font), text=text
-    )
-    return ShapedLine(
-        surface=shaping_font.render(text, antialias, color), ascent=shaping_font.get_ascent()
+    return render_shaped_line(
+        font_file=font_file_of(font=font),
+        point_size=font_point_size_of(font=font),
+        text=text,
+        color=color,
+        antialias=antialias,
     )
 
 
