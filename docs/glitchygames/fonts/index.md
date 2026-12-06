@@ -171,6 +171,14 @@ A multi-line text box spaces its lines so no glyph reaches into the next line. I
 extent now covers the Arabic, Hebrew, Devanagari and Thai ranges as well. A face holding glyphs
 of a shaping script gets the larger of its own extent and the extent of the `pygame.font` font that
 draws its shaped lines, decided once per face so the line height never changes while text is typed.
+The Arabic and Hebrew presentation forms are detected as their scripts but not measured: shaping
+draws the font's own glyphs, and the forms' ink equals the base letters' on every shipped face.
+
+Measuring renders every measured glyph (about 34 ms for Noto Sans at 14 pt in `pygame.freetype`), so
+each engine context keeps one measurement per font file, size, style and font system
+(`INK_EXTENTS_SLOT`, keyed by `ink_extent_key`): every text box and later scene in the same font
+reuses it. A font with no known file (pygame's default font, a system font found by name) is
+measured each time, uncached.
 
 The bundled Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
 (the owner accepted this, 2026-12-05):

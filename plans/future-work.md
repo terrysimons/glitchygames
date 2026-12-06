@@ -2902,9 +2902,12 @@ first:**
 - Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
   `tests/fonts/test_font_capabilities.py::test_this_desktop_build_loads_woff2_and_shapes_text`
   on each Pi (it asserts both answers True, which holds for a HarfBuzz and brotli build).
-- `ink_extent` measures every character of the shaping scripts' ranges once per font and size;
-  adding the Arabic and Hebrew presentation forms (2026-12-06) raised the Noto Sans Arabic
-  fixture's cost from 1 to 3 ms to 15 to 21 ms on a desktop. Stored extents (sub-plan 5) remove it.
+- Ink extents are measured at run time, once per engine context for each font file, size, style
+  and font system (`INK_EXTENTS_SLOT`; the presentation forms are not measured: the owner,
+  2026-12-06): about 34 ms for Noto Sans at 14 pt in `pygame.freetype`, 11 ms for the Arabic
+  fixture, on a desktop, more on a Pi. Next: store the extents on disk (the catalog tool or the
+  font cache), and measure what is missing at load in sub-plan 8's loading screen, never in a
+  frame.
 - The Bitmappy binary does not bundle `src/glitchygames/audio/listening/tunes/` (read by
   `pipe_tunes.TUNES_DIRECTORY`): `--listening-pipes` in the frozen app would fail. Found by
   sub-plan 2's packaging sweep (the guard covers the engine's font files only); bundle it or say
