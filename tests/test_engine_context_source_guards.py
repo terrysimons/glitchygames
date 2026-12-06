@@ -390,6 +390,158 @@ def test_a_member_slot_without_a_check_and_a_check_without_a_slot_are_both_found
     ]
 
 
+# The engine slots tests/harness.py does not reset with ``reset_value(slot=...)``, each with how
+# its default-context value is put back between tests instead, or why it is not. A slot added
+# without a harness reset or a row here fails the test below (the gap that let
+# SYSTEM_FONT_FALLBACKS_SLOT leak a failed system font from one test into the next, 2026-12-06).
+HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
+    'glitchygames.audio.live.live_streams': (
+        'open: not reset; the harness checks at teardown that no live stream holds a queued '
+        'sound or is left unreleased (check_every_queued_sound_is_held_by_a_live_stream)'
+    ),
+    'glitchygames.audio.route.audio_route': 'open: not reset by the harness (2026-12-06 audit)',
+    'glitchygames.audio.voices.inner_channels': (
+        'open: not reset by the harness; only an inner context takes inner channels'
+    ),
+    'glitchygames.audio.waves.registry': 'open: not reset by the harness (2026-12-06 audit)',
+    'glitchygames.backgrounds.default_pattern': (
+        'set back to the canvas pattern by set_active_default_background_pattern (autouse)'
+    ),
+    'glitchygames.game_frames.clock': 'open: not reset by the harness (2026-12-06 audit)',
+    'glitchygames.input.state.current_input': (
+        'set back to idle input by reset_current_input (reset_engine_sources)'
+    ),
+    'glitchygames.pixel_snap.default_mode': (
+        'set back to NEAREST_HALF_UP by set_active_default_snap_mode (reset_default_snap_mode)'
+    ),
+    'glitchygames.recording.internal_posts': (
+        'emptied in place by reset_internal_post_tracking (reset_engine_sources)'
+    ),
+    'glitchygames.recording.private_event_queue': (
+        'open: not reset by the harness; only an inner context enables its private queue'
+    ),
+    'glitchygames.render_target.target': 'open: not reset by the harness (2026-12-06 audit)',
+    'glitchygames.scenes.scene.scene_managers': (
+        'emptied in place by SceneManager._reset() (_reset_all_singleton_instances)'
+    ),
+    'glitchygames.sources.registry': (
+        'emptied in place by sources.reset_sources() (reset_engine_sources)'
+    ),
+}
+
+HARNESS_PATH = PROJECT_ROOT / 'tests' / 'harness.py'
+
+
+def slot_variables_in_source(*, source_path: Path) -> dict[str, str]:
+    """Return the module-level name each ContextSlot of a file is bound to, and the slot's name.
+
+    Args:
+        source_path: A Python file.
+
+    Returns:
+        The bound name (``INK_EXTENTS_SLOT``) to the slot's name.
+
+    """
+    variables: dict[str, str] = {}
+    for node in ast.parse(source_path.read_text(encoding='utf-8')).body:
+        match node:
+            case ast.Assign(targets=[ast.Name(id=bound_name)], value=ast.Call() as call) | (
+                ast.AnnAssign(target=ast.Name(id=bound_name), value=ast.Call() as call)
+            ) if called_name(call) == 'ContextSlot':
+                # A literal name= is enforced by declared_slot_names_in_source's guard
+                variables[bound_name] = next(
+                    keyword.value.value
+                    for keyword in call.keywords
+                    if keyword.arg == 'name'
+                    and isinstance(keyword.value, ast.Constant)
+                    and isinstance(keyword.value.value, str)
+                )
+            case _:
+                pass
+    return variables
+
+
+def engine_slot_variables_declared(*, project_root: str) -> dict[str, str]:
+    """Return every engine slot's module-level name and slot name (a child-process scan).
+
+    Args:
+        project_root: The workspace.
+
+    Returns:
+        The bound name to the slot's name.
+
+    Raises:
+        ValueError: Two engine modules bind a slot to the same name, which would make a
+            harness reset by that name ambiguous.
+
+    """
+    variables: dict[str, str] = {}
+    for path in sorted((Path(project_root) / ENGINE_DIRECTORY).rglob('*.py')):
+        for bound_name, slot_name in slot_variables_in_source(source_path=path).items():
+            if bound_name in variables:
+                message = f'{path}: {bound_name} also names {variables[bound_name]!r}'
+                raise ValueError(message)
+            variables[bound_name] = slot_name
+    return variables
+
+
+def harness_reset_slot_variables(*, source_path: Path) -> set[str]:
+    """Return the names of the slots a file resets with ``reset_value(slot=NAME)``.
+
+    Args:
+        source_path: The harness.
+
+    Returns:
+        The last part of each ``slot=`` argument (``randomness.ENGINE_RANDOM_STATE_SLOT`` gives
+        ``ENGINE_RANDOM_STATE_SLOT``).
+
+    """
+    names: set[str] = set()
+    for node in ast.walk(ast.parse(source_path.read_text(encoding='utf-8'))):
+        if not (isinstance(node, ast.Call) and called_name(node) == 'reset_value'):
+            continue
+        for keyword in node.keywords:
+            match keyword:
+                case ast.keyword(arg='slot', value=ast.Name(id=name) | ast.Attribute(attr=name)):
+                    names.add(name)
+                case _:
+                    pass
+    return names
+
+
+def test_every_engine_slot_is_reset_by_the_harness_or_exempt():
+    """Each engine slot's default-context value is reset between tests, or listed with a reason.
+
+    A slot the harness leaves alone carries one test's value into the next (a remembered failed
+    system font made a later test's font skip its SysFont). The rows must name exactly the slots
+    without a harness reset: none stale, none missing.
+    """
+    declared = scan_in_child(
+        scan=engine_slot_variables_declared, arguments={'project_root': str(PROJECT_ROOT)}
+    )
+    reset_variables = harness_reset_slot_variables(source_path=HARNESS_PATH)
+    reset_slot_names = {declared[name] for name in reset_variables if name in declared}
+
+    assert set(declared.values()) == engine_slot_names()
+    assert sorted(reset_slot_names & set(HARNESS_RESET_EXEMPT_SLOTS)) == []
+    assert sorted(engine_slot_names() - reset_slot_names - set(HARNESS_RESET_EXEMPT_SLOTS)) == []
+    assert sorted(set(HARNESS_RESET_EXEMPT_SLOTS) - engine_slot_names()) == []
+
+
+def test_the_harness_reset_scan_finds_a_missing_reset(tmp_path):
+    """Not a vacuous pass: a harness that forgets one slot's reset leaves that slot unreset."""
+    harness_text = HARNESS_PATH.read_text(encoding='utf-8')
+    reset_line = '    default_context().reset_value(slot=SYSTEM_FONT_FALLBACKS_SLOT)\n'
+    assert harness_text.count(reset_line) == 1
+    planted_harness = tmp_path / 'harness.py'
+    planted_harness.write_text(harness_text.replace(reset_line, ''), encoding='utf-8')
+
+    assert 'SYSTEM_FONT_FALLBACKS_SLOT' in harness_reset_slot_variables(source_path=HARNESS_PATH)
+    assert 'SYSTEM_FONT_FALLBACKS_SLOT' not in harness_reset_slot_variables(
+        source_path=planted_harness
+    )
+
+
 def test_the_slot_scan_agrees_with_the_slots_declared_at_run_time():
     """The scan misses no slot: every engine slot declared at run time is in it."""
     declared_engine_slot_names = {

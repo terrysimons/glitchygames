@@ -901,7 +901,7 @@ class TestBundledTextHelpers:
     ):
         """Gap: under --font-bold a site asking bold=False got Vera emboldened by SDL_ttf."""
         mocker.patch.dict(FontManager.OPTIONS, font_options)
-        loader = mocker.spy(FontManager, 'pygame_font')
+        loader = mocker.spy(FontManager, 'text_font')
         font = bundled_font(bold=bold, size=20)
         wanted = bold or font_options.get('font_bold', False)
         face = (
@@ -920,7 +920,7 @@ class TestBundledTextHelpers:
 
     def test_a_system_font_name_is_asked_bold_through_the_style(self, mocker, fake_system_fonts):
         mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
-        spy = mocker.spy(FontManager, 'pygame_font')
+        spy = mocker.spy(FontManager, 'text_font')
 
         bundled_font(bold=True, size=20)
 
@@ -1207,7 +1207,7 @@ class TestTextFontCalls:
 
     def test_a_system_font_not_asked_bold_is_not_made_bold(self, mocker, fake_system_fonts):
         mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
-        loader = mocker.spy(FontManager, 'pygame_font')
+        loader = mocker.spy(FontManager, 'text_font')
 
         bundled_font(bold=False, size=20)
 
@@ -1853,6 +1853,39 @@ class TestGamePackageScope:
             if entry_point == 'font':
                 return font_file_of(font=FontManager.font(font_config))
             return font_file_of(font=FontManager.pygame_font(font_config))
+
+        def drawn_file_outside() -> Path | None:
+            with EngineContext(name='other-game').active():
+                return drawn_file()
+
+        if game_first:
+            inside, outside = drawn_file(), drawn_file_outside()
+        else:
+            outside = drawn_file_outside()
+            inside = drawn_file()
+
+        assert inside == game_vera
+        assert outside == DEFAULT_FONT_FILE
+
+    @pytest.mark.usefixtures('game_scene')
+    @pytest.mark.parametrize('game_first', [True, False], ids=['game-first', 'no-game-first'])
+    def test_a_freetype_failure_drawn_with_pygame_is_keyed_on_each_games_file(
+        self, mocker, game_first
+    ):
+        """Under --font-system freetype, a freetype font raising OSError is drawn by pygame.font.
+
+        get_font's fallback: the TextFont then draws with the pygame.font font, whose system
+        font also failed, so it is this game's ``vera``. Keyed on the file the freetype path
+        expected (none: a system name), every game would get the first game's TextFont.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=OSError('unreadable font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=FileNotFoundError('no font'))
+        game_vera = required(bundled_font_path(font_name='vera'), what='the game vera file')
+
+        def drawn_file() -> Path | None:
+            FontManager.set_font_system(font_system='freetype')
+            font_config = {'font_name': 'NoSuchFace', 'font_size': 16}
+            return font_file_of(font=FontManager.text_font(font_config=font_config))
 
         def drawn_file_outside() -> Path | None:
             with EngineContext(name='other-game').active():

@@ -79,6 +79,7 @@ from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
     INK_EXTENTS_SLOT,
     RESOLVED_FONT_PATHS_SLOT,
+    SYSTEM_FONT_FALLBACKS_SLOT,
 )
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
 from glitchygames.input.state import reset_current_input
@@ -479,6 +480,7 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=RESOLVED_FONT_PATHS_SLOT)
     default_context().reset_value(slot=SHAPED_FONTS_SLOT)
     default_context().reset_value(slot=INK_EXTENTS_SLOT)
+    default_context().reset_value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()
