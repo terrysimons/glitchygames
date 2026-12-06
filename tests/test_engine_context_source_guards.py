@@ -396,18 +396,18 @@ def test_a_member_slot_without_a_check_and_a_check_without_a_slot_are_both_found
 # SYSTEM_FONT_FALLBACKS_SLOT leak a failed system font from one test into the next, 2026-12-06).
 HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
     'glitchygames.audio.live.live_streams': (
-        'open: not reset; the harness checks at teardown that no live stream holds a queued '
-        'sound or is left unreleased (check_every_queued_sound_is_held_by_a_live_stream)'
+        'kept: the evidence the end-of-test check reads (end_of_test_sound_problems); it holds '
+        'streams weakly and its unreleased reports are taken, so emptied, by that check every '
+        'test; a reset before the check could drop a report it should see'
     ),
-    'glitchygames.audio.route.audio_route': 'open: not reset by the harness (2026-12-06 audit)',
     'glitchygames.audio.voices.inner_channels': (
-        'open: not reset by the harness; only an inner context takes inner channels'
+        'never written in the default context: only an inner context takes inner channels '
+        '(is_inner_context() guards both callers, and the harness resets the render target '
+        'that decides it) or a heard set (InnerGame, inside its own context)'
     ),
-    'glitchygames.audio.waves.registry': 'open: not reset by the harness (2026-12-06 audit)',
     'glitchygames.backgrounds.default_pattern': (
         'set back to the canvas pattern by set_active_default_background_pattern (autouse)'
     ),
-    'glitchygames.game_frames.clock': 'open: not reset by the harness (2026-12-06 audit)',
     'glitchygames.input.state.current_input': (
         'set back to idle input by reset_current_input (reset_engine_sources)'
     ),
@@ -418,9 +418,9 @@ HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
         'emptied in place by reset_internal_post_tracking (reset_engine_sources)'
     ),
     'glitchygames.recording.private_event_queue': (
-        'open: not reset by the harness; only an inner context enables its private queue'
+        'never written in the default context: only InnerGame enables a private queue, inside '
+        'its own context, and a disabled queue is never appended to'
     ),
-    'glitchygames.render_target.target': 'open: not reset by the harness (2026-12-06 audit)',
     'glitchygames.scenes.scene.scene_managers': (
         'emptied in place by SceneManager._reset() (_reset_all_singleton_instances)'
     ),

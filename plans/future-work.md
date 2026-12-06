@@ -2902,11 +2902,13 @@ first:**
   row's guard docstring, `tests/test_shared_font_cache_guard.py`) is never read or written:
   find why it exists (`git log -S RENDER_CACHE`), then remove it or give it its use. Found in
   the Vera-fallback fix's sweep (2026-12-06); not removed there.
-- Seven engine slots are not reset by the test harness between tests (live streams, audio
-  route, inner channels, wave registry, game-frame clock, private event queue, render
-  target): each is a row of `HARNESS_RESET_EXEMPT_SLOTS`
-  (`tests/test_engine_context_source_guards.py`) marked open. Decide per slot: a harness
-  reset, or a reason it needs none.
+- **Done (2026-12-06):** the seven engine slots the test harness did not reset. Four now
+  are (audio route, wave registry, game-frame clock, render target; each with a test that a
+  value one test leaves is gone in the next, proven to fail without the reset). Three stay
+  unreset, with their reasons in `HARNESS_RESET_EXEMPT_SLOTS`
+  (`tests/test_engine_context_source_guards.py`): live streams (the evidence the
+  end-of-test sound check reads and empties), inner channels and the private event queue
+  (never written in the default context).
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,

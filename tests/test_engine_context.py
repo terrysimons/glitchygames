@@ -148,6 +148,7 @@ from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
+from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.input.test_input_state import snapshot_with
@@ -1621,3 +1622,14 @@ def test_two_contexts_hold_two_games_worth_of_state_without_leaking():
     assert frame_clock_seconds() == default_clock
     assert engine_random_seed() == default_seed
     assert current_input() is IDLE_INPUT
+
+
+def test_the_game_frames_one_test_counts_are_not_counted_in_the_next_test():
+    """The harness starts each test before any game frame (glitchygames.game_frames)."""
+    game_frame_clock().begin_frame(logic_scene=None)
+    assert game_frame_clock().game_frames_begun == 1
+
+    harness._reset_all_singleton_instances()
+
+    assert game_frame_clock().game_frames_begun == 0
+    assert game_frame_clock().shown_game_frame is None
