@@ -21,6 +21,7 @@ from tests.fonts.catalog_checks import file_problems
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -186,3 +187,47 @@ def test_probe_files_have_a_glyph_for_every_probe_character(font_id: str):
 
     missing = [character for character in PROBE_TEXT if font.get_metrics(character)[0] is None]
     assert missing == []
+
+
+PROBE_ENTRY_WITHOUT_BUNDLED_FILE = """
+[[font]]
+id = "probe-remote"
+family = "Probe Remote"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = []
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "b7e8ec7356218c55c66634d08cf43e4d343066c8bde7eb41640bbd650bc5a73c"
+bytes = 4536
+
+[[font.files.sources]]
+kind = "github"
+repository = "example/probe"
+tag = "v1"
+asset = "probe.ttf"
+"""
+
+
+def test_an_unknown_probe_id_raises_naming_the_id():
+    """The probe catalog has no such entry: a ValueError names the id."""
+    with pytest.raises(ValueError, match='probe-nonexistent'):
+        probe_file_path(font_id='probe-nonexistent')
+
+
+def test_a_probe_entry_with_no_bundled_file_raises_naming_the_id(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """An entry whose files have no bundled source: a ValueError names the id."""
+    catalog_path = tmp_path / 'catalog.toml'
+    catalog_path.write_text(PROBE_ENTRY_WITHOUT_BUNDLED_FILE)
+    mocker.patch('glitchygames.fonts.capabilities.PROBE_CATALOG_PATH', catalog_path)
+
+    with pytest.raises(ValueError, match='probe-remote'):
+        probe_file_path(font_id='probe-remote')

@@ -18,6 +18,7 @@ from glitchygames.fonts.shaping import (
     needs_shaping,
     render_shaped_line,
     shaped_font,
+    shaping_script,
 )
 from tests.fonts.font_fixtures import fixture_font_path
 
@@ -305,3 +306,14 @@ def test_antialias_off_draws_no_blended_edge_pixels(shaping_build: None):
 
     assert _alpha_values(surface=hard) <= {0, 255}
     assert len(_alpha_values(surface=smooth)) > 2
+
+
+@pytest.mark.parametrize(
+    ('text', 'expected'),
+    [('سلام', 'Arab'), ('שלום', 'Hebr'), ('Hi سلام', 'Arab'), ('Hello', None), ('', None)],
+)
+def test_shaping_script_gives_the_first_shaped_or_right_to_left_script(
+    text: str, expected: str | None
+):
+    """Arabic and Hebrew name their script, a mixed line the first one, Latin gives None."""
+    assert shaping_script(text=text) == expected

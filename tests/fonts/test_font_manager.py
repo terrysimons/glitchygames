@@ -1958,6 +1958,10 @@ def _shaped(*, font_path: Path | None, text: str) -> pygame.Surface:
     )
 
 
+class NotAFont:
+    """A declared test double: an object that is no pygame.font, freetype or TextFont font."""
+
+
 class TestTheFontsFileAndSize:
     """font_file_of and font_point_size_of: what the shaping helper is given for a font."""
 
@@ -1976,6 +1980,13 @@ class TestTheFontsFileAndSize:
 
     def test_a_pygame_font_of_no_known_file_gives_none(self):
         assert font_file_of(font=cast('GameFont', pygame.font.Font(None, 14))) is None
+
+    def test_a_font_of_an_unknown_type_gives_no_file(self):
+        assert font_file_of(font=cast('GameFont', NotAFont())) is None
+
+    def test_a_font_of_an_unknown_type_has_no_point_size(self):
+        with pytest.raises(TypeError, match='NotAFont'):
+            font_point_size_of(font=cast('GameFont', NotAFont()))
 
     @pytest.mark.parametrize('font_system', ['auto', 'pygame', 'freetype'])
     def test_a_text_font_gives_its_fonts_file_and_size(self, font_system, mocker):
