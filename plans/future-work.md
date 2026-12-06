@@ -2930,8 +2930,9 @@ messages, by the sound cache (each game's folder, `scenes/scene.py`) and by the 
 direction: the engine and everything outside the game reach it only through a wrapped proxy game
 object owned by the game host (`host.py`), and the real game is stored in a name-mangled dunder
 attribute so a direct reference is hard to get. This fits the host's purpose (an outer layer acting
-on the game without the game knowing: plans/2026-10-23-game-host-and-browser-runner.md). Open,
-for its plan: why the real game must be hard to reach (the game unable to tamper with its wrapper,
-or every outside access, AI input and injection included, seen by the wrapper), which decides
-whether a dunder is enough or the proxy controls access more strictly; and every reader moving to
-the proxy together (the engine's, the sound cache's and fonts', which stay in agreement).
+on the game without the game knowing: plans/2026-10-23-game-host-and-browser-runner.md). Why (the
+owner, 2026-12-05): the wrapper must be in every call, so every access goes through the wrapper,
+which proxies to the game; the dunder makes bypassing it hard. Open, for its plan: how the proxy
+forwards (explicit members or a general forwarder) and how a test proves no reader bypasses it (a
+guard like tests/test_engine_doors.py); every reader moves to the proxy together (the engine's, the
+sound cache's and fonts', which stay in agreement).
