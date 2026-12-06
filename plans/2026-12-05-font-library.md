@@ -176,8 +176,8 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### 5. The resolver and rendering (which font draws which text)
 
-- Lookup order for a font name: the game's own fonts (files it ships, declared in its
-  `[tool.glitchygames] fonts` table) → the cache → the bundled core → a fetch (where allowed) →
+- Lookup order for a font name: the game's own fonts (files it ships, cataloged in
+  `<game package>/fonts/catalog.toml`, the engine catalog's schema) → the cache → the bundled core → a fetch (where allowed) →
   the fallback chain. A failure at any step is logged once with the file and reason and falls
   through; text always draws.
 - Fallback chain by role and script: the core face for the role if it covers the script, then
@@ -193,9 +193,13 @@ Probed once per process from the running build, never assumed from the platform 
   by the catalog tool and stored in its catalog entry, so the engine reads it instead of
   measuring at run time (a CJK face has tens of thousands of glyphs). The catalog test re-measures
   every face in full and compares, marked as a slow test if it needs to be (the designer's call).
+  Stored from sub-plan 2 (per-script measuring) on; the core's Latin faces are measured at run
+  time until then.
   A text box spaces its lines by the largest extent among the fonts it may draw with.
-- A game declares the fonts it uses (ids, or role plus scripts) in `[tool.glitchygames] fonts`,
-  so tools and builds know them without running the game.
+- A game declares the engine fonts it uses on its scene class, `FONTS` (catalog ids), as it
+  declares `SOUNDS`, so tools and builds read them from the class without running the game. Not
+  `[tool.glitchygames]`: that table is the repository's settings and is not in a game's wheel
+  (sub-plan 1's ruling, 2026-12-05). `FONTS` arrives in sub-plan 3, the first code that needs it.
 
 ### The loading screen (the wrapper game)
 
@@ -265,7 +269,7 @@ confirms each source still answers with the pinned bytes (the designer's call).
 
 Each gets its own implementation plan, linking back here; ordered by what they unblock.
 
-1. **Catalog, cache and bundled core**: the manifest and its schema and tests (hashes, character
+1. **Catalog, cache and bundled core** (plan: `plans/2026-12-05-font-library-1-catalog-cache-core.md`): the manifest and its schema and tests (hashes, character
    maps, licenses), the cache with its copy-if-missing-or-modified rule, the core faces shipped,
    and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
    offline at once.
