@@ -115,15 +115,24 @@ def test_core_face_loads_and_renders_in_both_renderers(font_id: str):
 
     pygame.font.init()
     pygame.freetype.init()
-    surface = pygame.font.Font(str(bundled_path), CORE_FONT_POINT_SIZE).render(
-        'Hamburgefonts', antialias=True, color=(255, 255, 255)
-    )
-    freetype_surface, _ = pygame.freetype.Font(str(bundled_path), CORE_FONT_POINT_SIZE).render(
-        'Hamburgefonts', (255, 255, 255)
-    )
+    font = pygame.font.Font(str(bundled_path), CORE_FONT_POINT_SIZE)
+    freetype_font = pygame.freetype.Font(str(bundled_path), CORE_FONT_POINT_SIZE)
+    white = (255, 255, 255)
 
-    assert surface.get_width() > 0
-    assert freetype_surface.get_width() > 0
+    def render_with_font(text: str) -> pygame.Surface:
+        return font.render(text, antialias=True, color=white)
+
+    def render_with_freetype(text: str) -> pygame.Surface:
+        return freetype_font.render(text, white)[0]
+
+    for render in (render_with_font, render_with_freetype):
+        letters = render('Hamburgefonts')
+        digits = render('Quick 7 fox 42')
+
+        # Drawn ink, not a blank line; and different text draws differently (not one notdef box).
+        assert pygame.mask.from_surface(letters).count() > 0
+        assert pygame.mask.from_surface(digits).count() > 0
+        assert pygame.image.tobytes(letters, 'RGBA') != pygame.image.tobytes(digits, 'RGBA')
 
 
 def test_entry_lookup_ignores_case():
