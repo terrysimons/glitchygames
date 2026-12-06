@@ -66,16 +66,15 @@ SHAPING_CHARACTER_PATTERN: re.Pattern[str] = re.compile(
     f'[{character_ranges(scripts=_SHAPING_SCRIPTS)}]'
 )
 
-_RIGHT_TO_LEFT_RANGES = character_ranges(scripts=RIGHT_TO_LEFT_SCRIPTS)
 _LEFT_TO_RIGHT_LETTER = re.compile(
     f'[{character_ranges(scripts=set(SCRIPT_RANGES) - RIGHT_TO_LEFT_SCRIPTS)}]'
 )
-_RIGHT_TO_LEFT_LETTER = re.compile(f'[{_RIGHT_TO_LEFT_RANGES}]')
+_RIGHT_TO_LEFT_LETTER = re.compile(f'[{character_ranges(scripts=RIGHT_TO_LEFT_SCRIPTS)}]')
 # A right-to-left run of a left-to-right line: right-to-left letters, and whatever is not a
 # letter of any script between two of them
 _RIGHT_TO_LEFT_RUN = re.compile(
-    f'[{_RIGHT_TO_LEFT_RANGES}]'
-    f'(?:[^{character_ranges(scripts=SCRIPT_RANGES)}]*[{_RIGHT_TO_LEFT_RANGES}])*'
+    f'{_RIGHT_TO_LEFT_LETTER.pattern}'
+    f'(?:[^{character_ranges(scripts=SCRIPT_RANGES)}]*{_RIGHT_TO_LEFT_LETTER.pattern})*'
 )
 # A number inside a right-to-left run: decimal digits (European, Arabic-Indic and the rest),
 # single separators between them (. , and the Arabic decimal and thousands separators)
