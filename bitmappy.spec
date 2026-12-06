@@ -42,6 +42,9 @@ a = Analysis(
         # PyInstaller collects no data files by itself
         ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts'),
         ('src/glitchygames/fonts/core', 'glitchygames/fonts/core'),
+        # The capability probe — capabilities.py reads probe/catalog.toml beside itself and the
+        # probe faces it lists; every font resolution runs the probe
+        ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe'),
         # Color palettes — palette.py resolves via Path(__file__).parent / 'resources'
         ('src/glitchygames/color/resources', 'glitchygames/color/resources'),
         # Editor assets — eraser.toml, raspberry.toml, icons

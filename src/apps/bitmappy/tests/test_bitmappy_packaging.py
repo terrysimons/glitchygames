@@ -9,6 +9,9 @@ import pytest
 
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR
+from glitchygames.fonts.capabilities import PROBE_CATALOG_PATH
+from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, load_catalog
+from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 
 # src/apps/bitmappy/tests/ -> the repository root, which holds bitmappy.spec and the paths it names
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -154,3 +157,100 @@ def test_spec_names_only_hook_directories_that_exist():
     )
 
     assert all((PROJECT_ROOT / hook_path).is_dir() for hook_path in hook_paths)
+
+
+def _engine_font_data_files() -> list[Path]:
+    """Return every engine font data file read at run time.
+
+    The probe catalog and its files (every font resolution runs the probe), the engine catalog
+    and each bundled core face, each catalog's license texts, and the bundled Vera folder.
+
+    Returns:
+        list[Path]: The files, resolved.
+
+    """
+    files: list[Path] = [
+        BUNDLED_FONT_DIRECTORY / name.name for name in BUNDLED_FONT_DIRECTORY.iterdir()
+    ]
+    for catalog_path in (PROBE_CATALOG_PATH, ENGINE_CATALOG_PATH):
+        catalog = load_catalog(path=catalog_path)
+        files.append(catalog_path)
+        for entry in catalog.fonts:
+            if not entry.license.text.startswith('https://'):
+                files.append(catalog.directory / entry.license.text)
+            files.extend(
+                bundled_path
+                for font_file in entry.files
+                if (bundled_path := catalog.bundled_path(file=font_file)) is not None
+            )
+    return [path.resolve() for path in files]
+
+
+def _bundled_files(*, datas: list[tuple[str, str]]) -> dict[PurePosixPath, Path]:
+    """Expand datas pairs into the files the bundle holds, as PyInstaller copies them.
+
+    A directory source puts each file under it at destination/<path under the source>; a file
+    source puts the file at destination/<its name>.
+
+    Returns:
+        dict[PurePosixPath, Path]: Each path in the bundle to its source file, resolved.
+
+    """
+    bundled: dict[PurePosixPath, Path] = {}
+    for source, destination in datas:
+        source_path = PROJECT_ROOT / source
+        if source_path.is_dir():
+            for file in source_path.rglob('*'):
+                if file.is_file():
+                    bundle_path = (
+                        PurePosixPath(destination) / file.relative_to(source_path).as_posix()
+                    )
+                    bundled[bundle_path] = file.resolve()
+        else:
+            bundled[PurePosixPath(destination) / source_path.name] = source_path.resolve()
+    return bundled
+
+
+def _unpackaged_files(*, files: list[Path], datas: list[tuple[str, str]]) -> list[str]:
+    """Return the engine files the bundle does not hold where the frozen engine reads them.
+
+    A bundled glitchygames module's __file__ is under _MEIPASS at glitchygames/, so a file at
+    src/glitchygames/<rest> is read from <_MEIPASS>/glitchygames/<rest>.
+
+    Returns:
+        list[str]: The missing files, as paths in the bundle.
+
+    """
+    source_root = (PROJECT_ROOT / 'src').resolve()
+    bundled = _bundled_files(datas=datas)
+    return [
+        bundle_path.as_posix()
+        for file in files
+        if bundled.get(bundle_path := PurePosixPath(file.relative_to(source_root).as_posix()))
+        != file
+    ]
+
+
+def test_an_unpackaged_engine_file_is_reported():
+    """The check names an unbundled file, and accepts one a folder or a file pair bundles."""
+    probe_folder = BUNDLED_FONT_DIRECTORY.parent / 'probe'
+    files = [(probe_folder / 'catalog.toml').resolve(), ENGINE_CATALOG_PATH.resolve()]
+    file_pair = ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts')
+    folder_pair = ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe')
+
+    assert _unpackaged_files(files=files, datas=[file_pair]) == [
+        'glitchygames/fonts/probe/catalog.toml'
+    ]
+    assert _unpackaged_files(files=files, datas=[file_pair, folder_pair]) == []
+
+
+def test_the_spec_bundles_every_engine_font_file_read_at_run_time():
+    """The frozen app holds the probe, the catalogs, every core face and license, and Vera.
+
+    Every font resolution runs the capability probe, which reads probe/catalog.toml and its
+    files: without them the frozen app's bundled fonts fail and shaped lines crash.
+    """
+    files = _engine_font_data_files()
+
+    assert PROBE_CATALOG_PATH.resolve() in files
+    assert _unpackaged_files(files=files, datas=_spec_datas()) == []
