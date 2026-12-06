@@ -17,7 +17,7 @@ from glitchygames.events import (
     UnhandledEventError,
 )
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import bundled_font_path
+from glitchygames.fonts.font_manager import bundled_font_path, font_cache_key
 from glitchygames.scenes import Scene
 from tests.harness import imported_engine_directory
 
@@ -339,9 +339,10 @@ def cache_key(*, font_name: str, font_size: int) -> str:
         The key (a pygame.font font's is this with a 'pygame_' prefix).
 
     """
-    key = FontManager.font_settings({'font_name': font_name, 'font_size': font_size}).cache_key
-    font_path = bundled_font_path(font_name=font_name)
-    return key if font_path is None else f'{key}@{font_path}'
+    settings = FontManager.font_settings({'font_name': font_name, 'font_size': font_size})
+    return font_cache_key(
+        prefix='', settings=settings, font_path=bundled_font_path(font_name=font_name)
+    )
 
 
 class TestFontManagerCoverage:

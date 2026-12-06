@@ -336,13 +336,13 @@ def _default_font_path() -> Path:
     return required(bundled_font_path(font_name='vera'), what='the bundled Vera font file')
 
 
-def _font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | None) -> str:
+def font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | None) -> str:
     """Return the key of a font in ``FontManager._font_cache``.
 
     The cache is process-wide and a game's catalog can change which file a name means, so a font
-    resolved to a file is keyed on that file's path as well as its settings: two games (or one
-    game after its catalog changed) never share a font of different files. A name that resolved
-    to no file (a system font) keeps its settings-only key.
+    resolved to a file is keyed on that file's path as well as its settings: two games (or two
+    engine contexts, each resolving a name afresh) never share a font of different files. A name
+    that resolved to no file (a system font) keeps its settings-only key.
 
     Args:
         prefix: The font system's prefix (``''``, ``'pygame_'`` or ``'text_<system>_'``).
@@ -1027,7 +1027,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """
         settings = cls.font_settings(font_config)
         font_path = bundled_font_path(font_name=settings.name)
-        cache_key = _font_cache_key(prefix='', settings=settings, font_path=font_path)
+        cache_key = font_cache_key(prefix='', settings=settings, font_path=font_path)
 
         # Check cache first
         if cache_key in FontManager._font_cache:
@@ -1092,7 +1092,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """
         settings = cls.font_settings(font_config)
         font_path = bundled_font_path(font_name=settings.name)
-        cache_key = _font_cache_key(prefix='pygame_', settings=settings, font_path=font_path)
+        cache_key = font_cache_key(prefix='pygame_', settings=settings, font_path=font_path)
 
         # Check cache first
         if cache_key in FontManager._font_cache:
@@ -1147,7 +1147,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """
         settings = cls.font_settings(font_config)
         font_system = _font_options().get('font_system', FONT_SYSTEM_AUTO)
-        cache_key = _font_cache_key(
+        cache_key = font_cache_key(
             prefix=f'text_{font_system}_',
             settings=settings,
             font_path=bundled_font_path(font_name=settings.name),
