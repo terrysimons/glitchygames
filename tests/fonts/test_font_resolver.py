@@ -187,6 +187,24 @@ def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, 
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
+def test_a_probe_failure_is_not_blamed_on_the_games_font(
+    game_package: str, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
+):
+    """A capability probe that cannot run (its file missing) propagates as the engine's failure.
+
+    The probe belongs to the engine, not the game: no "Game ... font failed" warning is logged.
+    """
+    mocker.patch.object(
+        resolver, 'front_end_capabilities', side_effect=FileNotFoundError('probe/catalog.toml')
+    )
+    caplog.clear()
+
+    with pytest.raises(FileNotFoundError, match='probe'):
+        resolve_font_file(font_name='vera', game_package=game_package)
+
+    assert [record for record in caplog.records if record.levelname == 'WARNING'] == []
+
+
 def test_engine_corruption_propagates(monkeypatch: pytest.MonkeyPatch):
     """A broken engine install is not hidden."""
 
@@ -272,7 +290,6 @@ path = "probe.woff2"
 @pytest.mark.parametrize(('loads_woff2', 'expected_suffix'), [(True, '.woff2'), (False, '.ttf')])
 def test_woff2_is_preferred_only_where_it_loads(
     tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
     mocker: MockerFixture,
     *,
     loads_woff2: bool,
@@ -294,7 +311,7 @@ def test_woff2_is_preferred_only_where_it_loads(
         encoding='utf-8',
     )
     catalog = load_catalog(path=tmp_path / 'catalog.toml')
-    monkeypatch.setattr(resolver, 'engine_catalog', lambda: catalog)
+    mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
     mocker.patch(
         'glitchygames.fonts.resolver.front_end_capabilities',
         return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),

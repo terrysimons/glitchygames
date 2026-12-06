@@ -32,7 +32,7 @@ log: logging.Logger = logging.getLogger('game.fonts')
 GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
 # Formats tried, in order, when the front end cannot load WOFF2; ``preferred_formats`` adds WOFF2
 # first where it can
-FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+_FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
 
 
 def preferred_formats() -> tuple[str, ...]:
@@ -43,8 +43,8 @@ def preferred_formats() -> tuple[str, ...]:
             loads it, then ttf, otf, woff. WOFF2 is never listed where it does not load.
     """
     if front_end_capabilities().loads_woff2:
-        return ('woff2', *FORMATS_WITHOUT_WOFF2)
-    return FORMATS_WITHOUT_WOFF2
+        return ('woff2', *_FORMATS_WITHOUT_WOFF2)
+    return _FORMATS_WITHOUT_WOFF2
 
 
 def game_catalog(*, game_package: str | None) -> FontCatalog | None:
@@ -79,14 +79,16 @@ def game_catalog(*, game_package: str | None) -> FontCatalog | None:
     return load_catalog(path=Path(str(resource)))
 
 
-def _first_usable_path(*, catalog: FontCatalog, entry: FontEntry) -> Path | None:
-    """Find the first file of an entry, in ``preferred_formats()`` order, that has a path.
+def _first_usable_path(
+    *, catalog: FontCatalog, entry: FontEntry, formats: tuple[str, ...]
+) -> Path | None:
+    """Find the first file of an entry, in the given format order, that has a path.
 
     Returns:
         Path | None: The verified path, or None when no file has one.
     """
     root = font_cache_root()
-    for file_format in preferred_formats():
+    for file_format in formats:
         for file in entry.files:
             if file.format != file_format:
                 continue
@@ -99,29 +101,44 @@ def _first_usable_path(*, catalog: FontCatalog, entry: FontEntry) -> Path | None
 def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
     """Resolve a name through the game's catalog, logging once when the game's entry fails.
 
+    The capability probe (``preferred_formats``) runs outside the game's error handling: a probe
+    that cannot run is the engine's failure and propagates, never logged as the game's font.
+
     Returns:
         Path | None: The game's path, or None when the game has no such font or it failed.
     """
     try:
         catalog = game_catalog(game_package=game_package)
         entry = None if catalog is None else catalog.entry(font_id=font_id)
-        if catalog is None or entry is None:
-            return None
-        path = _first_usable_path(catalog=catalog, entry=entry)
+    except (OSError, ValueError) as error:
+        _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=str(error))
+        return None
+    if catalog is None or entry is None:
+        return None
+    formats = preferred_formats()
+    try:
+        path = _first_usable_path(catalog=catalog, entry=entry, formats=formats)
     except (OSError, ValueError) as error:
         # CorruptBundledFontError is a ValueError, so a bad hash lands here too.
-        reason = str(error)
-        path = None
-    else:
-        reason = 'none of its files has a usable path'
+        _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=str(error))
+        return None
     if path is None:
-        log.warning(
-            'Game %s font %r failed (%s); using the engine font of that name',
-            game_package,
-            font_id,
-            reason,
+        _warn_game_font_failed(
+            game_package=game_package,
+            font_id=font_id,
+            reason='none of its files has a usable path',
         )
     return path
+
+
+def _warn_game_font_failed(*, game_package: str | None, font_id: str, reason: str) -> None:
+    """Log once that a game's font failed and the engine's of that name is used."""
+    log.warning(
+        'Game %s font %r failed (%s); using the engine font of that name',
+        game_package,
+        font_id,
+        reason,
+    )
 
 
 def resolve_font_file(*, font_name: str, game_package: str | None) -> Path | None:
@@ -143,7 +160,7 @@ def resolve_font_file(*, font_name: str, game_package: str | None) -> Path | Non
     entry = catalog.entry(font_id=font_name)
     if entry is None:
         return None
-    return _first_usable_path(catalog=catalog, entry=entry)
+    return _first_usable_path(catalog=catalog, entry=entry, formats=preferred_formats())
 
 
 __all__ = [
