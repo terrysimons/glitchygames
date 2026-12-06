@@ -2894,6 +2894,11 @@ first:**
   under a settings-only key, while its file depends on the game's resolution of "vera": a game
   whose catalog overrides `vera` could be served another game's Vera object (master decision 5's
   class). Found in sub-plan 2's Task 6 review, not fixed there.
+- Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
+  draws those characters with another face, chosen by script (sub-plan 5, where the first faces
+  for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
+- A credits or about screen in the wrapper that shows players the font credits their license
+  requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
