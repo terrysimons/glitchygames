@@ -9,7 +9,7 @@ Usage:
     uv run python -m scripts.font_catalog add --font-path FILE --id ID --family NAME \\
         --weight 400 --kind readable --spdx OFL-1.1 --license-text DIR/OFL.txt \\
         --bundled DIR/File.ttf [--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE] \\
-        [--github REPOSITORY:TAG:ASSET]
+        [--github REPOSITORY:TAG:ASSET] [--reserved-font-name NAME] [--review TEXT]
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -53,6 +54,8 @@ def _entry_document(*, entry: FontEntry) -> str:
     license_fields: dict[str, str] = {'spdx': entry.license.spdx, 'text': entry.license.text}
     if entry.license.reserved_font_name is not None:
         license_fields['reserved_font_name'] = entry.license.reserved_font_name
+    if entry.license.review is not None:
+        license_fields['review'] = entry.license.review
     font: dict[str, object] = {
         'id': entry.id,
         'family': entry.family,
@@ -88,6 +91,8 @@ class NewFontEntry(BaseModel):
         spdx: The SPDX license identifier.
         license_text: A path relative to the catalog folder, or a URL.
         reserved_font_name: The OFL Reserved Font Name, if any.
+        review: The owner's review note for a restricted license, if any (the license rule:
+            a restricted license is flagged for the owner, and the decision is recorded here).
         sources: Where the file can be obtained, in order.
     """
 
@@ -102,6 +107,7 @@ class NewFontEntry(BaseModel):
     spdx: str
     license_text: str
     reserved_font_name: str | None
+    review: str | None
     sources: Sequence[FontSource]
 
 
@@ -132,6 +138,7 @@ def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -
             'spdx': new_entry.spdx,
             'text': new_entry.license_text,
             'reserved_font_name': new_entry.reserved_font_name,
+            'review': new_entry.review,
         },
         'files': [
             {
@@ -288,6 +295,11 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument('--license-text', required=True)
     add.add_argument('--reserved-font-name')
     add.add_argument(
+        '--review',
+        metavar='TEXT',
+        help="the owner's review of a restricted license (stored as the license's review)",
+    )
+    add.add_argument(
         '--bundled',
         dest='sources',
         action='append',
@@ -318,7 +330,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments, or None for ``sys.argv``.
 
     Returns:
-        int: The exit status, 0 on success.
+        int: ``ExitCode.SUCCESS``, or ``ExitCode.UNUSABLE_INPUT`` when the entry is refused (a
+            duplicate id, an invalid entry, a font file that cannot be read or opened, a catalog
+            that cannot be read or written).
     """
     arguments = list(sys.argv[1:] if argv is None else argv)
     parser = build_parser()
@@ -340,14 +354,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 spdx=options.spdx,
                 license_text=options.license_text,
                 reserved_font_name=options.reserved_font_name,
+                review=options.review,
                 sources=sources,
             ),
         )
     except (ValueError, OSError, pygame.error) as error:
         sys.stderr.write(f'font_catalog: {error}\n')
-        return 1
+        return ExitCode.UNUSABLE_INPUT
     sys.stdout.write(f'added {entry.id} ({entry.files[0].bytes} bytes)\n')
-    return 0
+    return ExitCode.SUCCESS
 
 
 if __name__ == '__main__':

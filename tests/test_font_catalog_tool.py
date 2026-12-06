@@ -11,6 +11,7 @@ import pytest
 from pydantic import ValidationError
 from scripts.font_catalog import NewFontEntry, add_entry, main
 
+from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontCatalog,
@@ -59,6 +60,7 @@ def _add_vera(*, catalog_path: Path, font_id: str = 'vera-copy') -> None:
             spdx='Bitstream-Vera',
             license_text='COPYRIGHT.TXT',
             reserved_font_name=None,
+            review=None,
             sources=[BundledSource(kind='bundled', path='Vera.ttf')],
         ),
     )
@@ -92,6 +94,7 @@ def test_add_entry_returns_the_written_entry(catalog_path: Path) -> None:
             spdx='OFL-1.1',
             license_text='https://example.test/license',
             reserved_font_name='Pixel',
+            review='Restricted: the owner allowed it for the demo (2026-12-05)',
             sources=[
                 BundledSource(kind='bundled', path='Vera.ttf'),
                 FontsourceSource(
@@ -114,6 +117,7 @@ def test_add_entry_returns_the_written_entry(catalog_path: Path) -> None:
         'github',
     ]
     assert entry.license.reserved_font_name == 'Pixel'
+    assert entry.license.review == 'Restricted: the owner allowed it for the demo (2026-12-05)'
     assert entry.grid == 8
 
 
@@ -144,6 +148,7 @@ def test_add_entry_validates_before_writing(catalog_path: Path) -> None:
                 spdx='OFL-1.1',
                 license_text='x',
                 reserved_font_name=None,
+                review=None,
                 sources=[BundledSource(kind='bundled', path='Vera.ttf')],
             ),
         )
@@ -194,7 +199,7 @@ def test_main_add_writes_the_entry_with_sources_in_command_line_order(
         '--fontsource', 'vera:5.0.0:latin:400:normal',
     ])  # fmt: skip
 
-    assert status == 0
+    assert status == ExitCode.SUCCESS
     assert 'vera-cli' in capsys.readouterr().out
     entry = load_catalog(path=catalog_path).entry(font_id='vera-cli')
     assert entry is not None
@@ -205,10 +210,34 @@ def test_main_add_writes_the_entry_with_sources_in_command_line_order(
     ]
     assert entry.kinds == {'readable', 'display'}
     assert entry.license.reserved_font_name is None
+    assert entry.license.review is None
+
+
+def test_main_add_records_the_owners_review_of_a_restricted_license(catalog_path: Path) -> None:
+    """--review stores the owner's review note as the entry's license review."""
+    review = 'Non-commercial only: the owner accepted it for the jam build (2026-12-05)'
+
+    status = main([
+        'add',
+        '--catalog', str(catalog_path),
+        '--font-path', str(catalog_path.parent / 'Vera.ttf'),
+        '--id', 'vera-reviewed',
+        '--family', 'Bitstream Vera Sans',
+        '--kind', 'readable',
+        '--spdx', 'LicenseRef-Restricted',
+        '--license-text', 'COPYRIGHT.TXT',
+        '--review', review,
+        '--bundled', 'Vera.ttf',
+    ])  # fmt: skip
+
+    assert status == ExitCode.SUCCESS
+    entry = load_catalog(path=catalog_path).entry(font_id='vera-reviewed')
+    assert entry is not None
+    assert entry.license.review == review
 
 
 def test_main_reports_a_duplicate_id_with_a_failing_status(catalog_path: Path) -> None:
-    """A duplicate id exits with status 1."""
+    """A duplicate id exits refused (``ExitCode.UNUSABLE_INPUT``)."""
     arguments = [
         'add',
         '--catalog', str(catalog_path),
@@ -220,9 +249,9 @@ def test_main_reports_a_duplicate_id_with_a_failing_status(catalog_path: Path) -
         '--license-text', 'COPYRIGHT.TXT',
         '--bundled', 'Vera.ttf',
     ]  # fmt: skip
-    assert main(arguments) == 0
+    assert main(arguments) == ExitCode.SUCCESS
 
-    assert main(arguments) == 1
+    assert main(arguments) == ExitCode.UNUSABLE_INPUT
 
 
 @pytest.mark.parametrize(
@@ -335,7 +364,7 @@ def test_main_reports_a_missing_file_with_a_failing_status(
         '--bundled', 'Vera.ttf',
     ])  # fmt: skip
 
-    assert status == 1
+    assert status == ExitCode.UNUSABLE_INPUT
     assert capsys.readouterr().err.startswith('font_catalog: ')
 
 
@@ -358,6 +387,6 @@ def test_main_reports_a_corrupt_font_with_a_failing_status(
         '--bundled', 'corrupt.ttf',
     ])  # fmt: skip
 
-    assert status == 1
+    assert status == ExitCode.UNUSABLE_INPUT
     assert capsys.readouterr().err.startswith('font_catalog: ')
     assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
