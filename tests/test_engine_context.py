@@ -20,6 +20,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
 import pygame
+import pygame.freetype
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -48,6 +49,7 @@ from glitchygames.backgrounds import (
     active_default_background_pattern,
     set_active_default_background_pattern,
 )
+from glitchygames.checks import required
 from glitchygames.engine.game_engine import (
     CURRENT_ENGINE_SLOT,
     NoRunningEngineError,
@@ -70,11 +72,14 @@ from glitchygames.events import (
 )
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
-from glitchygames.fonts import FontManager
+from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
+    INK_EXTENTS_SLOT,
     RESOLVED_FONT_PATHS_SLOT,
     bundled_font_path,
+    ink_extent_key,
+    ink_extent_with_shaped_lines,
 )
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
@@ -1160,6 +1165,24 @@ def check_shaped_fonts(*, first: EngineContext, second: EngineContext) -> None:
     assert default_context().value(slot=SHAPED_FONTS_SLOT) == default_entries
 
 
+def check_ink_extents(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own measured ink extents for the same font (the default too)."""
+    default_entries = dict(default_context().value(slot=INK_EXTENTS_SLOT))
+    vera = required(bundled_font_path(font_name='Vera'), what='Vera')
+    with first.active():
+        first_font = pygame.freetype.Font(vera, 13)
+        first_extent = ink_extent_with_shaped_lines(font=cast('GameFont', first_font))
+        key = ink_extent_key(font=cast('GameFont', first_font))
+    assert key is not None
+    assert list(first.value(slot=INK_EXTENTS_SLOT).items()) == [(key, first_extent)]
+    assert second.value(slot=INK_EXTENTS_SLOT) == {}
+    with second.active():
+        ink_extent_with_shaped_lines(font=cast('GameFont', pygame.freetype.Font(vera, 13)))
+
+    assert list(second.value(slot=INK_EXTENTS_SLOT)) == [key]
+    assert default_context().value(slot=INK_EXTENTS_SLOT) == default_entries
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1433,6 +1456,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.font_manager.options': check_font_options,
     'glitchygames.fonts.font_manager.resolved_paths': check_resolved_font_paths,
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
+    'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,

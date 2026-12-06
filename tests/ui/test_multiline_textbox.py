@@ -831,6 +831,31 @@ def _ink_rows(surface):
     return rows
 
 
+class TestTextBoxesShareMeasuredInk:
+    """The ink extent is measured once per font file, size and style in an engine context."""
+
+    def test_two_text_boxes_in_the_same_font_measure_once(self, mocker):
+        """Two boxes, each with its own font object of the same file and size: one measurement."""
+        vera = font_manager_module.bundled_font_path(font_name='Vera')
+        measuring = mocker.spy(font_manager_module, 'ink_extent')
+
+        first = _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='Hello')
+        second = _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='World')
+
+        assert measuring.call_count == 1
+        assert first._get_line_height() == second._get_line_height()
+
+    def test_another_size_is_measured_again(self, mocker):
+        """The size is part of what identifies the measurement."""
+        vera = font_manager_module.bundled_font_path(font_name='Vera')
+        measuring = mocker.spy(font_manager_module, 'ink_extent')
+
+        _text_box_drawn_in(font=pygame.freetype.Font(vera, 14), text='Hello')
+        _text_box_drawn_in(font=pygame.freetype.Font(vera, 24), text='Hello')
+
+        assert measuring.call_count == 2
+
+
 class TestMultiLineTextBoxStacksMarksWithoutTouching:
     """Thai and Devanagari marks above and below the line: two lines never share an ink row."""
 

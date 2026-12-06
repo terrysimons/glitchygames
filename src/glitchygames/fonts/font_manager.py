@@ -169,6 +169,77 @@ def ink_extent(*, font: GameFont) -> InkExtent:
     raise TypeError(message)
 
 
+class InkExtentKey(BaseModel):
+    """What a measured ink extent depends on: the same key always measures the same.
+
+    Attributes:
+        font_system: Which renderer the font is.
+        font_file: The font's file (master decision 5: never a name another game could resolve
+            to another file).
+        size: The font's size: a pygame.font point size, or a freetype size (points, or a
+            (width, height) pair).
+        style: For freetype, (style flags, resolution, antialiased); for pygame.font, (bold,
+            italic, underline, strikethrough).
+        shapes_text: Whether the build shapes text (shaped lines widen a freetype extent).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    font_system: Literal['freetype', 'pygame.font']
+    font_file: Path
+    size: float | tuple[float, float]
+    style: tuple[int | bool, ...]
+    shapes_text: bool
+
+
+# The ink extents measured with room for shaped lines (ink_extent_with_shaped_lines), per engine
+# context, keyed on the font's file, size, style and font system: measuring renders every glyph
+# of INK_MEASURED_TEXT (about 20 to 50 ms for Noto Sans at 14 pt), so every text box and every
+# later scene in the same font reuses one measurement
+INK_EXTENTS_SLOT: ContextSlot[dict[InkExtentKey, InkExtent]] = ContextSlot(
+    name='glitchygames.fonts.font_manager.ink_extents', factory=dict
+)
+
+
+def ink_extent_key(*, font: GameFont) -> InkExtentKey | None:
+    """Identify a font's measurement for the per-context cache.
+
+    Args:
+        font: A pygame.font or pygame.freetype font.
+
+    Returns:
+        The key, or None for a font with no known file (a pygame.font font FontManager did not
+        make, pygame's default font, a system font found by name, a freetype font opened from a
+        file object): nothing names it unambiguously, so it is measured each time, uncached.
+    """
+    font_file = font_file_of(font=font)
+    if font_file is None:
+        return None
+    if isinstance(font, pygame.freetype.Font):
+        # Read as freetype's own type: narrowing GameFont keeps the protocol's size() method
+        freetype_font = cast('pygame.freetype.Font', font)
+        return InkExtentKey(
+            font_system='freetype',
+            font_file=font_file,
+            size=freetype_font.size,
+            style=(freetype_font.style, freetype_font.resolution, freetype_font.antialiased),
+            shapes_text=build_shapes_text(),
+        )
+    pygame_font = cast('pygame.font.Font', font)
+    return InkExtentKey(
+        font_system='pygame.font',
+        font_file=font_file,
+        size=pygame_font.point_size,
+        style=(
+            pygame_font.get_bold(),
+            pygame_font.get_italic(),
+            pygame_font.get_underline(),
+            pygame_font.get_strikethrough(),
+        ),
+        shapes_text=build_shapes_text(),
+    )
+
+
 def ink_extent_with_shaped_lines(*, font: GameFont) -> InkExtent:
     """Measure the ink of a site's lines when some of them may be drawn by the shaping helper.
 
@@ -186,8 +257,24 @@ def ink_extent_with_shaped_lines(*, font: GameFont) -> InkExtent:
         font: A pygame.font or pygame.freetype font.
 
     Returns:
-        The rise and drop (measure once per font, as ``ink_extent``).
+        The rise and drop, measured once per engine context for each ``ink_extent_key``
+        (``INK_EXTENTS_SLOT``); a font without a key is measured every call.
 
+    """
+    key = ink_extent_key(font=font)
+    if key is None:
+        return _measure_ink_with_shaped_lines(font=font)
+    measured = current_context().value(slot=INK_EXTENTS_SLOT)
+    if key not in measured:
+        measured[key] = _measure_ink_with_shaped_lines(font=font)
+    return measured[key]
+
+
+def _measure_ink_with_shaped_lines(*, font: GameFont) -> InkExtent:
+    """Measure the ink of a font's lines and its shaped lines (``ink_extent_with_shaped_lines``).
+
+    Returns:
+        The rise and drop.
     """
     extent = ink_extent(font=font)
     if not isinstance(font, pygame.freetype.Font) or not build_shapes_text():

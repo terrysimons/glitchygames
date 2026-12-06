@@ -1160,9 +1160,10 @@ class MultiLineTextBox(BitmappySprite):
 
         A line needing shaping is drawn by pygame.font (``ink_extent_with_shaped_lines``: the
         extent covers it for a face that has such a script, whatever the text, so lines never move
-        while one is typed). Measuring renders the font's glyphs (a few milliseconds), and
-        update() runs every frame, so it is kept with the font it was measured for: a new font is
-        measured again.
+        while one is typed). Measuring renders the font's glyphs (tens of milliseconds), so the
+        engine context keeps one measurement per font file, size and style (``INK_EXTENTS_SLOT``:
+        every box in the same font shares it), and update() runs every frame, so the box also
+        keeps the extent with the font object it was asked for.
 
         Returns:
             The rise and drop of the current font's ink and its shaped lines' ink.
