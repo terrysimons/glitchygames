@@ -204,13 +204,13 @@ UNBUNDLED_ENGINE_DATA = {
     'resources/sounds/sfx_sounds_impact5.wav': NO_READER,
     'resources/sounds/sfx_sounds_impact8.wav': NO_READER,
     'resources/sounds/slap8.wav': NO_READER,
-    'christmas_tree.spr': NO_READER,
-    'hi.spr': NO_READER,
-    'ini.spr': NO_READER,
-    'save.spr': NO_READER,
-    'sprite.spr': NO_READER,
-    'thingy.spr': NO_READER,
-    'yaml.spr': NO_READER,
+    'christmas_tree.toml': NO_READER,
+    'scattered_vertical_strokes.toml': NO_READER,
+    'broken_circle_outline.toml': NO_READER,
+    'diagonal_dotted_line.toml': NO_READER,
+    'diagonal_stepped_line.toml': NO_READER,
+    'rounded_rectangle_outline.toml': NO_READER,
+    'diagonal_line_with_small_loop.toml': NO_READER,
 }
 
 
