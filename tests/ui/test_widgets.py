@@ -29,6 +29,7 @@ from glitchygames.fonts.font_manager import (
     DEFAULT_FONT_NAME,
     TextFont,
     ink_extent,
+    render_label,
 )
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import (
@@ -57,6 +58,7 @@ from glitchygames.ui.sliders import (
     format_channel,
     parse_channel,
 )
+from glitchygames.ui.text_widgets import EDITING_BACKGROUND_COLOR
 from tests.fonts.font_fixtures import (
     fixture_font_path,
     font_manager_pygame_font,
@@ -4770,6 +4772,33 @@ class TestTextSpriteAsksTheShapingHelperFirst:
             surface=_shaped(font_path=_arabic_font_path(), text=text)
         )
 
+    @pytest.mark.parametrize('editing', [False, True])
+    def test_a_shaped_line_on_an_opaque_background_is_the_fill_and_the_shaped_label(
+        self, mocker, editing
+    ):
+        """On the default background (or the darker editing one) the line is the shaped label."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = pygame.freetype.Font(_arabic_font_path(), SHAPED_POINT_SIZE)
+        mocker.patch.object(FontManager, 'get_font', return_value=font)
+        sprite = TextSprite(
+            x=0, y=0, width=300, height=100, text=ARABIC_WORD, groups=pygame.sprite.LayeredDirty()
+        )
+        sprite.is_active = editing
+
+        sprite.update_text(ARABIC_WORD)
+
+        expected = pygame.Surface((300, 100), pygame.SRCALPHA)
+        expected.fill(EDITING_BACKGROUND_COLOR if editing else sprite.background_color)
+        label = render_label(font=cast('GameFont', font), text=ARABIC_WORD, color=WHITE)
+        label_area = label.get_rect(center=expected.get_rect().center)
+        expected.blit(label, label_area)
+        assert surface_pixels(surface=sprite.image, area=label_area) == surface_pixels(
+            surface=expected, area=label_area
+        )
+        if not editing:
+            # Nothing else is drawn (the editing cursor would be, right of the label)
+            assert surface_pixels(surface=sprite.image) == surface_pixels(surface=expected)
+
     def test_without_shaping_arabic_draws_through_the_sprites_own_render(self, mocker):
         patch_shaping_capabilities(mocker=mocker, shapes_text=False)
 
@@ -4784,7 +4813,7 @@ class TestTextSpriteAsksTheShapingHelperFirst:
     def test_a_latin_line_is_drawn_as_before(self, mocker, active):
         """Latin never reaches the shaping helper and its pixels are the sprite's own render."""
         patch_shaping_capabilities(mocker=mocker, shapes_text=True)
-        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        shaping_render = mocker.spy(font_manager_module, 'shaped_line_font')
         sprite = _text_sprite(text='Hello World')
         sprite.is_active = active
 

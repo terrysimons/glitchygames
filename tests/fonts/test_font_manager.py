@@ -1944,7 +1944,7 @@ class TestTextFontAsksTheShapingHelperFirst:
         patch_shaping_capabilities(mocker=mocker, shapes_text=True)
         font_path = required(bundled_font_path(font_name='Vera'), what='Vera')
         font = _text_font_in_mode(font_system=font_system, font_path=font_path, mocker=mocker)
-        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        shaping_render = mocker.spy(font_manager_module, 'shaped_line_font')
 
         drawn = render_line(font=font, text=SAMPLE_TEXT, color=WHITE)
         mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)

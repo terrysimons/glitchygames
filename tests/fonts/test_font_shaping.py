@@ -11,6 +11,7 @@ import pytest
 from glitchygames.engine_context import current_context
 from glitchygames.fonts.capabilities import FrontEndCapabilities
 from glitchygames.fonts.font_manager import bundled_font_path
+from glitchygames.fonts.scripts import RIGHT_TO_LEFT_SCRIPTS, SCRIPT_RANGES, SHAPED_SCRIPTS
 from glitchygames.fonts.shaping import (
     SHAPED_FONTS_SLOT,
     line_direction,
@@ -88,6 +89,39 @@ def test_needs_shaping_is_false_when_the_build_does_not_shape(mocker: MockerFixt
         return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
     )
     assert needs_shaping(text=text) is False
+
+
+def _every_ranged_character() -> list[tuple[str, str]]:
+    """Give every character of every SCRIPT_RANGES range with its script."""
+    return [
+        (chr(code_point), script)
+        for script, ranges in SCRIPT_RANGES.items()
+        for first, last in ranges
+        for code_point in range(first, last + 1)
+    ]
+
+
+def test_needs_shaping_agrees_with_the_script_of_every_ranged_character(shaping_build: None):
+    """A ranged character takes the shaping path exactly when its script is shaped or RTL.
+
+    Checked alone and inside a Latin line, for every code point of every SCRIPT_RANGES range.
+    """
+    disagreeing = [
+        (hex(ord(character)), script)
+        for character, script in _every_ranged_character()
+        for text in (character, f'Hi {character} there')
+        if needs_shaping(text=text) != (script in SHAPED_SCRIPTS or script in RIGHT_TO_LEFT_SCRIPTS)
+    ]
+    assert disagreeing == []
+
+
+def test_no_ranged_character_needs_shaping_when_the_build_does_not_shape(mocker: MockerFixture):
+    """With the probe saying no, no character of any script takes the shaping path."""
+    mocker.patch(
+        'glitchygames.fonts.shaping.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
+    )
+    assert not any(needs_shaping(text=character) for character, _ in _every_ranged_character())
 
 
 @pytest.mark.parametrize(

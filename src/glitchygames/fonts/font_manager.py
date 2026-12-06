@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
-from glitchygames.fonts.shaping import needs_shaping, render_shaped_line, shaped_line_font
+from glitchygames.fonts.shaping import needs_shaping, shaped_line_font
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
 
@@ -676,23 +676,19 @@ def shaped_line(
         antialias: Whether to smooth the edges.
 
     Returns:
-        The shaped line, or None when the line does not need shaping (or this build does not
-        shape): the site then draws it with its own render, as before.
+        The shaped line (what ``render_shaped_line`` draws for the font's file and size), or
+        None when the line does not need shaping (or this build does not shape): the site then
+        draws it with its own render, as before.
 
     """
     if not needs_shaping(text=text):
         return None
-    font_file = font_file_of(font=font)
-    point_size = font_point_size_of(font=font)
+    # The font render_shaped_line draws with: rendered here so its ascent is the same object's
+    shaping_font = shaped_line_font(
+        font_file=font_file_of(font=font), point_size=font_point_size_of(font=font), text=text
+    )
     return ShapedLine(
-        surface=render_shaped_line(
-            font_file=font_file,
-            point_size=point_size,
-            text=text,
-            color=color,
-            antialias=antialias,
-        ),
-        ascent=shaped_line_font(font_file=font_file, point_size=point_size, text=text).get_ascent(),
+        surface=shaping_font.render(text, antialias, color), ascent=shaping_font.get_ascent()
     )
 
 

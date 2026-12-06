@@ -768,7 +768,7 @@ class TestMultiLineTextBoxAsksTheShapingHelperFirst:
     def test_a_latin_text_is_drawn_as_before(self, mocker):
         """Latin never reaches the shaping helper and its pixels are the box's own render."""
         patch_shaping_capabilities(mocker=mocker, shapes_text=True)
-        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        shaping_render = mocker.spy(font_manager_module, 'shaped_line_font')
         text_box = _create_multiline_textbox()
         text_box.text = 'Line 1\nagyp ÀÉÇ'
 

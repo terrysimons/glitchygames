@@ -12,6 +12,7 @@ Latin stays in reading order and its Arabic still joins.
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pygame
@@ -19,7 +20,12 @@ import pygame.font
 
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.capabilities import front_end_capabilities
-from glitchygames.fonts.scripts import RIGHT_TO_LEFT_SCRIPTS, SHAPED_SCRIPTS, scripts_in_text
+from glitchygames.fonts.scripts import (
+    RIGHT_TO_LEFT_SCRIPTS,
+    SCRIPT_RANGES,
+    SHAPED_SCRIPTS,
+    scripts_in_text,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,6 +38,21 @@ SHAPED_FONTS_SLOT: ContextSlot[dict[tuple[Path | None, int, str | None, int], py
 )
 
 
+# One character class of every SCRIPT_RANGES range of a shaped or right-to-left script, built
+# from that table (never a second list): every text site asks needs_shaping for every line it
+# draws, every frame, and a search costs about 0.1 microseconds where scanning each character
+# against the ranges in Python cost 16 (accented Latin) to 28 (Cyrillic) for 40 characters
+SHAPING_CHARACTER_PATTERN: re.Pattern[str] = re.compile(
+    '['
+    + ''.join(
+        f'{re.escape(chr(first))}-{re.escape(chr(last))}'
+        for script in sorted(SHAPED_SCRIPTS | RIGHT_TO_LEFT_SCRIPTS)
+        for first, last in SCRIPT_RANGES[script]
+    )
+    + ']'
+)
+
+
 def needs_shaping(*, text: str) -> bool:
     """Tell whether a line takes the shaping path.
 
@@ -41,14 +62,7 @@ def needs_shaping(*, text: str) -> bool:
     Returns:
         True when the line holds a shaped or right-to-left script and this build shapes text.
     """
-    # Every text site asks for every line it draws, every frame: an ASCII line (most of them)
-    # holds no such script, and scanning it costs about 16 microseconds for 40 characters
-    if text.isascii():
-        return False
-    if not any(
-        script in SHAPED_SCRIPTS or script in RIGHT_TO_LEFT_SCRIPTS
-        for script in scripts_in_text(text=text)
-    ):
+    if SHAPING_CHARACTER_PATTERN.search(text) is None:
         return False
     return front_end_capabilities().shapes_text
 
@@ -64,7 +78,15 @@ def line_direction(*, text: str) -> int:
         right-to-left script (digits, spaces and punctuation are not letters); otherwise
         ``pygame.DIRECTION_LTR``.
     """
-    letter_scripts = scripts_in_text(text=text)
+    return _direction_of(letter_scripts=scripts_in_text(text=text))
+
+
+def _direction_of(*, letter_scripts: tuple[str, ...]) -> int:
+    """Give the direction of a line holding these scripts (see ``line_direction``).
+
+    Returns:
+        ``pygame.DIRECTION_RTL`` or ``pygame.DIRECTION_LTR``.
+    """
     if letter_scripts and all(script in RIGHT_TO_LEFT_SCRIPTS for script in letter_scripts):
         return pygame.DIRECTION_RTL
     return pygame.DIRECTION_LTR
@@ -79,10 +101,19 @@ def shaping_script(*, text: str) -> str | None:
     Returns:
         The first shaped or right-to-left script found in the line, or None when it has none.
     """
+    return _shaping_script_of(letter_scripts=scripts_in_text(text=text))
+
+
+def _shaping_script_of(*, letter_scripts: tuple[str, ...]) -> str | None:
+    """Give the script a line holding these scripts is shaped in (see ``shaping_script``).
+
+    Returns:
+        The first shaped or right-to-left script, or None.
+    """
     return next(
         (
             found
-            for found in scripts_in_text(text=text)
+            for found in letter_scripts
             if found in SHAPED_SCRIPTS or found in RIGHT_TO_LEFT_SCRIPTS
         ),
         None,
@@ -129,11 +160,13 @@ def shaped_line_font(*, font_file: Path | None, point_size: int, text: str) -> p
     Returns:
         The cached ``pygame.font.Font`` (its ascent is the shaped line's baseline row).
     """
+    # The line is scanned for its scripts once, for both its script and its direction
+    letter_scripts = scripts_in_text(text=text)
     return shaped_font(
         font_file=font_file,
         point_size=point_size,
-        script=shaping_script(text=text),
-        direction=line_direction(text=text),
+        script=_shaping_script_of(letter_scripts=letter_scripts),
+        direction=_direction_of(letter_scripts=letter_scripts),
     )
 
 
