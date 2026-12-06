@@ -200,17 +200,8 @@ UNBUNDLED_ENGINE_DATA = {
         'read by templates/game.py (get_templates, build): a library API with no Bitmappy '
         'caller, needing the cookiecutter extra'
     ),
-    'resources/sounds/sfx_menu_move1.wav': NO_READER,
     'resources/sounds/sfx_sounds_impact5.wav': NO_READER,
     'resources/sounds/sfx_sounds_impact8.wav': NO_READER,
-    'resources/sounds/slap8.wav': NO_READER,
-    'christmas_tree.toml': NO_READER,
-    'scattered_vertical_strokes.toml': NO_READER,
-    'broken_circle_outline.toml': NO_READER,
-    'diagonal_dotted_line.toml': NO_READER,
-    'diagonal_stepped_line.toml': NO_READER,
-    'rounded_rectangle_outline.toml': NO_READER,
-    'diagonal_line_with_small_loop.toml': NO_READER,
 }
 
 

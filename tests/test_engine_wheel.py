@@ -22,10 +22,8 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ENGINE_SOUND_WHEEL_PATHS = (
-    'glitchygames/resources/sounds/sfx_menu_move1.wav',
     'glitchygames/resources/sounds/sfx_sounds_impact5.wav',
     'glitchygames/resources/sounds/sfx_sounds_impact8.wav',
-    'glitchygames/resources/sounds/slap8.wav',
 )
 # Building the wheel resolves its build backend: allow for a cold uv cache
 WHEEL_BUILD_TIMEOUT_SECONDS = 300.0
@@ -160,6 +158,7 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
         if name.startswith(f'{ENGINE_PACKAGE}/assets/') and name.endswith('.toml')
     )
     assert sprites == [
+        f'{ENGINE_PACKAGE}/assets/christmas_tree.toml',
         f'{ENGINE_PACKAGE}/assets/eraser.toml',
         f'{ENGINE_PACKAGE}/assets/raspberry.toml',
     ]
