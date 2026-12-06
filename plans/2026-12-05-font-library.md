@@ -294,7 +294,7 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    maps, licenses), the cache with its copy-if-missing-or-modified rule, the core faces shipped,
    and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
    offline at once.
-2. **Front-end capabilities and rendering by script**: the probe, `pygame.font` for scripts that
+2. **Front-end capabilities and rendering by script** (plan: `plans/2026-12-05-font-library-2-capabilities-and-scripts.md`): the probe, `pygame.font` for scripts that
    need shaping, `ink_extent` per script.
 3. **The fetcher and the cache tools**: Fontsource and GitHub sources, verification, the network
    switch and harness guard, `font-cache-*` tools, replay refusal.
