@@ -326,6 +326,7 @@ family = "Silkscreen"
 weight = 400
 italic = false
 kinds = ["pixel"]
+grid = 8
 scripts = ["Latn"]
 
 [font.license]

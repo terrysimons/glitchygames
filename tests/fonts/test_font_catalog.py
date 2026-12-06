@@ -93,6 +93,14 @@ CORE_FACE_KINDS = {
     'orbitron-regular': {'display'},
 }
 CORE_FONT_POINT_SIZE = 14
+# The pixel grid each core face states (None: no grid stated); Silkscreen's 8 is the owner's
+# decision of 2026-12-05
+CORE_FACE_GRIDS = {
+    'press-start-2p-regular': 8,
+    'monogram-regular': 16,
+    'pixelify-sans-regular': None,
+    'silkscreen-regular': 8,
+}
 
 
 @pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
@@ -102,6 +110,15 @@ def test_core_face_is_cataloged_with_its_kinds(font_id: str):
 
     assert entry is not None
     assert set(entry.kinds) == CORE_FACE_KINDS[font_id]
+
+
+@pytest.mark.parametrize('font_id', sorted(CORE_FACE_GRIDS))
+def test_core_pixel_face_states_its_grid(font_id: str):
+    """Each core pixel face states the grid it is drawn on, or none."""
+    entry = engine_catalog().entry(font_id=font_id)
+
+    assert entry is not None
+    assert entry.grid == CORE_FACE_GRIDS[font_id]
 
 
 @pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
