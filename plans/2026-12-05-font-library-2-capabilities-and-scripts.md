@@ -30,8 +30,12 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
 - Shaping (master section 5): a line containing any character of a script that needs shaping is
   drawn whole with `pygame.font` (`set_script`, direction) where the probe says the build shapes;
   never split into runs in this sub-plan; `--font-system` applies to every other line.
-- Right-to-left reordering (bidi) is sub-plan 6: this plan sets the direction for an RTL script
-  but does not reorder mixed-direction text.
+- Right-to-left reordering (bidi) is sub-plan 6. HarfBuzz joins letters but does not sort out
+  mixed directions, so this plan sets `DIRECTION_RTL` only when every letter of the line is from
+  a right-to-left script (digits, spaces and punctuation don't count); a mixed line (Latin with
+  Arabic or Hebrew) is drawn left-to-right: its Arabic letters still join and its Latin stays
+  readable, and only the order of its right-to-left words waits for sub-plan 6 (the owner's
+  accepted gap, 2026-12-05; a side agent's note).
 - Measured facts this plan rests on (2026-12-05, desktop): `pygame.font` with `set_script('Arab')`
   and `DIRECTION_RTL` renders Noto Sans Arabic's "سلام" 61 px wide at 32 pt, unshaped 85 px;
   `pygame.freetype` 83 px (unshaped). WOFF2 loads in both renderers on desktop; the browser build
@@ -59,8 +63,9 @@ shaping), pydantic, fontTools (development only, through `uvx`, to cut the probe
 
 ## Review Focus
 
-1. A line mixing Latin and Arabic (a name in a sentence): drawn whole by the shaping path, Latin
-   still readable, no crash (Task 6).
+1. A line mixing Latin and Arabic (a name in a sentence): drawn whole by the shaping path,
+   left-to-right, its Latin in reading order (never reversed to "iH") and its Arabic joined; only
+   the right-to-left word order waits for sub-plan 6 (Tasks 5 and 6).
 2. A build without shaping (the probe says no): Arabic still draws, unjoined, through the site's
    own render, never an error (Tasks 3 and 6).
 3. Thai and Devanagari marks above and below the line: a text box spaces lines so they share no
@@ -198,7 +203,9 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   `render_shaped_line(*, font_file: Path | None, point_size: int, text: str,
   color: tuple[int, ...], antialias: bool) -> pygame.Surface` (a `pygame.font.Font` of that file
   and size, `set_script` to the line's first shaping or RTL script, `set_direction(DIRECTION_RTL)`
-  when that script is right-to-left, rendered). The `pygame.font.Font` objects are kept in a
+  only when every letter of the line is from a `RIGHT_TO_LEFT_SCRIPTS` script, else
+  `DIRECTION_LTR`, rendered). `line_direction(*, text: str) -> int` (the pygame direction constant)
+  is public for the tests and sub-plan 6. The `pygame.font.Font` objects are kept in a
   `ContextSlot` dict keyed on `(font_file, point_size)` (per engine context, keyed on the file:
   master decision 5), with its isolation check in `tests/test_engine_context.py`.
 
@@ -207,7 +214,9 @@ the source (`GlitchyGames Probe`) as the OFL asks of a modified version.
   capabilities say no; Arabic "سلام" renders narrower through `render_shaped_line` than through an
   unshaped `pygame.font` render of the same file and size; a Devanagari conjunct ("क्ष") renders
   differently from its unshaped render; the same file and size reuse one font object; two engine
-  contexts don't share it; Vera asked for Arabic draws (boxes) without error.
+  contexts don't share it; Vera asked for Arabic draws (boxes) without error; `line_direction` is
+  RTL for "سلام" and "سلام 42!", LTR for "Hi سلام" and "abc"; a mixed "Hi سلام" render's left
+  part matches a plain left-to-right render of "Hi" in that font (the Latin is not reversed).
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** tests/fonts and the guards. Expected: PASS.
