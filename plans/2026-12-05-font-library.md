@@ -356,6 +356,19 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    catalog records that use limit. Read any license file inside the zip when cataloging it. Its
    dotted consonants come from a discretionary ligature: check the renderer turns it on. A note to
    Gaelchló asking leave to redistribute it (which would lift the fetch-only flag) is the owner's.
+   **A language list beside the script list** (the owner, 2026-12-06). A script's sample checks
+   only that script's base letters (Latin's: A-Z, a-z and the Western European accents), so a
+   face declared `Latn` may lack Irish ḃ ċ ḋ ḟ ġ ṁ ṗ ṡ ṫ and ⁊ (measured 2026-12-06: of the bundled
+   faces only Noto Sans and Noto Sans Mono have them all), or Polish ł, Czech č, Turkish ğ,
+   Vietnamese. Each language gets the characters it needs; catalog entries gain `languages`,
+   derived by `refresh-scripts` and held equal to what the face covers, as `scripts` is; a game
+   declares the languages of its text and the fallback chain chooses by language. First: Irish and
+   the languages the games and the language RPG need. Codes: BCP 47 tags (`ga`, not `gle`: BCP 47
+   uses the ISO 639-1 code where one exists and ISO 639-3 otherwise, so no language is lost;
+   `ga-Latg` names Irish in Gaelic type, Aonchló's style; the tag is what operating systems,
+   locales and CLDR use). Importers from sources keyed on ISO 639-3 (Hyperglot: `gle`) map through
+   CLDR's alias data. The characters come from a cited source (CLDR exemplar characters, or
+   Hyperglot's orthographies), never typed by hand; check each source's license before taking data.
 6. **Right-to-left**: the full bidi pass in place of sub-plan 2's direction-run rule, gated on
    the owner's review of the library's license.
 7. **Our mirror**: the to-do in plans/future-work.md; it never carries a fetch-only face.
