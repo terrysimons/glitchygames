@@ -564,8 +564,9 @@ def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
     """Return the engine's font at a size, honoring every font option.
 
     At the default options this is Bitstream Vera (Vera Bold when ``bold``), loaded from its
-    file. A bundled --font-name picks that family member (bold asked of Vera is VeraBd); any
-    other name is a system font, bold when asked. --font-bold and --font-italic pick the real
+    file. A --font-name that is a catalog id (the game's own catalog, then the engine's, e.g.
+    noto-sans-regular) picks that face (bold asked of Vera is VeraBd); any other name is a system
+    font, bold when asked. --font-bold and --font-italic pick the real
     bold and italic faces. The size is scaled by --font-dpi, and by --font-size too when
     ``relative`` (a site whose size is a proportion of the default size, ``DEFAULT_FONT_SIZE``).
     --font-system picks the renderer: ``auto`` (the default) pygame.font, ``pygame`` pygame.font
@@ -943,9 +944,9 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             '--font-name',
             default=DEFAULT_FONT_NAME,
             help=(
-                f'Font to use (default: the bundled {DEFAULT_FONT_NAME}; the bundled variants are '
-                "Vera, VeraBd, VeraIt and VeraBI; any other name is looked up among the system's "
-                'fonts)'
+                f'Font to use (default: the bundled {DEFAULT_FONT_NAME}; a name is first looked up '
+                "in the font catalog, the game's own then the engine's, e.g. noto-sans-regular or "
+                "press-start-2p-regular, and only otherwise among the system's fonts)"
             ),
         )
         group.add_argument(

@@ -189,8 +189,8 @@ Controller Options:
 
 Font Options:
   --font-name FONT_NAME
-                        Font to use (default: the bundled Vera; the bundled variants are Vera, VeraBd, VeraIt and VeraBI; any
-                        other name is looked up among the system's fonts)
+                        Font to use (default: the bundled Vera; a name is first looked up in the font catalog, the game's own then
+                        the engine's, e.g. noto-sans-regular or press-start-2p-regular, and only otherwise among the system's fonts)
   --font-size FONT_SIZE
                         size of the default font, used by text that asks for no font of its own (default: 14)
   --font-bold           draw text bold

@@ -2877,6 +2877,14 @@ keeping their messages (pydantic's `ValidationError` is a `ValueError`), tests t
 with `dataclasses.replace` moved to `model_validate` (which still validates; `model_copy` would
 not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-the-tests.md).
 
+## The font library (the owner, 2026-12-05)
+
+Master plan: plans/2026-12-05-font-library.md (the engine's catalog, cache, fetcher, shaping,
+script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled core) was done
+2026-12-05. **To do:** sub-plans 2 to 8, in the master's order: front-end capabilities and
+rendering by script, the fetcher and cache tools, builds, script packs (Japanese first),
+right-to-left, our mirror (the entry below) and the loading screen.
+
 ## Self-host the font downloads (the owner, 2026-12-05)
 
 The font library (brainstormed 2026-12-05; research in the git-ignored

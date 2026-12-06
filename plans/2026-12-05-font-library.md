@@ -155,17 +155,20 @@ The engine never reads font files it has not cataloged, except a game's own (lay
 
 ### 3. The cache (where fonts live on disk)
 
-- `<root>/fonts/<id>/<sha256 prefix>.<format>`, under the same platform cache root as the sound
-  cache. Its own variable, `GLITCHYGAMES_FONT_CACHE_ROOT` (unset: the platform cache folder; empty:
+- `<root>/fonts/<id>/<first 16 hex of sha256>.<format>`, under the same platform cache root as
+  the sound cache (the app name, `CACHE_APP_NAME`, lives in `glitchygames/state/paths.py`). Its own variable, `GLITCHYGAMES_FONT_CACHE_ROOT` (unset: the platform cache folder; empty:
   no disk cache, bundled core only; the harness sets it empty, as it does for sounds).
 - The bundled core is copied into the cache when missing or modified (the owner's rule), so every
-  font is read from one place; a fetched font is written there once verified.
+  font is read from one place; a fetched font is written there once verified. A bundled file
+  whose hash differs from the catalog raises (a broken install is never hidden); with the cache
+  disabled the verified bundled file is read in place.
 - A file is checked against its manifest SHA-256 when a game first asks for that font in a
   process, not every font at launch (hashing is about 3 GB/s on the development Mac; a Raspberry
   Pi 4 has no SHA instructions and is measured before this is settled).
 - Writes are atomic (temporary file, rename), as the sound cache's are; prune is a tool, never
   automatic, since fonts are small beside sounds and refetching costs the network.
-- Operations are one API (`fonts/font_cache.py`: `inventory`, `verify`, `clear`, `fill`) and the
+- Operations are one API (`fonts/font_cache.py`: `ensure_cached` from sub-plan 1; `inventory`,
+  `verify`, `clear`, `fill` from sub-plan 3) and the
   `font-cache-{list,verify,clear,fill}` tools only call it (the `TOOLS` registry, like the sound
   cache's). `fill` fetches a game's declared fonts ahead of time: for offline machines and builds.
 
@@ -184,9 +187,11 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### 5. The resolver and rendering (which font draws which text)
 
-- Lookup order for a font name: the game's own fonts (files it ships, cataloged in
-  `<game package>/fonts/catalog.toml`, the engine catalog's schema) → the cache → the bundled core → a fetch (where allowed) →
-  the fallback chain. A failure at any step is logged once with the file and reason and falls
+- Lookup order for a font name: the game's own catalog (`<game package>/fonts/catalog.toml`, the
+  engine catalog's schema), then the engine catalog; for each entry, the cache (a verified copy,
+  else the bundled file copied in) → a fetch (where allowed, sub-plan 3) → the fallback chain.
+  `FontManager` memoizes each answer per engine context, keyed on the name and the game package
+  (`RESOLVED_FONT_PATHS_SLOT`), and keys its font cache on the resolved path. A failure at any step is logged once with the file and reason and falls
   through; text always draws.
 - Fallback chain by role and script: the core face for the role if it covers the script, then
   the catalog's readable face for that script if cached, then GNU Unifont (when cached) for
@@ -234,19 +239,21 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### Builds
 
-- The engine wheel ships the core (about 3 MB) and the catalog; nothing else.
+- The engine wheel ships the core (about 2.5 MB) and the catalog; nothing else.
 - The browser bundle and the Bitmappy binary carry the core plus the game's declared fonts (taken
   from the cache by `fill`), in a format their front end loads (never WOFF2 for the browser). A
   game declaring none gets the core.
 
-### The core (shipped; proposed, the owner may change it)
+### The core (shipped in sub-plan 1, 2026-12-05)
 
-All OFL-1.1 unless noted, every file under 1 MB, Latin, Greek and Cyrillic, about 3 MB:
+All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
+character-map test measured: each face has the scripts of its entry, not always all three of
+Latin, Greek and Cyrillic (Atkinson, Lexend, Pixelify Sans, Silkscreen, Bungee and Orbitron are
+Latin only; Monogram is Latin and Greek; Russo One is Latin and Cyrillic):
 Vera (kept as the default; permissive Bitstream license), Noto Sans Regular and Bold, Atkinson
 Hyperlegible Next Regular and Bold, Lexend Regular (RFN), JetBrains Mono Regular and Bold, Noto
 Sans Mono Regular, Press Start 2P (RFN, 8x8), Monogram (CC0), Pixelify Sans, Silkscreen, Bungee,
-Russo One (RFN), Orbitron (RFN). Coverage marked unverified in the research is checked by the
-catalog's character-map test before a face is listed.
+Russo One (RFN), Orbitron (RFN).
 
 ### Building the catalog
 
@@ -277,7 +284,7 @@ confirms each source still answers with the pinned bytes (the designer's call).
 
 Each gets its own implementation plan, linking back here; ordered by what they unblock.
 
-1. **Catalog, cache and bundled core** (plan: `plans/2026-12-05-font-library-1-catalog-cache-core.md`): the manifest and its schema and tests (hashes, character
+1. **Done 2026-12-05.** **Catalog, cache and bundled core** (plan: `plans/2026-12-05-font-library-1-catalog-cache-core.md`): the manifest and its schema and tests (hashes, character
    maps, licenses), the cache with its copy-if-missing-or-modified rule, the core faces shipped,
    and the resolver's first steps (game fonts, cache, core, fallback). Unblocks everything; useful
    offline at once.
