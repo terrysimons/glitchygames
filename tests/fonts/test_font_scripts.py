@@ -1,11 +1,19 @@
 """Tests for glitchygames/fonts/scripts.py: which writing systems a font file covers."""
 
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pygame.freetype
 
 from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
-from glitchygames.fonts.scripts import SCRIPT_CHARACTERS, covered_scripts
+from glitchygames.fonts.scripts import (
+    RIGHT_TO_LEFT_SCRIPTS,
+    SCRIPT_CHARACTERS,
+    SCRIPT_RANGES,
+    SHAPED_SCRIPTS,
+    covered_scripts,
+    scripts_in_text,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -39,7 +47,10 @@ def test_a_script_is_covered_only_with_every_required_character():
 
     path = BUNDLED_FONT_DIRECTORY / 'Vera.ttf'
 
-    assert covered_scripts(font_path=path, font_factory=font_factory) == frozenset({'Latn', 'Cyrl'})
+    covered = covered_scripts(font_path=path, font_factory=font_factory)
+
+    # The double has every other glyph, so every other script is covered; only Greek is not.
+    assert covered == frozenset(SCRIPT_CHARACTERS) - {'Grek'}
 
 
 def test_script_characters_are_not_empty_and_unique():
@@ -83,3 +94,78 @@ def test_covered_scripts_leaves_an_initialized_freetype_alone(mocker: MockerFixt
     covered_scripts(font_path=BUNDLED_FONT_DIRECTORY / 'Vera.ttf')
 
     init.assert_not_called()
+
+
+def test_scripts_in_text_lists_scripts_in_order_of_first_appearance():
+    """A line's scripts come back once each, in the order they first appear."""
+    assert scripts_in_text(text='abc') == ('Latn',)
+    assert scripts_in_text(text='Hi سلام') == ('Latn', 'Arab')
+    assert scripts_in_text(text='سلام hi שלום hello') == ('Arab', 'Latn', 'Hebr')
+
+
+def test_scripts_in_text_ignores_digits_spaces_and_punctuation():
+    """Characters outside every script range name no script."""
+    assert scripts_in_text(text='123 .,!?') == ()
+    assert scripts_in_text(text='') == ()
+    assert scripts_in_text(text='\u00d7\u00f7') == ()
+
+
+def test_scripts_in_text_detects_each_supported_script():
+    """One sample character per script is detected as that script."""
+    samples = {
+        'Latn': 'a',
+        'Grek': chr(0x3B1),
+        'Cyrl': 'я',
+        'Arab': 'س',
+        'Hebr': 'ש',
+        'Deva': 'क',
+        'Thai': 'ก',
+    }
+    for code, sample in samples.items():
+        assert scripts_in_text(text=sample) == (code,)
+
+
+def test_every_script_character_lies_in_its_script_ranges():
+    """Invariant: the characters a face must have are inside the script's own ranges."""
+    assert set(SCRIPT_CHARACTERS) <= set(SCRIPT_RANGES)
+    for code, characters in SCRIPT_CHARACTERS.items():
+        for character in characters:
+            assert any(first <= ord(character) <= last for first, last in SCRIPT_RANGES[code]), (
+                code,
+                character,
+            )
+            assert scripts_in_text(text=character) == (code,)
+
+
+def test_script_ranges_do_not_overlap_between_scripts():
+    """Invariant: no code point belongs to two scripts."""
+    owners: dict[int, str] = {}
+    for code, ranges in SCRIPT_RANGES.items():
+        for first, last in ranges:
+            assert first <= last
+            for code_point in range(first, last + 1):
+                assert owners.setdefault(code_point, code) == code
+
+
+def test_shaped_and_right_to_left_scripts_are_known_scripts():
+    """Both groupings only name scripts that have ranges."""
+    assert set(SHAPED_SCRIPTS) <= set(SCRIPT_RANGES)
+    assert set(RIGHT_TO_LEFT_SCRIPTS) <= set(SCRIPT_RANGES)
+    assert frozenset({'Arab', 'Deva', 'Thai'}) == SHAPED_SCRIPTS
+    assert frozenset({'Arab', 'Hebr'}) == RIGHT_TO_LEFT_SCRIPTS
+
+
+def test_new_scripts_require_the_specified_characters():
+    """Arabic, Hebrew, Devanagari and Thai list exactly the specified letters."""
+    assert set(SCRIPT_CHARACTERS['Arab']) == {
+        chr(code_point) for code_point in (*range(0x627, 0x63B), *range(0x641, 0x64B))
+    }
+    assert set(SCRIPT_CHARACTERS['Hebr']) == {chr(code_point) for code_point in range(0x5D0, 0x5EB)}
+    assert set(SCRIPT_CHARACTERS['Deva']) == {chr(code_point) for code_point in range(0x905, 0x93A)}
+    assert set(SCRIPT_CHARACTERS['Thai']) == {chr(code_point) for code_point in range(0xE01, 0xE2F)}
+
+
+def test_script_constants_are_read_only():
+    """Module-level script tables are read-only views, not plain dicts."""
+    assert isinstance(SCRIPT_CHARACTERS, MappingProxyType)
+    assert isinstance(SCRIPT_RANGES, MappingProxyType)
