@@ -75,7 +75,7 @@ from glitchygames.events.base import (
 )
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
+from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT, RESOLVED_FONT_PATHS_SLOT
 from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
@@ -471,6 +471,7 @@ def _reset_all_singleton_instances():
 
     # The default context's font options (glitchygames.fonts.font_manager; audit C13)
     default_context().reset_value(slot=FONT_OPTIONS_SLOT)
+    default_context().reset_value(slot=RESOLVED_FONT_PATHS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()

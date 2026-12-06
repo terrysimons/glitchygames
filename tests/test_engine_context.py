@@ -71,7 +71,11 @@ from glitchygames.events import (
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import FONT_OPTIONS_SLOT
+from glitchygames.fonts.font_manager import (
+    FONT_OPTIONS_SLOT,
+    RESOLVED_FONT_PATHS_SLOT,
+    bundled_font_path,
+)
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
@@ -1127,6 +1131,19 @@ def check_font_options(*, first: EngineContext, second: EngineContext) -> None:
     assert default_context().value(slot=FONT_OPTIONS_SLOT) == default_options
 
 
+def check_resolved_font_paths(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context memoizes its own resolved font paths, and the default context its own."""
+    default_entries = dict(default_context().value(slot=RESOLVED_FONT_PATHS_SLOT))
+    with first.active():
+        bundled_font_path(font_name='Vera')
+    with second.active():
+        bundled_font_path(font_name='no-such-font')
+
+    assert set(first.value(slot=RESOLVED_FONT_PATHS_SLOT)) == {('vera', None)}
+    assert set(second.value(slot=RESOLVED_FONT_PATHS_SLOT)) == {('no-such-font', None)}
+    assert default_context().value(slot=RESOLVED_FONT_PATHS_SLOT) == default_entries
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1398,6 +1415,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.performance.adaptive_clamping.managers': check_performance_managers,
     'glitchygames.events.base.shared_instances': check_shared_instances,
     'glitchygames.fonts.font_manager.options': check_font_options,
+    'glitchygames.fonts.font_manager.resolved_paths': check_resolved_font_paths,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,

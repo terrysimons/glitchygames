@@ -24,6 +24,7 @@ from glitchygames.debug.overlay import load_debug_font
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import FontManager, GameFont
+from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -1486,6 +1487,18 @@ class TestGamePackageScope:
             manager.active_scene = scene_class()
             yield manager.active_scene
 
+    def test_a_games_lookup_is_memoized_apart_from_no_game(self, game_scene, mocker):
+        bundled_font_path(font_name='Vera')
+        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+
+        bundled_font_path(font_name='Vera')
+
+        assert game_scene is not None
+        assert spy.call_count == 0
+        with EngineContext(name='memo-no-game').active():
+            assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
+        assert spy.call_count == 1
+
     def test_without_a_scene_manager_the_engine_file_answers(self):
         with EngineContext(name='no-scene').active():
             assert bundled_font_path(font_name='Vera') == DEFAULT_FONT_FILE
@@ -1539,3 +1552,29 @@ class TestGamePackageScope:
         assert game_scene is not None
         assert len(FontManager._font_cache) >= 3
         assert all(str(game_file) in key for key in FontManager._font_cache)
+
+
+class TestResolvedPathMemo:
+    """A name resolves once per engine context and game package; later lookups read the memo."""
+
+    def test_a_second_lookup_in_the_same_context_does_not_resolve_again(self, mocker):
+        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+
+        first = bundled_font_path(font_name='Vera')
+        second = bundled_font_path(font_name='vera')
+        unknown_first = bundled_font_path(font_name='no-such-font')
+        unknown_second = bundled_font_path(font_name='no-such-font')
+
+        assert first == second == DEFAULT_FONT_FILE
+        assert unknown_first is None
+        assert unknown_second is None
+        assert spy.call_count == 2
+
+    def test_another_context_resolves_on_its_own(self, mocker):
+        bundled_font_path(font_name='Vera')
+        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+
+        with EngineContext(name='memo-other').active():
+            bundled_font_path(font_name='Vera')
+
+        assert spy.call_count == 1

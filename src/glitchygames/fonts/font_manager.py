@@ -276,6 +276,15 @@ def _font_options() -> dict[str, Any]:
     return current_context().value(slot=FONT_OPTIONS_SLOT)
 
 
+# The font files names resolved to, per engine context: (name in lower case, game package) to the
+# verified path, or None for a name no catalog has (a system font). Resolving parses a catalog and
+# hashes the file (about 0.7 ms), and get_font asks every frame, so each name resolves once per
+# context and game.
+RESOLVED_FONT_PATHS_SLOT: ContextSlot[dict[tuple[str, str | None], Path | None]] = ContextSlot(
+    name='glitchygames.fonts.font_manager.resolved_paths', factory=dict
+)
+
+
 def current_game_package() -> str | None:
     """Return the top-level package of the game now running in this engine context.
 
@@ -309,7 +318,12 @@ def bundled_font_path(*, font_name: str) -> Path | None:
         The font's verified file, or None for any other name (a system font).
 
     """
-    return resolve_font_file(font_name=font_name, game_package=current_game_package())
+    game_package = current_game_package()
+    memo_key = (font_name.lower(), game_package)
+    resolved_paths = current_context().value(slot=RESOLVED_FONT_PATHS_SLOT)
+    if memo_key not in resolved_paths:
+        resolved_paths[memo_key] = resolve_font_file(font_name=font_name, game_package=game_package)
+    return resolved_paths[memo_key]
 
 
 def _default_font_path() -> Path:
