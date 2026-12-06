@@ -2850,7 +2850,13 @@ the extent's height and refuses a font of neither kind, and the `GameFont` proto
 claims `get_linesize` (no other caller relied on it; games' `TextFont`s have their own). Left as
 pygame's own behavior: pygame.font clips ink above its ascent (Vera 14's 'A-grave' loses its top
 pixel). `voice_portaudio.py` stays: its suppression is for redefining an uppercase attribute,
-and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 remain. The record below is the to-do as it
+and its `hasattr` is a fair check on a third-party object. Bitmappy's 12: 9 are done (2026-12-06): `AnimatedSprite` always sets its animations, so readers in
+`ai_manager`, `animated_canvas`, `film_strip_coordinator` and `sprite_inspection` read the public
+`animation_data` plainly (no `hasattr`, no suppression; `sprite_inspection` checks `isinstance` instead,
+and `SpriteFrame` always has `image` and `duration`); tests that fed fakes lacking the attribute now
+use real sprites. The 3 in `ai_worker._extract_response_content` stay: the response is a third-party
+provider object whose shape is probed on purpose. About 270 other `hasattr` calls on Bitmappy's own
+attributes carry no suppression and are not swept yet. The record below is the to-do as it
 stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing

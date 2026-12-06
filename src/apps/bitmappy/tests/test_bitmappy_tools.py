@@ -3,6 +3,7 @@
 import logging
 from typing import cast
 
+import pygame
 import pytest
 
 from bitmappy.ai_worker import (
@@ -20,6 +21,7 @@ from bitmappy.sprite_inspection import (
     _sprite_has_per_pixel_alpha,
 )
 from glitchygames.sprites import BitmappySprite
+from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 
 class TestGetVisibleWidth:
@@ -133,22 +135,22 @@ class TestCalculateAnimationDuration:
         assert total_duration == pytest.approx(0.0)
         assert is_looped is False
 
-    def test_animated_sprite_without_animations_attr(self, mocker):
-        """Test animated sprite without _animations attribute."""
-        sprite = mocker.Mock(spec=[])
+    def test_animated_type_for_a_sprite_that_is_not_animated(self):
+        """A sprite that is not an AnimatedSprite has no animations to total, whatever its type."""
+        sprite = BitmappySprite()
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.0)
         assert is_looped is False
 
     def test_animated_sprite_with_frames(self, mocker):
         """Test animated sprite with frames that have durations."""
-        sprite = mocker.Mock()
-        frame1 = mocker.Mock()
-        frame1.duration = 0.5
-        frame2 = mocker.Mock()
-        frame2.duration = 1.0
-        sprite._animations = {'walk': [frame1, frame2]}
-        sprite.is_looping = False
+        sprite = AnimatedSprite()
+        sprite.animation_data = {
+            'walk': [
+                SpriteFrame(pygame.Surface((1, 1)), duration=0.5),
+                SpriteFrame(pygame.Surface((1, 1)), duration=1.0),
+            ]
+        }
 
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(1.5)
@@ -156,22 +158,18 @@ class TestCalculateAnimationDuration:
 
     def test_animated_sprite_looping(self, mocker):
         """Test animated sprite with looping enabled."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.duration = 0.5
-        sprite._animations = {'idle': [frame]}
-        sprite.is_looping = True
+        sprite = AnimatedSprite()
+        sprite.animation_data = {'idle': [SpriteFrame(pygame.Surface((1, 1)), duration=0.5)]}
+        sprite._is_looping = True
 
         total_duration, is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.5)
         assert is_looped is True
 
-    def test_frames_without_duration_default_to_half_second(self, mocker):
-        """Test that frames without duration attribute default to 0.5s."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock(spec=[])  # spec=[] means no attributes
-        sprite._animations = {'walk': [frame]}
-        sprite.is_looping = False
+    def test_frames_without_a_stated_duration_default_to_half_second(self):
+        """A frame built without a duration holds for 0.5s, and the total counts it."""
+        sprite = AnimatedSprite()
+        sprite.animation_data = {'walk': [SpriteFrame(pygame.Surface((1, 1)))]}
 
         total_duration, _is_looped = _calculate_animation_duration(sprite, 'animated')
         assert total_duration == pytest.approx(0.5)

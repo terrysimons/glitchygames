@@ -2290,7 +2290,7 @@ class TestEnsureDefaultAnimationExists:
     def test_creates_default_animation(self, mock_editor, mocker):
         """Creates default animation when none exist."""
         animated_sprite = mocker.Mock()
-        animated_sprite._animations = {}
+        animated_sprite.animation_data = {}
         mock_editor.canvas.pixels_across = 16
         mock_editor.canvas.pixels_tall = 16
         mock_editor.film_strip_coordinator._ensure_default_animation_exists(animated_sprite)

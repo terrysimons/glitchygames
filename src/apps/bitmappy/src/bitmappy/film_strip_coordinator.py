@@ -285,7 +285,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
     def _ensure_default_animation_exists(self, animated_sprite: AnimatedSprite) -> None:
         """Ensure there's always at least one animation with one frame for film strip creation."""
-        if hasattr(animated_sprite, '_animations') and animated_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if animated_sprite.animation_data:
             return
 
         LOG.debug('DEBUG: No animations found, creating default animation with one frame')

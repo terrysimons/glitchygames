@@ -1283,11 +1283,10 @@ class AIManager:
 
         # Use SpriteFactory to detect the sprite type
         sprite = SpriteFactory.load_sprite(filename=tmp_path)
-        is_animated = hasattr(sprite, '_animations') and sprite._animations  # type: ignore[reportPrivateUsage]
+        is_animated = bool(sprite.animation_data)
         self.log.info('AI sprite type: %s', 'Animated' if is_animated else 'Static')
-        self.log.debug('AI sprite has _animations: %s', hasattr(sprite, '_animations'))
-        # SpriteFactory.load_sprite always returns an AnimatedSprite, which has _animations
-        self.log.debug('AI sprite _animations: %s', list(sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+        # SpriteFactory.load_sprite always returns an AnimatedSprite, which always has them
+        self.log.debug('AI sprite animations: %s', list(sprite.animation_data.keys()))
         self.log.debug('AI sprite current_animation: %s', sprite.current_animation)
         self.log.debug('AI sprite is_playing: %s', sprite.is_playing)
 

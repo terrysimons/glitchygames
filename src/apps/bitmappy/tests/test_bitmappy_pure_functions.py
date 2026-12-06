@@ -438,7 +438,7 @@ class TestLogColorizedSpriteOutput:
         sprite.name = 'test_sprite'
         sprite.is_static_sprite.return_value = True
         sprite.get_total_frame_count.return_value = 1
-        sprite._animations = {'idle': [mocker.Mock()]}
+        sprite.animation_data = {'idle': [mocker.Mock()]}
 
         renderer = mocker.Mock()
         renderer.render_sprite.return_value = 'colorized output'
@@ -471,7 +471,7 @@ class TestLogColorizedSpriteOutput:
         sprite.name = 'walk_sprite'
         sprite.is_static_sprite.return_value = False
         sprite.get_total_frame_count.return_value = 4
-        sprite._animations = {'walk': [mocker.Mock()] * 4}
+        sprite.animation_data = {'walk': [mocker.Mock()] * 4}
 
         renderer = mocker.Mock()
         renderer.render_sprite.return_value = 'output'

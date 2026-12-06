@@ -434,9 +434,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         pixels = []
 
         # Check if this is a static sprite (no frames)
-        if (
-            not hasattr(self.animated_sprite, '_animations') or not self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
-        ):
+        if not self.animated_sprite.animation_data:
             # Static sprite - get pixels directly
             if hasattr(self.animated_sprite, 'get_pixel_data'):
                 pixels = cast(
@@ -1597,9 +1595,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.debug('Updated canvas animation to: %s', self.current_animation)
 
         # Debug: Print available animations
-        available_animations = (
-            list(loaded_sprite._animations.keys()) if hasattr(loaded_sprite, '_animations') else []  # type: ignore[reportPrivateUsage]
-        )
+        available_animations = list(loaded_sprite.animation_data.keys())
         self.log.info('AVAILABLE ANIMATIONS: %s', available_animations)
         self.log.info("CURRENT CANVAS ANIMATION: '%s'", self.current_animation)
 
@@ -1788,12 +1784,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             return False
 
         # Check if there's only one animation with one frame
-        if hasattr(self.animated_sprite, '_animations') and self.animated_sprite._animations:  # type: ignore[reportPrivateUsage]
-            animations = list(self.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
-            if len(animations) == 1 and len(self.animated_sprite._animations[animations[0]]) == 1:  # type: ignore[reportPrivateUsage]
-                return True
-
-        return False
+        animation_data = self.animated_sprite.animation_data
+        return len(animation_data) == 1 and len(next(iter(animation_data.values()))) == 1
 
     def _save_as_static_sprite(self, filename: str, file_format: str) -> None:
         """Save a single-frame animation as a static sprite.
@@ -1884,13 +1876,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not (
             current_anim
             and current_frame is not None  # type: ignore[reportUnnecessaryComparison]
-            and current_anim in self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
-            and 0 <= current_frame < len(self.animated_sprite._animations[current_anim])  # type: ignore[reportPrivateUsage]
-            and hasattr(self.animated_sprite._animations[current_anim][current_frame], 'image')  # type: ignore[reportPrivateUsage]
+            and current_anim in self.animated_sprite.animation_data
+            and 0 <= current_frame < len(self.animated_sprite.animation_data[current_anim])
         ):
             return
 
-        frame = self.animated_sprite._animations[current_anim][current_frame]  # type: ignore[reportPrivateUsage]
+        frame = self.animated_sprite.animation_data[current_anim][current_frame]
         frame.image = self._build_surface_from_canvas_pixels()
 
         if hasattr(self, 'parent_scene') and self.parent_scene:

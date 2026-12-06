@@ -2264,7 +2264,7 @@ class TestCurrentFramePixels:
         canvas.animated_sprite = type(
             'StaticSprite',
             (),
-            {'_animations': {}, 'get_pixel_data': lambda self: [RED_RGB]},
+            {'_animations': {}, 'animation_data': {}, 'get_pixel_data': lambda self: [RED_RGB]},
         )()
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]
@@ -2276,7 +2276,7 @@ class TestCurrentFramePixels:
         """A sprite with no animations and no get_pixel_data supplies its pixels list."""
         canvas, _ = _make_real_canvas()
         canvas.animated_sprite = type(
-            'StaticSprite', (), {'_animations': {}, 'pixels': [RED_RGBA]}
+            'StaticSprite', (), {'_animations': {}, 'animation_data': {}, 'pixels': [RED_RGBA]}
         )()
 
         assert canvas._get_current_frame_pixels() == [RED_RGBA]

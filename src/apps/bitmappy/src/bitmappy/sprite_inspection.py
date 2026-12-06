@@ -158,16 +158,16 @@ def _calculate_animation_duration(
     """
     total_duration = 0.0
     is_looped = False
-    if sprite_type != 'animated' or not hasattr(sprite, '_animations'):
+    if sprite_type != 'animated' or not isinstance(sprite, AnimatedSprite):
         return total_duration, is_looped
 
-    for frames in sprite._animations.values():  # type: ignore[union-attr] # ty: ignore[missing-attribute]
-        if hasattr(sprite, 'is_looping') and sprite.is_looping:  # type: ignore[union-attr]
+    for frames in sprite.animation_data.values():
+        if sprite.is_looping:
             is_looped = True
-        for frame in frames:  # type: ignore[union-attr]
-            total_duration += frame.duration if hasattr(frame, 'duration') else 0.5  # type: ignore[union-attr]
+        for frame in frames:
+            total_duration += frame.duration
 
-    return total_duration, is_looped  # type: ignore[return-value]
+    return total_duration, is_looped
 
 
 def _format_duration_string(sprite_type: str, total_duration: float, *, is_looped: bool) -> str:
@@ -212,7 +212,7 @@ def _log_colorized_sprite_output(
         has_alpha = _sprite_has_per_pixel_alpha(sprite)
         is_static = sprite.is_static_sprite()
         frame_count = sprite.get_total_frame_count()
-        animation_count = len(sprite._animations) if hasattr(sprite, '_animations') else 0  # type: ignore[reportPrivateUsage]
+        animation_count = len(sprite.animation_data)
 
         if is_static:
             LOG.info(
