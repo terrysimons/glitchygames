@@ -284,7 +284,8 @@ def current_game_package() -> str | None:
     replay packages import this module.
 
     Returns:
-        The package name, or None when the context has no scene manager or no active scene.
+        The package name, or None when the context has no scene manager or no active scene. With
+        several scene managers (one per class) the first with an active scene answers.
 
     """
     from glitchygames.replay.tools.identity import game_package
@@ -321,18 +322,25 @@ def _default_font_path() -> Path:
     return required(bundled_font_path(font_name='vera'), what='the bundled Vera font file')
 
 
-def _scoped_cache_key(*, cache_key: str) -> str:
-    """Return a font cache key scoped to the running game.
+def _font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | None) -> str:
+    """Return the key of a font in ``FontManager._font_cache``.
 
-    A game's catalog can change which file a name means, and the cache is process-wide, so two
-    games in one process must not share an entry. With no game the key is unchanged.
+    The cache is process-wide and a game's catalog can change which file a name means, so a font
+    resolved to a file is keyed on that file's path as well as its settings: two games (or one
+    game after its catalog changed) never share a font of different files. A name that resolved
+    to no file (a system font) keeps its settings-only key.
+
+    Args:
+        prefix: The font system's prefix (``''``, ``'pygame_'`` or ``'text_<system>_'``).
+        settings: The font's settings.
+        font_path: The file the name resolved to, or None.
 
     Returns:
-        The key, prefixed with the game package when there is one.
+        The key.
 
     """
-    game_package = current_game_package()
-    return cache_key if game_package is None else f'{game_package}:{cache_key}'
+    key = f'{prefix}{settings.cache_key}'
+    return key if font_path is None else f'{key}@{font_path}'
 
 
 # The text helpers the engine, its games and its tools share (plans/2026-11-20-game-code-into-the-
@@ -1004,7 +1012,8 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         settings = cls.font_settings(font_config)
-        cache_key = _scoped_cache_key(cache_key=settings.cache_key)
+        font_path = bundled_font_path(font_name=settings.name)
+        cache_key = _font_cache_key(prefix='', settings=settings, font_path=font_path)
 
         # Check cache first
         if cache_key in FontManager._font_cache:
@@ -1014,7 +1023,6 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         log.info('Font Size: %s', settings.size)
 
         # A bundled font loads from its file: no system font scan (BUGS.md #156).
-        font_path = bundled_font_path(font_name=settings.name)
         if font_path is not None:
             loaded_font: GameFont = cast(
                 'GameFont', _styled_freetype_font(font_path=font_path, settings=settings)
@@ -1069,14 +1077,14 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         """
         settings = cls.font_settings(font_config)
-        cache_key = _scoped_cache_key(cache_key=f'pygame_{settings.cache_key}')
+        font_path = bundled_font_path(font_name=settings.name)
+        cache_key = _font_cache_key(prefix='pygame_', settings=settings, font_path=font_path)
 
         # Check cache first
         if cache_key in FontManager._font_cache:
             return FontManager._font_cache[cache_key]
 
         # A bundled font loads from its file: no system font scan (BUGS.md #156).
-        font_path = bundled_font_path(font_name=settings.name)
         if font_path is not None:
             pygame_font = pygame.font.Font(font_path, settings.pygame_font_size)
             pygame_font.set_bold(settings.bold)
@@ -1125,7 +1133,11 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         """
         settings = cls.font_settings(font_config)
         font_system = _font_options().get('font_system', FONT_SYSTEM_AUTO)
-        cache_key = f'text_{font_system}_{settings.cache_key}'
+        cache_key = _font_cache_key(
+            prefix=f'text_{font_system}_',
+            settings=settings,
+            font_path=bundled_font_path(font_name=settings.name),
+        )
         if cache_key not in cls._font_cache:
             pygame_font = cast('pygame.font.Font', cls.pygame_font(font_config=font_config))
             if font_system == FONT_SYSTEM_FREETYPE:

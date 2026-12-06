@@ -59,10 +59,13 @@ def cache_key(*, font_name: str, font_size: int) -> str:
         font_size: The font's size.
 
     Returns:
-        The key, without the font system's prefix.
+        The key (with the resolved file's path when the name is a catalog font), without the
+        font system's prefix.
 
     """
-    return FontManager.font_settings({'font_name': font_name, 'font_size': font_size}).cache_key
+    key = FontManager.font_settings({'font_name': font_name, 'font_size': font_size}).cache_key
+    font_path = bundled_font_path(font_name=font_name)
+    return key if font_path is None else f'{key}@{font_path}'
 
 
 @pytest.fixture(autouse=True)
@@ -1455,9 +1458,6 @@ class TestCatalogNames:
 
         assert loaded_pixels == reference_pixels
 
-    def test_the_bundled_font_directory_constant_still_names_the_vera_folder(self):
-        assert DEFAULT_FONT_FILE.is_file()
-
 
 class TestGamePackageScope:
     """The active scene's game package picks the game's own catalog and keys the font cache."""
@@ -1480,11 +1480,11 @@ class TestGamePackageScope:
             )
         monkeypatch.syspath_prepend(str(tmp_path))
         scene_class = type('StandInGameScene', (Scene,), {'__module__': f'{package_name}.game'})
+        monkeypatch.delitem(sys.modules, package_name, raising=False)
         with EngineContext(name='font-scope').active():
             manager = SceneManager()
             manager.active_scene = scene_class()
             yield manager.active_scene
-        sys.modules.pop(package_name, None)
 
     def test_without_a_scene_manager_the_engine_file_answers(self):
         with EngineContext(name='no-scene').active():
@@ -1501,12 +1501,41 @@ class TestGamePackageScope:
         assert font_path is not None
         assert font_path.name == 'VeraBd.ttf'
         assert font_path.parent.name == 'fonts'
-        assert game_scene is not None
 
-    def test_two_games_never_share_a_cached_font(self, game_scene):
-        inside = FontManager.font({'font_name': 'Vera', 'font_size': 16})
+    @pytest.mark.parametrize('entry_point', ['font', 'pygame_font', 'text_font'])
+    def test_two_games_never_share_a_font_through_any_entry_point(self, game_scene, entry_point):
+        def load():
+            font_config = {'font_name': 'Vera', 'font_size': 16}
+            if entry_point == 'text_font':
+                return FontManager.text_font(font_config=font_config).font
+            return getattr(FontManager, entry_point)(font_config)
+
+        def file_name_of(font):
+            path = getattr(font, 'path', None)
+            if path is not None:
+                return Path(path).name
+            # pygame.font.Font has no path: tell the files apart by the pixels they draw
+            return font.render('Glitchy', antialias=True, color=(255, 255, 255)).get_size()
+
+        inside = file_name_of(load())
         with EngineContext(name='other-game').active():
-            outside = FontManager.font({'font_name': 'Vera', 'font_size': 16})
+            outside = file_name_of(load())
+        expected_outside = (
+            file_name_of(pygame.font.Font(DEFAULT_FONT_FILE, 16))
+            if (entry_point != 'font')
+            else DEFAULT_FONT_FILE.name
+        )
 
-        assert Path(cast('pygame.freetype.Font', inside).path).name == 'VeraBd.ttf'
-        assert Path(cast('pygame.freetype.Font', outside).path) == DEFAULT_FONT_FILE
+        assert game_scene is not None
+        assert inside != outside
+        assert outside == expected_outside
+
+    def test_every_key_from_a_resolved_file_contains_that_files_path(self, game_scene):
+        FontManager.font({'font_name': 'Vera', 'font_size': 16})
+        FontManager.pygame_font({'font_name': 'Vera', 'font_size': 16})
+        FontManager.text_font(font_config={'font_name': 'Vera', 'font_size': 16})
+        game_file = required(bundled_font_path(font_name='Vera'), what='the game file')
+
+        assert game_scene is not None
+        assert len(FontManager._font_cache) >= 3
+        assert all(str(game_file) in key for key in FontManager._font_cache)

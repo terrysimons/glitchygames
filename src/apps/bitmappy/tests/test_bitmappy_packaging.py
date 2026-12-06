@@ -86,14 +86,26 @@ def test_every_spec_hidden_import_exists(module_name):
     assert importlib.util.find_spec(module_name) is not None, module_name
 
 
+def _missing_sources(*, sources: list[str]) -> list[str]:
+    """Return the datas sources that are neither a file nor a directory (PyInstaller takes both)."""
+    return [source for source in sources if not (PROJECT_ROOT / source).exists()]
+
+
+def test_a_missing_data_source_is_reported():
+    """The check fails for a source that exists as neither a file nor a directory."""
+    assert _missing_sources(sources=['pyproject.toml', 'src', 'no/such/source']) == [
+        'no/such/source'
+    ]
+
+
 def test_spec_script_and_data_sources_exist():
-    """The Analysis script and every datas source directory exist."""
+    """The Analysis script exists, and every datas source exists as a file or a directory."""
     scripts = ast.literal_eval(_spec_analysis_call().args[0])
     data_sources = [source for source, _destination in _spec_datas()]
 
     assert all((PROJECT_ROOT / script).is_file() for script in scripts), scripts
     assert data_sources
-    assert all((PROJECT_ROOT / source).is_dir() for source in data_sources), data_sources
+    assert not _missing_sources(sources=data_sources)
 
 
 def test_the_spec_bundles_the_resources_where_bitmappy_reads_them():
