@@ -2885,6 +2885,18 @@ script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled
 rendering by script, the fetcher and cache tools, builds, script packs (Japanese first),
 right-to-left, our mirror (the entry below) and the loading screen.
 
+**To do (found in sub-plan 1's final review):**
+
+- `--font-bold` and `--font-italic` on a catalog id (`--font-name noto-sans-regular --font-bold`)
+  draw the regular face emboldened or slanted by the renderer, though the catalog has the real
+  bold (`noto-sans-bold`). Pick the family member from the catalog by family, weight and italic
+  (as `BUNDLED_FACES` does for Vera by hand), falling back to the synthetic style only when the
+  catalog has no such member.
+- `replay.tools.identity.game_package` (two lines, no replay dependency) belongs in a neutral
+  module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
+  (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
+  level instead of inside a function to dodge the replay package's import cycle.
+
 ## Self-host the font downloads (the owner, 2026-12-05)
 
 The font library (brainstormed 2026-12-05; research in the git-ignored

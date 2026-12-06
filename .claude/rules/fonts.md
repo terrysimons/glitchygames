@@ -11,6 +11,10 @@ Fonts come from the catalog (`src/glitchygames/fonts/catalog.toml`), written onl
 `uv run python -m scripts.font_catalog add`; every face needs its license text and SHA-256; a
 Reserved Font Name face is never subset.
 
+`GLITCHYGAMES_FONT_CACHE_ROOT` names the font cache folder: unset is the platform cache folder,
+a path is that folder, empty is no disk cache (bundled files read in place; the test harness sets
+it empty).
+
 License rule: accept a license that allows free redistribution (commercial preferred); flag
 restricted ones for the owner; reject a face with no license text or a fee.
 

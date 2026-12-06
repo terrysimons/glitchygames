@@ -55,7 +55,8 @@ pydantic, tomllib (read) and tomlkit (write), hatchling (wheel), PyInstaller (`b
 1. A cached file that was edited, truncated or replaced by a different version: it must be
    replaced from the bundled copy, never loaded (Task 6).
 2. A bundled file in an installed engine that no longer matches its hash (a broken install or a
-   hand edit): refused with an error naming the file, not loaded silently (Task 6).
+   hand edit): refused with an error naming the file, not loaded silently (Task 6); the game
+   still starts and draws with Vera, after one ERROR (the owner, 2026-12-05; final fixes).
 3. A font name in any case, or a name that is both a catalog id and an installed system font:
    the catalog wins, case-insensitively, so `--font-name Vera` and `--font-name vera` load the
    same file as before (Task 8).
@@ -307,8 +308,9 @@ then copy the static TTFs and license texts into `core/`.
 - Consumes: Task 7 `resolve_font_file`.
 - Produces: `bundled_font_path(*, font_name: str) -> Path | None` keeps its name and meaning
   ("a font the engine knows"), now via `resolve_font_file(font_name=..., game_package=...)`, the
-  game package taken from the active scene manager's game when there is one
-  (`replay.tools.identity.game_package`), else None. `BUNDLED_FONT_FILE_NAMES` is removed after
+  game package taken from the current engine context's game engine's game, as the sound
+  cache's folder is (`replay.tools.identity.game_package`), else None (final fixes: the active
+  scene was wrong during `setup()` and under the engine's own pause and game-over scenes). `BUNDLED_FONT_FILE_NAMES` is removed after
   `git grep` shows every user (memory: grep every user before removing a name); its users read
   the catalog instead. The Vera fallback sites resolve `vera` through the same call.
 

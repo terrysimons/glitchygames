@@ -160,8 +160,10 @@ The engine never reads font files it has not cataloged, except a game's own (lay
   no disk cache, bundled core only; the harness sets it empty, as it does for sounds).
 - The bundled core is copied into the cache when missing or modified (the owner's rule), so every
   font is read from one place; a fetched font is written there once verified. A bundled file
-  whose hash differs from the catalog raises (a broken install is never hidden); with the cache
-  disabled the verified bundled file is read in place.
+  whose hash differs from the catalog is refused by the resolver (`CorruptBundledFontError`), but
+  never stops the game (the owner, 2026-12-05): `FontManager` logs one ERROR naming the file and
+  the reason, remembers the failure for that name, and draws with Vera (pygame's default font if
+  Vera itself fails); with the cache disabled the verified bundled file is read in place.
 - A file is checked against its manifest SHA-256 when a game first asks for that font in a
   process, not every font at launch (hashing is about 3 GB/s on the development Mac; a Raspberry
   Pi 4 has no SHA instructions and is measured before this is settled).
