@@ -19,6 +19,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from glitchygames.fonts.capabilities import front_end_capabilities
 from glitchygames.fonts.catalog import engine_catalog, load_catalog
 from glitchygames.fonts.font_cache import CorruptBundledFontError, ensure_cached, font_cache_root
 
@@ -29,8 +30,20 @@ log: logging.Logger = logging.getLogger('game.fonts')
 
 # Where a game package keeps its font catalog, relative to the package
 GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
-# The formats tried, in order. WOFF2 waits for sub-plan 2's capability probe.
-PREFERRED_FORMATS: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+# The formats tried, in order, where the front end cannot load WOFF2 (``preferred_formats``)
+FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+
+
+def preferred_formats() -> tuple[str, ...]:
+    """Return the file formats to try, best first, for this front end.
+
+    Returns:
+        tuple[str, ...]: ``woff2`` first (smallest) where the capability probe says the front end
+            loads it, then ttf, otf, woff. WOFF2 is never listed where it does not load.
+    """
+    if front_end_capabilities().loads_woff2:
+        return ('woff2', *FORMATS_WITHOUT_WOFF2)
+    return FORMATS_WITHOUT_WOFF2
 
 
 def game_catalog(*, game_package: str | None) -> FontCatalog | None:
@@ -66,13 +79,13 @@ def game_catalog(*, game_package: str | None) -> FontCatalog | None:
 
 
 def _first_usable_path(*, catalog: FontCatalog, entry: FontEntry) -> Path | None:
-    """Find the first file of an entry, in ``PREFERRED_FORMATS`` order, that has a path.
+    """Find the first file of an entry, in ``preferred_formats()`` order, that has a path.
 
     Returns:
         Path | None: The verified path, or None when no file has one.
     """
     root = font_cache_root()
-    for file_format in PREFERRED_FORMATS:
+    for file_format in preferred_formats():
         for file in entry.files:
             if file.format != file_format:
                 continue

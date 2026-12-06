@@ -1,5 +1,6 @@
 """Tests for glitchygames/fonts/resolver.py: finding a font file by name, game catalog first."""
 
+import hashlib
 import itertools
 import shutil
 import sys
@@ -10,7 +11,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from glitchygames.fonts import resolver
-from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, engine_catalog
+from glitchygames.fonts.capabilities import FrontEndCapabilities, probe_file_path
+from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, engine_catalog, load_catalog
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, CorruptBundledFontError
 from glitchygames.fonts.resolver import GAME_FONT_CATALOG, game_catalog, resolve_font_file
 
@@ -204,7 +206,12 @@ def test_engine_entry_with_no_usable_file_is_none(monkeypatch: pytest.MonkeyPatc
 def test_files_are_tried_in_ttf_otf_woff_order_and_woff2_is_skipped(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """The first of ttf, otf, woff that has a path wins; woff2 is never asked for."""
+    """Where WOFF2 does not load, the first of ttf, otf, woff wins; no woff2."""
+    monkeypatch.setattr(
+        resolver,
+        'front_end_capabilities',
+        lambda: FrontEndCapabilities(loads_woff2=False, shapes_text=False),
+    )
     entry = engine_catalog().entry(font_id='vera')
     assert entry is not None
     template = entry.files[0]
@@ -224,3 +231,85 @@ def test_files_are_tried_in_ttf_otf_woff_order_and_woff2_is_skipped(
     monkeypatch.setattr(resolver, 'engine_catalog', lambda: catalog)
     assert resolve_font_file(font_name='vera', game_package=None) == Path('/found')
     assert asked == ['ttf', 'otf']
+
+
+# One entry listing the probe's WOFF2 and TTF (the catalog tool refuses two files under one id, so
+# this catalog is written here, with the real hashes and sizes of the probe files).
+BOTH_FORMATS_CATALOG_TEXT = """
+[[font]]
+id = "probe-both"
+family = "GlitchyGames Probe"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = []
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "{ttf_sha256}"
+bytes = {ttf_bytes}
+
+[[font.files.sources]]
+kind = "bundled"
+path = "probe.ttf"
+
+[[font.files]]
+format = "woff2"
+sha256 = "{woff2_sha256}"
+bytes = {woff2_bytes}
+
+[[font.files.sources]]
+kind = "bundled"
+path = "probe.woff2"
+"""
+
+
+@pytest.mark.parametrize(('loads_woff2', 'expected_suffix'), [(True, '.woff2'), (False, '.ttf')])
+def test_woff2_is_preferred_only_where_it_loads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, loads_woff2: bool, expected_suffix: str
+):
+    """An entry with WOFF2 and TTF files resolves to the WOFF2 only when the front end loads it."""
+    ttf_source = probe_file_path(font_id='probe-ttf')
+    woff2_source = probe_file_path(font_id='probe-woff2')
+    shutil.copy(ttf_source, tmp_path / 'probe.ttf')
+    shutil.copy(woff2_source, tmp_path / 'probe.woff2')
+    shutil.copy(ttf_source.parent / 'OFL.txt', tmp_path / 'OFL.txt')
+    (tmp_path / 'catalog.toml').write_text(
+        BOTH_FORMATS_CATALOG_TEXT.format(
+            ttf_sha256=hashlib.sha256(ttf_source.read_bytes()).hexdigest(),
+            ttf_bytes=ttf_source.stat().st_size,
+            woff2_sha256=hashlib.sha256(woff2_source.read_bytes()).hexdigest(),
+            woff2_bytes=woff2_source.stat().st_size,
+        ),
+        encoding='utf-8',
+    )
+    catalog = load_catalog(path=tmp_path / 'catalog.toml')
+    monkeypatch.setattr(resolver, 'engine_catalog', lambda: catalog)
+    monkeypatch.setattr(
+        resolver,
+        'front_end_capabilities',
+        lambda: FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
+    )
+    result = resolve_font_file(font_name='probe-both', game_package=None)
+    assert result is not None
+    assert result.suffix == expected_suffix
+
+
+def test_preferred_formats_order_follows_the_capability(monkeypatch: pytest.MonkeyPatch):
+    """The order is woff2, ttf, otf, woff where WOFF2 loads, else ttf, otf, woff."""
+    for loads_woff2, expected in (
+        (True, ('woff2', 'ttf', 'otf', 'woff')),
+        (False, ('ttf', 'otf', 'woff')),
+    ):
+        monkeypatch.setattr(
+            resolver,
+            'front_end_capabilities',
+            lambda loads_woff2=loads_woff2: FrontEndCapabilities(
+                loads_woff2=loads_woff2, shapes_text=False
+            ),
+        )
+        assert resolver.preferred_formats() == expected
