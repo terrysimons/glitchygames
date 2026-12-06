@@ -41,6 +41,10 @@ def needs_shaping(*, text: str) -> bool:
     Returns:
         True when the line holds a shaped or right-to-left script and this build shapes text.
     """
+    # Every text site asks for every line it draws, every frame: an ASCII line (most of them)
+    # holds no such script, and scanning it costs about 16 microseconds for 40 characters
+    if text.isascii():
+        return False
     if not any(
         script in SHAPED_SCRIPTS or script in RIGHT_TO_LEFT_SCRIPTS
         for script in scripts_in_text(text=text)
@@ -114,6 +118,25 @@ def shaped_font(
     return fonts[key]
 
 
+def shaped_line_font(*, font_file: Path | None, point_size: int, text: str) -> pygame.font.Font:
+    """Give the font a line is shaped with: in the line's script and direction.
+
+    Args:
+        font_file: The font file, or None for pygame's default font.
+        point_size: The size in points.
+        text: The line.
+
+    Returns:
+        The cached ``pygame.font.Font`` (its ascent is the shaped line's baseline row).
+    """
+    return shaped_font(
+        font_file=font_file,
+        point_size=point_size,
+        script=shaping_script(text=text),
+        direction=line_direction(text=text),
+    )
+
+
 def render_shaped_line(
     *,
     font_file: Path | None,
@@ -137,10 +160,5 @@ def render_shaped_line(
     Returns:
         The rendered line.
     """
-    font = shaped_font(
-        font_file=font_file,
-        point_size=point_size,
-        script=shaping_script(text=text),
-        direction=line_direction(text=text),
-    )
+    font = shaped_line_font(font_file=font_file, point_size=point_size, text=text)
     return font.render(text, antialias, color)

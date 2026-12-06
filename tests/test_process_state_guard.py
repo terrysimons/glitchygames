@@ -1334,6 +1334,10 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
         'FontManager._font_cache': (
             'R9: fonts by their settings, one cache per process (the owner, 2026-10-25).'
         ),
+        'FontManager.PYGAME_FONT_FILES': (
+            'R9: the file each cached pygame.font font was loaded from, a fact of the font '
+            'object, which the process-wide font cache shares between contexts (weak keys).'
+        ),
     },
     'input/devices.py': {
         '_SDL_CONTROLLER_MODULE': "R5: an import's result, the same in every context.",

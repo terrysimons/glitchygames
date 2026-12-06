@@ -12,9 +12,10 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, cast, override
 
 import pygame
+import pygame.freetype
 import pytest
 
 from glitchygames import clock, events
@@ -23,10 +24,13 @@ from glitchygames.color import WHITE
 from glitchygames.events import KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import FontManager
+from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import (
     DEFAULT_FONT_NAME,
+    TextFont,
     ink_extent,
 )
+from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import (
     InputSnapshot,
     set_current_input,
@@ -53,6 +57,16 @@ from glitchygames.ui.sliders import (
     format_channel,
     parse_channel,
 )
+from tests.fonts.font_fixtures import (
+    fixture_font_path,
+    font_manager_pygame_font,
+    ink_pixels,
+    patch_shaping_capabilities,
+    surface_pixels,
+)
+
+if TYPE_CHECKING:
+    from glitchygames.fonts import GameFont
 
 # Test constants from test_ui_buttons.py
 BUTTON_X = 10
@@ -4685,3 +4699,123 @@ def test_an_input_dialogs_update_keeps_its_pinned_parts_pinned():
     dialog.update()
 
     assert [part.dirty for part in parts] == [1, 1, 1]
+
+
+ARABIC_WORD = 'سلام'
+# A name in a sentence: drawn whole by the shaping path, left to right
+MIXED_LINE = 'Hi سلام'
+SHAPED_POINT_SIZE = 32
+TRANSPARENT = (0, 0, 0, 0)
+
+
+def _arabic_font_path():
+    """Return the fixture Arabic face's file (a script subset: no Latin glyphs).
+
+    Returns:
+        Path: The file.
+    """
+    return fixture_font_path(font_id='noto-sans-arabic-regular')
+
+
+def _shaped(*, font_path, text, color=WHITE):
+    """Return what the shaping helper draws for a line of the file at SHAPED_POINT_SIZE.
+
+    Returns:
+        pygame.Surface: The shaped line.
+    """
+    return render_shaped_line(
+        font_file=font_path,
+        point_size=SHAPED_POINT_SIZE,
+        text=text,
+        color=color,
+        antialias=FontManager.antialias(),
+    )
+
+
+def _transparent_text_sprite(*, text, font_kind, mocker):
+    """Build a transparent-backed TextSprite whose default font is the fixture Arabic face.
+
+    Returns:
+        TextSprite: The sprite, its text drawn.
+    """
+    font_path = _arabic_font_path()
+    font = (
+        pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+        if font_kind == 'freetype'
+        else font_manager_pygame_font(mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE)
+    )
+    mocker.patch.object(FontManager, 'get_font', return_value=font)
+    return TextSprite(
+        x=0,
+        y=0,
+        width=300,
+        height=100,
+        text=text,
+        background_color=TRANSPARENT,
+        groups=pygame.sprite.LayeredDirty(),
+    )
+
+
+class TestTextSpriteAsksTheShapingHelperFirst:
+    """A TextSprite line that needs shaping is the shaping helper's render, centered."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_a_line_that_needs_shaping_draws_the_shaped_ink(self, mocker, text, font_kind):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+
+        sprite = _transparent_text_sprite(text=text, font_kind=font_kind, mocker=mocker)
+
+        assert ink_pixels(surface=sprite.image) == ink_pixels(
+            surface=_shaped(font_path=_arabic_font_path(), text=text)
+        )
+
+    def test_without_shaping_arabic_draws_through_the_sprites_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+
+        sprite = _transparent_text_sprite(text=ARABIC_WORD, font_kind='freetype', mocker=mocker)
+
+        shaped = _shaped(font_path=_arabic_font_path(), text=ARABIC_WORD)
+        drawn_ink = sprite.image.get_bounding_rect()
+        # Unjoined letters: wider than the joined word (85 against 61 pixels at 32 points)
+        assert drawn_ink.width > shaped.get_bounding_rect().width
+
+    @pytest.mark.parametrize('active', [False, True])
+    def test_a_latin_line_is_drawn_as_before(self, mocker, active):
+        """Latin never reaches the shaping helper and its pixels are the sprite's own render."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        sprite = _text_sprite(text='Hello World')
+        sprite.is_active = active
+
+        sprite.update_text('Hello World')
+        drawn = surface_pixels(surface=sprite.image)
+        mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)
+        sprite.update_text('Hello World')
+
+        assert shaping_render.call_count == 0
+        assert drawn == surface_pixels(surface=sprite.image)
+
+
+class TestTextLineAsksTheShapingHelperFirst:
+    """A TextLine draws through its TextFont, so a line that needs shaping is shaped."""
+
+    def test_a_text_line_that_needs_shaping_is_the_shaped_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = TextFont(
+            font=cast(
+                'GameFont',
+                font_manager_pygame_font(
+                    mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE
+                ),
+            )
+        )
+
+        line = TextLine(
+            font=font, text=ARABIC_WORD, name='arabic', groups=pygame.sprite.LayeredDirty()
+        )
+
+        expected = _shaped(font_path=font_path, text=ARABIC_WORD)
+        assert line.rect.size == expected.get_size()
+        assert surface_pixels(surface=line.image) == surface_pixels(surface=expected)

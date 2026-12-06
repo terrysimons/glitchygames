@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import weakref
 from dataclasses import dataclass
 from pathlib import Path
 from typing import (
@@ -33,6 +34,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
+from glitchygames.fonts.shaping import needs_shaping, render_shaped_line, shaped_line_font
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 
 
@@ -556,7 +558,15 @@ class TextFont:
         Returns:
             The line: ``size(text)`` large, or larger when freetype's ink needs more room.
 
+            A line that needs shaping is the shaping helper's render (``shaped_line``), its
+            top (so its baseline, at the same file's pygame.font ascent) at the line's top.
+
         """
+        shaped = shaped_line(font=self, text=text, color=color, antialias=antialias)
+        if shaped is not None:
+            if self.padded:
+                return pad_to_line_height(font=self._line_metrics, text_surface=shaped.surface)
+            return shaped.surface
         if self.is_freetype:
             ink_surface, _ink_rect = cast(
                 'tuple[pygame.Surface, pygame.Rect]',
@@ -581,6 +591,109 @@ class TextFont:
 
 # How many texts' measures a TextFont remembers before it starts again
 MEASURES_KEPT = 256
+
+
+def font_file_of(
+    *, font: GameFont | TextFont | pygame.font.Font | pygame.freetype.Font
+) -> Path | None:
+    """Return the file a font was loaded from, which the shaping helper draws a line with.
+
+    Args:
+        font: A pygame.freetype font, a pygame.font font or a TextFont.
+
+    Returns:
+        A freetype font's path; for a pygame.font font FontManager made, the file it resolved for
+        the font's configuration (``FontManager.PYGAME_FONT_FILES``); a TextFont's font's; None
+        for any other font (a system font pygame.font found by name), which the shaping helper
+        draws with pygame's default font.
+
+    """
+    if isinstance(font, TextFont):
+        return font_file_of(font=font.font)
+    if isinstance(font, pygame.freetype.Font):
+        return Path(font.path) if font.path else None
+    if isinstance(font, pygame.font.Font):
+        return FontManager.PYGAME_FONT_FILES.get(font)
+    return None
+
+
+def font_point_size_of(
+    *, font: GameFont | TextFont | pygame.font.Font | pygame.freetype.Font
+) -> int:
+    """Return a font's size as the pygame.font size the shaping helper draws it at.
+
+    Args:
+        font: A pygame.freetype font, a pygame.font font or a TextFont.
+
+    Returns:
+        A TextFont's or pygame.font font's ``point_size`` (FontManager scaled it for
+        --font-dpi). A freetype font's size is a float or a (width, height) pair, in points at
+        its resolution: the height is taken, scaled by resolution / BASE_FONT_DPI as
+        ``FontSettings.pygame_font_size`` scales a pygame.font size, and rounded (at least 1).
+
+    Raises:
+        TypeError: The font is none of these.
+
+    """
+    if isinstance(font, TextFont):
+        return font.point_size
+    if isinstance(font, pygame.freetype.Font):
+        size = font.size
+        height = size[1] if isinstance(size, tuple) else size
+        return max(1, round(float(height) * font.resolution / BASE_FONT_DPI))
+    if isinstance(font, pygame.font.Font):
+        return font.point_size
+    message = f'no point size for a {type(font).__name__}: not a pygame.font or freetype font'
+    raise TypeError(message)
+
+
+class ShapedLine(BaseModel):
+    """A line drawn by the shaping helper, and where its baseline is.
+
+    Attributes:
+        surface: The render: pygame.font's whole line box, transparent behind the text.
+        ascent: The rows from the render's top to its baseline (the shaped font's ascent).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    surface: pygame.Surface
+    ascent: int
+
+
+def shaped_line(
+    *, font: GameFont | TextFont, text: str, color: tuple[int, ...], antialias: bool
+) -> ShapedLine | None:
+    """Draw a line with the shaping helper when it needs shaping: every text site asks first.
+
+    The one place the text sites (TextFont.render, so render_line and TextLine; render_label,
+    so TextSprite; MultiLineTextBox) decide between the shaping helper and their own render.
+
+    Args:
+        font: The site's font, whose file and size the line is shaped in.
+        text: The line.
+        color: The text's color.
+        antialias: Whether to smooth the edges.
+
+    Returns:
+        The shaped line, or None when the line does not need shaping (or this build does not
+        shape): the site then draws it with its own render, as before.
+
+    """
+    if not needs_shaping(text=text):
+        return None
+    font_file = font_file_of(font=font)
+    point_size = font_point_size_of(font=font)
+    return ShapedLine(
+        surface=render_shaped_line(
+            font_file=font_file,
+            point_size=point_size,
+            text=text,
+            color=color,
+            antialias=antialias,
+        ),
+        ascent=shaped_line_font(font_file=font_file, point_size=point_size, text=text).get_ascent(),
+    )
 
 
 # The bundled family's faces by (bold, italic), and the style each bundled name already has: a
@@ -789,6 +902,9 @@ def render_label(*, font: GameFont, text: str, color: tuple[int, int, int]) -> p
         The label's surface: as tall as the font's line, so centered labels share a baseline.
 
     """
+    shaped_label = render_shaped_label(font=font, text=text, color=color)
+    if shaped_label is not None:
+        return shaped_label
     if hasattr(font, 'render_to'):
         ink_surface, _ink_rect = cast(
             'tuple[pygame.Surface, pygame.Rect]', font.render(text, fgcolor=color)
@@ -800,6 +916,46 @@ def render_label(*, font: GameFont, text: str, color: tuple[int, int, int]) -> p
             text, antialias=FontManager.antialias(), color=color
         ),
     )
+
+
+def render_shaped_label(
+    *, font: GameFont, text: str, color: tuple[int, ...]
+) -> pygame.Surface | None:
+    """Render a label that needs shaping on the font's line box, as render_label does any other.
+
+    For a freetype font the box is the font's line (ascender plus descender depth) with the
+    shaped baseline on the ascender, grown equally above and below when the shaped line reaches
+    past it (as ``level_on_line_box`` grows a freetype render's); for a pygame.font font it is
+    ``pad_to_line_height``'s.
+
+    Args:
+        font: A freetype or pygame.font font.
+        text: The text.
+        color: Its color.
+
+    Returns:
+        The label's surface (transparent behind the text), or None when the text does not need
+        shaping.
+
+    """
+    shaped = shaped_line(font=font, text=text, color=color, antialias=FontManager.antialias())
+    if shaped is None:
+        return None
+    if not hasattr(font, 'render_to'):
+        return pad_to_line_height(font=cast('pygame.font.Font', font), text_surface=shaped.surface)
+    freetype_font = cast('pygame.freetype.Font', font)
+    # Size 0 is the font's own size (the stubs ask for the argument)
+    ascender = freetype_font.get_sized_ascender(0)
+    descender_depth = -freetype_font.get_sized_descender(0)
+    shaped_height = shaped.surface.get_height()
+    overhang = max(0, shaped.ascent - ascender, shaped_height - shaped.ascent - descender_depth)
+    ascender += overhang
+    line_surface = pygame.Surface(
+        (max(shaped.surface.get_width(), 1), ascender + descender_depth + overhang),
+        pygame.SRCALPHA,
+    )
+    line_surface.blit(shaped.surface, (0, ascender - shaped.ascent))
+    return line_surface
 
 
 def fitted_font(*, texts: Sequence[str], width: int, largest: int, bold: bool = True) -> TextFont:
@@ -877,6 +1033,12 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
     )
     RENDER_CACHE: ClassVar[dict[str, Any]] = {}
     _font_cache: ClassVar[dict[str, GameFont]] = {}
+    # The file each pygame.font font made here was loaded from (pygame.font's fonts do not say;
+    # a line that needs shaping is drawn from the font's file: font_file_of). Process-wide, as
+    # the font cache is: a font is made of one file. Weak keys: a font no one holds is dropped.
+    PYGAME_FONT_FILES: ClassVar[weakref.WeakKeyDictionary[pygame.font.Font, Path]] = (
+        weakref.WeakKeyDictionary()
+    )
 
     class FontProxy(FontEvents, ResourceManager):
         """A font proxy."""
@@ -1147,6 +1309,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             pygame_font = pygame.font.Font(font_path, settings.pygame_font_size)
             pygame_font.set_bold(settings.bold)
             pygame_font.set_italic(settings.italic)
+            FontManager.PYGAME_FONT_FILES[pygame_font] = font_path
             loaded_font: GameFont = cast('GameFont', pygame_font)
             FontManager._font_cache[cache_key] = loaded_font
             return loaded_font
@@ -1166,9 +1329,11 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         except TypeError, FileNotFoundError:
             # Fall back to the bundled Vera, as the freetype path does (pygame's own default font,
             # freesansbold, would be a different face from every other text)
-            fallback_font = pygame.font.Font(_default_font_path(), settings.pygame_font_size)
+            fallback_path = _default_font_path()
+            fallback_font = pygame.font.Font(fallback_path, settings.pygame_font_size)
             fallback_font.set_bold(settings.bold)
             fallback_font.set_italic(settings.italic)
+            FontManager.PYGAME_FONT_FILES[fallback_font] = fallback_path
             loaded_font = cast('GameFont', fallback_font)
 
         # Cache the result

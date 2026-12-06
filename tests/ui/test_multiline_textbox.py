@@ -8,11 +8,22 @@ and navigation, on real surfaces with the real (FontManager) font and real event
 import logging
 
 import pygame
+import pygame.freetype
 import pytest
 
 from glitchygames import clock
+from glitchygames.fonts import FontManager
+from glitchygames.fonts import font_manager as font_manager_module
+from glitchygames.fonts.font_manager import ink_extent
+from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from tests.fonts.font_fixtures import (
+    fixture_font_path,
+    font_manager_pygame_font,
+    patch_shaping_capabilities,
+    surface_pixels,
+)
 
 # Test constants
 # The cursor's height before it followed the font's line height
@@ -659,3 +670,112 @@ class TestMultiLineTextBoxRealEvents:
 
         assert textbox.scroll_offset == 3
         assert textbox.scrollbar.scroll_offset == 3
+
+
+ARABIC_WORD = 'سلام'
+# A name in a sentence: drawn whole by the shaping path, left to right
+MIXED_LINE = 'Hi سلام'
+SHAPED_POINT_SIZE = 32
+# The text box's background, as update() fills it
+TEXT_BOX_BACKGROUND = (32, 32, 32, 200)
+# The text box's padding: a line starts this far right of (and the first this far below) its edge
+TEXT_BOX_PADDING = 5
+# The text area compared: inside the one-pixel border, left of where a scrollbar would be drawn
+COMPARED_AREA = pygame.Rect(1, 1, 200, TEST_TEXTBOX_HEIGHT - 2)
+
+
+def _arabic_font(*, font_kind, mocker):
+    """Return the fixture Arabic face (a script subset: no Latin glyphs) in a font system.
+
+    Returns:
+        The font: pygame.freetype's, or FontManager's pygame.font font (it knows the file).
+    """
+    font_path = fixture_font_path(font_id='noto-sans-arabic-regular')
+    if font_kind == 'freetype':
+        return pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+    return font_manager_pygame_font(mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE)
+
+
+def _text_box_drawn_in(*, font, text):
+    """Draw a text box holding one line in a font.
+
+    Returns:
+        MultiLineTextBox: The box, after one update().
+    """
+    text_box = _create_multiline_textbox()
+    text_box.font = font
+    text_box.text = text
+    text_box.update()
+    return text_box
+
+
+def _expected_shaped_text_box(*, font, text):
+    """Draw what the box should show: the shaped line, its baseline on the font's rise.
+
+    The box puts every line's baseline the font's rise (ink_extent) below the line's top; the
+    shaped line's baseline is at the shaped pygame.font font's ascent.
+
+    Returns:
+        pygame.Surface: The box's background with the shaped line on it.
+    """
+    font_path = fixture_font_path(font_id='noto-sans-arabic-regular')
+    shaped = render_shaped_line(
+        font_file=font_path,
+        point_size=SHAPED_POINT_SIZE,
+        text=text,
+        color=(255, 255, 255),
+        antialias=FontManager.antialias(),
+    )
+    shaped_ascent = pygame.font.Font(font_path, SHAPED_POINT_SIZE).get_ascent()
+    expected = pygame.Surface((TEST_TEXTBOX_WIDTH, TEST_TEXTBOX_HEIGHT), pygame.SRCALPHA)
+    expected.fill(TEXT_BOX_BACKGROUND)
+    line_top = TEXT_BOX_PADDING + ink_extent(font=font).rise - shaped_ascent
+    expected.blit(shaped, (TEXT_BOX_PADDING, line_top))
+    return expected
+
+
+class TestMultiLineTextBoxAsksTheShapingHelperFirst:
+    """A text box line that needs shaping is the shaping helper's render, on the line's baseline."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_a_line_that_needs_shaping_is_the_shaped_render_on_the_baseline(
+        self, mocker, text, font_kind
+    ):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font = _arabic_font(font_kind=font_kind, mocker=mocker)
+
+        text_box = _text_box_drawn_in(font=font, text=text)
+
+        expected = _expected_shaped_text_box(font=font, text=text)
+        assert surface_pixels(surface=text_box.image, area=COMPARED_AREA) == surface_pixels(
+            surface=expected, area=COMPARED_AREA
+        )
+
+    def test_without_shaping_arabic_draws_through_the_boxs_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font = _arabic_font(font_kind='freetype', mocker=mocker)
+
+        text_box = _text_box_drawn_in(font=font, text=ARABIC_WORD)
+
+        expected = _expected_shaped_text_box(font=font, text=ARABIC_WORD)
+        drawn = surface_pixels(surface=text_box.image, area=COMPARED_AREA)
+        background_only = pygame.Surface(COMPARED_AREA.size, pygame.SRCALPHA)
+        background_only.fill(TEXT_BOX_BACKGROUND)
+        assert drawn != surface_pixels(surface=background_only)
+        assert drawn != surface_pixels(surface=expected, area=COMPARED_AREA)
+
+    def test_a_latin_text_is_drawn_as_before(self, mocker):
+        """Latin never reaches the shaping helper and its pixels are the box's own render."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+        text_box = _create_multiline_textbox()
+        text_box.text = 'Line 1\nagyp ÀÉÇ'
+
+        text_box.update()
+        drawn = surface_pixels(surface=text_box.image)
+        mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)
+        text_box.update()
+
+        assert shaping_render.call_count == 0
+        assert drawn == surface_pixels(surface=text_box.image)

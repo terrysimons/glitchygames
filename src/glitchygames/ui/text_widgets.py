@@ -23,6 +23,8 @@ from glitchygames.fonts.font_manager import (
     level_on_line_box,
     pad_to_line_height,
     relative_font,
+    render_shaped_label,
+    shaped_line,
 )
 from glitchygames.input.state import current_input
 from glitchygames.sprites import (
@@ -258,12 +260,17 @@ class TextSprite(BitmappySprite):
         """Render text using the appropriate font system.
 
         Handles both pygame.freetype.Font and pygame.font.Font. background_color is the color
-        the text is rendered on (the sprite's background_color when None).
+        the text is rendered on (the sprite's background_color when None). A line that needs
+        shaping is render_label's shaped label (transparent behind: the sprite's image is
+        already filled with the color it would be rendered on).
 
         Returns:
             Tuple of (text_surface, text_rect). text_rect may be None.
 
         """
+        shaped_label = render_shaped_label(font=font, text=text, color=text_color)
+        if shaped_label is not None:
+            return shaped_label, shaped_label.get_rect()
         text_rect = None
 
         if hasattr(font, 'render_to'):
@@ -1212,7 +1219,14 @@ class MultiLineTextBox(BitmappySprite):
         y_offset = 5
         for line in visible_lines:
             if line:  # Only render non-empty lines
-                if hasattr(self.font, 'get_rect'):
+                shaped = shaped_line(
+                    font=self.font, text=line, color=text_color, antialias=FontManager.antialias()
+                )
+                if shaped is not None:
+                    # The shaped line's baseline (its ascent) goes where every line's is
+                    text_surface = shaped.surface
+                    line_top = y_offset + rise - shaped.ascent
+                elif hasattr(self.font, 'get_rect'):
                     render_result = self.font.render(line, text_color)
                     if isinstance(render_result, tuple):
                         # A freetype render is cropped to its ink, whose top is ink.y above the

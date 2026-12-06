@@ -35,20 +35,32 @@ from glitchygames.fonts.font_manager import (
     BUNDLED_FONT_DIRECTORY,
     DEFAULT_FONT_NAME,
     SMALLEST_FONT_SIZE,
+    TextFont,
     bundled_font,
     bundled_font_path,
     current_game_package,
     fitted_font,
     font_cache_key,
+    font_file_of,
+    font_point_size_of,
     level_on_line_box,
     pad_to_line_height,
+    render_label,
     render_line,
 )
 from glitchygames.fonts.resolver import resolve_font_file
+from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
+from tests.fonts.font_fixtures import (
+    fixture_font_path,
+    font_manager_pygame_font,
+    ink_pixels,
+    patch_shaping_capabilities,
+    surface_pixels,
+)
 from tests.fonts.test_font_resolver import GAME_CATALOG_TEXT
 
 if TYPE_CHECKING:
@@ -1804,3 +1816,198 @@ class TestABrokenEngineFont:
 
             assert default_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
             assert noto_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
+
+
+ARABIC_WORD = 'سلام'
+# A name in a sentence: drawn whole by the shaping path, left to right
+MIXED_LINE = 'Hi سلام'
+SHAPED_POINT_SIZE = 32
+
+
+def _arabic_font_path() -> Path:
+    """Return the fixture Arabic face's file (a script subset: no Latin glyphs)."""
+    return fixture_font_path(font_id='noto-sans-arabic-regular')
+
+
+def _text_font_in_mode(*, font_system: str, font_path: Path, mocker) -> TextFont:
+    """Wrap a file's fonts as FontManager.text_font does under each --font-system."""
+    pygame_font = font_manager_pygame_font(
+        mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE
+    )
+    if font_system == 'freetype':
+        return TextFont(
+            font=cast('GameFont', pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)),
+            metrics_font=pygame_font,
+        )
+    return TextFont(font=cast('GameFont', pygame_font), padded=font_system == 'pygame')
+
+
+def _shaped(*, font_path: Path | None, text: str) -> pygame.Surface:
+    """Return what the shaping helper draws for a line of the file at SHAPED_POINT_SIZE."""
+    return render_shaped_line(
+        font_file=font_path,
+        point_size=SHAPED_POINT_SIZE,
+        text=text,
+        color=WHITE,
+        antialias=FontManager.antialias(),
+    )
+
+
+class TestTheFontsFileAndSize:
+    """font_file_of and font_point_size_of: what the shaping helper is given for a font."""
+
+    def test_a_freetype_font_gives_its_path(self):
+        font_path = _arabic_font_path()
+        assert font_file_of(font=pygame.freetype.Font(font_path, 20)) == font_path
+
+    def test_a_pygame_font_made_by_font_manager_gives_the_file_resolved_for_its_name(self):
+        font = FontManager.pygame_font(font_config={'font_name': 'Vera', 'font_size': 14})
+        assert font_file_of(font=font) == bundled_font_path(font_name='Vera')
+
+    def test_the_vera_fallback_for_a_missing_system_font_gives_veras_file(self, mocker):
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=FileNotFoundError)
+        font = FontManager.pygame_font(font_config={'font_name': 'NoSuchFace', 'font_size': 14})
+        assert font_file_of(font=font) == bundled_font_path(font_name='vera')
+
+    def test_a_pygame_font_of_no_known_file_gives_none(self):
+        assert font_file_of(font=cast('GameFont', pygame.font.Font(None, 14))) is None
+
+    @pytest.mark.parametrize('font_system', ['auto', 'pygame', 'freetype'])
+    def test_a_text_font_gives_its_fonts_file_and_size(self, font_system, mocker):
+        font_path = _arabic_font_path()
+        font = _text_font_in_mode(font_system=font_system, font_path=font_path, mocker=mocker)
+        assert font_file_of(font=font) == font_path
+        assert font_point_size_of(font=font) == SHAPED_POINT_SIZE
+
+    @pytest.mark.parametrize(
+        ('size', 'resolution', 'expected'),
+        [(20, 72, 20), (20.4, 72, 20), ((10, 20), 72, 20), (20, 144, 40)],
+    )
+    def test_a_freetype_size_becomes_whole_points_at_its_resolution(
+        self, size, resolution, expected
+    ):
+        """A float rounds, a (width, height) size gives its height, the resolution scales it."""
+        font = pygame.freetype.Font(_arabic_font_path(), size, resolution=resolution)
+        assert font_point_size_of(font=font) == expected
+
+    def test_a_pygame_font_gives_its_point_size(self):
+        font = pygame.font.Font(_arabic_font_path(), 18)
+        assert font_point_size_of(font=font) == font.point_size
+
+
+class TestTextFontAsksTheShapingHelperFirst:
+    """A TextFont line (and so render_line) that needs shaping is the shaping helper's render."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    def test_a_line_that_needs_shaping_is_drawn_by_the_shaping_helper(self, mocker, text):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = _text_font_in_mode(font_system='auto', font_path=font_path, mocker=mocker)
+
+        drawn = render_line(font=font, text=text, color=WHITE)
+
+        expected = _shaped(font_path=font_path, text=text)
+        assert drawn.get_size() == expected.get_size()
+        assert surface_pixels(surface=drawn) == surface_pixels(surface=expected)
+
+    @pytest.mark.parametrize('font_system', ['pygame', 'freetype'])
+    def test_every_font_system_draws_the_shaped_ink(self, mocker, font_system):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = _text_font_in_mode(font_system=font_system, font_path=font_path, mocker=mocker)
+
+        drawn = render_line(font=font, text=ARABIC_WORD, color=WHITE)
+
+        expected = _shaped(font_path=font_path, text=ARABIC_WORD)
+        assert ink_pixels(surface=drawn) == ink_pixels(surface=expected)
+        # The shaped line's top (so its baseline, at pygame.font's ascent) is the line's top
+        assert drawn.get_bounding_rect().y == expected.get_bounding_rect().y
+
+    def test_without_shaping_arabic_draws_through_the_fonts_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font_path = _arabic_font_path()
+        font = _text_font_in_mode(font_system='auto', font_path=font_path, mocker=mocker)
+
+        drawn = render_line(font=font, text=ARABIC_WORD, color=WHITE)
+
+        own_render = pygame.font.Font(font_path, SHAPED_POINT_SIZE).render(
+            ARABIC_WORD, FontManager.antialias(), WHITE
+        )
+        assert surface_pixels(surface=drawn) == surface_pixels(surface=own_render)
+        assert ink_pixels(surface=drawn) != ink_pixels(
+            surface=_shaped(font_path=font_path, text=ARABIC_WORD)
+        )
+
+    @pytest.mark.parametrize('font_system', ['auto', 'pygame', 'freetype'])
+    def test_a_latin_line_is_drawn_as_before(self, mocker, font_system):
+        """Latin never reaches the shaping helper and its pixels are the site's own render."""
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = required(bundled_font_path(font_name='Vera'), what='Vera')
+        font = _text_font_in_mode(font_system=font_system, font_path=font_path, mocker=mocker)
+        shaping_render = mocker.spy(font_manager_module, 'render_shaped_line')
+
+        drawn = render_line(font=font, text=SAMPLE_TEXT, color=WHITE)
+        mocker.patch.object(font_manager_module, 'needs_shaping', return_value=False)
+        before = render_line(font=font, text=SAMPLE_TEXT, color=WHITE)
+
+        assert shaping_render.call_count == 0
+        assert surface_pixels(surface=drawn) == surface_pixels(surface=before)
+
+
+class TestRenderLabelAsksTheShapingHelperFirst:
+    """render_label (the Bitmappy film strip's labels, TextSprite's lines) shapes too."""
+
+    @pytest.mark.parametrize('text', [ARABIC_WORD, MIXED_LINE])
+    @pytest.mark.parametrize('font_kind', ['freetype', 'pygame'])
+    def test_a_label_that_needs_shaping_draws_the_shaped_ink(self, mocker, text, font_kind):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = cast(
+            'GameFont',
+            pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+            if font_kind == 'freetype'
+            else font_manager_pygame_font(
+                mocker=mocker, font_path=font_path, size=SHAPED_POINT_SIZE
+            ),
+        )
+
+        label = render_label(font=font, text=text, color=WHITE)
+
+        assert ink_pixels(surface=label) == ink_pixels(
+            surface=_shaped(font_path=font_path, text=text)
+        )
+
+    def test_a_freetype_label_puts_the_shaped_baseline_on_the_fonts_ascender(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=True)
+        font_path = _arabic_font_path()
+        font = pygame.freetype.Font(font_path, SHAPED_POINT_SIZE)
+        shaped = _shaped(font_path=font_path, text=ARABIC_WORD)
+        shaped_ascent = pygame.font.Font(font_path, SHAPED_POINT_SIZE).get_ascent()
+
+        label = render_label(font=cast('GameFont', font), text=ARABIC_WORD, color=WHITE)
+
+        assert ink_pixels(surface=label) == ink_pixels(surface=shaped)
+        ascender = font.get_sized_ascender(0)
+        descender_depth = -font.get_sized_descender(0)
+        overhang = max(
+            0, shaped_ascent - ascender, shaped.get_height() - shaped_ascent - descender_depth
+        )
+        # The ink sits as far below the label's baseline row as below the shaped baseline
+        label_baseline = ascender + overhang
+        assert (
+            label.get_bounding_rect().y - label_baseline
+            == shaped.get_bounding_rect().y - shaped_ascent
+        )
+        assert label.get_height() == ascender + descender_depth + 2 * overhang
+
+    def test_without_shaping_a_label_draws_through_its_own_render(self, mocker):
+        patch_shaping_capabilities(mocker=mocker, shapes_text=False)
+        font_path = _arabic_font_path()
+        font = cast('GameFont', pygame.freetype.Font(font_path, SHAPED_POINT_SIZE))
+
+        label = render_label(font=font, text=ARABIC_WORD, color=WHITE)
+
+        assert label.get_bounding_rect().width > 0
+        assert ink_pixels(surface=label) != ink_pixels(
+            surface=_shaped(font_path=font_path, text=ARABIC_WORD)
+        )
