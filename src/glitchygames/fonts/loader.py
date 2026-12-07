@@ -16,8 +16,13 @@ Rules:
    downloaded without the player's yes (decision 10). When the plan holds one, downloads are
    allowed and someone can answer (``player_can_answer``: not ``--headless``, not the dummy
    driver), the screen asks first, per face, before any connection: "Download it", "Use the plain
-   font", or the plain font and don't ask again (stored under the font cache root,
-   ``CONSENT_FILE_NAME``, never in the package). A face the player declined, now or for good, is
+   font", or the plain font and don't ask again (stored in the font cache's own folder,
+   ``<root>/fonts/font-consent.toml``, never in the package). The file is read only when the plan
+   holds a fetch-only face, and written with the font cache's atomic write. A file that cannot be
+   read or is not a list of face ids remembers nothing (one WARNING naming it; every face is asked
+   again), and an answer the cache cannot keep still applies to this run (one WARNING): neither
+   ever stops the start. Whether a font cache clear also forgets these answers is Task 13's
+   call. A face the player declined, now or for good, is
    drawn by the fallback whatever ``--missing-fonts`` says: the player's answer is the override.
    Where no one can be asked, a fetch-only face is not fetched, and is missing (rule 5).
    Redistributable faces are fetched without asking.
@@ -62,13 +67,18 @@ from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
 
 import pygame
 import tomlkit
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames import clock
 from glitchygames.fonts.catalog import BundledSource, download_url
 from glitchygames.fonts.downloads import reason_font_downloads_are_off
 from glitchygames.fonts.fetch import FetchFailure
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, font_cache_root
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_ROOT_VARIABLE,
+    FONTS_FOLDER,
+    font_cache_root,
+    write_text_atomically,
+)
 from glitchygames.fonts.resolver import (
     FontRequest,
     MissingFontsPolicy,
@@ -312,22 +322,40 @@ def loading_screen_needed(*, requests: Sequence[FontRequest]) -> bool:
     return _reason_there_is_no_session(requests=requests) is None
 
 
+class _ConsentRecord(BaseModel):
+    """The consent file's content: the faces never to ask about again (rule 2)."""
+
+    # Not strict: TOML's array arrives as a list. A string is still refused (never iterated)
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    never_ask: tuple[str, ...] = ()
+
+
 def _consent_path() -> Path | None:
     root = font_cache_root()
-    return None if root is None else root / CONSENT_FILE_NAME
+    return None if root is None else root / FONTS_FOLDER / CONSENT_FILE_NAME
 
 
 def faces_never_to_ask() -> frozenset[str]:
     """Read the faces the player said never to ask about again (rule 2).
 
     Returns:
-        Their ids; none without a cache root or a consent file.
+        Their ids; none without a cache root or a consent file, or when the file cannot be read
+            or is not a list of face ids (then one WARNING names it).
     """
     path = _consent_path()
     if path is None or not path.is_file():
         return frozenset()
-    stored = tomllib.loads(path.read_text(encoding='utf-8'))
-    return frozenset(str(face_id) for face_id in stored.get(NEVER_ASK_KEY, ()))
+    try:
+        stored = _ConsentRecord.model_validate(tomllib.loads(path.read_text(encoding='utf-8')))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError, ValidationError) as error:
+        log.warning(
+            'Font consent file %s cannot be read (%s): every fetch-only face is asked about again',
+            path,
+            error,
+        )
+        return frozenset()
+    return frozenset(stored.never_ask)
 
 
 def remember_consent(*, answers: Sequence[ConsentAnswer]) -> None:
@@ -339,14 +367,30 @@ def remember_consent(*, answers: Sequence[ConsentAnswer]) -> None:
     Args:
         answers: This launch's answers.
     """
+    _remember(answers=answers, stored=faces_never_to_ask())
+
+
+def _remember(*, answers: Sequence[ConsentAnswer], stored: frozenset[str]) -> None:
+    """Add this launch's "never ask" answers to ``stored`` and write the file atomically.
+
+    A file that cannot be written logs one WARNING: the answers still apply to this run.
+    """
     path = _consent_path()
     never_ask = {answer.face_id for answer in answers if answer.choice == 'never_ask'}
     if path is None or not never_ask:
         return
     document = tomlkit.document()
-    document[NEVER_ASK_KEY] = sorted(faces_never_to_ask() | never_ask)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(tomlkit.dumps(document), encoding='utf-8')
+    document[NEVER_ASK_KEY] = sorted(stored | never_ask)
+    try:
+        write_text_atomically(destination=path, text=tomlkit.dumps(document))
+    except OSError as error:
+        log.warning(
+            'Font consent for %s is not remembered (%s cannot be written: %s): the answer holds '
+            'for this run, and the face is asked about again next launch',
+            ', '.join(sorted(never_ask)),
+            path,
+            error,
+        )
 
 
 def consent_needed(*, requests: Sequence[FontRequest]) -> tuple[FontRequest, ...]:
@@ -356,9 +400,17 @@ def consent_needed(*, requests: Sequence[FontRequest]) -> tuple[FontRequest, ...
         requests: The plan's requests.
 
     Returns:
-        The fetch-only faces' requests, but those the player said never to ask about again.
+        The fetch-only faces' requests, but those the player said never to ask about again. The
+            consent file is read only when there is a fetch-only request.
     """
-    never_ask = faces_never_to_ask()
+    if not any(request.entry.fetch_only for request in requests):
+        return ()
+    return _needing_consent(requests=requests, never_ask=faces_never_to_ask())
+
+
+def _needing_consent(
+    *, requests: Sequence[FontRequest], never_ask: frozenset[str]
+) -> tuple[FontRequest, ...]:
     return tuple(
         request
         for request in requests
@@ -680,13 +732,16 @@ async def _asked_consent(
         What the plan does not fetch, or None when the window was closed at a prompt.
     """
     requests = start.plan.requests
+    if not any(request.entry.fetch_only for request in requests):
+        return _Consent(declined=frozenset(), not_asked=frozenset())
+    # Read once: a damaged file warns once, and the answers below are added to what it held
     never_ask = faces_never_to_ask()
     declined = {
         request.entry.id
         for request in requests
         if request.entry.fetch_only and request.entry.id in never_ask
     }
-    to_ask = consent_needed(requests=requests)
+    to_ask = _needing_consent(requests=requests, never_ask=never_ask)
     if not to_ask:
         return _Consent(declined=frozenset(declined), not_asked=frozenset())
     if not (loading_screen_needed(requests=requests) and start.player_can_answer):
@@ -697,7 +752,7 @@ async def _asked_consent(
     answers = await _consent_answers(requests=to_ask, screens=screens, drivers=drivers)
     if answers is None:
         return None
-    remember_consent(answers=answers)
+    _remember(answers=answers, stored=never_ask)
     declined |= {answer.face_id for answer in answers if answer.choice != 'download'}
     return _Consent(declined=frozenset(declined), not_asked=frozenset())
 

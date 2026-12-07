@@ -2982,16 +2982,13 @@ first:**
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
 - The loading screen's consent prompt (sub-plan 3, Task 9, `fonts/loading_screen.py`) names a
-  fetch-only face by its id, license and site only: the catalog has no designer or foundry
-  field to show. Add one to the catalog schema if the prompt should name who made the face.
-- The loader runs only on a hosted (live) run: `GameEngine` calls `host.prepare_fonts` where it
-  has a `GameHost`. A replay has none, so a replay of a game whose declared font is not cached
-  starts with no loading screen and draws with what the font manager serves then; no golden
-  declares a downloaded font yet, so this is unmeasured. Inner games (Arcade tiles) were not
-  checked either. Decide whether a replay fetches, refuses or names the missing font.
-- The consent file (`<font cache root>/font-consent.toml`, `loader.remember_consent`) is written
-  in place, not atomically (temporary file and rename): an interrupted write can leave it
-  half-written, and the next read would fail.
+  fetch-only face by its family, site, license id and license page only: the catalog has no
+  designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
+  not shown). Add them to the catalog schema if the prompt should say who made the face and what
+  its terms allow.
+- Inner games (Arcade tiles) start no loading screen and were not checked against a declared
+  font that is not cached. Tiles replay headless, so they fall under the replay refusal of a
+  missing recorded font (decision 15, sub-plan 3's Task 11); confirm it covers them once built.
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 

@@ -255,6 +255,23 @@ def test_a_failed_write_leaves_no_temporary_file(tmp_path: Path, mocker):
     assert list((tmp_path / 'sub').iterdir()) == []
 
 
+def test_a_text_record_shares_the_atomic_write_in_plain_text_mode(tmp_path: Path, mocker):
+    """Text is written UTF-8 with the platform's line ends, and a failed move leaves nothing."""
+    from glitchygames.fonts import font_cache
+
+    destination = tmp_path / 'fonts' / 'record.toml'
+    font_cache.write_text_atomically(destination=destination, text='name = "Aonchló"\nb = 1\n')
+
+    assert destination.read_text(encoding='utf-8') == 'name = "Aonchló"\nb = 1\n'
+    assert destination.read_bytes().count(os.linesep.encode()) == 2
+
+    mocker.patch.object(Path, 'replace', side_effect=OSError('refused'))
+    with pytest.raises(OSError, match='refused'):
+        font_cache.write_text_atomically(destination=destination, text='other = 2\n')
+    assert destination.read_text(encoding='utf-8') == 'name = "Aonchló"\nb = 1\n'
+    assert list(destination.parent.iterdir()) == [destination]
+
+
 def test_a_cached_copy_that_cannot_be_read_is_a_miss_not_an_error(tmp_path: Path, mocker):
     """A copy deleted or locked by a concurrent process is a miss, repaired from the bundle."""
     catalog, entry, file = _vera()

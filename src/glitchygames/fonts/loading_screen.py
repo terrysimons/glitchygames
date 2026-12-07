@@ -10,11 +10,13 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    presented. One call is one frame.
 2. The progress screen is one centered line (``loader.progress_line``), and below it a note while
    the session is waiting for its first byte or a stalled host (``WAITING_NOTE``).
-3. The consent prompt for a fetch-only face names the face, the site it comes from and its use
-   terms from the catalog (its license id, the owner's review note, where the terms are read),
-   then three choices, answered by a key (D, P, N or 1, 2, 3) or a click on the choice's row
-   (``choice_areas``, set when the prompt is drawn). The catalog does not record a face's
-   designer or foundry yet, so the prompt cannot name them.
+3. The consent prompt for a fetch-only face names the face, the site it comes from, its license
+   id and, when the catalog states the license on a page, that page's address (a license kept
+   beside the catalog is a path in the package: ``BUNDLED_TERMS_NOTE`` instead). Nothing meant
+   for the owner (the catalog's review note) is shown. Then three choices, answered by a key (D,
+   P, N or 1, 2, 3) or a click on the choice's row (``choice_areas``, set when the prompt is
+   drawn). The catalog does not record a face's designer, foundry or use terms yet, so the
+   prompt cannot show them.
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it.
 """
@@ -49,6 +51,11 @@ MARGIN: Final[int] = 8
 # Rule 2: where the note sits, as a fraction of the screen's height
 NOTE_HEIGHT_FRACTION: Final[float] = 0.7
 WAITING_NOTE: Final[str] = 'Waiting for the font server...'
+
+# Rule 3: a license stated on a page is shown by its address; one kept beside the catalog (a
+# path inside the package) is named by this note instead
+LICENSE_PAGE_SCHEMES: Final[tuple[str, ...]] = ('https://', 'http://')
+BUNDLED_TERMS_NOTE: Final[str] = 'The full license text comes with this game.'
 
 # Rule 3: the choices, in the order drawn, and the keys that answer each
 CHOICE_LABELS: Final[dict[ConsentChoice, str]] = {
@@ -147,14 +154,21 @@ class LoadingScreen:
             The lines, before the choices.
         """
         entry = request.entry
-        terms = () if entry.license.review is None else (f'Terms: {entry.license.review}',)
+        # Only what a player can use: the license's page when it is one. The catalog's review
+        # note is the owner's, and a license text kept beside the catalog is a path in the
+        # package, not an address (BUNDLED_TERMS_NOTE says the text comes with the game)
+        license_text = entry.license.text
+        terms = (
+            (f'Read the terms: {license_text}',)
+            if license_text.startswith(LICENSE_PAGE_SCHEMES)
+            else (BUNDLED_TERMS_NOTE,)
+        )
         return (
             'This game uses a font you download only if you say yes:',
             entry.family,
             f'From: {face_site(request=request)}',
             f'License: {entry.license.spdx}',
             *terms,
-            f'Read the terms: {entry.license.text}',
         )
 
     def consent_answer(

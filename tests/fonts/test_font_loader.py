@@ -42,7 +42,7 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import FetchFailure, font_client
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, FONTS_FOLDER
 from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
 from glitchygames.fonts.loader import (
     CANCELLED_REASON,
@@ -281,6 +281,30 @@ def cached_files(*, root: Path) -> list[Path]:
         list[Path]: The files, sorted.
     """
     return sorted(path for path in root.rglob('*') if path.is_file()) if root.exists() else []
+
+
+# A consent file a read must survive: an interrupted write's half, a file that is not TOML, and
+# TOML whose key holds a string (iterated, it would be its characters)
+DAMAGED_CONSENT = ('truncated', 'malformed', 'wrong-type')
+UNREADABLE_CONSENT_WORDS = 'Font consent file'
+
+
+def damaged_consent_file(*, root: Path, damage: str) -> Path:
+    """Store a real "never ask" answer, then damage the file the loader wrote.
+
+    Returns:
+        Path: The damaged file (wherever the loader keeps it).
+    """
+    remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
+    (path,) = cached_files(root=root)
+    written = path.read_text(encoding='utf-8')
+    damaged = {
+        'truncated': written[: len(written) // 2],
+        'malformed': 'never_ask = [[[\n',
+        'wrong-type': f'never_ask = "{FETCH_ONLY_ID}"\n',
+    }[damage]
+    path.write_text(damaged, encoding='utf-8')
+    return path
 
 
 # --- the loader's unit doubles
@@ -605,7 +629,7 @@ class TestTheLoadingScreen:
 
 
 def test_the_consent_prompt_names_the_face_its_site_and_terms(tmp_path):
-    """The face, where it comes from, and its use terms from the catalog."""
+    """The face, where it comes from, its license and the page stating its terms."""
     request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
     lines = LoadingScreen.consent_lines(request=request)
@@ -613,8 +637,27 @@ def test_the_consent_prompt_names_the_face_its_site_and_terms(tmp_path):
     text = '\n'.join(lines)
     assert 'Stand-in Only' in text
     assert 'github.com' in text
-    assert FETCH_ONLY_TERMS in text
     assert FETCH_ONLY_LICENSE_PAGE in text
+    assert 'LicenseRef-Standin-Only' in text
+
+
+def test_the_consent_prompt_shows_players_no_review_note_and_no_catalog_path(tmp_path):
+    """The owner's review note is internal; a license kept beside the catalog is no address."""
+    entry = fetch_only_entry().model_copy(
+        update={
+            'license': FontLicense(
+                spdx='LicenseRef-Standin-Only', text='standin_only/LICENSE.txt',
+                review=FETCH_ONLY_TERMS,
+            )
+        }
+    )  # fmt: skip
+    request = request_for(entry=entry, tmp_path=tmp_path)
+
+    text = '\n'.join(LoadingScreen.consent_lines(request=request))
+
+    assert FETCH_ONLY_TERMS not in text
+    assert 'LICENSE.txt' not in text
+    assert 'standin_only' not in text
     assert 'LicenseRef-Standin-Only' in text
 
 
@@ -927,6 +970,15 @@ class TestConsentRecords:
 
         assert consent_needed(requests=(fetched, fetch_only)) == (fetch_only,)
 
+    def test_a_plan_with_no_fetch_only_face_never_reads_the_consent_file(
+        self, tmp_path, cache_root
+    ):
+        """Not read at all: a damaged file warns nobody whose game asks nothing."""
+        damaged_consent_file(root=cache_root, damage='malformed')
+        fetched = request_for(entry=fetched_entry(), tmp_path=tmp_path)
+
+        assert consent_needed(requests=(fetched,)) == ()
+
     def test_never_ask_is_stored_under_the_cache_root_and_honored(self, tmp_path, cache_root):
         fetch_only = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
@@ -940,7 +992,9 @@ class TestConsentRecords:
 
         assert consent_needed(requests=(fetch_only,)) == ()
         assert faces_never_to_ask() == frozenset({FETCH_ONLY_ID})
-        stored = tomllib.loads((cache_root / CONSENT_FILE_NAME).read_text(encoding='utf-8'))
+        stored = tomllib.loads(
+            (cache_root / FONTS_FOLDER / CONSENT_FILE_NAME).read_text(encoding='utf-8')
+        )
         assert stored == {'never_ask': [FETCH_ONLY_ID]}
 
     def test_a_later_answer_adds_to_what_is_stored(self, cache_root):
@@ -954,6 +1008,44 @@ class TestConsentRecords:
         remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
 
         assert faces_never_to_ask() == frozenset()
+
+    def test_the_consent_file_sits_in_the_font_cache_folder(self, cache_root):
+        """Beside the cached fonts (the font cache tools see it), not loose in the shared root."""
+        remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
+
+        assert cached_files(root=cache_root) == [cache_root / FONTS_FOLDER / CONSENT_FILE_NAME]
+
+    @pytest.mark.parametrize('damage', list(DAMAGED_CONSENT))
+    @pytest.mark.expected_log('WARNING', 'game.fonts', UNREADABLE_CONSENT_WORDS, count=1)
+    def test_an_unreadable_consent_file_remembers_nothing_and_warns_once(
+        self, cache_root, damage, caplog
+    ):
+        path = damaged_consent_file(root=cache_root, damage=damage)
+
+        assert faces_never_to_ask() == frozenset()
+        assert str(path) in caplog.text
+
+    @pytest.mark.expected_log('WARNING', 'game.fonts', UNREADABLE_CONSENT_WORDS, count=1)
+    def test_an_unreadable_consent_file_is_replaced_by_the_next_answer(self, cache_root):
+        damaged_consent_file(root=cache_root, damage='truncated')
+
+        remember_consent(answers=(ConsentAnswer(face_id='later-face', choice='never_ask'),))
+
+        assert faces_never_to_ask() == frozenset({'later-face'})
+
+    @pytest.mark.expected_log('WARNING', 'game.fonts', 'disk full', count=1)
+    def test_an_interrupted_write_keeps_the_old_file_whole_and_warns(self, cache_root, mocker):
+        """Written to a temporary file, then moved: a failed move leaves the old answers."""
+        remember_consent(answers=(ConsentAnswer(face_id='first-face', choice='never_ask'),))
+        before = {path: path.read_text(encoding='utf-8') for path in cached_files(root=cache_root)}
+        replace = mocker.patch('pathlib.Path.replace', side_effect=OSError('disk full'))
+
+        remember_consent(answers=(ConsentAnswer(face_id='second-face', choice='never_ask'),))
+
+        replace.assert_called_once()
+        after = {path: path.read_text(encoding='utf-8') for path in cached_files(root=cache_root)}
+        assert after == before
+        assert faces_never_to_ask() == frozenset({'first-face'})
 
     def test_an_answer_is_frozen_and_refuses_other_choices(self):
         assert ConsentAnswer.model_config.get('frozen') is True
@@ -1201,7 +1293,24 @@ class TestPrepareFonts:
         again = RecordedScreens(consent_choices=('plain',))
         assert blocking_start(start=start, screens=again) is FontStartOutcome.START
         assert again.prompts == ([FETCH_ONLY_ID] if choice == 'plain' else [])
-        assert (cache_root / CONSENT_FILE_NAME).exists() is (choice == 'never_ask')
+        assert (cache_root / FONTS_FOLDER / CONSENT_FILE_NAME).exists() is (choice == 'never_ask')
+
+    @pytest.mark.usefixtures('gate_open')
+    @pytest.mark.expected_log('WARNING', 'game.fonts', 'not remembered', count=1)
+    # The font cache's own rule 4: one warning per lookup (the plan's, then rule 5's second
+    # look at what is still missing), and the run goes on
+    @pytest.mark.expected_log('WARNING', 'game.fonts', 'is not writable', count=2)
+    def test_an_answer_the_cache_cannot_keep_still_applies_to_this_run(
+        self, loading_game_package, hosts, cache_root
+    ):
+        """A cache root that cannot be written (here a file): the answer holds, with a warning."""
+        cache_root.write_text('not a folder', encoding='utf-8')
+        screens = RecordedScreens(consent_choices=('never_ask',))
+        start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
+
+        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert hosts.requested == []
+        assert screens.prompts == [FETCH_ONLY_ID]
 
     @pytest.mark.usefixtures('gate_open')
     def test_a_redistributable_face_is_fetched_with_no_prompt(self, loading_game_package, hosts):
@@ -1485,6 +1594,24 @@ class TestTheEngineStart:
         draw.assert_not_called()
         assert hosts.requested == []
         assert FETCHED_ID in capsys.readouterr().err
+
+    @pytest.mark.parametrize('damage', list(DAMAGED_CONSENT))
+    @pytest.mark.expected_log('WARNING', 'game.fonts', UNREADABLE_CONSENT_WORDS, count=1)
+    @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
+    def test_an_unreadable_consent_file_still_ends_in_the_missing_font_refusal(
+        self, loading_game_package, cache_root, mocker, damage, capsys
+    ):
+        """Decision 15's outcome (69, naming the face and the fixes), never a crash (70)."""
+        damaged_consent_file(root=cache_root, damage=damage)
+        engine = build_engine(
+            mocker, game=loading_game(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
+        )
+
+        with pytest.raises(SystemExit) as exit_information:
+            engine.start()
+
+        assert exit_information.value.code == ExitCode.SERVICE_UNAVAILABLE
+        assert FETCH_ONLY_ID in capsys.readouterr().err
 
     @pytest.mark.usefixtures('downloads_allowed')
     def test_a_quit_during_loading_ends_the_run_normally_unbuilt(

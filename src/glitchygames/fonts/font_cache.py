@@ -15,7 +15,8 @@ and app name. The rules:
    that does not match raises ``CorruptBundledFontError``, because nothing can repair it.
 4. A write goes to a temporary file in the same folder and is then moved into place with
    ``os.replace``, so a reader never sees half a file. A cache folder that cannot be written
-   logs one warning per call and the verified bundled file is used instead.
+   logs one warning per call and the verified bundled file is used instead. The cache's text
+   records (the loader's consent file) share this write through ``write_text_atomically``.
 5. A file with no bundled source and no valid cached copy has no path (None): fetching it is a
    later sub-plan's job.
 6. Fetched bytes are stored by ``store_fetched`` (a font file) and by
@@ -162,21 +163,49 @@ def _verified_bundled_content(*, bundled: Path, file: FontFile) -> bytes:
     return content
 
 
-def _write_atomically(*, destination: Path, content: bytes) -> None:
-    """Write a file through a temporary file in its folder, then move it into place (rule 4)."""
+def write_text_atomically(*, destination: Path, text: str) -> None:
+    """Write a text file under the cache root with rule 4's atomic write, in plain text mode.
+
+    The font cache's other records (the loader's consent file) share the font files' write, so a
+    reader never sees half of one either.
+
+    Args:
+        destination: Where the file goes.
+        text: Its content (written with the platform's own line ends).
+
+    A folder or file that cannot be written raises ``OSError`` from the write, and nothing is
+    left half-written: the caller decides what that means.
+    """
+    _write_atomically(destination=destination, content=text)
+
+
+def _write_atomically(*, destination: Path, content: bytes | str) -> None:
+    """Write a file through a temporary file in its folder, then move it into place (rule 4).
+
+    Bytes are written as they are; text in plain text mode (UTF-8, the platform's line ends).
+    """
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         dir=destination.parent, prefix=f'{destination.name}{TEMPORARY_MARKER}'
     )
     temporary_path = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, 'wb') as temporary_file:
-            temporary_file.write(content)
+        _write_descriptor(descriptor=descriptor, content=content)
         temporary_path.replace(destination)
     except BaseException:
         with contextlib.suppress(OSError):
             temporary_path.unlink()
         raise
+
+
+def _write_descriptor(*, descriptor: int, content: bytes | str) -> None:
+    """Write bytes as they are, or text in plain text mode (UTF-8, the platform's line ends)."""
+    if isinstance(content, bytes):
+        with os.fdopen(descriptor, 'wb') as binary_file:
+            binary_file.write(content)
+    else:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as text_file:
+            text_file.write(content)
 
 
 def require_cache_root(*, root: Path | None, purpose: str) -> Path:

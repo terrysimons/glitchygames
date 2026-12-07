@@ -90,9 +90,11 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   every download is stored or failed. Esc cancels the downloads (nothing unfinished is stored);
   closing the window ends the run, as it always does.
 - **A fetch-only face asks first.** A face whose license forbids our redistributing it is
-  downloaded only after the player says yes, on a prompt naming the face, the site it comes from
-  and its terms: "Download it", "Use the plain font", or the plain font and don't ask again. That
-  last answer is kept in `font-consent.toml` under the font cache root, never in the package. A
+  downloaded only after the player says yes, on a prompt naming the face, the site it comes from,
+  its license and the page stating it: "Download it", "Use the plain font", or the plain font and
+  don't ask again. That last answer is kept in `fonts/font-consent.toml` under the font cache
+  root, never in the package; a damaged or unwritable file only means the player is asked again
+  (with a warning in the log), never a failed start. A
   declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
   and nothing fetch-only fetched, with `--headless`, on the dummy driver, with downloads off or in
   a replay.

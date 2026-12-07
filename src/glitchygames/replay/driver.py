@@ -425,8 +425,9 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     # watched, never what the game does, so a recording replays under any cache mode
     'sound_cache',
     'sound_diagnostics',
-    # What a live start does with a declared font still missing after the wrapper's loader: the
-    # loader never runs in a replay, which refuses a missing recorded font on its own
+    # What a live start does with a declared font still missing after the wrapper's loader. The
+    # loader never runs in a replay; refusing a replay whose recorded font is missing
+    # (ExitCode.UNUSABLE_INPUT, decision 15) is font sub-plan 3's Task 11, still to come
     'missing_fonts',
     # Every feature flag's option (--lucid-circuit): what this run wants and can have
     # (glitchygames/feature_flags.py, rule 4)
