@@ -336,9 +336,10 @@ record `freetype` for what is now `auto`; `recording-file.md` has the field). It
   with no connection opened, naming each font and the fix for its cause (a replay never
   downloads): `font-cache-fill` when a catalog lists the file (or fallback face) but it is not on
   disk, `--replay-trace OLD --rebaseline NEW --headless` when no catalog lists it any more (a
-  catalog upgrade). A rebaseline is never refused for a font: it draws such a font with today's
-  file, warns once naming the font and both answers, and writes NEW's `fonts` from what it
-  resolved (the owner, 2026-12-06).
+  catalog upgrade). A rebaseline draws a font no catalog lists any more with today's file, warns
+  once naming the font and both answers, and writes NEW's `fonts` from what it resolved (the
+  owner, 2026-12-06); a file or face a catalog lists but that is not on disk refuses the
+  rebaseline too, naming `font-cache-fill`, so NEW never records a fallback face by accident.
   The header's `fonts` names every font the game declares as it resolved at the recorded start:
   by its id and the SHA-256 of the file drawn, or by the fallback face that drew it. The replay
   pins those answers in its own engine context (`resolver.pin_fonts`), so each font is drawn as

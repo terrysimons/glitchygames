@@ -53,7 +53,8 @@ recorded fallback face, resolved unpinned (``PYGAME_DEFAULT_FACE_ID``: pygame's 
 not pinned resolve as before, and another engine context never sees the pins.
 ``pinned_font_refusal`` says why a record cannot be drawn as recorded and which cause it is
 (``PinnedFontProblem``: its file, or its fallback face, not on disk, or no longer in any catalog),
-which refuses a plain replay before it starts; a rebaseline draws it with today's file instead
+which refuses a plain replay before it starts; a rebaseline refuses it too when its file or face
+is only not on disk, and draws it with today's file when no catalog lists it any more
 (glitchygames/replay/driver.py, rule 1). ``pinned_font`` reads a pin.
 ``FontResolution.sha256`` names the catalog hash of the file resolved, which a recording writes
 (``fallback.recorded_font``).

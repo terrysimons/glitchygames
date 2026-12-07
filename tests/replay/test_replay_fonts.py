@@ -502,7 +502,10 @@ class TestTheRefusalNamesTheFixForItsCause:
 
 @pytest.mark.usefixtures('engine_run_environment')
 class TestARebaselineResolvesAnUnobtainableFontAgain:
-    """Under --rebaseline a pinned font that cannot be had is drawn with today's file (owner)."""
+    """Under --rebaseline only a pin no catalog lists any more is drawn with today's file (owner).
+
+    A listed file or face that is only not on disk refuses the rebaseline, as a plain replay.
+    """
 
     @staticmethod
     def rebaseline(
@@ -583,6 +586,46 @@ class TestARebaselineResolvesAnUnobtainableFontAgain:
         assert hebrew_fixture_file().sha256[:16] in warning
         new_header = read_trace_result(path=destination).trace
         assert font_entry(header=new_header)['sha256'] == hebrew_fixture_file().sha256
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+    def test_a_listed_file_not_on_disk_still_refuses_naming_the_fill(
+        self, game_package, cache_root, tmp_path, mocker, caplog
+    ):
+        """The file is obtainable (font-cache-fill): redrawing it would hide a fallback in NEW."""
+        path = tmp_path / 'golden.jsonl.gz'
+        game = game_package.FontReplayGame
+        cache_the_font(root=cache_root)
+        record(mocker, game=game, path=path)
+        shutil.rmtree(cache_root)
+        destination = tmp_path / 'rebaselined.jsonl.gz'
+
+        with (
+            caplog.at_level(logging.ERROR, logger='game.engine'),
+            pytest.raises(SystemExit) as exit_information,
+        ):
+            build_engine(
+                mocker,
+                game=game,
+                extra_arguments=(
+                    '--replay-trace',
+                    str(path),
+                    '--rebaseline',
+                    str(destination),
+                    '--headless',
+                ),
+            )
+
+        assert exit_information.value.code == ExitCode.UNUSABLE_INPUT
+        refusal = next(
+            record.getMessage()
+            for record in caplog.records
+            if 'Cannot replay' in record.getMessage()
+        )
+        assert repr(FONT_ID) in refusal
+        assert 'font-cache-fill' in refusal
+        assert REBASELINE_REMEDY not in refusal
+        assert not destination.exists()
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')

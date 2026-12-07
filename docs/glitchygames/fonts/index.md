@@ -113,7 +113,8 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   game's start (its file's SHA-256, or the fallback face that drew it), and its replay draws
   exactly that, whatever the font cache holds now; a recorded file not on disk refuses the replay
   (`ExitCode.UNUSABLE_INPUT`), naming the font and the fix: `font-cache-fill`, or a rebaseline
-  when no catalog lists the recorded file any more (a rebaseline draws it with today's file)
+  when no catalog lists the recorded file any more (a rebaseline draws it with today's file; a
+  listed file not on disk refuses the rebaseline too)
   ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
 - **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
   downloads run on the page's loop.

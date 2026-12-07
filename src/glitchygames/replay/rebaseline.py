@@ -42,10 +42,11 @@ The rules:
    (``game_class``, ``game_module``, ``game``): they are this run's (``rebaseline_header``); and
    its ``fonts``, written from what this run resolved (``recording.fonts_header``, as
    ``custom_event_types`` is this run's), never copied from OLD: a font OLD pins that this machine
-   can still draw as recorded stays as pinned, and one it cannot (no catalog lists its file any
-   more, or it is not on disk) was drawn with today's file, with one WARNING, and NEW records
-   that (the owner, 2026-12-06: "Yes agreed, a rebaseline should work"; glitchygames/replay/
-   driver.py, rule 1). A plain replay of OLD still refuses it. NEW's
+   can still draw as recorded stays as pinned, and one whose file or fallback face no catalog
+   lists any more was drawn with today's file, with one WARNING, and NEW records that (the
+   owner, 2026-12-06: "Yes agreed, a rebaseline should work"; glitchygames/replay/driver.py,
+   rule 1). A plain replay of OLD still refuses it. One a catalog lists but that is not on disk
+   refuses the rebaseline too (``font-cache-fill``), so NEW never hides a fallback face. NEW's
    frames stack this run's content hash and processing time in front of OLD's histories, and
    its header this run's ``measurement_runs`` entry in front of OLD's
    (glitchygames/recording_history.py), so an unchanged game shows the same hash one entry
@@ -477,8 +478,8 @@ class Rebaseline:
             game_class=self._game_class,
             original_recording=self._replay_sources.recording,
         )
-        # Each declared font as this run resolved it: pinned ones as OLD pinned them, any OLD
-        # could not have drawn with today's file (rule 3)
+        # Each declared font as this run resolved it: pinned ones as OLD pinned them, any whose
+        # recorded file no catalog lists any more with today's file (rule 3)
         # --font-name is OLD's, as the replay applied OLD's options
         font_name_option = decoded_options(
             recorded=self._replay_sources.header.get(OPTIONS_HEADER_FIELD, {})
