@@ -11,8 +11,18 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 - **3rd activation**: Blue (0, 0, 255)
 - **4th activation**: Yellow (255, 255, 0)
 
+### **Which Devices Bitmappy Uses**
+- **Mapped game controllers only**: Bitmappy uses a pad that SDL maps as a game controller (its
+  controller layer: `CONTROLLER_BUTTON_*` and `CONTROLLER_AXIS_*`, the same on every mapped pad),
+  as the engine lists it (`Scene.input_devices`). Every button and trigger is read on that layer.
+- **Unmapped devices are not used**: a joystick or pad SDL has no mapping for, and every device
+  when the game runs with `--input-mode joystick`, takes no controller slot and does nothing in
+  Bitmappy. It says so once in the log, as a warning naming the device.
+- **Up to four**: mapped controllers take slots 0 to 3 in the order they appear (the lowest free
+  slot, so a pad plugged back in takes the slot it freed); a fifth takes none, and the log says so.
+
 ### **Controller Assignment Strategy**
-- **Assignment**: A connected controller is assigned a controller ID on its first button press
+- **Assignment**: A connected controller is assigned its slot on its first button press
 - **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller and take the next color
 - **Color "Stealing"**: Colors follow activation order, and every activation takes the next color (wrapping after Yellow), so pressing Start again re-colors your controller
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation
@@ -22,14 +32,16 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 Controllers step through the editing modes with the analog triggers (`ModeSwitcher.handle_trigger_input` in `src/apps/bitmappy/src/bitmappy/controllers/modes.py`). A press is the trigger crossing 40% of its travel, with a 100 ms debounce:
 
 ### **Mode Switching Controls**
-- **L2 Trigger**: Step forward: Film Strip -> Canvas -> R Slider -> G Slider -> B Slider -> Film Strip
-- **R2 Trigger**: Step back: B Slider -> G Slider -> R Slider -> Canvas -> Film Strip (R2 does nothing in Film Strip Mode)
-- **L2 + R2 together**: L2 wins (there is no chord)
+- **L2 Trigger**: Step forward: Film Strip -> Canvas -> A Slider -> R Slider -> G Slider -> B Slider -> Film Strip
+- **R2 Trigger**: Step back: B Slider -> G Slider -> R Slider -> A Slider -> Canvas -> Film Strip (R2 does nothing in Film Strip Mode)
+- **L2 + R2 together**: L2 wins (there is no chord), except in Film Strip Mode, where both together do nothing
+- **Trigger range**: a trigger reads 0% released to 100% fully pulled on the controller layer,
+  the same on every mapped pad; a released trigger never counts as a press
 
 ### **Available Modes**
 1. **Film Strip Mode** (Default) - Frame and animation navigation
 2. **Canvas Mode** - Pixel editing and painting
-3. **Slider Mode** - Color adjustment (R, G and B slider modes)
+3. **Slider Mode** - Color adjustment (A, R, G and B slider modes)
 
 ## 📱 **Film Strip Mode Controls**
 
@@ -106,8 +118,8 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 *Mode for color adjustment and palette editing*
 
 ### **Slider Navigation**
-- **D-Pad Up**: Navigate to previous slider (B → G → R)
-- **D-Pad Down**: Navigate to next slider (R → G → B)
+- **D-Pad Up**: Navigate to previous slider (B → G → R → A, wrapping)
+- **D-Pad Down**: Navigate to next slider (A → R → G → B, wrapping)
 
 ### **Slider Adjustment**
 - **D-Pad Left**: Start continuous decrease (hold for acceleration)
@@ -119,6 +131,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **A, B, X, Y**: No action in slider mode (switch modes to undo or redo)
 
 ### **Available Sliders**
+- **A Slider**: Alpha (opacity) component (0-255)
 - **R Slider**: Red color component (0-255)
 - **G Slider**: Green color component (0-255)
 - **B Slider**: Blue color component (0-255)
@@ -220,8 +233,8 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 ## 📋 **Quick Reference**
 
 ### **Mode Switching**
-- **L2**: Next mode (Film Strip -> Canvas -> R -> G -> B -> Film Strip)
-- **R2**: Previous mode (B -> G -> R -> Canvas -> Film Strip)
+- **L2**: Next mode (Film Strip -> Canvas -> A -> R -> G -> B -> Film Strip)
+- **R2**: Previous mode (B -> G -> R -> A -> Canvas -> Film Strip; nothing in Film Strip)
 
 ### **Common Controls**
 - **A**: Select/Paint (mode dependent)
@@ -240,7 +253,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 ## 🔧 **Technical Details**
 
 ### **System Requirements**
-- **Controllers**: Up to 4 simultaneous controllers
+- **Controllers**: Up to 4 simultaneous mapped game controllers (unmapped joysticks are not used)
 - **Input Support**: D-pad, triggers, face buttons, shoulder buttons and the left stick's click (L3); stick motion is ignored
 - **Visual System**: Triangles (film strip), 50% transparent squares (canvas) and circles (sliders), with collision avoidance
 - **Undo/Redo**: Comprehensive operation tracking and history management

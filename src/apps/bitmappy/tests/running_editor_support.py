@@ -19,11 +19,16 @@ import pygame
 
 from glitchygames import events
 from glitchygames.checks import required
+from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
     from pathlib import Path
+
+    from glitchygames.input.devices import DeviceDescriptor
+    from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
+    from glitchygames.replay.tools.scripted_sessions import PostedPolledInput
 
 # Idle frames that leave a running editor with nothing marked to redraw
 IDLE_FRAMES = 5
@@ -297,10 +302,19 @@ def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
 
 
 @contextlib.contextmanager
-def running_editor_manager() -> Generator[object]:
+def running_editor_manager(
+    *,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] | None = None,
+) -> Generator[object]:
     """Run the real editor in the engine's frame harness, and stop it afterwards.
 
     Lucid Circuit is off: the editor would otherwise start its AI worker process for nothing.
+
+    Args:
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        stand_in_devices: Stand-in devices plugged in from the start, or None for none
+            (``running_editor_with_devices`` drives them).
 
     Yields:
         The frame manager (its ``active_scene`` is the editor).
@@ -310,6 +324,115 @@ def running_editor_manager() -> Generator[object]:
     from glitchygames.replay.tools.golden_traces import golden_game
 
     with golden_game(
-        scene_class=BitmapEditorScene, random_seed=1, extra_arguments=['--no-lucid-circuit']
+        scene_class=BitmapEditorScene,
+        random_seed=1,
+        extra_arguments=['--no-lucid-circuit'],
+        input_mode=input_mode,
+        stand_in_devices=stand_in_devices,
     ) as manager:
         yield manager
+
+
+class DeviceDrivenEditor(RunningEditor):
+    """The running editor on stand-in devices, whose posted events the frame's snapshot shows.
+
+    Each posted event is followed by the session's ``PostedPolledInput``, so the frame's input
+    snapshot (``current_input()``) agrees with the events, layer by layer, as a real pad's does.
+    The events reach the editor through the engine's own dispatch (``InputDevices.dispatches``:
+    in auto mode a mapped pad's joystick-layer copy is dropped, rule 1).
+    """
+
+    def __init__(self, manager, *, posted_input: PostedPolledInput) -> None:
+        """Hold the frame manager, its editor and the posted input the snapshots show."""
+        super().__init__(manager)
+        self.posted_input = posted_input
+
+    @property
+    def engine(self) -> GoldenTraceEngine:
+        """The running engine (the harness's)."""
+        return required(self.manager.game_engine, what="the running editor's engine")
+
+    def run_frame(self, *frame_events: pygame.event.Event) -> None:
+        """Follow and post the events, then run one frame of the editor."""
+        for event in frame_events:
+            self.posted_input.follow(event)
+        super().run_frame(*frame_events)
+
+    def controller_press(self, *, instance_id: int, button: int) -> None:
+        """Press and release a controller-layer button in one frame."""
+        self.run_frame(
+            controller_button(instance_id=instance_id, button=button, pressed=True),
+            controller_button(instance_id=instance_id, button=button, pressed=False),
+        )
+
+    def controller_axis(self, *, instance_id: int, axis: int, value: int) -> None:
+        """Move a controller-layer axis (int scale; triggers 0..32767), then run a frame."""
+        self.run_frame(
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION, instance_id=instance_id, axis=axis, value=value
+            )
+        )
+
+    def unplug(self, *, instance_id: int) -> None:
+        """Unplug a mapped pad, on both layers, as SDL announces it leaving."""
+        self.engine.process_joystick_event(
+            events.JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
+        )
+        self.engine.process_controller_event(
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+        )
+
+    def plug_in(self, *, device_index: int) -> None:
+        """Plug a mapped pad in at a device index, on both layers, as SDL announces it."""
+        self.engine.process_joystick_event(
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=device_index, guid='g')
+        )
+        self.engine.process_controller_event(
+            events.ControllerDeviceAddedEvent(
+                pygame.CONTROLLERDEVICEADDED, device_index=device_index, guid='g'
+            )
+        )
+
+
+def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
+    """Return a controller-layer button press or release, as SDL reports one.
+
+    Returns:
+        The CONTROLLERBUTTONDOWN (pressed) or CONTROLLERBUTTONUP event.
+
+    """
+    return pygame.event.Event(
+        pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP,
+        instance_id=instance_id,
+        button=button,
+    )
+
+
+@contextlib.contextmanager
+def running_editor_with_devices(
+    *,
+    descriptors: Sequence[DeviceDescriptor],
+    input_mode: InputMode = InputMode.AUTO,
+) -> Generator[DeviceDrivenEditor]:
+    """Run the real editor on stand-in devices, its snapshots following the posted events.
+
+    Args:
+        descriptors: The stand-in devices, plugged in from the start (tests/input/
+            stand_in_devices.py names the usual ones).
+        input_mode: The run's ``--input-mode`` (auto: a mapped pad on its controller layer).
+
+    Yields:
+        The running editor.
+
+    """
+    from glitchygames.replay.tools.scripted_sessions import (
+        PostedPolledInput,
+        polled_input_follows,
+    )
+
+    posted_input = PostedPolledInput(descriptors=descriptors)
+    with (
+        running_editor_manager(input_mode=input_mode, stand_in_devices=descriptors) as manager,
+        polled_input_follows(posted_input),
+    ):
+        yield DeviceDrivenEditor(manager, posted_input=posted_input)

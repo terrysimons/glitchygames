@@ -65,8 +65,9 @@ manager = MultiControllerManager()
 visual_manager = VisualCollisionManager()
 controller_selections = {}
 
-# Find the connected controllers (through the engine's devices door; at most once a second)
-connected_instance_ids = manager.scan_for_controllers()
+# Follow the engine's mapped game controllers (Scene.input_devices; at most once a second).
+# A joystick with no game-controller mapping takes no slot, nor does a fifth controller.
+connected_instance_ids = manager.scan_for_controllers(input_devices=scene.input_devices)
 
 # Set up a controller: only a connected controller can be assigned (None otherwise)
 instance_id = connected_instance_ids[0]
@@ -113,7 +114,7 @@ for entry in history:
 
 ```python
 # Set up multiple controllers
-for i, instance_id in enumerate(manager.scan_for_controllers()):
+for i, instance_id in enumerate(manager.scan_for_controllers(input_devices=scene.input_devices)):
     controller_id = manager.assign_controller(instance_id)
     controller_selections[controller_id] = ControllerSelection(controller_id, instance_id)
     controller_selections[controller_id].activate()
@@ -408,7 +409,7 @@ The multi-controller system provides a foundation for:
 
 ### MultiControllerManager
 
-- `scan_for_controllers()` - Scan for connected controllers (at most once per `scan_interval`, 1 s) and return their instance IDs
+- `scan_for_controllers(input_devices=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`; at most once per `scan_interval`, 1 s): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Returns the instance IDs holding a slot
 - `assign_controller(instance_id)` - Assign a controller ID to a connected controller
 - `activate_controller(instance_id)` - Activate an assigned controller
 - `assign_color_to_controller(controller_id)` - Give a controller the next color in activation order

@@ -590,7 +590,11 @@ flowchart TD
 
 ## Multi-Controller System
 
-Up to 4 color-coded controllers can operate simultaneously. Each controller
+Up to 4 color-coded controllers can operate simultaneously: mapped game controllers only, from
+the engine's device list (`Scene.input_devices`), each read on SDL's controller layer (its
+triggers 0 released to 32767 pulled, its buttons by `CONTROLLER_BUTTON_*`), never the joystick
+layer. A joystick SDL has no mapping for, or any device under `--input-mode joystick`, takes no
+slot and does nothing, logged once as a warning. Each controller
 independently switches between film strip, canvas and slider (A, R, G, B) modes using the
 triggers: L2 steps forward, R2 steps back (R2 does nothing in film strip mode). B undoes
 and X redoes in film strip and canvas modes. A controller is assigned on its first button press

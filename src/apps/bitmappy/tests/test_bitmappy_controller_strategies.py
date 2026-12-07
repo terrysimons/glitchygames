@@ -155,9 +155,16 @@ def _position_of(editor: BitmapEditorScene) -> tuple[int, int]:
 
 
 def _hold_a_button(*, held: bool) -> None:
-    """Make this frame's input snapshot hold (or not) the A button of the controller."""
-    buttons = [False] * (pygame.CONTROLLER_BUTTON_A + 1)
+    """Make this frame's snapshot hold (or not) the controller's A, on the controller layer.
+
+    The joystick layer's raw button of the same number holds the opposite: it is another
+    button on pads whose raw numbering differs, and Bitmappy must not read it (this helper
+    used to set only the joystick layer, pinning that wrong read).
+    """
+    buttons = [False] * pygame.CONTROLLER_BUTTON_MAX
     buttons[pygame.CONTROLLER_BUTTON_A] = held
+    raw_buttons = [False] * pygame.CONTROLLER_BUTTON_MAX
+    raw_buttons[pygame.CONTROLLER_BUTTON_A] = not held
     set_current_input(
         snapshot=InputSnapshot(
             pressed_scancodes=frozenset(),
@@ -165,7 +172,8 @@ def _hold_a_button(*, held: bool) -> None:
             mouse_position=(0, 0),
             mouse_buttons=(False, False, False),
             mouse_focused=True,
-            device_buttons={INSTANCE_ID: tuple(buttons)},
+            controller_buttons={INSTANCE_ID: tuple(buttons)},
+            device_buttons={INSTANCE_ID: tuple(raw_buttons)},
         ),
     )
 

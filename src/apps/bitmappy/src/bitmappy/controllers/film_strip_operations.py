@@ -737,7 +737,9 @@ class FilmStripOperations:
             len(active_controllers),
         )
 
-        self.handler.editor.multi_controller_manager.scan_for_controllers()
+        self.handler.editor.multi_controller_manager.scan_for_controllers(
+            input_devices=self.handler.editor.input_devices
+        )
         controller_count = len(self.handler.editor.multi_controller_manager.controllers)
         self.handler.log.debug('DEBUG: Found %s controllers in manager', controller_count)
 

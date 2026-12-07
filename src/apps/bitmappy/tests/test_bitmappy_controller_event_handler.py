@@ -8,11 +8,17 @@ MultiControllerManager and undo history, and the frame's input snapshot.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    DeviceDrivenEditor,
+    controller_button,
+    running_editor_with_devices,
+)
 
 from bitmappy.controllers.manager import (
     ControllerInfo,
@@ -23,6 +29,7 @@ from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.history.commands import ControllerModeCommand
+from glitchygames.checks import required
 from glitchygames.events import (
     ControllerAxisEvent,
     ControllerButtonEvent,
@@ -31,8 +38,10 @@ from glitchygames.events import (
     JoyButtonEvent,
     JoyHatEvent,
 )
-from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.input.input_devices import InputMode
+from glitchygames.input.state import InputSnapshot, current_input, set_current_input
 from glitchygames.sources import advance_frame_clock
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -40,6 +49,9 @@ if TYPE_CHECKING:
 CONTROLLER_ID = 0
 INSTANCE_ID = 12
 HANDLER_LOGGER = 'game.tools.bitmappy.controllers.event_handler'
+# SDL_JOYSTICK_AXIS_MAX: a controller-layer trigger fully pulled (SDL_gamecontroller.h:
+# "Trigger axis values range from 0 (released) to SDL_JOYSTICK_AXIS_MAX (fully pressed)")
+TRIGGER_FULLY_PULLED = 32767
 
 
 @pytest.fixture(autouse=True)
@@ -406,47 +418,28 @@ class TestOnControllerButtonUpEvent:
 class TestJoystickEvents:
     """Joystick (non game controller) events."""
 
-    def test_button_zero_selects_the_frame_of_the_instance(self, mocker):
-        """Joystick button 0 selects the current frame for the event's instance."""
-        handler, _editor = _make_handler()
-        select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
+    @pytest.mark.parametrize('button', [0, 1, 5, 9])
+    def test_no_joystick_layer_button_acts(self, mocker, button):
+        """Joystick-layer buttons do nothing: Bitmappy uses mapped game controllers only.
+
+        Raw button 0 used to select a frame for the event's instance id taken as a slot, and
+        raw button 1 to cancel; the left shoulder (9) and others did nothing.
+        """
+        handler, editor = _make_handler()
+        _connect_controller(editor, assigned=True)
+        select = mocker.spy(handler.film_strip, 'multi_controller_select_current_frame')
+        cancel = mocker.spy(handler.film_strip, 'controller_cancel')
 
         handler.on_joy_button_down_event(
-            JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=0),
+            JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=INSTANCE_ID, button=button)
         )
-
-        select.assert_called_once_with(INSTANCE_ID)
-
-    def test_button_zero_without_an_instance_selects_for_controller_zero(self, mocker):
-        """Without an instance id, joystick button 0 selects for controller 0."""
-        handler, _editor = _make_handler()
-        select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
-
-        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=0))
-
-        select.assert_called_once_with(0)
-
-    def test_button_one_cancels(self, mocker):
-        """Joystick button 1 is the film strip cancel."""
-        handler, _editor = _make_handler()
-        cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
-
-        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=1))
-
-        cancel.assert_called_once_with()
-
-    @pytest.mark.parametrize('button', [9, 5])
-    def test_left_shoulder_and_other_buttons_do_nothing(self, mocker, button):
-        """The left shoulder (button 9) and unknown buttons neither select nor cancel."""
-        handler, _editor = _make_handler()
-        select = mocker.patch.object(handler, 'multi_controller_select_current_frame')
-        cancel = mocker.patch.object(handler.film_strip, 'controller_cancel')
-
-        handler.on_joy_button_down_event(JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button))
-        handler.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, button=button))
+        handler.on_joy_button_up_event(
+            JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=INSTANCE_ID, button=button)
+        )
 
         select.assert_not_called()
         cancel.assert_not_called()
+        assert editor.controller_selections == {}
 
     def test_a_centered_hat_is_below_the_threshold(self, caplog):
         """A centered hat ((0, 0), as pygame reports it) is ignored as below the threshold."""
@@ -497,34 +490,35 @@ class TestJoystickEvents:
         """Joystick stick axes and balls change no mode."""
         handler, editor = _make_handler()
 
-        handler.on_joy_axis_motion_event(JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=1.0))
+        handler.on_joy_axis_motion_event(
+            JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=INSTANCE_ID, axis=0, value=1.0)
+        )
         handler.on_joy_ball_motion_event(
             JoyBallEvent(pygame.JOYBALLMOTION, ball=0, rel=(1, 1)),
         )
 
         assert editor.mode_switcher.controller_modes == {}
 
-    def test_a_joystick_trigger_axis_registers_the_joystick_by_its_index(self):
-        """A joystick trigger axis registers the joystick by its index, and L2 moves it to canvas.
+    @pytest.mark.parametrize('axis', [4, 5])
+    def test_joystick_axes_4_and_5_switch_no_mode(self, axis):
+        """Joystick-layer axes 4 and 5 are not taken for the triggers (SDL promises no order).
 
-        The joystick path reads triggers on pygame 2's -1.0..1.0 scale, as the controller path
-        does (BUGS.md #67): L2 fully pressed and R2 released switch film strip to canvas. It
-        used to read about 0.5 for any position, so both counted as pressed and nothing switched.
+        They used to register the joystick by its device index as a slot, and a pull from -1.0
+        to 1.0 on axis 4 moved it from film strip to canvas.
         """
         handler, editor = _make_handler()
-        _snapshot_with_axes({3: (0.0, 0.0, 0.0, 0.0, 1.0, -1.0)})
+        _connect_controller(editor, assigned=True)
+        _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
 
-        handler.on_joy_axis_motion_event(
-            JoyAxisEvent(pygame.JOYAXISMOTION, joy=3, axis=4, value=1.0),
-        )
+        for value in (-1.0, 1.0):
+            handler.on_joy_axis_motion_event(
+                JoyAxisEvent(
+                    pygame.JOYAXISMOTION, instance_id=INSTANCE_ID, joy=3, axis=axis, value=value
+                ),
+            )
 
-        assert editor.mode_switcher.get_controller_mode(3) == ControllerMode.CANVAS
-        assert editor.mode_switcher.trigger_detector.get_trigger_state(3, 'L2') == pytest.approx(
-            1.0
-        )
-        assert editor.mode_switcher.trigger_detector.get_trigger_state(3, 'R2') == pytest.approx(
-            0.0
-        )
+        assert editor.mode_switcher.controller_modes == {}
+        assert _mode_changes(editor) == []
 
 
 class TestControllerTriggerAxisMotion:
@@ -617,20 +611,23 @@ class TestControllerTriggerAxisMotion:
 
         assert editor.mode_switcher.controller_modes == {}
 
-    def test_controller_triggers_read_zero_for_an_unknown_instance(self):
-        """An instance the manager does not know reads both triggers as released."""
-        handler, _editor = _make_handler()
-        _snapshot_with_axes({INSTANCE_ID: (0.0, 0.0, 0.0, 0.0, 1.0, 1.0)})
-        event = ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=INSTANCE_ID, axis=4)
+    @pytest.mark.parametrize(
+        ('position', 'expected'),
+        [(-32768, 0.0), (0, 0.0), (TRIGGER_FULLY_PULLED, 1.0), (TRIGGER_FULLY_PULLED + 1, 1.0)],
+        ids=['below-released', 'released', 'fully-pulled', 'beyond-fully-pulled'],
+    )
+    def test_a_trigger_position_reads_within_0_and_1(self, position, expected):
+        """A position outside SDL's 0..32767 trigger range is held to 0.0..1.0."""
+        handler, editor = _make_handler()
+        _connect_controller(editor, assigned=True)
+        event = ControllerAxisEvent(
+            pygame.CONTROLLERAXISMOTION,
+            instance_id=INSTANCE_ID,
+            axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+            value=position,
+        )
 
-        assert handler._read_controller_trigger_values(event, CONTROLLER_ID) == (0.0, 0.0)
-
-    def test_a_none_instance_id_falls_back_to_the_joystick_index(self):
-        """An event whose instance id is None is identified by its ``joy`` index."""
-        handler, _editor = _make_handler()
-        event = JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=None, joy=2, axis=4)
-
-        assert handler._get_controller_id_from_event(event) == 2
+        assert handler._read_trigger_values(event, CONTROLLER_ID) == (expected, 0.0)
 
 
 class TestTrackControllerModeChange:
@@ -677,3 +674,369 @@ class TestControllerLookup:
 
         assert handler.find_controller_info(CONTROLLER_ID) is controller_info
         assert handler.find_controller_info(3) is None
+
+
+# ── Both SDL layers, through the engine (the owner's root fix, 2026-12-07) ───────────────────
+#
+# These run the real editor in the engine's harness on stand-in devices
+# (tests/input/stand_in_devices.py), in --input-mode auto unless they say otherwise: events go
+# through GameEngine dispatch, and the frame's input snapshot follows them layer by layer
+# (PostedPolledInput). Bitmappy reads only mapped game controllers (Scene.input_devices), each
+# from its own controller layer; an unmapped joystick gets no slot.
+
+MANAGER_LOGGER = 'game.tools.multi_controller_manager'
+UNMAPPED_MESSAGE = 'has no game-controller mapping'
+# How close a trigger read must be to its pull (one step of SDL's int scale is 1/32767)
+TRIGGER_TOLERANCE = 1e-3
+# Past TriggerDetector.DEBOUNCE_TIME, so a second pull counts (the harness clock stands still)
+PAST_THE_DEBOUNCE_SECONDS = 1.0
+# Four mapped pads, one at instance id 0 (SDL numbers instance ids from 0) and one at a high id,
+# beside the unmapped stick at device index 0
+FOUR_PADS = tuple(
+    dataclasses.replace(STAND_IN_PAD, device_index=device_index, instance_id=instance_id)
+    for device_index, instance_id in ((1, 0), (2, 9), (3, 21), (4, 4000))
+)
+FIFTH_PAD = dataclasses.replace(STAND_IN_PAD, device_index=5, instance_id=77)
+
+
+def runs_the_editor_on_devices(test_class):
+    """The marks a test class running (and so drawing) the real editor on stand-ins needs."""
+    test_class = pytest.mark.draws_frames(test_class)
+    return pytest.mark.black_frame_expected(
+        reason='the controller-layer tests inspect controller state, not the screen'
+    )(test_class)
+
+
+def _slots(editor: DeviceDrivenEditor) -> dict[int, int]:
+    """Return Bitmappy's controller slots, by instance id (the devices it uses).
+
+    Returns:
+        Instance id to slot.
+
+    """
+    return {
+        instance_id: info.controller_id
+        for instance_id, info in editor.scene.multi_controller_manager.controllers.items()
+    }
+
+
+def _assign_pad(editor: DeviceDrivenEditor, *, instance_id: int = STAND_IN_PAD.instance_id) -> int:
+    """Press the pad's A on the controller layer, so it is assigned; return its slot.
+
+    Returns:
+        The pad's slot.
+
+    """
+    editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_A)
+    return required(
+        editor.scene.multi_controller_manager.get_controller_id(instance_id),
+        what=f'the slot of instance {instance_id}',
+    )
+
+
+def _trigger_value(fraction: float) -> int:
+    """Return a controller-layer trigger position for a pull fraction (SDL's 0..32767 scale).
+
+    Returns:
+        The position.
+
+    """
+    return round(fraction * TRIGGER_FULLY_PULLED)
+
+
+@runs_the_editor_on_devices
+class TestMappedControllersOnly:
+    """Bitmappy's slots come from the engine's mapped controllers (Scene.input_devices)."""
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, UNMAPPED_MESSAGE)
+    def test_an_unmapped_stick_takes_no_slot_and_the_pad_takes_slot_0(self):
+        """The stick (device index 0, scanned first) used to take slot 0, the pad slot 1."""
+        with running_editor_with_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+
+            assert _slots(editor) == {STAND_IN_PAD.instance_id: 0}
+            assert slot == 0
+
+    def test_a_lone_stand_in_pad_is_found(self):
+        """STAND_IN_PAD alone (device index 1 beside a stick) is found, as SDL's index 0."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            _assign_pad(editor)
+
+            assert _slots(editor) == {STAND_IN_PAD.instance_id: 0}
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, UNMAPPED_MESSAGE, count=2)
+    def test_in_joystick_mode_no_device_takes_a_slot_and_joystick_a_does_nothing(self):
+        """--input-mode joystick: no controller layer, so no slot, and A acts on no one.
+
+        Joystick A used to hand the pad's instance id (9) to select_current_frame as a slot.
+        """
+        with running_editor_with_devices(
+            descriptors=[STAND_IN_STICK, STAND_IN_PAD], input_mode=InputMode.JOYSTICK
+        ) as editor:
+            for button in range(STAND_IN_PAD.button_count):
+                editor.run_frame(
+                    pygame.event.Event(
+                        pygame.JOYBUTTONDOWN,
+                        instance_id=STAND_IN_PAD.instance_id,
+                        joy=STAND_IN_PAD.device_index,
+                        button=button,
+                    )
+                )
+
+            assert _slots(editor) == {}
+            assert editor.scene.controller_selections == {}
+            assert editor.scene.mode_switcher.controller_modes == {}
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, UNMAPPED_MESSAGE)
+    @pytest.mark.parametrize('pad', FOUR_PADS, ids=lambda pad: f'instance-{pad.instance_id}')
+    def test_each_of_four_pads_presses_into_its_own_slot(self, pad):
+        """Four mapped pads take slots 0..3 in device order; the stick shifts none of them.
+
+        Instance id 0 and a high instance id map to their own slot (the joystick A path used
+        the instance id itself as the slot, so instance 0 acted on slot 0's owner).
+        """
+        expected_slot = FOUR_PADS.index(pad)
+        with running_editor_with_devices(descriptors=[STAND_IN_STICK, *FOUR_PADS]) as editor:
+            slot = _assign_pad(editor, instance_id=pad.instance_id)
+
+            assert slot == expected_slot
+            assert _slots(editor) == {
+                each.instance_id: position for position, each in enumerate(FOUR_PADS)
+            }
+            assert editor.scene.controller_selections[expected_slot].instance_id == pad.instance_id
+            # Only that pad's slot was assigned: no press reached another slot
+            assert editor.scene.multi_controller_manager.assigned_controllers == {
+                pad.instance_id: expected_slot
+            }
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'all 4 controller slots are taken')
+    def test_a_fifth_mapped_pad_takes_no_slot(self):
+        with running_editor_with_devices(descriptors=[*FOUR_PADS, FIFTH_PAD]) as editor:
+            editor.controller_press(
+                instance_id=FIFTH_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            assert FIFTH_PAD.instance_id not in _slots(editor)
+            assert FIFTH_PAD.instance_id not in (
+                editor.scene.multi_controller_manager.assigned_controllers
+            )
+            assert all(
+                selection.instance_id != FIFTH_PAD.instance_id
+                for selection in editor.scene.controller_selections.values()
+            )
+
+    def test_hot_plug_remove_frees_the_slot_and_plugging_back_in_takes_it_again(self):
+        """A pad unplugged leaves its slot; plugged back in, it is the free slot again."""
+        first_pad, second_pad = FOUR_PADS[0], FOUR_PADS[1]
+        first_pad, second_pad = (
+            dataclasses.replace(first_pad, device_index=0),
+            dataclasses.replace(second_pad, device_index=1),
+        )
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            scan_interval = editor.scene.multi_controller_manager.scan_interval
+            _assign_pad(editor, instance_id=second_pad.instance_id)
+            assert _slots(editor) == {first_pad.instance_id: 0, second_pad.instance_id: 1}
+
+            editor.unplug(instance_id=first_pad.instance_id)
+            advance_frame_clock(seconds=scan_interval)
+            editor.run_frame()
+
+            assert _slots(editor) == {second_pad.instance_id: 1}
+
+            editor.plug_in(device_index=first_pad.device_index)
+            advance_frame_clock(seconds=scan_interval)
+            editor.run_frame()
+            slot = _assign_pad(editor, instance_id=first_pad.instance_id)
+
+            assert slot == 0
+            assert _slots(editor) == {first_pad.instance_id: 0, second_pad.instance_id: 1}
+
+
+@runs_the_editor_on_devices
+class TestTriggersOnTheControllerLayer:
+    """Triggers are read from the controller layer's own values (0..32767 as 0.0..1.0)."""
+
+    @pytest.mark.parametrize(
+        'fraction', [0.0, 0.25, 0.5, 1.0], ids=['rest', 'quarter', 'half', 'full']
+    )
+    def test_a_pull_reads_its_fraction_on_both_triggers(self, fraction):
+        """Each trigger, pulled on the controller layer, reads its pull; the other reads 0.0."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+            detector = editor.scene.mode_switcher.trigger_detector
+            for axis, name, other in (
+                (pygame.CONTROLLER_AXIS_TRIGGERLEFT, 'L2', 'R2'),
+                (pygame.CONTROLLER_AXIS_TRIGGERRIGHT, 'R2', 'L2'),
+            ):
+                editor.controller_axis(
+                    instance_id=STAND_IN_PAD.instance_id, axis=axis, value=_trigger_value(fraction)
+                )
+
+                assert detector.get_trigger_state(slot, name) == pytest.approx(
+                    fraction, abs=TRIGGER_TOLERANCE
+                )
+                assert detector.get_trigger_state(slot, other) == pytest.approx(
+                    0.0, abs=TRIGGER_TOLERANCE
+                )
+                editor.controller_axis(instance_id=STAND_IN_PAD.instance_id, axis=axis, value=0)
+
+    @pytest.mark.parametrize(
+        'axis', [pygame.CONTROLLER_AXIS_TRIGGERLEFT, pygame.CONTROLLER_AXIS_TRIGGERRIGHT]
+    )
+    def test_a_trigger_at_rest_never_reads_as_pressed_or_steps_the_mode(self, axis):
+        """A released trigger used to read both triggers half pulled and step CANVAS on."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+            editor.scene.mode_switcher.register_controller(slot, ControllerMode.CANVAS)
+
+            editor.controller_axis(instance_id=STAND_IN_PAD.instance_id, axis=axis, value=0)
+
+            detector = editor.scene.mode_switcher.trigger_detector
+            assert detector.get_trigger_state(slot, 'L2') < detector.TRIGGER_THRESHOLD
+            assert detector.get_trigger_state(slot, 'R2') < detector.TRIGGER_THRESHOLD
+            assert editor.scene.mode_switcher.get_controller_mode(slot) is ControllerMode.CANVAS
+            assert _mode_changes(editor.scene) == []
+
+    def test_a_full_l2_pull_steps_canvas_to_the_a_slider_once_and_its_release_steps_nothing(self):
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+            editor.scene.mode_switcher.register_controller(slot, ControllerMode.CANVAS)
+            left = pygame.CONTROLLER_AXIS_TRIGGERLEFT
+
+            editor.controller_axis(
+                instance_id=STAND_IN_PAD.instance_id, axis=left, value=TRIGGER_FULLY_PULLED
+            )
+            advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+            editor.controller_axis(instance_id=STAND_IN_PAD.instance_id, axis=left, value=0)
+
+            assert editor.scene.mode_switcher.get_controller_mode(slot) is ControllerMode.A_SLIDER
+            assert _mode_changes(editor.scene) == [(slot, 'canvas', 'a_slider')]
+
+    def test_the_other_trigger_is_read_from_the_snapshots_controller_layer(self):
+        """R2 held on the controller layer while L2 moves: both read on that layer.
+
+        The joystick layer's axes 4 and 5 are made to disagree (an SDL mapping such as
+        lefttrigger:a2 puts the triggers elsewhere), and must not be read.
+        """
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+            pad = STAND_IN_PAD.instance_id
+            # The joystick-layer copies, dropped at dispatch in auto mode, but in the snapshot
+            editor.run_frame(
+                pygame.event.Event(pygame.JOYAXISMOTION, instance_id=pad, axis=4, value=1.0),
+                pygame.event.Event(pygame.JOYAXISMOTION, instance_id=pad, axis=5, value=1.0),
+            )
+            editor.controller_axis(
+                instance_id=pad,
+                axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT,
+                value=_trigger_value(0.25),
+            )
+            editor.controller_axis(
+                instance_id=pad, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT, value=_trigger_value(0.5)
+            )
+
+            detector = editor.scene.mode_switcher.trigger_detector
+            assert detector.get_trigger_state(slot, 'L2') == pytest.approx(
+                0.5, abs=TRIGGER_TOLERANCE
+            )
+            assert detector.get_trigger_state(slot, 'R2') == pytest.approx(
+                0.25, abs=TRIGGER_TOLERANCE
+            )
+
+
+@runs_the_editor_on_devices
+class TestOneDeviceOnBothLayers:
+    """A mapped pad's joystick-layer copy is dropped (rule 1): one slot, one action per press."""
+
+    def test_a_joystick_layer_copy_of_a_press_and_a_pull_does_nothing_more(self):
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            pad = STAND_IN_PAD.instance_id
+            # One physical A press, as SDL sends it: on both layers
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.JOYBUTTONDOWN, instance_id=pad, joy=STAND_IN_PAD.device_index, button=0
+                ),
+                controller_button(instance_id=pad, button=pygame.CONTROLLER_BUTTON_A, pressed=True),
+            )
+            slot = required(
+                editor.scene.multi_controller_manager.get_controller_id(pad), what='the pad slot'
+            )
+            editor.scene.mode_switcher.register_controller(slot, ControllerMode.CANVAS)
+
+            # A full L2 pull, on both layers in one frame: the mode steps once
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=pad,
+                    joy=STAND_IN_PAD.device_index,
+                    axis=4,
+                    value=1.0,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=pad,
+                    axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                    value=TRIGGER_FULLY_PULLED,
+                ),
+            )
+            advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+            # The joystick-layer copy alone (its release and another pull) steps nothing
+            for value in (-1.0, 1.0):
+                editor.run_frame(
+                    pygame.event.Event(
+                        pygame.JOYAXISMOTION,
+                        instance_id=pad,
+                        joy=STAND_IN_PAD.device_index,
+                        axis=4,
+                        value=value,
+                    )
+                )
+
+            assert _slots(editor) == {pad: slot}
+            assert editor.scene.multi_controller_manager.assigned_controllers == {pad: slot}
+            assert _mode_changes(editor.scene) == [(slot, 'canvas', 'a_slider')]
+
+
+@runs_the_editor_on_devices
+class TestButtonsHeldOnTheControllerLayer:
+    """The editor's 'is this button held' answer is the controller layer's."""
+
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_X],
+    )
+    def test_the_editors_answer_equals_the_controller_layers_as_layers_disagree(self, button):
+        """The editor follows the controller layer only, whatever the joystick layer holds.
+
+        Joystick-layer raw buttons 0..2 are held and nothing on the controller layer, then the
+        button is held on the controller layer.
+        """
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            slot = _assign_pad(editor)
+            pad = STAND_IN_PAD.instance_id
+            handler = editor.scene.controller_handler
+            # The pad's raw buttons are another numbering (dropped at dispatch, in the snapshot)
+            editor.run_frame(
+                *(
+                    pygame.event.Event(
+                        pygame.JOYBUTTONDOWN,
+                        instance_id=pad,
+                        joy=STAND_IN_PAD.device_index,
+                        button=raw_button,
+                    )
+                    for raw_button in range(3)
+                )
+            )
+
+            assert handler.is_controller_button_held(
+                slot, button
+            ) is current_input().controller_button(device_id=pad, button=button)
+            assert handler.is_controller_button_held(slot, button) is False
+
+            editor.posted_input.follow(
+                controller_button(instance_id=pad, button=button, pressed=True)
+            )
+            editor.run_frame()
+
+            assert handler.is_controller_button_held(slot, button) is True
+            assert current_input().controller_button(device_id=pad, button=button) is True

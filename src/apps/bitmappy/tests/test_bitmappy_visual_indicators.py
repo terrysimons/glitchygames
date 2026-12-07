@@ -115,6 +115,8 @@ class FakeEditor:
         self.slider_manager = FakeSliderManager(editor=self)
         self.all_sprites = pygame.sprite.Group()
         self.dirty = 0
+        # The engine's device list (Scene.input_devices) is empty: no device is plugged in
+        self.input_devices: tuple[object, ...] = ()
 
     @staticmethod
     def frames_by_animation() -> dict[str, list[object]]:

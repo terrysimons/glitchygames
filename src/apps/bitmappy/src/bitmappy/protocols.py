@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from bitmappy.scroll_arrow import ScrollArrowSprite
     from bitmappy.slider_manager import SliderManager
     from glitchygames.events import DropFileEvent, HashableEvent
+    from glitchygames.input.input_devices import InputDevices
     from glitchygames.sprites import AnimatedSprite
     from glitchygames.sprites.frame import SpriteFrame
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
@@ -94,6 +95,11 @@ class EditorContext(CanvasEditorServices, Protocol):
     @property
     def slider_manager(self) -> SliderManager:
         """The color sliders' manager (the film strip sprite samples a color through it)."""
+        ...
+
+    @property
+    def input_devices(self) -> InputDevices:
+        """The devices the game sees (``Scene.input_devices``): the controllers come from these."""
         ...
 
     # ── State collections ────────────────────────────────────────────────

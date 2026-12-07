@@ -1,5 +1,7 @@
 """Tests for multi-controller manager functionality and coverage."""
 
+import dataclasses
+
 import pytest
 
 from bitmappy.controllers.manager import (
@@ -13,7 +15,44 @@ from bitmappy.indicators.collision import (
     VisualCollisionManager,
 )
 from glitchygames import clock
+from glitchygames.input.devices import ReplayController, ReplayJoystick
+from glitchygames.input.input_devices import ConnectedInputDevice
 from glitchygames.sources import advance_frame_clock
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
+
+MANAGER_LOGGER = 'game.tools.multi_controller_manager'
+
+
+def connected(descriptor) -> ConnectedInputDevice:
+    """Return a device as the engine lists it: a mapped pad with its controller layer.
+
+    The device objects are the engine's replay stand-ins (glitchygames/input/devices.py), which
+    answer from the descriptor: a CONTROLLER_KIND descriptor is a mapped pad, anything else a
+    joystick with the joystick layer only.
+
+    Returns:
+        The device.
+
+    """
+    if descriptor.kind == STAND_IN_PAD.kind:
+        controller = ReplayController(descriptor=descriptor)
+        return ConnectedInputDevice(
+            descriptor=descriptor, joystick=controller.as_joystick(), controller=controller
+        )
+    return ConnectedInputDevice(
+        descriptor=descriptor, joystick=ReplayJoystick(descriptor=descriptor), controller=None
+    )
+
+
+def pad(instance_id: int):
+    """Return a mapped stand-in pad with this instance id.
+
+    Returns:
+        Its descriptor.
+
+    """
+    return dataclasses.replace(STAND_IN_PAD, instance_id=instance_id)
+
 
 """Test suite for multi-controller system.
 
@@ -34,7 +73,7 @@ class TestMultiControllerManager:
         """Test manager initialization."""
         assert self.manager.controllers == {}
         assert self.manager.assigned_controllers == {}
-        assert self.manager.next_controller_id == 0
+        assert self.manager.devices_without_a_slot == set()
         assert self.manager.MAX_CONTROLLERS == 4
 
     def test_controller_colors(self):
@@ -47,26 +86,13 @@ class TestMultiControllerManager:
         ]
         assert expected_colors == self.manager.CONTROLLER_COLORS
 
-    def test_scan_for_controllers(self, mocker):
-        """Test controller scanning (counted and opened through the devices door)."""
-        from glitchygames.sources import active_sources
+    def test_scan_for_controllers(self):
+        """A scan follows the engine's mapped controllers (Scene.input_devices), opening none."""
+        connected_ids = self.manager.scan_for_controllers(input_devices=[connected(pad(0))])
 
-        registry = mocker.Mock()
-        registry.joystick_count.return_value = 1
-        mock_joystick = registry.open_joystick.return_value
-        mock_joystick.get_init.return_value = True
-        mock_joystick.get_instance_id.return_value = 0
-        mocker.patch.object(active_sources(), 'devices', return_value=registry)
-        real_joystick = mocker.patch('pygame.joystick.Joystick')
-
-        # Test scanning
-        connected_ids = self.manager.scan_for_controllers()
-
-        assert len(connected_ids) == 1
-        assert 0 in connected_ids
-        assert 0 in self.manager.controllers
-        registry.open_joystick.assert_called_once_with(device_index=0)
-        real_joystick.assert_not_called()
+        assert connected_ids == [0]
+        assert self.manager.controllers[0].controller_id == 0
+        assert self.manager.controllers[0].status is ControllerStatus.CONNECTED
 
     def test_controller_assignment(self):
         """Test controller assignment."""
@@ -660,17 +686,10 @@ class TestMultiControllerManagerCleanup:
 
     def test_first_scan_runs_when_elapsed_reads_zero(self, mocker):
         """The first scan is not skipped as 'too soon' at elapsed 0.0 (a replay's start)."""
-        from glitchygames.sources import active_sources
-
-        registry = mocker.Mock()
-        registry.joystick_count.return_value = 0
-        mocker.patch.object(active_sources(), 'devices', return_value=registry)
         mocker.patch('glitchygames.clock.elapsed_seconds', return_value=0.0)
         manager = MultiControllerManager()
 
-        manager.scan_for_controllers()
-
-        registry.joystick_count.assert_called_once_with()
+        assert manager.scan_for_controllers(input_devices=[connected(pad(3))]) == [3]
 
 
 class TestMultiControllerManagerAssignment:
@@ -862,39 +881,8 @@ class TestMultiControllerManagerScanning:
         """Give each test its own singleton, restoring the shared one afterwards."""
         mocker.patch.object(MultiControllerManager, '_instance', None)
 
-    @staticmethod
-    def _devices_door(mocker, *, joysticks):
-        """Make the devices door enumerate ``joysticks`` (a joystick mock or an exception).
-
-        Returns:
-            The registry mock.
-
-        """
-        from glitchygames.sources import active_sources
-
-        registry = mocker.Mock()
-        registry.joystick_count.return_value = len(joysticks)
-        registry.open_joystick.side_effect = joysticks
-        mocker.patch.object(active_sources(), 'devices', return_value=registry)
-        return registry
-
-    @staticmethod
-    def _joystick(mocker, *, initialized, instance_id):
-        """Return a joystick mock with the given init state and instance id.
-
-        Returns:
-            The joystick mock.
-
-        """
-        joystick = mocker.Mock()
-        joystick.get_init.return_value = initialized
-        joystick.get_instance_id.return_value = instance_id
-        return joystick
-
-    def test_scan_keeps_known_drops_missing_and_skips_unusable_devices(self, mocker):
-        """A known device keeps its info, a missing one is removed, unusable ones are skipped."""
-        import pygame
-
+    def test_scan_keeps_known_drops_missing_and_connects_new_controllers(self):
+        """A known controller keeps its info, a missing one is removed, a new one connects."""
         manager = MultiControllerManager()
         known_info = ControllerInfo(controller_id=0, instance_id=5, status=ControllerStatus.ACTIVE)
         manager.controllers[5] = known_info
@@ -904,35 +892,65 @@ class TestMultiControllerManagerScanning:
             status=ControllerStatus.ASSIGNED,
         )
         manager.assigned_controllers[7] = 1
-        self._devices_door(
-            mocker,
-            joysticks=[
-                self._joystick(mocker, initialized=True, instance_id=5),
-                self._joystick(mocker, initialized=False, instance_id=6),
-                pygame.error('device vanished'),
-            ],
+
+        connected_ids = manager.scan_for_controllers(
+            input_devices=[connected(pad(5)), connected(pad(8))]
         )
 
-        connected_ids = manager.scan_for_controllers()
-
-        assert connected_ids == [5]
-        assert manager.controllers == {5: known_info}
+        assert connected_ids == [5, 8]
+        assert manager.controllers[5] is known_info
+        # The freed slot 1 is the lowest free slot, so the new controller takes it
+        assert manager.controllers[8].controller_id == 1
+        assert 7 not in manager.controllers
         assert manager.assigned_controllers == {}
 
-    def test_a_scan_within_the_interval_reuses_the_known_controllers(self, mocker):
-        """A second scan less than scan_interval later enumerates no devices."""
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'has no game-controller mapping')
+    def test_an_unmapped_joystick_takes_no_slot_and_is_logged_once(self):
+        """A joystick with no controller layer takes no slot; the pad behind it takes slot 0."""
         manager = MultiControllerManager()
-        registry = self._devices_door(
-            mocker,
-            joysticks=[self._joystick(mocker, initialized=True, instance_id=5)],
+        devices = [connected(STAND_IN_STICK), connected(STAND_IN_PAD)]
+
+        connected_ids = manager.scan_for_controllers(input_devices=devices)
+        advance_frame_clock(seconds=manager.scan_interval)
+        manager.scan_for_controllers(input_devices=devices)
+
+        assert connected_ids == [STAND_IN_PAD.instance_id]
+        assert manager.controllers[STAND_IN_PAD.instance_id].controller_id == 0
+        assert manager.devices_without_a_slot == {STAND_IN_STICK.instance_id}
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'has no game-controller mapping', count=2)
+    def test_an_unmapped_joystick_plugged_back_in_is_logged_again(self):
+        manager = MultiControllerManager()
+        for devices in ([connected(STAND_IN_STICK)], [], [connected(STAND_IN_STICK)]):
+            manager.scan_for_controllers(input_devices=devices)
+            advance_frame_clock(seconds=manager.scan_interval)
+
+        assert manager.devices_without_a_slot == {STAND_IN_STICK.instance_id}
+
+    @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'all 4 controller slots are taken')
+    def test_slots_are_0_to_3_in_order_and_a_fifth_controller_takes_none(self):
+        """Slots were handed out round robin: a fifth controller shared slot 0 with the first."""
+        manager = MultiControllerManager()
+        instance_ids = [0, 9, 21, 4000, 77]
+
+        connected_ids = manager.scan_for_controllers(
+            input_devices=[connected(pad(instance_id)) for instance_id in instance_ids]
         )
-        manager.scan_for_controllers()
+
+        assert connected_ids == instance_ids[:4]
+        assert {
+            instance_id: info.controller_id for instance_id, info in manager.controllers.items()
+        } == {0: 0, 9: 1, 21: 2, 4000: 3}
+
+    def test_a_scan_within_the_interval_reuses_the_known_controllers(self):
+        """A second scan less than scan_interval later reads no devices."""
+        manager = MultiControllerManager()
+        manager.scan_for_controllers(input_devices=[connected(pad(5))])
         advance_frame_clock(seconds=manager.scan_interval / 2)
 
-        connected_ids = manager.scan_for_controllers()
+        connected_ids = manager.scan_for_controllers(input_devices=[connected(pad(6))])
 
         assert connected_ids == [5]
-        registry.joystick_count.assert_called_once_with()
 
     def test_disconnecting_an_unassigned_controller(self):
         """An unassigned controller is removed without touching the assignments."""

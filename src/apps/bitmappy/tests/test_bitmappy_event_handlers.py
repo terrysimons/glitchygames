@@ -2178,31 +2178,6 @@ class TestSubmitPixelChangesIfReady:
         mock_editor.canvas_operation_tracker.add_pixel_changes.assert_not_called()
 
 
-# ===========================================================================
-# 30. Controller ID from Event
-# ===========================================================================
-
-
-class TestGetControllerIdFromEvent:
-    """Tests for _get_controller_id_from_event."""
-
-    def test_instance_id_path(self, mock_editor, mocker):
-        """Gets controller ID from instance_id."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 2
-        event = mocker.Mock()
-        event.instance_id = 42
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 2
-
-    def test_joystick_fallback(self, mock_editor, mocker):
-        """Falls back to joy device index."""
-        event = mocker.Mock(spec=[])
-        event.joy = 3
-        # No instance_id attribute
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 3
-
-
 class TestUpdateCanvasIndicators:
     """_update_canvas_indicators redraws the canvas while a controller is in canvas mode.
 

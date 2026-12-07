@@ -45,6 +45,9 @@ CONTROLLER_ACCEL_JUMP_LEVEL3 = 8
 
 # Joystick mappings
 HAT_INPUT_MAGNITUDE_THRESHOLD = 0.5  # Joystick hat dead zone
+# SDL_JOYSTICK_AXIS_MAX: a controller-layer trigger fully pulled (0 is released;
+# SDL_gamecontroller.h)
+CONTROLLER_TRIGGER_FULLY_PULLED = 32767
 JOYSTICK_LEFT_SHOULDER_BUTTON = 9  # Joystick button mapping for left shoulder
 # Joystick hat positions: pygame reports a hat as an (x, y) tuple, never a bitmask
 JOYSTICK_HAT_UP = (0, 1)

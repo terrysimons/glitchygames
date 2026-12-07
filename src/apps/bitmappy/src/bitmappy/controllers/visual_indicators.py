@@ -292,7 +292,9 @@ class VisualIndicators:
     def render_visual_indicators(self) -> None:
         """Render visual indicators for multi-controller system."""
         # Scan for new controllers
-        self.handler.editor.multi_controller_manager.scan_for_controllers()
+        self.handler.editor.multi_controller_manager.scan_for_controllers(
+            input_devices=self.handler.editor.input_devices
+        )
 
         # Register any new controllers
         self._register_new_controllers()
