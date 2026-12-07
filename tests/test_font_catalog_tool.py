@@ -17,6 +17,7 @@ from glitchygames.fonts.catalog import (
     FontCatalog,
     FontsourceSource,
     GithubSource,
+    LicenseArtifact,
     load_catalog,
 )
 from glitchygames.fonts.scripts import covered_scripts
@@ -130,6 +131,44 @@ def test_add_entry_refuses_an_existing_id_and_leaves_the_file_alone(catalog_path
         _add_vera(catalog_path=catalog_path)
 
     assert catalog_path.read_text(encoding='utf-8') == before
+
+
+def test_add_entry_keeps_the_required_artifacts_it_is_given(catalog_path: Path) -> None:
+    """Task 4: an entry's license artifacts survive the write and load back unchanged."""
+    license_file = catalog_path.parent / 'COPYRIGHT.TXT'
+    license_file.write_text('Copyright 2003 Example\n', encoding='utf-8')
+    data = license_file.read_bytes()
+    artifact = LicenseArtifact(
+        kind='license-text',
+        origin='COPYRIGHT.TXT',
+        sha256=hashlib.sha256(data).hexdigest(),
+        bytes=len(data),
+        shown_to_players=True,
+    )
+    entry = NewFontEntry(
+        font_id='vera-copy',
+        family='Bitstream Vera Sans',
+        weight=400,
+        italic=False,
+        kinds=['readable'],
+        grid=None,
+        spdx='Bitstream-Vera',
+        license_text='COPYRIGHT.TXT',
+        reserved_font_name=None,
+        review=None,
+        sources=[BundledSource(kind='bundled', path='Vera.ttf')],
+        required_artifacts=[artifact],
+    )
+
+    add_entry(
+        catalog_path=catalog_path, font_path=catalog_path.parent / 'Vera.ttf', new_entry=entry
+    )
+
+    loaded = load_catalog(path=catalog_path).fonts[0]
+    assert loaded.required_artifacts == (artifact,)
+    text = catalog_path.read_text(encoding='utf-8')
+    assert text.index('[font.license]') < text.index('[[font.required_artifacts]]')
+    assert text.index('[[font.required_artifacts]]') < text.index('[[font.files]]')
 
 
 def test_add_entry_validates_before_writing(catalog_path: Path) -> None:

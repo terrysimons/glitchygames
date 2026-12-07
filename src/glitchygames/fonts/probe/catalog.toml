@@ -13,6 +13,20 @@ scripts = []
 spdx = "OFL-1.1"
 text = "OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "b7e8ec7356218c55c66634d08cf43e4d343066c8bde7eb41640bbd650bc5a73c"
@@ -33,6 +47,20 @@ scripts = []
 [font.license]
 spdx = "OFL-1.1"
 text = "OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
 
 [[font.files]]
 format = "woff2"

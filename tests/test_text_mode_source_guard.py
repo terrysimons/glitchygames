@@ -80,6 +80,10 @@ ALLOWED_BINARY = {
         1,
         "hashes a font file's bytes",
     ),
+    ('glitchygames/fonts/font_licenses.py', 'artifact_problem'): (
+        1,
+        "hashes a license artifact's bytes against its pinned SHA-256",
+    ),
     ('glitchygames/output_files.py', 'output_refusal'): (
         1,
         "opens the output 'ab' only to learn whether it can be written; writes nothing",

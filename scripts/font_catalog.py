@@ -38,6 +38,7 @@ from glitchygames.fonts.catalog import (
     FontSource,
     FontsourceSource,
     GithubSource,
+    LicenseArtifact,
     load_catalog,
 )
 from glitchygames.fonts.scripts import covered_scripts
@@ -74,6 +75,8 @@ def _entry_document(*, entry: FontEntry) -> str:
     # tomlkit emits a dict's sub-tables after its arrays of tables, so each table is dumped on
     # its own under a header written here, which keeps the catalog's layout (license first).
     parts = ['[[font]]\n', tomlkit.dumps(font), '\n[font.license]\n', tomlkit.dumps(license_fields)]
+    for artifact in entry.required_artifacts:
+        parts.extend(['\n[[font.required_artifacts]]\n', tomlkit.dumps(artifact.model_dump())])
     for file in entry.files:
         file_fields = {'format': file.format, 'sha256': file.sha256, 'bytes': file.bytes}
         parts.extend(['\n[[font.files]]\n', tomlkit.dumps(file_fields)])
@@ -98,6 +101,8 @@ class NewFontEntry(BaseModel):
         review: The owner's review note for a restricted license, if any (the license rule:
             a restricted license is flagged for the owner, and the decision is recorded here).
         sources: Where the file can be obtained, in order.
+        required_artifacts: The license artifacts to record (Task 14 derives them; until then
+            they are given), written under ``[[font.required_artifacts]]``.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -113,6 +118,7 @@ class NewFontEntry(BaseModel):
     reserved_font_name: str | None
     review: str | None
     sources: Sequence[FontSource]
+    required_artifacts: Sequence[LicenseArtifact] = ()
 
 
 def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -> FontEntry:
@@ -144,6 +150,7 @@ def add_entry(*, catalog_path: Path, font_path: Path, new_entry: NewFontEntry) -
             'reserved_font_name': new_entry.reserved_font_name,
             'review': new_entry.review,
         },
+        'required_artifacts': [artifact.model_dump() for artifact in new_entry.required_artifacts],
         'files': [
             {
                 'format': font_path.suffix.removeprefix('.').lower(),

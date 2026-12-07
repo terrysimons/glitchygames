@@ -13,6 +13,20 @@ scripts = ["Latn"]
 spdx = "Bitstream-Vera"
 text = "bitstream_vera/COPYRIGHT.TXT"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "c4c45690b345435b2cba52ecabe275f05e49b389b39fe68ad03afbb551288d3d"
@@ -33,6 +47,20 @@ scripts = ["Latn"]
 [font.license]
 spdx = "Bitstream-Vera"
 text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -55,6 +83,20 @@ scripts = ["Latn"]
 spdx = "Bitstream-Vera"
 text = "bitstream_vera/COPYRIGHT.TXT"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "2adc684d518f45232c4ad1f56522f5a82a6904c31940373e1b7030beee20fb3a"
@@ -75,6 +117,20 @@ scripts = ["Latn"]
 [font.license]
 spdx = "Bitstream-Vera"
 text = "bitstream_vera/COPYRIGHT.TXT"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "bitstream_vera/COPYRIGHT.TXT"
+sha256 = "3361d054759a2fc686a2c058be82deaf9c2e6fe549be9004d7935a6c1736315d"
+bytes = 5954
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -97,6 +153,20 @@ scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 spdx = "OFL-1.1"
 text = "core/noto-sans/OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "fe8c022f48d8dd29f17b744d16f9346f4357e16f7d4f7be58b000ae7c291b614"
@@ -117,6 +187,20 @@ scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/noto-sans/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/noto-sans/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -139,6 +223,20 @@ scripts = ["Latn"]
 spdx = "OFL-1.1"
 text = "core/atkinson-hyperlegible-next/OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "60f8c1a1b2e7da47ff7af95c3e5b5b1232ca5b3771e93eb587784f08fb1e6650"
@@ -159,6 +257,20 @@ scripts = ["Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/atkinson-hyperlegible-next/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/atkinson-hyperlegible-next/OFL.txt"
+sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
+bytes = 4524
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -182,6 +294,20 @@ spdx = "OFL-1.1"
 text = "core/lexend/OFL.txt"
 reserved_font_name = "RevReading Lexend"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/lexend/OFL.txt"
+sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
+bytes = 4529
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/lexend/OFL.txt"
+sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
+bytes = 4529
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "5f9ed62e28658e53a02cc8751566821e8515af753f18b02014669ed0341c9f5b"
@@ -202,6 +328,20 @@ scripts = ["Cyrl", "Grek", "Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/jetbrains-mono/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -224,6 +364,20 @@ scripts = ["Cyrl", "Grek", "Latn"]
 spdx = "OFL-1.1"
 text = "core/jetbrains-mono/OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/jetbrains-mono/OFL.txt"
+sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
+bytes = 4492
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "a2349098b9e45419e7bf0e2958d6c4937a049dded37387b08be725be4c7615f3"
@@ -244,6 +398,20 @@ scripts = ["Cyrl", "Grek", "Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/noto-sans-mono/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/noto-sans-mono/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/noto-sans-mono/OFL.txt"
+sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
+bytes = 4489
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -268,6 +436,20 @@ spdx = "OFL-1.1"
 text = "core/press-start-2p/OFL.txt"
 reserved_font_name = "Press Start 2P"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/press-start-2p/OFL.txt"
+sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
+bytes = 4508
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/press-start-2p/OFL.txt"
+sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
+bytes = 4508
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "8d0248e41694fdd875dbcde859ee1bae5982ecfdc6c7e5e451b48950d29ba95a"
@@ -290,6 +472,13 @@ scripts = ["Grek", "Latn"]
 spdx = "CC0-1.0"
 text = "core/monogram/LICENSE.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/monogram/LICENSE.txt"
+sha256 = "860d7a0d17d78cafa6259868eddc9d267f644f5e5572b8b23f6f274cd31784cb"
+bytes = 7420
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "eb506dd378fc5dbc813cb9fb6bdb2da576fc7b6f53176fd9e5c0b7be73779b1a"
@@ -310,6 +499,20 @@ scripts = ["Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/pixelify-sans/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/pixelify-sans/OFL.txt"
+sha256 = "34b5d28aebcb26adae3e1fb74842b5c6a3915fb721036ea2b3444f18954331dd"
+bytes = 4488
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/pixelify-sans/OFL.txt"
+sha256 = "34b5d28aebcb26adae3e1fb74842b5c6a3915fb721036ea2b3444f18954331dd"
+bytes = 4488
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -333,6 +536,20 @@ scripts = ["Latn"]
 spdx = "OFL-1.1"
 text = "core/silkscreen/OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/silkscreen/OFL.txt"
+sha256 = "b841352f14bfc3e79b872ede3c05aa49ba816218a53cb2a07c6624ccf38a2ea1"
+bytes = 4487
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/silkscreen/OFL.txt"
+sha256 = "b841352f14bfc3e79b872ede3c05aa49ba816218a53cb2a07c6624ccf38a2ea1"
+bytes = 4487
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "49567408600809e25147e9225ac4f37f410e2df45a750696c45027531fb65f1b"
@@ -353,6 +570,20 @@ scripts = ["Latn"]
 [font.license]
 spdx = "OFL-1.1"
 text = "core/bungee/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/bungee/OFL.txt"
+sha256 = "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"
+bytes = 4473
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/bungee/OFL.txt"
+sha256 = "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"
+bytes = 4473
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -376,6 +607,20 @@ spdx = "OFL-1.1"
 text = "core/russo-one/OFL.txt"
 reserved_font_name = "Russo"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/russo-one/OFL.txt"
+sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
+bytes = 4484
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/russo-one/OFL.txt"
+sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
+bytes = 4484
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "ba5a79c9a716c4c6cbf88539bbbcd6a60412d4e4b7b9362a252b575e80e6d87a"
@@ -397,6 +642,20 @@ scripts = ["Latn"]
 spdx = "OFL-1.1"
 text = "core/orbitron/OFL.txt"
 reserved_font_name = "Orbitron"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "core/orbitron/OFL.txt"
+sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
+bytes = 4520
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "core/orbitron/OFL.txt"
+sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
+bytes = 4520
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"

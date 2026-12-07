@@ -1,6 +1,9 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
+import hashlib
+import re
 import shutil
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pygame
@@ -14,12 +17,18 @@ from glitchygames.fonts.catalog import (
     FontEntry,
     FontFile,
     GithubZipSource,
+    LicenseArtifact,
     download_bytes,
     download_url,
     engine_catalog,
     load_catalog,
 )
-from glitchygames.fonts.font_licenses import license_problems
+from glitchygames.fonts.font_licenses import (
+    LICENSE_REQUIREMENTS,
+    fetched_artifact_path,
+    license_problems,
+    missing_artifacts,
+)
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems
 
@@ -704,3 +713,355 @@ def test_an_entry_without_scripts_is_reported_as_vacuous(tmp_path: Path):
 
     assert len(problems) == 1
     assert 'declares no script' in problems[0]
+
+
+# License artifacts (decision 9): what a license requires beyond its text.
+
+COPYRIGHT_LINE = re.compile(r'^Copyright .*\b(19|20)\d\d', re.MULTILINE)
+SAMPLE_LICENSE_TEXT = 'Copyright 2020 The Sample Authors\nThe license body.\n'
+ARTIFACT_KINDS = ('license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog')
+
+
+def _artifact_lines(*, kind: str, origin: str, content: str, shown: bool = False) -> str:
+    """Build one ``[[font.required_artifacts]]`` table for the given content.
+
+    Returns:
+        str: The TOML text.
+    """
+    data = content.encode('utf-8')
+    return (
+        '[[font.required_artifacts]]\n'
+        f'kind = "{kind}"\norigin = "{origin}"\n'
+        f'sha256 = "{hashlib.sha256(data).hexdigest()}"\nbytes = {len(data)}\n'
+        f'shown_to_players = {"true" if shown else "false"}\n\n'
+    )
+
+
+def _artifact_catalog(
+    *,
+    directory: Path,
+    spdx: str = 'OFL-1.1',
+    kinds: tuple[str, ...] = ('license-text', 'copyright'),
+    content: str = SAMPLE_LICENSE_TEXT,
+    shown: bool = False,
+) -> FontCatalog:
+    """Write LICENSE.txt and a one-entry catalog recording one committed artifact per kind.
+
+    Returns:
+        FontCatalog: The catalog, whose artifacts all name LICENSE.txt.
+    """
+    (directory / 'LICENSE.txt').write_text(content, encoding='utf-8')
+    artifacts = ''.join(
+        _artifact_lines(kind=kind, origin='LICENSE.txt', content=content, shown=shown)
+        for kind in kinds
+    )
+    text = _catalog_text().replace('spdx = "OFL-1.1"', f'spdx = "{spdx}"')
+    text = text.replace('[[font.files]]', artifacts + '[[font.files]]', 1)
+    return load_catalog(path=_write(directory=directory, text=text))
+
+
+def _artifact_data(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        'kind': 'license-text',
+        'origin': 'OFL.txt',
+        'sha256': VALID_SHA256,
+        'bytes': 10,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_a_license_artifact_loads_with_shown_to_players_off_by_default():
+    """The credit is not shown to players unless the entry says so."""
+    artifact = LicenseArtifact.model_validate(_artifact_data())
+
+    assert artifact.shown_to_players is False
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'kind': 'readme'},
+        {'sha256': 'ABC'},
+        {'bytes': 0},
+        {'origin': '/etc/passwd'},
+        {'origin': '../outside/OFL.txt'},
+        {'origin': 'http://example.test/OFL.txt'},
+        {'surprise': 1},
+    ],
+)
+def test_a_malformed_license_artifact_fails_to_load(overrides: dict[str, object]):
+    """Planted defect: an unknown kind, bad hash, empty size, unsafe origin or extra field."""
+    with pytest.raises(ValidationError):
+        LicenseArtifact.model_validate(_artifact_data(**overrides))
+
+
+def test_a_license_artifact_is_frozen():
+    """An artifact row cannot be changed after loading."""
+    artifact = LicenseArtifact.model_validate(_artifact_data())
+
+    assert hash(artifact) == hash(LicenseArtifact.model_validate(_artifact_data()))
+
+
+def test_an_entry_without_required_artifacts_loads_with_none(tmp_path: Path):
+    """The field is optional in the schema; the license check is what demands the text."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+
+    assert catalog.fonts[0].required_artifacts == ()
+
+
+def test_the_license_requirements_table_is_the_owners_minimum_and_read_only():
+    """OFL needs text and copyright, CC-BY text and attribution, CC0 the text; no writes."""
+    assert LICENSE_REQUIREMENTS['OFL-1.1'] == ('license-text', 'copyright')
+    assert LICENSE_REQUIREMENTS['CC-BY-4.0'] == ('license-text', 'attribution')
+    assert LICENSE_REQUIREMENTS['CC0-1.0'] == ('license-text',)
+    assert LICENSE_REQUIREMENTS['Apache-2.0'] == ('license-text',)
+    assert isinstance(LICENSE_REQUIREMENTS, MappingProxyType)
+
+
+def test_every_requirement_names_a_known_artifact_kind():
+    """Invariant: the table only ever asks for the six kinds."""
+    for spdx, kinds in LICENSE_REQUIREMENTS.items():
+        assert 'license-text' in kinds, spdx
+        assert set(kinds) <= set(ARTIFACT_KINDS), spdx
+
+
+def test_an_entry_with_all_its_artifacts_has_no_license_problems(tmp_path: Path):
+    """The helper's well-formed OFL entry passes (the control for the planted defects)."""
+    catalog = _artifact_catalog(directory=tmp_path)
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+
+
+def test_an_ofl_entry_without_a_copyright_artifact_fails(tmp_path: Path):
+    """Planted defect: OFL requires the copyright notice."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('copyright' in problem for problem in problems)
+
+
+def test_an_entry_without_its_license_text_artifact_fails(tmp_path: Path):
+    """Planted defect: every entry records its license text as an artifact."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('copyright',))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('license-text' in problem for problem in problems)
+
+
+def test_a_cc_by_entry_without_attribution_fails(tmp_path: Path):
+    """Planted defect: CC-BY-4.0 requires an attribution line."""
+    catalog = _artifact_catalog(directory=tmp_path, spdx='CC-BY-4.0', kinds=('license-text',))
+    reviewed = catalog.fonts[0].model_copy(
+        update={'license': catalog.fonts[0].license.model_copy(update={'review': 'accepted'})}
+    )
+
+    problems = license_problems(entry=reviewed, catalog=catalog)
+
+    assert any('attribution' in problem for problem in problems)
+
+
+def test_a_cc_by_entry_with_attribution_passes(tmp_path: Path):
+    """The attribution artifact satisfies CC-BY-4.0."""
+    catalog = _artifact_catalog(
+        directory=tmp_path, spdx='CC-BY-4.0', kinds=('license-text', 'attribution'), shown=True
+    )
+    reviewed = catalog.fonts[0].model_copy(
+        update={'license': catalog.fonts[0].license.model_copy(update={'review': 'accepted'})}
+    )
+
+    assert license_problems(entry=reviewed, catalog=catalog) == []
+
+
+def test_a_cc0_entry_needs_only_its_license_text(tmp_path: Path):
+    """CC0-1.0 requires nothing beyond the text."""
+    catalog = _artifact_catalog(directory=tmp_path, spdx='CC0-1.0', kinds=('license-text',))
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+
+
+def test_one_changed_byte_in_a_committed_artifact_fails_offline(tmp_path: Path):
+    """Planted defect: a committed artifact edited after pinning fails; no network is used."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    (tmp_path / 'LICENSE.txt').write_text(
+        SAMPLE_LICENSE_TEXT.replace('2020', '2021'), encoding='utf-8'
+    )
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('hash' in problem for problem in problems)
+
+
+def test_a_missing_committed_artifact_fails(tmp_path: Path):
+    """Planted defect: a committed artifact that is not in the package is reported."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    (tmp_path / 'LICENSE.txt').unlink()
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('absent' in problem for problem in problems)
+
+
+def test_a_shown_credit_that_is_only_whitespace_fails(tmp_path: Path):
+    """Planted defect: an artifact shown to players whose text is blank is an empty credit."""
+    catalog = _artifact_catalog(
+        directory=tmp_path, kinds=('license-text',), content='  \n', shown=True
+    )
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('credit is empty' in problem for problem in problems)
+
+
+def test_a_copyright_artifact_without_a_copyright_line_fails(tmp_path: Path):
+    """Planted defect: a copyright artifact that holds no notice is a finding, not accepted."""
+    catalog = _artifact_catalog(directory=tmp_path, content='Only the license body.\n')
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('copyright line' in problem for problem in problems)
+
+
+def test_a_fetched_artifact_is_not_checked_by_the_offline_license_check(tmp_path: Path):
+    """A URL-origin artifact needs the cache: the offline check leaves it to missing_artifacts."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    entry = catalog.fonts[0]
+    fetched = LicenseArtifact.model_validate(
+        _artifact_data(kind='copyright', origin='https://example.test/COPYRIGHT.txt')
+    )
+    entry = entry.model_copy(update={'required_artifacts': (*entry.required_artifacts, fetched)})
+
+    assert license_problems(entry=entry, catalog=catalog) == []
+
+
+def _fetched_entry(*, root: Path, content: str | None) -> FontEntry:
+    """Build an entry whose license text is committed nowhere but fetched into ``root``.
+
+    Returns:
+        FontEntry: The entry; when ``content`` is given the artifact file exists in the cache.
+    """
+    data = SAMPLE_LICENSE_TEXT.encode('utf-8')
+    artifact = LicenseArtifact.model_validate(
+        _artifact_data(
+            origin='https://example.test/OFL.txt',
+            sha256=hashlib.sha256(data).hexdigest(),
+            bytes=len(data),
+        )
+    )
+    entry = load_catalog(path=_write(directory=root, text=_catalog_text())).fonts[0]
+    entry = entry.model_copy(update={'required_artifacts': (artifact,)})
+    if content is not None:
+        path = fetched_artifact_path(root=root, entry=entry, artifact=artifact)
+        path.parent.mkdir(parents=True)
+        path.write_text(content, encoding='utf-8')
+    return entry
+
+
+def test_a_fetched_artifact_is_filed_under_the_font_cache_root(tmp_path: Path):
+    """A fetched artifact lives at <root>/fonts/<id>/artifacts/, named by its hash and file."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    path = fetched_artifact_path(root=tmp_path, entry=entry, artifact=entry.required_artifacts[0])
+
+    assert path.parent == tmp_path / 'fonts' / 'sample' / 'artifacts'
+    assert path.name == f'{entry.required_artifacts[0].sha256[:16]}-OFL.txt'
+
+
+def test_missing_artifacts_reports_an_absent_fetched_artifact(tmp_path: Path):
+    """Planted defect: a fetched artifact never fetched is reported absent."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+
+    reasons = missing_artifacts(entry=entry, root=tmp_path)
+
+    assert len(reasons) == 1
+    assert 'absent' in reasons[0]
+
+
+def test_missing_artifacts_accepts_a_verified_fetched_artifact(tmp_path: Path):
+    """A fetched artifact whose bytes match its pinned hash is not reported."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT)
+
+    assert missing_artifacts(entry=entry, root=tmp_path) == ()
+
+
+def test_missing_artifacts_reports_a_fetched_artifact_with_another_hash(tmp_path: Path):
+    """Planted defect: a fetched artifact with a changed byte fails its pin."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT.replace('2020', '2021'))
+
+    reasons = missing_artifacts(entry=entry, root=tmp_path)
+
+    assert len(reasons) == 1
+    assert 'hash' in reasons[0]
+
+
+def test_missing_artifacts_without_a_cache_root_reports_every_fetched_artifact(tmp_path: Path):
+    """No disk cache (an empty root) means a fetched artifact cannot be present."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT)
+
+    reasons = missing_artifacts(entry=entry, root=None)
+
+    assert len(reasons) == 1
+    assert 'absent' in reasons[0]
+
+
+def test_missing_artifacts_reads_committed_artifacts_from_the_catalog_folder(tmp_path: Path):
+    """A committed artifact is read from the catalog's folder, whatever the cache root is."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    entry = catalog.fonts[0]
+
+    assert missing_artifacts(entry=entry, root=None, directory=catalog.directory) == ()
+    (tmp_path / 'LICENSE.txt').write_text('changed', encoding='utf-8')
+    reasons = missing_artifacts(entry=entry, root=None, directory=catalog.directory)
+    assert len(reasons) == 2
+    assert all('hash' in reason for reason in reasons)
+
+
+def test_missing_artifacts_defaults_to_the_engine_catalog_folder():
+    """Engine faces need no directory: every engine entry's artifacts are all present."""
+    for entry in engine_catalog().fonts:
+        assert missing_artifacts(entry=entry, root=None) == (), entry.id
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_entry_records_the_artifacts_its_license_requires(entry: FontEntry):
+    """Invariant (R7): each engine face records each kind its SPDX id requires, exists, matches."""
+    recorded = {artifact.kind for artifact in entry.required_artifacts}
+    required = set(LICENSE_REQUIREMENTS.get(entry.license.spdx, ('license-text',)))
+
+    assert required <= recorded
+    for artifact in entry.required_artifacts:
+        content = (ENGINE_CATALOG_PATH.parent / artifact.origin).read_bytes()
+        assert content
+        assert hashlib.sha256(content).hexdigest() == artifact.sha256
+        assert len(content) == artifact.bytes
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_copyright_artifact_holds_a_copyright_line(entry: FontEntry):
+    """The named file really carries a copyright notice line (R6), not just a name for one."""
+    for artifact in entry.required_artifacts:
+        if artifact.kind == 'copyright':
+            text = (ENGINE_CATALOG_PATH.parent / artifact.origin).read_text(encoding='utf-8')
+            assert COPYRIGHT_LINE.search(text), entry.id
+
+
+def test_every_engine_license_text_artifact_is_the_entrys_license_text_file():
+    """The recorded license-text artifact and the license's own text path name one file."""
+    for entry in engine_catalog().fonts:
+        texts = [a.origin for a in entry.required_artifacts if a.kind == 'license-text']
+        assert texts == [entry.license.text], entry.id
+
+
+def test_a_committed_artifact_with_the_pinned_hash_but_another_size_fails(tmp_path: Path):
+    """Planted defect: a catalog row whose pinned size is wrong is reported, hash aside."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    entry = catalog.fonts[0]
+    wrong_size = entry.required_artifacts[0].model_copy(
+        update={'bytes': entry.required_artifacts[0].bytes + 1}
+    )
+    entry = entry.model_copy(update={'required_artifacts': (wrong_size,)})
+
+    problems = license_problems(entry=entry, catalog=catalog)
+
+    assert any('size' in problem for problem in problems)

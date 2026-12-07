@@ -28,14 +28,17 @@ source; loading a catalog that gives it one is refused.
 from __future__ import annotations
 
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Annotated, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ENGINE_CATALOG_PATH: Final[Path] = Path(__file__).parent / 'catalog.toml'
 
+HTTPS_PREFIX: Final[str] = 'https://'
+
 FontKind = Literal['readable', 'pixel', 'display', 'monospace']
+ArtifactKind = Literal['license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog']
 
 
 class BundledSource(BaseModel):
@@ -158,6 +161,55 @@ class FontLicense(BaseModel):
     review: str | None = None
 
 
+class LicenseArtifact(BaseModel):
+    """One thing a license requires beyond the font file, pinned by hash.
+
+    Attributes:
+        kind: What the artifact is: the license text, a copyright notice, an attribution line,
+            a NOTICE file, an AUTHORS file or a FONTLOG file.
+        origin: A path relative to the catalog's folder (committed, checked offline) or an
+            ``https`` URL (fetched into the font cache).
+        sha256: The artifact's SHA-256, 64 lowercase hex characters.
+        bytes: The artifact's size in bytes; an artifact is never empty.
+        shown_to_players: Whether the license requires the credit to be visible to players.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    kind: ArtifactKind
+    origin: str
+    sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+    bytes: int = Field(gt=0)
+    shown_to_players: bool = False
+
+    @model_validator(mode='after')
+    def _origin_is_a_url_or_a_safe_relative_path(self) -> LicenseArtifact:
+        """Reject an origin that is neither an https URL nor a path inside the catalog folder.
+
+        Returns:
+            LicenseArtifact: This artifact.
+
+        Raises:
+            ValueError: If the origin is another URL scheme, absolute, or climbs out with ``..``.
+        """
+        if self.is_fetched:
+            return self
+        path = PurePosixPath(self.origin)
+        if '://' in self.origin or path.is_absolute() or '..' in path.parts:
+            message = f'artifact origin {self.origin!r} is not an https URL or a relative path'
+            raise ValueError(message)
+        return self
+
+    @property
+    def is_fetched(self) -> bool:
+        """Whether the artifact is fetched (an https URL) rather than committed.
+
+        Returns:
+            bool: True for a URL origin.
+        """
+        return self.origin.startswith(HTTPS_PREFIX)
+
+
 class FontEntry(BaseModel):
     """One face of a font family.
 
@@ -173,6 +225,8 @@ class FontEntry(BaseModel):
         files: The face's files.
         fetch_only: Whether the face may only be downloaded on the player's machine, never
             bundled (its license forbids our redistributing it).
+        required_artifacts: What the license requires beyond the file (its text, copyright
+            notice, attribution, ...); the license check demands the kinds its SPDX id needs.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -187,6 +241,7 @@ class FontEntry(BaseModel):
     license: FontLicense
     files: tuple[FontFile, ...]
     fetch_only: bool = False
+    required_artifacts: tuple[LicenseArtifact, ...] = ()
 
     @model_validator(mode='after')
     def _fetch_only_has_no_bundled_source(self) -> FontEntry:

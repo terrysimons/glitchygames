@@ -93,6 +93,20 @@ scripts = ["Latn"]
 spdx = "OFL-1.1"
 text = "OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "<64 hex characters>"
+bytes = 4400
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "<64 hex characters>"
+bytes = 4400
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "<64 hex characters>"
@@ -102,6 +116,14 @@ bytes = 21044
 kind = "bundled"
 path = "MyGameTitle-Regular.ttf"
 ```
+
+Each entry records `required_artifacts`: what its license requires beyond the file (the license
+text, a copyright notice, an attribution line, a NOTICE, AUTHORS or FONTLOG file), each pinned by
+SHA-256. An `origin` is a path beside the catalog (committed, checked offline by the license check)
+or an `https` URL (fetched into `<font cache>/fonts/<id>/artifacts/` and verified like the font).
+`LICENSE_REQUIREMENTS` in `fonts/font_licenses.py` lists the kinds each license needs (OFL-1.1:
+license text and copyright; CC-BY-4.0: license text and attribution; CC0-1.0: the text); an
+artifact with `shown_to_players` is reachable through `font_credits` in `fonts/credits.py`.
 
 The game is the one the running engine was given (`GameEngine(game=...)`), so a font made in a
 scene's `setup()`, or drawn while the engine's pause or game-over screen is up, still comes from
