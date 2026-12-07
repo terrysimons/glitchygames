@@ -267,8 +267,9 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
     def set_up_slot(self, controller_info: ControllerInfo) -> None:
         """Set up a slot for the controller that now holds it: the one path for a found pad.
 
-        It gets a fresh, active selection and Film Strip mode, so its first press (even one in
-        the frame it was found) reaches a strategy. The scan calls this for every controller it
+        It gets a fresh, active selection on the first animation's frame 0 and Film Strip mode,
+        so its first press (even one in the frame it was found) acts: A selects that frame, and
+        Start activates the pad and gives it its color. The scan calls this for every controller it
         gives a slot; the render calls it for a known slot left without a selection (a scene
         recreated around the manager's controllers). ``forget_slot`` is its counterpart.
 
@@ -283,6 +284,7 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             frames=self.editor.frames_by_animation,
         )
         selection.activate()
+        self.film_strip.place_on_the_first_animation(selection)
         self.editor.controller_selections[controller_id] = selection
         self.editor.mode_switcher.register_controller(controller_id, ControllerMode.FILM_STRIP)
         self.log.debug(
@@ -335,18 +337,13 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
 
         self.log.debug('Controller button down: %s', event.button)
 
-        # Handle controller assignment on first button press
+        # The first press assigns the controller; it keeps the selection set_up_slot made, so
+        # that press acts at once (A selects the frame; Start activates and colors the pad)
         if controller_info.status.value == 'connected':
             # A known, connected controller is always assigned
-            controller_id = required(
+            required(
                 self.editor.multi_controller_manager.assign_controller(instance_id),
                 what=f'the controller id assigned to instance {instance_id}',
-            )
-            # Create controller selection for this controller
-            self.editor.controller_selections[controller_id] = ControllerSelection(
-                controller_id,
-                instance_id,
-                frames=self.editor.frames_by_animation,
             )
 
         # Get controller ID for this instance

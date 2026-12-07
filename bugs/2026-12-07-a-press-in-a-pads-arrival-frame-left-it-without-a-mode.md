@@ -78,10 +78,17 @@
     (with a mode), and `film_strip_operations.py`'s reinit (no mode; it leaves the mode switcher
     as it is).
   - Modes were registered only by the render and the trigger path.
-- **Sweep, after the fix**:
-  - Selections are made by `set_up_slot` (with a mode), by the press path's assignment (the scan
-    has already set the slot up), and by the reinit (it leaves the mode switcher as it is, and
-    every slot it adds holds a controller the scan set up).
+- **Sweep, after the fix** (corrected after the re-review's m1 and m3, 2026-12-07):
+  - Selections are made only by `set_up_slot` (active, on the first animation, Film Strip mode)
+    and by the press path's get-or-create, which only a slot with no selection reaches.
+  - The press path's assignment used to replace `set_up_slot`'s active selection with an inactive
+    one, so a first A did nothing until Start. It now keeps the selection, so both work (the
+    owner, 2026-12-07: "Both should work."): `TestTheFirstPressActsWhetherAOrStart`.
+  - The film-strip reinit used to give a known controller without a selection an inactive one
+    with no mode, which the render's set-up then skipped. It now calls `set_up_slot`:
+    `test_sets_up_a_known_controller_left_without_a_selection`. A pad swapped in during a reinit
+    is set up by the reinit's scan, and the restore puts the same state on it (first animation,
+    frame 0, active): `test_a_pad_swapped_in_during_the_reinit_starts_fresh`.
   - Modes are registered by `set_up_slot` and by the trigger path.
 - **Invariant**: every slot that holds a selection has a mode (`_assert_every_selection_has_a_mode`,
   in the arrival-frame tests).

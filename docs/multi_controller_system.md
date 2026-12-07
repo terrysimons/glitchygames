@@ -135,14 +135,14 @@ for instance_id in connected_instance_ids:
     controller_selections[controller_id].activate()
     
     # Each controller can navigate independently
-    controller_selections[controller_id].set_selection(f"animation_{i}", i)
+    controller_selections[controller_id].set_selection(f"animation_{controller_id}", controller_id)
     
     # Add visual indicators
     visual_manager.add_controller_indicator(
         controller_id=controller_id,
         instance_id=instance_id,
         color=manager.CONTROLLER_COLORS[controller_id],
-        position=(100 + i * 50, 100)
+        position=(100 + controller_id * 50, 100)
     )
 
 # All controllers can navigate independently

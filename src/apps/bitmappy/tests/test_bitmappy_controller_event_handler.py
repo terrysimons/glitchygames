@@ -1063,6 +1063,92 @@ class TestHotPlugIsFollowedAtOnce:
 
 
 @runs_the_editor_on_devices
+class TestTheFirstPressActsWhetherAOrStart:
+    """A newly set up pad's first A selects its frame at once, and Start still activates it.
+
+    The owner, 2026-12-07: "Both should work." The scan sets the pad up (an active selection on
+    the first animation, Film Strip); the first press assigns the pad without replacing that
+    selection, so A acts; Start activates the pad and gives it the next color, once.
+    Each case runs for a pad present at the start (its press in the editor's first frame) and
+    for one plugged in mid-session (its press in its arrival frame).
+    """
+
+    @staticmethod
+    def _pad_arrives(editor: DeviceDrivenEditor, *, arrival: str) -> int:
+        """Bring the pad in as the case says; return its instance id.
+
+        Returns:
+            The pad's instance id.
+
+        """
+        pad = HOT_PLUG_PADS[0]
+        if arrival == 'plugged_in_mid_session':
+            editor.run_frame()
+            editor.plug_in_new_device(descriptor=pad)
+        return pad.instance_id
+
+    @staticmethod
+    def _descriptors(arrival: str) -> list:
+        return [HOT_PLUG_PADS[0]] if arrival == 'present_at_the_start' else []
+
+    @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
+    def test_a_first_press_of_a_selects_the_pads_frame(self, arrival, mocker):
+        with running_editor_with_devices(descriptors=self._descriptors(arrival)) as editor:
+            scene = editor.scene
+            selections_shown = mocker.spy(scene, 'update_film_strip_selection_state')
+            instance_id = self._pad_arrives(editor, arrival=arrival)
+
+            editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_A)
+
+            selection = scene.controller_selections[0]
+            assert selection.instance_id == instance_id
+            assert selection.is_active()
+            assert selections_shown.call_count == 1
+            assert (scene.selected_animation, scene.selected_frame) == selection.get_selection()
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+
+    @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
+    def test_a_first_press_of_start_activates_and_colors_the_pad(self, arrival):
+        with running_editor_with_devices(descriptors=self._descriptors(arrival)) as editor:
+            scene = editor.scene
+            instance_id = self._pad_arrives(editor, arrival=arrival)
+
+            editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_START)
+
+            manager = scene.multi_controller_manager
+            assert scene.controller_selections[0].is_active()
+            assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[0]
+            assert manager.next_color_index == 1
+
+    @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
+    @pytest.mark.parametrize(
+        'buttons',
+        [
+            (pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START),
+            (pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A),
+        ],
+        ids=['a_then_start', 'start_then_a'],
+    )
+    def test_a_and_start_in_either_order_leave_one_active_selection_colored_once(
+        self, arrival, buttons
+    ):
+        with running_editor_with_devices(descriptors=self._descriptors(arrival)) as editor:
+            scene = editor.scene
+            instance_id = self._pad_arrives(editor, arrival=arrival)
+            for button in buttons:
+                editor.controller_press(instance_id=instance_id, button=button)
+            editor.run_frame()
+
+            manager = scene.multi_controller_manager
+            assert list(scene.controller_selections) == [0]
+            assert scene.controller_selections[0].instance_id == instance_id
+            assert scene.controller_selections[0].is_active()
+            assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[0]
+            assert manager.next_color_index == 1
+            _assert_every_selection_has_a_mode(editor)
+
+
+@runs_the_editor_on_devices
 class TestAFreedSlotStartsFresh:
     """A pad that takes a slot another pad freed starts in that slot's fresh state.
 
@@ -1117,7 +1203,7 @@ class TestAFreedSlotStartsFresh:
             detector = scene.mode_switcher.trigger_detector
             assert detector.get_trigger_state(0, 'L2') == 0.0
             assert detector.get_trigger_state(0, 'R2') == 0.0
-            assert scene.mode_switcher.get_controller_mode(0) in {None, ControllerMode.FILM_STRIP}
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
             assert all(
                 selection.instance_id != first_pad.instance_id
                 for selection in scene.controller_selections.values()
@@ -1129,7 +1215,9 @@ class TestAFreedSlotStartsFresh:
             )
 
             # Its first A press paints nothing; its first L2 pull steps the mode
+            pixels_before = [tuple(pixel) for pixel in scene.canvas.pixels]
             _assign_pad(editor, instance_id=second_pad.instance_id)
+            assert [tuple(pixel) for pixel in scene.canvas.pixels] == pixels_before
             assert scene.controller_handler.controller_drags == {}
             assert scene.controller_selections[0].instance_id == second_pad.instance_id
             advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)

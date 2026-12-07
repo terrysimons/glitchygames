@@ -26,8 +26,10 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
   Mode.
 
 ### **Controller Assignment Strategy**
-- **Assignment**: A controller holds a slot from the moment it is found; its first button press
-  assigns it
+- **Assignment**: A controller holds a slot from the moment it is found, ready in Film Strip Mode
+  on the first frame of the first filmstrip; its first button press assigns it
+- **Your first press acts, A or Start**: the first A selects your frame at once; Start activates
+  your controller and takes the next color. Either order works (A then Start, or Start then A)
 - **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller and take the next color
 - **Color "Stealing"**: Colors follow activation order, and every activation takes the next color (wrapping after Yellow), so pressing Start again re-colors your controller
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation
