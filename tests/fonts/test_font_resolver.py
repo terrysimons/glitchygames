@@ -67,6 +67,8 @@ GAME_CATALOG_TEXT = """
 [[font]]
 id = "vera"
 family = "Stand-in Game Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 700
 italic = false
 kinds = ["readable"]
@@ -367,6 +369,8 @@ BOTH_FORMATS_CATALOG_TEXT = """
 [[font]]
 id = "probe-both"
 family = "GlitchyGames Probe"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]

@@ -9,8 +9,9 @@ paths:
 # Fonts (the engine's font library)
 
 Fonts come from the catalog (`src/glitchygames/fonts/catalog.toml`), written only by
-`uv run python -m scripts.font_catalog add`; every face needs its license text and SHA-256; a
-Reserved Font Name face is never subset.
+`uv run python -m scripts.font_catalog add` (`--fetch` measures a download); every face needs its
+license text, required artifacts, SHA-256, designer and description; a Reserved Font Name face is
+never subset. `nox -s font-sources` checks remote pins by hand (network; never in CI).
 
 `GLITCHYGAMES_FONT_CACHE_ROOT` names the font cache folder: unset is the platform cache folder,
 a path is that folder, empty is no disk cache (bundled files read in place; the test harness sets

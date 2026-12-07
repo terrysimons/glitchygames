@@ -20,6 +20,10 @@ Source kinds:
 ``download_url`` gives a remote source's URL and ``download_bytes`` the number of bytes a download
 of that source transfers (the archive's size for a zip, else the file's).
 
+Every entry has a ``designer`` and a ``description`` (one line of plain text each, shown in the
+download prompt), written by ``scripts/font_catalog.py``; the copyright holder shown beside the
+designer is read from the family's pinned ``copyright`` artifact.
+
 ``FontEntry.fetch_only`` marks a face whose license forbids our redistributing it: it is
 downloaded only on the player's machine, after consent. Such an entry may not have a ``bundled``
 source; loading a catalog that gives it one is refused.
@@ -28,10 +32,11 @@ source; loading a catalog that gives it one is refused.
 from __future__ import annotations
 
 import tomllib
+import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 ENGINE_CATALOG_PATH: Final[Path] = Path(__file__).parent / 'catalog.toml'
 
@@ -70,6 +75,37 @@ FontFormat = Literal['ttf', 'otf', 'woff', 'woff2']
 # A face's id: also its folder's name in the font cache (font_cache rule 1)
 FONT_ID_PATTERN: Final[str] = r'^[a-z0-9-]+$'
 ArtifactKind = Literal['license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog']
+# Unicode's "Other" categories: control characters (a line break, a tab), format characters,
+# surrogates, private use and unassigned code points; none belongs in one line of plain text
+CONTROL_CATEGORY_PREFIX: Final[str] = 'C'
+
+
+def one_line_of_text(value: str) -> str:
+    """Check that a value is one line of plain text: not blank, no control character.
+
+    Args:
+        value: The text, such as an entry's designer or description.
+
+    Returns:
+        str: The value, unchanged.
+
+    Raises:
+        ValueError: If the value is blank or holds a line break or another control character.
+    """
+    if not value.strip():
+        message = 'must not be blank'
+        raise ValueError(message)
+    if any(
+        unicodedata.category(character).startswith(CONTROL_CATEGORY_PREFIX) for character in value
+    ):
+        message = (
+            f'must be one line of plain text, with no line break or control character: {value!r}'
+        )
+        raise ValueError(message)
+    return value
+
+
+OneLineOfText = Annotated[str, AfterValidator(one_line_of_text)]
 
 
 class BundledSource(BaseModel):
@@ -247,6 +283,13 @@ class FontEntry(BaseModel):
     Attributes:
         id: Lowercase letters, digits and hyphens.
         family: The family name.
+        designer: The people who designed the face: its designer record (name ID 9), else the
+            people its README names; never its copyright holder. One line of plain text. The
+            copyright line lives in the family's pinned ``copyright`` artifact (every engine
+            family has one), from which players are shown the holder beside the designer, so
+            it is never copied into the catalog (decision 16, the owner, 2026-12-07).
+        description: What the face looks like and suits, for a player deciding whether to
+            download it (decision 16); one line of plain text.
         weight: The numeric CSS weight (400 regular, 700 bold).
         italic: Whether the face is italic.
         kinds: What the face is good for.
@@ -264,6 +307,8 @@ class FontEntry(BaseModel):
 
     id: str = Field(pattern=FONT_ID_PATTERN)
     family: str
+    designer: OneLineOfText
+    description: OneLineOfText
     weight: int
     italic: bool
     kinds: frozenset[FontKind]

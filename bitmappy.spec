@@ -42,6 +42,10 @@ a = Analysis(
         # PyInstaller collects no data files by itself
         ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts'),
         ('src/glitchygames/fonts/core', 'glitchygames/fonts/core'),
+        # The committed license texts and notices of the faces without a bundled file
+        # (licenses/<family>/) — font_licenses.py checks each entry's artifacts beside the
+        # catalog, so a downloaded face is drawn only when its license can be shown, offline too
+        ('src/glitchygames/fonts/licenses', 'glitchygames/fonts/licenses'),
         # The capability probe — capabilities.py reads probe/catalog.toml beside itself and the
         # probe faces it lists; every font resolution runs the probe
         ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe'),

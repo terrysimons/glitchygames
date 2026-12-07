@@ -2,6 +2,8 @@
 [[font]]
 id = "noto-sans-arabic-regular"
 family = "Noto Sans Arabic"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Arabic sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Arabic menus, dialogue and running text."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -45,6 +47,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-hebrew-regular"
 family = "Noto Sans Hebrew"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Hebrew sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Hebrew menus, dialogue and running text."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -88,6 +92,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-devanagari-regular"
 family = "Noto Sans Devanagari"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Devanagari sans-serif from Google's Noto collection, for Hindi, Marathi, Nepali and other languages written in Devanagari."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -131,6 +137,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-thai-regular"
 family = "Noto Sans Thai"
+designer = "Monotype Design Team"
+description = "A modern, loopless Thai sans-serif from Google's Noto collection, the clean style seen in headlines and signage; for Thai menus and dialogue."
 weight = 400
 italic = false
 kinds = ["readable"]

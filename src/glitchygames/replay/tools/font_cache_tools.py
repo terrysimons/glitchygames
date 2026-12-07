@@ -449,7 +449,8 @@ def other_games_declared_fonts(*, game: type[Scene] | Scene) -> frozenset[str] |
     Returns:
         The ids the others declare; or the refusal (logged): ``ExitCode.UNUSABLE_INPUT`` for
         settings that cannot be read, ``ExitCode.OPTIONS_REFUSED`` for a game that names
-        nothing, or the exit code of a game that could not say.
+        nothing, ``ExitCode.INTERNAL_ERROR`` for a game that did not answer within the project's
+        ``game-timeout-seconds`` (stopped), or the exit code of a game that could not say.
     """
     flag = '--font-cache-clear'
     project_root = verify_project_root(given=None)

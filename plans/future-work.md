@@ -3011,7 +3011,26 @@ first:**
   fetch-only face by its family, site, license id and license page only: the catalog has no
   designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
   not shown). Add them to the catalog schema if the prompt should say who made the face and what
-  its terms allow.
+  its terms allow. (Sub-plan 3, Task 14: every entry now has `designer` and `description`; the
+  prompt showing them and a use-terms field remain.)
+- Catalog tool follow-ups (sub-plan 3, Task 14):
+  - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
+    hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
+    test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
+  - Every engine family must pin a `copyright` artifact (the owner, 2026-12-07; the prompt shows
+    the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
+    only `--fetch` derives it from the name table. Monogram's (`core/monogram/COPYRIGHT.txt`)
+    was added to the catalog by hand. Let a local add derive it the same way.
+  - The prompt showing the designer and the copyright holder (read from the `copyright`
+    artifact) is not built yet; `shown_to_players` stays false on the core copyright artifacts.
+  - Russo One's designer record (name ID 9) reads "Jovanny lemonad" (lowercase l; its copyright
+    line has "Lemonad"); the catalog takes the record as it is. An owner call whether to override.
+  - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
+    artifact whose origin stays a URL (fetched by the player). `nox -s font-sources` checks such
+    artifacts, but only a hand edit can make one.
+  - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
+    differs is refused, not given its own file.
+  - The core faces' license texts still live under `core/<family>/`; Task 16 moves them.
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 

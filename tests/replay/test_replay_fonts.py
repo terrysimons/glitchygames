@@ -104,6 +104,8 @@ def game_catalog_text() -> str:
 [[font]]
 id = "{FONT_ID}"
 family = "Stand-in Hebrew"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]

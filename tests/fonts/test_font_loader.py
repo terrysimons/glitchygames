@@ -181,6 +181,8 @@ GAME_CATALOG_TEXT = f"""
 [[font]]
 id = "{FETCHED_ID}"
 family = "Stand-in Fetched Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -206,6 +208,8 @@ style = "normal"
 [[font]]
 id = "{FETCH_ONLY_ID}"
 family = "Stand-in Only"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["display"]
@@ -419,6 +423,8 @@ def fetched_entry() -> FontEntry:
     return FontEntry(
         id=FETCHED_ID,
         family='Stand-in Fetched Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'readable'}),
@@ -440,6 +446,8 @@ def fetch_only_entry() -> FontEntry:
     return FontEntry(
         id=FETCH_ONLY_ID,
         family='Stand-in Only',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'display'}),

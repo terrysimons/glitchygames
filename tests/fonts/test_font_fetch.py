@@ -37,8 +37,10 @@ from glitchygames.fonts.fetch import (
     FetchFailure,
     FontClient,
     SourceAbandonedError,
+    UnpinnedDownloadError,
     fetch_artifact,
     fetch_file,
+    fetch_unpinned,
     font_client,
 )
 from tests.fonts.font_hosts import GITHUB_ASSET_HOST, FontHosts
@@ -90,6 +92,8 @@ def font_entry(*files: FontFile) -> FontEntry:
     return FontEntry(
         id='test-sans-regular',
         family='Test Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'readable'}),
@@ -841,3 +845,90 @@ def test_with_downloads_allowed_an_uninjected_client_is_made_and_asks_nothing(
     assert isinstance(client, FontClient)
     assert client.is_closed
     assert client.timeout == httpx2.Timeout(READ_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)
+
+
+# Rule 11: the catalog tool measures a file before any pin exists
+
+
+def fetch_unpinned_through(*, hosts: FontHosts, url: str, size_limit: int) -> bytes | None:
+    """Download a URL with no pin through the doubles."""
+    return run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_unpinned(client=client, url=url, size_limit=size_limit),
+    )
+
+
+def test_an_unpinned_download_gives_the_hosts_bytes_after_github_redirects():
+    """With no pin to compare, the body is what the host sent, redirects followed as for files."""
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT)
+
+    content = fetch_unpinned_through(hosts=hosts, url=url_of(GITHUB), size_limit=len(FONT_CONTENT))
+
+    assert content == FONT_CONTENT
+    assert hosts.requested[1].startswith(f'https://{GITHUB_ASSET_HOST}/')
+
+
+def test_an_unpinned_download_of_a_file_the_host_lacks_is_none():
+    """A 404 means the file is not there (the tool then looks elsewhere), not a failure."""
+    assert fetch_unpinned_through(hosts=FontHosts(), url=url_of(FONTSOURCE), size_limit=10) is None
+    assert (
+        fetch_unpinned_through(
+            hosts=FontHosts(),
+            url='https://raw.githubusercontent.com/example/test-sans/v1.0/NOTICE',
+            size_limit=10,
+        )
+        is None
+    )
+
+
+def test_an_unpinned_download_longer_than_its_limit_is_refused():
+    """The size limit stands in for the pin: a longer body is refused, naming the URL."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+
+    with pytest.raises(UnpinnedDownloadError, match='longer than') as raised:
+        fetch_unpinned_through(hosts=hosts, url=url_of(FONTSOURCE), size_limit=100)
+
+    assert url_of(FONTSOURCE) in raised.value.reason
+
+
+@pytest.mark.parametrize(
+    ('arrange', 'expected'),
+    [
+        pytest.param(
+            lambda hosts, url: hosts.serve_github_asset(
+                url=url, content=FONT_CONTENT, location_form='http'
+            ),
+            'not an https URL',
+            id='http_redirect',
+        ),
+        pytest.param(lambda hosts, url: hosts.time_out(url=url), 'ReadTimeout', id='timeout'),
+        pytest.param(
+            lambda hosts, url: hosts.redirect_in_a_circle(url=url), 'redirects', id='circular'
+        ),
+    ],
+)
+def test_an_unpinned_download_that_fails_raises_its_reason(
+    arrange: Callable[[FontHosts, str], None], expected: str
+):
+    """A failure other than a missing file raises, the reason naming the URL and the cause."""
+    hosts = FontHosts()
+    url = url_of(GITHUB)
+    arrange(hosts, url)
+
+    with pytest.raises(UnpinnedDownloadError, match=expected) as raised:
+        fetch_unpinned_through(hosts=hosts, url=url, size_limit=len(FONT_CONTENT))
+
+    assert url in raised.value.reason
+    assert all(response.is_closed for response in hosts.responses)
+
+
+def test_an_unpinned_download_of_another_status_is_refused():
+    """A status other than 200 or 404 (a host error) is a failure, never an absent file."""
+    hosts = FontHosts()
+    url = 'https://cdn.jsdelivr.net/npm/@fontsource/test-sans@5.0.0/LICENSE'
+    hosts.answer_status(url=url, status_code=503)
+
+    with pytest.raises(UnpinnedDownloadError, match='HTTP 503'):
+        fetch_unpinned_through(hosts=hosts, url=url, size_limit=10)

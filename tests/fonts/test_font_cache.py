@@ -444,6 +444,8 @@ def _stand_in_request(
     entry = FontEntry(
         id=font_id,
         family='Test Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'readable'}),

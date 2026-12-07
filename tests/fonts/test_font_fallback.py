@@ -161,9 +161,14 @@ class Catalogs:
         self.cache_root = cache_root
         self.real_engine = engine_catalog()
         self.real_fixtures = fixture_catalog()
+        # The stand-in game's faces are the fixture catalog's four Noto script faces, which the
+        # engine catalog also holds since Task 14 (decision 6): left out of the engine here, so
+        # they stay faces only that game has, which the isolation checks need
+        game_face_ids = {entry.id for entry in self.real_fixtures.fonts}
         engine_faces = tuple(
             entry if entry.id.startswith('vera') else _remote_only(entry=entry)
             for entry in self.real_engine.fonts
+            if entry.id not in game_face_ids
         )
         self.engine = FontCatalog(directory=ENGINE_FOLDER, fonts=engine_faces)
         self.game = FontCatalog(

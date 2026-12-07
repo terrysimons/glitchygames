@@ -7,6 +7,11 @@ Each double answers as the real host is documented to, whatever the fetcher woul
 - A GitHub release download (``github.com/<owner>/<name>/releases/download/<tag>/<asset>``):
   302 with a ``Location`` on ``objects.githubusercontent.com``, which answers 200 with the asset's
   bytes; 404 for an asset the release does not have.
+- A file in a repository at a tag (``raw.githubusercontent.com/<owner>/<name>/<tag>/<path>``,
+  where the catalog tool looks for a font's license and notices): 200 with the file's bytes, 404
+  (``404: Not Found``) for a path the repository does not have at that tag.
+- A host in trouble (``answer_status``): the URL answers the given status (503, say) with no
+  body worth reading.
 - Any other host does not resolve: the transport raises ``httpx2.ConnectError``.
 - RFC 9110 lets a ``Location`` be relative: ``location_form='relative'`` answers
   ``/github-production-release-asset/<n>``, which resolves on ``github.com`` and is served there.
@@ -22,10 +27,10 @@ Each double answers as the real host is documented to, whatever the fetcher woul
   and never ends, as a host trickling slower than any per-operation timeout looks to a client
   that has not given up yet.
 
-A test fills the table (``serve_jsdelivr``, ``serve_github_asset``), may make a URL time out
-(the transport raises ``httpx2.ReadTimeout``, as httpx2 does when a host stops answering), and
-reads back every URL asked (``requested``), every body chunk handed out (``chunks_served``) and
-every response given (``responses``, to check each was closed).
+A test fills the table (``serve_jsdelivr``, ``serve_github_asset``, ``serve_github_raw``), may
+make a URL time out (the transport raises ``httpx2.ReadTimeout``, as httpx2 does when a host stops
+answering), and reads back every URL asked (``requested``), every body chunk handed out
+(``chunks_served``) and every response given (``responses``, to check each was closed).
 Bodies are streamed in ``chunk_size`` pieces, as a network delivers them. This module is not a
 test file: pytest collects only ``test_*.py``.
 """
@@ -43,6 +48,7 @@ if TYPE_CHECKING:
 JSDELIVR_HOST: Final[str] = 'cdn.jsdelivr.net'
 GITHUB_HOST: Final[str] = 'github.com'
 GITHUB_ASSET_HOST: Final[str] = 'objects.githubusercontent.com'
+GITHUB_RAW_HOST: Final[str] = 'raw.githubusercontent.com'
 RELEASE_DOWNLOAD_PATH: Final[str] = '/releases/download/'
 ASSET_PATH_PREFIX: Final[str] = '/github-production-release-asset/'
 DEFAULT_CHUNK_SIZE: Final[int] = 1024
@@ -62,9 +68,11 @@ class FontHosts:
         self.chunk_size = chunk_size
         self.jsdelivr_files: dict[str, bytes] = {}
         self.github_assets: dict[str, bytes] = {}
+        self.github_raw_files: dict[str, bytes] = {}
         self.location_forms: dict[str, LocationForm] = {}
         self.body_failures: dict[str, type[httpx2.TransportError]] = {}
         self.timing_out: set[str] = set()
+        self.statuses: dict[str, int] = {}
         self.circular_redirects: set[str] = set()
         self.stalled_bodies: set[str] = set()
         self.paced = False
@@ -96,6 +104,15 @@ class FontHosts:
         """
         self.github_assets[url] = content
         self.location_forms[url] = location_form
+
+    def serve_github_raw(self, *, url: str, content: bytes) -> None:
+        """Make a repository file answer 200 with these bytes at this URL.
+
+        Args:
+            url: The full ``https://raw.githubusercontent.com/<owner>/<name>/<tag>/<path>`` URL.
+            content: The file's bytes.
+        """
+        self.github_raw_files[url] = content
 
     def fail_mid_body(self, *, url: str, error: type[httpx2.TransportError]) -> None:
         """Make this URL's body stop after its first chunk with a transport error.
@@ -132,6 +149,15 @@ class FontHosts:
             url: The URL whose host goes silent after its headers.
         """
         self.stalled_bodies.add(url)
+
+    def answer_status(self, *, url: str, status_code: int) -> None:
+        """Make this URL answer a status of the host's trouble (a 5xx, say).
+
+        Args:
+            url: The URL.
+            status_code: The HTTP status it answers.
+        """
+        self.statuses[url] = status_code
 
     def time_out(self, *, url: str) -> None:
         """Make a request for this URL time out.
@@ -171,13 +197,14 @@ class FontHosts:
         if url in self.timing_out:
             message = f'timed out reading from {request.url.host}'
             raise httpx2.ReadTimeout(message, request=request)
-        if url in self.circular_redirects:
-            return httpx2.Response(status_code=302, headers={'Location': url})
-        if url in self.stalled_bodies:
-            return httpx2.Response(status_code=200, content=self._silent_body())
+        trouble = self._trouble(url=url)
+        if trouble is not None:
+            return trouble
         host = request.url.host
         if host == JSDELIVR_HOST:
             return self._jsdelivr(request=request)
+        if host == GITHUB_RAW_HOST:
+            return self._github_raw(request=request)
         if host == GITHUB_HOST and RELEASE_DOWNLOAD_PATH in request.url.path:
             return self._github_release_download(url=url)
         if host in {GITHUB_ASSET_HOST, GITHUB_HOST} and request.url.path.startswith(
@@ -187,10 +214,30 @@ class FontHosts:
         message = f'{host} does not resolve'
         raise httpx2.ConnectError(message, request=request)
 
+    def _trouble(self, *, url: str) -> httpx2.Response | None:
+        """Answer a URL the test made misbehave (a status, a redirect loop, a silent body).
+
+        Returns:
+            httpx2.Response | None: The misbehaving answer, or None for a URL answered normally.
+        """
+        if url in self.statuses:
+            return httpx2.Response(status_code=self.statuses[url], text='Service Unavailable')
+        if url in self.circular_redirects:
+            return httpx2.Response(status_code=302, headers={'Location': url})
+        if url in self.stalled_bodies:
+            return httpx2.Response(status_code=200, content=self._silent_body())
+        return None
+
     def _jsdelivr(self, *, request: httpx2.Request) -> httpx2.Response:
         content = self.jsdelivr_files.get(str(request.url))
         if content is None:
             return httpx2.Response(status_code=404, text="Couldn't find the requested file.")
+        return self._streamed_ok(request=request, content=content)
+
+    def _github_raw(self, *, request: httpx2.Request) -> httpx2.Response:
+        content = self.github_raw_files.get(str(request.url))
+        if content is None:
+            return httpx2.Response(status_code=404, text='404: Not Found')
         return self._streamed_ok(request=request, content=content)
 
     def _github_release_download(self, *, url: str) -> httpx2.Response:

@@ -937,6 +937,8 @@ def hosted_font_request(*, directory: Path) -> FontRequest:
     entry = FontEntry(
         id='hosted-sans-regular',
         family='Hosted Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'readable'}),

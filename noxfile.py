@@ -2998,6 +2998,24 @@ def timer_report(session: nox.Session) -> None:
     session.run('python', 'scripts/timer_report.py')
 
 
+@nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='font-sources', default=False)
+def font_sources(session: nox.Session) -> None:
+    """Fetch every remote font source of every font catalog and compare it with its pin.
+
+    Development only, run by hand: it uses the network, so it is in neither the pre-push gate
+    nor CI (a host's answer can change with nothing changed here, and tests never fetch).
+    scripts/check_font_sources.py prints one line per source (Fontsource files, GitHub release
+    assets and archive members, license artifacts with a URL origin) and fails when any differs
+    from its catalog pin. Run it after adding or changing a catalog's remote sources.
+
+    Usage:
+        nox -s font-sources                                   # Every font catalog under src/
+        nox -s font-sources -- --catalog path/to/catalog.toml # One catalog
+    """
+    _install_from_lockfile(session, all_extras=False)
+    session.run('python', '-m', 'scripts.check_font_sources', *session.posargs)
+
+
 # The only places with tests that take pytest-benchmark's ``benchmark`` fixture. performance-test
 # collects just these: given the whole suite, --benchmark-only collected every test and skipped
 # all the others. tests/test_benchmark_paths.py fails if a benchmark is added anywhere else

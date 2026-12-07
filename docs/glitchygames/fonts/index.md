@@ -336,21 +336,80 @@ a combining-mark cluster a Latin face lacks can reach the next line. The full li
 `scripts/font_catalog.py` is a development tool that writes catalog entries (through tomlkit, so
 comments survive). It hashes the file, measures its size and the scripts its character map covers,
 validates the entry through the catalog models, refuses an id that already exists and reloads the
-catalog to prove it still parses:
+catalog to prove it still parses. A local file is measured with `--font-path`:
 
 ```sh
 uv run python -m scripts.font_catalog add --help
 uv run python -m scripts.font_catalog add \
     --font-path NotoSans-Regular.ttf --id noto-sans-regular --family "Noto Sans" \
+    --description "A plain, even sans-serif ..." \
     --kind readable --spdx OFL-1.1 --license-text core/noto-sans/OFL.txt \
     --bundled core/noto-sans/NotoSans-Regular.ttf
+```
+
+With `--fetch` the tool downloads the file instead, from every remote source given (through
+`glitchygames.fonts.fetch`, into a new empty temporary folder), refuses sources that give
+different bytes, and measures the download; a remote-only entry needs no `--bundled`. The four Noto
+script faces were added this way:
+
+```sh
+uv run python -m scripts.font_catalog add --fetch \
+    --id noto-sans-hebrew-regular --family "Noto Sans Hebrew" \
+    --description "A plain, unmodulated Hebrew sans-serif ..." \
+    --kind readable --spdx OFL-1.1 --fontsource noto-sans-hebrew:5.3.0:hebrew:400:normal
+```
+
+The sources: `--bundled PATH`, `--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE`,
+`--github REPOSITORY:TAG:ASSET` and `--github-zip REPOSITORY:TAG:ASSET:MEMBER` (a release archive
+and the font's path inside it; its `asset_sha256` and `asset_bytes` are measured from the download,
+so it needs `--fetch`). `--format` names the downloaded file's format (default: a release asset's
+or member's suffix, else `ttf`).
+
+**License artifacts.** `add` gathers what the license requires (`LICENSE_REQUIREMENTS`) and refuses
+an entry that lacks one, naming the kind and the option that supplies it:
+
+- `--artifact KIND=URL` (repeatable, with `--fetch`) downloads that artifact;
+- `--license-text PATH` names a license text already beside the catalog;
+- with `--fetch`, the font's repository is searched for the license text, NOTICE, AUTHORS and
+  FONTLOG files: a Fontsource source's npm package on jsDelivr
+  (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
+  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`);
+- the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
+  else the license text when it carries a copyright line.
+
+Downloaded artifacts are pinned (SHA-256 and size) and committed under
+`licenses/<family-slug>/` beside the catalog, so a face's license can be shown offline; a file
+already there with other bytes is refused, never overwritten. `--shown-to-players` marks the credit
+artifacts (copyright, attribution) as shown to players.
+
+Git keeps every pinned license text and notice byte for byte: `.gitattributes` marks them `-text`
+(the engine's `core/`, `bitstream_vera/` and `probe/` texts, the test fixtures', and any
+`fonts/licenses/` folder), so no checkout rewrites their line ends and changes their hashes.
+`tests/test_pinned_font_licenses_attributes.py` fails on a pinned path left unmarked, and on a
+pinned file whose bytes in git are not the pinned ones. A license beside a catalog in a new place
+needs its pattern there.
+
+**Designer and description.** Every entry has a `designer` and a `description`, each one line of
+plain text, which the download prompt shows. The designer is the people the font's own designer
+record names (name table ID 9), never the copyright holder; a file without one (Vera, Fontsource's
+subsets) needs `--designer`, the people its README names, which also overrides the record. The
+copyright holder, shown to players beside the designer, is read from the family's pinned
+`copyright` artifact, never copied into the catalog; every engine family has one (Monogram's,
+CC0 needing none, is its name-table line, `core/monogram/COPYRIGHT.txt`).
+`--description` is required, written for a player deciding whether to
+download the face: its look, its character and what it suits. `describe` sets both on existing
+entries from a TOML file of `[faces.<id>]` tables (each a `description` and, optionally, a
+`designer`, which a face without a bundled file or a designer record needs):
+
+```sh
+uv run python -m scripts.font_catalog describe --descriptions FILE [--catalog PATH]
 ```
 
 `--catalog` points it at a game's catalog instead of the engine's. `--review TEXT` records the
 owner's review of a restricted license (stored as the entry's `[font.license] review`), since a
 restricted license is flagged for the owner and the catalog is written only by this tool. The tool
-exits with `ExitCode.SUCCESS`, or `ExitCode.UNUSABLE_INPUT` with a one-line message when it
-refuses the entry.
+exits with `ExitCode.SUCCESS`; `ExitCode.UNUSABLE_INPUT` with a one-line message when it refuses
+the entry; `ExitCode.SERVICE_UNAVAILABLE` when a download cannot happen or fails.
 
 `refresh-scripts` sets existing entries' `scripts` to what their bundled files cover now, for
 example after a new script joins the coverage check (`SCRIPT_CHARACTERS`) and a face turns out to
@@ -363,9 +422,14 @@ equal what its files cover.
 uv run python -m scripts.font_catalog refresh-scripts [--catalog PATH] [--id ID]
 ```
 
-Tests and CI never use the
-network. The accepted-license check (`ACCEPTED_FONT_LICENSES`, `license_problems`) runs in the
-catalog tests, not in the tool.
+### Checking the remote sources
+
+`nox -s font-sources` (`scripts/check_font_sources.py`) fetches every remote source of every font
+catalog under `src/`, each on its own, and every license artifact with a URL origin, and compares
+the bytes with the catalog's pin: one line per source, then a count; it fails when any differs. It
+is a development check, run by hand after a catalog's sources change, and is in neither the
+pre-push gate nor CI, which never use the network. The accepted-license check
+(`ACCEPTED_FONT_LICENSES`, `license_problems`) runs in the catalog tests, not in the tool.
 
 ## API reference
 

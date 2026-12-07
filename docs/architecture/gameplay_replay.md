@@ -1154,7 +1154,9 @@ by the tool that writes it, or reported; it is never a traceback.
 start (`GAME --verify`, `GAME --measure`, one per game): a game still running after it is
 stopped (asked first, so it can stop its own replays, then killed), reaped, and failed with a
 line naming the game and the timeout (exit 70). Each recording's replay inside it has its own
-timeout too. It guards against a console script that is no game (an editor or a server among
+timeout too. A game's `--font-cache-clear` uses the same timeout for each other game it starts
+to ask which fonts it declares (`GAME --font-cache-list --declared-fonts`): one that does not
+answer in time is stopped and the clear removes nothing (exit 70). It guards against a console script that is no game (an editor or a server among
 `[project.scripts]`, which `games` defaults to) hanging the run; it has no flag, since only the
 command starts a game per child (`--game` names the games instead, or set `games`).
 

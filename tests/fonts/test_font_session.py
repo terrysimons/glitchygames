@@ -125,6 +125,8 @@ def font_entry(
     return FontEntry(
         id=font_id,
         family='Test Sans',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
         weight=400,
         italic=False,
         kinds=frozenset({'readable'}),
@@ -1281,6 +1283,8 @@ STANDIN_CATALOG_TEXT = """
 [[font]]
 id = "standin-fetched"
 family = "Stand-in Fetched Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]

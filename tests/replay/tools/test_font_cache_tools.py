@@ -114,6 +114,8 @@ GAME_CATALOG_TEXT = f"""
 [[font]]
 id = "{FETCHED_ID}"
 family = "Stand-in Tools Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -139,6 +141,8 @@ style = "normal"
 [[font]]
 id = "{FETCH_ONLY_ID}"
 family = "Stand-in Tools Only"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["display"]
@@ -164,6 +168,8 @@ asset = "StandinOnly-Regular.ttf"
 [[font]]
 id = "{CREDITED_ID}"
 family = "Stand-in Credited Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -196,6 +202,8 @@ style = "normal"
 [[font]]
 id = "{TWO_FILES_ID}"
 family = "Stand-in Two Files Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]

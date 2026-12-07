@@ -4,6 +4,8 @@
 [[font]]
 id = "probe-ttf"
 family = "GlitchyGames Probe"
+designer = "Monotype Design Team"
+description = "A tiny TrueType probe the engine loads to learn what this build's font renderer supports; never shown to players."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -39,6 +41,8 @@ path = "probe.ttf"
 [[font]]
 id = "probe-woff2"
 family = "GlitchyGames Probe"
+designer = "Monotype Design Team"
+description = "A tiny WOFF2 probe the engine loads to learn whether this build reads WOFF2 files; never shown to players."
 weight = 400
 italic = false
 kinds = ["readable"]

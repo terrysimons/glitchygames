@@ -198,6 +198,8 @@ PROBE_ENTRY_WITHOUT_BUNDLED_FILE = """
 [[font]]
 id = "probe-remote"
 family = "Probe Remote"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 400
 italic = false
 kinds = ["readable"]

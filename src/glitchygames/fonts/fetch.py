@@ -48,6 +48,12 @@ The only code in the engine that opens a network connection for fonts. The rules
     which counts as that source's failure (rule 7); for an archive it is the archive's kept
     refusal, so a waiting member fails with it and never downloads the archive again. With no
     runner, each download is simply awaited.
+11. The catalog tool measures a file before any pin exists (``scripts/font_catalog.py``), so
+    ``fetch_unpinned`` downloads a URL with no hash to compare: rules 1, 2 and 4 hold (https
+    only, each redirect checked, the body capped at ``size_limit``), a 404 answers None (the
+    file is not there, and the tool looks elsewhere), and any other failure raises
+    ``UnpinnedDownloadError`` naming the URL. Nothing the engine draws with comes through it: a
+    game's downloads are pinned files and artifacts only (rules 3 and 5).
 """
 
 from __future__ import annotations
@@ -146,6 +152,19 @@ class _SourceFailedError(Exception):
 
 class SourceAbandonedError(_SourceFailedError):
     """A caller's runner gave a download up (rule 10); the reason names the URL."""
+
+
+class UnpinnedDownloadError(Exception):
+    """An unpinned download failed other than by the file being absent (rule 11)."""
+
+    def __init__(self, *, reason: str) -> None:
+        """Keep the reason, which names the URL.
+
+        Args:
+            reason: Why the download failed.
+        """
+        super().__init__(reason)
+        self.reason = reason
 
 
 async def _attempt_directly(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
@@ -487,3 +506,48 @@ async def fetch_artifact(
     except _SourceFailedError as error:
         return FetchFailure(font_id=entry.id, file=artifact, reasons=(error.reason,))
     return FetchedFile(content=content, source_index=0)
+
+
+def _ignore_progress(bytes_received_delta: int) -> None:
+    """Report no progress: an unpinned download is the catalog tool's, which shows none."""
+    del bytes_received_delta
+
+
+async def _unpinned_body(*, client: FontClient, url: str, size_limit: int) -> bytes | None:
+    """Request a URL and read its body, or None for a 404, closing the response (rule 11).
+
+    Returns:
+        bytes | None: The body, at most ``size_limit`` bytes, or None when the host has no file.
+    """
+    response = await _response_after_https_redirects(client=client, url=url)
+    try:
+        if response.status_code == HTTPStatus.NOT_FOUND:
+            return None
+        return await _streamed_body(
+            response=response, url=url, size=size_limit, progress=_ignore_progress
+        )
+    finally:
+        await response.aclose()
+
+
+async def fetch_unpinned(*, client: FontClient, url: str, size_limit: int) -> bytes | None:
+    """Download a URL whose bytes are not pinned yet, for the catalog tool to measure (rule 11).
+
+    Args:
+        client: A font client (``font_client``).
+        url: The https URL.
+        size_limit: The most bytes the body may hold; a longer body is refused.
+
+    Returns:
+        bytes | None: The body, or None when the host answers 404 (no such file).
+
+    Raises:
+        UnpinnedDownloadError: If the download fails any other way (another status, a transport
+            error or timeout, a non-https redirect, too many redirects, a body over the limit).
+    """
+    try:
+        return await _unpinned_body(client=client, url=url, size_limit=size_limit)
+    except httpx2.HTTPError as error:
+        raise UnpinnedDownloadError(reason=f'{url}: {type(error).__name__}: {error}') from error
+    except _SourceFailedError as error:
+        raise UnpinnedDownloadError(reason=error.reason) from error

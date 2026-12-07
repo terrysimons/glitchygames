@@ -9,8 +9,10 @@ from typing import TYPE_CHECKING
 import pygame
 import pygame.freetype
 import pytest
+import tomlkit
 from pydantic import ValidationError
 
+from glitchygames.checks import required
 from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
     CORE_FAMILY_COUNT,
@@ -37,6 +39,7 @@ from glitchygames.fonts.font_licenses import (
 )
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems
+from tests.fonts.font_fixtures import fixture_catalog
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -60,6 +63,8 @@ def _catalog_text(
 [[font]]
 id = "{font_id}"
 family = "Sample"
+designer = "Sample Designer"
+description = "A sample face for the catalog tests."
 weight = 400
 italic = false
 kinds = {kinds}
@@ -550,9 +555,14 @@ def test_bundled_files_match_their_catalog_rows(entry: FontEntry):
     assert file_problems(catalog=engine_catalog(), entry=entry) == []
 
 
-@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+@pytest.mark.parametrize(
+    'entry', _bundled_entries(catalog=engine_catalog()), ids=lambda entry: entry.id
+)
 def test_faces_cover_the_scripts_they_declare(entry: FontEntry):
-    """Each face has every character of every script its entry declares."""
+    """Each bundled face has every character of every script its entry declares.
+
+    A remote-only face is measured when the catalog tool adds it.
+    """
     assert _missing_scripts(catalog=engine_catalog(), entry=entry) == frozenset()
 
 
@@ -1174,3 +1184,132 @@ def test_every_face_the_fallback_chain_draws_with_is_a_core_face():
     }
 
     assert named <= set(CORE_FACE_IDS)
+
+
+# Task 14: designer and description (decision 16), remote-only faces, the Noto script faces
+
+
+@pytest.mark.parametrize(
+    ('designer', 'description', 'expected'),
+    [
+        pytest.param(None, 'A face.', 'designer', id='no_designer'),
+        pytest.param('Someone', None, 'description', id='no_description'),
+        pytest.param('Someone', 'Two\nlines.', 'one line', id='two_line_description'),
+        pytest.param('Some\none', 'A face.', 'one line', id='two_line_designer'),
+        pytest.param('Someone', '   ', 'blank', id='blank_description'),
+        pytest.param('', 'A face.', 'blank', id='blank_designer'),
+        pytest.param('Someone', 'A\tface.', 'one line', id='control_character'),
+    ],
+)
+def test_an_entrys_designer_and_description_are_one_line_of_text(
+    tmp_path: Path, designer: str | None, description: str | None, expected: str
+):
+    """Both are required, and each is one line of plain text: no break, control or blank."""
+    lines = _catalog_text().splitlines()
+    lines = [line for line in lines if not line.startswith(('designer = ', 'description = '))]
+    extra = [
+        f'{key} = {tomlkit_string(value)}'
+        for key, value in (('designer', designer), ('description', description))
+        if value is not None
+    ]
+    index = lines.index('family = "Sample"') + 1
+    text = '\n'.join([*lines[:index], *extra, *lines[index:]])
+
+    with pytest.raises(ValidationError, match=expected):
+        load_catalog(path=_write(directory=tmp_path, text=text))
+
+
+def tomlkit_string(value: str) -> str:
+    """Write a string as a TOML basic string, escapes and all."""
+    return tomlkit.string(value).as_string()
+
+
+def test_every_engine_entry_has_a_designer_and_a_description():
+    """Decision 16: each face says who made it and what it looks like, for the download prompt."""
+    for entry in engine_catalog().fonts:
+        assert entry.designer.strip(), entry.id
+        assert len(entry.description) >= MINIMUM_DESCRIPTION_LENGTH, entry.id
+
+
+@pytest.mark.parametrize(
+    'entry',
+    [
+        entry
+        for entry in engine_catalog().fonts
+        if all(engine_catalog().bundled_path(file=font_file) is None for font_file in entry.files)
+    ],
+    ids=lambda entry: entry.id,
+)
+def test_every_engine_entry_without_a_bundled_file_can_be_fetched_and_credited(entry: FontEntry):
+    """Invariant: a remote source per file, a committed license text, every artifact required."""
+    catalog = engine_catalog()
+    for font_file in entry.files:
+        assert [source for source in font_file.sources if source.kind != 'bundled'], entry.id
+    assert not entry.license.text.startswith('https://'), entry.id
+    assert (catalog.directory / entry.license.text).is_file(), entry.id
+    recorded = {artifact.kind for artifact in entry.required_artifacts if not artifact.is_fetched}
+    assert set(LICENSE_REQUIREMENTS.get(entry.license.spdx, ('license-text',))) <= recorded
+    assert missing_artifacts(entry=entry, root=None) == (), entry.id
+    assert license_problems(entry=entry, catalog=catalog) == [], entry.id
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_family_pins_its_copyright_line(entry: FontEntry):
+    """Players are shown each face's copyright holder beside its designer (the owner, 2026-12-07).
+
+    The holder is read from the family's pinned ``copyright`` artifact, never a second copy in the
+    catalog, so every engine entry, whatever its license requires, has a committed, verified
+    ``copyright`` artifact holding a copyright line.
+    """
+    catalog = engine_catalog()
+    copyright_artifacts = [
+        artifact
+        for artifact in entry.required_artifacts
+        if artifact.kind == 'copyright' and not artifact.is_fetched
+    ]
+
+    assert copyright_artifacts, f'{entry.family} has no pinned copyright artifact'
+    for artifact in copyright_artifacts:
+        text = (catalog.directory / artifact.origin).read_text(encoding='utf-8')
+        assert COPYRIGHT_LINE.search(text), artifact.origin
+    assert license_problems(entry=entry, catalog=catalog) == [], entry.id
+
+
+def test_the_engine_has_entries_without_a_bundled_file():
+    """The invariant above is not vacuous: the four Noto script faces have no bundled file."""
+    catalog = engine_catalog()
+    remote_only = {
+        entry.id
+        for entry in catalog.fonts
+        if all(catalog.bundled_path(file=font_file) is None for font_file in entry.files)
+    }
+
+    assert remote_only >= NOTO_SCRIPT_FACE_IDS
+
+
+NOTO_SCRIPT_FACE_IDS = frozenset({
+    'noto-sans-arabic-regular',
+    'noto-sans-hebrew-regular',
+    'noto-sans-devanagari-regular',
+    'noto-sans-thai-regular',
+})
+MINIMUM_DESCRIPTION_LENGTH = 30
+
+
+@pytest.mark.parametrize('font_id', sorted(NOTO_SCRIPT_FACE_IDS))
+def test_each_noto_script_face_is_a_fontsource_entry_pinned_as_the_fixture(font_id: str):
+    """Decision 6: Fontsource sources only, the same file the test fixture holds (hash, size)."""
+    engine_entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+    fixture_entry = required(fixture_catalog().entry(font_id=font_id), what=font_id)
+
+    (engine_file,) = engine_entry.files
+    assert {source.kind for source in engine_file.sources} == {'fontsource'}
+    fixture_file = fixture_entry.files[0]
+    assert (engine_file.format, engine_file.sha256, engine_file.bytes) == (
+        fixture_file.format,
+        fixture_file.sha256,
+        fixture_file.bytes,
+    )
+    assert engine_entry.scripts == fixture_entry.scripts
+    assert engine_entry.license.spdx == 'OFL-1.1'
+    assert engine_entry.license.text.startswith('licenses/')
