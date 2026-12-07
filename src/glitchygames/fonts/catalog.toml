@@ -640,7 +640,7 @@ path = "core/bungee/Bungee-Regular.ttf"
 [[font]]
 id = "russo-one-regular"
 family = "Russo One"
-designer = "Jovanny lemonad"
+designer = "Jovanny Lemonad"
 description = "A heavy display sans with squarish, rounded letters, designed for headlines and logotypes: simple, stylish and casual."
 weight = 400
 italic = false

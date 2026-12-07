@@ -9,7 +9,8 @@ import shutil
 import struct
 import zipfile
 from pathlib import Path
-from typing import TYPE_CHECKING
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Final
 
 import pytest
 from pydantic import ValidationError
@@ -52,7 +53,7 @@ from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from _pytest.mark.structures import ParameterSet
     from pytest_mock import MockerFixture
@@ -2071,18 +2072,30 @@ def _committed_faces() -> list[ParameterSet]:
     ]
 
 
+# A designer record with a typo, corrected with --designer (the ruling of 2026-12-07): each face's
+# record as the file writes it, and the name the catalog gives instead. Russo One's record reads
+# "Jovanny lemonad"; its copyright line and Google Fonts write "Jovanny Lemonad"
+CORRECTED_DESIGNER_RECORDS: Final[Mapping[str, tuple[str, str]]] = MappingProxyType({
+    'russo-one-regular': ('Jovanny lemonad', 'Jovanny Lemonad'),
+})
+
+
 @pytest.mark.parametrize(('catalog', 'entry'), _committed_faces())
 def test_a_committed_designer_names_the_people_never_the_copyright_holder(
     catalog: FontCatalog, entry: FontEntry
 ) -> None:
     """Decision 16 (the owner, 2026-12-07): the designer record's people, else the README's.
 
-    A file with a designer record (name ID 9) gives the designer as it is; a file without one
-    was given the people its README names, which are never its copyright line's holder.
+    A file with a designer record (name ID 9) gives the designer as it is, unless the record has
+    a typo the catalog corrects (``CORRECTED_DESIGNER_RECORDS``, held to the record it corrects);
+    a file without one was given the people its README names, which are never its copyright
+    line's holder.
     """
     font_bytes = required(catalog.bundled_path(file=entry.files[0]), what='file').read_bytes()
     record = designer_record(font_bytes=font_bytes)
-    if record is not None:
+    if entry.id in CORRECTED_DESIGNER_RECORDS:
+        assert (record, entry.designer) == CORRECTED_DESIGNER_RECORDS[entry.id]
+    elif record is not None:
         assert entry.designer == record
     else:
         assert entry.designer not in (copyright_notice(font_bytes=font_bytes) or '')
