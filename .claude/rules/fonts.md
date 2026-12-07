@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/glitchygames/fonts/**"
+  - "src/glitchygames/replay/tools/font_cache_tools.py"
   - "scripts/font_catalog.py"
   - "plans/2026-12-05-font-library*.md"
 ---
@@ -30,5 +31,9 @@ A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the l
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
+
+Cache operations are one API, `fonts/font_cache.py` (`inventory`, `verify`, `clear`, `fill`); the
+`font-cache-{list,verify,clear,fill}` and `font-credits` tools
+(`replay/tools/font_cache_tools.py`) only call it.
 
 See `docs/glitchygames/fonts/index.md` and the master plan `plans/2026-12-05-font-library.md`.

@@ -1,0 +1,1003 @@
+"""The font-cache-* and font-credits tools: each command and game flag over the font cache's API.
+
+glitchygames/replay/tools/font_cache_tools.py. The API's own rules are tested in
+tests/fonts/test_font_cache.py; these check what each tool adds: which faces it works on, what it
+prints, its exit code, the refusals, the faces a game's clear keeps for the other games, and what
+a fill asks for (a game's declared fonts and the core faces; with no game, the project's games
+and then its recordings' fonts). Downloads go only through the host doubles
+(tests/fonts/font_hosts.py), given through the fill's client factory (the handler seam): no test
+reaches the network. A command naming a game runs it as a child: tests/replay/tools/
+test_an_unseen_game.py covers that, in all three GAME forms.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import importlib
+import inspect
+import json
+import sys
+from typing import TYPE_CHECKING, ClassVar
+
+import pytest
+
+from glitchygames.checks import required
+from glitchygames.engine import GameEngine
+from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.catalog import FontsourceSource, GithubSource, download_url, engine_catalog
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.fallback import CORE_FACE_IDS
+from glitchygames.fonts.fetch import FontClient, font_client
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path, ensure_cached
+from glitchygames.fonts.loader import CONSENT_FILE_NAME
+from glitchygames.fonts.resolver import game_catalog
+from glitchygames.replay.tools import command, font_cache_tools
+from glitchygames.replay.tools.font_cache_tools import (
+    font_cache_clear_on_the_game,
+    font_cache_fill_command,
+    font_cache_fill_on_the_game,
+    font_cache_list_on_the_game,
+    font_cache_verify_on_the_game,
+    font_credits_on_the_game,
+)
+from glitchygames.replay.tools.registry import tool_named, tool_summary
+from glitchygames.scenes import Scene
+from tests.fonts.font_hosts import FontHosts
+from tests.stand_in_games import (
+    use_stand_in_game,
+    write_header_only_recording,
+    write_stand_in_distribution,
+    write_stand_in_package,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from glitchygames.fonts.catalog import FontEntry
+
+CACHE_COMMANDS = ('font-cache-list', 'font-cache-verify', 'font-cache-clear', 'font-cache-fill')
+GAME_HANDLERS = (
+    font_cache_list_on_the_game,
+    font_cache_verify_on_the_game,
+    font_cache_clear_on_the_game,
+    font_cache_fill_on_the_game,
+)
+# Engine faces with bundled files, none of them a core face: copied, never downloaded
+OWN_FACE = 'lexend-regular'
+SHARED_FACE = 'bungee-regular'
+OTHER_FACE = 'orbitron-regular'
+CORE_FACE = CORE_FACE_IDS[0]
+
+# The stand-in game package's faces: a redistributable one jsDelivr serves, a fetch-only one a
+# GitHub release serves, and one whose license wants a credit shown to players
+PACKAGE = 'standin_font_tools_game'
+FETCHED_ID = 'standin-tools-fetched'
+FETCH_ONLY_ID = 'standin-tools-fetch-only'
+CREDITED_ID = 'standin-tools-credited'
+FONT_CONTENT = bytes(range(256)) * 8
+ONLY_CONTENT = bytes(reversed(range(256))) * 4
+CREDIT_TEXT = 'Stand-in Sans by A. Designer.\n\nShown in the credits, as its license asks.\n'
+FETCHED_SOURCE = FontsourceSource(
+    kind='fontsource', font_id=FETCHED_ID, version='5.0.0', subset='latin', weight=400,
+    style='normal',
+)  # fmt: skip
+FETCH_ONLY_SOURCE = GithubSource(
+    kind='github', repository='example/standin-only', tag='v1.0', asset='StandinOnly-Regular.ttf'
+)
+FETCHED_URL = download_url(source=FETCHED_SOURCE, file_format='ttf')
+FETCH_ONLY_URL = download_url(source=FETCH_ONLY_SOURCE, file_format='ttf')
+
+
+def sha256_of(content: bytes) -> str:
+    """Hash bytes as the catalog pins them."""
+    return hashlib.sha256(content).hexdigest()
+
+
+GAME_CATALOG_TEXT = f"""
+[[font]]
+id = "{FETCHED_ID}"
+family = "Stand-in Tools Sans"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "{sha256_of(FONT_CONTENT)}"
+bytes = {len(FONT_CONTENT)}
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "{FETCHED_ID}"
+version = "5.0.0"
+subset = "latin"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "{FETCH_ONLY_ID}"
+family = "Stand-in Tools Only"
+weight = 400
+italic = false
+kinds = ["display"]
+scripts = ["Latn"]
+fetch_only = true
+
+[font.license]
+spdx = "LicenseRef-Standin-Only"
+text = "https://example.com/standin-only/terms"
+review = "Free to use in games; redistribution forbidden"
+
+[[font.files]]
+format = "ttf"
+sha256 = "{sha256_of(ONLY_CONTENT)}"
+bytes = {len(ONLY_CONTENT)}
+
+[[font.files.sources]]
+kind = "github"
+repository = "example/standin-only"
+tag = "v1.0"
+asset = "StandinOnly-Regular.ttf"
+
+[[font]]
+id = "{CREDITED_ID}"
+family = "Stand-in Credited Sans"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.required_artifacts]]
+kind = "attribution"
+origin = "CREDIT.txt"
+sha256 = "{sha256_of(CREDIT_TEXT.encode())}"
+bytes = {len(CREDIT_TEXT.encode())}
+shown_to_players = true
+
+[[font.files]]
+format = "ttf"
+sha256 = "{sha256_of(FONT_CONTENT)}"
+bytes = {len(FONT_CONTENT)}
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "{CREDITED_ID}"
+version = "5.0.0"
+subset = "latin"
+weight = 400
+style = "normal"
+"""
+
+GAME_MODULE_TEXT = '''"""A stand-in game with a font catalog; its tools never build it."""
+
+from glitchygames.scenes import Scene
+
+
+class FontToolsGame(Scene):
+    """Declares the package's redistributable face."""
+
+    NAME = 'FontToolsGame'
+    VERSION = '1.0'
+    FONTS = ('standin-tools-fetched',)
+'''
+
+
+class GameDeclaringItsFaces(Scene):
+    """A stand-in game (package ``tests``, which has no font catalog) declaring engine faces."""
+
+    FONTS: ClassVar = (OWN_FACE, SHARED_FACE, CORE_FACE)
+
+
+class GameDeclaringOneFace(Scene):
+    """A stand-in game declaring one engine face, no core face among them."""
+
+    FONTS: ClassVar = (OWN_FACE,)
+
+
+class GameDeclaringAnUnknownFace(Scene):
+    """A stand-in game naming a face no catalog holds."""
+
+    FONTS: ClassVar = ('no-such-face',)
+
+
+@pytest.fixture
+def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The font cache's root, a fresh folder.
+
+    Returns:
+        The root.
+    """
+    root = tmp_path / 'font-cache'
+    root.mkdir()
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(root))
+    return root
+
+
+@pytest.fixture
+def downloads_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the harness's ``never`` (every download here goes to the host doubles)."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+
+
+@pytest.fixture
+def stand_in_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+    """Make the stand-in game package, with its font catalog, importable.
+
+    Yields:
+        The package name.
+    """
+    folder = tmp_path / 'packages' / PACKAGE
+    (folder / 'fonts').mkdir(parents=True)
+    (folder / '__init__.py').write_text('', encoding='utf-8')
+    (folder / 'game.py').write_text(GAME_MODULE_TEXT, encoding='utf-8')
+    (folder / 'fonts' / 'catalog.toml').write_text(GAME_CATALOG_TEXT, encoding='utf-8')
+    (folder / 'fonts' / 'CREDIT.txt').write_text(CREDIT_TEXT, encoding='utf-8')
+    monkeypatch.syspath_prepend(str(tmp_path / 'packages'))
+    yield PACKAGE
+    for module_name in (f'{PACKAGE}.game', PACKAGE):
+        sys.modules.pop(module_name, None)
+
+
+def stand_in_game(*, package: str, fonts: tuple[str, ...] = (FETCHED_ID,)) -> type[Scene]:
+    """The stand-in package's scene class, declaring ``fonts``.
+
+    Returns:
+        A subclass in the package's module, so its package (and catalog) is the stand-in's.
+    """
+    base = importlib.import_module(f'{package}.game').FontToolsGame
+    return type('FontToolsGame', (base,), {'FONTS': fonts, '__module__': base.__module__})
+
+
+class CountedClients:
+    """A client factory over the host doubles, counting the clients it made."""
+
+    def __init__(self, *, hosts: FontHosts) -> None:
+        """Hold the doubles."""
+        self.hosts = hosts
+        self.made = 0
+
+    def __call__(self) -> FontClient:
+        """Make a client whose transport is the doubles.
+
+        Returns:
+            The client.
+        """
+        self.made += 1
+        return font_client(transport=self.hosts.transport())
+
+
+def served_hosts() -> FontHosts:
+    """The doubles serving both stand-in faces.
+
+    Returns:
+        The doubles.
+    """
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=FETCHED_URL, content=FONT_CONTENT)
+    hosts.serve_github_asset(url=FETCH_ONLY_URL, content=ONLY_CONTENT)
+    return hosts
+
+
+def engine_entry(font_id: str) -> FontEntry:
+    """An engine face's entry.
+
+    Returns:
+        The entry.
+    """
+    return required(engine_catalog().entry(font_id=font_id), what=font_id)
+
+
+def cache_engine_face(*, root: Path, font_id: str) -> Path:
+    """Copy an engine face's bundled file into the cache, as a lookup would.
+
+    Returns:
+        The cached file.
+    """
+    entry = engine_entry(font_id)
+    return required(
+        ensure_cached(catalog=engine_catalog(), entry=entry, file=entry.files[0], root=root),
+        what=font_id,
+    )
+
+
+def cached_faces(root: Path) -> set[str]:
+    """The face folders under the cache's fonts folder.
+
+    Returns:
+        Their names.
+    """
+    folder = root / 'fonts'
+    return {path.name for path in folder.iterdir() if path.is_dir()} if folder.is_dir() else set()
+
+
+def write_game_script(directory: Path, *, name: str, printed: str, exit_code: int) -> Path:
+    """A stand-in game started as a child: it records its arguments, prints a text, then exits.
+
+    Returns:
+        The script.
+    """
+    script = directory / f'{name}.py'
+    script.write_text(
+        'import json, pathlib, sys\n'
+        'pathlib.Path(sys.argv[0]).with_suffix(".json").write_text(json.dumps(sys.argv[1:]))\n'
+        f'sys.stdout.write({printed!r})\n'
+        f'sys.exit({exit_code})\n',
+        encoding='utf-8',
+    )
+    return script
+
+
+def write_project(directory: Path, *, games: list[str]) -> Path:
+    """A project naming its games.
+
+    Returns:
+        The project's folder.
+    """
+    directory.mkdir(parents=True, exist_ok=True)
+    names = ', '.join(json.dumps(game) for game in games)
+    (directory / 'pyproject.toml').write_text(
+        f'[project]\nname = "project"\n\n[tool.glitchygames]\ngames = [{names}]\n',
+        encoding='utf-8',
+    )
+    return directory
+
+
+def started_with(script: Path) -> list[str]:
+    """The arguments a stand-in game script was started with.
+
+    Returns:
+        Them.
+    """
+    return json.loads(script.with_suffix('.json').read_text(encoding='utf-8'))
+
+
+# --- The commands, with no game: the whole cache ---
+
+
+def test_list_names_every_cache_file_then_the_total(cache_root, capsys):
+    """One line per cache file, its face first, then the total."""
+    own = cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    other = cache_engine_face(root=cache_root, font_id=OTHER_FACE)
+
+    assert command.main(['font-cache-list']) == ExitCode.SUCCESS
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f'{OWN_FACE} ttf: {own} (')
+    assert lines[1].startswith(f'{OTHER_FACE} ttf: {other} (')
+    assert lines[2].startswith('total: 2 font files and 0 license artifacts, ')
+    assert lines[2].endswith(f' in {cache_root}')
+
+
+def test_verify_lists_a_damaged_file_and_exits_unusable_input(cache_root, capsys):
+    """So a CI step can rely on the exit code; verify removes nothing."""
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    damaged = cache_engine_face(root=cache_root, font_id=OTHER_FACE)
+    damaged.write_bytes(b'not a font')
+
+    assert command.main(['font-cache-verify']) == ExitCode.UNUSABLE_INPUT
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f'{damaged}: ')
+    assert lines[-1] == 'checked 2 font cache files: 1 damaged, 0 in no catalog'
+    assert damaged.exists()
+
+
+def test_verify_of_a_cache_in_good_order_names_a_file_no_catalog_pins(cache_root, capsys):
+    """Nothing damaged: success; a file no catalog pins is named apart, not as damaged."""
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    ghost = cache_root / 'fonts' / 'ghost-face' / '0123456789abcdef.ttf'
+    ghost.parent.mkdir(parents=True)
+    ghost.write_bytes(b'a face no catalog lists any more')
+
+    assert command.main(['font-cache-verify']) == ExitCode.SUCCESS
+
+    assert capsys.readouterr().out.splitlines() == [
+        f'{ghost}: in no catalog, so not checked',
+        'checked 1 font cache files: 0 damaged, 1 in no catalog',
+    ]
+
+
+def test_clear_removes_every_cache_file_and_keeps_the_consent_and_the_root(cache_root, capsys):
+    """With no game named, every face goes; the player's remembered consent stays."""
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    cache_engine_face(root=cache_root, font_id=CORE_FACE)
+    consent = cache_root / 'fonts' / CONSENT_FILE_NAME
+    consent.write_text('never_ask = ["aonchlo-regular"]\n', encoding='utf-8')
+
+    assert command.main(['font-cache-clear']) == ExitCode.SUCCESS
+
+    assert capsys.readouterr().out.startswith('removed 2 font cache files (')
+    assert cached_faces(cache_root) == set()
+    assert consent.is_file()
+
+
+@pytest.mark.parametrize('tool', CACHE_COMMANDS)
+@pytest.mark.parametrize('games', [[], ['--game', 'not-installed']], ids=['no game', 'a game'])
+def test_every_cache_command_without_a_disk_cache_is_refused(tool, games, monkeypatch, capsys):
+    """An empty root variable means no disk cache: refused up front, before any game starts."""
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+
+    status = command.main([tool, *games])
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    errors = capsys.readouterr().err
+    assert f'{FONT_CACHE_ROOT_VARIABLE} is empty' in errors
+    assert 'not-installed' not in errors  # no game was looked up
+
+
+@pytest.mark.parametrize('games', [[], ['--game', 'not-installed']], ids=['no game', 'a game'])
+@pytest.mark.parametrize('value', ['never', 'sometimes'])
+def test_fill_with_downloads_never_is_refused_before_any_game_starts(
+    cache_root, games, value, monkeypatch, capsys
+):
+    """Only the variable stops a fill (decision 7); a value it refuses stops it too."""
+    monkeypatch.setenv(FONT_DOWNLOADS_VARIABLE, value)
+
+    status = command.main(['font-cache-fill', *games])
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    errors = capsys.readouterr().err
+    assert FONT_DOWNLOADS_VARIABLE in errors
+    assert 'not-installed' not in errors
+    assert cached_faces(cache_root) == set()
+
+
+@pytest.mark.usefixtures('cache_root', 'downloads_allowed')
+def test_a_command_runs_each_named_game_with_its_flag_and_options(tmp_path, capsys):
+    """Each --game is started with the tool's flag and options; the worst exit code wins."""
+    first = write_game_script(tmp_path, name='first', printed='', exit_code=ExitCode.SUCCESS)
+    second = write_game_script(
+        tmp_path, name='second', printed='', exit_code=ExitCode.SERVICE_UNAVAILABLE
+    )
+    arguments = ['--accept-terms', FETCH_ONLY_ID, '--game', str(first), '--game', str(second)]
+
+    status = command.main(['font-cache-fill', *arguments])
+
+    assert status == ExitCode.SERVICE_UNAVAILABLE
+    for script in (first, second):
+        assert started_with(script) == ['--font-cache-fill', '--accept-terms', FETCH_ONLY_ID]
+    assert f'running {first}' in capsys.readouterr().err
+
+
+# --- The game flags: one game's faces ---
+
+
+def test_list_on_the_game_names_only_its_faces(cache_root, capsys):
+    """Another face's file is left out, and so is its size from the total."""
+    own = cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    cache_engine_face(root=cache_root, font_id=OTHER_FACE)
+
+    status = font_cache_list_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.SUCCESS
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f'{OWN_FACE} ttf: {own} (')
+    assert lines[1].startswith('total: 1 font files and 0 license artifacts')
+
+
+def test_list_on_the_game_takes_its_own_catalogs_faces_too(
+    cache_root, stand_in_package, downloads_allowed, capsys
+):
+    """A face only the game's catalog holds, declared or not, is the game's to list."""
+    game = stand_in_game(package=stand_in_package, fonts=())
+    hosts = served_hosts()
+    font_cache_fill_on_the_game(
+        options={'accept_terms': [FETCH_ONLY_ID]},
+        game=stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,)),
+        client_factory=CountedClients(hosts=hosts),
+    )
+    capsys.readouterr()
+
+    assert font_cache_list_on_the_game(options={}, game=game) == ExitCode.SUCCESS
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f'{FETCH_ONLY_ID} ttf: ')
+    assert lines[-1].startswith('total: 1 font files')
+
+
+def test_declared_fonts_prints_the_games_declared_ids_alone(capsys, monkeypatch):
+    """The hidden option a game's clear asks the other games with: ids, one per line, no root."""
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+
+    status = font_cache_list_on_the_game(
+        options={'declared_fonts': True, 'font_name': 'Vera'}, game=GameDeclaringItsFaces
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert capsys.readouterr().out.splitlines() == [OWN_FACE, SHARED_FACE, CORE_FACE, 'vera']
+
+
+def test_declared_fonts_is_hidden_on_both_front_ends():
+    """``--declared-fonts`` is internal: parsed on both front ends, shown in neither's help."""
+    game = GameEngine.args(argparse.ArgumentParser())
+    parser = command.build_command_parser()
+
+    assert game.parse_args(['--font-cache-list', '--declared-fonts']).declared_fonts is True
+    assert parser.parse_args(['font-cache-list', '--declared-fonts']).declared_fonts is True
+    assert '--declared-fonts' not in game.format_help()
+    assert '--declared-fonts' not in parser.format_help()
+    assert '--declared-fonts' not in tool_summary(tool=tool_named(name='font-cache-list'))
+
+
+def test_verify_on_the_game_checks_only_its_faces(cache_root, capsys):
+    """Another face's damaged file is not this game's to report; its own damaged one is."""
+    own = cache_engine_face(root=cache_root, font_id=OWN_FACE)
+    cache_engine_face(root=cache_root, font_id=OTHER_FACE).write_bytes(b'x')
+
+    assert font_cache_verify_on_the_game(options={}, game=GameDeclaringItsFaces) == (
+        ExitCode.SUCCESS
+    )
+    assert capsys.readouterr().out.strip() == (
+        'checked 1 font cache files: 0 damaged, 0 in no catalog'
+    )
+
+    own.write_bytes(b'x')
+    assert font_cache_verify_on_the_game(options={}, game=GameDeclaringItsFaces) == (
+        ExitCode.UNUSABLE_INPUT
+    )
+    assert capsys.readouterr().out.startswith(f'{own}: ')
+
+
+def test_a_games_clear_keeps_a_face_another_game_declares_and_the_core_faces(
+    cache_root, tmp_path, monkeypatch, capsys
+):
+    """Carry 4: one game's clear never breaks another offline.
+
+    The other game is asked which fonts it declares (``--font-cache-list --declared-fonts``) and
+    says ``bungee-regular``: that face stays, as does the core face; the game's own face goes,
+    and another face (no game's here) is not this game's to remove.
+    """
+    other_game = write_game_script(
+        tmp_path, name='other', printed=f'{SHARED_FACE}\n', exit_code=ExitCode.SUCCESS
+    )
+    project = write_project(tmp_path / 'project', games=[str(other_game)])
+    monkeypatch.chdir(project)
+    for font_id in (OWN_FACE, SHARED_FACE, CORE_FACE, OTHER_FACE):
+        cache_engine_face(root=cache_root, font_id=font_id)
+
+    status = font_cache_clear_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.SUCCESS
+    assert cached_faces(cache_root) == {SHARED_FACE, CORE_FACE, OTHER_FACE}
+    assert started_with(other_game) == ['--font-cache-list', '--declared-fonts']
+    assert capsys.readouterr().out.splitlines() == [
+        f'removed 1 font cache files ({cached_size_text(font_id=OWN_FACE)})',
+        f'kept {SHARED_FACE}, {CORE_FACE}: an engine core face or another project game uses each',
+    ]
+
+
+def cached_size_text(*, font_id: str) -> str:
+    """An engine face's file size as the tools print it.
+
+    Returns:
+        The text.
+    """
+    return f'{engine_entry(font_id).files[0].bytes / 1024:.1f} KB'
+
+
+def test_a_games_clear_does_not_ask_itself(cache_root, tmp_path, monkeypatch, mocker, capsys):
+    """The game's own console script, among the project's games, is not asked: its faces go.
+
+    Nothing of this game's is kept, so no "kept" line is printed.
+    """
+    project = write_project(tmp_path / 'project', games=['this-game'])
+    monkeypatch.chdir(project)
+    identity = mocker.Mock(console_script='this-game')
+    mocker.patch.object(font_cache_tools, 'game_identity', return_value=identity)
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+
+    status = font_cache_clear_on_the_game(options={}, game=GameDeclaringOneFace)
+
+    assert status == ExitCode.SUCCESS
+    assert cached_faces(cache_root) == set()
+    assert capsys.readouterr().out.splitlines() == [
+        f'removed 1 font cache files ({cached_size_text(font_id=OWN_FACE)})'
+    ]
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', '--font-cache-clear: nothing is removed')
+@pytest.mark.parametrize(
+    ('games', 'expected'),
+    [
+        ('a game that cannot say', ExitCode.UNUSABLE_INPUT),
+        ('a game that names nothing', ExitCode.OPTIONS_REFUSED),
+    ],
+)
+@pytest.mark.usefixtures('cache_root')
+def test_a_games_clear_removes_nothing_when_another_game_cannot_say(
+    games, expected, tmp_path, monkeypatch, capsys
+):
+    """A game whose declared fonts cannot be read might need any face: nothing is removed."""
+    failing = write_game_script(
+        tmp_path, name='failing', printed='', exit_code=ExitCode.UNUSABLE_INPUT
+    )
+    named = str(failing) if games == 'a game that cannot say' else 'no-such-game-anywhere'
+    project = write_project(tmp_path / 'project', games=[named])
+    monkeypatch.chdir(project)
+    cache_root = tmp_path / 'font-cache'
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+
+    status = font_cache_clear_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == expected
+    assert cached_faces(cache_root) == {OWN_FACE}
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', '--font-cache-clear: ')
+def test_a_games_clear_with_unreadable_settings_is_unusable_input(
+    cache_root, tmp_path, monkeypatch
+):
+    """The other games come from the project's settings; settings that can't be read refuse."""
+    project = tmp_path / 'project'
+    project.mkdir()
+    (project / 'pyproject.toml').write_text('[tool.glitchygames\n', encoding='utf-8')
+    monkeypatch.chdir(project)
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+
+    status = font_cache_clear_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert cached_faces(cache_root) == {OWN_FACE}
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', 'is empty, so there is no font cache')
+@pytest.mark.parametrize('handler', GAME_HANDLERS, ids=lambda handler: handler.__name__)
+def test_every_game_flag_without_a_disk_cache_is_refused(handler, monkeypatch, caplog):
+    """The refusal is logged as an error, naming the flag and the variable."""
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+
+    status = handler(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    flag = '--' + handler.__name__.removesuffix('_on_the_game').replace('_', '-')
+    assert f'{flag}: {FONT_CACHE_ROOT_VARIABLE} is empty' in caplog.text
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', "'no-such-face'")
+@pytest.mark.parametrize(
+    'handler',
+    [*GAME_HANDLERS, font_credits_on_the_game],
+    ids=lambda handler: handler.__name__,
+)
+def test_a_game_declaring_an_unknown_face_is_unusable_input(
+    handler, cache_root, downloads_allowed, capsys
+):
+    """Every tool refuses a game whose FONTS names a face no catalog holds, naming it."""
+    status = handler(options={}, game=GameDeclaringAnUnknownFace)
+
+    assert status == ExitCode.UNUSABLE_INPUT
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', "'no-such-face'")
+def test_declared_fonts_of_a_game_declaring_an_unknown_face_is_unusable_input(capsys):
+    """The other games' answer is refused as their own run would be."""
+    status = font_cache_list_on_the_game(
+        options={'declared_fonts': True}, game=GameDeclaringAnUnknownFace
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert not capsys.readouterr().out
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', '--font-cache-list: ')
+def test_a_game_whose_catalog_cannot_be_read_is_unusable_input(
+    cache_root, tmp_path, stand_in_package
+):
+    """A broken game catalog is the tool's refusal, not a crash."""
+    game = stand_in_game(package=stand_in_package, fonts=())
+    catalog = tmp_path / 'packages' / stand_in_package / 'fonts' / 'catalog.toml'
+    catalog.write_text('[[font]\n', encoding='utf-8')
+
+    assert font_cache_list_on_the_game(options={}, game=game) == ExitCode.UNUSABLE_INPUT
+
+
+# --- Fill on a game: its declared fonts and the core faces, through the doubles ---
+
+
+def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
+    cache_root, stand_in_package, downloads_allowed, capsys
+):
+    """The declared face arrives through the doubles, with --no-font-downloads given (decision 7).
+
+    The core faces are asked for explicitly (the API fills only what it is asked for): bundled
+    today, so copied with no connection. A second fill counts everything kept.
+    """
+    game = stand_in_game(package=stand_in_package)
+    hosts = served_hosts()
+    clients = CountedClients(hosts=hosts)
+
+    status = font_cache_fill_on_the_game(
+        options={'font_downloads': False}, game=game, client_factory=clients
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert hosts.requested == [FETCHED_URL]
+    assert cached_faces(cache_root) == {FETCHED_ID, *CORE_FACE_IDS}
+    lines = capsys.readouterr().out.splitlines()
+    assert [f'copied {font_id} from its bundled file' for font_id in CORE_FACE_IDS] == lines[:-2]
+    assert lines[-2:] == [
+        f'fetched {FETCHED_ID}',
+        f'font cache fill: 0 already kept, {len(CORE_FACE_IDS)} copied, 1 fetched, 0 unavailable',
+    ]
+
+    again = font_cache_fill_on_the_game(options={}, game=game, client_factory=clients)
+
+    assert again == ExitCode.SUCCESS
+    assert capsys.readouterr().out.splitlines() == [
+        (
+            f'font cache fill: {len(CORE_FACE_IDS) + 1} already kept, 0 copied, 0 fetched, '
+            '0 unavailable'
+        )
+    ]
+    assert clients.made == 1
+
+
+def test_fill_on_the_game_names_each_font_it_could_not_fetch(
+    cache_root, stand_in_package, downloads_allowed, capsys
+):
+    """Carry 1: a failed download is the tool's line (font and reasons) and the unavailable exit."""
+    game = stand_in_game(package=stand_in_package)
+
+    status = font_cache_fill_on_the_game(
+        options={}, game=game, client_factory=CountedClients(hosts=FontHosts())
+    )
+
+    assert status == ExitCode.SERVICE_UNAVAILABLE
+    lines = capsys.readouterr().out.splitlines()
+    (failure,) = [line for line in lines if line.startswith(f'{FETCHED_ID}: ')]
+    assert failure.startswith(f'{FETCHED_ID}: could not be made ready: ')
+    assert '404' in failure
+    assert lines[-1].endswith('0 fetched, 1 unavailable')
+
+
+def test_fill_refuses_a_fetch_only_face_without_its_terms_accepted(
+    cache_root, stand_in_package, downloads_allowed, capsys
+):
+    """Ruling R4: no --accept-terms naming it, no connection for it, and the unavailable exit."""
+    game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
+    hosts = served_hosts()
+
+    status = font_cache_fill_on_the_game(
+        options={}, game=game, client_factory=CountedClients(hosts=hosts)
+    )
+
+    assert status == ExitCode.SERVICE_UNAVAILABLE
+    assert hosts.requested == []
+    assert FETCH_ONLY_ID not in cached_faces(cache_root)
+    output = capsys.readouterr().out
+    assert f'{FETCH_ONLY_ID}: not fetched: ' in output
+    assert f'(--accept-terms {FETCH_ONLY_ID})' in output
+
+
+def test_fill_fetches_a_fetch_only_face_whose_terms_were_accepted(
+    cache_root, stand_in_package, downloads_allowed, capsys
+):
+    """--accept-terms naming it (any case) is the operator's yes: fetched from its own site."""
+    game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
+    hosts = served_hosts()
+
+    status = font_cache_fill_on_the_game(
+        options={'accept_terms': [FETCH_ONLY_ID.upper()]},
+        game=game,
+        client_factory=CountedClients(hosts=hosts),
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert FETCH_ONLY_ID in cached_faces(cache_root)
+    assert f'fetched {FETCH_ONLY_ID}' in capsys.readouterr().out
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', f'--font-cache-fill: {FONT_DOWNLOADS_VARIABLE}')
+def test_fill_on_the_game_with_downloads_never_is_refused(cache_root, capsys):
+    """The harness's own ``never``: refused before anything is copied."""
+    status = font_cache_fill_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    assert cached_faces(cache_root) == set()
+
+
+def test_the_game_flag_and_the_command_use_the_real_client_by_default():
+    """Rule 9: the seam's default is the one client every font download uses."""
+    for handler in (font_cache_fill_on_the_game, font_cache_fill_command):
+        assert inspect.signature(handler).parameters['client_factory'].default is font_client
+
+
+# --- Fill with no game: the project's games, then its recordings' fonts ---
+
+
+def lexend_file_hash() -> str:
+    """The SHA-256 a recording pins Lexend's file by.
+
+    Returns:
+        The hash.
+    """
+    return engine_entry(OWN_FACE).files[0].sha256
+
+
+def recorded_fonts_header() -> dict[str, object]:
+    """A header's ``fonts``: a file by hash, a fallback face, pygame's own font, and the gone.
+
+    Returns:
+        The header fields.
+    """
+    return {
+        'fonts': [
+            {'font_id': OWN_FACE, 'sha256': lexend_file_hash(), 'fallback_id': None},
+            {'font_id': 'a-missing-face', 'sha256': None, 'fallback_id': SHARED_FACE},
+            {'font_id': 'another-missing-face', 'sha256': None, 'fallback_id': 'pygame-default'},
+            {'font_id': OTHER_FACE, 'sha256': '0' * 64, 'fallback_id': None},
+            {'font_id': 'retired-face', 'sha256': '1' * 64, 'fallback_id': None},
+        ]
+    }
+
+
+def test_fill_with_no_game_fills_the_fonts_the_projects_goldens_record(
+    cache_root, tmp_path, downloads_allowed, capsys
+):
+    """Carry 2: each record's file by hash and each fallback face, so CI can replay them.
+
+    pygame's own font needs nothing; a pin no catalog lists any more, or a face no catalog holds,
+    is named and left (a rebaseline's case, not a fill's).
+    """
+    project = write_project(tmp_path / 'project', games=[])
+    golden = project / 'tests' / 'fixtures' / 'replays' / 'golden.jsonl.gz'
+    golden.parent.mkdir(parents=True)
+    write_header_only_recording(path=golden, header=recorded_fonts_header())
+
+    status = command.main(['font-cache-fill', '--project-root', str(project)])
+
+    assert status == ExitCode.SUCCESS
+    assert cached_faces(cache_root) == {OWN_FACE, SHARED_FACE}
+    output = capsys.readouterr()
+    assert 'no games to fill' in output.err
+    lines = output.out.splitlines()
+    assert lines == [
+        (
+            f'{golden}: {OTHER_FACE}: no catalog lists its recorded file any more (a rebaseline '
+            "draws it with today's file), so nothing is filled"
+        ),
+        f'{golden}: retired-face: no catalog holds it, so nothing is filled',
+        f'copied {OWN_FACE} from its bundled file',
+        f'copied {SHARED_FACE} from its bundled file',
+        'font cache fill: 0 already kept, 2 copied, 0 fetched, 0 unavailable',
+    ]
+
+
+def test_fill_with_no_game_reads_a_bundled_demos_fonts_after_running_its_game(
+    cache_root, tmp_path, monkeypatch, downloads_allowed, capsys
+):
+    """A game's bundled demo records fonts too: the game runs first, then its demo's are filled."""
+    install = tmp_path / 'install'
+    write_stand_in_distribution(
+        directory=install,
+        distribution='standin-font-demos',
+        console_scripts={'standin-font-demos': 'standin_font_demos:main'},
+    )
+    demos = write_stand_in_package(
+        directory=install, package='standin_font_demos', demo_names=('rally.jsonl.gz',)
+    )
+    (install / 'standin_font_demos' / '__init__.py').write_text(
+        'def main():\n    raise SystemExit(0)\n', encoding='utf-8'
+    )
+    write_header_only_recording(path=demos / 'rally.jsonl.gz', header=recorded_fonts_header())
+    use_stand_in_game(install_directory=install, monkeypatch=monkeypatch)
+    project = write_project(tmp_path / 'project', games=['standin-font-demos', 'not-installed'])
+
+    status = command.main(['font-cache-fill', '--project-root', str(project)])
+
+    # not-installed is refused by name; the demo's fonts are still filled
+    assert status == ExitCode.OPTIONS_REFUSED
+    assert cached_faces(cache_root) == {OWN_FACE, SHARED_FACE}
+    output = capsys.readouterr()
+    assert 'running standin-font-demos' in output.err
+    assert f'copied {OWN_FACE} from its bundled file' in output.out
+
+
+def test_fill_with_no_game_names_a_recording_it_cannot_read(
+    cache_root, tmp_path, downloads_allowed, capsys
+):
+    """A golden that is not a recording, or whose fonts are not records: named, unusable input."""
+    project = write_project(tmp_path / 'project', games=[])
+    folder = project / 'tests' / 'fixtures' / 'replays'
+    folder.mkdir(parents=True)
+    broken = folder / 'broken.jsonl.gz'
+    broken.write_bytes(b'not a recording')
+    malformed = folder / 'malformed.jsonl.gz'
+    write_header_only_recording(path=malformed, header={'fonts': 'not a list'})
+
+    status = command.main(['font-cache-fill', '--project-root', str(project)])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith(f'{broken}: its recorded fonts cannot be read: ')
+    assert lines[1].startswith(f'{malformed}: its recorded fonts cannot be read: ')
+    assert lines[-1] == 'font cache fill: 0 already kept, 0 copied, 0 fetched, 0 unavailable'
+
+
+def test_fill_with_no_game_fetches_a_recorded_font_through_the_seam(
+    cache_root, tmp_path, stand_in_package, downloads_allowed, capsys
+):
+    """A recording of the stand-in game pins its fetched face: the command's seam fetches it."""
+    project = write_project(tmp_path / 'project', games=[])
+    golden = project / 'tests' / 'fixtures' / 'replays' / 'golden.jsonl.gz'
+    golden.parent.mkdir(parents=True)
+    write_header_only_recording(
+        path=golden,
+        header={
+            'game': f'{stand_in_package}.game:FontToolsGame',
+            'fonts': [
+                {'font_id': FETCHED_ID, 'sha256': sha256_of(FONT_CONTENT), 'fallback_id': None}
+            ],
+        },
+    )
+    hosts = served_hosts()
+    arguments = command.build_command_parser().parse_args([
+        'font-cache-fill',
+        '--project-root',
+        str(project),
+    ])
+
+    status = font_cache_fill_command(
+        tool=tool_named(name='font-cache-fill'),
+        arguments=arguments,
+        game_arguments=[],
+        client_factory=CountedClients(hosts=hosts),
+    )
+
+    assert status == ExitCode.SUCCESS
+    assert hosts.requested == [FETCHED_URL]
+    catalog = required(game_catalog(game_package=stand_in_package), what=stand_in_package)
+    entry = required(catalog.entry(font_id=FETCHED_ID), what=FETCHED_ID)
+    assert cached_font_path(root=cache_root, entry=entry, file=entry.files[0]).is_file()
+    assert f'fetched {FETCHED_ID}' in capsys.readouterr().out
+
+
+# --- font-credits ---
+
+
+def test_credits_on_the_game_show_its_faces_credit_text(stand_in_package, capsys):
+    """A face whose license wants a credit shown: its text, indented under the face's name."""
+    game = stand_in_game(package=stand_in_package)
+
+    assert font_credits_on_the_game(options={'font_name': 'Vera'}, game=game) == ExitCode.SUCCESS
+
+    assert capsys.readouterr().out.splitlines() == [
+        f'Stand-in Credited Sans ({CREDITED_ID}, OFL-1.1):',
+        '    Stand-in Sans by A. Designer.',
+        '',
+        '    Shown in the credits, as its license asks.',
+        # declared (fetched, vera), then the catalog's other two faces
+        '1 of 4 faces need a credit shown to players',
+    ]
+
+
+def test_credits_with_no_game_ask_every_engine_face(capsys):
+    """No engine face's license asks for a shown credit today: each is asked, none listed."""
+    faces = len(engine_catalog().fonts)
+
+    assert command.main(['font-credits']) == ExitCode.SUCCESS
+
+    assert capsys.readouterr().out.splitlines() == [
+        f'0 of {faces} faces need a credit shown to players'
+    ]
+
+
+def test_credits_run_each_named_game(tmp_path):
+    """--game starts each game with the flag."""
+    game = write_game_script(tmp_path, name='game', printed='', exit_code=ExitCode.SUCCESS)
+
+    assert command.main(['font-credits', '--game', str(game)]) == ExitCode.SUCCESS
+    assert started_with(game) == ['--font-credits']

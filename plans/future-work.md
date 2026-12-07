@@ -2905,6 +2905,10 @@ script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled
 sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
 (Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
 
+**To do (found in sub-plan 3's Task 13):** a way for a player to reset the remembered "don't
+ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
+`font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
+
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 

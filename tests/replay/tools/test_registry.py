@@ -22,6 +22,8 @@ from glitchygames.argument_types import non_negative_int, non_negative_percent
 from glitchygames.audio.disk_cache import SOUND_CACHE_ROOT_VARIABLE
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools import command, registry
 from glitchygames.replay.tools.children import entry_point_command, game_entry_point
@@ -270,6 +272,11 @@ def test_each_subcommands_project_root_help_says_what_its_tool_does_with_it():
         'sound-cache-verify': 'working-directory',
         'sound-cache-clear': 'working-directory',
         'sound-cache-fill': 'project',
+        'font-cache-list': 'working-directory',
+        'font-cache-verify': 'working-directory',
+        'font-cache-clear': 'working-directory',
+        'font-cache-fill': 'project',
+        'font-credits': 'working-directory',
         'listening-instruments': 'unused',
         'listening-pipes': 'unused',
     }
@@ -292,6 +299,10 @@ def test_a_tool_that_reads_the_settings_finds_the_project_above_the_current_dire
     # sound-cache-fill refuses without a disk cache before it reads anything (the harness's root
     # is empty): give it one, so it reaches the settings
     monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path / 'sound-cache'))
+    # font-cache-fill refuses first without a disk cache and under the harness's downloads
+    # never: give it a root and lift the variable (no game starts, so nothing is downloaded)
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'font-cache'))
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
     settings_tools = [tool for tool in TOOLS if tool.project_root_use == 'project']
 
     statuses = {
@@ -1072,6 +1083,12 @@ EVERY_KIND_OPTIONS: tuple[tuple[ToolOptionKind, list[str], object, list[str]], .
         ['--a-games', 'g', '--a-games', 'h'],
     ),
     ('text', ['--a-text', 'gold'], 'gold', ['--a-text', 'gold']),
+    (
+        'texts',
+        ['--a-texts', 'gold', '--a-texts', 'silver'],
+        ['gold', 'silver'],
+        ['--a-texts', 'gold', '--a-texts', 'silver'],
+    ),
 )
 
 

@@ -30,6 +30,7 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.fallback import (
     CORE_FACE_FOR_ROLE,
+    CORE_FACE_IDS,
     FALLBACK_ANSWERS_SLOT,
     VERA_FONT_ID,
     FallbackAnswer,
@@ -308,6 +309,18 @@ def test_every_core_face_id_is_an_engine_catalog_entry_of_its_role():
             assert entry is not None, face_id
             assert role in entry.kinds, face_id
             assert role_of(entry=entry) == role, face_id
+
+
+def test_the_core_face_ids_are_every_face_the_role_table_names_once():
+    """The faces a fill makes ready and a game's clear keeps: the role table's, in its order."""
+    named = [
+        face_id
+        for face_ids in CORE_FACE_FOR_ROLE.values()
+        for face_id in face_ids
+        if face_id is not None
+    ]
+
+    assert tuple(dict.fromkeys(named)) == CORE_FACE_IDS
 
 
 @pytest.mark.usefixtures('fresh_context')

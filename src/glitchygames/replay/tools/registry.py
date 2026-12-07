@@ -1,6 +1,6 @@
 """The table of the engine's tools (``TOOLS``) and the two front ends built from it.
 
-Every recording, replay and measurement tool is described once, as a ``Tool`` with its
+Every recording, replay, measurement and cache tool is described once, as a ``Tool`` with its
 ``ToolOption`` s, and both front ends are generated from that description, so a tool's name,
 options, defaults and help can't differ between them (tests/replay/tools/test_registry.py walks
 the table to check):
@@ -44,6 +44,18 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.replay.driver import REPLAY_FPS_CHOICES
 from glitchygames.replay.tools.children import GAME_FORMS
 from glitchygames.replay.tools.compare import DEFAULT_COMPARE_ALPHA_PERCENT
+from glitchygames.replay.tools.font_cache_tools import (
+    font_cache_clear_command,
+    font_cache_clear_on_the_game,
+    font_cache_fill_command,
+    font_cache_fill_on_the_game,
+    font_cache_list_command,
+    font_cache_list_on_the_game,
+    font_cache_verify_command,
+    font_cache_verify_on_the_game,
+    font_credits_command,
+    font_credits_on_the_game,
+)
 from glitchygames.replay.tools.listening_tools import (
     listening_instruments_command,
     listening_instruments_on_the_game,
@@ -116,7 +128,8 @@ HELP_WIDTH = 80
 # a percentage >= 0, a percentage from 0 to 100, a number (any float), one of its choices, an on
 # flag (store_true), an on/off
 # switch (--x/--no-x), a MODULE:NAME reference, a game (children.GAME_FORMS), games (the option
-# given once per game: --game a --game b), or plain text
+# given once per game: --game a --game b), plain text, or texts (the option given once per value:
+# --accept-terms a --accept-terms b)
 type ToolOptionKind = Literal[
     'path',
     'paths',
@@ -132,6 +145,7 @@ type ToolOptionKind = Literal[
     'game',
     'games',
     'text',
+    'texts',
 ]
 # What a tool's own flag takes: one path (--replay-trace PATH), several (--verify [PATH ...]) or
 # no value at all (--unmeasured)
@@ -170,6 +184,7 @@ KIND_SETTINGS: dict[ToolOptionKind, dict[str, Any]] = {
     'game': {},
     'games': {'action': 'append'},
     'text': {},
+    'texts': {'action': 'append'},
 }
 
 
@@ -367,10 +382,10 @@ def option_on_the_command_line(*, option: ToolOption, value: object) -> list[str
     """
     if option.kind == 'switch' and value is False:
         return [f'--no-{option.flag.removeprefix("--")}']
-    if option.kind == 'games':
-        # argparse's action='append': the option once per game, as it was given
-        games = cast('list[str]', value)
-        return [part for game in games for part in (option.flag, game)]
+    if option.kind in {'games', 'texts'}:
+        # argparse's action='append': the option once per value, as it was given
+        values = cast('list[str]', value)
+        return [part for each in values for part in (option.flag, each)]
     return [option.flag, *flag_values(kind=option.kind, value=value)]
 
 
@@ -1095,6 +1110,41 @@ SOUND_CACHE_GAMES_OPTION = ToolOption(
         f'{GAME_FORMS_TEXT}'
     ),
 )
+# The font-cache-* and font-credits commands' games (glitchygames/replay/tools/font_cache_tools.py):
+# each one named works on its own faces, run as a child
+FONT_CACHE_GAMES_OPTION = ToolOption(
+    flag='--game',
+    kind='games',
+    metavar='GAME',
+    help=(
+        "a game whose own faces (its declared fonts and its own catalog's) to work on, given once "
+        "per game (default: the whole font cache; for font-cache-fill, the project's "
+        "[tool.glitchygames] games and then its recordings' fonts; for font-credits, every "
+        f'engine face): {GAME_FORMS_TEXT}'
+    ),
+)
+# font-cache-fill's yes to a fetch-only face's terms (the owner's decision 10, ruling R4)
+ACCEPT_TERMS_OPTION = ToolOption(
+    flag='--accept-terms',
+    kind='texts',
+    metavar='FACE_ID',
+    help=(
+        'with --font-cache-fill: accept the terms of this fetch-only face (its license forbids '
+        'our redistributing it, so it is fetched from its own site only with this yes), given '
+        'once per face (default: none, and such a face is not fetched)'
+    ),
+)
+# What a game's font-cache-clear asks each other game of the project (font_cache_tools rule 6)
+DECLARED_FONTS_OPTION = ToolOption(
+    flag='--declared-fonts',
+    kind='flag',
+    help=(
+        "internal: with --font-cache-list on a game, print only the game's declared font ids, "
+        "one per line (another game's --font-cache-clear keeps them)"
+    ),
+    default=False,
+    hidden=True,
+)
 LISTENING_OPTION = ToolOption(
     flag='--listening',
     kind='flag',
@@ -1496,6 +1546,95 @@ TOOLS: tuple[Tool, ...] = (
         value_kind='flag',
         command_arguments=(SOUND_CACHE_GAMES_OPTION,),
         project_root_use='project',
+    ),
+    Tool(
+        name='font-cache-list',
+        help=(
+            "list the font cache's files, one line each (face, format, path, size, whether a "
+            'catalog pins it; license artifacts apart), then the total; on a game, its own '
+            "faces'; the cache root is GLITCHYGAMES_FONT_CACHE_ROOT's (unset: the platform "
+            f'cache folder); exits {ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} when that '
+            'is empty (no disk cache); runs no game (default: off)'
+        ),
+        options=(DECLARED_FONTS_OPTION,),
+        runs_game=False,
+        game_handler=font_cache_list_on_the_game,
+        command_handler=font_cache_list_command,
+        value_kind='flag',
+        command_arguments=(FONT_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='font-cache-verify',
+        help=(
+            'read every font cache file a catalog pins whole and list each damaged one and why '
+            "(and each no catalog pins, unchecked), removing nothing; on a game, its own faces'; "
+            f'exits {ExitCode.SUCCESS:d}, {ExitCode.UNUSABLE_INPUT:d} when a file is damaged, '
+            f'{ExitCode.OPTIONS_REFUSED:d} with no disk cache; runs no game (default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=font_cache_verify_on_the_game,
+        command_handler=font_cache_verify_command,
+        value_kind='flag',
+        command_arguments=(FONT_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='font-cache-clear',
+        help=(
+            "remove the font cache's files (every face's, or with --game each game's own faces' "
+            "but those another project game declares and the engine's core faces), never "
+            "anything else under the root, nor the player's remembered font consent; exits "
+            f'{ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} with no disk cache; runs no game '
+            '(default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=font_cache_clear_on_the_game,
+        command_handler=font_cache_clear_command,
+        value_kind='flag',
+        command_arguments=(FONT_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: the game reads its project's settings
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='font-cache-fill',
+        help=(
+            "download a game's declared fonts and the engine's core faces into the font cache "
+            'ahead of time, even with --no-font-downloads (the command: each --game, else the '
+            "project's [tool.glitchygames] games and then every font its goldens and bundled "
+            f'demos record); exits {ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} with no '
+            f'disk cache or GLITCHYGAMES_FONT_DOWNLOADS=never, {ExitCode.SERVICE_UNAVAILABLE:d} '
+            'when a font could not be made ready (each named); runs no game (default: off)'
+        ),
+        options=(ACCEPT_TERMS_OPTION,),
+        runs_game=False,
+        game_handler=font_cache_fill_on_the_game,
+        command_handler=font_cache_fill_command,
+        value_kind='flag',
+        command_arguments=(FONT_CACHE_GAMES_OPTION,),
+        project_root_use='project',
+    ),
+    Tool(
+        name='font-credits',
+        help=(
+            "list the credits a font's license requires players to see, each face's text under "
+            "its name; on a game, its declared and own catalog's faces (the command with no "
+            f'game: every engine face); exits {ExitCode.SUCCESS:d}, '
+            f'{ExitCode.UNUSABLE_INPUT:d} for a face no catalog holds; runs no game (default: '
+            'off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=font_credits_on_the_game,
+        command_handler=font_credits_command,
+        value_kind='flag',
+        command_arguments=(FONT_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
     ),
     Tool(
         name='listening-instruments',

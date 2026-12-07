@@ -984,12 +984,13 @@ Each tool is reachable two ways, with the same name and the same options:
   the game as a child process with the tool's flag. Arguments after a bare `--` go to that game
   unchanged (`glitchygames record-trace paddleslap run.jsonl.gz -- --resolution 640x480`).
   `--project-root DIR` is, for the tools that read the project's settings (`verify`, `measure`,
-  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`), the project they
-  work on (default: the
+  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`, `font-cache-fill`),
+  the project they work on (default: the
   nearest directory at or above the current one whose `pyproject.toml` has
   `[tool.glitchygames]`, else the nearest with a `pyproject.toml`, else the current directory);
-  for `record-trace`, `replay-trace`, `record-golden-trace`, `record-session` and the other
-  `sound-cache-*` tools, the directory the game runs in (default: the current directory);
+  for `record-trace`, `replay-trace`, `record-golden-trace`, `record-session`, the other
+  `sound-cache-*` and `font-cache-*` tools and `font-credits`, the directory the game runs in
+  (default: the current directory);
   `report`, `sound-render`, `sound-migrate`, `listening-instruments` and `listening-pipes` read
   only what they are given.
 
@@ -1020,6 +1021,11 @@ own git repository.
 | `sound-cache-verify` | no | `--sound-cache-verify` (exit 65 for a damaged file) | `glitchygames sound-cache-verify [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-clear` | no | `--sound-cache-clear [--stale-only]` (`--listening` is refused: those files are no game's) | `glitchygames sound-cache-clear [--stale-only] [--listening] [--game GAME ...]` (default: the whole cache root; `--listening`: the listening WAVs instead of the games' sounds, never with `--game`) |
 | `sound-cache-fill` | no | `--sound-cache-fill` (the game's declared sounds into its folder, and the engine's own, the CRT power-on's, once into the engine folder) | `glitchygames sound-cache-fill [--game GAME ...]` (default: `[tool.glitchygames] games`) |
+| `font-cache-list` | no | `--font-cache-list` (the game's own faces: its declared fonts and its own catalog's) | `glitchygames font-cache-list [--game GAME ...]` (default: the whole font cache root) |
+| `font-cache-verify` | no | `--font-cache-verify` (exit 65 for a damaged file; removes nothing) | `glitchygames font-cache-verify [--game GAME ...]` (default: the whole font cache root, pinned against the engine's catalog) |
+| `font-cache-clear` | no | `--font-cache-clear` (the game's own faces, but those another project game declares and the engine's core faces; the remembered font consent stays) | `glitchygames font-cache-clear [--game GAME ...]` (default: every face in the font cache root) |
+| `font-cache-fill` | no | `--font-cache-fill [--accept-terms FACE_ID ...]` (the game's declared fonts and the engine's core faces, even with `--no-font-downloads`; a fetch-only face only when `--accept-terms` names it; exit 64 with no disk cache or `GLITCHYGAMES_FONT_DOWNLOADS=never`, 69 when a font could not be made ready, each named) | `glitchygames font-cache-fill [--accept-terms FACE_ID ...] [--game GAME ...]` (default: `[tool.glitchygames] games`, then every font the project's goldens and bundled demos record, fallback faces included) |
+| `font-credits` | no | `--font-credits` (each face whose license asks for a credit shown to players, its text under its name; exit 65 for a face no catalog holds) | `glitchygames font-credits [--game GAME ...]` (default: every engine face) |
 | `listening-instruments` | no | `--listening-instruments [--family FAMILY] [--only TEXT]` (the same files as the command: they are no game's) | `glitchygames listening-instruments [--family FAMILY] [--only TEXT]` (each catalog instrument across its range, into the listening folder; prints each file's path) |
 | `listening-pipes` | no | `--listening-pipes [--only TEXT]` | `glitchygames listening-pipes [--only TEXT]` (the pipe demos and tunes, into the listening folder; prints each file's path) |
 
@@ -1031,7 +1037,10 @@ own git repository.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the
-  onion skin gives OLD's child; it is in neither front end's help.
+  onion skin gives OLD's child; it is in neither front end's help. So is `--declared-fonts`:
+  a game's `--font-cache-clear` runs each other project game with `--font-cache-list
+  --declared-fonts`, which prints only that game's declared font ids, one per line, and keeps
+  those faces.
 - **One tool at a time:** a game given two tool flags is refused (exit 64), and so is a tool
   missing a required option (`--input-script`, `--frame-count`).
 - **Reserved names.** Every tool's flag and option is added to every game's parser, so a game

@@ -75,6 +75,28 @@ download asks:
 `--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
 it is unavailable in the browser, where a game carries its fonts in its bundle.
 
+### The cache tools
+
+Cache operations are one API, `src/glitchygames/fonts/font_cache.py` (`inventory`, `verify`,
+`clear`, `fill`; its docstring is the contract), and the tools only call it
+(`src/glitchygames/replay/tools/font_cache_tools.py`). Each is a game flag working on that game's
+own faces (its declared fonts and its own catalog's) and a `glitchygames` subcommand that runs
+each `--game` as a child, or with no game works on the whole cache:
+
+| Tool | What it does |
+| --- | --- |
+| `font-cache-list` | One line per cache file (face, format, path, size, whether a catalog pins it; license artifacts apart), then the total |
+| `font-cache-verify` | Reads each pinned file whole and names each damaged one and why, removing nothing; exits `UNUSABLE_INPUT` when one is damaged |
+| `font-cache-clear` | Removes cache files, never the remembered consent; a game's clear keeps the faces another project game declares and the core faces |
+| `font-cache-fill` | Makes a game's declared fonts and the core faces ready ahead of time, even with `--no-font-downloads`; with no game, the project's games and then every font its goldens and bundled demos record, fallback faces included |
+| `font-credits` | Lists the credit text each face's license asks to show players |
+
+With `GLITCHYGAMES_FONT_CACHE_ROOT` empty each cache tool exits `OPTIONS_REFUSED`, and so does
+`font-cache-fill` with `GLITCHYGAMES_FONT_DOWNLOADS=never` (or a value it refuses), before any game
+starts. A fetch-only face is filled only when `--accept-terms FACE_ID` (given once per face) names
+it; a face already cached counts as kept. Each font fill could not make ready is named on its own
+line, and the fill exits `SERVICE_UNAVAILABLE`.
+
 ## The loading screen
 
 Before a game is built, the wrapper (`GameHost.prepare_fonts`, `src/glitchygames/host.py`) makes

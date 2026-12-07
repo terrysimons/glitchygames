@@ -92,6 +92,17 @@ CORE_FACE_FOR_ROLE: Final[Mapping[FontKind, tuple[str, str | None]]] = MappingPr
     'pixel': ('press-start-2p-regular', None),
     'display': ('russo-one-regular', None),
 })
+# The engine's core faces: every face the role table names, once, in its order. What a font cache
+# fill makes ready beside a game's own faces and a game's cache clear keeps for the other games
+# (glitchygames/replay/tools/font_cache_tools.py): the faces this chain draws a missing face with
+CORE_FACE_IDS: Final[tuple[str, ...]] = tuple(
+    dict.fromkeys(
+        face_id
+        for face_ids in CORE_FACE_FOR_ROLE.values()
+        for face_id in face_ids
+        if face_id is not None
+    )
+)
 # Rule 2a: the weight from which a face takes its role's bold core face
 BOLD_WEIGHT: Final[int] = 700
 # Rule 2c
@@ -364,6 +375,7 @@ def recorded_font(*, font_id: str, game_package: str | None) -> FontRecord:
 __all__ = [
     'BOLD_WEIGHT',
     'CORE_FACE_FOR_ROLE',
+    'CORE_FACE_IDS',
     'FALLBACK_ANSWERS_SLOT',
     'PYGAME_DEFAULT_FACE_ID',
     'ROLE_ORDER',

@@ -35,6 +35,11 @@ valid cached or bundled copy of any preferred format exists, or when one exists 
 artifact is missing. The game's catalog is asked first, as resolution is. A face whose file is
 damaged (an altered or unreadable bundled file) counts as unavailable here, noted at INFO, and is
 listed only when it has a file to fetch: planning never stops a start for a broken file.
+``face_request`` builds the request that makes one face ready whether or not it is on disk now
+(a font cache fill's: ``font_cache.fill`` fills only what it is asked for): the game's entry of the
+id first, then the engine's; its first bundled file in ``preferred_formats`` order (copied), else
+the file ``missing_fonts`` would plan (fetched); or, given a SHA-256 (a recording's pin), the file
+of that hash in either catalog.
 Storing what was fetched is ``font_cache.store_fetched`` and ``font_licenses.store_artifact``;
 with the cache disabled nothing can be stored, so the requests are still returned and the caller
 reports them unavailable.
@@ -799,6 +804,71 @@ def missing_fonts(*, font_ids: Iterable[str], game_package: str | None) -> tuple
     return tuple(request for request in requests if request is not None)
 
 
+def _bundled_file(*, entry: FontEntry, formats: tuple[str, ...]) -> FontFile | None:
+    """Find the first file of an entry, in format order, that has a bundled source.
+
+    Returns:
+        FontFile | None: The file, or None when no file in a preferred format is bundled.
+    """
+    for file_format in formats:
+        for file in entry.files:
+            if file.format == file_format and any(
+                isinstance(source, BundledSource) for source in file.sources
+            ):
+                return file
+    return None
+
+
+def face_request(
+    *, font_id: str, game_package: str | None, sha256: str | None = None
+) -> FontRequest | None:
+    """Build the request that makes one face ready, whether or not it is on disk now.
+
+    A font cache fill's request (``font_cache.fill`` fills only what it is asked for): unlike
+    ``missing_fonts``, a face already cached or bundled is still answered, so the fill can count
+    it kept or copy it into the cache.
+
+    Args:
+        font_id: The face (case-insensitive).
+        game_package: The game's top-level package, or None to skip the game's catalog.
+        sha256: The file wanted, by its catalog SHA-256 (a recording's pin), or None for the file
+            resolution would use.
+
+    Returns:
+        FontRequest | None: The game's entry of the id first, then the engine's (the first with
+            such a file answers): without ``sha256``, its first bundled file in
+            ``preferred_formats`` order, else its first remote one; with it, the file of that
+            hash. None when neither catalog's entry has such a file (no file in a format that
+            loads here, or a pin no catalog lists any more).
+
+    Raises:
+        UnknownFontError: The id is in neither the game's catalog nor the engine's.
+    """
+    wanted = font_id.lower()
+    formats = preferred_formats()
+    entries: list[tuple[FontCatalog, FontEntry]] = []
+    found = _game_entry(font_id=wanted, game_package=game_package)
+    if found is not None:
+        entries.append(found)
+    engine = engine_catalog()
+    engine_entry = engine.entry(font_id=wanted)
+    if engine_entry is not None:
+        entries.append((engine, engine_entry))
+    if not entries:
+        message = f'unknown font id {wanted!r}: no catalog holds it'
+        raise UnknownFontError(message)
+    for catalog, entry in entries:
+        if sha256 is None:
+            file = _bundled_file(entry=entry, formats=formats) or _remote_file(
+                entry=entry, formats=formats
+            )
+        else:
+            file = next((file for file in entry.files if file.sha256 == sha256), None)
+        if file is not None:
+            return FontRequest(catalog=catalog, entry=entry, file=file)
+    return None
+
+
 def _is_catalog_id(*, font_id: str, game_package: str | None) -> bool:
     """Say whether the game's catalog or the engine's holds an id.
 
@@ -875,6 +945,7 @@ __all__ = [
     'available_path',
     'catalog_faces',
     'declared_font_ids',
+    'face_request',
     'game_catalog',
     'game_font_package',
     'missing_fonts',

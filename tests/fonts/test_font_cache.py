@@ -753,6 +753,41 @@ def test_clear_of_a_root_that_does_not_exist_removes_nothing(tmp_path: Path):
     assert (report.removed_files, report.freed_bytes) == (0, 0)
 
 
+def test_inventory_of_some_faces_lists_only_theirs(tmp_path: Path):
+    """A game's tool asks for its own faces: another face's files are left out (any case)."""
+    vera_path, _bold_path, _strays = _cache_with_strays(root=tmp_path)
+    request = _stand_in_request(tmp_path=tmp_path)
+    artifact = store_artifact(
+        root=tmp_path,
+        entry=request.entry,
+        artifact=request.entry.required_artifacts[0],
+        content=STAND_IN_NOTICE_CONTENT,
+    )
+
+    listed = inventory(
+        root=tmp_path,
+        catalogs=(engine_catalog(), request.catalog),
+        font_ids=('VERA', 'test-sans-regular'),
+    )
+
+    assert [item.path for item in listed.files] == [vera_path]
+    assert [item.path for item in listed.artifacts] == [artifact]
+
+
+def test_verify_of_some_faces_checks_only_theirs(tmp_path: Path):
+    """Another face's damaged file is not reported, nor counted as checked."""
+    vera_path, bold_path, _strays = _cache_with_strays(root=tmp_path)
+    _flip_one_byte(path=bold_path)
+
+    report = verify(root=tmp_path, catalogs=(engine_catalog(),), font_ids=('vera',))
+
+    assert report.checked == 1
+    assert report.damaged == ()
+    _flip_one_byte(path=vera_path)
+    damaged = verify(root=tmp_path, catalogs=(engine_catalog(),), font_ids=('vera',))
+    assert [item.path for item in damaged.damaged] == [vera_path]
+
+
 def test_clear_keeps_the_remembered_consent(tmp_path: Path):
     """The player's "don't ask again" answers are not cache content: no clear forgets them."""
     consent = tmp_path / 'fonts' / CONSENT_FILE_NAME

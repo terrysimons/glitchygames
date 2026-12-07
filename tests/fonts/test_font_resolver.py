@@ -42,6 +42,7 @@ from glitchygames.fonts.resolver import (
     PinnedFontProblem,
     catalog_faces,
     declared_font_ids,
+    face_request,
     game_catalog,
     missing_fonts,
     pin_fonts,
@@ -837,6 +838,115 @@ def test_ids_are_planned_once_in_the_order_given(
     requests = missing_fonts(font_ids=['Vera', 'vera', 'VERA'], game_package=None)
 
     assert len(requests) == 1
+
+
+# ---------------------------------------------------------------------------------------------
+# face_request: the request that makes one face ready, cached or not (a fill's)
+# ---------------------------------------------------------------------------------------------
+
+
+def test_face_request_builds_a_request_for_a_face_already_on_disk(cache_root: Path):
+    """Vera is bundled, so nothing is missing; a fill still gets its bundled file to copy."""
+    entry = _engine_vera_entry()
+
+    request = face_request(font_id='Vera', game_package=None)
+
+    assert request == FontRequest(catalog=engine_catalog(), entry=entry, file=entry.files[0])
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+
+
+def test_face_request_of_a_remote_only_face_names_the_file_to_fetch(
+    mocker: MockerFixture, cache_root: Path
+):
+    """A face with no bundled file: the first remote file in preferred_formats() order."""
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
+    )
+    files = (
+        _remote_only_file(file_format='woff2', content=b'woff2 face'),
+        _remote_only_file(file_format='ttf', content=b'ttf face'),
+    )
+    entry = _engine_vera_entry().model_copy(update={'files': files})
+    catalog = _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    request = face_request(font_id='vera', game_package=None)
+
+    assert request == FontRequest(catalog=catalog, entry=entry, file=files[1])
+
+
+def test_face_request_prefers_a_bundled_file_to_a_download(mocker: MockerFixture, cache_root: Path):
+    """A bundled TTF is ready to copy: it wins over a remote WOFF2 even where WOFF2 loads."""
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=True, shapes_text=False),
+    )
+    bundled = _engine_vera_entry().files[0]
+    files = (_remote_only_file(file_format='woff2', content=b'woff2 face'), bundled)
+    entry = _engine_vera_entry().model_copy(update={'files': files})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    request = face_request(font_id='vera', game_package=None)
+
+    assert request is not None
+    assert request.file == bundled
+
+
+def test_face_request_asks_the_games_catalog_first(mocker: MockerFixture, cache_root: Path):
+    """The game's entry of an id shadows the engine's, as resolution does."""
+    file = _remote_only_file(file_format='ttf', content=b'game face')
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    game = _catalog_of(entry=entry)
+    mocker.patch.object(resolver, 'game_catalog', return_value=game)
+
+    request = face_request(font_id='vera', game_package='any_game')
+
+    assert request == FontRequest(catalog=game, entry=entry, file=file)
+
+
+def test_face_request_with_a_hash_names_that_file_in_either_catalog(
+    mocker: MockerFixture, cache_root: Path
+):
+    """A recording's pin: the file of that SHA-256 (the engine's, the game's having none)."""
+    game_file = _remote_only_file(file_format='ttf', content=b'game face')
+    game_entry = _engine_vera_entry().model_copy(update={'files': (game_file,)})
+    mocker.patch.object(resolver, 'game_catalog', return_value=_catalog_of(entry=game_entry))
+    engine_entry = _engine_vera_entry()
+
+    request = face_request(
+        font_id='vera', game_package='any_game', sha256=engine_entry.files[0].sha256
+    )
+
+    assert request == FontRequest(
+        catalog=engine_catalog(), entry=engine_entry, file=engine_entry.files[0]
+    )
+
+
+def test_face_request_with_a_hash_no_catalog_lists_is_none(cache_root: Path):
+    """A pin no catalog lists any more cannot be filled (a rebaseline's case, not a fill's)."""
+    assert face_request(font_id='vera', game_package=None, sha256='0' * 64) is None
+
+
+def test_face_request_of_a_face_with_no_file_in_a_format_that_loads_is_none(
+    mocker: MockerFixture, cache_root: Path
+):
+    """A WOFF2-only face where WOFF2 does not load has nothing to make ready."""
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
+    )
+    entry = _engine_vera_entry().model_copy(
+        update={'files': (_remote_only_file(file_format='woff2', content=b'woff2 face'),)}
+    )
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    assert face_request(font_id='vera', game_package=None) is None
+
+
+def test_face_request_of_an_unknown_id_raises(cache_root: Path):
+    """An id in neither catalog is an error, as in the plan."""
+    with pytest.raises(UnknownFontError, match='no-such-face'):
+        face_request(font_id='no-such-face', game_package=None)
 
 
 def _scene_class(*, module: str, fonts: tuple[str, ...] = ()) -> type[Scene]:

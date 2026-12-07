@@ -42,11 +42,13 @@ the tests all call these functions, so they never disagree. Results are frozen p
    under the root (a stray file, a folder of another shape, the loader's consent file, the sound
    cache beside it) is not the cache's: it is never listed, checked or removed, as the root may
    be a folder of the player's. ``inventory`` lists each cache file with its face, its size and
-   whether one of the catalogs given pins it (by face id and file name).
+   whether one of the catalogs given pins it (by face id and file name); given ``font_ids``
+   (case-insensitive), only those faces' files, as a game's tool asks for its own faces.
 8. ``verify`` reads every cache file a catalog pins whole and compares it with the pin
    (``content_matches``, the one comparison); a file that cannot be read, or that has another
    size or hash, is listed as damaged with why. A file no catalog given pins cannot be checked:
-   it is listed apart (``uncataloged``), never as damaged. Verify removes nothing: a lookup
+   it is listed apart (``uncataloged``), never as damaged. Given ``font_ids``, only those faces'
+   files are read (``inventory``'s choice). Verify removes nothing: a lookup
    already replaces a damaged copy from the bundled file (rule 3), and a fill or the loader fetches
    a damaged fetched one again.
 9. ``clear`` removes cache files only: those of the faces named (case-insensitive), or every
@@ -82,7 +84,9 @@ the tests all call these functions, so they never disagree. Results are frozen p
    ``--no-font-downloads``, an explicit fill is the request) and a disabled cache (rule 2): both
    raise before anything is copied or any client is made. Every face that could not be made
    ready is in the result's ``failures`` with each reason (the session logs failures at INFO
-   only, so the result, not a log line, is what a tool reports).
+   only, so the result, not a log line, is what a tool reports). A face whose bundled file was
+   copied and whose missing fetched artifact was then downloaded counts as fetched, not copied:
+   the session made it ready, so a tool reports it with the downloads.
 """
 
 from __future__ import annotations
@@ -657,12 +661,15 @@ def _files_named(*, folder: Path, pattern: re.Pattern[str]) -> list[Path]:
     )
 
 
-def inventory(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontCacheInventory:
+def inventory(
+    *, root: Path | str, catalogs: Iterable[FontCatalog], font_ids: Iterable[str] | None = None
+) -> FontCacheInventory:
     """List a font cache root's files (rule 7); nothing is written.
 
     Args:
         root: The cache root (``font_cache_root``), a path or its text.
         catalogs: The catalogs whose pins say which files are cataloged (the engine's, a game's).
+        font_ids: The faces whose files are listed (case-insensitive); None for every face.
 
     Returns:
         The inventory; empty when the root does not exist.
@@ -671,10 +678,13 @@ def inventory(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontCache
 
     root = Path(root)
     pins = _catalog_pins(root=root, catalogs=catalogs)
+    wanted = _wanted_faces(font_ids=font_ids)
     files: list[CachedFontFile] = []
     artifacts: list[CachedArtifact] = []
     for face_folder in _face_folders(root=root):
         font_id = face_folder.name
+        if wanted is not None and font_id not in wanted:
+            continue
         files.extend(
             CachedFontFile(
                 font_id=font_id,
@@ -699,7 +709,9 @@ def inventory(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontCache
     return FontCacheInventory(root=root, files=tuple(files), artifacts=tuple(artifacts))
 
 
-def verify(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontVerifyReport:
+def verify(
+    *, root: Path | str, catalogs: Iterable[FontCatalog], font_ids: Iterable[str] | None = None
+) -> FontVerifyReport:
     """Read every cache file a catalog pins whole and report the damaged ones (rule 8).
 
     Nothing is removed or repaired.
@@ -707,6 +719,7 @@ def verify(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontVerifyRe
     Args:
         root: The cache root, a path or its text.
         catalogs: The catalogs whose pins the files are compared with.
+        font_ids: The faces whose files are read (case-insensitive); None for every face.
 
     Returns:
         What was checked and found.
@@ -714,7 +727,7 @@ def verify(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontVerifyRe
     root = Path(root)
     catalogs = tuple(catalogs)
     pins = _catalog_pins(root=root, catalogs=catalogs)
-    listed = inventory(root=root, catalogs=catalogs)
+    listed = inventory(root=root, catalogs=catalogs, font_ids=font_ids)
     checked = 0
     damaged: list[DamagedCacheFile] = []
     uncataloged: list[Path] = []
@@ -753,14 +766,9 @@ def clear(
     from glitchygames.fonts.font_licenses import ARTIFACTS_FOLDER
 
     root = Path(root)
-    wanted = None if font_ids is None else {font_id.lower() for font_id in font_ids}
     kept = {font_id.lower() for font_id in keep_font_ids}
-    listed = inventory(root=root, catalogs=())
-    chosen = [
-        item
-        for item in (*listed.files, *listed.artifacts)
-        if (wanted is None or item.font_id in wanted) and item.font_id not in kept
-    ]
+    listed = inventory(root=root, catalogs=(), font_ids=font_ids)
+    chosen = [item for item in (*listed.files, *listed.artifacts) if item.font_id not in kept]
     for item in chosen:
         item.path.unlink(missing_ok=True)
     for font_id in sorted({item.font_id for item in chosen}):
@@ -772,6 +780,15 @@ def clear(
     return FontClearReport(
         removed_files=len(chosen), freed_bytes=sum(item.size_bytes for item in chosen)
     )
+
+
+def _wanted_faces(*, font_ids: Iterable[str] | None) -> set[str] | None:
+    """Fold the faces asked for to lower case (cache folders are named by lower-case ids).
+
+    Returns:
+        The ids, or None for every face.
+    """
+    return None if font_ids is None else {font_id.lower() for font_id in font_ids}
 
 
 def _remove_if_empty(folder: Path) -> None:
