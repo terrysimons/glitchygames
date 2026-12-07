@@ -36,6 +36,7 @@ from glitchygames.fonts.catalog import (
     FontsourceSource,
     load_catalog,
 )
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -2139,7 +2140,10 @@ class TestACatalogNameWithNoFile:
     @pytest.mark.expected_log(
         'WARNING', 'game.fonts', "Font 'press-start-2p-regular' is unavailable", count=1
     )
-    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker, caplog):
+    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker, monkeypatch, caplog):
+        # Not on disk: no bundled file, and no disk cache to hold a copy (the tests' filled
+        # cache holds one: tests/filled_font_cache.py)
+        monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
         mocker.patch.object(
             resolver_module,
             'engine_catalog',

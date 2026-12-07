@@ -22,7 +22,9 @@ The rules:
 
 1. The root is ``GLITCHYGAMES_FONT_CACHE_ROOT``'s (``font_cache.font_cache_root``; children inherit
    it). With it empty there is no disk cache: each cache tool says so and exits
-   ``ExitCode.OPTIONS_REFUSED`` before it looks up or starts any game.
+   ``ExitCode.OPTIONS_REFUSED`` before it looks up or starts any game. The tools that write
+   (``clear``, ``fill``) refuse the same way, naming the variable, on a read-only root
+   (``font_cache`` rule 11: the suite's filled cache); ``list`` and ``verify`` read it.
 2. ``font-cache-fill`` downloads even with ``--no-font-downloads`` (decision 7: the fill is the
    request). Only ``GLITCHYGAMES_FONT_DOWNLOADS=never`` stops it (or a value it refuses), with
    ``ExitCode.OPTIONS_REFUSED``, before anything is copied, any game started or any client made.
@@ -85,6 +87,7 @@ from glitchygames.fonts.font_cache import (
     fill,
     font_cache_root,
     inventory,
+    reason_the_cache_cannot_store,
     verify,
 )
 from glitchygames.fonts.resolver import (
@@ -147,13 +150,22 @@ LIST_FLAG = '--font-cache-list'
 type ClientFactory = Callable[[], FontClient]
 
 
-def _cache() -> CacheRoot:
+def _cache(*, writes: bool = False) -> CacheRoot:
     """The font cache's root now (``font_cache.font_cache_root``, read at call time).
+
+    Args:
+        writes: Whether the tool writes or removes files: then a read-only root (rule 1) counts
+            as no root, its reason the message.
 
     Returns:
         The root and why it may be missing.
     """
-    return CacheRoot(root=font_cache_root(), missing_message=NO_ROOT_MESSAGE)
+    root = font_cache_root()
+    if writes and root is not None:
+        cannot_store = reason_the_cache_cannot_store(root=root)
+        if cannot_store is not None:
+            return CacheRoot(root=None, missing_message=cannot_store)
+    return CacheRoot(root=root, missing_message=NO_ROOT_MESSAGE)
 
 
 # --- What each action says (one place, for the game flag and the command alike) ---
@@ -298,8 +310,9 @@ def fill_refusal() -> str | None:
     Returns:
         Why, or None when a fill may run.
     """
-    if font_cache_root() is None:
-        return NO_ROOT_MESSAGE
+    cache = _cache(writes=True)
+    if cache.root is None:
+        return cache.missing_message
     try:
         return reason_the_variable_forbids_font_downloads()
     except FontDownloadsVariableError as error:
@@ -378,13 +391,21 @@ def _game_action(
     game: type[Scene] | Scene,
     options: dict[str, Any],
     action: Callable[[Path, tuple[str, ...], tuple[FontCatalog, ...]], ExitCode],
+    writes: bool = False,
 ) -> ExitCode:
     """Run an action on one game's faces, once the root and the faces are found.
+
+    Args:
+        flag: The game flag, for messages.
+        game: The game.
+        options: The game's parsed options.
+        action: What to do with the root, the game's face ids and its catalogs.
+        writes: Whether the action writes or removes files (``_cache``'s).
 
     Returns:
         The action's exit code, or the refusal.
     """
-    root = game_root_or_refusal(cache=_cache(), flag=flag)
+    root = game_root_or_refusal(cache=_cache(writes=writes), flag=flag)
     if isinstance(root, ExitCode):
         return root
     try:
@@ -525,7 +546,9 @@ def font_cache_clear_on_the_game(*, options: dict[str, Any], game: type[Scene] |
             )
         return ExitCode.SUCCESS
 
-    return _game_action(flag='--font-cache-clear', game=game, options=options, action=remove)
+    return _game_action(
+        flag='--font-cache-clear', game=game, options=options, action=remove, writes=True
+    )
 
 
 def font_cache_fill_on_the_game(
@@ -590,9 +613,19 @@ def font_credits_on_the_game(*, options: dict[str, Any], game: type[Scene] | Sce
 
 
 def _command(
-    *, tool: Tool, arguments: argparse.Namespace, whole_root: Callable[[Path], int]
+    *,
+    tool: Tool,
+    arguments: argparse.Namespace,
+    whole_root: Callable[[Path], int],
+    writes: bool = False,
 ) -> int:
     """Run a command over the font cache's root (``cache_tools.cache_command``).
+
+    Args:
+        tool: The tool.
+        arguments: The subcommand's parsed arguments.
+        whole_root: What it does with no game named, given the root.
+        writes: Whether it writes or removes files (``_cache``'s).
 
     Returns:
         The exit code.
@@ -600,7 +633,7 @@ def _command(
     return cache_command(
         tool=tool,
         arguments=arguments,
-        cache=_cache(),
+        cache=_cache(writes=writes),
         whole_root=whole_root,
     )
 
@@ -657,7 +690,7 @@ def font_cache_clear_command(
         say_line(describe_clear(clear(root=root)))
         return ExitCode.SUCCESS
 
-    return _command(tool=tool, arguments=arguments, whole_root=remove)
+    return _command(tool=tool, arguments=arguments, whole_root=remove, writes=True)
 
 
 def project_recordings(

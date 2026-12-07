@@ -8,8 +8,9 @@ and app name. The rules:
    ``GLITCHYGAMES_FONT_CACHE_ROOT`` unset means the platform's cache folder
    (``state.paths.get_cache_directory('glitchygames')``, the folder the sound cache uses), a path
    means that folder, and an empty value means no disk cache (the bundled file is read in place).
-   The variable is read at call time. The test harness sets it empty (tests/harness.py), so no
-   test writes to a user's cache folder; a test that wants the disk sets it to its own folder.
+   The variable is read at call time. The test harness sets it to the tests' filled font cache,
+   read-only (rule 11), or empty without one (tests/filled_font_cache.py), so no test writes to a
+   user's cache folder; a test that wants to write the disk sets it to its own folder.
 3. A file is used only when its whole content hashes to the catalog's SHA-256. A cached copy that
    does not (a flipped byte, a truncated write) is replaced from the bundled file; a bundled file
    that does not match raises ``CorruptBundledFontError``, because nothing can repair it.
@@ -90,6 +91,21 @@ the tests all call these functions, so they never disagree. Results are frozen p
    only, so the result, not a log line, is what a tool reports). A face whose bundled file was
    copied and whose missing fetched artifact was then downloaded counts as fetched, not copied:
    the session made it ready, so a tool reports it with the downloads.
+11. A root may be read-only: ``GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT`` names a folder (read at
+   call time; unset or empty, none) under which nothing is written or removed. The suite reads
+   the folder ``font-cache-fill`` filled before it this way (tests/filled_font_cache.py,
+   decision 14), so no test writes it. A lookup in a read-only root reads a file with a bundled
+   source from the package, verified, in place (as with no disk cache), and only a file without
+   one from the root (its valid copy, else no path): rule 3's copy and repair are writes, so a
+   read-only root is never asked to hold a bundled file, and a bundled face reads the same file
+   whether the root is read-only or absent. Nothing is logged for it. The one write (rule 4)
+   refuses any path under it with ``FontCacheReadOnlyError``, an ``OSError``, so every caller
+   already treats it as a folder that cannot be written (a fetched face not stored, consent not
+   remembered); ``store_fetched``, ``store_artifact``, ``fill`` and ``clear`` refuse before
+   anything. ``reason_the_cache_cannot_store`` is the one answer to "may this root be written":
+   None, or why not (no root, rule 2; a read-only one), which the loader, the download session
+   and the tools ask too. A root beside the read-only folder (a test's own ``tmp_path``) is
+   written as usual.
 """
 
 from __future__ import annotations
@@ -121,6 +137,8 @@ log: logging.Logger = logging.getLogger('game.fonts')
 
 # Rule 2: where the cache lives
 FONT_CACHE_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_CACHE_ROOT'
+# Rule 11: the folder nothing is written under
+FONT_CACHE_READ_ONLY_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT'
 FONTS_FOLDER: Final[str] = 'fonts'
 # Rule 1: how many hex digits of the SHA-256 name a cached file
 HASH_PREFIX_LENGTH: Final[int] = 16
@@ -151,6 +169,10 @@ class FontCacheDisabledError(RuntimeError):
     """Fetched bytes cannot be stored because the font cache is disabled (rule 6)."""
 
 
+class FontCacheReadOnlyError(PermissionError):
+    """A write or removal under the read-only root was refused (rule 11)."""
+
+
 class FetchedContentMismatchError(ValueError):
     """Bytes offered for storing do not match the SHA-256 (or size) the catalog pins (rule 6)."""
 
@@ -166,6 +188,55 @@ def font_cache_root() -> Path | None:
     if configured is None:
         return get_cache_directory(CACHE_APP_NAME)
     return Path(configured) if configured else None
+
+
+def read_only_root() -> Path | None:
+    """Find the folder nothing is written under (rule 11), reading the environment at call time.
+
+    Returns:
+        Path | None: ``GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT``'s folder, or None when it is unset
+            or empty.
+    """
+    configured = os.environ.get(FONT_CACHE_READ_ONLY_ROOT_VARIABLE)
+    return Path(configured) if configured else None
+
+
+def _read_only_reason(*, path: Path) -> str | None:
+    """Say why nothing may be written at a path: it is the read-only root or inside it (rule 11).
+
+    Returns:
+        str | None: The reason, or None when the path may be written.
+    """
+    read_only = read_only_root()
+    if read_only is None or not path.resolve().is_relative_to(read_only.resolve()):
+        return None
+    return f'the font cache at {read_only} is read-only ({FONT_CACHE_READ_ONLY_ROOT_VARIABLE})'
+
+
+def reason_the_cache_cannot_store(*, root: Path | None) -> str | None:
+    """Say why nothing can be stored in a cache root (rules 2 and 11), or None when it can.
+
+    Args:
+        root: The cache root (``font_cache_root``), or None when the disk cache is disabled.
+
+    Returns:
+        str | None: Why not (the cache is disabled, or the root is read-only), or None.
+    """
+    if root is None:
+        return f'the font cache is disabled ({FONT_CACHE_ROOT_VARIABLE} is empty)'
+    return _read_only_reason(path=root)
+
+
+def _refuse_a_read_only_path(*, path: Path, what: str) -> None:
+    """Raise when a path is under the read-only root (rule 11).
+
+    Raises:
+        FontCacheReadOnlyError: The path is the read-only root or inside it.
+    """
+    reason = _read_only_reason(path=path)
+    if reason is not None:
+        message = f'cannot {what} {path}: {reason}'
+        raise FontCacheReadOnlyError(message)
 
 
 def cached_font_path(*, root: Path, entry: FontEntry, file: FontFile) -> Path:
@@ -307,7 +378,10 @@ def _write_atomically(*, destination: Path, content: bytes | str) -> None:
     """Write a file through a temporary file in its folder, then move it into place (rule 4).
 
     Bytes are written as they are; text in plain text mode (UTF-8, the platform's line ends).
+    A destination under the read-only root raises ``FontCacheReadOnlyError`` before anything is
+    made (rule 11).
     """
+    _refuse_a_read_only_path(path=destination, what='write')
     destination.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary_name = tempfile.mkstemp(
         dir=destination.parent, prefix=f'{destination.name}{TEMPORARY_MARKER}'
@@ -333,7 +407,7 @@ def _write_descriptor(*, descriptor: int, content: bytes | str) -> None:
 
 
 def require_cache_root(*, root: Path | None, purpose: str) -> Path:
-    """Insist on a cache root to store fetched bytes in (rule 6).
+    """Insist on a cache root to store fetched bytes in (rules 6 and 11).
 
     Args:
         root: The cache root (``font_cache_root``), or None when the disk cache is disabled.
@@ -344,13 +418,14 @@ def require_cache_root(*, root: Path | None, purpose: str) -> Path:
 
     Raises:
         FontCacheDisabledError: The cache is disabled (``root`` is None).
+        FontCacheReadOnlyError: The root is read-only.
     """
-    if root is None:
-        message = (
-            f'cannot store {purpose}: the font cache is disabled '
-            f'({FONT_CACHE_ROOT_VARIABLE} is empty)'
-        )
-        raise FontCacheDisabledError(message)
+    reason = reason_the_cache_cannot_store(root=root)
+    if root is None or reason is not None:
+        message = f'cannot store {purpose}: {reason}'
+        if root is None:
+            raise FontCacheDisabledError(message)
+        raise FontCacheReadOnlyError(message)
     return root
 
 
@@ -428,13 +503,15 @@ def ensure_cached(
         root: The cache root, or None to read the bundled file in place.
 
     Returns:
-        Path | None: The cached copy, or the verified bundled file when there is no cache or it
-            cannot be written, or None when the file has no bundled source and no valid cached
-            copy.
+        Path | None: The cached copy, or the verified bundled file when there is no cache, it
+            is read-only (rule 11: the bundled file first, no copy, no warning) or it cannot be
+            written, or None when the file has no bundled source and no valid cached copy.
 
     """
     bundled = catalog.bundled_path(file=file)
     cached = None if root is None else cached_font_path(root=root, entry=entry, file=file)
+    if cached is not None and _read_only_reason(path=cached) is not None:
+        return _read_only_lookup(cached=cached, bundled=bundled, file=file)
     if cached is not None and _is_valid_copy(path=cached, file=file):
         return cached
     if bundled is None:
@@ -449,6 +526,19 @@ def ensure_cached(
         )
         return bundled
     return cached
+
+
+def _read_only_lookup(*, cached: Path, bundled: Path | None, file: FontFile) -> Path | None:
+    """Find a file under a read-only root: the bundled file, else the cached copy (rule 11).
+
+    Returns:
+        Path | None: The verified bundled file, else the valid cached copy, else None. Nothing is
+            written.
+    """
+    if bundled is not None:
+        _verified_bundled_content(bundled=bundled, file=file)
+        return bundled
+    return cached if _is_valid_copy(path=cached, file=file) else None
 
 
 def _copy_problem(*, cached: Path, content: bytes, file: FontFile) -> str | None:
@@ -768,10 +858,17 @@ def clear(
 
     Returns:
         What was removed.
+
+    Raises:
+        FontCacheReadOnlyError: The root is read-only (rule 11); nothing is removed.
     """
     from glitchygames.fonts.font_licenses import ARTIFACTS_FOLDER
 
     root = Path(root)
+    read_only = _read_only_reason(path=root)
+    if read_only is not None:
+        message = f'cannot clear {root}: {read_only}'
+        raise FontCacheReadOnlyError(message)
     kept = {font_id.lower() for font_id in keep_font_ids}
     listed = inventory(root=root, catalogs=(), font_ids=font_ids)
     chosen = [item for item in (*listed.files, *listed.artifacts) if item.font_id not in kept]
@@ -849,8 +946,9 @@ def fill(
     Raises:
         FontDownloadsDisabledError: ``GLITCHYGAMES_FONT_DOWNLOADS`` is ``never``.
 
-    A disabled cache (``root`` None) raises ``FontCacheDisabledError`` (``require_cache_root``),
-    before anything is copied or any client is made.
+    A disabled cache (``root`` None) raises ``FontCacheDisabledError`` and a read-only one
+    ``FontCacheReadOnlyError`` (``require_cache_root``), before anything is copied or any client
+    is made.
     """
     from glitchygames.fonts.downloads import (
         FontDownloadsDisabledError,

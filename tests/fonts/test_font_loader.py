@@ -48,7 +48,11 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import FetchFailure, font_client
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, FONTS_FOLDER
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
+    FONT_CACHE_ROOT_VARIABLE,
+    FONTS_FOLDER,
+)
 from glitchygames.fonts.font_manager import (
     RESOLVED_FONT_PATHS_SLOT,
     bundled_font_path,
@@ -961,6 +965,16 @@ class TestLoadingScreenNeeded:
         assert loading_screen_needed(requests=requests) is False
         assert prepared_font_session(requests=requests, root=None) is None
 
+    def test_a_read_only_cache_needs_none(self, tmp_path, cache_root, monkeypatch, mocker):
+        """The tests' filled cache (tests/filled_font_cache.py): nothing fetched could be stored."""
+        mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
+        mocker.patch('glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=None)
+        monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, str(cache_root))
+        requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
+
+        assert loading_screen_needed(requests=requests) is False
+        assert prepared_font_session(requests=requests, root=cache_root) is None
+
     def test_a_missing_font_with_downloads_allowed_and_a_cache_needs_one(
         self, tmp_path, cache_root, mocker
     ):
@@ -1067,8 +1081,9 @@ class TestConsentRecords:
 
         assert faces_never_to_ask() == frozenset({'first-face', 'second-face'})
 
-    def test_without_a_cache_root_nothing_is_stored_or_read(self, tmp_path):
-        """The harness's empty root: no file anywhere, and every face is asked."""
+    def test_without_a_cache_root_nothing_is_stored_or_read(self, tmp_path, monkeypatch):
+        """An empty root: no file anywhere, and every face is asked."""
+        monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
         remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
 
         assert faces_never_to_ask() == frozenset()

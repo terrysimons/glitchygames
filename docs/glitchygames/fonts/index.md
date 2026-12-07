@@ -65,7 +65,14 @@ read again in that engine context.
 | --- | --- |
 | unset | The platform cache folder, beside the sound cache |
 | a path | That folder |
-| empty | No disk cache: the bundled file is read in place (the test harness sets this) |
+| empty | No disk cache: the bundled file is read in place (the test harness sets this when the tests' font cache was not filled) |
+
+`GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` names a folder nothing is written under or removed from,
+read at call time (unset or empty: none). A root that is that folder, or inside it, is read-only:
+a face with a bundled file is read from the package in place, and a face without one from the
+root; every store, fill and clear there is refused (`FontCacheReadOnlyError`; the fill and clear
+tools exit `OPTIONS_REFUSED`), and the loading screen fetches nothing into it. A root beside it is
+written as usual. The test harness sets it to the tests' filled font cache (below).
 
 `GLITCHYGAMES_FONT_DOWNLOADS` is the switch for fetching fonts over the network, read at call time
 by `reason_font_downloads_are_off()` (`src/glitchygames/fonts/downloads.py`), the one gate every
@@ -102,6 +109,33 @@ With `GLITCHYGAMES_FONT_CACHE_ROOT` empty each cache tool exits `OPTIONS_REFUSED
 starts. A fetch-only face is filled only when `--accept-terms FACE_ID` (given once per face) names
 it; a face already cached counts as kept. Each font fill could not make ready is named on its own
 line, and the fill exits `SERVICE_UNAVAILABLE`.
+
+### The font cache in the tests and CI
+
+Games never use the network in tests. Before the tests, `glitchygames font-cache-fill` fills
+`.cache/font-cache` in the repository (ignored by git): the project's games' declared fonts, the
+core faces and every font the goldens and bundled demos record. It is the only step that uses the
+network, and it is idempotent, so a filled folder downloads only what a catalog change added.
+
+- `nox -s font-cache` runs the fill alone: run it once before a plain `pytest`.
+- `nox -s test`, the pre-push gate's `test-random` and `compare-drivers`, and `performance-test`
+  run it first. A failed fill (offline) still runs the tests, then fails the session naming it.
+- `replay-metrics`, `measure-staged` (and so `measure-on-raspberry-pi`) and a measuring
+  `docs-deploy` run it before measuring, into the root the measurement reads (a replay never
+  downloads).
+- CircleCI restores the folder before each test job's tests and saves it after
+  (`restore-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`), keyed on every
+  font catalog's committed blob, falling back to the last key; the Raspberry Pi jobs keep no
+  CircleCI cache and fill on the host.
+
+The test harness then points `GLITCHYGAMES_FONT_CACHE_ROOT` and
+`GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` at the folder, with `GLITCHYGAMES_FONT_DOWNLOADS=never`:
+a cached face resolves from it, no test can write it (a test that stores a font uses a root in
+its own `tmp_path`), and no test can download. Without the folder the root is empty, and a test
+needing a downloaded face (the `filled_font_cache` fixture) fails naming `font-cache-fill`. The
+rules are `tests/filled_font_cache.py`'s docstring. The sound cache's disk layer is the
+counterpart: the harness turns it off, and a test wanting it uses `disk_sound_cache`
+([Sound](../../architecture/sound.md)).
 
 ## The loading screen
 

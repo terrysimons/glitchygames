@@ -10,9 +10,10 @@ Rules:
 
 1. No session (None, and so no loop and no client) when nothing is missing, when
    ``downloads.reason_font_downloads_are_off()`` gives a reason (logged once at INFO), or when the
-   font cache is disabled (each missing font logged unavailable once at INFO, as nothing could
-   be stored). Failures are INFO, never WARNING: the loader reports the outcome (decision 15's
-   report under ``--missing-fonts error``, the fallback chain's one WARNING per face under
+   font cache cannot store (disabled, or read-only: ``font_cache.reason_the_cache_cannot_store``;
+   each missing font logged unavailable once at INFO, as nothing could be stored). Failures are
+   INFO, never WARNING: the loader reports the outcome (decision 15's report under
+   ``--missing-fonts error``, the fallback chain's one WARNING per face under
    ``fallback``), so no face is warned about twice.
 2. A session fetches, for each request, its font file unless a valid copy is already in the
    cache (the file a fill just copied from its bundled source, or one a lookup cached), and every
@@ -92,8 +93,8 @@ from glitchygames.fonts.fetch import (
     font_client,
 )
 from glitchygames.fonts.font_cache import (
-    FONT_CACHE_ROOT_VARIABLE,
     cached_font_path,
+    reason_the_cache_cannot_store,
     store_fetched,
     verified_content,
 )
@@ -555,7 +556,8 @@ def prepared_font_session(
         root: The font cache root (``font_cache.font_cache_root``), or None when it is disabled.
 
     Returns:
-        FontDownloadSession | None: A session that has opened nothing yet, or None.
+        FontDownloadSession | None: A session that has opened nothing yet, or None (also for a
+            root that cannot store: disabled or read-only).
     """
     if not requests:
         return None
@@ -567,13 +569,13 @@ def prepared_font_session(
             ', '.join(repr(request.entry.id) for request in requests),
         )
         return None
-    if root is None:
+    cannot_store = reason_the_cache_cannot_store(root=root)
+    if root is None or cannot_store is not None:
         for request in requests:
             log.info(
-                'Font %r is unavailable: the font cache is disabled (%s is empty), so it cannot '
-                'be downloaded',
+                'Font %r is unavailable: %s, so it cannot be downloaded',
                 request.entry.id,
-                FONT_CACHE_ROOT_VARIABLE,
+                cannot_store,
             )
         return None
     return FontDownloadSession(requests=requests, root=root, client_factory=font_client)

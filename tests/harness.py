@@ -31,10 +31,23 @@ os.environ.pop('GLITCHYGAMES_AI_USER_ROOT', None)
 # disk_sound_cache fixture (tests/disk_sound_cache.py), which points it at the test's own folder
 os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 
-# Likewise no test writes to the user's font cache folder: an empty root means no disk cache, so a
-# font is read from its bundled file (glitchygames/fonts/font_cache.py, rule 2). Set, not
-# defaulted, so a value exported in a developer's shell never reaches the suite
-os.environ['GLITCHYGAMES_FONT_CACHE_ROOT'] = ''
+# Likewise no test writes to the user's font cache folder. The suite reads the folder
+# `glitchygames font-cache-fill` filled before it (nox's test sessions run the fill first; `nox -s
+# font-cache` alone), read-only: GLITCHYGAMES_FONT_CACHE_ROOT and
+# GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT both name it, so a cached face resolves from it and every
+# write there is refused (glitchygames/fonts/font_cache.py, rule 11); a test that stores a font
+# uses a root of its own. Without the folder the root is empty (no disk cache: a bundled font is
+# read in place) and a test needing a downloaded face fails naming the fill (the filled_font_cache
+# fixture). Set, not defaulted, so a value exported in a developer's shell never reaches the
+# suite. The rules: tests/filled_font_cache.py, which imports nothing of the engine
+from tests.filled_font_cache import (  # isort: skip
+    FILLED_FONT_CACHE_FOLDER,
+    font_cache_environment,
+    require_filled_font_cache,
+)
+
+os.environ.pop('GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT', None)
+os.environ.update(font_cache_environment(folder=FILLED_FONT_CACHE_FOLDER))
 
 # No test downloads a font (a request to a third party), nor does a child of one: the variable is
 # inherited. Set, not defaulted, so nothing a developer's shell exports reaches the suite, as
@@ -865,6 +878,20 @@ def reset_engine_bookkeeping():
     default_context().reset_value(slot=SPRITE_COUNTERS_SLOT)
     default_context().reset_value(slot=GLOW_DECLARATIONS_SLOT)
     default_context().reset_value(slot=AMBIENT_DECLARATIONS_SLOT)
+
+
+@pytest.fixture
+def filled_font_cache() -> Path:
+    """The font cache ``font-cache-fill`` filled before the suite: the harness's root, read-only.
+
+    A test that needs a downloaded face asks for it; without the fill the test fails naming it,
+    never skips (tests/filled_font_cache.py, rule 3).
+
+    Returns:
+        The folder.
+
+    """
+    return require_filled_font_cache()
 
 
 @pytest.fixture

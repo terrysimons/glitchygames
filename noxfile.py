@@ -35,6 +35,16 @@ nox.options.default_venv_backend = 'uv'
 # The docs site's configuration, named on every mkdocs command line: mkdocs.yml is a link to it,
 # which Windows may check out as a one-line text file (tests/test_workspace_config.py)
 _DOCS_CONFIGURATION = 'zensical.yml'
+# The font cache the test sessions fill before their tests (_fill_font_cache) and the suite
+# reads, read-only (tests/filled_font_cache.py: decision 14 of
+# plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). Relative to the repository, where
+# nox runs; .cache is ignored by git. CircleCI keeps it between runs (continue_config.yml's
+# restore-font-cache-* and save-font-cache-*); tests/test_ci_config.py holds the three equal
+FILLED_FONT_CACHE_FOLDER = Path('.cache') / 'font-cache'
+_FONT_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_FONT_CACHE_ROOT'
+# The fill: with no game, every project game's declared fonts, the engine's core faces and every
+# font the goldens and bundled demos record (glitchygames/replay/tools/font_cache_tools.py)
+_FONT_CACHE_FILL = ('glitchygames', 'font-cache-fill')
 # The engine's pending ledger when [tool.glitchygames] names none (glitchygames/replay/tools/
 # settings.py: ProjectSettings.pending_ledger; tests/test_ci_config.py keeps the two equal)
 _DEFAULT_PENDING_LEDGER = '.glitchygames/pending-ledger.jsonl'
@@ -337,7 +347,9 @@ def lint_docs(session: nox.Session) -> None:
 _GIT_FETCH_STATUSES = [0, 1, 128]
 
 
-def _glitchygames(session: nox.Session, *arguments: str) -> None:
+def _glitchygames(
+    session: nox.Session, *arguments: str, environment: Mapping[str, str] | None = None
+) -> None:
     """Run the engine's ``glitchygames`` command in the project's environment (``uv run``).
 
     The measurement tools (``measure``, ``clear-published``: glitchygames/replay/tools/
@@ -348,7 +360,8 @@ def _glitchygames(session: nox.Session, *arguments: str) -> None:
     the bundled demos are found where the packages are installed (glitchygames/bundled_demos.py),
     so an editable install finds them in the repository and the ledger names them by their
     repository paths. The command runs in the repository, which it takes as the project
-    (its ``[tool.glitchygames]``: the games, the ledgers).
+    (its ``[tool.glitchygames]``: the games, the ledgers). ``environment`` adds variables (the
+    font cache fill's root).
     """
     session.run(
         'uv',
@@ -360,8 +373,83 @@ def _glitchygames(session: nox.Session, *arguments: str) -> None:
         external=True,
         # Unset (nox drops None): a session's own venv is not the project's, and uv would warn;
         # UV_NO_EDITABLE would make uv's sync of the project's environment build the packages
-        env={'VIRTUAL_ENV': None, 'UV_NO_EDITABLE': None},
+        env={'VIRTUAL_ENV': None, 'UV_NO_EDITABLE': None, **(environment or {})},
     )
+
+
+def _filled_font_cache_environment() -> dict[str, str]:
+    """Return the fill's environment for the tests' folder: its root, absolute.
+
+    Returns:
+        ``GLITCHYGAMES_FONT_CACHE_ROOT`` naming ``FILLED_FONT_CACHE_FOLDER``.
+
+    """
+    return {_FONT_CACHE_ROOT_VARIABLE: str(FILLED_FONT_CACHE_FOLDER.resolve())}
+
+
+def _fill_font_cache(session: nox.Session, *, runner: Sequence[str] = ()) -> bool:
+    """Fill the tests' font cache before a session's tests: the only step that uses the network.
+
+    ``glitchygames font-cache-fill`` into ``FILLED_FONT_CACHE_FOLDER``, which the suite then
+    reads, read-only, with downloads off (tests/filled_font_cache.py). It is idempotent: a file
+    already kept is not fetched again, so with CircleCI's restored folder (or a local one) it
+    downloads only what a catalog change added. A failure (offline, a host down) does not stop
+    the tests: the tests needing a face it could not fetch fail naming the fill, and the session
+    then fails, saying so (``_font_cache_fill_failure``).
+
+    Args:
+        session: The session.
+        runner: What runs a program in the session's environment: nothing for the session's own
+            venv (``test``, ``performance-test``), ``uv run ...`` for another (``test-random``'s
+            throwaway one). ``compare-drivers`` runs the project's (``_glitchygames``).
+
+    Returns:
+        Whether the fill succeeded.
+
+    """
+    try:
+        session.run(
+            *runner,
+            *_FONT_CACHE_FILL,
+            env=_filled_font_cache_environment(),
+            external=bool(runner),
+        )
+    except CommandFailed:
+        session.log(_font_cache_fill_failure())
+        return False
+    return True
+
+
+def _font_cache_fill_failure() -> str:
+    """Say that the tests' font cache fill failed, and what to run.
+
+    Returns:
+        The message.
+
+    """
+    return (
+        f'The font cache fill failed (glitchygames font-cache-fill into '
+        f'{FILLED_FONT_CACHE_FOLDER}; its output names each font and why): the tests needing '
+        'a font it could not fetch fail naming it. Connect and run nox -s font-cache'
+    )
+
+
+@nox.session(venv_backend='none', name='font-cache', default=False)
+def font_cache(session: nox.Session) -> None:
+    """Fill the font cache the tests read (``.cache/font-cache``): the test sessions' first step.
+
+    ``glitchygames font-cache-fill`` with no game: every project game's declared fonts, the
+    engine's core faces and every font the goldens and bundled demos record, into
+    ``FILLED_FONT_CACHE_FOLDER``, in the project's environment. Run it once before a plain
+    ``pytest``: the suite reads the folder read-only and never downloads, and a test needing a
+    face it lacks fails naming the fill (tests/filled_font_cache.py). Idempotent; the only step
+    that uses the network. ``nox -s test``, ``test-random``, ``compare-drivers`` and
+    ``performance-test`` run it first themselves.
+
+    Usage:
+        nox -s font-cache
+    """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:], environment=_filled_font_cache_environment())
 
 
 def _pending_ledger_path() -> Path:
@@ -410,7 +498,12 @@ def replay_metrics(session: nox.Session) -> None:
         nox -s replay-metrics -- --force         # Measure everything again
         nox -s replay-metrics -- --allow-dirty   # A trial on uncommitted changes (rows say so)
         nox -s replay-metrics -- --only muncher  # Only recordings whose path contains "muncher"
+
+    First ``glitchygames font-cache-fill`` (a replay never downloads: each font the recordings
+    name must be on disk), into the font cache root the measurement reads
+    (``GLITCHYGAMES_FONT_CACHE_ROOT`` as the caller has it; unset, the platform cache folder).
     """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:])
     _glitchygames(session, 'measure', *session.posargs)
 
 
@@ -441,11 +534,16 @@ def measure_staged(session: nox.Session) -> None:
     fails saying so, where a plain uv run would rewrite the lock, and pre-commit would then fail
     the hook for modifying files.
 
+    First ``glitchygames font-cache-fill``, into the root the measurement reads, as
+    ``replay-metrics`` does (the Raspberry Pi's measurement, ``measure-on-raspberry-pi``, runs this
+    session there, so it fills there too).
+
     Usage:
         git add ...                  # What the commit will hold
         nox -s measure-staged        # Measure it, unless this machine already has
         git commit
     """
+    _glitchygames(session, *_FONT_CACHE_FILL[1:])
     session.run(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays', external=True
     )
@@ -475,7 +573,8 @@ def docs_deploy(session: nox.Session) -> None:
 
     ``--no-measure`` skips the measurement (CircleCI's deploy after a merge to main: its machines
     vary, so their timings would be noise in the run ledger); the published ledger and any
-    pending rows are still merged and published.
+    pending rows are still merged and published. A measurement is preceded by
+    ``glitchygames font-cache-fill``, as in ``replay-metrics``.
 
     Usage:
         nox -s docs-deploy                  # Measure, build (graphs included) and push gh-pages
@@ -503,6 +602,8 @@ def docs_deploy(session: nox.Session) -> None:
         success_codes=_GIT_FETCH_STATUSES if build_only else [0],
     )
     if measure:
+        # A replay never downloads: fill first, into the root the measurement reads
+        _glitchygames(session, *_FONT_CACHE_FILL[1:])
         _glitchygames(session, 'measure', '--skip-dirty')
     if build_only:
         # A local build builds no games itself (scripts/mkdocs_hooks.py): build them here, so
@@ -844,6 +945,10 @@ def test(session: nox.Session) -> None:
     CircleCI both come from the workspace, job and machine, so a rerun repeats them); a number,
     that seed's shuffle. The order is logged before the run and after a failure, and written to
     test-results/test-order.txt.
+
+    First the font cache fill (``_fill_font_cache``), in this session's environment: the tests
+    read the folder it fills and never download. A failed fill still runs the tests, then fails
+    the session naming it.
     """
     # The installed copy is built (not editable), so it has no git checkout: the stamp gives it
     # HEAD's commit, which the replay-metrics tests' child rebaselines record and compare. It is
@@ -851,6 +956,7 @@ def test(session: nox.Session) -> None:
     # loses its stamp to this session's removal nor packages this one (BUGS.md #224.47)
     _install_from_lockfile(session)
     _stamp_installed_engine(session)
+    filled = _fill_font_cache(session)
 
     # The SDL drivers are left to the suite (tests/sdl_defaults.py defaults both to dummy, and
     # outside CI tests/driver_comparison.py also runs the native driver and compares the
@@ -920,6 +1026,8 @@ def test(session: nox.Session) -> None:
         failed = True
     if failed:
         session.error(f'The tests failed. {description}')
+    if not filled:
+        session.error(_font_cache_fill_failure())
 
 
 # The test files that read Markdown (each names a Markdown file in its code), which a docs-only
@@ -1271,12 +1379,16 @@ def test_random(session: nox.Session) -> None:
     minutes, not a full CI run. A failure names its seed and the command that replays
     that order in one process (``-n 0``: across workers the seed fixes the order but not which
     worker runs which test).
+
+    First the font cache fill (``_fill_font_cache``), in the run's throwaway environment, as the
+    test session's; a failed fill fails the run after its tests, naming it.
     """
     if session.posargs:
         seed = int(session.posargs[0])
     else:
         seed = secrets.randbelow(RANDOM_ORDER_SEED_LIMIT)
     environment = (*SHUFFLED_RUN_ENVIRONMENT, SHUFFLED_RUN_PYTHON)
+    filled = _fill_font_cache(session, runner=environment)
     shuffled = (
         *environment,
         'pytest',
@@ -1334,6 +1446,8 @@ def test_random(session: nox.Session) -> None:
             f'nox -s test-random -- {seed}). SKIP=test-random git push skips the check; file '
             f'what it found in BUGS.md'
         )
+    if not filled:
+        session.error(_font_cache_fill_failure())
 
 
 # The Linux X11 test image and the X server it draws on (XQuartz's display :0, over TCP)
@@ -2729,7 +2843,8 @@ def compare_drivers(session: nox.Session) -> None:
     `test-linux-x11` does. Other arguments after `--` select tests, e.g. `nox -s
     compare-drivers -- tests/scenes`. The host runs use the project's own environment (`uv
     run`), as a developer's `uv run pytest` does; each names its driver, so none starts a
-    comparison of its own.
+    comparison of its own. The font cache fill (`nox -s font-cache`) runs first, in that
+    environment.
     """
     options = _compare_drivers_arguments(session)
     if options.skip_when_frames_cannot_change:
@@ -2737,6 +2852,9 @@ def compare_drivers(session: nox.Session) -> None:
         if reason is not None:
             session.log(reason)
             return
+    # The runs read the font cache the fill makes (tests/filled_font_cache.py), in the project's
+    # environment as they run; a failed fill stops the comparison, as a run would fail on it
+    _glitchygames(session, *_FONT_CACHE_FILL[1:], environment=_filled_font_cache_environment())
     output = _COMPARE_DRIVERS_OUTPUT
     with _only_comparison(session, lock_path=_COMPARE_DRIVERS_LOCK):
         _set_aside_previous_comparison(output=output, previous=_COMPARE_DRIVERS_PREVIOUS)
@@ -3033,8 +3151,12 @@ def performance_test(session: nox.Session) -> None:
     The results table goes to the log only. ``--benchmark-save`` wrote a run into the tracked
     ``.benchmarks/`` on every run, which nothing reads (plans/2026-11-04-performance-page-
     comparison.md, Step 3; the owner, 2026-11-23: no file a benchmark writes may get committed).
+    The font cache fill comes first (``_fill_font_cache``): the benchmarks run under the harness,
+    which reads the folder it fills.
     """
     _install_from_lockfile(session)
+    if not _fill_font_cache(session):
+        session.error(_font_cache_fill_failure())
 
     # Override addopts to avoid conflict with --cov flags from pyproject.toml. Its import mode
     # stays: pytest's default one changes sys.path as a tests package is entered

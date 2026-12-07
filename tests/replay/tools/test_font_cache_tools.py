@@ -34,7 +34,12 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import FontClient, font_client
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path, ensure_cached
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
+    FONT_CACHE_ROOT_VARIABLE,
+    cached_font_path,
+    ensure_cached,
+)
 from glitchygames.fonts.loader import CONSENT_FILE_NAME
 from glitchygames.fonts.resolver import game_catalog
 from glitchygames.replay.tools import command, font_cache_tools
@@ -481,6 +486,45 @@ def test_clear_removes_every_cache_file_and_keeps_the_consent_and_the_root(cache
     assert capsys.readouterr().out.startswith('removed 2 font cache files (')
     assert cached_faces(cache_root) == set()
     assert consent.is_file()
+
+
+# The cache tools that write (rule 1): refused on a read-only root; the others only read it
+WRITING_CACHE_COMMANDS = ('font-cache-clear', 'font-cache-fill')
+READING_CACHE_COMMANDS = ('font-cache-list', 'font-cache-verify')
+
+
+@pytest.mark.parametrize('tool', WRITING_CACHE_COMMANDS)
+@pytest.mark.parametrize('games', [[], ['--game', 'not-installed']], ids=['no game', 'a game'])
+def test_every_writing_cache_command_on_a_read_only_root_is_refused(
+    tool, games, cache_root, monkeypatch, capsys
+):
+    """The tests' filled cache is read-only (tests/filled_font_cache.py): no clear, no fill.
+
+    Refused up front, naming the variable, before any game starts, and nothing is removed.
+    """
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    cached = cache_engine_face(root=cache_root, font_id='vera')
+    monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, str(cache_root))
+
+    status = command.main([tool, *games])
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    errors = capsys.readouterr().err
+    assert FONT_CACHE_READ_ONLY_ROOT_VARIABLE in errors
+    assert 'not-installed' not in errors  # no game was looked up
+    assert cached.is_file()
+
+
+@pytest.mark.parametrize('tool', READING_CACHE_COMMANDS)
+def test_the_reading_cache_commands_read_a_read_only_root(tool, cache_root, monkeypatch, capsys):
+    """Listing and verifying write nothing, so a read-only root is theirs to read."""
+    cache_engine_face(root=cache_root, font_id='vera')
+    monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, str(cache_root))
+
+    status = command.main([tool])
+
+    assert status == ExitCode.SUCCESS
+    assert capsys.readouterr().out
 
 
 @pytest.mark.parametrize('tool', CACHE_COMMANDS)

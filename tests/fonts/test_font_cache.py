@@ -26,16 +26,20 @@ from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsD
 from glitchygames.fonts.fetch import NO_REMOTE_SOURCE, FontClient, font_client
 from glitchygames.fonts.font_cache import (
     FILL_PAUSE_SECONDS,
+    FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
     CorruptBundledFontError,
     FetchedContentMismatchError,
     FontCacheDisabledError,
+    FontCacheReadOnlyError,
     cached_font_path,
     clear,
     ensure_cached,
     fill,
     font_cache_root,
     inventory,
+    read_only_root,
+    reason_the_cache_cannot_store,
     store_fetched,
     verify,
     write_text_atomically,
@@ -96,11 +100,6 @@ def test_cache_root_set_is_that_path(monkeypatch: pytest.MonkeyPatch, tmp_path: 
 def test_cache_root_empty_is_no_disk_cache(monkeypatch: pytest.MonkeyPatch):
     """An empty value turns the disk cache off."""
     monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
-    assert font_cache_root() is None
-
-
-def test_the_harness_leaves_the_font_cache_off():
-    """The suite never writes to a user's cache folder."""
     assert font_cache_root() is None
 
 
@@ -1079,3 +1078,235 @@ def test_fill_writes_only_under_the_root(tmp_path: Path, monkeypatch: pytest.Mon
     written = {path for path in tmp_path.rglob('*') if path.is_file()} - outside_before
     assert written
     assert all(path.is_relative_to(root) for path in written)
+
+
+# --- rule 11: a read-only root
+
+
+def _read_only(*, monkeypatch: pytest.MonkeyPatch, folder: Path) -> Path:
+    """Name a folder the read-only root; the folder is made.
+
+    Returns:
+        The folder.
+    """
+    folder.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, str(folder))
+    return folder
+
+
+def _every_file(folder: Path) -> list[Path]:
+    return sorted(path for path in folder.rglob('*') if path.is_file())
+
+
+@pytest.mark.parametrize('configured', [None, ''], ids=['unset', 'empty'])
+def test_no_read_only_root_unless_one_is_named(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, configured: str | None
+):
+    """Unset or empty: no folder is read-only, and a root stores."""
+    if configured is None:
+        monkeypatch.delenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, raising=False)
+    else:
+        monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, configured)
+
+    assert read_only_root() is None
+    assert reason_the_cache_cannot_store(root=tmp_path) is None
+
+
+def test_the_read_only_root_and_every_folder_in_it_cannot_store(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """The named folder and any root inside it are read-only; a folder beside it is not."""
+    folder = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+
+    assert read_only_root() == folder
+    for root in (folder, folder / 'inner', tmp_path / 'filled' / '..' / 'filled'):
+        reason = reason_the_cache_cannot_store(root=root)
+        assert reason is not None
+        assert FONT_CACHE_READ_ONLY_ROOT_VARIABLE in reason
+    assert reason_the_cache_cannot_store(root=tmp_path / 'filled-too') is None
+    assert reason_the_cache_cannot_store(root=tmp_path) is None
+
+
+def test_a_disabled_cache_cannot_store_either():
+    """No root: the reason names the empty root variable."""
+    reason = reason_the_cache_cannot_store(root=None)
+
+    assert reason is not None
+    assert FONT_CACHE_ROOT_VARIABLE in reason
+
+
+def test_a_read_only_root_reads_the_copy_of_a_face_with_no_bundled_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A downloaded face (no bundled source) already in the read-only root is what a lookup gets."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    root = tmp_path / 'filled'
+    stored = store_fetched(
+        root=root, entry=request.entry, file=request.file, content=STAND_IN_FONT_CONTENT
+    )
+    _read_only(monkeypatch=monkeypatch, folder=root)
+
+    found = ensure_cached(
+        catalog=request.catalog, entry=request.entry, file=request.file, root=root
+    )
+
+    assert found == stored
+
+
+def test_a_read_only_root_without_the_downloaded_face_has_no_path(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """No bundled source and no copy: no path (the face is missing), and nothing written."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    root = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+
+    found = ensure_cached(
+        catalog=request.catalog, entry=request.entry, file=request.file, root=root
+    )
+
+    assert found is None
+    assert _every_file(root) == []
+
+
+def test_a_read_only_root_reads_a_bundled_face_in_place_though_it_holds_a_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A bundled face reads the package's file whether the root is read-only or absent."""
+    catalog, entry, file = _vera()
+    root = tmp_path / 'filled'
+    _cached(catalog=catalog, entry=entry, file=file, root=root)
+    _read_only(monkeypatch=monkeypatch, folder=root)
+
+    assert ensure_cached(catalog=catalog, entry=entry, file=file, root=root) == _bundled(
+        catalog=catalog, file=file
+    )
+
+
+def test_a_read_only_root_still_refuses_a_damaged_bundled_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Rule 3 holds: a bundled file of another hash raises, though the root holds a good copy."""
+    catalog, entry, file = _vera()
+    root = tmp_path / 'filled'
+    _cached(catalog=catalog, entry=entry, file=file, root=root)
+    altered_catalog = engine_catalog_with_only_an_altered_vera(folder=tmp_path / 'altered')
+    altered_entry = required(altered_catalog.entry(font_id='vera'), what='vera')
+    _read_only(monkeypatch=monkeypatch, folder=root)
+
+    with pytest.raises(CorruptBundledFontError):
+        ensure_cached(
+            catalog=altered_catalog, entry=altered_entry, file=altered_entry.files[0], root=root
+        )
+
+
+def test_a_damaged_copy_in_a_read_only_root_is_left_and_the_bundled_file_read(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Rule 3's repair is a write: under a read-only root the bundled file is read instead."""
+    catalog, entry, file = _vera()
+    root = tmp_path / 'filled'
+    cached = _cached(catalog=catalog, entry=entry, file=file, root=root)
+    _flip_one_byte(path=cached)
+    damaged = cached.read_bytes()
+    _read_only(monkeypatch=monkeypatch, folder=root)
+
+    assert ensure_cached(catalog=catalog, entry=entry, file=file, root=root) == _bundled(
+        catalog=catalog, file=file
+    )
+    assert cached.read_bytes() == damaged
+
+
+def test_storing_a_fetched_file_in_a_read_only_root_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A store names the read-only variable, writes nothing, and is an OSError to its callers."""
+    catalog, entry, file = _vera()
+    root = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+
+    with pytest.raises(FontCacheReadOnlyError, match=FONT_CACHE_READ_ONLY_ROOT_VARIABLE):
+        store_fetched(root=root, entry=entry, file=file, content=content)
+
+    assert issubclass(FontCacheReadOnlyError, OSError)
+    assert _every_file(root) == []
+
+
+def test_storing_an_artifact_in_a_read_only_root_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A fetched license artifact is refused as a font file is."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    (artifact,) = (item for item in request.entry.required_artifacts if item.is_fetched)
+    root = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+
+    with pytest.raises(FontCacheReadOnlyError):
+        store_artifact(root=root, entry=request.entry, artifact=artifact, content=b'notice')
+
+    assert _every_file(root) == []
+
+
+def test_every_write_under_a_read_only_root_is_refused_where_it_is_made(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """Invariant: the one write (rule 4) refuses any path under the read-only root.
+
+    The consent file's write is the cache's only other write, and goes through it too.
+    """
+    root = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+
+    with pytest.raises(FontCacheReadOnlyError):
+        write_text_atomically(destination=root / 'fonts' / CONSENT_FILE_NAME, text='never_ask = []')
+    with pytest.raises(FontCacheReadOnlyError):
+        write_verified(
+            destination=root / 'anywhere' / 'file.bin',
+            content=b'bytes',
+            sha256=_sha256_of(b'bytes'),
+            purpose='a test file',
+        )
+
+    assert _every_file(root) == []
+
+
+def test_a_root_of_the_tests_own_beside_a_read_only_one_stores(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A test that stores a font uses its own root, which the read-only root does not cover."""
+    catalog, entry, file = _vera()
+    _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+    own_root = tmp_path / 'own'
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+
+    stored = store_fetched(root=own_root, entry=entry, file=file, content=content)
+
+    assert stored.read_bytes() == content
+
+
+def test_fill_into_a_read_only_root_is_refused_before_anything(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A fill has nowhere to write: refused before a copy or a client."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path, sources_kept='bundled-and-remote')
+    clients = _CountedClients(hosts=_served_hosts(request=request))
+    root = _read_only(monkeypatch=monkeypatch, folder=tmp_path / 'filled')
+
+    with pytest.raises(FontCacheReadOnlyError, match=FONT_CACHE_READ_ONLY_ROOT_VARIABLE):
+        fill(root=root, requests=(request,), client_factory=clients)
+
+    assert clients.made == 0
+    assert _every_file(root) == []
+
+
+def test_clear_of_a_read_only_root_is_refused_and_removes_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A clear removes files: under a read-only root, none."""
+    catalog, entry, file = _vera()
+    root = tmp_path / 'filled'
+    cached = _cached(catalog=catalog, entry=entry, file=file, root=root)
+    _read_only(monkeypatch=monkeypatch, folder=root)
+
+    with pytest.raises(FontCacheReadOnlyError):
+        clear(root=root)
+
+    assert _every_file(root) == [cached]

@@ -27,12 +27,13 @@ Rules:
    Where no one can be asked, a fetch-only face is not fetched, and is missing (rule 5).
    Redistributable faces are fetched without asking.
 3. A session (``session.prepared_font_session``) exists only when downloads are allowed and the
-   cache is enabled (``loading_screen_needed``); ``FontLoader`` then runs one loader frame at a
-   time: pump the events, step the session ``LOADER_STEP_SECONDS``, draw the progress line, and
-   on the blocking path sleep what is left of ``LOADER_FRAME_SECONDS`` through
-   glitchygames/clock.py. It ends when the session is ``done`` (never on the bytes reaching their
-   total), on Esc (the downloads are cancelled; nothing unfinished is stored), or on a window
-   close (the run then ends normally without building the game, as a quit would end it).
+   cache can store (enabled and not read-only: ``loading_screen_needed``); ``FontLoader`` then
+   runs one loader frame at a time: pump the events, step the session ``LOADER_STEP_SECONDS``,
+   draw the progress line, and on the blocking path sleep what is left of
+   ``LOADER_FRAME_SECONDS`` through glitchygames/clock.py. It ends when the session is ``done``
+   (never on the bytes reaching their total), on Esc (the downloads are cancelled; nothing
+   unfinished is stored), or on a window close (the run then ends normally without building the
+   game, as a quit would end it).
 4. On the browser's path (``prepare_fonts_async``, under ``GameHost.run_async``: decision 11) the
    session runs on the running loop (``start_on_running_loop``) and every loader frame is one
    awaited tick that also steps it, which is what enforces each download's deadline there. The
@@ -80,9 +81,9 @@ from glitchygames.fonts.catalog import BundledSource, download_url
 from glitchygames.fonts.downloads import reason_font_downloads_are_off
 from glitchygames.fonts.fetch import FetchFailure
 from glitchygames.fonts.font_cache import (
-    FONT_CACHE_ROOT_VARIABLE,
     FONTS_FOLDER,
     font_cache_root,
+    reason_the_cache_cannot_store,
     write_text_atomically,
 )
 from glitchygames.fonts.font_manager import bundled_font_path
@@ -312,9 +313,7 @@ def _reason_there_is_no_session(*, requests: Sequence[FontRequest]) -> str | Non
     off_reason = reason_font_downloads_are_off()
     if off_reason is not None:
         return f'font downloads are off ({off_reason})'
-    if font_cache_root() is None:
-        return f'the font cache is disabled ({FONT_CACHE_ROOT_VARIABLE} is empty)'
-    return None
+    return reason_the_cache_cannot_store(root=font_cache_root())
 
 
 def loading_screen_needed(*, requests: Sequence[FontRequest]) -> bool:
@@ -324,7 +323,7 @@ def loading_screen_needed(*, requests: Sequence[FontRequest]) -> bool:
         requests: The missing fonts to fetch.
 
     Returns:
-        False for an empty plan, downloads off, or a disabled cache; else True.
+        False for an empty plan, downloads off, or a disabled or read-only cache; else True.
     """
     return _reason_there_is_no_session(requests=requests) is None
 
