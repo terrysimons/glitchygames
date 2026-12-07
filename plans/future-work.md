@@ -2910,10 +2910,23 @@ The sliders are read plainly (`SliderManager.slider_for_channel` replaces the lo
 `FileIOEditorContext` declare the canvas `| None` and are read plainly; the file I/O manager loads
 into the editor's canvas (typed `FileIOCanvas`) instead of scanning the scene's sprites for one. One
 probe hid a bug: a slider text box showed its hover border only the first time
-(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). To do: the controller
-handler's joystick fallback (`event.joy`, `_read_joystick_trigger_values`; the owner said remove it
-after thorough tests of both SDL layers, 2026-12-07; the layering findings are in the sweep's report),
-then the package-wide guard in place of the lookup-by-name guard. The 78 private `_animations` reads
+(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). **The controller layers, done**
+(2026-12-07, branch `feature/bitmappy-controller-layers`, the owner's root fix): Bitmappy reads only
+mapped game controllers, from the engine's device list (`Scene.input_devices`), each on its own
+controller layer (triggers from the event and the snapshot's `controller_axis`, buttons from
+`controller_button`); an unmapped device or a fifth controller takes no slot (logged once); slots
+are the lowest free 0..3. The joystick fallback is gone (`event.joy`, the joystick trigger reader,
+the joystick A/B actions), and with it the last `hasattr` and the `getattr` in `controllers/`, so
+the package-wide `hasattr` guard replaces the lookup-by-name guard, and every module but three
+(`ai_worker`, `film_strip`, `film_strip_animation`: debug logs of engine sprites and a third-party
+error's field, still to sweep) is held free of `getattr`. Tests drive both SDL layers through the
+engine on stand-in devices (`running_editor_with_devices`; the golden harness's `golden_game` takes
+`input_mode` and `stand_in_devices`, `PostedPolledInput` follows controller-layer events, a lone
+stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
+scripted-session snapshots and the lone stand-in pad. Still open: the manager's one-second scan
+throttle stays (its reason, opening every joystick each frame, is gone, but hand-seeded tests lean
+on it); one posted event moving both layers of a stand-in waits for the hardware check of real
+rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
 in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
 owner, unchanged. The record below is the to-do as it stood.
 

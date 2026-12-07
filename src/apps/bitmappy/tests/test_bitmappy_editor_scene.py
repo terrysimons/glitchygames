@@ -4516,185 +4516,28 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert _debug_box_screen_digest(editor) != before
 
 
-# How Bitmappy's code names the editor where it looks an attribute up by string
-EDITOR_NAMED_AS = (
-    r'self\.editor|self\.handler\.editor|self\.widget\.parent_scene'
-    r'|self\.canvas_sprite\.parent_scene|self\.parent_scene|editor|parent_scene|scene'
-)
-ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    rf"(?:hasattr|getattr)\(\s*(?:{EDITOR_NAMED_AS})\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
-# The same on the controller handler: its delegates name it self.handler
-HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    r"(?:hasattr|getattr)\(\s*self\.handler\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
-# The handler's own module names it self
-HANDLER_MODULE = 'controllers/event_handler.py'
-OWN_ATTRIBUTE_LOOKED_UP_BY_NAME = re.compile(
-    r"(?:hasattr|getattr)\(\s*self\s*,\s*'([A-Za-z_][A-Za-z0-9_]*)'"
-)
-
-
-def _attributes_looked_up_by_name(
-    *, pattern: re.Pattern[str], own_module_pattern: re.Pattern[str] | None = None
-) -> dict[str, list[str]]:
-    """Each attribute name Bitmappy's source looks up by string, as ``pattern`` names the object.
-
-    Args:
-        pattern: Matches a lookup on the object, the name in its group.
-        own_module_pattern: Matches a lookup on ``self`` in the object's own module, if any.
-
-    Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
-
-    """
-    package = Path(bitmappy.__file__).parent
-    found: dict[str, list[str]] = {}
-    for source in sorted(package.rglob('*.py')):
-        patterns = [pattern]
-        if own_module_pattern is not None and source.relative_to(package).as_posix() == (
-            HANDLER_MODULE
-        ):
-            patterns.append(own_module_pattern)
-        for number, line in enumerate(source.read_text(encoding='utf-8').splitlines(), start=1):
-            for each_pattern in patterns:
-                for name in each_pattern.findall(line):
-                    found.setdefault(name, []).append(f'{source.name}:{number}')
-    return found
-
-
-def _editor_attributes_looked_up_by_name() -> dict[str, list[str]]:
-    """Each attribute name Bitmappy's source looks up on the editor by string, with its places.
-
-    Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
-
-    """
-    return _attributes_looked_up_by_name(pattern=ATTRIBUTE_LOOKED_UP_BY_NAME)
-
-
-def _handler_attributes_looked_up_by_name() -> dict[str, list[str]]:
-    """Each attribute name looked up on the controller handler by string, with its places.
-
-    Returns:
-        dict[str, list[str]]: Name to its 'file:line' places.
-
-    """
-    return _attributes_looked_up_by_name(
-        pattern=HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME,
-        own_module_pattern=OWN_ATTRIBUTE_LOOKED_UP_BY_NAME,
-    )
-
-
-class TestEveryEditorAttributeLookedUpByNameExists:
-    """What Bitmappy's code looks up on the editor by name, the real editor has.
-
-    The class of bug: state looked for on the editor that lives elsewhere, so the lookup is
-    always false and the branch never runs (controller_drags, on the controller handler, made a
-    controller drag two undo steps; BUGS.md #178 item 22, applying_undo_redo on the handler).
-    A test's stand-in editor given the attribute hides it; the real editor shows it.
-    """
-
-    def test_the_scan_finds_a_lookup_and_none_is_left(self):
-        """The pattern matches both forms, and the source has no editor lookup by name left.
-
-        The hasattr sweep's batch 3 removed the last ones (ai_manager, file_io and the
-        controller handler's undo tracking), so the pattern is proved on the two forms; this
-        guard is replaced by the package-wide sweep guard once the sweep is finished.
-        """
-        assert ATTRIBUTE_LOOKED_UP_BY_NAME.findall("hasattr(self.editor, 'canvas')") == ['canvas']
-        assert ATTRIBUTE_LOOKED_UP_BY_NAME.findall("getattr(editor, 'debug_text', None)") == [
-            'debug_text'
-        ]
-        assert _editor_attributes_looked_up_by_name() == {}
-
-    def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
-        missing = {
-            name: places
-            for name, places in _editor_attributes_looked_up_by_name().items()
-            if not hasattr(bitmap_editor, name)
-        }
-
-        assert missing == {}
-
-    def test_the_handler_scan_finds_a_lookup_in_either_form(self):
-        """The handler patterns match both forms (a pattern matching nothing would pass anything).
-
-        The hasattr sweep's batch 2 removed the last handler lookups (in
-        controllers/canvas_operations.py), so the source has none left to prove the scan on: the
-        patterns are proved on the two forms instead, and the next test still catches a lookup
-        written later.
-        """
-        assert HANDLER_ATTRIBUTE_LOOKED_UP_BY_NAME.findall(
-            "if hasattr(self.handler, 'controller_drags'):"
-        ) == ['controller_drags']
-        assert OWN_ATTRIBUTE_LOOKED_UP_BY_NAME.findall(
-            "getattr(self, 'canvas_continuous_movements', {})"
-        ) == ['canvas_continuous_movements']
-        assert _handler_attributes_looked_up_by_name() == {}
-
-    def test_the_controller_handler_has_every_attribute_looked_up(self, bitmap_editor):
-        """What the code looks up on the controller handler by name, the real handler has.
-
-        The selection lives on the editor: a debug log read the handler's selected_animation and
-        selected_frame by name, so it always logged their default, 'None'.
-        """
-        handler = bitmap_editor.controller_handler
-        missing = {
-            name: places
-            for name, places in _handler_attributes_looked_up_by_name().items()
-            if not hasattr(handler, name)
-        }
-
-        assert missing == {}
-
-
-# The modules the hasattr sweep has finished (plans/future-work.md, Bitmappy's hasattr calls):
-# each batch adds its modules, and the last batch replaces the list with the whole package
-MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
+# The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled
+# attribute in the hasattr sweep's batch 1). Their getattr calls read no Bitmappy state: debug
+# logs of engine sprites' animation state (film_strip, film_strip_animation) and a third-party
+# error's optional status_code (ai_worker). Every other module, and every new one, is held free of
+# getattr; plans/future-work.md tracks these three.
+MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS = frozenset({
+    'ai_worker.py',
     'film_strip.py',
     'film_strip_animation.py',
-    'film_strip_coordinator.py',
-    'film_strip_events.py',
-    'film_strip_layout.py',
-    'film_strip_rendering.py',
-    'film_strip_sprite.py',
-    'controllers/film_strip_operations.py',
-    'animated_canvas.py',
-    'canvas_interfaces.py',
-    'editor.py',
-    'editor_setup.py',
-    'controllers/canvas_operations.py',
-    'frame_operations.py',
-    'history/commands.py',
-    'controllers/strategies.py',
-    'slider_manager.py',
-    'controllers/slider_operations.py',
-    'controllers/visual_indicators.py',
-    'ai_manager.py',
-    'file_io.py',
-    'sprite_inspection.py',
-)
+})
 ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
-# Of those, the modules also free of getattr (the same probe with a default, which hid a
-# misspelled attribute in batch 1); batch 1's film strip modules still read engine sprites so
-MODULES_SWEPT_OF_NAMED_LOOKUPS = (
-    'animated_canvas.py',
-    'canvas_interfaces.py',
-    'editor.py',
-    'editor_setup.py',
-    'controllers/canvas_operations.py',
-    'frame_operations.py',
-    'history/commands.py',
-    'controllers/strategies.py',
-    'slider_manager.py',
-    'controllers/slider_operations.py',
-    'controllers/visual_indicators.py',
-    'ai_manager.py',
-    'file_io.py',
-    'sprite_inspection.py',
-)
 NAMED_LOOKUP = re.compile(r'\bgetattr\(')
+
+
+def _package_modules(package: Path) -> tuple[str, ...]:
+    """Every Python module of the package, as a path relative to it, in order.
+
+    Returns:
+        tuple[str, ...]: The modules.
+
+    """
+    return tuple(sorted(source.relative_to(package).as_posix() for source in package.rglob('*.py')))
 
 
 def _attribute_probes(
@@ -4717,17 +4560,22 @@ def _attribute_probes(
 
 
 class TestSweptModulesProbeNoAttributes:
-    """A module the hasattr sweep finished stays free of hasattr.
+    """Bitmappy's source is free of hasattr, package-wide (the hasattr sweep is finished).
 
     The class of bug: code probing for an attribute of its own app that should simply exist,
-    so a renamed or misspelled attribute reads as absent and the branch silently never runs.
-    Its attributes are declared (None or empty until set) and read plainly instead.
+    so a renamed or misspelled attribute reads as absent and the branch silently never runs
+    (state looked for on the editor that lived on the controller handler made a controller drag
+    two undo steps: BUGS.md #178 item 22). Its attributes are declared (None or empty until
+    set) and read plainly instead. This replaces the guard on attributes looked up on the
+    editor and the controller handler by name, which the sweep made redundant.
     """
 
-    def test_swept_modules_have_no_hasattr(self):
+    def test_no_bitmappy_module_has_hasattr(self):
         package = Path(bitmappy.__file__).parent
+        modules = _package_modules(package)
 
-        assert _attribute_probes(package=package, modules=MODULES_SWEPT_OF_ATTRIBUTE_PROBES) == []
+        assert 'controllers/event_handler.py' in modules
+        assert _attribute_probes(package=package, modules=modules) == []
 
     def test_a_planted_hasattr_is_found(self, tmp_path):
         """The scan finds a probe (a pattern that matched nothing would pass anything)."""
@@ -4735,14 +4583,24 @@ class TestSweptModulesProbeNoAttributes:
             "if hasattr(self.editor, 'canvas'):\n    pass\n", encoding='utf-8'
         )
 
-        assert _attribute_probes(package=tmp_path, modules=('planted.py',)) == ['planted.py:1']
+        assert _attribute_probes(package=tmp_path, modules=_package_modules(tmp_path)) == [
+            'planted.py:1'
+        ]
 
-    def test_modules_swept_of_named_lookups_have_no_getattr(self):
+    def test_bitmappy_modules_have_no_getattr_but_the_three_not_yet_swept(self):
         package = Path(bitmappy.__file__).parent
+        modules = _package_modules(package)
 
+        assert set(modules) >= MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS
         assert (
             _attribute_probes(
-                package=package, modules=MODULES_SWEPT_OF_NAMED_LOOKUPS, probe=NAMED_LOOKUP
+                package=package,
+                modules=tuple(
+                    module
+                    for module in modules
+                    if module not in MODULES_NOT_YET_SWEPT_OF_NAMED_LOOKUPS
+                ),
+                probe=NAMED_LOOKUP,
             )
             == []
         )
