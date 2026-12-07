@@ -395,6 +395,37 @@ class DeviceDrivenEditor(RunningEditor):
             )
         )
 
+    def plug_in_new_device(self, *, descriptor: DeviceDescriptor) -> None:
+        """Plug in a mapped pad the run did not start with, as SDL announces a new device.
+
+        The run's stand-in registry learns the device first (as SDL would list it at its
+        device index, a game controller), and the snapshots follow it from then on; then the
+        device-added events arrive. A pad plugged back in under a new instance id is such a
+        device too (SDL gives a replugged device a new instance id).
+
+        Raises:
+            TypeError: If the run's devices are not stand-ins.
+
+        """
+        from glitchygames.input.devices import IS_CONTROLLER_CALL, EnumerationAnswer
+        from glitchygames.input.stand_in_devices import StandInDeviceRegistry
+        from glitchygames.sources import active_sources
+
+        registry = active_sources().devices()
+        if not isinstance(registry, StandInDeviceRegistry):
+            message = f'Only a run on stand-in devices can plug in a new one, not {registry!r}'
+            raise TypeError(message)
+        registry.add_descriptors(descriptors=[descriptor])
+        registry.add_enumeration_answers(
+            answers=[
+                EnumerationAnswer(
+                    call=IS_CONTROLLER_CALL, device_index=descriptor.device_index, value=True
+                )
+            ]
+        )
+        self.posted_input.plug_in(descriptor=descriptor)
+        self.plug_in(device_index=descriptor.device_index)
+
 
 def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
     """Return a controller-layer button press or release, as SDL reports one.

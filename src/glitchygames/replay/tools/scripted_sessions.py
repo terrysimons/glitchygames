@@ -144,16 +144,35 @@ class PostedPolledInput:
         self.device_hats: dict[int, list[tuple[int, int]]] = {
             descriptor.instance_id: [(0, 0)] * descriptor.hat_count for descriptor in descriptors
         }
-        mapped_pads = [
-            descriptor for descriptor in descriptors if descriptor.kind == CONTROLLER_KIND
-        ]
-        self.controller_axes: dict[int, list[int]] = {
-            descriptor.instance_id: [0] * pygame.CONTROLLER_AXIS_MAX for descriptor in mapped_pads
-        }
-        self.controller_buttons: dict[int, list[bool]] = {
-            descriptor.instance_id: [False] * pygame.CONTROLLER_BUTTON_MAX
-            for descriptor in mapped_pads
-        }
+        self.controller_axes: dict[int, list[int]] = {}
+        self.controller_buttons: dict[int, list[bool]] = {}
+        for descriptor in descriptors:
+            self._rest_controller_layer(descriptor=descriptor)
+
+    def plug_in(self, *, descriptor: DeviceDescriptor) -> None:
+        """Follow a device plugged in during the session (not one of ``descriptors``).
+
+        From now on it is in every overlaid snapshot, at rest until its events move it, as a
+        device the engine opens on its device-added event. A device already followed changes
+        nothing.
+
+        Args:
+            descriptor: The device plugged in.
+
+        """
+        if descriptor.instance_id in self.device_axes:
+            return
+        self.device_axes[descriptor.instance_id] = [0.0] * descriptor.axis_count
+        self.device_buttons[descriptor.instance_id] = [False] * descriptor.button_count
+        self.device_hats[descriptor.instance_id] = [(0, 0)] * descriptor.hat_count
+        self._rest_controller_layer(descriptor=descriptor)
+
+    def _rest_controller_layer(self, *, descriptor: DeviceDescriptor) -> None:
+        """Put a mapped pad's controller layer at rest (any other device has none)."""
+        if descriptor.kind != CONTROLLER_KIND:
+            return
+        self.controller_axes[descriptor.instance_id] = [0] * pygame.CONTROLLER_AXIS_MAX
+        self.controller_buttons[descriptor.instance_id] = [False] * pygame.CONTROLLER_BUTTON_MAX
 
     def follow(self, event: pygame.event.Event) -> None:
         """Note what a posted event changes in the polled input.

@@ -649,15 +649,16 @@ class VisualIndicators:
                 )
 
     def forget_slot(self, controller_id: int) -> None:
-        """Drop a freed slot's indicators: its slider and collision indicators.
+        """Drop a freed slot's collision indicator.
 
-        The film strip markers need nothing: each frame rebuilds them from the selections.
+        The slider indicators and film strip markers need nothing: each render clears them and
+        rebuilds them from the active selections, which no longer hold the slot, and nothing
+        reads them between the scan that frees a slot and that render.
 
         Args:
             controller_id: The freed slot.
 
         """
-        self._remove_slider_indicator(controller_id)
         self.handler.editor.visual_collision_manager.remove_controller_indicator(controller_id)
 
     def _remove_slider_indicator(self, controller_id: int) -> None:

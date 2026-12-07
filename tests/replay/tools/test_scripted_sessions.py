@@ -550,6 +550,48 @@ def test_posted_polled_input_follows_the_pads_axes_buttons_and_hat():
     assert not posted_input.overlay(IDLE_INPUT).button(device_id=stick, button=PAD_BUTTON)
 
 
+def test_posted_polled_input_follows_a_device_plugged_in_during_the_session():
+    """A device plugged in later is unseen before it, then at rest, then moved by its events.
+
+    A mapped pad gets both layers; an unmapped stick only the joystick layer; plugging in a
+    device already followed keeps its positions.
+    """
+    posted_input = PostedPolledInput(descriptors=[])
+    pad = STAND_IN_PAD.instance_id
+    pull = pygame.event.Event(
+        pygame.CONTROLLERAXISMOTION,
+        instance_id=pad,
+        axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+        value=PAD_TRIGGER_PULLED,
+    )
+    posted_input.follow(pull)
+
+    assert pad not in posted_input.overlay(IDLE_INPUT).controller_axes
+
+    posted_input.plug_in(descriptor=STAND_IN_PAD)
+    posted_input.plug_in(descriptor=STAND_IN_STICK)
+    at_rest = posted_input.overlay(IDLE_INPUT)
+
+    assert at_rest.controller_axes[pad] == (0,) * pygame.CONTROLLER_AXIS_MAX
+    assert at_rest.device_axes[pad] == (0.0,) * STAND_IN_PAD.axis_count
+    assert at_rest.device_hats[STAND_IN_STICK.instance_id] == ((0, 0),) * STAND_IN_STICK.hat_count
+    assert STAND_IN_STICK.instance_id not in at_rest.controller_axes
+
+    posted_input.follow(pull)
+    posted_input.plug_in(descriptor=STAND_IN_PAD)
+
+    assert (
+        posted_input.overlay(IDLE_INPUT).controller_axis(
+            device_id=pad, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT
+        )
+        == PAD_TRIGGER_PULLED
+    )
+
+
+# A controller-layer trigger pulled part way (SDL's 0..32767 scale)
+PAD_TRIGGER_PULLED = 20000
+
+
 # SDL_JOYSTICK_AXIS_MAX: a controller-layer trigger fully pulled (SDL_gamecontroller.h: triggers
 # range from 0, released, to SDL_JOYSTICK_AXIS_MAX)
 TRIGGER_FULLY_PULLED = 32767

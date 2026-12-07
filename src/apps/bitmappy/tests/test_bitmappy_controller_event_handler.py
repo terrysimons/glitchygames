@@ -26,7 +26,7 @@ from bitmappy.controllers.manager import (
     ControllerStatus,
     MultiControllerManager,
 )
-from bitmappy.controllers.modes import ControllerMode
+from bitmappy.controllers.modes import SLIDER_MODES_TOP_TO_BOTTOM, ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.history.commands import ControllerModeCommand
@@ -949,6 +949,71 @@ class TestHotPlugIsFollowedAtOnce:
             assert pads[4].instance_id not in manager.controllers
             assert pads[4].instance_id not in manager.assigned_controllers
 
+    def test_a_pad_plugged_back_in_under_a_new_instance_id_takes_the_slot_fresh(self):
+        """SDL gives a replugged pad a new instance id: the old id goes, the new one starts fresh.
+
+        The pad leaves slot 0 in CANVAS with L2 held and comes back as a new instance; its first
+        press, in the next frame, assigns it slot 0 in Film Strip with both triggers released,
+        and nothing still names the old instance. The stand-in registry keeps the other pad at
+        index 1, so the new instance takes index 2 (SDL would renumber). A press in the very
+        frame a pad arrives leaves it with no mode
+        (bugs/2026-12-07-a-press-in-a-pads-arrival-frame-left-it-without-a-mode.md).
+        """
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        first_pad_again = dataclasses.replace(first_pad, device_index=2, instance_id=55)
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            scene = editor.scene
+            slot = _assign_pad(editor, instance_id=first_pad.instance_id)
+            editor.controller_axis(
+                instance_id=first_pad.instance_id,
+                axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                value=TRIGGER_FULLY_PULLED,
+            )
+            assert scene.mode_switcher.get_controller_mode(slot) is ControllerMode.CANVAS
+
+            editor.unplug(instance_id=first_pad.instance_id)
+            editor.plug_in_new_device(descriptor=first_pad_again)
+            editor.run_frame()
+            editor.controller_press(
+                instance_id=first_pad_again.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            manager = scene.multi_controller_manager
+            assert _slots(editor) == {first_pad_again.instance_id: 0, second_pad.instance_id: 1}
+            assert manager.assigned_controllers == {first_pad_again.instance_id: 0}
+            assert scene.controller_selections[0].instance_id == first_pad_again.instance_id
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            detector = scene.mode_switcher.trigger_detector
+            assert (detector.get_trigger_state(0, 'L2'), detector.get_trigger_state(0, 'R2')) == (
+                0.0,
+                0.0,
+            )
+            assert scene.controller_handler.controller_drags == {}
+
+    def test_a_pad_absent_at_the_start_is_picked_up_from_the_frame_after_it_arrives(self):
+        """A pad first plugged in after the editor started is in Film Strip and acts on a press.
+
+        Its press comes in the next frame: one in the arrival frame itself leaves it with no
+        mode (bugs/2026-12-07-a-press-in-a-pads-arrival-frame-left-it-without-a-mode.md).
+        """
+        present_pad, later_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[present_pad]) as editor:
+            editor.run_frame()
+            assert _slots(editor) == {present_pad.instance_id: 0}
+
+            editor.plug_in_new_device(descriptor=later_pad)
+            editor.run_frame()
+            editor.controller_press(
+                instance_id=later_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            manager = editor.scene.multi_controller_manager
+            assert _slots(editor) == {present_pad.instance_id: 0, later_pad.instance_id: 1}
+            assert manager.assigned_controllers == {later_pad.instance_id: 1}
+            assert editor.scene.controller_selections[1].instance_id == later_pad.instance_id
+            assert editor.scene.mode_switcher.get_strategy(1) is not None
+            assert editor.scene.mode_switcher.get_controller_mode(1) is ControllerMode.FILM_STRIP
+
     def test_each_frame_reads_the_device_list_once_plus_once_per_button_press(self, mocker):
         first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
@@ -1051,6 +1116,39 @@ class TestAFreedSlotStartsFresh:
             )
 
             assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.CANVAS
+
+    def test_a_freed_slot_loses_its_slider_indicator(self):
+        """A pad that leaves in a slider mode takes its slider indicator with it."""
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            scene = editor.scene
+            handler = scene.controller_handler
+            # A first frame registers the pads (Film Strip) before any press
+            editor.run_frame()
+            slot = _assign_pad(editor, instance_id=first_pad.instance_id)
+            # Start activates it (only an active controller shows on a slider)
+            editor.controller_press(
+                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+            # Two L2 pulls: Film Strip to Canvas, then Canvas to the first slider
+            for _ in range(2):
+                for position in (TRIGGER_FULLY_PULLED, 0):
+                    editor.controller_axis(
+                        instance_id=first_pad.instance_id,
+                        axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                        value=position,
+                    )
+                advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+            editor.run_frame()
+            assert scene.mode_switcher.get_controller_mode(slot) in SLIDER_MODES_TOP_TO_BOTTOM
+            indicator = handler.slider_indicators[slot]
+            assert indicator in scene.all_sprites
+
+            editor.unplug(instance_id=first_pad.instance_id)
+            editor.run_frame()
+
+            assert slot not in handler.slider_indicators
+            assert indicator not in scene.all_sprites
 
 
 @runs_the_editor_on_devices
