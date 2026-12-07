@@ -683,7 +683,9 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   id); `font-cache-list`, `font-cache-verify`, `font-cache-clear`, `font-cache-fill`, each a
   flag on every game and a `glitchygames` subcommand with `--game` (the sound tools' forms): on a
   game, its declared fonts and its own catalog's faces; with no game, the whole font cache (fill:
-  the project's `[tool.glitchygames] games`, each as a child). Exits: `SUCCESS`;
+  the project's `[tool.glitchygames] games`, each as a child, and then every font the project's
+  goldens and bundled demos record in their `fonts` headers, fallback faces included, so CI can
+  replay them: Task 11's refusal names this fill). Exits: `SUCCESS`;
   `OPTIONS_REFUSED` with no disk cache or downloads set to `never` (fill); `UNUSABLE_INPUT` when
   verify finds a damaged file; `UNAVAILABLE` when fill could not fetch a font (each named). No
   tool runs the game's scenes.
