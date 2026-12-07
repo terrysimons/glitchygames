@@ -65,7 +65,7 @@ manager = MultiControllerManager()
 visual_manager = VisualCollisionManager()
 controller_selections = {}
 
-# Follow the engine's mapped game controllers (Scene.input_devices; at most once a second).
+# Follow the engine's mapped game controllers (Scene.input_devices; every call reads the list).
 # A joystick with no game-controller mapping takes no slot, nor does a fifth controller.
 # on_slot_freed is called with each slot a gone controller freed, before anyone can take it:
 # the editor passes ControllerEventHandler.forget_slot, which drops that slot's mode, trigger
@@ -417,7 +417,7 @@ The multi-controller system provides a foundation for:
 
 ### MultiControllerManager
 
-- `scan_for_controllers(input_devices=..., on_slot_freed=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`; at most once per `scan_interval`, 1 s): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag and indicators). Returns the instance IDs holding a slot
+- `scan_for_controllers(input_devices=..., on_slot_freed=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`, read on every call: the editor scans once per drawn frame and once per controller button press, so a pad plugged in or unplugged is followed at once): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag and indicators). Returns the instance IDs holding a slot
 - `assign_controller(instance_id)` - Assign a controller ID to a connected controller
 - `activate_controller(instance_id)` - Activate an assigned controller
 - `assign_color_to_controller(controller_id)` - Give a controller the next color in activation order

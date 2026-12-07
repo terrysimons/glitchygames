@@ -93,10 +93,6 @@ class MultiControllerManager:
         # Devices present that take no slot and were logged as such (logged once while present)
         self.devices_without_a_slot: set[int] = set()
         self.next_color_index = 0  # Track color assignment order
-        # Never scanned: -inf, so the first scan runs even when elapsed_seconds() reads
-        # near 0 (the frame clock, from 0)
-        self.last_scan_time = float('-inf')
-        self.scan_interval = 1.0  # seconds
         self._initialized = True
 
         LOG.debug('MultiControllerManager singleton initialized')
@@ -121,7 +117,10 @@ class MultiControllerManager:
     ) -> list[int]:
         """Follow the engine's mapped controllers: connect new ones, disconnect gone ones.
 
-        At most one scan per ``scan_interval``, as the editor scans every frame it draws.
+        Every call reads the device list, a walk over the few devices the engine already
+        holds (no device is opened or counted here), so a pad plugged in or unplugged is
+        followed from the very frame or press that next scans. The editor scans once per frame
+        it draws and once per controller button press.
 
         Args:
             input_devices: The devices the game sees (``Scene.input_devices``). Only those with
@@ -135,12 +134,6 @@ class MultiControllerManager:
             The instance ids of the controllers that hold a slot.
 
         """
-        current_time = clock.elapsed_seconds()
-        if current_time - self.last_scan_time < self.scan_interval:
-            return list(self.controllers.keys())
-
-        self.last_scan_time = current_time
-
         present = list(input_devices)
         mapped_instance_ids = [
             device.instance_id for device in present if device.controller is not None

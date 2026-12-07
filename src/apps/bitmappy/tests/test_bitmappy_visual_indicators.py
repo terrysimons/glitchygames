@@ -5,8 +5,11 @@ ModeSwitcher, ControllerSelection, VisualCollisionManager and MultiControllerMan
 objects, and small fake sliders, film strips and canvas that record what was asked of them.
 """
 
+from typing import TYPE_CHECKING
+
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import connected, stand_in_pad
 
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.controllers.manager import (
@@ -21,8 +24,10 @@ from bitmappy.indicators.collision import (
     LocationType,
     VisualCollisionManager,
 )
-from glitchygames import clock
 from glitchygames.ui.sliders import ColorChannel
+
+if TYPE_CHECKING:
+    from glitchygames.input.input_devices import ConnectedInputDevice
 
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
@@ -115,8 +120,8 @@ class FakeEditor:
         self.slider_manager = FakeSliderManager(editor=self)
         self.all_sprites = pygame.sprite.Group()
         self.dirty = 0
-        # The engine's device list (Scene.input_devices) is empty: no device is plugged in
-        self.input_devices: tuple[object, ...] = ()
+        # The engine's device list (Scene.input_devices): empty, no device is plugged in
+        self.input_devices: list[ConnectedInputDevice] = []
 
     @staticmethod
     def frames_by_animation() -> dict[str, list[object]]:
@@ -172,12 +177,14 @@ def add_controller(
 ) -> ControllerSelection:
     """Add a connected, active controller with a selection and, optionally, a mode.
 
-    The controller's instance id is its controller id.
+    The controller's instance id is its controller id, and its stand-in pad is plugged in (in
+    the editor's device list), so a render's scan keeps it.
 
     Returns:
         ControllerSelection: The controller's selection.
 
     """
+    editor.input_devices.append(connected(stand_in_pad(controller_id)))
     editor.multi_controller_manager.controllers[controller_id] = ControllerInfo(
         controller_id=controller_id,
         instance_id=controller_id,
@@ -368,22 +375,10 @@ class TestUpdateControllerVisualIndicatorForMode:
 class TestRenderVisualIndicators:
     """Test render_visual_indicators, the main entry point."""
 
-    @pytest.fixture
-    def recently_scanned_manager(self, manager) -> MultiControllerManager:
-        """Mark the manager as just scanned, so its controllers survive the render's scan.
-
-        Returns:
-            MultiControllerManager: The manager.
-
-        """
-        manager.last_scan_time = clock.elapsed_seconds()
-        return manager
-
-    def test_registers_new_controller_and_tracks_film_strip_selection(
-        self, handler, editor, recently_scanned_manager
-    ):
+    def test_registers_new_controller_and_tracks_film_strip_selection(self, handler, editor):
         """A newly found controller is registered active in film strip mode."""
-        recently_scanned_manager.controllers[4] = ControllerInfo(
+        editor.input_devices.append(connected(stand_in_pad(4)))
+        editor.multi_controller_manager.controllers[4] = ControllerInfo(
             controller_id=2, instance_id=4, status=ControllerStatus.CONNECTED, color=YELLOW
         )
 
@@ -394,9 +389,7 @@ class TestRenderVisualIndicators:
         assert selection.is_active()
         assert editor.mode_switcher.get_controller_mode(2) == ControllerMode.FILM_STRIP
 
-    def test_without_screen_stops_before_updating(
-        self, mocker, handler, editor, recently_scanned_manager
-    ):
+    def test_without_screen_stops_before_updating(self, mocker, handler, editor):
         """With no display surface no indicators are updated."""
         add_controller(editor=editor, controller_id=0, mode=ControllerMode.FILM_STRIP)
         handler.film_strip_controller_selections['stale'] = {}
@@ -406,9 +399,7 @@ class TestRenderVisualIndicators:
 
         assert handler.film_strip_controller_selections == {'stale': {}}
 
-    def test_updates_sliders_film_strips_and_canvas(
-        self, handler, editor, recently_scanned_manager
-    ):
+    def test_updates_sliders_film_strips_and_canvas(self, handler, editor):
         """One render places slider indicators, tracks film strip selections and redraws."""
         add_controller(editor=editor, controller_id=0, color=RED, mode=ControllerMode.R_SLIDER)
         add_controller(editor=editor, controller_id=1, color=GREEN, selection=('run', 1))

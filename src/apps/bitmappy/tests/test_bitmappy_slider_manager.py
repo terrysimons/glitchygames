@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
 
 from glitchygames import events
 from glitchygames.display_mode import set_display_mode
@@ -722,7 +723,7 @@ class TestSliderModeIndicatorsInTheRealEditor:
     CONTROLLER_ID = 0
     CONTROLLER_YELLOW = (255, 255, 0)
 
-    def _put_controller_in_red_slider_mode(self, editor) -> None:
+    def _put_controller_in_red_slider_mode(self, editor, mocker) -> None:
         """Connect a yellow controller and switch it to the red slider mode, as L2/R2 do."""
         from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
         from bitmappy.controllers.modes import ControllerMode
@@ -735,8 +736,8 @@ class TestSliderModeIndicatorsInTheRealEditor:
             status=ControllerStatus.ACTIVE,
             color=self.CONTROLLER_YELLOW,
         )
-        # Just scanned: no joystick is plugged in, so a scan now would disconnect it
-        manager.last_scan_time = clock.elapsed_seconds()
+        # Its pad is plugged in, so the scan each render makes keeps it
+        editor_sees_stand_in_pads(mocker, instance_ids=[self.CONTROLLER_ID])
         editor.controller_handler.render_visual_indicators()
         editor.mode_switcher.controller_modes[self.CONTROLLER_ID].switch_to_mode(
             ControllerMode.R_SLIDER,
@@ -749,13 +750,13 @@ class TestSliderModeIndicatorsInTheRealEditor:
         editor.controller_handler.render_visual_indicators()
 
     @pytest.mark.draws_frames
-    def test_only_the_controllers_slider_shows_its_indicator(self, real_editor, screen):
+    def test_only_the_controllers_slider_shows_its_indicator(self, real_editor, screen, mocker):
         """The indicator is drawn centred on the red slider, and on no other slider.
 
         The slider widget used to draw every slider-mode indicator again at the top-left of
         all four sliders.
         """
-        self._put_controller_in_red_slider_mode(real_editor)
+        self._put_controller_in_red_slider_mode(real_editor, mocker)
         screen.fill((0, 0, 0))
 
         real_editor.all_sprites.update()

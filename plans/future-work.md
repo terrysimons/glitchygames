@@ -2923,9 +2923,13 @@ error's field, still to sweep) is held free of `getattr`. Tests drive both SDL l
 engine on stand-in devices (`running_editor_with_devices`; the golden harness's `golden_game` takes
 `input_mode` and `stand_in_devices`, `PostedPolledInput` follows controller-layer events, a lone
 stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
-scripted-session snapshots and the lone stand-in pad. Still open: the manager's one-second scan
-throttle stays (its reason, opening every joystick each frame, is gone, but hand-seeded tests lean
-on it); one posted event moving both layers of a stand-in waits for the hardware check of real
+scripted-session snapshots and the lone stand-in pad. After review: a freed slot starts fresh
+for its next pad (`scan_for_controllers(on_slot_freed=...)` calls
+`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), and the
+one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
+sure to test it"); the scan reads the device list once per drawn frame and once per controller
+button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
+that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real
 rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 78 private `_animations` reads
 in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
 owner, unchanged. The record below is the to-do as it stood.

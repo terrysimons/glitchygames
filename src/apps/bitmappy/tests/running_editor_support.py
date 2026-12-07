@@ -11,6 +11,7 @@ frame) subclass ``RunningEditor`` for their own steps and open it with ``running
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import itertools
 from typing import TYPE_CHECKING
@@ -19,7 +20,8 @@ import pygame
 
 from glitchygames import events
 from glitchygames.checks import required
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.devices import ReplayController, ReplayJoystick
+from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
 
 if TYPE_CHECKING:
@@ -436,3 +438,56 @@ def running_editor_with_devices(
         polled_input_follows(posted_input),
     ):
         yield DeviceDrivenEditor(manager, posted_input=posted_input)
+
+
+def connected(descriptor: DeviceDescriptor) -> ConnectedInputDevice:
+    """Return a stand-in device as the engine lists it in ``Scene.input_devices``.
+
+    The device objects are the engine's replay stand-ins (glitchygames/input/devices.py), which
+    answer from the descriptor: a CONTROLLER_KIND descriptor is a mapped pad with its controller
+    layer, anything else a joystick with the joystick layer only.
+
+    Returns:
+        The device.
+
+    """
+    from tests.input.stand_in_devices import STAND_IN_PAD
+
+    if descriptor.kind == STAND_IN_PAD.kind:
+        controller = ReplayController(descriptor=descriptor)
+        return ConnectedInputDevice(
+            descriptor=descriptor, joystick=controller.as_joystick(), controller=controller
+        )
+    return ConnectedInputDevice(
+        descriptor=descriptor, joystick=ReplayJoystick(descriptor=descriptor), controller=None
+    )
+
+
+def stand_in_pad(instance_id: int) -> DeviceDescriptor:
+    """Return a mapped stand-in pad with this instance id.
+
+    Returns:
+        Its descriptor.
+
+    """
+    from tests.input.stand_in_devices import STAND_IN_PAD
+
+    return dataclasses.replace(STAND_IN_PAD, instance_id=instance_id)
+
+
+def editor_sees_stand_in_pads(mocker, *, instance_ids: Sequence[int]) -> None:
+    """Make an editor built without an engine see these mapped stand-in pads plugged in.
+
+    Such an editor's ``input_devices`` (the engine's device list) is otherwise empty, so every
+    controller scan would drop the controllers a test sets up. The pads are the engine's own
+    stand-in devices; only the list that holds them is put in place, as the zombies game's
+    scene tests do.
+    """
+    from bitmappy.editor import BitmapEditorScene
+
+    mocker.patch.object(
+        BitmapEditorScene,
+        'input_devices',
+        new_callable=mocker.PropertyMock,
+        return_value=[connected(stand_in_pad(instance_id)) for instance_id in instance_ids],
+    )

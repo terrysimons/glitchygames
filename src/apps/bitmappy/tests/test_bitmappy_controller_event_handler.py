@@ -17,6 +17,7 @@ import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     DeviceDrivenEditor,
     controller_button,
+    editor_sees_stand_in_pads,
     running_editor_with_devices,
 )
 
@@ -38,7 +39,7 @@ from glitchygames.events import (
     JoyButtonEvent,
     JoyHatEvent,
 )
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.input_devices import InputDevices, InputMode
 from glitchygames.input.state import InputSnapshot, current_input, set_current_input
 from glitchygames.sources import advance_frame_clock
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
@@ -68,9 +69,6 @@ def _make_handler() -> tuple[ControllerEventHandler, BitmapEditorScene]:
 
     """
     editor = BitmapEditorScene(options={})
-    # A scan just happened, so scan_for_controllers() reuses the known controllers instead of
-    # enumerating real devices
-    editor.multi_controller_manager.last_scan_time = 0.0
     return editor.controller_handler, editor
 
 
@@ -253,6 +251,14 @@ class TestDelegation:
 
 class TestOnControllerButtonDownEvent:
     """Controller button presses assign the controller and reach its mode's strategy."""
+
+    @pytest.fixture(autouse=True)
+    def the_pad_is_plugged_in(self, mocker):
+        """The editor sees the controller the tests set up as a stand-in pad plugged in.
+
+        Each press scans the device list first, which keeps only the controllers present.
+        """
+        editor_sees_stand_in_pads(mocker, instance_ids=[INSTANCE_ID])
 
     def test_an_unknown_instance_is_ignored(self):
         """A press from an instance the manager does not know changes nothing."""
@@ -697,6 +703,12 @@ FOUR_PADS = tuple(
     for device_index, instance_id in ((1, 0), (2, 9), (3, 21), (4, 4000))
 )
 FIFTH_PAD = dataclasses.replace(STAND_IN_PAD, device_index=5, instance_id=77)
+# Five mapped pads at device indexes 0..4, as SDL numbers the devices present at the start, so a
+# device-added event can name each one's index again
+HOT_PLUG_PADS = tuple(
+    dataclasses.replace(STAND_IN_PAD, device_index=device_index, instance_id=30 + device_index)
+    for device_index in range(5)
+)
 
 
 def runs_the_editor_on_devices(test_class):
@@ -833,23 +845,132 @@ class TestMappedControllersOnly:
             dataclasses.replace(second_pad, device_index=1),
         )
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
-            scan_interval = editor.scene.multi_controller_manager.scan_interval
             _assign_pad(editor, instance_id=second_pad.instance_id)
             assert _slots(editor) == {first_pad.instance_id: 0, second_pad.instance_id: 1}
 
             editor.unplug(instance_id=first_pad.instance_id)
-            advance_frame_clock(seconds=scan_interval)
             editor.run_frame()
 
             assert _slots(editor) == {second_pad.instance_id: 1}
 
             editor.plug_in(device_index=first_pad.device_index)
-            advance_frame_clock(seconds=scan_interval)
             editor.run_frame()
             slot = _assign_pad(editor, instance_id=first_pad.instance_id)
 
             assert slot == 0
             assert _slots(editor) == {first_pad.instance_id: 0, second_pad.instance_id: 1}
+
+
+@runs_the_editor_on_devices
+class TestHotPlugIsFollowedAtOnce:
+    """Bitmappy follows a pad plugged in or unplugged from the very event that says so.
+
+    The scan reads the engine's device list each time it is called: once per frame the editor
+    draws, and once per controller button press (so a press in the frame its pad arrived finds
+    it). The harness clock stands still, so none of these tests waits.
+    """
+
+    @pytest.mark.parametrize('frames_before_the_press', [0, 1])
+    def test_a_press_in_the_frame_a_pad_is_plugged_in_or_the_next_is_acted_on(
+        self, frames_before_the_press
+    ):
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            editor.run_frame()
+            editor.unplug(instance_id=first_pad.instance_id)
+            editor.run_frame()
+            assert _slots(editor) == {second_pad.instance_id: 1}
+
+            editor.plug_in(device_index=first_pad.device_index)
+            for _ in range(frames_before_the_press):
+                editor.run_frame()
+            editor.controller_press(
+                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            manager = editor.scene.multi_controller_manager
+            assert manager.assigned_controllers == {first_pad.instance_id: 0}
+            assert editor.scene.controller_selections[0].instance_id == first_pad.instance_id
+
+    def test_an_unplugged_pad_loses_its_slot_at_once_and_a_late_press_does_nothing(self):
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            _assign_pad(editor, instance_id=second_pad.instance_id)
+            selections_before = dict(editor.scene.controller_selections)
+
+            editor.unplug(instance_id=first_pad.instance_id)
+            # A press SDL queued before the removal arrives in the same frame
+            editor.controller_press(
+                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            manager = editor.scene.multi_controller_manager
+            assert _slots(editor) == {second_pad.instance_id: 1}
+            assert manager.assigned_controllers == {second_pad.instance_id: 1}
+            assert 0 not in editor.scene.controller_selections
+            assert editor.scene.controller_selections[1] is selections_before[1]
+
+    @pytest.mark.expected_log(
+        'WARNING', MANAGER_LOGGER, 'all 4 controller slots are taken', count=2
+    )
+    def test_two_pads_plugged_in_in_one_frame_each_take_a_slot_and_a_fifth_still_none(self):
+        pads = HOT_PLUG_PADS
+        with running_editor_with_devices(descriptors=pads) as editor:
+            editor.run_frame()
+            for pad in (pads[0], pads[1], pads[4]):
+                editor.unplug(instance_id=pad.instance_id)
+            editor.run_frame()
+            assert _slots(editor) == {pads[2].instance_id: 2, pads[3].instance_id: 3}
+
+            editor.plug_in(device_index=pads[0].device_index)
+            editor.plug_in(device_index=pads[1].device_index)
+            editor.run_frame(
+                *(
+                    controller_button(
+                        instance_id=pad.instance_id,
+                        button=pygame.CONTROLLER_BUTTON_A,
+                        pressed=pressed,
+                    )
+                    for pad in (pads[0], pads[1])
+                    for pressed in (True, False)
+                )
+            )
+
+            assert _slots(editor) == {pad.instance_id: slot for slot, pad in enumerate(pads[:4])}
+            manager = editor.scene.multi_controller_manager
+            assert manager.assigned_controllers == {pads[0].instance_id: 0, pads[1].instance_id: 1}
+
+            # The fifth is plugged back in: every slot is taken again, so it takes none
+            editor.plug_in(device_index=pads[4].device_index)
+            editor.controller_press(
+                instance_id=pads[4].instance_id, button=pygame.CONTROLLER_BUTTON_A
+            )
+
+            assert pads[4].instance_id not in manager.controllers
+            assert pads[4].instance_id not in manager.assigned_controllers
+
+    def test_each_frame_reads_the_device_list_once_plus_once_per_button_press(self, mocker):
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            editor.run_frame()
+            scans = mocker.spy(MultiControllerManager, 'scan_for_controllers')
+            reads = mocker.spy(InputDevices, '__iter__')
+
+            editor.run_frame()
+            assert (scans.call_count, reads.call_count) == (1, 1)
+
+            editor.run_frame(
+                *(
+                    controller_button(
+                        instance_id=pad.instance_id,
+                        button=pygame.CONTROLLER_BUTTON_X,
+                        pressed=pressed,
+                    )
+                    for pad in (first_pad, second_pad)
+                    for pressed in (True, False)
+                )
+            )
+            assert (scans.call_count, reads.call_count) == (1 + 3, 1 + 3)
 
 
 @runs_the_editor_on_devices
@@ -868,7 +989,6 @@ class TestAFreedSlotStartsFresh:
         second_pad = dataclasses.replace(STAND_IN_PAD, device_index=1, instance_id=4)
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
             scene = editor.scene
-            scan_interval = scene.multi_controller_manager.scan_interval
             # The first pad takes slot 0, then pulls L2 fully and holds it: CANVAS
             slot = _assign_pad(editor, instance_id=first_pad.instance_id)
             editor.controller_axis(
@@ -892,7 +1012,6 @@ class TestAFreedSlotStartsFresh:
             # Both leave; the second pad comes back alone and takes the freed slot 0
             editor.unplug(instance_id=first_pad.instance_id)
             editor.unplug(instance_id=second_pad.instance_id)
-            advance_frame_clock(seconds=scan_interval)
             editor.run_frame()
             # While slot 0 is empty, nothing is kept for it
             assert scene.mode_switcher.get_controller_mode(0) is None
@@ -903,7 +1022,6 @@ class TestAFreedSlotStartsFresh:
             # The drag ended as a release would: its paint is one undo step
             assert editor.undo_steps() == undo_steps_while_dragging + 1
             editor.plug_in(device_index=second_pad.device_index)
-            advance_frame_clock(seconds=scan_interval)
             editor.run_frame()
 
             assert _slots(editor) == {second_pad.instance_id: 0}

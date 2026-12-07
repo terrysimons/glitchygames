@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.manager import MultiControllerManager
@@ -761,16 +762,11 @@ class TestAControllerDragIsOneUndoStep:
     """
 
     @staticmethod
-    def _drag_three_pixels(editor) -> list:
+    def _drag_three_pixels(editor, mocker) -> list:
         import pygame
 
-        from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
-
-        manager = editor.multi_controller_manager
-        manager.controllers[DRAG_INSTANCE] = ControllerInfo(
-            controller_id=0, instance_id=DRAG_INSTANCE, status=ControllerStatus.CONNECTED
-        )
-        manager.last_scan_time = 0.0
+        # A pad is plugged in: the scan its first press makes gives it slot 0
+        editor_sees_stand_in_pads(mocker, instance_ids=[DRAG_INSTANCE])
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B)
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B, down=False)
         editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
@@ -785,13 +781,15 @@ class TestAControllerDragIsOneUndoStep:
         assert [tuple(pixel)[:3] for pixel in editor.canvas.pixels[:3]] == [(255, 0, 0)] * 3
         return before
 
-    def test_nothing_is_left_pending_after_the_drag(self, bitmap_editor):
-        self._drag_three_pixels(bitmap_editor)
+    def test_nothing_is_left_pending_after_the_drag(self, bitmap_editor, mocker):
+        self._drag_three_pixels(bitmap_editor, mocker)
 
         assert bitmap_editor.current_pixel_changes_dict == {}
 
-    def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(self, bitmap_editor):
-        before = self._drag_three_pixels(bitmap_editor)
+    def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(
+        self, bitmap_editor, mocker
+    ):
+        before = self._drag_three_pixels(bitmap_editor, mocker)
         # What the next mouse stroke's release does: submit whatever is pending
         bitmap_editor.submit_pixel_changes_if_ready()
         frame = bitmap_editor.canvas.animated_sprite.animation_data[

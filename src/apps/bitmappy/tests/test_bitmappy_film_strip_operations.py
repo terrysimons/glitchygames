@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
 
 from bitmappy import onion_skinning
 from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -94,17 +95,22 @@ def spies(mocker) -> SimpleNamespace:
     )
 
 
+# The stand-in pads plugged in: add_controller_info's controllers 0 and 1 (instance id = 10 + id)
+PLUGGED_IN_INSTANCE_IDS = (10, 11)
+
+
 @pytest.fixture
-def editor(tmp_path, spies) -> BitmapEditorScene:
+def editor(tmp_path, spies, mocker) -> BitmapEditorScene:
     """Build a real editor with walk (4 frames), run (2) and jump (6) open.
+
+    It sees stand-in pads for controllers 0 and 1 plugged in, so a scan keeps them.
 
     Returns:
         BitmapEditorScene: The editor.
 
     """
+    editor_sees_stand_in_pads(mocker, instance_ids=PLUGGED_IN_INSTANCE_IDS)
     editor = BitmapEditorScene(options={'size': '2x2'})
-    # A scan just happened, so scans reuse the known controllers instead of enumerating devices
-    editor.multi_controller_manager.last_scan_time = 0.0
     _open(editor, tmp_path, ANIMATION_FRAME_COUNTS)
     for spy in vars(spies).values():
         spy.reset_mock()
