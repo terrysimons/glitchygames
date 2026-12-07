@@ -6,15 +6,37 @@ import shutil
 import sys
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
 from glitchygames.fonts import resolver
 from glitchygames.fonts.capabilities import FrontEndCapabilities, probe_file_path
-from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, engine_catalog, load_catalog
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, CorruptBundledFontError
-from glitchygames.fonts.resolver import GAME_FONT_CATALOG, game_catalog, resolve_font_file
+from glitchygames.fonts.catalog import (
+    ENGINE_CATALOG_PATH,
+    BundledSource,
+    FontCatalog,
+    FontEntry,
+    FontFile,
+    FontsourceSource,
+    LicenseArtifact,
+    engine_catalog,
+    load_catalog,
+)
+from glitchygames.fonts.credits import UnknownFontError
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_ROOT_VARIABLE,
+    CorruptBundledFontError,
+    store_fetched,
+)
+from glitchygames.fonts.font_licenses import store_artifact
+from glitchygames.fonts.resolver import (
+    GAME_FONT_CATALOG,
+    FontRequest,
+    game_catalog,
+    missing_fonts,
+    resolve_font_file,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -351,3 +373,363 @@ def test_preferred_formats_order_follows_the_capability(
         return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
     )
     assert resolver.preferred_formats() == expected
+
+
+# ---------------------------------------------------------------------------------------------
+# Refusing a face whose license artifacts are not all verified, and planning what is missing
+# ---------------------------------------------------------------------------------------------
+
+CREDIT_BYTES = b'Copyright 2026 A. Author. Licensed under the SIL OFL 1.1.\n'
+FONTSOURCE = FontsourceSource(
+    kind='fontsource', font_id='vera', version='1.0.0', subset='latin', weight=400, style='normal'
+)
+
+
+def _fetched_artifact() -> LicenseArtifact:
+    return LicenseArtifact(
+        kind='license-text',
+        origin='https://example.test/OFL.txt',
+        sha256=hashlib.sha256(CREDIT_BYTES).hexdigest(),
+        bytes=len(CREDIT_BYTES),
+    )
+
+
+def _engine_vera_entry() -> FontEntry:
+    entry = engine_catalog().entry(font_id='vera')
+    assert entry is not None
+    return entry
+
+
+def _with_remote_source(*, file: FontFile) -> FontFile:
+    """Give a bundled file a Fontsource source as well."""
+    return file.model_copy(update={'sources': (*file.sources, FONTSOURCE)})
+
+
+def _remote_only_file(*, file_format: Literal['ttf', 'woff2'], content: bytes) -> FontFile:
+    """Pin a stand-in file that is only downloadable (its bytes are pinned, never parsed)."""
+    return FontFile(
+        format=file_format,
+        sha256=hashlib.sha256(content).hexdigest(),
+        bytes=len(content),
+        sources=(FONTSOURCE,),
+    )
+
+
+def _catalog_of(*, entry: FontEntry) -> FontCatalog:
+    """Make a catalog beside the engine's license artifacts (the stand-in faces reuse Vera's)."""
+    return FontCatalog(directory=ENGINE_FOLDER, fonts=(entry,))
+
+
+def _engine_with(*, mocker: MockerFixture, entry: FontEntry, directory: Path) -> FontCatalog:
+    catalog = FontCatalog(directory=directory, fonts=(entry,))
+    mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
+    return catalog
+
+
+def _vera_needing_a_fetched_artifact() -> FontEntry:
+    """The engine's Vera (bundled, so the file is there) that also requires a fetched artifact."""
+    entry = _engine_vera_entry()
+    file = _with_remote_source(file=entry.files[0])
+    return entry.model_copy(update={'files': (file,), 'required_artifacts': (_fetched_artifact(),)})
+
+
+@pytest.fixture
+def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Turn the font cache on in a folder of the test's own.
+
+    Returns:
+        Path: The cache root.
+    """
+    root = tmp_path / 'cache'
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(root))
+    return root
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
+def test_an_engine_face_with_a_missing_artifact_is_refused(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """The file is there but a required fetched artifact is not: the resolver refuses the face."""
+    entry = _vera_needing_a_fetched_artifact()
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    assert resolve_font_file(font_name='vera', game_package=None) is None
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
+def test_an_engine_face_with_an_altered_artifact_is_refused(
+    mocker: MockerFixture, cache_root: Path
+):
+    """An artifact whose bytes are not the pinned ones refuses the face too."""
+    entry = _vera_needing_a_fetched_artifact()
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+    store_artifact(
+        root=cache_root, entry=entry, artifact=entry.required_artifacts[0], content=CREDIT_BYTES
+    )
+    stored = next(cache_root.rglob('*-OFL.txt'))
+    stored.write_bytes(CREDIT_BYTES + b'altered')
+
+    assert resolve_font_file(font_name='vera', game_package=None) is None
+
+
+def test_a_face_with_every_artifact_verified_resolves(mocker: MockerFixture, cache_root: Path):
+    """The same face resolves once its artifact is stored."""
+    entry = _vera_needing_a_fetched_artifact()
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+    store_artifact(
+        root=cache_root, entry=entry, artifact=entry.required_artifacts[0], content=CREDIT_BYTES
+    )
+
+    result = resolve_font_file(font_name='vera', game_package=None)
+
+    assert result is not None
+    assert result.is_relative_to(cache_root)
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
+def test_a_game_face_with_a_missing_artifact_logs_once_and_the_engine_answers(
+    game_package: str, mocker: MockerFixture, cache_root: Path
+):
+    """A game's refused face is the game's warning, and the engine's face of that name answers."""
+    game = game_catalog(game_package=game_package)
+    assert game is not None
+    refused = game.fonts[0].model_copy(update={'required_artifacts': (_fetched_artifact(),)})
+    mocker.patch.object(
+        resolver, 'game_catalog', return_value=game.model_copy(update={'fonts': (refused,)})
+    )
+
+    result = resolve_font_file(font_name='vera', game_package=game_package)
+
+    assert result is not None
+    assert result.read_bytes() == _engine_vera_path().read_bytes()
+
+
+def test_missing_fonts_lists_a_face_with_no_copy_and_names_the_file_to_fetch(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """A face with only a remote file and nothing cached is requested, catalog and file named."""
+    file = _remote_only_file(file_format='ttf', content=b'face')
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    catalog = _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    assert missing_fonts(font_ids=['vera'], game_package=None) == (
+        FontRequest(catalog=catalog, entry=entry, file=file),
+    )
+
+
+def test_a_stored_file_is_no_longer_missing(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """A stored file resolves on the next lookup with no fetch, so it is not planned again."""
+    content = b'face'
+    file = _remote_only_file(file_format='ttf', content=content)
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+    store_fetched(root=cache_root, entry=entry, file=file, content=content)
+
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+    assert resolve_font_file(font_name='vera', game_package=None) is not None
+
+
+def test_with_the_cache_disabled_the_request_is_still_returned(
+    mocker: MockerFixture, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """An empty cache root: the face is missing and the caller cannot store it (it reports it)."""
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    file = _remote_only_file(file_format='ttf', content=b'face')
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    requests = missing_fonts(font_ids=['vera'], game_package=None)
+
+    assert [request.file for request in requests] == [file]
+
+
+def test_a_bundled_font_is_never_missing(cache_root: Path, monkeypatch: pytest.MonkeyPatch):
+    """Invariant: every engine face with a bundled file is available, with a cache or without."""
+    bundled_ids = [
+        entry.id
+        for entry in engine_catalog().fonts
+        if any(isinstance(source, BundledSource) for file in entry.files for source in file.sources)
+    ]
+    assert bundled_ids
+    assert missing_fonts(font_ids=bundled_ids, game_package=None) == ()
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    assert missing_fonts(font_ids=bundled_ids, game_package=None) == ()
+
+
+def test_a_cached_font_is_never_missing(tmp_path: Path, mocker: MockerFixture, cache_root: Path):
+    """A valid cached copy of a preferred format settles a face that has no bundled file."""
+    content = b'face'
+    file = _remote_only_file(file_format='ttf', content=content)
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+    assert len(missing_fonts(font_ids=['vera'], game_package=None)) == 1
+
+    store_fetched(root=cache_root, entry=entry, file=file, content=content)
+
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+
+
+def test_a_bundled_face_with_a_missing_artifact_is_listed_and_a_stored_one_is_not(
+    mocker: MockerFixture, cache_root: Path
+):
+    """The file exists but an artifact does not: the face is planned, its file named."""
+    entry = _vera_needing_a_fetched_artifact()
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    requests = missing_fonts(font_ids=['vera'], game_package=None)
+    assert [request.file for request in requests] == [entry.files[0]]
+
+    store_artifact(
+        root=cache_root, entry=entry, artifact=entry.required_artifacts[0], content=CREDIT_BYTES
+    )
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+
+
+def test_a_face_with_a_missing_artifact_and_no_remote_file_is_not_planned(
+    mocker: MockerFixture, cache_root: Path
+):
+    """Nothing can be fetched for a bundled-only file, so no request is made for it."""
+    entry = _engine_vera_entry().model_copy(update={'required_artifacts': (_fetched_artifact(),)})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+
+
+@pytest.mark.parametrize(('loads_woff2', 'expected_format'), [(True, 'woff2'), (False, 'ttf')])
+def test_woff2_is_planned_where_it_loads_and_ttf_where_it_does_not(
+    mocker: MockerFixture,
+    tmp_path: Path,
+    cache_root: Path,
+    *,
+    loads_woff2: bool,
+    expected_format: str,
+):
+    """The planned file is the first in preferred_formats() order that has a remote source."""
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=loads_woff2, shapes_text=False),
+    )
+    files = (
+        _remote_only_file(file_format='ttf', content=b'ttf face'),
+        _remote_only_file(file_format='woff2', content=b'woff2 face'),
+    )
+    entry = _engine_vera_entry().model_copy(update={'files': files})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    (request,) = missing_fonts(font_ids=['vera'], game_package=None)
+
+    assert request.file.format == expected_format
+
+
+def test_a_face_with_only_a_format_that_does_not_load_is_not_planned(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """A WOFF2-only face where WOFF2 does not load has no file to plan."""
+    mocker.patch(
+        'glitchygames.fonts.resolver.front_end_capabilities',
+        return_value=FrontEndCapabilities(loads_woff2=False, shapes_text=False),
+    )
+    entry = _engine_vera_entry().model_copy(
+        update={'files': (_remote_only_file(file_format='woff2', content=b'woff2 face'),)}
+    )
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    assert missing_fonts(font_ids=['vera'], game_package=None) == ()
+
+
+def test_a_games_entry_shadows_the_engines_in_the_plan(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """The game's remote-only entry of an id is planned; the engine's bundled one is not asked."""
+    file = _remote_only_file(file_format='ttf', content=b'game face')
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    game = _catalog_of(entry=entry)
+    mocker.patch.object(resolver, 'game_catalog', return_value=game)
+
+    requests = missing_fonts(font_ids=['vera'], game_package='any_game')
+
+    assert requests == (FontRequest(catalog=game, entry=entry, file=file),)
+
+
+def test_a_game_entry_with_a_copy_is_not_missing_even_if_the_engine_has_none(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """A game face that resolves settles the id."""
+    content = b'game face'
+    file = _remote_only_file(file_format='ttf', content=content)
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    mocker.patch.object(resolver, 'game_catalog', return_value=_catalog_of(entry=entry))
+    store_fetched(root=cache_root, entry=entry, file=file, content=content)
+
+    assert missing_fonts(font_ids=['vera'], game_package='any_game') == ()
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'SHA-256', count=1)
+def test_a_game_entry_that_fails_is_warned_and_still_planned(
+    game_package: str, tmp_path: Path, cache_root: Path
+):
+    """A game's altered bundled file is the game's warning; its remote file is planned."""
+    _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
+    game = game_catalog(game_package=game_package)
+    assert game is not None
+    entry = game.fonts[0].model_copy(
+        update={'files': (_with_remote_source(file=game.fonts[0].files[0]),)}
+    )
+    game_with_remote = game.model_copy(update={'fonts': (entry,)})
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(resolver, 'game_catalog', lambda *, game_package: game_with_remote)
+        requests = missing_fonts(font_ids=['vera'], game_package=game_package)
+
+    assert [request.entry for request in requests] == [entry]
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'SHA-256', count=1)
+def test_a_failed_game_entry_with_nothing_to_fetch_leaves_the_engines_to_answer(
+    game_package: str, tmp_path: Path, cache_root: Path
+):
+    """A game's bundled-only entry that fails is warned about; the engine's bundled Vera is fine."""
+    _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
+
+    assert missing_fonts(font_ids=['vera'], game_package=game_package) == ()
+
+
+def test_a_game_only_face_that_cannot_be_fetched_is_not_planned(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """An id only the game has, with no file to fetch, is known but plans nothing."""
+    entry = _engine_vera_entry().model_copy(update={'id': 'game-only'})
+    unusable = entry.model_copy(
+        update={
+            'files': (
+                entry.files[0].model_copy(
+                    update={'sources': (BundledSource(kind='bundled', path='gone.ttf'),)}
+                ),
+            )
+        }
+    )
+    mocker.patch.object(resolver, 'game_catalog', return_value=_catalog_of(entry=unusable))
+    mocker.patch.object(resolver, 'ensure_cached', return_value=None)
+
+    assert missing_fonts(font_ids=['game-only'], game_package='any_game') == ()
+
+
+def test_an_unknown_id_raises(cache_root: Path):
+    """An id no catalog holds is an error, not a quiet gap."""
+    with pytest.raises(UnknownFontError, match='no-such-face'):
+        missing_fonts(font_ids=['no-such-face'], game_package=None)
+
+
+def test_ids_are_planned_once_in_the_order_given(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+):
+    """Case differences and repeats plan one request."""
+    file = _remote_only_file(file_format='ttf', content=b'face')
+    entry = _engine_vera_entry().model_copy(update={'files': (file,)})
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+
+    requests = missing_fonts(font_ids=['Vera', 'vera', 'VERA'], game_package=None)
+
+    assert len(requests) == 1

@@ -18,6 +18,15 @@ and app name. The rules:
    logs one warning per call and the verified bundled file is used instead.
 5. A file with no bundled source and no valid cached copy has no path (None): fetching it is a
    later sub-plan's job.
+6. Fetched bytes are stored by ``store_fetched`` (a font file) and by
+   ``font_licenses.store_artifact`` (a license artifact) at the same place a bundled file is
+   cached or an artifact is looked up, under the cache root only (never a path built from the
+   package). Both go through ``write_verified``, the one place that checks the bytes against the
+   pin once more and then writes them with rule 4's atomic write; so bundled and fetched bytes
+   share one write path, and bytes of another hash are refused before anything is written. A
+   disabled cache (rule 2, an empty root) has nowhere to store: ``store_fetched`` and
+   ``store_artifact`` raise ``FontCacheDisabledError`` (``require_cache_root``), and the caller
+   reports the face unavailable. A stored file resolves on the next lookup with no fetch.
 """
 
 from __future__ import annotations
@@ -47,6 +56,14 @@ TEMPORARY_MARKER: Final[str] = '.writing-'
 
 class CorruptBundledFontError(ValueError):
     """A bundled font file does not match its catalog SHA-256 (rule 3)."""
+
+
+class FontCacheDisabledError(RuntimeError):
+    """Fetched bytes cannot be stored because the font cache is disabled (rule 6)."""
+
+
+class FetchedContentMismatchError(ValueError):
+    """Bytes offered for storing do not match the SHA-256 (or size) the catalog pins (rule 6)."""
 
 
 def font_cache_root() -> Path | None:
@@ -160,6 +177,83 @@ def _write_atomically(*, destination: Path, content: bytes) -> None:
         with contextlib.suppress(OSError):
             temporary_path.unlink()
         raise
+
+
+def require_cache_root(*, root: Path | None, purpose: str) -> Path:
+    """Insist on a cache root to store fetched bytes in (rule 6).
+
+    Args:
+        root: The cache root (``font_cache_root``), or None when the disk cache is disabled.
+        purpose: What would be stored, for the error message.
+
+    Returns:
+        Path: The root.
+
+    Raises:
+        FontCacheDisabledError: The cache is disabled (``root`` is None).
+    """
+    if root is None:
+        message = (
+            f'cannot store {purpose}: the font cache is disabled '
+            f'({FONT_CACHE_ROOT_VARIABLE} is empty)'
+        )
+        raise FontCacheDisabledError(message)
+    return root
+
+
+def write_verified(
+    *, destination: Path, content: bytes, sha256: str, size: int | None = None, purpose: str
+) -> Path:
+    """Check bytes against their pin once more, then write them atomically (rule 6).
+
+    The one write path for fetched font files and license artifacts.
+
+    Args:
+        destination: Where the file goes (under the cache root).
+        content: The bytes.
+        sha256: The pinned SHA-256, 64 lowercase hex characters.
+        size: The pinned size in bytes, or None to check the hash only.
+        purpose: What is stored, for the error message.
+
+    Returns:
+        Path: The destination.
+
+    Raises:
+        FetchedContentMismatchError: The bytes are not the pinned ones; nothing is written.
+    """
+    if not content_matches(content=content, sha256=sha256, size=size):
+        message = f'refusing to store {purpose}: the bytes do not match the pinned SHA-256 {sha256}'
+        raise FetchedContentMismatchError(message)
+    _write_atomically(destination=destination, content=content)
+    return destination
+
+
+def store_fetched(*, root: Path | None, entry: FontEntry, file: FontFile, content: bytes) -> Path:
+    """Store a fetched font file where ``ensure_cached`` looks for it (rule 6).
+
+    Args:
+        root: The cache root (``font_cache_root``), or None when the cache is disabled.
+        entry: The face the file belongs to.
+        file: The catalog file the bytes are for.
+        content: The fetched bytes.
+
+    Returns:
+        Path: The stored file, ``<root>/fonts/<font id>/<first 16 hex of sha256>.<format>``.
+
+    A disabled cache (``root`` None) raises ``FontCacheDisabledError``, bytes that do not hash to
+    the catalog's SHA-256 raise ``FetchedContentMismatchError``, and a folder that cannot be
+    written raises ``OSError`` (nothing is left half written).
+    """
+    purpose = f'{entry.id} {file.format} file'
+    return write_verified(
+        destination=cached_font_path(
+            root=require_cache_root(root=root, purpose=purpose), entry=entry, file=file
+        ),
+        content=content,
+        sha256=file.sha256,
+        size=file.bytes,
+        purpose=purpose,
+    )
 
 
 def ensure_cached(

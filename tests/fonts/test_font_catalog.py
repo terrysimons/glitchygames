@@ -23,12 +23,14 @@ from glitchygames.fonts.catalog import (
     engine_catalog,
     load_catalog,
 )
+from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
 from glitchygames.fonts.font_licenses import (
     COPYRIGHT_LINE,
     LICENSE_REQUIREMENTS,
     fetched_artifact_path,
     license_problems,
     missing_artifacts,
+    store_artifact,
 )
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems
@@ -1086,3 +1088,43 @@ def test_an_artifact_that_vanishes_while_being_read_is_a_problem_not_an_error(
     problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
 
     assert any('unreadable' in problem for problem in problems)
+
+
+def test_a_stored_fetched_artifact_makes_the_face_complete(tmp_path: Path):
+    """store_artifact writes where missing_artifacts looks: the face is then verified."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    assert missing_artifacts(entry=entry, root=tmp_path) != ()
+
+    stored = store_artifact(
+        root=tmp_path,
+        entry=entry,
+        artifact=entry.required_artifacts[0],
+        content=SAMPLE_LICENSE_TEXT.encode('utf-8'),
+    )
+
+    assert stored == fetched_artifact_path(
+        root=tmp_path, entry=entry, artifact=entry.required_artifacts[0]
+    )
+    assert missing_artifacts(entry=entry, root=tmp_path) == ()
+
+
+def test_store_artifact_refuses_bytes_of_another_hash(tmp_path: Path):
+    """An altered artifact is refused before anything is written."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    with pytest.raises(FetchedContentMismatchError):
+        store_artifact(
+            root=tmp_path, entry=entry, artifact=entry.required_artifacts[0], content=b'altered'
+        )
+    assert missing_artifacts(entry=entry, root=tmp_path) != ()
+
+
+def test_store_artifact_with_the_cache_disabled_refuses_clearly(tmp_path: Path):
+    """No cache root, nowhere to store."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    with pytest.raises(FontCacheDisabledError):
+        store_artifact(
+            root=None,
+            entry=entry,
+            artifact=entry.required_artifacts[0],
+            content=SAMPLE_LICENSE_TEXT.encode('utf-8'),
+        )

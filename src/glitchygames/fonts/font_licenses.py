@@ -9,8 +9,9 @@ license text; whatever more the owner's review names is recorded as further arti
 A face is usable only when every required artifact is present and verified, the same as its file
 hash. A *committed* artifact (a path beside the catalog) is checked offline by ``license_problems``
 and by ``missing_artifacts``; a *fetched* one (an https URL) lives at
-``fetched_artifact_path`` under the font cache root, ``<root>/fonts/<id>/artifacts/``, and only
-``missing_artifacts`` checks it. ``license_problems`` never touches the network or the cache.
+``fetched_artifact_path`` under the font cache root, ``<root>/fonts/<id>/artifacts/``, written by
+``store_artifact`` (font_cache rule 6) and checked only by ``missing_artifacts``.
+``license_problems`` never touches the network or the cache.
 """
 
 from __future__ import annotations
@@ -20,7 +21,13 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.fonts.font_cache import FONTS_FOLDER, HASH_PREFIX_LENGTH, verified_content
+from glitchygames.fonts.font_cache import (
+    FONTS_FOLDER,
+    HASH_PREFIX_LENGTH,
+    require_cache_root,
+    verified_content,
+    write_verified,
+)
 
 if TYPE_CHECKING:
     from glitchygames.fonts.catalog import ArtifactKind, FontCatalog, FontEntry, LicenseArtifact
@@ -74,6 +81,38 @@ def fetched_artifact_path(*, root: Path, entry: FontEntry, artifact: LicenseArti
         / entry.id
         / ARTIFACTS_FOLDER
         / f'{artifact.sha256[:HASH_PREFIX_LENGTH]}-{file_name}'
+    )
+
+
+def store_artifact(
+    *, root: Path | None, entry: FontEntry, artifact: LicenseArtifact, content: bytes
+) -> Path:
+    """Store a fetched license artifact where ``missing_artifacts`` looks for it.
+
+    The write goes through ``font_cache.write_verified``, the path fetched font files take, so
+    the bytes are checked against the artifact's pinned hash and size once more first.
+
+    Args:
+        root: The cache root (``font_cache.font_cache_root``), or None when the cache is disabled.
+        entry: The face the artifact belongs to.
+        artifact: A fetched artifact (an https URL origin).
+        content: The fetched bytes.
+
+    Returns:
+        Path: The stored file (``fetched_artifact_path``).
+
+    A disabled cache (``root`` None) raises ``FontCacheDisabledError``; bytes that do not match
+    the artifact's hash or size raise ``FetchedContentMismatchError``.
+    """
+    purpose = f'{entry.id} artifact {artifact.kind} ({artifact.origin})'
+    return write_verified(
+        destination=fetched_artifact_path(
+            root=require_cache_root(root=root, purpose=purpose), entry=entry, artifact=artifact
+        ),
+        content=content,
+        sha256=artifact.sha256,
+        size=artifact.bytes,
+        purpose=purpose,
     )
 
 

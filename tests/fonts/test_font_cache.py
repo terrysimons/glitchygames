@@ -18,9 +18,13 @@ from glitchygames.fonts.catalog import (
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     CorruptBundledFontError,
+    FetchedContentMismatchError,
+    FontCacheDisabledError,
     cached_font_path,
     ensure_cached,
     font_cache_root,
+    store_fetched,
+    write_verified,
 )
 from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
@@ -268,3 +272,77 @@ def test_a_cached_copy_that_cannot_be_read_is_a_miss_not_an_error(tmp_path: Path
     mocker.patch.object(Path, 'read_bytes', read_bytes_refusing_the_cached_copy_once)
     result = ensure_cached(catalog=catalog, entry=entry, file=file, root=tmp_path)
     assert result == cached
+
+
+def test_a_fetched_file_is_stored_where_the_cache_looks_and_resolves_with_no_fetch(tmp_path: Path):
+    """store_fetched writes <root>/fonts/<id>/<sha16>.<format>; the next lookup finds it."""
+    catalog, entry, file = _vera()
+    download_only = _fontsource_only(file=file)
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+
+    stored = store_fetched(root=tmp_path, entry=entry, file=download_only, content=content)
+
+    assert stored == cached_font_path(root=tmp_path, entry=entry, file=download_only)
+    assert stored.read_bytes() == content
+    assert ensure_cached(catalog=catalog, entry=entry, file=download_only, root=tmp_path) == stored
+
+
+def test_a_fetched_file_is_stored_under_the_root_only(tmp_path: Path):
+    """Invariant: every stored path is inside the root it was given, never the package."""
+    catalog, entry, file = _vera()
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+    root = tmp_path / 'cache'
+
+    stored = store_fetched(root=root, entry=entry, file=file, content=content)
+
+    assert stored.is_relative_to(root)
+    assert [path for path in tmp_path.rglob('*') if path.is_file()] == [stored]
+
+
+def test_store_fetched_refuses_content_of_another_hash_and_writes_nothing(tmp_path: Path):
+    """Bytes that are not the catalog's are refused before anything is written."""
+    _catalog, entry, file = _vera()
+
+    with pytest.raises(FetchedContentMismatchError, match=file.sha256):
+        store_fetched(root=tmp_path, entry=entry, file=file, content=b'not the font')
+
+    assert list(tmp_path.rglob('*')) == []
+
+
+def test_store_fetched_with_the_cache_disabled_refuses_clearly(tmp_path: Path):
+    """An empty cache root has nowhere to store: a clear error, nothing written."""
+    catalog, entry, file = _vera()
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+
+    with pytest.raises(FontCacheDisabledError, match=FONT_CACHE_ROOT_VARIABLE):
+        store_fetched(root=None, entry=entry, file=file, content=content)
+
+
+def test_bundled_and_fetched_bytes_share_one_write_path(tmp_path: Path, mocker):
+    """Invariant: caching a bundled file and storing a fetched one both write through the helper."""
+    from glitchygames.fonts import font_cache
+
+    written = mocker.spy(font_cache, '_write_atomically')
+    catalog, entry, file = _vera()
+    content = _bundled(catalog=catalog, file=file).read_bytes()
+
+    ensure_cached(catalog=catalog, entry=entry, file=file, root=tmp_path / 'bundled')
+    store_fetched(root=tmp_path / 'fetched', entry=entry, file=file, content=content)
+
+    assert written.call_count == 2
+
+
+def test_write_verified_checks_the_size_when_given(tmp_path: Path):
+    """A pinned size that differs refuses even bytes with the right hash prefix of nothing."""
+    import hashlib
+
+    content = b'abc'
+    digest = hashlib.sha256(content).hexdigest()
+    with pytest.raises(FetchedContentMismatchError):
+        write_verified(
+            destination=tmp_path / 'x', content=content, sha256=digest, size=4, purpose='x'
+        )
+    assert not (tmp_path / 'x').exists()
+    assert write_verified(
+        destination=tmp_path / 'x', content=content, sha256=digest, size=3, purpose='x'
+    ) == (tmp_path / 'x')

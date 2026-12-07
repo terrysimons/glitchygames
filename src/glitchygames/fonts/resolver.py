@@ -10,6 +10,20 @@ reason, and the engine's entry of that id answers. An engine entry that fails wi
 ``CorruptBundledFontError`` propagates: a broken engine install must not be hidden here.
 ``FontManager`` (``bundled_font_path``) catches it, logs it at ERROR and draws with Vera, so the
 game still runs.
+
+A face is available only when a file has a path *and* every license artifact it requires is
+present and verified (``font_licenses.missing_artifacts``: committed ones beside the catalog,
+fetched ones in the font cache). A face with an artifact missing or altered is refused the same
+way as one with no file: a game entry logs one warning and the engine's answers, an engine entry
+logs one warning and resolves to None, so the caller's fallback answers.
+
+``missing_fonts`` plans what a wrapper's loader must fetch: for each face asked for, the file it
+would use (``preferred_formats`` order, among the files that have a remote source), listed when no
+valid cached or bundled copy of any preferred format exists, or when one exists but a required
+artifact is missing. The game's catalog is asked first, as resolution is. Storing what was
+fetched is ``font_cache.store_fetched`` and ``font_licenses.store_artifact``; with the cache
+disabled nothing can be stored, so the requests are still returned and the caller reports them
+unavailable.
 """
 
 from __future__ import annotations
@@ -19,12 +33,23 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from pydantic import BaseModel, ConfigDict
+
 from glitchygames.fonts.capabilities import front_end_capabilities
-from glitchygames.fonts.catalog import engine_catalog, load_catalog
+from glitchygames.fonts.catalog import (
+    BundledSource,
+    FontCatalog,
+    FontEntry,
+    FontFile,
+    engine_catalog,
+    load_catalog,
+)
+from glitchygames.fonts.credits import UnknownFontError
 from glitchygames.fonts.font_cache import CorruptBundledFontError, ensure_cached, font_cache_root
+from glitchygames.fonts.font_licenses import missing_artifacts
 
 if TYPE_CHECKING:
-    from glitchygames.fonts.catalog import FontCatalog, FontEntry
+    from collections.abc import Iterable
 
 log: logging.Logger = logging.getLogger('game.fonts')
 
@@ -98,14 +123,12 @@ def _first_usable_path(
     return None
 
 
-def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
-    """Resolve a name through the game's catalog, logging once when the game's entry fails.
-
-    The capability probe (``preferred_formats``) runs outside the game's error handling: a probe
-    that cannot run is the engine's failure and propagates, never logged as the game's font.
+def _game_entry(*, font_id: str, game_package: str | None) -> tuple[FontCatalog, FontEntry] | None:
+    """Find the game's entry of a name, logging once when the game's catalog fails.
 
     Returns:
-        Path | None: The game's path, or None when the game has no such font or it failed.
+        tuple[FontCatalog, FontEntry] | None: The game's catalog and entry, or None when the game
+            has no such font or its catalog failed.
     """
     try:
         catalog = game_catalog(game_package=game_package)
@@ -115,6 +138,33 @@ def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
         return None
     if catalog is None or entry is None:
         return None
+    return catalog, entry
+
+
+def _artifact_refusal(*, catalog: FontCatalog, entry: FontEntry) -> str | None:
+    """Say why a face with a file is refused: a required license artifact is not usable.
+
+    Returns:
+        str | None: The reasons (``font_licenses.missing_artifacts``), or None when every
+            required artifact is present and verified.
+    """
+    reasons = missing_artifacts(entry=entry, root=font_cache_root(), directory=catalog.directory)
+    return '; '.join(reasons) if reasons else None
+
+
+def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
+    """Resolve a name through the game's catalog, logging once when the game's entry fails.
+
+    The capability probe (``preferred_formats``) runs outside the game's error handling: a probe
+    that cannot run is the engine's failure and propagates, never logged as the game's font.
+
+    Returns:
+        Path | None: The game's path, or None when the game has no such font or it failed.
+    """
+    found = _game_entry(font_id=font_id, game_package=game_package)
+    if found is None:
+        return None
+    catalog, entry = found
     formats = preferred_formats()
     try:
         path = _first_usable_path(catalog=catalog, entry=entry, formats=formats)
@@ -128,6 +178,11 @@ def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
             font_id=font_id,
             reason='none of its files has a usable path',
         )
+        return None
+    refusal = _artifact_refusal(catalog=catalog, entry=entry)
+    if refusal is not None:
+        _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=refusal)
+        return None
     return path
 
 
@@ -160,12 +215,126 @@ def resolve_font_file(*, font_name: str, game_package: str | None) -> Path | Non
     entry = catalog.entry(font_id=font_name)
     if entry is None:
         return None
-    return _first_usable_path(catalog=catalog, entry=entry, formats=preferred_formats())
+    path = _first_usable_path(catalog=catalog, entry=entry, formats=preferred_formats())
+    if path is None:
+        return None
+    refusal = _artifact_refusal(catalog=catalog, entry=entry)
+    if refusal is not None:
+        log.warning('Engine font %r is unavailable (%s)', font_name, refusal)
+        return None
+    return path
+
+
+class FontRequest(BaseModel):
+    """One file a loader must fetch to make a face available.
+
+    Attributes:
+        catalog: The catalog the entry came from (the game's or the engine's).
+        entry: The face.
+        file: The file to fetch: the one resolution would use, among those with a remote source.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    catalog: FontCatalog
+    entry: FontEntry
+    file: FontFile
+
+
+def _remote_file(*, entry: FontEntry, formats: tuple[str, ...]) -> FontFile | None:
+    """Find the file resolution would use, among those with a remote (not bundled) source.
+
+    Returns:
+        FontFile | None: The first such file in format order, or None when no file in a
+            preferred format can be fetched.
+    """
+    for file_format in formats:
+        for file in entry.files:
+            if file.format == file_format and any(
+                not isinstance(source, BundledSource) for source in file.sources
+            ):
+                return file
+    return None
+
+
+def _is_available(*, catalog: FontCatalog, entry: FontEntry, formats: tuple[str, ...]) -> bool:
+    """Say whether a face resolves: a file has a path and its artifacts are all verified.
+
+    Returns:
+        bool: True when nothing needs fetching for this face.
+    """
+    path = _first_usable_path(catalog=catalog, entry=entry, formats=formats)
+    return path is not None and _artifact_refusal(catalog=catalog, entry=entry) is None
+
+
+def _request_for(
+    *, font_id: str, game_package: str | None, formats: tuple[str, ...]
+) -> FontRequest | None:
+    """Plan one face: the game's entry shadows the engine's.
+
+    Returns:
+        FontRequest | None: What to fetch, or None when the face is available (or has nothing
+            that could be fetched).
+
+    Raises:
+        UnknownFontError: The id is in neither the game's catalog nor the engine's.
+    """
+    found = _game_entry(font_id=font_id, game_package=game_package)
+    if found is not None:
+        catalog, entry = found
+        try:
+            available = _is_available(catalog=catalog, entry=entry, formats=formats)
+        except (OSError, ValueError) as error:
+            # As in resolution, a failing game entry is warned about and the engine's answers.
+            _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=str(error))
+            available = False
+        if available:
+            return None
+        file = _remote_file(entry=entry, formats=formats)
+        if file is not None:
+            return FontRequest(catalog=catalog, entry=entry, file=file)
+    engine = engine_catalog()
+    engine_entry = engine.entry(font_id=font_id)
+    if engine_entry is None:
+        if found is None:
+            message = f'unknown font id {font_id!r}: no catalog holds it'
+            raise UnknownFontError(message)
+        return None
+    if _is_available(catalog=engine, entry=engine_entry, formats=formats):
+        return None
+    file = _remote_file(entry=engine_entry, formats=formats)
+    return None if file is None else FontRequest(catalog=engine, entry=engine_entry, file=file)
+
+
+def missing_fonts(*, font_ids: Iterable[str], game_package: str | None) -> tuple[FontRequest, ...]:
+    """Plan what must be fetched for these faces to resolve.
+
+    Args:
+        font_ids: The faces wanted (case-insensitive; each is planned once, in the order given).
+        game_package: The game's top-level package, or None to skip the game's catalog.
+
+    Returns:
+        tuple[FontRequest, ...]: One request per face that has no valid cached or bundled copy of
+            a preferred format, or whose required license artifacts are not all verified, and
+            that has a file with a remote source in a preferred format. A face that is available
+            (a bundled or cached font) is never listed.
+
+    An id in neither the game's catalog nor the engine's raises ``UnknownFontError``.
+    """
+    formats = preferred_formats()
+    wanted = dict.fromkeys(font_id.lower() for font_id in font_ids)
+    requests = (
+        _request_for(font_id=font_id, game_package=game_package, formats=formats)
+        for font_id in wanted
+    )
+    return tuple(request for request in requests if request is not None)
 
 
 __all__ = [
     'GAME_FONT_CATALOG',
     'CorruptBundledFontError',
+    'FontRequest',
     'game_catalog',
+    'missing_fonts',
     'resolve_font_file',
 ]
