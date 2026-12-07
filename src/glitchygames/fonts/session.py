@@ -29,17 +29,15 @@ Rules:
    state. A lookup that hangs (a dead DNS server) outlives a deadline cancel until the system
    gives up, but the deadline still moves the session on (rule 6), and ``close`` lets the
    executor go without waiting for it (rule 8). The owner accepted this thread on 2026-12-06,
-   outside the browser only (memory: games are single-threaded; nothing else here runs off the
-   main thread). The browser never runs a session, so never this thread: the font-downloads flag
-   is unavailable under emscripten (``feature_flags``), so ``reason_font_downloads_are_off``
-   answers and ``prepared_font_session`` returns None (rule 1).
+   on desktop only (memory: games are single-threaded; nothing else here runs off the main
+   thread). In the browser httpx2 goes through the page's fetch, which has no thread; the
+   browser path itself is being planned and is not built here.
 4. For an engine already inside an asyncio loop, ``start_on_running_loop`` makes the session's
-   task on that loop instead, and the awaited ticks advance it; no nested loop. Today the
-   browser (``GameHost.run_async``) makes no session at all (rule 3: downloads are unavailable
-   there); a future browser fetcher (a later plan) would have to use the page's ``fetch``, never
-   a thread. ``step`` then only enforces rule 6's deadlines. A session starts once, either way, and
-   never after ``close``. ``step`` called inside a running loop on a session not started there is
-   refused at once (``RuntimeError``), before any private loop is made.
+   task on that loop instead, and the awaited ticks advance it; no nested loop. This is how the
+   browser (``GameHost.run_async``) will run a session. ``step`` then only enforces rule 6's
+   deadlines. A session starts once, either way, and never after ``close``. ``step`` called
+   inside a running loop on a session not started there is refused at once (``RuntimeError``),
+   before any private loop is made.
 5. The session's task runs in a copy of the ``contextvars`` taken when the session is made, so
    ``current_context()`` inside a download is the creating game's. What a session leaves is a
    shared cache file only: no context's resolution answers are written, and each game resolves

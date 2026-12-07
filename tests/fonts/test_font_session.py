@@ -15,17 +15,14 @@ import shutil
 import socket
 import sys
 import threading
-import types
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
 
-from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
-from glitchygames.feature_flags import take_flag_options
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -64,7 +61,6 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture, MockType
 
-    from glitchygames.engine.game_engine import GameEngine
     from glitchygames.fonts.catalog import FontSource
 
 CHUNK_SIZE = 1024
@@ -1196,37 +1192,6 @@ def test_downloads_off_makes_no_session_and_opens_nothing(
     (record,) = [record for record in caplog.records if record.name == 'game.fonts']
     assert record.levelno == logging.INFO
     assert FONT_DOWNLOADS_VARIABLE in record.getMessage()
-
-
-def test_the_browser_never_makes_a_session_and_never_makes_a_client(
-    mocker: MockerFixture,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    caplog: pytest.LogCaptureFixture,
-):
-    """Under emscripten the font-downloads flag is unavailable: no session, so no thread."""
-    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
-    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', 'emscripten')
-    make_client = mocker.patch('glitchygames.fonts.session.font_client')
-    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
-    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
-    browser_engine = cast(
-        'GameEngine', types.SimpleNamespace(options={'headless': False}, replay_sources=None)
-    )
-
-    with EngineContext(name='browser game').active():
-        current_context().value(slot=CURRENT_ENGINE_SLOT).engine = browser_engine
-        take_flag_options(options={'font_downloads': True})
-        with caplog.at_level(logging.INFO, logger='game.fonts'):
-            session = prepared_font_session(
-                requests=(font_request(entry=entry, tmp_path=tmp_path),), root=tmp_path
-            )
-
-    assert session is None
-    make_client.assert_not_called()
-    new_event_loop.assert_not_called()
-    (record,) = [record for record in caplog.records if record.name == 'game.fonts']
-    assert 'a browser game carries its fonts in its bundle' in record.getMessage()
 
 
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
