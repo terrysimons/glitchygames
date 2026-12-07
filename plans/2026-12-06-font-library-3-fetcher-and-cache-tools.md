@@ -4,7 +4,7 @@
 
 **Status: in progress 2026-12-06; the owner's decisions are written in below.** Task 1 was done on
 branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; Tasks 2 to 8 are done
-there. Execution order from here: 9, 10, 11, 12, 13, 14, 16, 17, 15. Written to the owner's plan
+there. Execution order from here: 9, 10, 11, 12, 13, 14, 18, 16, 17, 15. Written to the owner's plan
 rules: decisions, reasoning, files, interfaces and tests named as behaviors, no complete code.
 
 **Goal:** A live game gets the catalog fonts it declares (`FONTS`) that are not on disk yet,
@@ -82,13 +82,18 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    of fonts"): the engine package, the binaries and the browser bundles carry Vera only (the
    default face every screen and golden is drawn with, and what the loading screen draws with
    before anything is downloaded). The twelve core faces become download-on-demand catalog entries
-   like any other; the files tests read move to test fixtures, in the repository and never shipped
-   (Task 16). Offline before a first download, text falls back to Vera (master decision 10).
+   like any other (Task 16); the tests read them from the font cache CI fills (decision 14). Offline before a first download, text falls back to Vera (master decision 10).
 13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
    browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
    lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
    and `close()` releases it without waiting (Task 8's rule 3). In the browser the page's fetch
    does the lookup, so no thread exists there (Task 17 tests that).
+14. **CI and the pre-push gate fill the font cache with a tool; games never use the network in
+   tests** (the owner, 2026-12-06): `font-cache-fill` (Task 13) downloads every project game's
+   declared fonts before the tests run; CI keeps that folder in its cache between runs, keyed on
+   the catalog's pins, so it downloads only when the catalog changes; the tests read the filled
+   cache and still run with `GLITCHYGAMES_FONT_DOWNLOADS=never`, so no game or test opens a
+   connection (Task 18). No font file is committed as a test fixture.
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -700,10 +705,9 @@ sub-plan 1 plan's core list, `tests/test_engine_wheel.py`, the Bitmappy packagin
 - Move: the core faces' license texts and artifacts from `fonts/core/<slug>/` to
   `fonts/licenses/<family-slug>/` (Task 4's rule for a face with no bundled file; they stay
   committed and shipped: decision 5); delete the core font files from the package
-- Create: `tests/fonts/fixtures/core/` (the core files the tests draw with, the exact bytes the
-  catalog pins, so the tests still prove the pins; in the repository, never in a wheel, binary or
-  bundle), and point the tests that read core faces at them through a fixture catalog or a
-  prepared cache root, never through a path into the package
+- Point the tests that read core faces at the font cache Task 18 fills (decision 14: no font file
+  is committed as a fixture), never at a path into the package; until Task 18 lands, order Task 18
+  before this task's move
 - Modify: `tests/test_engine_wheel.py`, the Bitmappy packaging guard, `bitmappy.spec`,
   `MANIFEST.in`, `pyproject.toml` package data as needed
 
@@ -715,8 +719,8 @@ sub-plan 1 plan's core list, `tests/test_engine_wheel.py`, the Bitmappy packagin
   (an invariant over its file list: no `.ttf`, `.otf`, `.woff` or `.woff2` but Vera's), and so do
   the Bitmappy binary's data entries; every engine entry other than Vera has a remote source and
   no bundled one; with an empty cache a core face is listed by `missing_fonts` and resolves to
-  Vera through the chain; each fixture file equals its catalog pin (hash and size); the tests that
-  drew with core faces pass from the fixtures.
+  Vera through the chain; each filled file equals its catalog pin (hash and size); the tests that
+  drew with core faces pass from the filled cache.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement** (development network allowed for the catalog tool only; a
   Fontsource file may differ in bytes from today's bundled TTF: pin what is downloaded, and if a
@@ -760,6 +764,42 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   run by hand (`nox -s browser -- <a game declaring a core font>`, headed Chrome): the loading
   scene shows progress, the font draws, and a reload reads it from IndexedDB with no download.
   Expected: PASS; record the browser answers for each source kind.
+- [ ] **Step 5: Commit.**
+
+### Task 18: CI and the pre-push gate fill the font cache; the tests read it
+
+Decision 14. Read first: `.circleci/config.yml` and `continue_config.yml` (how jobs restore and
+save caches, the split test jobs), `.pre-commit-config.yaml`'s pre-push hooks, `noxfile.py`'s test
+sessions, `tests/harness.py` (it sets `GLITCHYGAMES_FONT_CACHE_ROOT` empty today) and how
+`disk_sound_cache` gives a test the sound disk cache.
+
+**Files:**
+- Modify: `noxfile.py` (a `font-cache` step the test sessions run first: `glitchygames
+  font-cache-fill` for the project's games into a named folder, idempotent, the only step that
+  uses the network), `.circleci/` (restore the folder before it, save it after, keyed on a
+  checksum of the catalogs' pins; every test job, the split machines included, restores it),
+  `tests/harness.py` (point the tests at the filled folder read-only when present; downloads stay
+  `never`)
+- Test: `tests/test_ci_config.py` (each test job restores the font cache before its tests and the
+  key covers every catalog), the harness's tests
+
+**Rules:**
+- The fill is the only network use, before the tests; a test still fails loudly if it would
+  download (Task 3's guard stays).
+- Tests never write the shared filled folder: a test that stores a font uses its own `tmp_path`
+  root.
+- With the folder absent (a first run offline), the tests that need a downloaded face fail
+  naming `font-cache-fill`, never skip silently.
+
+- [ ] **Step 1: Write the failing tests**: the CI config restores and saves the font cache around
+  every test job with a key over the catalogs; the nox test sessions run the fill first; under the
+  harness a cached face resolves from the filled folder and no connection is possible; a test
+  writing to the filled folder is refused; the folder absent gives the named failure.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement**, documenting the step in `docs/` beside the sound cache's and in the
+  harness docstring.
+- [ ] **Step 4: Run** the new tests, `tests/test_ci_config.py`, the harness tests and the guards;
+  then a local `uv run nox -s test-3.15` from an empty folder (fills, then passes offline).
 - [ ] **Step 5: Commit.**
 
 ### Task 15: Docs, rules and the master plan

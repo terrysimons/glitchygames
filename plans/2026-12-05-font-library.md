@@ -282,7 +282,9 @@ Probed once per process from the running build, never assumed from the platform 
 
 Sub-plan 1 bundled these; the owner's decision of 2026-12-06 (decision 3) keeps only Vera in the
 package: the others stay catalog entries with remote sources, downloaded on first use, and the
-files tests read are test fixtures (sub-plan 3, Task 16). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
+tests read them from a font cache that CI and the pre-push gate fill with `font-cache-fill`
+before the tests run, kept in CI's cache; games and tests never use the network (sub-plan 3,
+Tasks 16 and 18; the owner, 2026-12-06). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
 character-map test measured: each face has the scripts of its entry, not always all three of
 Latin, Greek and Cyrillic (Atkinson, Lexend, Pixelify Sans, Silkscreen, Bungee and Orbitron are
 Latin only; Monogram is Latin and Greek; Russo One is Latin and Cyrillic):
