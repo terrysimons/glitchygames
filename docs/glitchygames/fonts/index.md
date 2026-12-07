@@ -62,6 +62,19 @@ read again in that engine context.
 | a path | That folder |
 | empty | No disk cache: the bundled file is read in place (the test harness sets this) |
 
+`GLITCHYGAMES_FONT_DOWNLOADS` is the switch for fetching fonts over the network, read at call time
+by `reason_font_downloads_are_off()` (`glitchygames/fonts/downloads.py`), the one gate every
+download asks:
+
+| Value | Meaning |
+| --- | --- |
+| unset | The gate goes on: a replay, `--headless` and `--no-font-downloads` each turn downloads off |
+| `never` | No download in this process or its children, whatever was asked (the test harness sets this) |
+| anything else | Refused with `FontDownloadsVariableError` (a typo never leaves downloads on) |
+
+`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
+it is unavailable in the browser, where a game carries its fonts in its bundle.
+
 ## A game's own fonts
 
 A game may ship fonts in its package. List them in `<game package>/fonts/catalog.toml`, which has

@@ -36,6 +36,11 @@ os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 # defaulted, so a value exported in a developer's shell never reaches the suite
 os.environ['GLITCHYGAMES_FONT_CACHE_ROOT'] = ''
 
+# No test downloads a font (a request to a third party), nor does a child of one: the variable is
+# inherited. Set, not defaulted, so nothing a developer's shell exports reaches the suite, as
+# tests/test_font_download_isolation_guard.py checks (glitchygames/fonts/downloads.py, rule 2)
+os.environ['GLITCHYGAMES_FONT_DOWNLOADS'] = 'never'
+
 # Importing tests.sdl_defaults defaults the SDL drivers to dummy (keeping any value the invoker
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip

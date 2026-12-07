@@ -11,7 +11,8 @@ plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md is the design. Rules:
    (whatever was asked), else as its option was given, else as its default.
 3. A flag says whether a feature is wanted and possible, no more. Whether a run may use it now
    stays the feature's own gate, one for all that uses it (Lucid Circuit's,
-   ``ai_link.reason_lucid_circuit_is_off``: never in a replay, never with ``--headless``), asked
+   ``ai_link.reason_lucid_circuit_is_off``: never in a replay, never with ``--headless``; font
+   downloads', ``fonts.downloads.reason_font_downloads_are_off``, the same), asked
    at each use, as Bitmappy's AI asks it. It fails closed: with no engine to ask, or options that
    hold no answer for the flag, nothing is on. Where the AI service is installed is
    ``ai_link.create_link``'s to check.
@@ -65,6 +66,7 @@ FlagDeclarations = Mapping[str, 'FeatureFlag']
 FEATURE_FLAG_GROUP_TITLE = 'Feature Flags'
 KEBAB_CASE_NAME = re.compile(r'[a-z][a-z0-9]*(?:-[a-z0-9]+)*')
 LUCID_CIRCUIT = 'lucid-circuit'
+FONT_DOWNLOADS = 'font-downloads'
 # argparse.BooleanOptionalAction's prefix: a flag named with it would be another flag's "off"
 OFF_PREFIX = 'no-'
 
@@ -236,6 +238,18 @@ def lucid_circuit_availability() -> str | None:
     return None
 
 
+def font_downloads_availability() -> str | None:
+    """Say whether fonts can be downloaded here: a browser game carries its fonts in its bundle.
+
+    Returns:
+        None, or why a browser cannot.
+
+    """
+    if sys.platform == 'emscripten':
+        return 'a browser game carries its fonts in its bundle'
+    return None
+
+
 # Every flag (rule 1): read-only
 FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
     declare_flags(
@@ -247,7 +261,16 @@ FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
             ),
             default=True,
             availability=lucid_circuit_availability,
-        )
+        ),
+        FeatureFlag(
+            name=FONT_DOWNLOADS,
+            summary=(
+                'Downloading fonts a game needs that are not cached yet: never used with '
+                '--headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it'
+            ),
+            default=True,
+            availability=font_downloads_availability,
+        ),
     )
 )
 

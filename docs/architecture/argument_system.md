@@ -378,12 +378,15 @@ on in the current engine context and, when it is off, why. Each is local to the 
 never sets one.
 
 - `--lucid-circuit, --no-lucid-circuit` (`bool`, default on): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
+- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; unavailable in the browser, a browser game carries its fonts in its bundle
 
 !!! note "Wanted and possible, no more"
 
     Whether a run may use a feature is the feature's own gate. Lucid Circuit's is
     `reason_lucid_circuit_is_off()` in `src/glitchygames/ai_link.py`: the engine's AI link and
     Bitmappy's AI ask it, and each run it is off in logs why at INFO.
+    Font downloads' is `reason_font_downloads_are_off()` in `src/glitchygames/fonts/downloads.py`
+    (the variable, a replay, `--headless`, then the flag).
 
 A feature switch is never a constant, and a flag is never read as a module is imported:
 `tests/test_feature_flag_source_guard.py` scans the engine's and every member's source for both.
