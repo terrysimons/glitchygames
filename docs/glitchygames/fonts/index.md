@@ -185,10 +185,14 @@ artifact with `shown_to_players` is reachable through `font_credits` in `fonts/c
 
 The game is the one the running engine was given (`GameEngine(game=...)`), so a font made in a
 scene's `setup()`, or drawn while the engine's pause or game-over screen is up, still comes from
-the game's catalog. A name is looked up in the game's catalog first, then in the engine's. If a game's entry fails
-(an unreadable catalog, a hash mismatch, no usable file), one warning names the game package,
-the font id and the reason, and the engine's face of that id answers. Most games ship no fonts
-and have no such file. Use the catalog tool below to write the entries instead of editing the
+the game's catalog. A name is looked up in the game's catalog first, then in the engine's. If a
+game's entry fails (a hash mismatch, no usable file, a license file missing), one warning names
+the game package, the font id and the reason, and the engine's face of that id answers (or the
+fallback chain's face, when the engine has none). A game catalog that cannot be read (not valid
+TOML, or not readable) gets one warning of its own per run, naming `<package>/fonts/catalog.toml`
+and why; every name is then looked up in the engine's catalog alone, noted only at INFO, and a
+name only the game's catalog held is drawn as a system font. Most games ship no fonts and have no
+such file. Use the catalog tool below to write the entries instead of editing the
 file by hand.
 
 ## Asking for a font

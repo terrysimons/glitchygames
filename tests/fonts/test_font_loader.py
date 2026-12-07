@@ -45,7 +45,6 @@ from glitchygames.fonts.catalog import (
     FontsourceSource,
     GithubSource,
     download_url,
-    engine_catalog,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import FetchFailure, font_client
@@ -91,6 +90,7 @@ from glitchygames.fonts.session import FetchProgress, FontDownloadSession, prepa
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.tracing import read_trace_result
 from tests import demo_runs
+from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
@@ -156,21 +156,6 @@ def running_game(*, game: type[Scene]) -> Generator[None]:
         stand_in_engine = cast('GameEngine', types.SimpleNamespace(game=game))
         current_context().value(slot=CURRENT_ENGINE_SLOT).engine = stand_in_engine
         yield
-
-
-def engine_catalog_with_only_an_altered_vera(*, folder: Path) -> FontCatalog:
-    """Make an engine catalog of Vera alone, its file's first byte flipped.
-
-    Returns:
-        FontCatalog: The catalog, beside a copy of Vera's folder.
-    """
-    shutil.copytree(ENGINE_CATALOG_PATH.parent / 'bitstream_vera', folder / 'bitstream_vera')
-    vera_file = folder / 'bitstream_vera' / 'Vera.ttf'
-    content = bytearray(vera_file.read_bytes())
-    content[0] ^= 0xFF
-    vera_file.write_bytes(bytes(content))
-    vera = required(engine_catalog().entry(font_id='vera'), what='Vera')
-    return FontCatalog(directory=folder, fonts=(vera,))
 
 
 def engine_id_reused_in_the_games_catalog(*, package: str) -> Path:
@@ -1513,6 +1498,35 @@ class TestPrepareFonts:
         assert outcome is FontStartOutcome.START
         assert first_game.value(slot=RESOLVED_FONT_PATHS_SLOT) == {}
         assert second_answers == {memo_key: None}
+
+
+@pytest.mark.usefixtures('cache_root')
+@pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'vera' failed", count=1)
+def test_an_altered_vera_declared_under_error_still_starts_and_errs_once_when_drawn(
+    loading_game_package, mocker, tmp_path, caplog
+):
+    """``--missing-fonts error``, Vera declared (``--font-name Vera``) and altered: the game starts.
+
+    Vera has nothing to fetch, so it is not missing (decision 15 cannot apply); a broken font
+    file never stops the game (the owner, 2026-12-05). Drawing it logs one ERROR.
+    """
+    mocker.patch(
+        'glitchygames.fonts.resolver.engine_catalog',
+        return_value=engine_catalog_with_only_an_altered_vera(folder=tmp_path / 'engine'),
+    )
+
+    with running_game(game=loading_game(package=loading_game_package, fonts=())):
+        start = start_for(package=loading_game_package, fonts=())
+        outcome = blocking_start(start=start, screens=RecordedScreens())
+        drawn_with = bundled_font_path(font_name='vera')
+
+    assert start.plan.font_ids == ('vera',)
+    assert start.plan.requests == ()
+    assert outcome is FontStartOutcome.START
+    assert drawn_with == pygame_default_font_path()
+    assert [record.levelname for record in caplog.records if record.levelno >= logging.ERROR] == [
+        'ERROR'
+    ]
 
 
 @pytest.mark.usefixtures('loading_game_package', 'cache_root')

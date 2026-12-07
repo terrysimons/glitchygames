@@ -2124,6 +2124,11 @@ def engine_catalog_without_press_start_2p_on_disk() -> FontCatalog:
     )
 
 
+UNREADABLE_CATALOG_GAME_PACKAGE = 'standin_unreadable_catalog_game'
+# A name only the game's catalog would hold, were it readable
+UNREADABLE_CATALOG_GAME_FACE_ID = 'standin-game-only'
+
+
 CORRUPT_GAME_PACKAGE = 'standin_corrupt_face_game'
 CORRUPT_GAME_FACE_ID = 'standin-corrupt'
 
@@ -2205,6 +2210,35 @@ class TestACatalogNameWithNoFile:
         assert 'drawn with' in warning
         assert 'engine font of that name' not in warning
 
+    @pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'{UNREADABLE_CATALOG_GAME_PACKAGE}/fonts/catalog.toml', count=1
+    )
+    def test_an_undeclared_game_only_name_with_an_unreadable_catalog_leads_to_its_one_warning(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """No silent path: the game's own name, never declared, is drawn after the catalog's line.
+
+        The catalog cannot be read, so no catalog holds the name and it is drawn as a system font;
+        the engine's names it draws are noted at INFO, never warned about one by one.
+        """
+        game = write_game_with_an_unreadable_catalog(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with (
+                EngineContext(name='unreadable-game-catalog').active(),
+                caplog.at_level(logging.INFO, logger='game.fonts'),
+            ):
+                run_engine_of(game=game)
+                game_only = bundled_font_path(font_name=UNREADABLE_CATALOG_GAME_FACE_ID)
+                vera = bundled_font_path(font_name='vera')
+        finally:
+            sys.modules.pop(UNREADABLE_CATALOG_GAME_PACKAGE, None)
+
+        assert game_only is None
+        assert vera == resolve_font_file(font_name='vera', game_package=None)
+        (warning,) = [record for record in caplog.records if record.levelno >= logging.WARNING]
+        assert 'cannot be read' in warning.getMessage()
+
 
 def write_game_with_a_corrupt_face(*, folder: Path) -> type[Scene]:
     """Write a stand-in game whose catalog's one face (an id the engine lacks) is altered.
@@ -2225,6 +2259,26 @@ def write_game_with_a_corrupt_face(*, folder: Path) -> type[Scene]:
     (fonts_folder / 'VeraBd.ttf').write_bytes(bytes(altered))
     (folder / 'Corrupt.ttf').write_bytes(bytes(altered))
     return type('CorruptFaceGame', (Scene,), {'__module__': f'{CORRUPT_GAME_PACKAGE}.game'})
+
+
+def write_game_with_an_unreadable_catalog(*, folder: Path) -> type[Scene]:
+    """Write a stand-in game whose font catalog is not valid TOML.
+
+    Returns:
+        The game's scene class (module ``<package>.game``).
+    """
+    fonts_folder = folder / UNREADABLE_CATALOG_GAME_PACKAGE / 'fonts'
+    fonts_folder.mkdir(parents=True)
+    (fonts_folder.parent / '__init__.py').write_text('', encoding='utf-8')
+    catalog_text = GAME_CATALOG_TEXT.replace(
+        'id = "vera"', f'id = "{UNREADABLE_CATALOG_GAME_FACE_ID}"'
+    )
+    (fonts_folder / 'catalog.toml').write_text(
+        catalog_text + '\nthis is = = not toml\n', encoding='utf-8'
+    )
+    return type(
+        'UnreadableCatalogGame', (Scene,), {'__module__': f'{UNREADABLE_CATALOG_GAME_PACKAGE}.game'}
+    )
 
 
 ARABIC_WORD = 'سلام'

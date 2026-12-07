@@ -36,12 +36,14 @@ from glitchygames.fonts.font_manager import FontManager
 from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
     FontRequest,
+    catalog_faces,
     declared_font_ids,
     game_catalog,
     missing_fonts,
     resolve_font_file,
 )
 from glitchygames.scenes import Scene
+from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -226,12 +228,44 @@ def test_game_file_missing_logs_once_and_falls_to_the_engine(tmp_path: Path, gam
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'font catalog cannot be read', count=1)
-def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, game_package: str):
-    """A game catalog that is not valid TOML logs once and the engine answers."""
+# The game's unreadable catalog's own line (one per game per engine context)
+UNREADABLE_CATALOG_WORDS = 'Font catalog '
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', UNREADABLE_CATALOG_WORDS, count=1)
+def test_an_unreadable_game_catalog_is_warned_once_naming_it_and_why(
+    tmp_path: Path, game_package: str, caplog: pytest.LogCaptureFixture
+):
+    """A game catalog that is not valid TOML: one WARNING of its own, each name noted at INFO.
+
+    Resolving, planning and listing faces all read the catalog; the engine's faces answer, and no
+    name gets a WARNING for a face the game never had.
+    """
     catalog_file = _game_font_file(tmp_path=tmp_path, package=game_package).parent / 'catalog.toml'
     catalog_file.write_text('this is = = not toml', encoding='utf-8')
-    assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
+
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        vera = resolve_font_file(font_name='vera', game_package=game_package)
+        silkscreen = resolve_font_file(font_name='silkscreen-regular', game_package=game_package)
+        requests = missing_fonts(font_ids=['vera'], game_package=game_package)
+        faces = catalog_faces(game_package=game_package)
+
+    assert vera == _engine_vera_path()
+    assert silkscreen is not None
+    assert requests == ()
+    assert [catalog for catalog, _entry in faces] == [engine_catalog()] * len(faces)
+    (warning,) = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    message = warning.getMessage()
+    assert f'{game_package}/{GAME_FONT_CATALOG}' in message
+    assert 'cannot be read' in message
+    assert 'Invalid' in message or 'Expected' in message or 'line 1' in message
+    notes = [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.INFO and 'cannot be read' in record.getMessage()
+    ]
+    assert any("'vera'" in note for note in notes)
+    assert any("'silkscreen-regular'" in note for note in notes)
 
 
 @pytest.mark.expected_log('WARNING', 'game.fonts', GIVE_WAY_WORDS, count=1)
@@ -730,6 +764,33 @@ def test_a_failed_game_entry_with_nothing_to_fetch_leaves_the_engines_to_answer(
     _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
 
     assert missing_fonts(font_ids=['vera'], game_package=game_package) == ()
+
+
+def test_an_altered_engine_vera_plans_nothing_and_does_not_raise(
+    mocker: MockerFixture, tmp_path: Path, cache_root: Path, caplog: pytest.LogCaptureFixture
+):
+    """Vera, declared on every start, is altered and has nothing to fetch: the plan is empty.
+
+    A broken font file never stops the game (the owner, 2026-12-05): the damage is noted at INFO
+    here, and drawing the face says what draws it.
+    """
+    mocker.patch.object(
+        resolver,
+        'engine_catalog',
+        return_value=engine_catalog_with_only_an_altered_vera(folder=tmp_path / 'engine'),
+    )
+
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        requests = missing_fonts(font_ids=['vera'], game_package=None)
+
+    assert requests == ()
+    (note,) = [
+        record
+        for record in caplog.records
+        if "Font 'vera' cannot be used as it is" in record.getMessage()
+    ]
+    assert note.levelno == logging.INFO
+    assert 'SHA-256' in note.getMessage()
 
 
 def test_a_game_only_face_that_cannot_be_fetched_is_not_planned(

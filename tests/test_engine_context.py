@@ -73,7 +73,7 @@ from glitchygames.events import (
 )
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
-from glitchygames.fonts import FontManager, GameFont
+from glitchygames.fonts import FontManager, GameFont, resolver
 from glitchygames.fonts.catalog import FontEntry, FontFile, FontsourceSource, engine_catalog
 from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT, fallback_path
 from glitchygames.fonts.font_manager import (
@@ -85,6 +85,7 @@ from glitchygames.fonts.font_manager import (
     ink_extent_key,
     ink_extent_with_shaped_lines,
 )
+from glitchygames.fonts.resolver import UNREADABLE_GAME_CATALOGS_SLOT, catalog_faces
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
@@ -1256,6 +1257,38 @@ def check_fallback_answers(*, first: EngineContext, second: EngineContext) -> No
     assert default_context().value(slot=FALLBACK_ANSWERS_SLOT) == default_entries
 
 
+# A stand-in game package whose font catalog cannot be read (the check patches the read)
+UNREADABLE_CATALOG_PACKAGE = 'standin_unreadable_catalog'
+
+
+def unreadable_game_catalog(*, game_package: str | None) -> None:
+    """Stand in for ``resolver.game_catalog`` with a catalog that is not valid.
+
+    Raises:
+        ValueError: Always, as an invalid catalog does.
+    """
+    message = f'{game_package}: not a catalog'
+    raise ValueError(message)
+
+
+def check_unreadable_game_catalogs(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context warns once about an unreadable game catalog, and the default context its own."""
+    default_entries = set(default_context().value(slot=UNREADABLE_GAME_CATALOGS_SLOT))
+    catalog_name = f'{UNREADABLE_CATALOG_PACKAGE}/{resolver.GAME_FONT_CATALOG}'
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(resolver, 'game_catalog', unreadable_game_catalog)
+        with first.active():
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+        assert second.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == set()
+        with second.active():
+            catalog_faces(game_package=UNREADABLE_CATALOG_PACKAGE)
+
+    assert first.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == {catalog_name}
+    assert second.value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == {catalog_name}
+    assert default_context().value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == default_entries
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1532,6 +1565,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
     'glitchygames.fonts.fallback.answers': check_fallback_answers,
+    'glitchygames.fonts.resolver.unreadable_game_catalogs': check_unreadable_game_catalogs,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,
@@ -1556,6 +1590,11 @@ ISOLATION_CHECK_WARNINGS: dict[str, pytest.MarkDecorator] = {
     # Its check asks for a face that is not on disk in each context: one substitution in each
     'glitchygames.fonts.fallback.answers': pytest.mark.expected_log(
         'WARNING', 'game.fonts', f'{UNAVAILABLE_FACE_ID!r} is unavailable', count=2
+    ),
+    # Its check reads one unreadable game catalog three times, twice in the first context: one
+    # line in each context
+    'glitchygames.fonts.resolver.unreadable_game_catalogs': pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'Font catalog {UNREADABLE_CATALOG_PACKAGE}/', count=2
     ),
 }
 

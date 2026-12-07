@@ -559,8 +559,10 @@ def test_a_name_in_a_catalog_is_answered_by_the_chain_and_any_other_name_is_none
 
 @pytest.mark.usefixtures('fresh_context')
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'standin-arabic' is unavailable", count=1)
-# Vera, the last step, is resolved as any name is: the broken catalog is warned about there
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'font catalog cannot be read: not a catalog')
+# The broken catalog's own line, once, though the chain and Vera's resolution both read it
+@pytest.mark.expected_log(
+    'WARNING', 'game.fonts', 'fonts/catalog.toml cannot be read (not a catalog)', count=1
+)
 def test_a_games_catalog_that_cannot_be_read_offers_no_face(
     catalogs: Catalogs, mocker: MockerFixture
 ):
