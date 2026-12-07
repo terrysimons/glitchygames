@@ -335,7 +335,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
         assert mock_editor.dirty == 1

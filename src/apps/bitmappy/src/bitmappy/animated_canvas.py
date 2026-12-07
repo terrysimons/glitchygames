@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from bitmappy.canvas_interfaces import MockPixelEvent, MockTrigger
-    from bitmappy.editor import BitmapEditorScene
+    from bitmappy.protocols import EditorContext
     from glitchygames import events
 
 
@@ -113,7 +113,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.pixels_tall = pixels_tall
 
         # Parent scene reference, set externally after construction
-        self.parent_scene: BitmapEditorScene | None = None
+        # The editor, as every Bitmappy subsystem holds it, once the editor connects the canvas
+        self.parent_scene: EditorContext | None = None
         # Called with each loaded sprite when the canvas has no parent scene; the editor sets
         # it to its film strip coordinator's on_sprite_loaded
         self.on_sprite_loaded: Callable[[AnimatedSprite], None] | None = None
@@ -1019,7 +1020,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self._drag_frame is not None:
             self._rebuild_frame_image_from_pixels(self._drag_frame)
         if self.parent_scene is not None:
-            self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
+            self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
 
     @override
     def on_left_mouse_drag_event(self, event: events.MouseMotionEvent, trigger: object) -> None:
@@ -1112,7 +1113,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
 
-        parent_scene._submit_pixel_changes_if_ready()  # type: ignore[reportPrivateUsage]
+        parent_scene.submit_pixel_changes_if_ready()
 
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
@@ -1138,7 +1139,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self._update_animated_sprite_frame()
 
             if self.parent_scene is not None:
-                self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
+                self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
 
         self._cleanup_drag_state()
         self.dirty = 1
@@ -1189,7 +1190,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Notify parent scene to update film strips
         if self.parent_scene is not None:
-            self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
+            self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
 
         # Update the animated sprite's frame data
         self._update_animated_sprite_frame()
@@ -1676,7 +1677,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Update AI sprite positioning after canvas resize
         if self.parent_scene is not None:
-            self.parent_scene._update_ai_sprite_position()  # type: ignore[reportPrivateUsage]
+            self.parent_scene.update_ai_sprite_position()
 
         self.log.info(
             'Canvas resized to %sx%s with pixel size %s',

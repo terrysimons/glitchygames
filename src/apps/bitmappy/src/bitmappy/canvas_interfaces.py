@@ -25,6 +25,8 @@ from glitchygames.ui.checkerboard import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from bitmappy.animated_canvas import AnimatedCanvasSprite
     from bitmappy.protocols import EditorContext
     from glitchygames.sprites import BitmappySprite
@@ -476,7 +478,7 @@ class AnimatedCanvasInterface:
             # New pixel change
             pixel_changes_dict[pixel_key] = (x, y, old_color, color)
 
-        # The dict becomes the undo step's list when _submit_pixel_changes_if_ready submits it,
+        # The dict becomes the undo step's list when submit_pixel_changes_if_ready submits it,
         # not on every drag event
 
         # Safety limit: If collection grows beyond 2000 unique pixels, trim oldest entries
@@ -581,9 +583,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
 
     def __init__(self, canvas_sprite: AnimatedCanvasSprite) -> None:
         """Initialize with a CanvasSprite instance."""
-        # Stays Any: typed, the sprite's pixels (tuple[int, ...]) do not match the RGB/RGBA
-        # tuples the redraw helpers take.
-        self.canvas_sprite: Any = canvas_sprite
+        # Typed, so a misspelled or renamed canvas name is a type-checker error
+        self.canvas_sprite: AnimatedCanvasSprite = canvas_sprite
         # The last _pixel_cells answer and the (pixel count, pixels across, pixel width, pixel
         # height) it was built for: the cells only change when the canvas geometry does
         self._pixel_cells_geometry: tuple[int, int, int, int] | None = None
@@ -911,10 +912,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             image.fill(CANVAS_GRID_COLOR, (0, cell_top, grid_width, 1))
             image.fill(CANVAS_GRID_COLOR, (0, cell_top + pixel_height - 1, grid_width, 1))
 
-    def _redraw_static_pixels(
-        self,
-        pixels: list[tuple[int, int, int] | tuple[int, int, int, int]],
-    ) -> None:
+    def _redraw_static_pixels(self, pixels: Sequence[tuple[int, ...]]) -> None:
         """Redraw the canvas with static pixel data."""
         image: pygame.Surface = self.canvas_sprite.image
         image.fill(self.canvas_sprite.background_color)
@@ -1105,7 +1103,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         if 0 <= x < canvas.pixels_across and 0 <= y < canvas.pixels_tall:
             pixel_index = y * canvas.pixels_across + x
             if pixel_index < len(canvas.pixels):
-                return canvas.pixels[pixel_index]
+                # Its color without alpha: the inverse drawn over it is opaque
+                red, green, blue = canvas.pixels[pixel_index][:3]
+                return (red, green, blue)
             LOG.debug(
                 'Pixel index %s out of range (max: %s)',
                 pixel_index,

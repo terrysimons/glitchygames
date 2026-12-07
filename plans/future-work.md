@@ -2878,8 +2878,8 @@ modules). **Batch 2, the canvas and editor, done** (2026-12-06): its 122 calls a
 (`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20, `controllers/canvas_operations` 7,
 `editor_setup` 1), and those modules are also free of `getattr` (a second scan in the same test
 class). The canvas always has an `AnimatedSprite`, so every static-sprite else-branch in the canvas,
-its interface and renderer is gone; its `parent_scene` is `BitmapEditorScene | None` (readers test
-`is not None`), `on_sprite_loaded` is declared, and its hover and drag state is declared in
+its interface and renderer is gone; its `parent_scene` is optional (readers test `is not None`;
+typed `EditorContext | None` since the owner's calls below), `on_sprite_loaded` is declared, and its hover and drag state is declared in
 `__init__` (hover before the first redraw, which draws hover effects). The editor declares
 `voice_manager`, `confirmation_dialog` and the animation update's debug state; the editor's
 `convert_png_to_bitmappy` (public, as the canvas calls it) delegates to the file I/O manager's,
@@ -2888,19 +2888,35 @@ built from a surface) erased the frame's art but for the stroke, because the pro
 every frame has, kept the `set_pixel_data` path from running; latent, as no app path makes such a frame
 today (fixed, with regression tests; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md).
 The canvas interface's `canvas_sprite` is typed `AnimatedCanvasSprite` (2026-12-07), so its plain reads
-are type-checked; the renderer's stays `Any`, for the owner. Dead code
+are type-checked. Dead code
 found and removed: the static branches, `from_file`'s frame check, and the static save's frame name
-probe (always `'frame'`). For the owner: the editor's `confirmation_dialog` is never set and
-`SceneManager` never calls `scene.handle_event`, so that path looks dead; `show_frame` updates the film
-strips twice; `AnimatedCanvasRenderer` keeps `canvas_sprite: Any`. **One editor
+probe (always `'frame'`). For the owner: `show_frame` updates the film strips twice. **One editor
 type, done** (2026-12-07): the film strip sprite's `parent_scene` is `EditorContext | None`, as the
-widget's is, so the coordinator's assignment needs no suppression; `EditorContext` gained
-`_slider_manager`, the one thing the sprite read that it lacked. To do: Batch 3 (the rest, 50, and
-about 20 private `_animations` reads under `reportPrivateUsage`). For the owner: `FilmStripSprite`
-reads the editor's private `_slider_manager` (a plain field, no property, not a fast path) under its
-existing suppression; the canvas's `parent_scene` (`BitmapEditorScene | None`) is still assigned the
-coordinator's `EditorContext` under a suppression (`film_strip_coordinator`, the canvas connection).
-The record below is the to-do as it stood.
+widget's is, so the coordinator's assignment needs no suppression. **The owner's calls after Batch 2,
+done** (2026-12-07): the editor has a public read-only `slider_manager` property, which
+`EditorContext` declares and the film strip sprite samples through (its suppression is gone); the
+canvas renderer's `canvas_sprite` is typed `AnimatedCanvasSprite` (its pixel types now fit); the
+canvas's `parent_scene` is `EditorContext | None`, so the editor link is typed one way everywhere and
+the coordinator's suppression on that assignment is gone. What the canvas asks of its editor joins the
+protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
+became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
+`update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
+past a smaller frame no longer erases it either (the same bug file). To do: Batch 3 (the rest, 50,
+and about 20 private `_animations` reads under `reportPrivateUsage`). The record below is the to-do
+as it stood.
+
+To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
+dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
+`scene.handle_event`, so its WINDOWLEAVE branch and the dialog routing never run (their tests drive
+them directly on a stand-in editor). The owner's idea: use that dialog to confirm quitting Bitmappy
+on Esc. Check first:
+- how Esc and quit reach the editor today (the engine's quit, and Esc on the shared pause and
+  game-over screens, which quit);
+- what unsaved-changes state the editor keeps, so the dialog asks only when there is something to
+  lose;
+- Bitmappy's golden replay, which ends with the controls tail including Bitmappy's own quit. A
+  gate on quitting changes that recording, so it needs a deliberate re-record.
+Not implemented. `EditorContext.confirmation_dialog` goes or stays with the outcome.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

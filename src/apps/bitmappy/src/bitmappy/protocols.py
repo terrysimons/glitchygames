@@ -45,7 +45,30 @@ if TYPE_CHECKING:
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
 
 
-class EditorContext(Protocol):
+class CanvasEditorServices(Protocol):
+    """What the canvas asks of its editor when it loads a sprite or records a stroke.
+
+    Part of EditorContext (which the canvas holds its editor as), kept apart by subject.
+    """
+
+    def start_new_undo_history(self) -> None:
+        """Forget the undo/redo history (the canvas got another sprite)."""
+        ...
+
+    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
+        """Convert a PNG to our sprite format; the converted file's path, or None."""
+        ...
+
+    def submit_pixel_changes_if_ready(self) -> None:
+        """Submit the pending pixel changes as one undo step, if any are pending."""
+        ...
+
+    def update_ai_sprite_position(self) -> None:
+        """Place the AI panel again after the canvas changed size."""
+        ...
+
+
+class EditorContext(CanvasEditorServices, Protocol):
     """Protocol defining what extracted subsystem managers need from the editor.
 
     This protocol captures the public API surface that ControllerEventHandler,
@@ -67,9 +90,11 @@ class EditorContext(Protocol):
 
     controller_handler: Any  # ControllerEventHandler (avoids circular import)
     film_strip_coordinator: FilmStripCoordinator
-    # A private field (no property): the film strip sprite samples a color through it, a
-    # cross-class read kept under its suppression for the owner (the private-fields rule)
-    _slider_manager: SliderManager
+
+    @property
+    def slider_manager(self) -> SliderManager:
+        """The color sliders' manager (the film strip sprite samples a color through it)."""
+        ...
 
     # ── State collections ────────────────────────────────────────────────
 

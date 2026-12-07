@@ -67,7 +67,7 @@ class TestTheEditorPlacesItsAIPanelByTheRule:
     def test_re_placement_after_film_strips_appear_follows_the_rule(self, bitmap_editor, tmp_path):
         open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 1, 'walk': 1})
 
-        bitmap_editor._update_ai_sprite_position()
+        bitmap_editor.update_ai_sprite_position()
 
         assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
         assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top

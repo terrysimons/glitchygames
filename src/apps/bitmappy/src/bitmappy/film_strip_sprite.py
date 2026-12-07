@@ -202,7 +202,7 @@ class FilmStripSprite(BitmappySprite):
                         'FilmStripSprite: Shift-right-click detected - sampling screen directly',
                     )
                     if self.parent_scene is not None:
-                        self.parent_scene._slider_manager.sample_color_from_screen(event.pos)  # type: ignore[reportPrivateUsage]
+                        self.parent_scene.slider_manager.sample_color_from_screen(event.pos)
                 else:
                     # Regular right-click: sample from sprite frame pixel data (RGBA)
                     self._sample_color_from_frame(animation, frame_idx, film_x, film_y)

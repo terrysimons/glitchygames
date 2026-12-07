@@ -1522,7 +1522,7 @@ class TestHiddenStripsAreNotUpdated:
         """Only the visible strip is marked dirty."""
         coordinator = self._open_with_hidden_strip(bitmap_editor, tmp_path)
 
-        coordinator._update_film_strips_for_pixel_update()
+        coordinator.update_film_strips_for_pixel_update()
 
         assert _widget(bitmap_editor, 'shown').force_redraw
         assert not _widget(bitmap_editor, 'hidden').force_redraw

@@ -793,7 +793,7 @@ class TestAControllerDragIsOneUndoStep:
     def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(self, bitmap_editor):
         before = self._drag_three_pixels(bitmap_editor)
         # What the next mouse stroke's release does: submit whatever is pending
-        bitmap_editor._submit_pixel_changes_if_ready()
+        bitmap_editor.submit_pixel_changes_if_ready()
         frame = bitmap_editor.canvas.animated_sprite.animation_data[
             bitmap_editor.canvas.current_animation
         ][bitmap_editor.canvas.current_frame]

@@ -1814,7 +1814,7 @@ class TestAnimatedCanvasSpriteDragMethods:
         assert mock_scene.current_pixel_changes_dict == {
             (0, 0): (0, 0, (0, 0, 0, 255), (255, 0, 0, 255)),
         }
-        mock_scene._submit_pixel_changes_if_ready.assert_called_once_with()
+        mock_scene.submit_pixel_changes_if_ready.assert_called_once_with()
 
     def test_submit_drag_pixel_changes_no_parent_scene(self, mock_groups, mocker):
         """Does nothing when no parent scene."""

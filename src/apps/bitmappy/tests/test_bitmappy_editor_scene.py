@@ -1314,7 +1314,7 @@ class TestUpdateFilmStrips:
         mock_strip = mocker.Mock()
         mock_editor.film_strip_sprites = {'default': mock_sprite}
         mock_editor.film_strips = {'default': mock_strip}
-        mock_editor.film_strip_coordinator._update_film_strips_for_pixel_update()
+        mock_editor.film_strip_coordinator.update_film_strips_for_pixel_update()
         mock_strip.mark_dirty.assert_called_once()
 
     def test_update_for_animated_sprite_update(self, mock_editor, mocker):
@@ -1546,11 +1546,11 @@ class TestAiMethods:
 
 
 class TestUpdateAiSpritePosition:
-    """Tests for _update_ai_sprite_position."""
+    """Tests for update_ai_sprite_position."""
 
     def test_updates_positions_with_color_well(self, mock_editor):
         """Updates AI sprite positions based on color well position."""
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
         # Should update rect positions without raising
 
     def test_the_ai_panel_follows_a_resized_canvas(self, bitmap_editor):
@@ -1559,7 +1559,7 @@ class TestUpdateAiSpritePosition:
 
         bitmap_editor.canvas.rect.width += 64
 
-        bitmap_editor._update_ai_sprite_position()
+        bitmap_editor.update_ai_sprite_position()
 
         assert bitmap_editor.debug_text.rect == editor_setup.editor_ai_panel_rect(bitmap_editor)
         assert bitmap_editor.ai_label.rect.bottom == bitmap_editor.debug_text.rect.top
@@ -1571,7 +1571,7 @@ class TestUpdateAiSpritePosition:
         strip2 = mocker.Mock()
         strip2.rect = pygame.Rect(400, 150, 400, 145)
         mock_editor.film_strips = {'a': strip1, 'b': strip2}
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
         # Should calculate position below second strip
 
 
@@ -1608,7 +1608,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('16x16')
         mock_editor._reset_canvas_for_new_file.assert_called_once()
 
@@ -1630,7 +1630,7 @@ class TestOnNewFileEvent:
         mocker.patch.object(mock_editor, '_create_fresh_animated_sprite')
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
         mocker.patch.object(mock_editor, 'clear_ai_sprite_box')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
         mock_editor.on_new_file_event('32x32')
         assert len(mock_editor._ai_integration.pending_ai_requests) == 0
 
@@ -2466,7 +2466,7 @@ class TestGetGlyphForColor:
 
 
 class TestUpdateAiSpritePositionDuringTransition:
-    """Tests for _update_ai_sprite_position while film strips are being rebuilt."""
+    """Tests for update_ai_sprite_position while film strips are being rebuilt."""
 
     def test_box_below_second_strip_spans_from_color_well_to_screen_edge(self, mock_editor):
         """The box starts right of the color well and sits 30 pixels below the second strip."""
@@ -2475,7 +2475,7 @@ class TestUpdateAiSpritePositionDuringTransition:
             'walk': SimpleNamespace(rect=pygame.Rect(400, 124, 400, 100)),
         }
 
-        mock_editor._update_ai_sprite_position()
+        mock_editor.update_ai_sprite_position()
 
         assert mock_editor.debug_text.rect.x == mock_editor.color_well.rect.right + 1
         assert mock_editor.debug_text.rect.width == 800 - (mock_editor.color_well.rect.right + 1)
@@ -2510,7 +2510,7 @@ class TestNewCanvasCreation:
         mock_editor._ai_integration.pending_ai_requests['earlier'] = object()
         mock_editor.debug_text.text = EARLIER_TEXT
         mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
-        mocker.patch.object(mock_editor, '_update_ai_sprite_position')
+        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
 
         mock_editor.on_new_file_event('8x4')
 
@@ -3265,12 +3265,12 @@ class TestDelegation:
         delegate.assert_called_once()
 
     def test_submit_pixel_changes_if_ready(self, mock_editor, mocker):
-        """_submit_pixel_changes_if_ready is handled by the frame operations manager."""
+        """submit_pixel_changes_if_ready is handled by the frame operations manager."""
         delegate = mocker.patch.object(
             mock_editor._frame_operations, 'submit_pixel_changes_if_ready'
         )
 
-        mock_editor._submit_pixel_changes_if_ready()
+        mock_editor.submit_pixel_changes_if_ready()
 
         delegate.assert_called_once()
 

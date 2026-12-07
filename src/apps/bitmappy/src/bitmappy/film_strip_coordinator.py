@@ -978,7 +978,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             LOG.debug('DEBUG: Finished calling _create_film_strips (first call)')
 
         # Set up parent scene reference for canvas
-        self.editor.canvas.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
+        self.editor.canvas.parent_scene = self.editor
 
     def on_sprite_loaded(self, loaded_sprite: AnimatedSprite) -> None:
         """Handle when a new sprite is loaded - recreate film strips."""
@@ -1725,7 +1725,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 if film_strip_sprite.visible:
                     film_strip_sprite.dirty = 1
 
-    def _update_film_strips_for_pixel_update(self) -> None:
+    def update_film_strips_for_pixel_update(self) -> None:
         """Update visible film strips when pixel data changes."""
         film_strip_sprites = self.editor.film_strip_sprites
 

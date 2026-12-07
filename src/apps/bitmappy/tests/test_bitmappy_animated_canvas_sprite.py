@@ -1054,7 +1054,7 @@ class RecordingFilmStripCoordinator:
         """Record a film strip switch."""
         self.notifications.append(('switch_to_film_strip', (animation, frame)))
 
-    def _update_film_strips_for_pixel_update(self) -> None:
+    def update_film_strips_for_pixel_update(self) -> None:
         """Record a pixel update notification."""
         self.notifications.append(('pixel_update', ()))
 
@@ -1118,11 +1118,11 @@ class ParentSceneStandIn:
         self.current_pixel_changes_dict: dict[tuple[int, int], tuple[object, ...]] = {}
         self.pixel_change_submits = 0
 
-    def _submit_pixel_changes_if_ready(self) -> None:
+    def submit_pixel_changes_if_ready(self) -> None:
         """Count a submit of the pending pixel changes (the editor makes them an undo step)."""
         self.pixel_change_submits += 1
 
-    def _update_ai_sprite_position(self) -> None:
+    def update_ai_sprite_position(self) -> None:
         """Count AI sprite position updates."""
         self.ai_sprite_position_updates += 1
 
@@ -1579,7 +1579,7 @@ class TestMouseEditing:
             ),
         )
         # The editor's generic button-up handler submits whatever is still pending
-        bitmap_editor._submit_pixel_changes_if_ready()
+        bitmap_editor.submit_pixel_changes_if_ready()
         assert [tuple(pixel) for pixel in canvas.pixels[:3]] == [RED_RGBA] * 3
 
         bitmap_editor.handle_undo()

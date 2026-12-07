@@ -126,12 +126,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     NAME = 'Bitmappy'
     VERSION = '1.0'
 
-    def _update_ai_sprite_position(self) -> None:
+    def update_ai_sprite_position(self) -> None:
         """Update AI sprite positioning when canvas changes (a load or a new canvas)."""
         # The one placement rule (editor_setup.ai_panel_rect), as at setup
         panel = editor_ai_panel_rect(self)
         self.ai_label.rect.update(panel.x, panel.y - AI_LABEL_HEIGHT, panel.width, AI_LABEL_HEIGHT)
         self.debug_text.rect.update(panel)
+
+    @property
+    def slider_manager(self) -> SliderManager:
+        """The color sliders' manager, for the editor's other parts (read-only)."""
+        return self._slider_manager
 
     def clear_ai_sprite_box(self) -> None:
         """Clear the AI sprite text box."""
@@ -403,7 +408,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self._ai_integration.pending_ai_requests.clear()
             self.log.info('Cleared AI request cache for new canvas')
 
-            self._update_ai_sprite_position()
+            self.update_ai_sprite_position()
             self.canvas.update()
             self.canvas.dirty = 1
             # The previous sprite's undo steps must not apply to the new canvas (BUGS.md #150)
@@ -1502,10 +1507,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     # ──────────────────────────────────────────────────────────────────────
     # Frame operation delegation (methods extracted to frame_operations.py)
-    # animated_canvas.py calls _submit_pixel_changes_if_ready via parent_scene.
+    # animated_canvas.py calls submit_pixel_changes_if_ready via parent_scene.
     # ──────────────────────────────────────────────────────────────────────
 
-    def _submit_pixel_changes_if_ready(self) -> None:
+    def submit_pixel_changes_if_ready(self) -> None:
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
 
