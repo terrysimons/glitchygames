@@ -2,17 +2,18 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status: planned 2026-12-06; the owner's decisions are written in below. Task 1 is done** on
-branch `fix/font-vera-fallback-cache-key` (stacked on `feature/mascot-demo`). Written to the
-owner's plan rules: decisions, reasoning, files, interfaces and tests named as behaviors, no
-complete code.
+**Status: in progress 2026-12-06; the owner's decisions are written in below.** Task 1 was done on
+branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; Tasks 2 to 8 are done
+there. Execution order from here: 9, 10, 11, 12, 13, 14, 16, 17, 15. Written to the owner's plan
+rules: decisions, reasoning, files, interfaces and tests named as behaviors, no complete code.
 
 **Goal:** A live game gets the catalog fonts it declares (`FONTS`) that are not on disk yet,
 downloaded from Fontsource or a GitHub release (a plain asset or a file inside a release zip),
 checked against the pinned SHA-256 and written to the font cache, together with everything each
 font's license requires (license text, notices, credits). The downloads happen behind the wrapper
-game's loading screen (its core is in this plan), never inside a game's frame, and never with the
-network in tests, replays or headless runs. A face that is still unavailable is replaced by the
+game's loading screen (its core is in this plan), on the desktop and in the browser alike,
+never inside a game's frame, and never with the network in tests, replays or headless runs. The
+engine package, binaries and browser bundles carry Vera only (decision 12). A face that is still unavailable is replaced by the
 fallback chain by role and script. Recordings name the fonts they drew with, a replay refuses
 when they are missing, and the `font-cache-{list,verify,clear,fill}` tools and `font-credits`
 manage and report the cache through one API.
@@ -73,6 +74,21 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    our redistributing it (Aonchló GC for Irish, sub-plan 5) is fetched from its own site on the
    player's machine after a consent prompt in the loading screen, never bundled, mirrored, subset
    or converted (Task 9). Faces we may redistribute need no prompt.
+11. **The browser downloads its fonts too**, in the wrapper game's loading scene, asynchronously,
+   the scene showing the progress ("we'll have a loading screen, so we should do it async and have
+   that scene indicate it"). The browser build gets the same switch, consent prompt and cache as
+   the desktop; its cache lives in IndexedDB so a font is downloaded once, not per visit (Task 17).
+12. **We do not distribute fonts** ("we don't want to be in the business of distributing a bunch
+   of fonts"): the engine package, the binaries and the browser bundles carry Vera only (the
+   default face every screen and golden is drawn with, and what the loading screen draws with
+   before anything is downloaded). The twelve core faces become download-on-demand catalog entries
+   like any other; the files tests read move to test fixtures, in the repository and never shipped
+   (Task 16). Offline before a first download, text falls back to Vera (master decision 10).
+13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
+   browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
+   lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
+   and `close()` releases it without waiting (Task 8's rule 3). In the browser the page's fetch
+   does the lookup, so no thread exists there (Task 17 tests that).
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -86,8 +102,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
   The caller advances it with `step(budget_seconds)` (schedule `loop.stop` after the budget, then
   `run_forever`), so sockets are read only in that slice, on the main thread, and a frame never
   waits on a host. The wrapper's loader steps it once per loader frame between event pumps. On an
-  already-running loop (`GameHost.run_async`, the browser's path) the session's task is created
-  on that loop and the awaited ticks advance it; no nested loop. Tasks copy the creating engine
+  already-running loop (`GameHost.run_async`, how the browser runs: decision 11) the session's
+  task is created on that loop and the awaited ticks advance it; no nested loop. On the desktop
+  only, host-name lookup runs on asyncio's executor thread (decision 13); the browser has none. Tasks copy the creating engine
   context's `contextvars`, so `current_context()` inside a download is the game's. Time budgets
   read `clock.raw_counter_seconds` (a counter parameter in tests: the harness clock does not
   advance); network timeouts are httpx2's own.
@@ -251,7 +268,7 @@ font object comes from its own file, in either order.
 
 **Interfaces:**
 - Produces: the flag `font-downloads` (default on, `--font-downloads` / `--no-font-downloads`;
-  unavailable in the browser build, reason "a browser game carries its fonts in its bundle");
+  as built, unavailable in the browser build; decision 11 makes it available there, in Task 17);
   `FONT_DOWNLOADS_VARIABLE = 'GLITCHYGAMES_FONT_DOWNLOADS'` (unset: as the flag says; `never`:
   no download in this process or its children, whatever was asked; any other value refused with
   a clear error at read time), read at call time; `reason_font_downloads_are_off() -> str | None`
@@ -483,6 +500,11 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   `consent_needed(*, requests) -> tuple[FontRequest, ...]`, `ConsentAnswer` (frozen:
   `face_id`, `choice: Literal['download', 'plain', 'never_ask']`), the prompt drawn by
   `loading_screen.py` and answered by keys or mouse.
+- **The async path is the browser's** (decision 11): under `GameHost.run_async` the loader starts
+  the session on the running loop and steps it on every awaited tick, which is what enforces each
+  download's deadline there (Task 8's rule 4); the loading scene shows the same progress line.
+  The screen reads `done` to end, never `bytes_received == bytes_needed` (the total counts each
+  file's first remote source, so a fallback source can finish short of it).
 - It is presentation: nothing it draws or reads is recorded, and it never runs in a replay or
   under `--headless` (downloads are off there). It runs in the main thread; the loop only pumps
   events and steps the session, so the window stays responsive and nothing sleeps beyond the
@@ -523,18 +545,21 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
 - Produces: `CORE_FACE_FOR_ROLE` (read-only mapping, role to `(regular id, bold id or None)`, as
   decision 3 settles); `role_of(*, entry) -> FontKind`; `fallback_path(*, entry, game_package) ->
   FallbackAnswer` (frozen: the path, the face id that answered, the step that answered) by the
-  chain: the role's core face (same weight where it has one) when it covers every script the
-  entry declares; else a cached readable catalog face covering them (the best coverage first,
+  chain: the role's core face (same weight where it has one) when it is on disk (cached: the
+  core faces are downloaded on demand, decision 12) and covers every script the entry declares;
+  else a cached readable catalog face covering them (the best coverage first,
   catalog order on a tie); else Unifont when cached (a fixture entry in tests, decision 4); else
   Vera. Answers are memoized per engine context (a `ContextSlot`, isolation check), and each
   substitution is logged once at WARNING naming the face asked for and the one used.
 
 - [ ] **Step 1: Write the failing tests**: a face made unavailable by a missing license artifact
   falls through the chain like a missing file; a pixel face that is unavailable falls to Press Start
-  2P; a bold readable Latin face to Noto Sans Bold; an Arabic readable face to the cached Arabic
+  2P when Press Start 2P is cached, and to Vera when it is not; a bold readable Latin face to Noto
+  Sans Bold (cached); an Arabic readable face to the cached Arabic
   catalog face, and to Vera when none is cached; a display face with Devanagari to Noto Sans; a
   cached Unifont fixture answers before Vera; the log line appears once per face per context;
-  every `CORE_FACE_FOR_ROLE` id is a bundled engine catalog entry of that kind (an invariant);
+  every `CORE_FACE_FOR_ROLE` id is an engine catalog entry of that kind with a remote source (an
+  invariant); with nothing cached every role answers Vera, the only bundled face;
   the answer never names a face of another game's catalog.
 - [ ] **Step 2: Run.** Expected: FAIL.
 - [ ] **Step 3: Implement.**
@@ -662,13 +687,90 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   Expected: PASS.
 - [ ] **Step 5: Commit.**
 
+### Task 16: Only Vera ships; the core faces download on demand
+
+Decision 12. Read first: `src/glitchygames/fonts/catalog.toml` and its module docstring, the
+sub-plan 1 plan's core list, `tests/test_engine_wheel.py`, the Bitmappy packaging guard,
+`bitmappy.spec`, `MANIFEST.in` and the package data in `pyproject.toml`.
+
+**Files:**
+- Modify: `src/glitchygames/fonts/catalog.toml` (each of the twelve core faces gains its remote
+  sources, added with Task 14's tool: Fontsource (WOFF2 and TTF) where the family is there, a
+  GitHub release otherwise (Monogram); its `bundled` source removed; Vera unchanged)
+- Move: the core faces' license texts and artifacts from `fonts/core/<slug>/` to
+  `fonts/licenses/<family-slug>/` (Task 4's rule for a face with no bundled file; they stay
+  committed and shipped: decision 5); delete the core font files from the package
+- Create: `tests/fonts/fixtures/core/` (the core files the tests draw with, the exact bytes the
+  catalog pins, so the tests still prove the pins; in the repository, never in a wheel, binary or
+  bundle), and point the tests that read core faces at them through a fixture catalog or a
+  prepared cache root, never through a path into the package
+- Modify: `tests/test_engine_wheel.py`, the Bitmappy packaging guard, `bitmappy.spec`,
+  `MANIFEST.in`, `pyproject.toml` package data as needed
+
+**Interfaces:**
+- The engine catalog's core entries have remote sources only; `CORE_FACE_FOR_ROLE` ids resolve
+  when cached (Task 10); Vera is the only face with a `bundled` source.
+
+- [ ] **Step 1: Write the failing tests**: the built wheel carries exactly one font family, Vera
+  (an invariant over its file list: no `.ttf`, `.otf`, `.woff` or `.woff2` but Vera's), and so do
+  the Bitmappy binary's data entries; every engine entry other than Vera has a remote source and
+  no bundled one; with an empty cache a core face is listed by `missing_fonts` and resolves to
+  Vera through the chain; each fixture file equals its catalog pin (hash and size); the tests that
+  drew with core faces pass from the fixtures.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement** (development network allowed for the catalog tool only; a
+  Fontsource file may differ in bytes from today's bundled TTF: pin what is downloaded, and if a
+  face's look changes say so in the report).
+- [ ] **Step 4: Run** tests/fonts, tests/ui, the engine wheel guard, the Bitmappy packaging guard,
+  `tests/test_suite_collection.py`, the text-mode guard and `uv run glitchygames verify` (no game
+  declares core fonts: goldens unchanged). Expected: PASS.
+- [ ] **Step 5: Commit.**
+
+### Task 17: The browser downloads its fonts
+
+Decisions 11 and 13. Read first: `browser/boot.py` and `browser/browser_storage.py` (how the
+sound cache is kept in IndexedDB), `scripts/build_browser_bundle.py`, `docs/` on the browser
+build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it there).
+
+**Files:**
+- Modify: `src/glitchygames/feature_flags.py` (font downloads available in the browser),
+  `browser/boot.py` (mount the font cache root on IDBFS as the sound cache is, load it before the
+  game starts, flush after each stored font through the existing `flush_soon`), the session and
+  fetch modules only where the browser differs
+- Test: `tests/fonts/test_font_downloads.py`, `tests/test_browser_storage.py`,
+  `tests/fonts/test_font_session.py`
+
+**Interfaces and rules:**
+- The browser plans TTF, never WOFF2 (master decision 6, `preferred_formats()`).
+- No thread in the browser: the session creates no executor under Emscripten (the page's fetch
+  looks hosts up).
+- Redirects: the page's fetch follows them itself, so the "every hop https" rule holds because an
+  https page cannot fetch http; say so in fetch.py's rules.
+- Cross-site rules: a host must allow the page to read its response. Measure each source kind in
+  a real browser (jsDelivr for Fontsource; GitHub releases, which may not allow it): a kind the
+  browser cannot read is skipped there with its reason, and the plan records the answers.
+
+- [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; boot mounts,
+  loads and flushes the font cache folder (the storage test's pattern); a stored font is flushed;
+  the session under a patched Emscripten platform makes no executor and runs on the running loop
+  over awaited ticks; a source kind marked unreadable in the browser is skipped with its reason.
+- [ ] **Step 2: Run.** Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4: Run** the new tests, the browser bundle tests and the guards; then a real browser
+  run by hand (`nox -s browser -- <a game declaring a core font>`, headed Chrome): the loading
+  scene shows progress, the font draws, and a reload reads it from IndexedDB with no download.
+  Expected: PASS; record the browser answers for each source kind.
+- [ ] **Step 5: Commit.**
+
 ### Task 15: Docs, rules and the master plan
 
 **Files:**
 - Modify: `docs/glitchygames/fonts/index.md` (downloads: what is fetched and when, behind the wrapper's loading screen, the license artifacts
   and credits, the hosts
   contacted and the privacy note, the GitHub-zip source, `FONTS`, the fallback chain, the
-  recording's font record and replay refusal, the tools, `GLITCHYGAMES_FONT_DOWNLOADS`),
+  recording's font record and replay refusal, the tools, `GLITCHYGAMES_FONT_DOWNLOADS`, that
+  only Vera ships and every other face is downloaded on first use, the browser's downloads and
+  its IndexedDB cache, the desktop-only lookup thread),
   `docs/architecture/argument_system.md` (`--font-downloads` / `--no-font-downloads`),
   `docs/architecture/gameplay_replay.md` (the four `font-cache-*` subcommands and `font-credits`; the replay
   refusal), `CLAUDE.md` (Testing Guidelines: the harness sets `GLITCHYGAMES_FONT_DOWNLOADS=never`;
@@ -677,7 +779,9 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   connection; declare fonts in `FONTS`; fetched data is written under `font_cache_root` only), `plans/2026-12-05-font-library.md` (rewrite in place:
   the HTTP client ruling, the zip source, license texts and required artifacts committed (rewrite the "Licenses" section
   and the line about fetching a license text), the chain's scope, Unifont's step, the loader's core
-  moved from sub-plan 8 into sub-plan 3, sub-plan 3 done), `plans/future-work.md` (sub-plan 3 done; per-run script
+  moved from sub-plan 8 into sub-plan 3, decisions 11 to 13 (decision 3 "download, not
+  distribute" now holds for the core too; the browser downloads; sub-plan 4's builds carry Vera
+  only), sub-plan 3 done), `fetch-rulings` wording in this plan's Rulings, `plans/future-work.md` (sub-plan 3 done; per-run script
   fallback (decision 2b) in sub-plan 5; the wrapper's credits screen for `shown_to_players`
   artifacts; any gaps found)
 - [ ] **Step 1:** Write them; grep the docs for each new name; the docs build
@@ -694,8 +798,8 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   replay refusal and the header record (11), the cache API and tools (12, 13), the catalog tool
   and source check (14). Left out by decision: stored ink extents (sub-plan 5), per-run script
   fallback (sub-plan 5), Unifont's real entry and the `url` kind (sub-plan 5), the loading
-  screen's vignettes and polish (sub-plan 8, which reads `FetchProgress`), a browser fetcher
-  (later; the flag is unavailable there).
+  screen's vignettes and polish (sub-plan 8, which reads `FetchProgress`). Added by the owner's
+  decisions 11 and 12: the core faces downloaded on demand (16) and the browser's downloads (17).
 - Names across tasks: `GithubZipSource`, `download_url`, `download_bytes`, `LicenseArtifact`,
   `LICENSE_REQUIREMENTS`, `font_credits`, `font_client`, `fetch_file`, `FetchedFile`,
   `FetchFailure`, `store_fetched`, `missing_fonts`, `FontRequest`, `declared_font_ids`,

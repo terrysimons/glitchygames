@@ -58,8 +58,13 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    but restricts it (non-commercial, no derivatives, attribution-only terms); reject fonts with no
    license text or a fee (the 04b fonts; Zpix).
 3. **Download, not distribute**: the wrapper game (`GameHost`) downloads the fonts a game
-   uses that are not already on disk. Sources: Fontsource and GitHub releases. A mirror of our
-   own is a to-do.
+   uses that are not already on disk, before the game starts, on the desktop and in the browser,
+   behind its loading screen (asynchronous, the screen showing progress), so downloads never touch
+   gameplay. Sources: Fontsource and GitHub releases. A mirror of our own is a to-do. "We don't
+   want to be in the business of distributing a bunch of fonts" (the owner, 2026-12-06): the
+   package, binaries and browser bundles carry Vera only; every other face, the core included, is
+   downloaded on first use (sub-plan 3, Tasks 16 and 17). A thread is allowed for this on the
+   desktop (host-name lookup), never in the browser (the owner, 2026-12-06).
 4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
    cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
    (or copied) again.
@@ -159,15 +164,15 @@ The engine never reads font files it has not cataloged, except a game's own (lay
   named fonts are missing refuses to start rather than fetching. A recording made before this
   change has no font record and runs as it always did, so the goldens and bundled demos need no
   re-recording (the designer's call).
-- The browser does not fetch at run time in the first version: a browser game carries its
-  declared fonts in its bundle (sub-plan 4), so the fetcher has no browser implementation. A
-  run-time browser fetch (Pyodide's `pyfetch`) is a later option (the designer's call).
+- The browser downloads at run time like the desktop (the owner, 2026-12-06), in the wrapper's
+  loading scene on the page's own loop, through httpx2's fetch transport (no thread), its cache
+  kept in IndexedDB so a font is downloaded once (sub-plan 3, Task 17).
 
 ### 3. The cache (where fonts live on disk)
 
 - `<root>/fonts/<id>/<first 16 hex of sha256>.<format>`, under the same platform cache root as
   the sound cache (the app name, `CACHE_APP_NAME`, lives in `glitchygames/state/paths.py`). Its own variable, `GLITCHYGAMES_FONT_CACHE_ROOT` (unset: the platform cache folder; empty:
-  no disk cache, bundled core only; the harness sets it empty, as it does for sounds).
+  no disk cache, Vera only (the one bundled face); the harness sets it empty, as it does for sounds).
 - The bundled core is copied into the cache when missing or modified (the owner's rule), so every
   font is read from one place; a fetched font is written there once verified. A bundled file
   whose hash differs from the catalog is refused by the resolver (`CorruptBundledFontError`), but
@@ -273,9 +278,11 @@ Probed once per process from the running build, never assumed from the platform 
   from the cache by `fill`), in a format their front end loads (never WOFF2 for the browser). A
   game declaring none gets the core.
 
-### The core (shipped in sub-plan 1, 2026-12-05)
+### The core (shipped in sub-plan 1, 2026-12-05; downloaded on demand from sub-plan 3)
 
-All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
+Sub-plan 1 bundled these; the owner's decision of 2026-12-06 (decision 3) keeps only Vera in the
+package: the others stay catalog entries with remote sources, downloaded on first use, and the
+files tests read are test fixtures (sub-plan 3, Task 16). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
 character-map test measured: each face has the scripts of its entry, not always all three of
 Latin, Greek and Cyrillic (Atkinson, Lexend, Pixelify Sans, Silkscreen, Bungee and Orbitron are
 Latin only; Monogram is Latin and Greek; Russo One is Latin and Cyrillic):
@@ -341,7 +348,10 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    verification, the license artifacts and credits, the network switch and harness guard, the
    wrapper's loader with its simple loading screen, the fallback chain, `font-cache-*` and
    `font-credits` tools, replay refusal, the four Noto script faces cataloged.
-4. **Builds**: declared fonts into the browser bundle and the Bitmappy binary.
+4. **Builds**: the browser bundle and the Bitmappy binary carry Vera only (decision 3, the
+   owner, 2026-12-06); they download their declared fonts at run time like any game. What stays:
+   the probe's browser check (formats, shaping) in a real browser build, and the binaries' cache
+   location under the engine's cache root.
 5. **Script packs**, one at a time, Japanese first (the language RPG): readable, pixel and display
    faces per script, cataloged with sources, browser-sized choices noted (Ark Pixel's 0.55 MB
    10 px CJK; subsetting otherwise, which needs fontTools and RFN-free faces).
