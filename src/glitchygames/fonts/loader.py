@@ -21,8 +21,8 @@ Rules:
    holds a fetch-only face, and written with the font cache's atomic write. A file that cannot be
    read or is not a list of face ids remembers nothing (one WARNING naming it; every face is asked
    again), and an answer the cache cannot keep still applies to this run (one WARNING): neither
-   ever stops the start. Whether a font cache clear also forgets these answers is Task 13's
-   call. A face the player declined, now or for good, is
+   ever stops the start. No font cache clear forgets these answers (``font_cache`` rule 9 says
+   why). A face the player declined, now or for good, is
    drawn by the fallback whatever ``--missing-fonts`` says: the player's answer is the override.
    Where no one can be asked, a fetch-only face is not fetched, and is missing (rule 5).
    Redistributable faces are fetched without asking.

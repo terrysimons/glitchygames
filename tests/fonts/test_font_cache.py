@@ -1,32 +1,54 @@
 """Tests for glitchygames/fonts/font_cache.py: the hash-checked disk cache of font files."""
 
+import hashlib
 import logging
 import os
 import shutil
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.fonts.catalog import (
+    BundledSource,
     FontCatalog,
     FontEntry,
     FontFile,
+    FontLicense,
     FontsourceSource,
+    LicenseArtifact,
+    download_url,
     engine_catalog,
 )
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
+from glitchygames.fonts.fetch import FontClient, font_client
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     CorruptBundledFontError,
     FetchedContentMismatchError,
     FontCacheDisabledError,
     cached_font_path,
+    clear,
     ensure_cached,
+    fill,
     font_cache_root,
+    inventory,
     store_fetched,
+    verify,
+    write_text_atomically,
     write_verified,
 )
+from glitchygames.fonts.font_licenses import store_artifact
+from glitchygames.fonts.loader import CONSENT_FILE_NAME
+from glitchygames.fonts.resolver import FontRequest
 from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
+from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
+from tests.fonts.font_hosts import FontHosts
+
+if TYPE_CHECKING:
+    from glitchygames.fonts.catalog import FontSource
 
 
 def _vera() -> tuple[FontCatalog, FontEntry, FontFile]:
@@ -363,3 +385,549 @@ def test_write_verified_checks_the_size_when_given(tmp_path: Path):
     assert write_verified(
         destination=tmp_path / 'x', content=content, sha256=digest, size=3, purpose='x'
     ) == (tmp_path / 'x')
+
+
+# The cache API: inventory, verify, clear, fill (rules 7 to 10)
+
+# Stand-in font bytes for a face fetched through the host doubles: pinned, never parsed
+STAND_IN_FONT_CONTENT = bytes(range(256)) * 8
+STAND_IN_NOTICE_CONTENT = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'
+STAND_IN_NOTICE_ORIGIN = 'https://cdn.jsdelivr.net/gh/example/test-sans@v1.0/NOTICE'
+
+
+def _sha256_of(content: bytes) -> str:
+    return hashlib.sha256(content).hexdigest()
+
+
+def _stand_in_source(*, font_id: str) -> FontsourceSource:
+    return FontsourceSource(
+        kind='fontsource', font_id=font_id, version='5.0.0', subset='latin', weight=400,
+        style='normal',
+    )  # fmt: skip
+
+
+def _stand_in_request(
+    *,
+    tmp_path: Path,
+    font_id: str = 'test-sans-regular',
+    with_notice: bool = True,
+    fetch_only: bool = False,
+    bundled: bool = False,
+) -> FontRequest:
+    """Make the request for a stand-in face whose file (and NOTICE) jsDelivr serves.
+
+    Returns:
+        The request, its catalog a folder of the test's own; with ``bundled``, the file is also
+            beside that catalog.
+    """
+    catalog_folder = tmp_path / 'catalog'
+    sources: tuple[FontSource, ...] = (_stand_in_source(font_id=font_id),)
+    if bundled:
+        catalog_folder.mkdir(parents=True, exist_ok=True)
+        (catalog_folder / f'{font_id}.ttf').write_bytes(STAND_IN_FONT_CONTENT)
+        sources = (BundledSource(kind='bundled', path=f'{font_id}.ttf'), *sources)
+    file = FontFile(
+        format='ttf',
+        sha256=_sha256_of(STAND_IN_FONT_CONTENT),
+        bytes=len(STAND_IN_FONT_CONTENT),
+        sources=sources,
+    )
+    notice = LicenseArtifact(
+        kind='notice',
+        origin=STAND_IN_NOTICE_ORIGIN,
+        sha256=_sha256_of(STAND_IN_NOTICE_CONTENT),
+        bytes=len(STAND_IN_NOTICE_CONTENT),
+    )
+    entry = FontEntry(
+        id=font_id,
+        family='Test Sans',
+        weight=400,
+        italic=False,
+        kinds=frozenset({'readable'}),
+        scripts=frozenset({'Latn'}),
+        license=FontLicense(spdx='OFL-1.1', text='OFL.txt'),
+        files=(file,),
+        fetch_only=fetch_only,
+        required_artifacts=(notice,) if with_notice else (),
+    )
+    return FontRequest(
+        catalog=FontCatalog(directory=catalog_folder, fonts=(entry,)), entry=entry, file=file
+    )
+
+
+def _served_hosts(*, request: FontRequest) -> FontHosts:
+    """Make jsDelivr doubles serving a stand-in request's file (its last source) and NOTICE."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(
+        url=download_url(source=request.file.sources[-1], file_format='ttf'),
+        content=STAND_IN_FONT_CONTENT,
+    )
+    hosts.serve_jsdelivr(url=STAND_IN_NOTICE_ORIGIN, content=STAND_IN_NOTICE_CONTENT)
+    return hosts
+
+
+class _CountedClients:
+    """A client factory over the host doubles that counts the clients it made."""
+
+    def __init__(self, *, hosts: FontHosts) -> None:
+        self.hosts = hosts
+        self.made = 0
+
+    def __call__(self) -> FontClient:
+        self.made += 1
+        return font_client(transport=self.hosts.transport())
+
+
+def _vera_request(*, catalog: FontCatalog | None = None, font_id: str = 'vera') -> FontRequest:
+    source = catalog if catalog is not None else engine_catalog()
+    entry = required(source.entry(font_id=font_id), what=font_id)
+    return FontRequest(catalog=source, entry=entry, file=entry.files[0])
+
+
+def _cache_tree(*, root: Path) -> dict[Path, bytes]:
+    return {path: path.read_bytes() for path in sorted(root.rglob('*')) if path.is_file()}
+
+
+def _cache_with_strays(*, root: Path) -> tuple[Path, Path, list[Path]]:
+    """Cache Vera and Vera Bold, and add files of no cache shape beside them.
+
+    Returns:
+        Vera's cached file, Vera Bold's, and the stray files.
+    """
+    catalog = engine_catalog()
+    vera = _vera_request()
+    vera_bold = _vera_request(font_id='verabd')
+    vera_path = _cached(catalog=catalog, entry=vera.entry, file=vera.file, root=root)
+    bold_path = _cached(catalog=catalog, entry=vera_bold.entry, file=vera_bold.file, root=root)
+    strays = [
+        root / 'fonts' / 'vera' / 'notes.txt',
+        root / 'fonts' / 'vera' / f'{vera.file.sha256[:16]}.ttf.writing-abc123',
+        root / 'fonts' / 'vera' / 'not-hexadecimal!.ttf',
+        root / 'fonts' / 'vera' / f'{vera.file.sha256[:15]}.ttf',
+        root / 'fonts' / 'vera' / f'{vera.file.sha256[:16]}.png',
+        root / 'fonts' / 'Not An Id' / f'{vera.file.sha256[:16]}.ttf',
+        root / 'fonts' / 'vera' / 'nested' / f'{vera.file.sha256[:16]}.ttf',
+        root / 'fonts' / CONSENT_FILE_NAME,
+        root / 'other-game' / 'sounds' / '1' / 'tone.wav',
+        root / 'foreign.ttf',
+    ]
+    for stray in strays:
+        stray.parent.mkdir(parents=True, exist_ok=True)
+        stray.write_bytes(b'not the cache')
+    return vera_path, bold_path, strays
+
+
+def test_inventory_of_a_root_that_does_not_exist_is_empty(tmp_path: Path):
+    """No root, no files."""
+    listed = inventory(root=tmp_path / 'absent', catalogs=(engine_catalog(),))
+    assert listed.files == ()
+    assert listed.artifacts == ()
+    assert listed.total_bytes == 0
+
+
+def test_inventory_lists_only_cache_shaped_files(tmp_path: Path):
+    """A stray file, a foreign folder and a half-written temporary are never the cache's."""
+    vera_path, bold_path, _strays = _cache_with_strays(root=tmp_path)
+
+    listed = inventory(root=str(tmp_path), catalogs=(engine_catalog(),))
+
+    assert listed.root == tmp_path
+    assert [(item.font_id, item.format, item.path) for item in listed.files] == [
+        ('vera', 'ttf', vera_path),
+        ('verabd', 'ttf', bold_path),
+    ]
+    assert [item.size_bytes for item in listed.files] == [
+        vera_path.stat().st_size,
+        bold_path.stat().st_size,
+    ]
+    assert all(item.cataloged for item in listed.files)
+    assert listed.total_bytes == vera_path.stat().st_size + bold_path.stat().st_size
+
+
+def test_inventory_says_whether_a_catalog_names_each_file(tmp_path: Path):
+    """A cache-shaped file no catalog given pins is listed, marked uncataloged."""
+    vera = _vera_request()
+    vera_path = _cached(catalog=vera.catalog, entry=vera.entry, file=vera.file, root=tmp_path)
+    ghost = tmp_path / 'fonts' / 'ghost-face' / '0123456789abcdef.woff2'
+    ghost.parent.mkdir(parents=True)
+    ghost.write_bytes(b'a face no catalog lists any more')
+
+    listed = inventory(root=tmp_path, catalogs=(engine_catalog(),))
+    nothing_known = inventory(root=tmp_path, catalogs=())
+
+    assert [(item.path, item.cataloged) for item in listed.files] == [
+        (ghost, False),
+        (vera_path, True),
+    ]
+    assert listed.files[0].format == 'woff2'
+    assert [item.cataloged for item in nothing_known.files] == [False, False]
+
+
+def test_inventory_lists_the_fetched_license_artifacts_apart(tmp_path: Path):
+    """A face's fetched artifacts are the cache's too, listed beside its files."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    notice = request.entry.required_artifacts[0]
+    stored = store_artifact(
+        root=tmp_path, entry=request.entry, artifact=notice, content=STAND_IN_NOTICE_CONTENT
+    )
+    temporary = stored.with_name(f'{stored.name}.writing-abc123')
+    temporary.write_bytes(b'half')
+
+    listed = inventory(root=tmp_path, catalogs=(request.catalog,))
+    nothing_known = inventory(root=tmp_path, catalogs=())
+
+    assert listed.files == ()
+    assert [(item.font_id, item.path, item.cataloged) for item in listed.artifacts] == [
+        ('test-sans-regular', stored, True)
+    ]
+    assert listed.artifacts[0].size_bytes == len(STAND_IN_NOTICE_CONTENT)
+    assert listed.total_bytes == len(STAND_IN_NOTICE_CONTENT)
+    assert [item.cataloged for item in nothing_known.artifacts] == [False]
+
+
+def test_inventory_and_verify_write_nothing(tmp_path: Path):
+    """Invariant: reading the cache leaves every file under the root as it was."""
+    _cache_with_strays(root=tmp_path)
+    before = _cache_tree(root=tmp_path)
+
+    inventory(root=tmp_path, catalogs=(engine_catalog(),))
+    verify(root=tmp_path, catalogs=(engine_catalog(),))
+
+    assert _cache_tree(root=tmp_path) == before
+
+
+def test_verify_finds_a_flipped_byte_and_a_truncated_file_and_leaves_both(tmp_path: Path):
+    """Each damaged file is listed with why; nothing is removed or repaired."""
+    vera_path, bold_path, _strays = _cache_with_strays(root=tmp_path)
+    _flip_one_byte(path=vera_path)
+    bold_path.write_bytes(bold_path.read_bytes()[:100])
+    before = _cache_tree(root=tmp_path)
+
+    report = verify(root=tmp_path, catalogs=(engine_catalog(),))
+
+    assert report.checked == 2
+    assert [damaged.path for damaged in report.damaged] == [vera_path, bold_path]
+    assert 'SHA-256' in report.damaged[0].reason
+    assert '100 bytes' in report.damaged[1].reason
+    assert report.uncataloged == ()
+    assert _cache_tree(root=tmp_path) == before
+
+
+def test_verify_finds_nothing_damaged_in_a_sound_cache(tmp_path: Path):
+    """Valid copies are checked and pass."""
+    _cache_with_strays(root=tmp_path)
+    report = verify(root=tmp_path, catalogs=(engine_catalog(),))
+    assert report.checked == 2
+    assert report.damaged == ()
+
+
+def test_verify_lists_an_uncataloged_file_apart_not_as_damaged(tmp_path: Path):
+    """A file no catalog pins cannot be checked: it is named apart."""
+    _cache_with_strays(root=tmp_path)
+    ghost = tmp_path / 'fonts' / 'ghost-face' / '0123456789abcdef.ttf'
+    ghost.parent.mkdir(parents=True)
+    ghost.write_bytes(b'a face no catalog lists any more')
+
+    report = verify(root=tmp_path, catalogs=(engine_catalog(),))
+
+    assert report.checked == 2
+    assert report.damaged == ()
+    assert report.uncataloged == (ghost,)
+
+
+def test_verify_checks_the_fetched_artifacts(tmp_path: Path):
+    """A fetched artifact altered on disk is damaged; an unknown one is uncataloged."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    notice = request.entry.required_artifacts[0]
+    stored = store_artifact(
+        root=tmp_path, entry=request.entry, artifact=notice, content=STAND_IN_NOTICE_CONTENT
+    )
+    stored.write_bytes(STAND_IN_NOTICE_CONTENT.replace(b'2026', b'2025'))
+    unknown = stored.with_name('fedcba9876543210-AUTHORS')
+    unknown.write_bytes(b'someone')
+
+    report = verify(root=tmp_path, catalogs=(request.catalog,))
+
+    assert report.checked == 1
+    assert [damaged.path for damaged in report.damaged] == [stored]
+    assert report.uncataloged == (unknown,)
+
+
+def test_verify_reports_a_file_that_cannot_be_read(tmp_path: Path, mocker):
+    """A file locked or gone between listing and reading is damaged, with the reason."""
+    vera = _vera_request()
+    vera_path = _cached(catalog=vera.catalog, entry=vera.entry, file=vera.file, root=tmp_path)
+    real_read_bytes = Path.read_bytes
+
+    def read_bytes_refusing_vera(path: Path) -> bytes:
+        if path == vera_path:
+            message = 'locked by another process'
+            raise PermissionError(message)
+        return real_read_bytes(path)
+
+    mocker.patch.object(Path, 'read_bytes', read_bytes_refusing_vera)
+    report = verify(root=tmp_path, catalogs=(engine_catalog(),))
+
+    assert [damaged.path for damaged in report.damaged] == [vera_path]
+    assert 'cannot be read' in report.damaged[0].reason
+    assert 'locked by another process' in report.damaged[0].reason
+
+
+def test_clear_by_id_removes_only_that_faces_files_and_leaves_a_stray(tmp_path: Path):
+    """A face's clear takes its cache files only: another face and every stray stay."""
+    vera_path, bold_path, strays = _cache_with_strays(root=tmp_path)
+    vera_size = vera_path.stat().st_size
+
+    report = clear(root=tmp_path, font_ids=('VERA',))
+
+    assert report.removed_files == 1
+    assert report.freed_bytes == vera_size
+    assert not vera_path.exists()
+    assert bold_path.exists()
+    assert all(stray.exists() for stray in strays)
+    assert vera_path.parent.is_dir()  # it still holds the strays
+
+
+def test_clear_removes_the_folders_it_empties(tmp_path: Path):
+    """A face folder left empty goes, and so does the fonts folder; the root stays."""
+    vera = _vera_request()
+    vera_path = _cached(catalog=vera.catalog, entry=vera.entry, file=vera.file, root=tmp_path)
+    request = _stand_in_request(tmp_path=tmp_path)
+    store_artifact(
+        root=tmp_path,
+        entry=request.entry,
+        artifact=request.entry.required_artifacts[0],
+        content=STAND_IN_NOTICE_CONTENT,
+    )
+
+    expected_bytes = vera_path.stat().st_size + len(STAND_IN_NOTICE_CONTENT)
+
+    report = clear(root=tmp_path, font_ids=('vera', 'test-sans-regular'))
+
+    assert report.removed_files == 2
+    assert report.freed_bytes == expected_bytes
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_clear_of_everything_removes_every_cache_file_and_nothing_else(tmp_path: Path):
+    """No ids: every cache file goes; the consent file and the strays stay."""
+    vera_path, bold_path, strays = _cache_with_strays(root=tmp_path)
+    total = vera_path.stat().st_size + bold_path.stat().st_size
+
+    report = clear(root=tmp_path)
+
+    assert report.removed_files == 2
+    assert report.freed_bytes == total
+    assert sorted(path for path in tmp_path.rglob('*') if path.is_file()) == sorted(strays)
+    assert (tmp_path / 'fonts' / 'verabd').exists() is False
+
+
+def test_clear_of_a_root_that_does_not_exist_removes_nothing(tmp_path: Path):
+    """Nothing to clear is no error."""
+    report = clear(root=tmp_path / 'absent')
+    assert (report.removed_files, report.freed_bytes) == (0, 0)
+
+
+def test_clear_keeps_the_remembered_consent(tmp_path: Path):
+    """The player's "don't ask again" answers are not cache content: no clear forgets them."""
+    consent = tmp_path / 'fonts' / CONSENT_FILE_NAME
+    write_text_atomically(destination=consent, text='never_ask = ["aonchlo-regular"]\n')
+
+    clear(root=tmp_path)
+
+    assert consent.read_text(encoding='utf-8') == 'never_ask = ["aonchlo-regular"]\n'
+
+
+def test_fill_fetches_a_missing_font_then_a_second_fill_fetches_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The file and its NOTICE arrive through the doubles; a second fill counts them as kept."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path)
+    hosts = _served_hosts(request=request)
+    clients = _CountedClients(hosts=hosts)
+    root = tmp_path / 'cache'
+
+    first = fill(root=root, requests=(request,), client_factory=clients)
+
+    assert first.fetched == ('test-sans-regular',)
+    assert (first.already_kept, first.copied, first.failures) == ((), (), ())
+    cached = cached_font_path(root=root, entry=request.entry, file=request.file)
+    assert cached.read_bytes() == STAND_IN_FONT_CONTENT
+    assert len(hosts.requested) == 2
+    assert {item.font_id for item in inventory(root=root, catalogs=()).artifacts} == {
+        'test-sans-regular'
+    }
+
+    second = fill(root=root, requests=(request,), client_factory=clients)
+
+    assert second.already_kept == ('test-sans-regular',)
+    assert (second.fetched, second.copied, second.failures) == ((), (), ())
+    assert len(hosts.requested) == 2
+    assert clients.made == 1
+
+
+def test_fill_copies_a_bundled_face_without_a_connection(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A face with a bundled file (the core, until it downloads on demand) is copied."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    clients = _CountedClients(hosts=FontHosts())
+    vera = _vera_request()
+
+    report = fill(root=tmp_path, requests=(vera, vera), client_factory=clients)
+
+    assert report.copied == ('vera',)
+    assert (report.fetched, report.already_kept, report.failures) == ((), (), ())
+    assert cached_font_path(root=tmp_path, entry=vera.entry, file=vera.file).is_file()
+    assert clients.made == 0
+    again = fill(root=tmp_path, requests=(vera,), client_factory=clients)
+    assert again.already_kept == ('vera',)
+
+
+def test_fill_fetches_what_a_copied_bundled_face_still_lacks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A bundled file whose fetched artifact is missing is copied, then the session fetches it."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path, bundled=True)
+    hosts = _served_hosts(request=request)
+    root = tmp_path / 'cache'
+
+    report = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
+
+    assert report.fetched == ('test-sans-regular',)
+    assert report.copied == ()
+    assert STAND_IN_NOTICE_ORIGIN in hosts.requested
+    again = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
+    assert again.already_kept == ('test-sans-regular',)
+
+
+def test_fill_with_the_variable_never_refuses_before_any_connection(tmp_path: Path):
+    """GLITCHYGAMES_FONT_DOWNLOADS=never (the harness's) stops a fill before anything happens."""
+    request = _stand_in_request(tmp_path=tmp_path)
+    hosts = _served_hosts(request=request)
+    clients = _CountedClients(hosts=hosts)
+
+    with pytest.raises(FontDownloadsDisabledError, match=FONT_DOWNLOADS_VARIABLE):
+        fill(root=tmp_path / 'cache', requests=(request, _vera_request()), client_factory=clients)
+
+    assert clients.made == 0
+    assert hosts.requested == []
+    assert not (tmp_path / 'cache').exists()
+
+
+def test_fill_downloads_whatever_the_font_downloads_flag_says(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker
+):
+    """Decision 7: only the variable is asked, never the full gate (the flag, headless, ...)."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    full_gate = mocker.patch(
+        'glitchygames.fonts.downloads.reason_font_downloads_are_off',
+        return_value='--no-font-downloads was given',
+    )
+    request = _stand_in_request(tmp_path=tmp_path)
+
+    report = fill(
+        root=tmp_path / 'cache',
+        requests=(request,),
+        client_factory=_CountedClients(hosts=_served_hosts(request=request)),
+    )
+
+    assert report.fetched == ('test-sans-regular',)
+    full_gate.assert_not_called()
+
+
+def test_fill_with_the_cache_disabled_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """An empty cache root has nowhere to fill: refused before any connection."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path)
+    clients = _CountedClients(hosts=_served_hosts(request=request))
+
+    with pytest.raises(FontCacheDisabledError, match=FONT_CACHE_ROOT_VARIABLE):
+        fill(root=None, requests=(request,), client_factory=clients)
+
+    assert clients.made == 0
+
+
+def test_fill_returns_each_failure_with_its_font_and_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A font no source gives is in the result, never only a log line; the rest still arrive."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    served = _stand_in_request(tmp_path=tmp_path)
+    unserved = _stand_in_request(tmp_path=tmp_path, font_id='other-sans-regular', with_notice=False)
+    hosts = _served_hosts(request=served)
+
+    report = fill(
+        root=tmp_path / 'cache',
+        requests=(served, unserved),
+        client_factory=_CountedClients(hosts=hosts),
+    )
+
+    assert report.fetched == ('test-sans-regular',)
+    assert [failure.font_id for failure in report.failures] == ['other-sans-regular']
+    assert '404' in report.failures[0].reasons[0]
+
+
+def test_fill_refuses_a_fetch_only_face_without_its_terms_accepted(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A fetch-only face needs the operator's yes (accepted_terms): without it, no connection."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path, fetch_only=True)
+    hosts = _served_hosts(request=request)
+    clients = _CountedClients(hosts=hosts)
+    root = tmp_path / 'cache'
+
+    refused = fill(root=root, requests=(request,), client_factory=clients)
+
+    assert refused.terms_not_accepted == ('test-sans-regular',)
+    assert (refused.fetched, refused.failures) == ((), ())
+    assert hosts.requested == []
+
+    accepted = fill(
+        root=root,
+        requests=(request,),
+        client_factory=clients,
+        accepted_terms=frozenset({'test-sans-regular'}),
+    )
+
+    assert accepted.fetched == ('test-sans-regular',)
+    assert accepted.terms_not_accepted == ()
+
+
+def test_fill_reports_a_corrupt_bundled_file_as_a_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A bundled file that is not its pin cannot be copied: named in the result, not raised."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    broken = engine_catalog_with_only_an_altered_vera(folder=tmp_path / 'altered')
+    clients = _CountedClients(hosts=FontHosts())
+
+    report = fill(
+        root=tmp_path / 'cache', requests=(_vera_request(catalog=broken),), client_factory=clients
+    )
+
+    assert [failure.font_id for failure in report.failures] == ['vera']
+    assert 'does not have the catalog SHA-256' in report.failures[0].reasons[0]
+    assert report.copied == ()
+    assert clients.made == 0
+
+
+def test_fill_writes_only_under_the_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """Invariant (decision 8): every file a fill writes is under the root it was given."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path)
+    root = tmp_path / 'cache'
+    outside_before = {path for path in tmp_path.rglob('*') if path.is_file()}
+
+    fill(
+        root=root,
+        requests=(request, _vera_request()),
+        client_factory=_CountedClients(hosts=_served_hosts(request=request)),
+    )
+
+    written = {path for path in tmp_path.rglob('*') if path.is_file()} - outside_before
+    assert written
+    assert all(path.is_relative_to(root) for path in written)

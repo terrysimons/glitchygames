@@ -38,6 +38,9 @@ ENGINE_CATALOG_PATH: Final[Path] = Path(__file__).parent / 'catalog.toml'
 HTTPS_PREFIX: Final[str] = 'https://'
 
 FontKind = Literal['readable', 'pixel', 'display', 'monospace']
+FontFormat = Literal['ttf', 'otf', 'woff', 'woff2']
+# A face's id: also its folder's name in the font cache (font_cache rule 1)
+FONT_ID_PATTERN: Final[str] = r'^[a-z0-9-]+$'
 ArtifactKind = Literal['license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog']
 
 
@@ -137,7 +140,7 @@ class FontFile(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
-    format: Literal['ttf', 'otf', 'woff', 'woff2']
+    format: FontFormat
     sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
     bytes: int
     sources: tuple[FontSource, ...] = Field(min_length=1)
@@ -231,7 +234,7 @@ class FontEntry(BaseModel):
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
-    id: str = Field(pattern=r'^[a-z0-9-]+$')
+    id: str = Field(pattern=FONT_ID_PATTERN)
     family: str
     weight: int
     italic: bool
