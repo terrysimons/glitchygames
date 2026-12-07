@@ -1,0 +1,551 @@
+"""Tests for glitchygames/fonts/fetch.py: downloading a font file or license artifact, verified.
+
+Every request goes to the host doubles in tests/fonts/font_hosts.py, injected as the client's
+transport; the harness's ``GLITCHYGAMES_FONT_DOWNLOADS=never`` makes an un-injected client refuse.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import io
+import zipfile
+from typing import TYPE_CHECKING
+
+import httpx2
+import pytest
+
+from glitchygames.fonts.catalog import (
+    BundledSource,
+    FontEntry,
+    FontFile,
+    FontLicense,
+    FontsourceSource,
+    GithubSource,
+    GithubZipSource,
+    LicenseArtifact,
+    download_url,
+)
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
+from glitchygames.fonts.fetch import (
+    CONNECT_TIMEOUT_SECONDS,
+    MAX_REDIRECTS,
+    NO_REMOTE_SOURCE,
+    READ_TIMEOUT_SECONDS,
+    FetchedFile,
+    FetchFailure,
+    FontClient,
+    fetch_artifact,
+    fetch_file,
+    font_client,
+)
+from tests.fonts.font_hosts import GITHUB_ASSET_HOST, FontHosts
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
+    from pytest_mock import MockerFixture
+
+    from glitchygames.fonts.catalog import FontSource
+
+pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
+# A stand-in font file: its bytes need only be pinned, never parsed
+FONT_CONTENT = bytes(range(256)) * 16
+OTHER_FONT_CONTENT = bytes(reversed(range(256))) * 12
+MEMBER_NAME = 'TestSans-1.0/ttf/TestSans-Regular.ttf'
+OTHER_MEMBER_NAME = 'TestSans-1.0/ttf/TestSans-Bold.ttf'
+
+FONTSOURCE = FontsourceSource(
+    kind='fontsource',
+    font_id='test-sans',
+    version='5.0.0',
+    subset='latin',
+    weight=400,
+    style='normal',
+)
+GITHUB = GithubSource(
+    kind='github', repository='example/test-sans', tag='v1.0', asset='TestSans-Regular.ttf'
+)
+SECOND_GITHUB = GithubSource(
+    kind='github', repository='example/test-sans', tag='v0.9', asset='TestSans-Regular.ttf'
+)
+BUNDLED = BundledSource(kind='bundled', path='test-sans/TestSans-Regular.ttf')
+
+
+def sha256_of(content: bytes) -> str:
+    """Hash bytes as the catalog pins them."""
+    return hashlib.sha256(content).hexdigest()
+
+
+def font_file(*, content: bytes, sources: tuple[FontSource, ...]) -> FontFile:
+    """Make a catalog file pinned to these bytes."""
+    return FontFile(format='ttf', sha256=sha256_of(content), bytes=len(content), sources=sources)
+
+
+def font_entry(*files: FontFile) -> FontEntry:
+    """Make a face holding these files."""
+    return FontEntry(
+        id='test-sans-regular',
+        family='Test Sans',
+        weight=400,
+        italic=False,
+        kinds=frozenset({'readable'}),
+        scripts=frozenset({'Latn'}),
+        license=FontLicense(spdx='OFL-1.1', text='OFL.txt'),
+        files=files,
+    )
+
+
+def zip_archive(*, members: dict[str, bytes]) -> bytes:
+    """Build a release zip in memory holding these members."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode='w', compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def zip_source(*, archive: bytes, member: str = MEMBER_NAME) -> GithubZipSource:
+    """Make a github-zip source pinned to this archive."""
+    return GithubZipSource(
+        kind='github-zip',
+        repository='example/test-sans',
+        tag='v1.0',
+        asset='TestSans-1.0.zip',
+        member=member,
+        asset_sha256=sha256_of(archive),
+        asset_bytes=len(archive),
+    )
+
+
+def url_of(source: FontSource) -> str:
+    """Give the URL the fetcher asks for a source."""
+    return download_url(source=source, file_format='ttf')
+
+
+class ProgressRecord:
+    """Records every progress delta the fetcher reports."""
+
+    def __init__(self) -> None:
+        """Start with no deltas."""
+        self.deltas: list[int] = []
+
+    def __call__(self, bytes_received_delta: int) -> None:
+        self.deltas.append(bytes_received_delta)
+
+
+def run_with_client[Result](
+    *, hosts: FontHosts, work: Callable[[FontClient], Awaitable[Result]]
+) -> Result:
+    """Run one piece of async work with a client whose transport is the host doubles."""
+
+    async def main() -> Result:
+        async with font_client(transport=hosts.transport()) as client:
+            return await work(client)
+
+    return asyncio.run(main())
+
+
+def fetch_one(*, hosts: FontHosts, file: FontFile, progress: ProgressRecord | None = None):
+    """Fetch one file through the doubles."""
+    return run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_file(
+            entry=font_entry(file),
+            file=file,
+            client=client,
+            progress=progress if progress is not None else ProgressRecord(),
+        ),
+    )
+
+
+def test_a_fontsource_file_with_the_right_bytes_is_returned():
+    """The jsDelivr double answers 200 with the pinned bytes: they are the result, from source 0."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE, GITHUB))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested == [url_of(FONTSOURCE)]
+
+
+def test_one_changed_byte_fails_the_source_and_the_github_source_after_it_answers():
+    """A body that does not hash to the pin is dropped and the next source is tried."""
+    changed = bytes([FONT_CONTENT[0] ^ 1]) + FONT_CONTENT[1:]
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=changed)
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE, GITHUB))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=1)
+
+
+def test_a_wrong_hash_is_a_reason_when_no_source_answers():
+    """The only source's changed byte is named as a hash mismatch."""
+    changed = FONT_CONTENT[:-1] + bytes([FONT_CONTENT[-1] ^ 1])
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=changed)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert len(result.reasons) == 1
+    assert url_of(FONTSOURCE) in result.reasons[0]
+    assert 'SHA-256' in result.reasons[0]
+
+
+def test_a_github_redirect_to_an_https_asset_is_followed():
+    """GitHub's 302 to its asset host is followed and the asset's bytes are the result."""
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(GITHUB,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested[0] == url_of(GITHUB)
+    assert hosts.requested[1].startswith(f'https://{GITHUB_ASSET_HOST}/')
+
+
+def test_a_redirect_to_an_http_url_fails_the_source_without_asking_it():
+    """A downgraded redirect is refused before the http URL is requested, and the next answers."""
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(SECOND_GITHUB), content=FONT_CONTENT)
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT, redirect_scheme='http')
+    file = font_file(content=FONT_CONTENT, sources=(GITHUB,))
+    fallback_file = font_file(content=FONT_CONTENT, sources=(GITHUB, SECOND_GITHUB))
+
+    failure = fetch_one(hosts=hosts, file=file)
+    recovered = fetch_one(hosts=hosts, file=fallback_file)
+
+    assert isinstance(failure, FetchFailure)
+    assert len(failure.reasons) == 1
+    assert 'https' in failure.reasons[0]
+    assert url_of(GITHUB) in failure.reasons[0]
+    assert not any(url.startswith('http://') for url in hosts.requested)
+    assert recovered == FetchedFile(content=FONT_CONTENT, source_index=1)
+
+
+def test_a_zip_source_reads_its_member_and_checks_both_hashes():
+    """The archive is checked against its pin, then the member against the file's."""
+    archive = zip_archive(members={MEMBER_NAME: FONT_CONTENT, 'OFL.txt': b'license'})
+    source = zip_source(archive=archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=archive)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+    wrong_member_pin = FontFile(
+        format='ttf',
+        sha256=sha256_of(OTHER_FONT_CONTENT),
+        bytes=len(FONT_CONTENT),
+        sources=(source,),
+    )
+
+    result = fetch_one(hosts=hosts, file=file)
+    member_mismatch = fetch_one(hosts=hosts, file=wrong_member_pin)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert isinstance(member_mismatch, FetchFailure)
+    assert MEMBER_NAME in member_mismatch.reasons[0]
+    assert 'SHA-256' in member_mismatch.reasons[0]
+
+
+def test_a_swapped_zip_is_never_opened(mocker: MockerFixture):
+    """An archive that differs from its pin fails on the archive's hash, before any unzipping."""
+    pinned = zip_archive(members={MEMBER_NAME: FONT_CONTENT})
+    swapped = zip_archive(members={MEMBER_NAME: OTHER_FONT_CONTENT})
+    source = zip_source(archive=pinned)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=swapped)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+    opened = mocker.spy(zipfile.ZipFile, 'getinfo')
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert result.reasons[0].startswith(url_of(source))
+    assert 'SHA-256' in result.reasons[0]
+    assert MEMBER_NAME not in result.reasons[0]
+    assert opened.call_count == 0
+
+
+def test_a_member_larger_than_the_files_bytes_is_refused_without_reading_it(
+    mocker: MockerFixture,
+):
+    """The member's declared size is checked before its content is decompressed."""
+    oversized_member = FONT_CONTENT + bytes(1024 * 1024)
+    archive = zip_archive(members={MEMBER_NAME: oversized_member})
+    source = zip_source(archive=archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=archive)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+    member_reads = mocker.spy(zipfile.ZipFile, 'open')
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert str(len(oversized_member)) in result.reasons[0]
+    assert str(len(FONT_CONTENT)) in result.reasons[0]
+    assert member_reads.call_count == 0
+
+
+def test_a_missing_member_fails_the_source():
+    """An archive without the named member is a reason naming it."""
+    archive = zip_archive(members={OTHER_MEMBER_NAME: FONT_CONTENT})
+    source = zip_source(archive=archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=archive)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert MEMBER_NAME in result.reasons[0]
+
+
+def test_a_pinned_asset_that_is_not_a_zip_fails_the_source():
+    """Bytes that match the pin but are no archive are a reason, never an exception."""
+    not_an_archive = b'not a zip archive at all'
+    source = zip_source(archive=not_an_archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=not_an_archive)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert 'zip' in result.reasons[0]
+
+
+def test_a_redirect_circle_is_abandoned_after_the_redirect_limit():
+    """A host redirecting to itself fails its source after MAX_REDIRECTS hops, never forever."""
+    hosts = FontHosts()
+    hosts.redirect_in_a_circle(url=url_of(GITHUB))
+    file = font_file(content=FONT_CONTENT, sources=(GITHUB,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert 'redirects' in result.reasons[0]
+    assert hosts.requested == [url_of(GITHUB)] * (MAX_REDIRECTS + 1)
+
+
+def test_a_404_then_a_timeout_gives_a_failure_with_both_reasons():
+    """Every source failing returns a FetchFailure with one reason per source, in order."""
+    hosts = FontHosts()
+    hosts.time_out(url=url_of(GITHUB))
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE, GITHUB))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert result.font_id == 'test-sans-regular'
+    assert result.file == file
+    assert len(result.reasons) == 2
+    assert url_of(FONTSOURCE) in result.reasons[0]
+    assert '404' in result.reasons[0]
+    assert url_of(GITHUB) in result.reasons[1]
+    assert 'ReadTimeout' in result.reasons[1]
+
+
+def test_two_zip_members_from_one_asset_download_it_once():
+    """Two files read from one release zip, fetched together, ask for the asset once."""
+    archive = zip_archive(
+        members={MEMBER_NAME: FONT_CONTENT, OTHER_MEMBER_NAME: OTHER_FONT_CONTENT}
+    )
+    regular_source = zip_source(archive=archive)
+    bold_source = zip_source(archive=archive, member=OTHER_MEMBER_NAME)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(regular_source), content=archive)
+    regular = font_file(content=FONT_CONTENT, sources=(regular_source,))
+    bold = font_file(content=OTHER_FONT_CONTENT, sources=(bold_source,))
+    entry = font_entry(regular, bold)
+    progress = ProgressRecord()
+
+    async def both(client: FontClient) -> list[FetchedFile | FetchFailure]:
+        return list(
+            await asyncio.gather(
+                fetch_file(entry=entry, file=regular, client=client, progress=progress),
+                fetch_file(entry=entry, file=bold, client=client, progress=progress),
+            )
+        )
+
+    results = run_with_client(hosts=hosts, work=both)
+
+    assert results == [
+        FetchedFile(content=FONT_CONTENT, source_index=0),
+        FetchedFile(content=OTHER_FONT_CONTENT, source_index=0),
+    ]
+    assert hosts.requested.count(url_of(regular_source)) == 1
+    assert sum(progress.deltas) == len(archive)
+
+
+def test_a_failed_asset_is_not_asked_again_for_its_next_member():
+    """The asset's failure is kept for the session as its content would be."""
+    archive = zip_archive(members={MEMBER_NAME: FONT_CONTENT})
+    regular_source = zip_source(archive=archive)
+    bold_source = zip_source(archive=archive, member=OTHER_MEMBER_NAME)
+    hosts = FontHosts()
+    regular = font_file(content=FONT_CONTENT, sources=(regular_source,))
+    bold = font_file(content=OTHER_FONT_CONTENT, sources=(bold_source,))
+    entry = font_entry(regular, bold)
+
+    async def one_after_the_other(client: FontClient) -> list[FetchedFile | FetchFailure]:
+        first = await fetch_file(
+            entry=entry, file=regular, client=client, progress=ProgressRecord()
+        )
+        second = await fetch_file(entry=entry, file=bold, client=client, progress=ProgressRecord())
+        return [first, second]
+
+    results = run_with_client(hosts=hosts, work=one_after_the_other)
+
+    assert all(isinstance(result, FetchFailure) for result in results)
+    assert [result.reasons for result in results if isinstance(result, FetchFailure)] == [
+        (f'{url_of(regular_source)}: HTTP 404',),
+        (f'{url_of(regular_source)}: HTTP 404',),
+    ]
+    assert hosts.requested.count(url_of(regular_source)) == 1
+
+
+def test_progress_deltas_sum_to_the_bytes_received():
+    """Each chunk is reported as it arrives, and the deltas add up to the body."""
+    hosts = FontHosts(chunk_size=500)
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE,))
+    progress = ProgressRecord()
+
+    fetch_one(hosts=hosts, file=file, progress=progress)
+
+    assert len(progress.deltas) == hosts.chunks_served > 1
+    assert sum(progress.deltas) == len(FONT_CONTENT)
+
+
+def test_a_body_longer_than_expected_is_refused_as_soon_as_it_passes_the_size():
+    """The download stops at the chunk that passes the pinned size, never reading the rest."""
+    hosts = FontHosts(chunk_size=1024)
+    oversized = FONT_CONTENT + bytes(1024 * 64)
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=oversized)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE,))
+    progress = ProgressRecord()
+
+    result = fetch_one(hosts=hosts, file=file, progress=progress)
+
+    chunks_to_pass_the_size = len(FONT_CONTENT) // 1024 + 1
+    assert isinstance(result, FetchFailure)
+    assert 'longer' in result.reasons[0]
+    assert hosts.chunks_served == chunks_to_pass_the_size
+    assert sum(progress.deltas) == chunks_to_pass_the_size * 1024
+
+
+def test_a_bundled_source_is_skipped_and_counted_in_the_index():
+    """A bundled source is never fetched; the remote one after it answers at its own index."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(BUNDLED, FONTSOURCE))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=1)
+
+
+def test_a_file_with_only_bundled_sources_fails_with_no_remote_source():
+    """Nothing to try is a failure saying so, and nothing is asked."""
+    hosts = FontHosts()
+    file = font_file(content=FONT_CONTENT, sources=(BUNDLED,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchFailure(
+        font_id='test-sans-regular', file=file, reasons=(NO_REMOTE_SOURCE,)
+    )
+    assert hosts.requested == []
+
+
+def license_artifact(*, content: bytes) -> LicenseArtifact:
+    """Make a fetched license artifact pinned to these bytes."""
+    return LicenseArtifact(
+        kind='notice',
+        origin='https://github.com/example/test-sans/releases/download/v1.0/NOTICE',
+        sha256=sha256_of(content),
+        bytes=len(content),
+    )
+
+
+def test_a_fetched_license_artifact_is_downloaded_and_verified():
+    """An https artifact comes through the same verified download as a font file."""
+    notice = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'
+    artifact = license_artifact(content=notice)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=artifact.origin, content=notice)
+
+    result = run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_artifact(
+            entry=font_entry(), artifact=artifact, client=client, progress=ProgressRecord()
+        ),
+    )
+
+    assert result == FetchedFile(content=notice, source_index=0)
+
+
+def test_a_license_artifact_with_other_bytes_is_a_failure():
+    """An artifact that does not match its pin is a FetchFailure naming the artifact."""
+    artifact = license_artifact(content=b'the pinned notice')
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=artifact.origin, content=b'another notice!!!')
+
+    result = run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_artifact(
+            entry=font_entry(), artifact=artifact, client=client, progress=ProgressRecord()
+        ),
+    )
+
+    assert isinstance(result, FetchFailure)
+    assert result.file == artifact
+    assert 'SHA-256' in result.reasons[0]
+
+
+def test_a_committed_license_artifact_is_never_fetched():
+    """An artifact beside the catalog has nothing to download: asking is a programming error."""
+    committed = LicenseArtifact(
+        kind='license-text', origin='core/test-sans/OFL.txt', sha256='0' * 64, bytes=10
+    )
+    hosts = FontHosts()
+
+    with pytest.raises(ValueError, match='committed'):
+        run_with_client(
+            hosts=hosts,
+            work=lambda client: fetch_artifact(
+                entry=font_entry(), artifact=committed, client=client, progress=ProgressRecord()
+            ),
+        )
+    assert hosts.requested == []
+
+
+def test_with_no_transport_and_the_harness_variable_the_client_refuses():
+    """A test that would reach the network fails loudly instead."""
+    with pytest.raises(FontDownloadsDisabledError, match=FONT_DOWNLOADS_VARIABLE):
+        font_client()
+
+
+def test_with_downloads_allowed_an_uninjected_client_is_made_and_asks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """With the variable unset the real client is made; making it opens no connection."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+
+    async def make_and_close() -> FontClient:
+        async with font_client() as client:
+            return client
+
+    client = asyncio.run(make_and_close())
+
+    assert isinstance(client, FontClient)
+    assert client.is_closed
+    assert client.timeout == httpx2.Timeout(READ_TIMEOUT_SECONDS, connect=CONNECT_TIMEOUT_SECONDS)

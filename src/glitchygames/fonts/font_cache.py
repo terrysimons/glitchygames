@@ -95,11 +95,26 @@ def verified_content(*, path: Path, sha256: str, size: int | None = None) -> byt
         content = path.read_bytes()
     except OSError:
         return None
-    if hashlib.sha256(content).hexdigest() != sha256:
-        return None
+    return content if content_matches(content=content, sha256=sha256, size=size) else None
+
+
+def content_matches(*, content: bytes, sha256: str, size: int | None = None) -> bool:
+    """Compare bytes with a pinned SHA-256 (and size, when given).
+
+    The one comparison every font file and license artifact goes through, whether its bytes
+    were read from disk (``verified_content``) or downloaded (``glitchygames.fonts.fetch``).
+
+    Args:
+        content: The bytes.
+        sha256: The pinned SHA-256, 64 lowercase hex characters.
+        size: The pinned size in bytes, or None to check the hash only.
+
+    Returns:
+        bool: True when the bytes hash to the pin and, if a size is given, have that size.
+    """
     if size is not None and len(content) != size:
-        return None
-    return content
+        return False
+    return hashlib.sha256(content).hexdigest() == sha256
 
 
 def _is_valid_copy(*, path: Path, file: FontFile) -> bool:
