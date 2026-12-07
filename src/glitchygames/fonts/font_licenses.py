@@ -15,13 +15,12 @@ and by ``missing_artifacts``; a *fetched* one (an https URL) lives at
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.fonts.font_cache import FONTS_FOLDER, HASH_PREFIX_LENGTH
+from glitchygames.fonts.font_cache import FONTS_FOLDER, HASH_PREFIX_LENGTH, verified_content
 
 if TYPE_CHECKING:
     from glitchygames.fonts.catalog import ArtifactKind, FontCatalog, FontEntry, LicenseArtifact
@@ -109,10 +108,10 @@ def artifact_path(
     return fetched_artifact_path(root=root, entry=entry, artifact=artifact)
 
 
-def artifact_problem(
+def verify_artifact(
     *, entry: FontEntry, artifact: LicenseArtifact, path: Path | None
-) -> str | None:
-    """Compare one artifact file with its pinned hash and size.
+) -> tuple[bytes | None, str | None]:
+    """Read one artifact file once and compare it with its pinned hash and size.
 
     Args:
         entry: The face the artifact belongs to.
@@ -120,17 +119,27 @@ def artifact_problem(
         path: Its file, or None when it cannot exist.
 
     Returns:
-        str | None: The reason the artifact is not usable, or None when it matches.
+        tuple[bytes | None, str | None]: The content and None when it matches, else None and
+            the reason (absent or unreadable, or another hash or size than the catalog pins).
     """
     label = f'{entry.id}: artifact {artifact.kind} ({artifact.origin})'
     if path is None or not path.is_file():
-        return f'{label} is absent'
-    content = path.read_bytes()
-    if hashlib.sha256(content).hexdigest() != artifact.sha256:
-        return f'{label} has another hash than the catalog pins'
-    if len(content) != artifact.bytes:
-        return f'{label} has another size than the catalog pins'
-    return None
+        return None, f'{label} is absent'
+    content = verified_content(path=path, sha256=artifact.sha256, size=artifact.bytes)
+    if content is None:
+        return None, f'{label} is unreadable or has another hash or size than the catalog pins'
+    return content, None
+
+
+def artifact_problem(
+    *, entry: FontEntry, artifact: LicenseArtifact, path: Path | None
+) -> str | None:
+    """Say why an artifact file is not usable.
+
+    Returns:
+        str | None: The reason, or None when the file matches its pin.
+    """
+    return verify_artifact(entry=entry, artifact=artifact, path=path)[1]
 
 
 def missing_artifacts(
@@ -182,11 +191,11 @@ def _artifact_set_problems(*, entry: FontEntry, catalog: FontCatalog) -> list[st
         if artifact.is_fetched:
             continue
         path = catalog.directory / artifact.origin
-        reason = artifact_problem(entry=entry, artifact=artifact, path=path)
-        if reason is not None:
-            problems.append(reason)
+        content, reason = verify_artifact(entry=entry, artifact=artifact, path=path)
+        if content is None:
+            problems.append(reason or '')
             continue
-        text = path.read_text(encoding='utf-8')
+        text = content.decode('utf-8')
         label = f'{entry.id}: artifact {artifact.kind} ({artifact.origin})'
         if artifact.shown_to_players and not text.strip():
             problems.append(f'{label}: the credit is empty')

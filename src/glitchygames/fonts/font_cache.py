@@ -76,20 +76,39 @@ def cached_font_path(*, root: Path, entry: FontEntry, file: FontFile) -> Path:
     return root / FONTS_FOLDER / entry.id / f'{file.sha256[:HASH_PREFIX_LENGTH]}.{file.format}'
 
 
-def _is_valid_copy(*, path: Path, file: FontFile) -> bool:
-    """Check a cached copy whole.
+def verified_content(*, path: Path, sha256: str, size: int | None = None) -> bytes | None:
+    """Read a file whole and check it against a pinned SHA-256 (and size, when given).
 
-    A copy that cannot be read (deleted or locked by another process between looks) is a miss,
-    never an error.
+    The one place a font file or a license artifact is read, hashed and compared. A file that
+    cannot be read (deleted or locked by another process between looks) is a miss, never an
+    error.
+
+    Args:
+        path: The file.
+        sha256: The pinned SHA-256, 64 lowercase hex characters.
+        size: The pinned size in bytes, or None to check the hash only.
 
     Returns:
-        bool: Whether the file is readable and hashes to the catalog's SHA-256.
+        bytes | None: The file's content, or None when it is unreadable or does not match.
     """
     try:
         content = path.read_bytes()
     except OSError:
-        return False
-    return hashlib.sha256(content).hexdigest() == file.sha256
+        return None
+    if hashlib.sha256(content).hexdigest() != sha256:
+        return None
+    if size is not None and len(content) != size:
+        return None
+    return content
+
+
+def _is_valid_copy(*, path: Path, file: FontFile) -> bool:
+    """Check a cached copy whole (a copy that cannot be read is a miss, never an error).
+
+    Returns:
+        bool: Whether the file is readable and hashes to the catalog's SHA-256.
+    """
+    return verified_content(path=path, sha256=file.sha256) is not None
 
 
 def _verified_bundled_content(*, bundled: Path, file: FontFile) -> bytes:
@@ -99,13 +118,13 @@ def _verified_bundled_content(*, bundled: Path, file: FontFile) -> bytes:
         bytes: The file's content.
 
     Raises:
-        CorruptBundledFontError: The content's SHA-256 is not the catalog's.
+        CorruptBundledFontError: The file cannot be read or its SHA-256 is not the catalog's.
     """
-    content = bundled.read_bytes()
-    actual = hashlib.sha256(content).hexdigest()
-    if actual != file.sha256:
+    content = verified_content(path=bundled, sha256=file.sha256)
+    if content is None:
         message = (
-            f'bundled font file {bundled} has SHA-256 {actual}, but the catalog says {file.sha256}'
+            f'bundled font file {bundled} cannot be read or does not have the catalog SHA-256 '
+            f'{file.sha256}'
         )
         raise CorruptBundledFontError(message)
     return content

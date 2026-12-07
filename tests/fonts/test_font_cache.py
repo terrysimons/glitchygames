@@ -147,7 +147,7 @@ def _catalog_with_altered_bundled_file(
     return FontCatalog(directory=altered_directory, fonts=(entry,))
 
 
-def test_a_corrupt_bundled_file_raises_naming_the_path_and_both_hashes(tmp_path: Path):
+def test_a_corrupt_bundled_file_raises_naming_the_path_and_the_catalog_hash(tmp_path: Path):
     """A bundled file that does not match its row cannot be repaired."""
     _catalog, entry, file = _vera()
     broken = _catalog_with_altered_bundled_file(tmp_path=tmp_path, entry=entry, file=file)

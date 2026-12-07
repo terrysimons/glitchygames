@@ -1,8 +1,8 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
 import hashlib
-import re
 import shutil
+from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -24,6 +24,7 @@ from glitchygames.fonts.catalog import (
     load_catalog,
 )
 from glitchygames.fonts.font_licenses import (
+    COPYRIGHT_LINE,
     LICENSE_REQUIREMENTS,
     fetched_artifact_path,
     license_problems,
@@ -33,7 +34,7 @@ from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pytest_mock import MockerFixture
 
 VALID_SHA256 = 'a' * 64
 
@@ -717,7 +718,6 @@ def test_an_entry_without_scripts_is_reported_as_vacuous(tmp_path: Path):
 
 # License artifacts (decision 9): what a license requires beyond its text.
 
-COPYRIGHT_LINE = re.compile(r'^Copyright .*\b(19|20)\d\d', re.MULTILINE)
 SAMPLE_LICENSE_TEXT = 'Copyright 2020 The Sample Authors\nThe license body.\n'
 ARTIFACT_KINDS = ('license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog')
 
@@ -1065,3 +1065,24 @@ def test_a_committed_artifact_with_the_pinned_hash_but_another_size_fails(tmp_pa
     problems = license_problems(entry=entry, catalog=catalog)
 
     assert any('size' in problem for problem in problems)
+
+
+def test_an_artifact_whose_file_cannot_be_read_is_a_problem_not_an_error(tmp_path: Path):
+    """Planted defect: a path that is a folder (unreadable as a file) is reported, not raised."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    (tmp_path / 'LICENSE.txt').unlink()
+    (tmp_path / 'LICENSE.txt').mkdir()
+
+    assert any('absent' in p for p in license_problems(entry=catalog.fonts[0], catalog=catalog))
+
+
+def test_an_artifact_that_vanishes_while_being_read_is_a_problem_not_an_error(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """Planted defect: a file that exists but fails to open (locked) is reported, not raised."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    mocker.patch.object(Path, 'read_bytes', side_effect=PermissionError('locked'))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('unreadable' in problem for problem in problems)
