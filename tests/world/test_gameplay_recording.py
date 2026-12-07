@@ -47,6 +47,8 @@ from glitchygames.recording import (
     DT_FIELD,
     EVENT_BATCHES_FIELD,
     EXTERNAL_ORIGIN,
+    FONTS_HEADER_FIELD,
+    GAME_HEADER_FIELD,
     INPUT_CHANGES_FIELD,
     INTERNAL_ORIGIN,
     MIDI_PORTS_HEADER_FIELD,
@@ -1128,12 +1130,22 @@ def test_recording_matches_the_golden_harness_frames(mocker, tmp_path):
     ] == [(pygame.KEYDOWN, pygame.K_UP), (pygame.KEYUP, pygame.K_UP)]
 
 
+class FontDeclaringDepartureScene(DepartureRecordedScene):
+    """DepartureRecordedScene declaring one engine face, so a header's fonts name it."""
+
+    NAME = 'Font-declaring departure'
+    FONTS: ClassVar[Sequence[str]] = ('lexend-regular',)
+
+
 @contextlib.contextmanager
-def constructed_engine(*arguments: str) -> Generator[GoldenTraceEngine]:
-    """Construct (not start) an engine with DepartureRecordedScene as its game.
+def constructed_engine(
+    *arguments: str, game: type[Scene] = DepartureRecordedScene
+) -> Generator[GoldenTraceEngine]:
+    """Construct (not start) an engine with DepartureRecordedScene, or the given game, as its game.
 
     Args:
         *arguments: Extra command-line arguments.
+        game: The engine's game; its scene is not built.
 
     Yields:
         The engine.
@@ -1142,9 +1154,31 @@ def constructed_engine(*arguments: str) -> Generator[GoldenTraceEngine]:
     GoldenTraceSceneManager.install()
     try:
         with command_line(['--log-level', 'warning', *arguments]):
-            yield GoldenTraceEngine(game=DepartureRecordedScene)
+            yield GoldenTraceEngine(game=game)
     finally:
         GoldenTraceSceneManager.uninstall()
+
+
+class TestTheRecordingHeader:
+    """What a recording's header says about its game."""
+
+    def test_a_constructed_engines_header_names_its_game_and_the_fonts_it_declares(self):
+        """The header describes the game from its class, known before the scene is built.
+
+        It read ``type(running_game.instance)``, which is ``NoneType`` until the scene is
+        built: an engine recording before its build named ``builtins:NoneType`` as its game,
+        and once the header listed declared fonts it stopped on ``NoneType.FONTS``.
+        """
+        with constructed_engine(game=FontDeclaringDepartureScene) as engine:
+            assert engine.running_game.instance is None
+            header = engine.trace_recording_header()
+
+        assert header['game_class'] == FontDeclaringDepartureScene.__name__
+        assert header['game_module'] == FontDeclaringDepartureScene.__module__
+        assert header[GAME_HEADER_FIELD] == logical_name(scene_class=FontDeclaringDepartureScene)
+        # Its own declared face (the engine's default face is listed too)
+        recorded_font_ids = [entry['font_id'] for entry in header[FONTS_HEADER_FIELD]]
+        assert 'lexend-regular' in recorded_font_ids
 
 
 class TestRecordingEdgeCases:

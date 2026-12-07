@@ -130,7 +130,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from glitchygames.fonts.catalog import FontCatalog, FontEntry, FontFile
-    from glitchygames.fonts.fetch import FetchFailure, FontClient
+    from glitchygames.fonts.fetch import FontClient
+    from glitchygames.fonts.fetch_results import FetchFailure
     from glitchygames.fonts.resolver import FontRequest
 
 log: logging.Logger = logging.getLogger('game.fonts')

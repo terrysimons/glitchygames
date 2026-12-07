@@ -33,8 +33,6 @@ from glitchygames.fonts.fetch import (
     MAX_REDIRECTS,
     NO_REMOTE_SOURCE,
     READ_TIMEOUT_SECONDS,
-    FetchedFile,
-    FetchFailure,
     FontClient,
     SourceAbandonedError,
     UnpinnedDownloadError,
@@ -43,6 +41,7 @@ from glitchygames.fonts.fetch import (
     fetch_unpinned,
     font_client,
 )
+from glitchygames.fonts.fetch_results import FetchedFile, FetchFailure
 from tests.fonts.font_hosts import GITHUB_ASSET_HOST, FontHosts
 
 if TYPE_CHECKING:

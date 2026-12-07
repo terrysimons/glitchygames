@@ -90,6 +90,39 @@ def test_any_other_path_runs_everything():
         ), path
 
 
+# Markdown files that are pinned package data: a font license artifact committed beside its
+# face (R5's place for Noto's COPYRIGHT.md), whose SHA-256 the catalog pins
+PINNED_FONT_LICENSE_MARKDOWN_PATHS = (
+    'src/glitchygames/fonts/licenses/noto-sans/COPYRIGHT.md',
+    'src/games/paddleslap/src/paddleslap/fonts/licenses/some-face/README.md',
+)
+
+
+def test_a_pinned_font_license_in_markdown_runs_everything():
+    """A license artifact is package data with a pinned hash, not docs: every test job runs.
+
+    Named ``.md``, it read as a Markdown-only change, so CI skipped the test jobs and the pin
+    check with them.
+    """
+    for path in PINNED_FONT_LICENSE_MARKDOWN_PATHS:
+        assert ci_change_scope.choose_test_scope(branch='feature', paths=[path]) == 'all', path
+        assert (
+            ci_change_scope.choose_test_scope(branch='feature', paths=[*MARKDOWN_PATHS, path])
+            == 'all'
+        ), path
+
+
+def test_every_committed_font_license_path_is_pinned_package_data():
+    """The pattern names every license folder the repository commits, so none is ever skipped."""
+    committed = git(
+        repository=PROJECT_ROOT, arguments=['ls-files', '--', ':(glob)**/fonts/licenses/**']
+    ).split()
+
+    assert committed
+    for path in committed:
+        assert re.search(ci_change_scope.PINNED_FONT_LICENSE_PATTERN, path), path
+
+
 def test_main_and_unknown_changes_run_everything():
     """Main always runs everything; so does no branch (a tag), no paths, or paths unread."""
     markdown = list(MARKDOWN_PATHS)

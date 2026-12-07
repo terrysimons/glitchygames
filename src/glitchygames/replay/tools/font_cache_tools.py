@@ -58,7 +58,9 @@ The rules:
    (``font_credits``): on a game, its declared and own-catalog faces; with no game, every engine
    face. It reads no cache root to start (a fetched artifact is read from it when there is one).
 9. Downloads go only through the injected client factory (``client_factory``, defaulting to
-   ``fetch.font_client``: the handler seam a test gives its host doubles through).
+   ``fetch.font_client``: the handler seam a test gives its host doubles through). ``fetch`` is
+   imported only when a fill starts: this module is on every game's import path (the tool
+   registry), and ``fetch`` imports httpx2, which the browser bundle does not install.
 
 Only ``fill`` with no game reads the project's settings on the command (``--project-root`` is the
 project); a game's ``clear`` reads them in its own process (rule 6).
@@ -80,7 +82,6 @@ from glitchygames.fonts.downloads import (
     FontDownloadsVariableError,
     reason_the_variable_forbids_font_downloads,
 )
-from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     clear,
@@ -356,13 +357,18 @@ def _fill_and_report(
     *,
     requests: Sequence[FontRequest],
     accepted_terms: frozenset[str],
-    client_factory: ClientFactory,
+    client_factory: ClientFactory | None,
 ) -> ExitCode:
     """Fill the cache with the requests and report what the API says (rule 5).
 
     Returns:
         ``fill_exit_code``'s.
     """
+    if client_factory is None:
+        # Rule 9: imported only now, so no game's import (the browser's) loads httpx2
+        from glitchygames.fonts.fetch import font_client
+
+        client_factory = font_client
     report = fill(
         root=font_cache_root(),
         requests=requests,
@@ -555,14 +561,15 @@ def font_cache_fill_on_the_game(
     *,
     options: dict[str, Any],
     game: type[Scene] | Scene,
-    client_factory: ClientFactory = font_client,
+    client_factory: ClientFactory | None = None,
 ) -> ExitCode:
     """Run ``--font-cache-fill`` on a game: make its declared fonts and the core faces ready.
 
     Args:
         options: The game's parsed options (``accept_terms``, ``font_name``).
         game: The game.
-        client_factory: Makes the downloads' client (rule 9: a test's host doubles).
+        client_factory: Makes the downloads' client (rule 9: a test's host doubles; None is
+            ``fetch.font_client``).
 
     Returns:
         ``fill_exit_code``'s; ``ExitCode.OPTIONS_REFUSED`` with no disk cache or downloads set
@@ -748,7 +755,7 @@ def fill_recorded_fonts(
     settings: ProjectSettings,
     games: Sequence[str],
     accepted_terms: frozenset[str],
-    client_factory: ClientFactory,
+    client_factory: ClientFactory | None,
 ) -> ExitCode:
     """Fill every font the project's goldens and bundled demos record (rule 3).
 
@@ -780,7 +787,7 @@ def font_cache_fill_command(
     tool: Tool,
     arguments: argparse.Namespace,
     game_arguments: list[str],
-    client_factory: ClientFactory = font_client,
+    client_factory: ClientFactory | None = None,
 ) -> int:
     """Run ``glitchygames font-cache-fill [--accept-terms FACE_ID ...] [--game GAME ...]``.
 

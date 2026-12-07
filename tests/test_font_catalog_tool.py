@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Final
 
 import pytest
 from pydantic import ValidationError
+from scripts import font_catalog as font_catalog_module
 from scripts.check_font_sources import main as check_font_sources_main
 from scripts.check_font_sources import project_font_catalogs
 from scripts.font_catalog import (
@@ -36,6 +37,7 @@ from scripts.font_catalog import (
 
 from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import catalog as catalog_module
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -58,7 +60,12 @@ if TYPE_CHECKING:
     from _pytest.mark.structures import ParameterSet
     from pytest_mock import MockerFixture
 
-PROBE_CATALOG_PATH = ENGINE_CATALOG_PATH.parent / 'probe' / 'catalog.toml'
+# The checkout's catalogs, which the repository tools read and write: under nox's non-editable
+# install, ENGINE_CATALOG_PATH is the installed copy in site-packages instead
+CHECKOUT_ENGINE_CATALOG_PATH = (
+    Path(__file__).resolve().parents[1] / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml'
+)
+PROBE_CATALOG_PATH = CHECKOUT_ENGINE_CATALOG_PATH.parent / 'probe' / 'catalog.toml'
 
 VERA_FOLDER = Path(__file__).parents[1] / 'src' / 'glitchygames' / 'fonts' / 'bitstream_vera'
 VERA_PATH = VERA_FOLDER / 'Vera.ttf'
@@ -1773,13 +1780,48 @@ def test_the_source_check_with_downloads_forbidden_is_refused_as_unavailable(
 
 
 def test_the_source_check_reads_every_font_catalog_of_the_project_by_default() -> None:
-    """With no --catalog: the engine's catalog and every other fonts catalog under src/."""
+    """With no --catalog: the engine's catalog and every other fonts catalog under src/.
+
+    The checkout's, compared with the checkout's: the engine's installed copy is elsewhere under
+    ``nox -s test``, which installs a non-editable copy.
+    """
     paths = project_font_catalogs()
 
-    assert ENGINE_CATALOG_PATH in paths
+    assert CHECKOUT_ENGINE_CATALOG_PATH in paths
     assert PROBE_CATALOG_PATH in paths
     assert all('fonts' in path.parts for path in paths)
     assert not [path for path in paths if 'tests' in path.parts]
+
+
+@pytest.mark.parametrize(
+    'arguments',
+    [
+        [
+            'add',
+            *('--id', 'a-face', '--family', 'A Face', '--description', 'A face'),
+            *('--kind', 'readable', '--spdx', 'OFL-1.1'),
+        ],
+        ['describe', '--descriptions', 'descriptions.toml'],
+        ['refresh-scripts'],
+    ],
+    ids=['add', 'describe', 'refresh-scripts'],
+)
+def test_the_catalog_tool_writes_the_checkouts_catalog_by_default(
+    arguments: list[str], tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """With no --catalog, every subcommand edits the checkout's catalog, never the installed one.
+
+    From a non-editable environment (nox's), the engine's catalog path is the installed copy in
+    site-packages: the tool would have written there, and the checkout would not have changed.
+    """
+    # The installed copy elsewhere, as nox's install has it (create: the tool need not import it)
+    installed = tmp_path / 'site-packages' / 'catalog.toml'
+    mocker.patch.object(font_catalog_module, 'ENGINE_CATALOG_PATH', installed, create=True)
+    mocker.patch.object(catalog_module, 'ENGINE_CATALOG_PATH', installed)
+
+    options = font_catalog_module.build_parser().parse_args(arguments)
+
+    assert options.catalog == CHECKOUT_ENGINE_CATALOG_PATH
 
 
 def test_the_source_check_reports_an_unreadable_catalog(

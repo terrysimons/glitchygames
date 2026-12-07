@@ -2598,9 +2598,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         active_scene = self.scene_manager.active_scene
         engine_version = installed_engine_version()
-        # The running game's scene (_build_game built it before any recording starts)
-        game: Scene = self.running_game.instance
-        game_class = type(game)
+        # The game's class, known from construction: a recording may start before the scene is
+        # built (a constructed engine's header named NoneType when this read the instance)
+        game_class: type[Scene] = self.running_game.game_class
         return {
             'game_class': game_class.__name__,
             # With the class name, tells apart two games whose classes share a name

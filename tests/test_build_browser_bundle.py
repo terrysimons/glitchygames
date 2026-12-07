@@ -18,6 +18,7 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Final
 
 import pytest
 from packaging.requirements import Requirement
@@ -1037,6 +1038,39 @@ def test_every_browser_game_imports_with_only_the_browser_packages(game: str):
     assert result.returncode == 0, result.stdout
 
 
+# What a page imports once it starts a game, beyond the game's own modules:
+# GameEngine.start_async's font start and GameHost.prepare_fonts_async import these only then
+BROWSER_START_PATH_MODULES: Final[tuple[str, ...]] = (
+    'glitchygames.fonts.loader',
+    'glitchygames.fonts.loading_screen',
+)
+
+
+@pytest.mark.parametrize('module', BROWSER_START_PATH_MODULES)
+def test_the_browser_start_path_imports_with_only_the_browser_packages(module: str):
+    """Starting a game on a page imports only what the bundle installs.
+
+    The game's own import test above never reaches the start path: the font loader is imported
+    only when the engine starts the game. It imported httpx2 through ``fetch.FetchFailure``, which
+    no page installs, so every page would have stopped as it started its game. The download
+    client is imported only when a download starts.
+    """
+    result = run_command(
+        command=[
+            sys.executable,
+            '-c',
+            BROWSER_IMPORT_PROBE,
+            json.dumps(sorted(browser_modules())),
+            module,
+        ],
+        environment=os.environ,
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+    )
+
+    assert result.returncode == 0, result.stdout
+
+
 def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocker):
     """``all`` stamps the site: the docs publish it only when it is the deploying commit's."""
     mocker.patch.object(build_browser_bundle, 'write_bundle')
@@ -1137,6 +1171,7 @@ def browser_distributions() -> set[str]:
 BROWSER_COMMAND_PROBE = """
 import importlib.machinery, json, re, sys
 from pathlib import Path
+from typing import Final
 
 bundle = Path(sys.argv[1]).resolve()
 allowed = set(json.loads(sys.argv[2]))

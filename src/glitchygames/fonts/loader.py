@@ -79,7 +79,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from glitchygames import clock
 from glitchygames.fonts.catalog import BundledSource, download_url
 from glitchygames.fonts.downloads import reason_font_downloads_are_off
-from glitchygames.fonts.fetch import FetchFailure
+from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
     FONTS_FOLDER,
     font_cache_root,

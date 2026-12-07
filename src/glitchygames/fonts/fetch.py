@@ -31,7 +31,9 @@ The only code in the engine that opens a network connection for fonts. The rules
 7. A source that fails (an HTTP status other than 200, a transport error or timeout, a non-https
    redirect, a wrong size or hash, a swapped archive, a missing or oversized member, an archive
    or member zipfile cannot read) adds one reason, naming its URL, and the next source is tried. All
-   failing returns a ``FetchFailure``; a source failure never raises.
+   failing returns a ``FetchFailure``; a source failure never raises. ``FetchedFile`` and
+   ``FetchFailure`` live in ``fetch_results``, which imports no httpx2, so the font loader can
+   name them on a browser's start path without loading the client.
 8. One asset is downloaded once per client: the client keeps each archive it fetched (or the
    reason it could not) in memory for its life, and a second member of the same archive, even
    fetched at the same time, waits for and reuses it. Nothing is kept at module level.
@@ -67,7 +69,6 @@ from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
 import httpx2
-from pydantic import BaseModel, ConfigDict
 
 from glitchygames.fonts.catalog import (
     BundledSource,
@@ -80,6 +81,7 @@ from glitchygames.fonts.downloads import (
     FontDownloadsDisabledError,
     reason_the_variable_forbids_font_downloads,
 )
+from glitchygames.fonts.fetch_results import FetchedFile, FetchFailure
 from glitchygames.fonts.font_cache import content_matches
 
 if TYPE_CHECKING:
@@ -109,37 +111,6 @@ NO_REMOTE_SOURCE: Final[str] = 'no remote source'
 type ProgressCallback = Callable[[int], None]
 # Rule 10: given the URL and one source attempt's coroutine, returns the attempt's bytes
 type SourceAttempt = Callable[[str, Coroutine[object, object, bytes]], Awaitable[bytes]]
-
-
-class FetchedFile(BaseModel):
-    """A downloaded file or artifact whose bytes matched their pin.
-
-    Attributes:
-        content: The verified bytes.
-        source_index: The index, in the file's ``sources``, of the source that gave them (0 for
-            an artifact, whose only source is its origin).
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    content: bytes
-    source_index: int
-
-
-class FetchFailure(BaseModel):
-    """A file or artifact no source could give.
-
-    Attributes:
-        font_id: The face the file or artifact belongs to.
-        file: The catalog file or license artifact.
-        reasons: One reason per source tried, in order, each naming its URL.
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    font_id: str
-    file: FontFile | LicenseArtifact
-    reasons: tuple[str, ...]
 
 
 class _SourceFailedError(Exception):

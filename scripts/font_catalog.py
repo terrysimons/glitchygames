@@ -72,7 +72,6 @@ from tomlkit.items import AoT, Table
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import (
-    ENGINE_CATALOG_PATH,
     HTTPS_PREFIX,
     ArtifactKind,
     BundledSource,
@@ -112,6 +111,13 @@ GITHUB_FIELD_COUNT = 3
 GITHUB_ZIP_FIELD_COUNT = 4
 # Where downloaded license artifacts are committed, relative to the catalog's folder
 LICENSES_FOLDER: Final[str] = 'licenses'
+# The checkout's engine catalog, every subcommand's default --catalog: a repository tool edits the
+# repository. The engine's ENGINE_CATALOG_PATH is the installed copy, in site-packages when the
+# environment installed the engine non-editable (nox's), where an edit would be lost.
+PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
+CHECKOUT_ENGINE_CATALOG_PATH: Final[Path] = (
+    PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml'
+)
 # The file the font's own name-table copyright line is written to
 COPYRIGHT_FILE_NAME: Final[str] = 'COPYRIGHT.txt'
 # The most bytes a measured download (a font file or a release archive) may hold, and an
@@ -1209,7 +1215,7 @@ def _parse_artifact_value(value: str) -> ArtifactRequest:
 
 def _add_add_options(*, add: argparse.ArgumentParser) -> None:
     """Give the ``add`` subcommand's parser its options."""
-    add.add_argument('--catalog', type=Path, default=ENGINE_CATALOG_PATH)
+    add.add_argument('--catalog', type=Path, default=CHECKOUT_ENGINE_CATALOG_PATH)
     add.add_argument('--font-path', type=Path, help='the local font file to measure')
     add.add_argument(
         '--fetch',
@@ -1234,7 +1240,7 @@ def _add_add_options(*, add: argparse.ArgumentParser) -> None:
         '--designer',
         help=(
             "who designed the face (default: the font's designer record, name ID 9; give the "
-            "people its README names when it has none)"
+            'people its README names when it has none)'
         ),
     )
     add.add_argument('--weight', type=int, default=400)
@@ -1291,7 +1297,7 @@ def build_parser() -> argparse.ArgumentParser:
     describe = subcommands.add_parser(
         'describe', help="Set existing entries' designer and description from a TOML file."
     )
-    describe.add_argument('--catalog', type=Path, default=ENGINE_CATALOG_PATH)
+    describe.add_argument('--catalog', type=Path, default=CHECKOUT_ENGINE_CATALOG_PATH)
     describe.add_argument(
         '--descriptions',
         type=Path,
@@ -1302,7 +1308,7 @@ def build_parser() -> argparse.ArgumentParser:
         'refresh-scripts',
         help="Set entries' scripts to what their bundled files cover now.",
     )
-    refresh.add_argument('--catalog', type=Path, default=ENGINE_CATALOG_PATH)
+    refresh.add_argument('--catalog', type=Path, default=CHECKOUT_ENGINE_CATALOG_PATH)
     refresh.add_argument(
         '--id', dest='font_id', help='refresh only this entry (default: every entry)'
     )

@@ -47,7 +47,8 @@ from glitchygames.fonts.catalog import (
     download_url,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
-from glitchygames.fonts.fetch import FetchFailure, font_client
+from glitchygames.fonts.fetch import font_client
+from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,

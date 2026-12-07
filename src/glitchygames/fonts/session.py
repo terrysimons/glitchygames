@@ -21,8 +21,9 @@ Rules:
    in the cache. A face's downloaded bytes are stored (``font_licenses.store_artifact``, then
    ``font_cache.store_fetched``) only when all of them arrived verified, so a face whose artifact
    fails leaves no usable file. A face fails when any of its downloads fails or its bytes cannot
-   be stored (an ``OSError`` from the cache folder); each failure is a ``fetch.FetchFailure`` in
-   ``unavailable``. One artifact two faces need is downloaded once and stored for each.
+   be stored (an ``OSError`` from the cache folder); each failure is a
+   ``fetch_results.FetchFailure`` in ``unavailable``. One artifact two faces need is downloaded
+   once and stored for each.
 3. The downloads are coroutines on a private ``asyncio`` loop the session owns, run on the
    calling (main) thread. ``step`` runs the loop one iteration at a time (``call_soon(loop.stop)``,
    then ``run_forever``) until its budget is used, and always at least one iteration, so sockets
@@ -85,13 +86,12 @@ from glitchygames import clock
 from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
 from glitchygames.fonts.downloads import reason_font_downloads_are_off
 from glitchygames.fonts.fetch import (
-    FetchedFile,
-    FetchFailure,
     SourceAbandonedError,
     fetch_artifact,
     fetch_file,
     font_client,
 )
+from glitchygames.fonts.fetch_results import FetchedFile, FetchFailure
 from glitchygames.fonts.font_cache import (
     cached_font_path,
     reason_the_cache_cannot_store,

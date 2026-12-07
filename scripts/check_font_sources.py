@@ -36,7 +36,8 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import BundledSource, download_url, load_catalog
 from glitchygames.fonts.downloads import FontDownloadsDisabledError
-from glitchygames.fonts.fetch import FetchFailure, fetch_artifact, fetch_file, font_client
+from glitchygames.fonts.fetch import fetch_artifact, fetch_file, font_client
+from glitchygames.fonts.fetch_results import FetchFailure
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -44,7 +45,8 @@ if TYPE_CHECKING:
     import httpx2
 
     from glitchygames.fonts.catalog import FontCatalog
-    from glitchygames.fonts.fetch import FetchedFile, FontClient
+    from glitchygames.fonts.fetch import FontClient
+    from glitchygames.fonts.fetch_results import FetchedFile
 
 PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 FONTS_FOLDER_NAME: Final[str] = 'fonts'

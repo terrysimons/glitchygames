@@ -25,6 +25,7 @@ import pytest
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts import fetch as fetch_module
 from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
     FontsourceSource,
@@ -942,10 +943,29 @@ def test_fill_on_the_game_with_downloads_never_is_refused(cache_root, capsys):
     assert cached_faces(cache_root) == set()
 
 
-def test_the_game_flag_and_the_command_use_the_real_client_by_default():
-    """Rule 9: the seam's default is the one client every font download uses."""
+def test_a_fill_with_no_client_given_downloads_through_the_real_client(
+    cache_root, stand_in_package, downloads_allowed, mocker
+):
+    """Rule 9: the default is ``fetch.font_client``, the one client every font download uses.
+
+    Looked up when the fill starts, not when this module is imported: the module is on every
+    game's import path, and ``fetch`` imports httpx2, which the browser bundle lacks.
+    """
+    game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
+    hosts = served_hosts()
+    mocker.patch.object(fetch_module, 'font_client', CountedClients(hosts=hosts))
+
+    status = font_cache_fill_on_the_game(options={'accept_terms': [FETCH_ONLY_ID]}, game=game)
+
+    assert status == ExitCode.SUCCESS
+    assert hosts.requested
+    assert FETCH_ONLY_ID in cached_faces(cache_root)
+
+
+def test_the_game_flag_and_the_command_share_the_default_client():
+    """Both leave the client to the fill (None), which takes ``fetch.font_client`` then."""
     for handler in (font_cache_fill_on_the_game, font_cache_fill_command):
-        assert inspect.signature(handler).parameters['client_factory'].default is font_client
+        assert inspect.signature(handler).parameters['client_factory'].default is None
 
 
 # --- Fill with no game: the project's games, then its recordings' fonts ---

@@ -1068,6 +1068,12 @@ MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES = {
     'tests/replay/test_frames_equal_a_full_repaint.py': (
         "names plans/future-work.md only in an exclusion's reason text; reads no Markdown"
     ),
+    'tests/test_font_catalog_tool.py': (
+        'names COPYRIGHT.md in a fixture URL and origin; reads no repository Markdown'
+    ),
+    'tests/test_pinned_font_licenses_attributes.py': (
+        'names COPYRIGHT.md as a tool-written license path; reads no repository Markdown'
+    ),
 }
 
 
