@@ -33,10 +33,12 @@ from glitchygames.fonts.font_licenses import store_artifact
 from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
     FontRequest,
+    declared_font_ids,
     game_catalog,
     missing_fonts,
     resolve_font_file,
 )
+from glitchygames.scenes import Scene
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -733,3 +735,61 @@ def test_ids_are_planned_once_in_the_order_given(
     requests = missing_fonts(font_ids=['Vera', 'vera', 'VERA'], game_package=None)
 
     assert len(requests) == 1
+
+
+def _scene_class(*, module: str, fonts: tuple[str, ...] = ()) -> type[Scene]:
+    """Build a stand-in game scene class in a module, declaring these ``FONTS``.
+
+    Returns:
+        type[Scene]: The class.
+    """
+
+    class StandInScene(Scene):
+        FONTS = fonts
+
+    StandInScene.__module__ = module
+    return StandInScene
+
+
+def test_declared_font_ids_lists_the_classes_fonts_in_order():
+    """The class's ``FONTS`` come back in the order declared."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('verabd', 'vera'))
+    assert declared_font_ids(game_class=game_class, font_name_option=None) == ('verabd', 'vera')
+
+
+def test_declared_font_ids_adds_a_catalog_font_name_once():
+    """A ``--font-name`` that is a catalog id is added after ``FONTS``, never twice."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('verabd',))
+    assert declared_font_ids(game_class=game_class, font_name_option='vera') == ('verabd', 'vera')
+    assert declared_font_ids(game_class=game_class, font_name_option='VeraBd') == ('verabd',)
+
+
+def test_declared_font_ids_ignores_a_system_font_name():
+    """A ``--font-name`` that is no catalog id is a system font: not added, not an error."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('vera',))
+    assert declared_font_ids(game_class=game_class, font_name_option='Arial') == ('vera',)
+
+
+def test_declared_font_ids_of_a_game_declaring_none_is_empty():
+    """No ``FONTS`` and no catalog id option: nothing to download."""
+    game_class = _scene_class(module='no_such_game_anywhere')
+    assert declared_font_ids(game_class=game_class, font_name_option=None) == ()
+    assert declared_font_ids(game_class=game_class, font_name_option='Arial') == ()
+
+
+def test_declared_font_ids_refuses_an_unknown_id_naming_the_class():
+    """An id in neither catalog is refused, with the class's name."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('no-such-face',))
+    with pytest.raises(UnknownFontError, match=r'StandInScene.*no-such-face'):
+        declared_font_ids(game_class=game_class, font_name_option=None)
+
+
+def test_declared_font_ids_knows_the_games_own_catalog(game_package: str):
+    """An id only the game's catalog holds is known, and a catalog-id option from it is added."""
+    game_class = _scene_class(module=f'{game_package}.scene', fonts=('vera',))
+    assert declared_font_ids(game_class=game_class, font_name_option='vera') == ('vera',)
+
+
+def test_a_scene_declares_no_fonts_by_default():
+    """``Scene.FONTS`` is empty, as ``Scene.SOUNDS`` is."""
+    assert Scene.FONTS == ()

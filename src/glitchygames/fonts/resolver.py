@@ -24,6 +24,11 @@ artifact is missing. The game's catalog is asked first, as resolution is. Storin
 fetched is ``font_cache.store_fetched`` and ``font_licenses.store_artifact``; with the cache
 disabled nothing can be stored, so the requests are still returned and the caller reports them
 unavailable.
+
+``declared_font_ids`` lists what a game declares it uses: its scene class's ``FONTS``, then the
+``--font-name`` value when that is a catalog id (the game's catalog, then the engine's; any other
+value is a system font and is not added). An id in neither catalog raises ``UnknownFontError``
+naming the class. The ids are lower case, each once, in the order declared.
 """
 
 from __future__ import annotations
@@ -50,6 +55,8 @@ from glitchygames.fonts.font_licenses import missing_artifacts
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    from glitchygames.scenes import Scene
 
 log: logging.Logger = logging.getLogger('game.fonts')
 
@@ -330,10 +337,59 @@ def missing_fonts(*, font_ids: Iterable[str], game_package: str | None) -> tuple
     return tuple(request for request in requests if request is not None)
 
 
+def _is_catalog_id(*, font_id: str, game_package: str | None) -> bool:
+    """Say whether the game's catalog or the engine's holds an id.
+
+    Returns:
+        bool: True when either catalog has the face.
+    """
+    if _game_entry(font_id=font_id, game_package=game_package) is not None:
+        return True
+    return engine_catalog().entry(font_id=font_id) is not None
+
+
+def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) -> tuple[str, ...]:
+    """List the catalog fonts a game uses: its ``FONTS``, then ``--font-name`` when a catalog id.
+
+    Args:
+        game_class: The game's scene class (as given to ``GameEngine``).
+        font_name_option: The ``--font-name`` value, or None. A catalog id is added; any other
+            value is a system font name and is left out.
+
+    Returns:
+        tuple[str, ...]: Lower-case ids, duplicates dropped, order kept. Empty for a game that
+            declares none (no download session is then needed).
+
+    Raises:
+        UnknownFontError: An id in ``FONTS`` is in neither the game's catalog nor the engine's;
+            the message names the class.
+    """
+    # Imported here: the replay package imports the fonts package
+    from glitchygames.replay.tools.identity import game_package
+
+    package = game_package(game=game_class)
+    # The engine's own package has no game catalog (as font_manager.current_game_package)
+    game_package_name = None if package == __name__.partition('.')[0] else package
+    declared = [font_id.lower() for font_id in game_class.FONTS]
+    for font_id in declared:
+        if not _is_catalog_id(font_id=font_id, game_package=game_package_name):
+            message = (
+                f'{game_class.__name__}.FONTS names {font_id!r}: '
+                "no font catalog (the game's or the engine's) holds it"
+            )
+            raise UnknownFontError(message)
+    if font_name_option and _is_catalog_id(
+        font_id=font_name_option.lower(), game_package=game_package_name
+    ):
+        declared.append(font_name_option.lower())
+    return tuple(dict.fromkeys(declared))
+
+
 __all__ = [
     'GAME_FONT_CATALOG',
     'CorruptBundledFontError',
     'FontRequest',
+    'declared_font_ids',
     'game_catalog',
     'missing_fonts',
     'resolve_font_file',

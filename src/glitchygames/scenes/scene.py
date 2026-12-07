@@ -3321,6 +3321,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # Empty: a game that declares none makes no audio engine for them
     # (glitchygames/audio/startup.py; plans/2026-11-14-sound-migration.md decision 6)
     SOUNDS: ClassVar[Sequence[SoundSource]] = ()
+    # Every catalog font the game draws with, by id (the game's own fonts/catalog.toml, then the
+    # engine's), on the class it hands GameEngine: the wrapper's loader fetches the ones not yet
+    # cached before the game starts, so none downloads mid-frame. A --font-name that is a catalog
+    # id is added by the engine; a system font name is not. An id in neither catalog is refused
+    # at start. Empty: a game that declares none makes no download session
+    # (glitchygames/fonts/resolver.py declared_font_ids)
+    FONTS: ClassVar[Sequence[str]] = ()
 
     def __init__(
         self: Self,
