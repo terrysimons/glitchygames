@@ -182,7 +182,7 @@ class FilmStripOperations:
                 info.controller_id,
                 info.color,
             )
-        manager.give_color_once(controller_id)
+        manager.assign_color_to_controller(controller_id)
 
         self.place_on_the_first_animation(controller_selection)
 

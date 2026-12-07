@@ -22,6 +22,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 
 from bitmappy.controllers.manager import (
+    NO_COLOR_YET,
     ControllerInfo,
     ControllerStatus,
     MultiControllerManager,
@@ -46,6 +47,7 @@ from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
+    from glitchygames.input.devices import DeviceDescriptor
 
 CONTROLLER_ID = 0
 INSTANCE_ID = 12
@@ -1069,7 +1071,8 @@ class TestTheFirstPressActsWhetherAOrStart:
 
     The owner, 2026-12-07: "Both should work." The scan sets the pad up (an active selection on
     the first animation, Film Strip); the first press assigns the pad without replacing that
-    selection, so A acts; Start activates the pad and gives it the next color, once.
+    selection, so A acts; the first A or Start gives the pad its color (TestStartStepsAPadsColor
+    covers the later Starts).
     Each case runs for a pad present at the start (its press in the editor's first frame) and
     for one plugged in mid-session (its press in its arrival frame).
     """
@@ -1155,15 +1158,18 @@ class TestTheFirstPressActsWhetherAOrStart:
 
     @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
     @pytest.mark.parametrize(
-        'buttons',
+        ('buttons', 'color_index'),
         [
-            (pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START),
-            (pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A),
+            ((pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_A), 0),
+            ((pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A), 0),
+            # A gives the color; the Start after it is a later Start, so it steps
+            ((pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START), 1),
+            ((pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_START), 1),
         ],
-        ids=['a_then_start', 'start_then_a'],
+        ids=['a_then_a', 'start_then_a', 'a_then_start', 'start_then_start'],
     )
-    def test_a_and_start_in_either_order_leave_one_active_selection_colored_once(
-        self, arrival, buttons
+    def test_a_and_start_in_either_order_leave_one_active_selection_with_one_color(
+        self, arrival, buttons, color_index
     ):
         with running_editor_with_devices(descriptors=self._descriptors(arrival)) as editor:
             scene = editor.scene
@@ -1176,9 +1182,128 @@ class TestTheFirstPressActsWhetherAOrStart:
             assert list(scene.controller_selections) == [0]
             assert scene.controller_selections[0].instance_id == instance_id
             assert scene.controller_selections[0].is_active()
-            assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[0]
+            assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[color_index]
             assert manager.next_color_index == 1
             _assert_every_selection_has_a_mode(editor)
+
+
+@runs_the_editor_on_devices
+class TestStartStepsAPadsColor:
+    """The first A or Start gives a pad its color; each later Start moves it to the next free one.
+
+    The owner, 2026-12-07 ("Yes"): pressing Start again re-colors a pad (the documented
+    behavior); A never re-colors. "Next free" skips the colors other pads hold and wraps after
+    Yellow. A slot a pad left and then took again starts fresh, uncolored.
+    """
+
+    @staticmethod
+    def _color_of(editor: DeviceDrivenEditor, *, instance_id: int) -> tuple[int, int, int]:
+        """Return the color the manager holds for the pad.
+
+        Returns:
+            The pad's RGB color.
+
+        """
+        return editor.scene.multi_controller_manager.controllers[instance_id].color
+
+    @staticmethod
+    def _press(editor: DeviceDrivenEditor, *, pad: DeviceDescriptor, button: int) -> None:
+        editor.controller_press(instance_id=pad.instance_id, button=button)
+
+    def test_later_starts_step_the_color_and_wrap_after_yellow(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            seen = []
+            for _ in range(len(colors) + 1):
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+                seen.append(self._color_of(editor, instance_id=pad.instance_id))
+
+            assert seen == [*colors, colors[0]]
+
+    @pytest.mark.parametrize(
+        'first_button',
+        [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START],
+        ids=['a_first', 'start_first'],
+    )
+    def test_a_never_re_colors_a_pad(self, first_button):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            self._press(editor, pad=pad, button=first_button)
+            for _ in range(3):
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_A)
+
+            assert self._color_of(editor, instance_id=pad.instance_id) == colors[0]
+            assert editor.scene.multi_controller_manager.next_color_index == 1
+
+    def test_a_pad_that_started_by_a_is_stepped_by_a_later_start(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_A)
+            assert self._color_of(editor, instance_id=pad.instance_id) == colors[0]
+
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+
+            assert self._color_of(editor, instance_id=pad.instance_id) == colors[1]
+
+    def test_start_skips_the_colors_other_pads_hold(self):
+        first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            self._press(editor, pad=first_pad, button=pygame.CONTROLLER_BUTTON_START)
+            self._press(editor, pad=second_pad, button=pygame.CONTROLLER_BUTTON_START)
+            assert self._color_of(editor, instance_id=first_pad.instance_id) == colors[0]
+            assert self._color_of(editor, instance_id=second_pad.instance_id) == colors[1]
+
+            # Green is held by the second pad, so the first pad steps from Red to Blue
+            self._press(editor, pad=first_pad, button=pygame.CONTROLLER_BUTTON_START)
+
+            assert self._color_of(editor, instance_id=first_pad.instance_id) == colors[2]
+            assert self._color_of(editor, instance_id=second_pad.instance_id) == colors[1]
+
+    def test_no_two_pads_ever_share_a_color_however_they_press_start(self):
+        pads = HOT_PLUG_PADS[:3]
+        with running_editor_with_devices(descriptors=list(pads)) as editor:
+            for pad in pads:
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            for round_index in range(9):
+                pad = pads[round_index % len(pads)]
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+                held = [self._color_of(editor, instance_id=each.instance_id) for each in pads]
+                assert len(set(held)) == len(held)
+
+    def test_start_with_every_color_held_leaves_the_pad_as_it_is(self):
+        pads = HOT_PLUG_PADS[:4]
+        with running_editor_with_devices(descriptors=list(pads)) as editor:
+            for pad in pads:
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            before = [self._color_of(editor, instance_id=pad.instance_id) for pad in pads]
+
+            self._press(editor, pad=pads[0], button=pygame.CONTROLLER_BUTTON_START)
+
+            assert [self._color_of(editor, instance_id=pad.instance_id) for pad in pads] == before
+
+    def test_a_forgotten_and_returned_slot_starts_fresh(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            for _ in range(2):
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            editor.unplug(instance_id=pad.instance_id)
+            editor.run_frame()
+            editor.plug_in(device_index=pad.device_index)
+            editor.run_frame()
+            assert self._color_of(editor, instance_id=pad.instance_id) == NO_COLOR_YET
+
+            # Its first A colors it; a later A does not; a later Start steps it
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_A)
+            colored = self._color_of(editor, instance_id=pad.instance_id)
+            assert colored != NO_COLOR_YET
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_A)
+            assert self._color_of(editor, instance_id=pad.instance_id) == colored
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            assert self._color_of(editor, instance_id=pad.instance_id) != colored
 
 
 @runs_the_editor_on_devices

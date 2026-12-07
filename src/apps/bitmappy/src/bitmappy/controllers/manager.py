@@ -242,56 +242,54 @@ class MultiControllerManager:
 
         del self.controllers[instance_id]
 
-    def give_color_once(self, controller_id: int) -> None:
-        """Give the controller in this slot the next color, unless it already has one.
+    def assign_color_to_controller(self, controller_id: int) -> None:
+        """Give the controller in this slot its color, or move it to the next free one.
 
-        The first of a pad's A and Start colors it; neither recolors it afterwards.
+        A controller still gray (``NO_COLOR_YET``) takes the next color in activation order. One
+        that has a color moves to the next color after its own, wrapping after the last. Either
+        way a color another controller holds is skipped; if every other color is held, a colored
+        controller keeps its own.
 
         Args:
             controller_id: The slot.
 
         """
-        for info in self.controllers.values():
-            if info.controller_id == controller_id and info.color == NO_COLOR_YET:
-                self.assign_color_to_controller(controller_id)
-                return
-
-    def assign_color_to_controller(self, controller_id: int) -> None:
-        """Assign a color to a controller based on activation order."""
         LOG.debug('assign_color_to_controller called with controller_id=%s', controller_id)
-        LOG.debug('Available controllers: %s', list(self.controllers.keys()))
-        LOG.debug('Current next_color_index: %s', self.next_color_index)
-
-        # Find the controller by controller_id and assign the next color
-        for instance_id, info in self.controllers.items():
-            LOG.debug(
-                'Checking instance_id=%s, info.controller_id=%s',
-                instance_id,
-                info.controller_id,
-            )
-            if info.controller_id == controller_id:
-                color = self.CONTROLLER_COLORS[self.next_color_index % len(self.CONTROLLER_COLORS)]
-                old_color = info.color
-                info.color = color
-                self.next_color_index += 1
+        palette = self.CONTROLLER_COLORS
+        for info in self.controllers.values():
+            if info.controller_id != controller_id:
+                continue
+            held_by_others = {
+                other.color for other in self.controllers.values() if other is not info
+            }
+            is_first_color = info.color == NO_COLOR_YET
+            if is_first_color:
+                first_candidate = self.next_color_index % len(palette)
+            else:
+                # A color outside the palette steps to the first one
+                own_position = palette.index(info.color) if info.color in palette else -1
+                first_candidate = (own_position + 1) % len(palette)
+            for step in range(len(palette)):
+                candidate = (first_candidate + step) % len(palette)
+                if palette[candidate] in held_by_others:
+                    continue
                 LOG.debug(
-                    'Assigned color %s to controller %s (was %s)',
-                    color,
-                    controller_id,
-                    old_color,
+                    'Controller %s: color %s -> %s', controller_id, info.color, palette[candidate]
                 )
-                LOG.debug('next_color_index is now %s', self.next_color_index)
-                break
-        else:
-            LOG.debug(
-                'Controller %s not found in controllers: %s',
-                controller_id,
-                list(self.controllers.keys()),
-            )
-            LOG.debug(
-                'Available controller_ids: %s',
-                [info.controller_id for info in self.controllers.values()],
-            )
+                info.color = palette[candidate]
+                if is_first_color:
+                    self.next_color_index += 1
+                return
+            # Only a gray controller gets here (a colored one's own color is always free to it):
+            # every color is held (more controllers than colors), so share the next one
+            info.color = palette[first_candidate]
+            self.next_color_index += 1
+            return
+        LOG.debug(
+            'Controller %s not found; controller_ids are %s',
+            controller_id,
+            [info.controller_id for info in self.controllers.values()],
+        )
 
     def assign_controller(self, instance_id: int) -> int | None:
         """Assign a controller on first button press.

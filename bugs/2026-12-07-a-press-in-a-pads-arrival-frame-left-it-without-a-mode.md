@@ -86,7 +86,10 @@
     `test_a_press_on_a_slot_left_without_a_selection_sets_it_up`.
   - The coordinator's ruling on "Both should work" (2026-12-07): whichever of A and Start comes
     first gives the pad its color, once, and its film strip indicator; neither recolors it
-    (`give_color_once`, `NO_COLOR_YET`). Pressing Start again used to take the next color.
+    (`NO_COLOR_YET`). Pressing Start again used to take the next color; that ruling was
+    reversed by the owner the same day ("Yes"): the first A or Start colors the pad, each later
+    Start moves it to the next free color, A never re-colors
+    (`TestStartStepsAPadsColor`).
   - The press path's assignment used to replace `set_up_slot`'s active selection with an inactive
     one, so a first A did nothing until Start. It now keeps the selection, so both work (the
     owner, 2026-12-07: "Both should work."): `TestTheFirstPressActsWhetherAOrStart`.

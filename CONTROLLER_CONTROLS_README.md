@@ -31,8 +31,8 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 - **Your first press acts, A or Start**: the first A selects your frame at once; Start activates
   your controller. Whichever comes first gives your controller its color and its film strip
   indicator; either order works (A then Start, or Start then A)
-- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller; it takes the next color if A has not already given it one
-- **Colors**: Colors follow the order controllers first press A or Start (wrapping after Yellow). A controller keeps its color: pressing Start again does not re-color it
+- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller; it takes the next color if it has none yet
+- **Colors**: The first A or Start gives your controller the next color in order (Red, Green, Blue, Yellow). Each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow), so pressing Start again re-colors it. A never re-colors
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation
 
 ## 🔄 **Mode Switching System**

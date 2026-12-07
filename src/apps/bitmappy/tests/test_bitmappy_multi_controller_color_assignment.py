@@ -86,6 +86,33 @@ class TestColorAssignmentOrder:
             assert self.manager.controllers[controller_id].color == expected_colors[i]
             assert self.manager.next_color_index == i + 1
 
+    def test_a_fifth_gray_controller_shares_the_next_color_when_all_are_held(self):
+        """With every color held (more controllers than colors), a gray one still gets a color."""
+        for i in range(5):
+            self.manager.controllers[i] = ControllerInfo(
+                controller_id=i,
+                instance_id=i,
+                status=ControllerStatus.CONNECTED,
+                color=(128, 128, 128),
+            )
+        for i in range(5):
+            self.manager.assign_color_to_controller(i)
+
+        assert self.manager.controllers[4].color == self.manager.CONTROLLER_COLORS[0]
+        assert self.manager.next_color_index == 5
+
+    def test_a_color_outside_the_palette_steps_to_the_first_free_one(self):
+        """A controller holding a color the palette lacks steps to the palette's first color."""
+        self.manager.controllers[0] = ControllerInfo(
+            controller_id=0,
+            instance_id=0,
+            status=ControllerStatus.CONNECTED,
+            color=(1, 2, 3),
+        )
+        self.manager.assign_color_to_controller(0)
+
+        assert self.manager.controllers[0].color == self.manager.CONTROLLER_COLORS[0]
+
     def test_color_assignment_unknown_controller(self):
         """Test color assignment for unknown controller."""
         # Try to assign color to non-existent controller

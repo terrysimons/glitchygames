@@ -38,7 +38,7 @@ The button and trigger bindings are listed in `CONTROLLER_CONTROLS_README.md` at
 
 ### Controller Color Scheme
 
-`MultiControllerManager.CONTROLLER_COLORS`, indexed by controller ID. In Bitmappy, a controller's first A or Start, whichever comes first, gives it the next color (`give_color_once`), so the first controller to press is red; it keeps that color, and a later Start does not re-color it:
+`MultiControllerManager.CONTROLLER_COLORS`, indexed by controller ID. In Bitmappy, a controller's first A or Start, whichever comes first, gives it the next color (`assign_color_to_controller`), so the first controller to press is red; each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow); A never re-colors it:
 
 Controller 0
 :   Red (255, 0, 0)
@@ -427,8 +427,7 @@ The multi-controller system provides a foundation for:
 - `scan_for_controllers(input_devices=..., on_slot_freed=..., on_slot_taken=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`, read on every call: the editor scans once per drawn frame and once per controller button press, so a pad plugged in or unplugged is followed at once): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag and indicators). Each newly found controller's info is passed to `on_slot_taken` once it holds a slot, before any of its events is handled (the editor's `ControllerEventHandler.set_up_slot` gives it an active selection and Film Strip mode). Returns the instance IDs holding a slot
 - `assign_controller(instance_id)` - Assign a controller ID to a connected controller
 - `activate_controller(instance_id)` - Activate an assigned controller
-- `give_color_once(controller_id)` - Give a controller the next color, unless it already has one (a found controller is gray, `NO_COLOR_YET`, until then)
-- `assign_color_to_controller(controller_id)` - Give a controller the next color in activation order
+- `assign_color_to_controller(controller_id)` - Give a controller still gray (`NO_COLOR_YET`) the next color in activation order; move one that has a color to the next free color after its own (colors other controllers hold are skipped; it wraps)
 - `get_controller_id(instance_id)` / `get_controller_color(instance_id)` - Look up an assigned controller
 - `is_controller_active(instance_id)` - Check if controller is active
 - `get_controller_info(instance_id)` - Get controller information
