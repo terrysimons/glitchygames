@@ -280,21 +280,22 @@ class TestSubmitPixelChanges:
         assert editor.current_pixel_changes_dict == {}
         assert editor.current_pixel_changes == []
 
-    def test_list_changes_without_frame_go_to_global_tracking(self, editor, manager):
-        """Without a current frame, list changes go to the global history."""
+    def test_list_changes_go_to_the_canvas_frames_history(self, editor, manager):
+        """List changes go to the frame the canvas shows (every canvas shows one)."""
         change = (1, 1, RED, BLUE)
         editor.current_pixel_changes = [change]
-        editor.canvas = None
+        editor.canvas.current_frame = 1
 
         manager.submit_pixel_changes_if_ready()
 
-        assert editor.canvas_operation_tracker.global_submissions == [[change]]
+        assert editor.canvas_operation_tracker.frame_submissions == [('idle', 1, [change])]
+        assert editor.canvas_operation_tracker.global_submissions == []
         assert editor.current_pixel_changes == []
 
-    def test_list_changes_without_dict_are_submitted(self, editor, manager):
-        """An editor with only the list collection still submits and clears it."""
+    def test_list_changes_with_an_empty_dict_are_submitted(self, editor, manager):
+        """With nothing in the dict, the list collection is submitted and cleared."""
         change = (1, 0, RED, BLUE)
-        del editor.current_pixel_changes_dict
+        assert editor.current_pixel_changes_dict == {}
         editor.current_pixel_changes = [change]
 
         manager.submit_pixel_changes_if_ready()

@@ -299,10 +299,7 @@ class CanvasModeStrategy:
 
         """
         editor = self.handler.editor
-        if not (
-            hasattr(editor, 'controller_selections')
-            and controller_id in editor.controller_selections
-        ):
+        if controller_id not in editor.controller_selections:
             return
         new_direction = editor.controller_selections[controller_id].toggle_fill_direction()
         self.handler.log.debug(
@@ -320,10 +317,7 @@ class CanvasModeStrategy:
         handler = self.handler
         editor = handler.editor
 
-        if not (
-            hasattr(editor, 'controller_selections')
-            and controller_id in editor.controller_selections
-        ):
+        if controller_id not in editor.controller_selections:
             return
 
         fill_direction = editor.controller_selections[controller_id].get_fill_direction()

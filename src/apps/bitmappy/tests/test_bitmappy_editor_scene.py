@@ -4598,7 +4598,7 @@ class TestEveryEditorAttributeLookedUpByNameExists:
         """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
         # The hasattr sweep (plans/future-work.md) removes lookups batch by batch: the floor
         # follows it down, and goes with this guard once no lookup by name is left
-        assert len(_editor_attributes_looked_up_by_name()) >= 15
+        assert len(_editor_attributes_looked_up_by_name()) >= 10
 
     def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
         missing = {
@@ -4657,6 +4657,9 @@ MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
     'editor.py',
     'editor_setup.py',
     'controllers/canvas_operations.py',
+    'frame_operations.py',
+    'history/commands.py',
+    'controllers/strategies.py',
 )
 ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
 # Of those, the modules also free of getattr (the same probe with a default, which hid a
@@ -4667,6 +4670,9 @@ MODULES_SWEPT_OF_NAMED_LOOKUPS = (
     'editor.py',
     'editor_setup.py',
     'controllers/canvas_operations.py',
+    'frame_operations.py',
+    'history/commands.py',
+    'controllers/strategies.py',
 )
 NAMED_LOOKUP = re.compile(r'\bgetattr\(')
 

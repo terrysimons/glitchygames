@@ -170,6 +170,10 @@ class _Editor:
         self.film_strip_coordinator = _FilmStripCoordinator(animated_sprite)
         self.selected_animation = 'idle'
         self.selected_frame = 0
+        # As the real editor's __init__ declares them: no legacy widget, no strips yet
+        self.film_strip_widget = None
+        self.film_strip_sprites = {}
+        self.controller_handler = _ControllerHandler()
 
 
 @pytest.fixture
@@ -1031,14 +1035,15 @@ class TestControllerPositionCommand:
         assert mode_switcher.get_controller_position(0).position == (1, 1)
         assert editor.controller_handler.canvas_indicator_updates == [0, 0]
 
-    def test_position_without_controller_handler(self, editor):
-        """Without a controller handler the position is still saved."""
+    def test_position_updates_that_controllers_canvas_indicator(self, editor):
+        """The saved position redraws the canvas indicator of that controller only."""
         mode_switcher = self._editor_with_controller(editor)
-        del editor.controller_handler
         command = ControllerPositionCommand(editor, 0, old_position=(0, 0), new_position=(3, 2))
 
         assert command.execute() is True
         assert mode_switcher.get_controller_position(0).position == (3, 2)
+        assert editor.controller_handler.canvas_indicator_updates == [0]
+        assert editor.controller_handler.mode_indicator_updates == []
 
     @pytest.mark.expected_log(
         'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
@@ -1081,13 +1086,14 @@ class TestControllerModeCommand:
             (0, ControllerMode.CANVAS),
         ]
 
-    def test_mode_without_controller_handler(self, editor):
-        """Without a controller handler the mode still switches."""
+    def test_mode_updates_that_controllers_mode_indicator(self, editor):
+        """The switched mode redraws the mode indicator of that controller only."""
         mode_switcher = self._editor_with_controller(editor)
-        del editor.controller_handler
 
         assert ControllerModeCommand(editor, 0, 'canvas', 'r_slider').execute() is True
         assert mode_switcher.get_controller_mode(0) == ControllerMode.R_SLIDER
+        assert editor.controller_handler.mode_indicator_updates == [(0, ControllerMode.R_SLIDER)]
+        assert editor.controller_handler.canvas_indicator_updates == []
 
     @pytest.mark.expected_log(
         'WARNING', 'bitmappy.history.commands', 'Invalid controller mode: not_a_mode'
