@@ -2901,9 +2901,21 @@ the coordinator's suppression on that assignment is gone. What the canvas asks o
 protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
 became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
 `update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
-past a smaller frame no longer erases it either (the same bug file). To do: Batch 3 (the rest, 50,
-and about 20 private `_animations` reads under `reportPrivateUsage`). The record below is the to-do
-as it stood.
+past a smaller frame no longer erases it either (the same bug file). **Batch 3, mostly done**
+(2026-12-07): `frame_operations`, `history/commands`, `controllers/strategies`, `slider_manager`,
+`controllers/slider_operations`, `controllers/visual_indicators`, `ai_manager`, `file_io`,
+`sprite_inspection` and part of `controllers/event_handler` are free of `hasattr` and `getattr`.
+The sliders are read plainly (`SliderManager.slider_for_channel` replaces the lookups by name;
+`SLIDER_MODE_CHANNELS` maps a mode to its `ColorChannel`); `AIEditorContext` and
+`FileIOEditorContext` declare the canvas `| None` and are read plainly; the file I/O manager loads
+into the editor's canvas (typed `FileIOCanvas`) instead of scanning the scene's sprites for one. One
+probe hid a bug: a slider text box showed its hover border only the first time
+(bugs/2026-12-07-a-slider-text-box-showed-its-hover-border-only-once.md). To do: the controller
+handler's joystick fallback (`event.joy`, `_read_joystick_trigger_values`; the owner said remove it
+after thorough tests of both SDL layers, 2026-12-07; the layering findings are in the sweep's report),
+then the package-wide guard in place of the lookup-by-name guard. The 78 private `_animations` reads
+in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
+owner, unchanged. The record below is the to-do as it stood.
 
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
