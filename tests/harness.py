@@ -33,7 +33,8 @@ os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 
 # Likewise no test writes to the user's font cache folder. The suite reads the folder
 # `glitchygames font-cache-fill` filled before it (nox's test sessions run the fill first; `nox -s
-# font-cache` alone), read-only: GLITCHYGAMES_FONT_CACHE_ROOT and
+# font-cache` alone; GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER names it, default .cache/font-cache),
+# read-only: GLITCHYGAMES_FONT_CACHE_ROOT and
 # GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT both name it, so a cached face resolves from it and every
 # write there is refused (glitchygames/fonts/font_cache.py, rule 11); a test that stores a font
 # uses a root of its own. Without the folder the root is empty (no disk cache: a bundled font is

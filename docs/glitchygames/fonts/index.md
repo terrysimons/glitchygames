@@ -113,20 +113,30 @@ line, and the fill exits `SERVICE_UNAVAILABLE`.
 ### The font cache in the tests and CI
 
 Games never use the network in tests. Before the tests, `glitchygames font-cache-fill` fills
-`.cache/font-cache` in the repository (ignored by git): the project's games' declared fonts, the
-core faces and every font the goldens and bundled demos record. It is the only step that uses the
-network, and it is idempotent, so a filled folder downloads only what a catalog change added.
+the tests' font folder: the project's games' declared fonts, the core faces and every font the
+goldens and bundled demos record. It is the only step that uses the network, and it is
+idempotent, so a filled folder downloads only what changed.
+
+`GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER` names that folder, for the fill and the test harness
+alike. Unset or empty, it is `.cache/font-cache` in the repository (ignored by git); `~` is the
+home folder, and a relative path is from the repository. Set it to a folder outside the checkout
+that survives runs on a machine that keeps no CircleCI cache, as the Raspberry Pi jobs do
+(`~/.cache/glitchygames-filled-font-cache`).
 
 - `nox -s font-cache` runs the fill alone: run it once before a plain `pytest`.
-- `nox -s test`, the pre-push gate's `test-random` and `compare-drivers`, and `performance-test`
-  run it first. A failed fill (offline) still runs the tests, then fails the session naming it.
+- `nox -s test`, the pre-push gate's `test-random` and `compare-drivers`, `test-markdown` and
+  `performance-test` run it first, and so does `test-linux-x11`'s container. A failed fill
+  (offline) still runs the tests, then fails the session naming it.
 - `replay-metrics`, `measure-staged` (and so `measure-on-raspberry-pi`) and a measuring
   `docs-deploy` run it before measuring, into the root the measurement reads (a replay never
   downloads).
-- CircleCI restores the folder before each test job's tests and saves it after
-  (`restore-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`), keyed on every
-  font catalog's committed blob, falling back to the last key; the Raspberry Pi jobs keep no
-  CircleCI cache and fill on the host.
+- CircleCI restores the folder, the newest saved one, before every job that runs a session
+  reading it (the test jobs and the Markdown checks), and saves it after
+  (`restore-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`). The save's key
+  is `nox -s font-cache-manifest`'s list of the fill tool's version and every file the folder
+  holds, so anything that changes what the fill downloads saves a new cache; it saves only when
+  every step before succeeded, so a failed fill's partial folder is never kept. The Raspberry Pi
+  jobs keep no CircleCI cache: their folder is on the host.
 
 The test harness then points `GLITCHYGAMES_FONT_CACHE_ROOT` and
 `GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` at the folder, with `GLITCHYGAMES_FONT_DOWNLOADS=never`:

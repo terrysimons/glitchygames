@@ -16,7 +16,8 @@ never subset. `nox -s font-sources` checks remote pins by hand (network; never i
 `GLITCHYGAMES_FONT_CACHE_ROOT` names the font cache folder: unset is the platform cache folder,
 a path is that folder, empty is no disk cache (bundled files read in place).
 `GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` names a folder nothing is written under (`font_cache`
-rule 11). The tests read `.cache/font-cache`, filled first by `glitchygames font-cache-fill`
+rule 11). The tests read the folder `GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER` names (default
+`.cache/font-cache`; the Pi jobs' is on the host), filled first by `glitchygames font-cache-fill`
 (`nox -s font-cache`; the test sessions and CircleCI do it), with both variables naming it and
 downloads `never`: a test never downloads or writes it; one that stores a font uses its own
 `tmp_path` root (`tests/filled_font_cache.py`).

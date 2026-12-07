@@ -5,14 +5,18 @@ use the network in tests. The rules:
 
 1. The fill is the only network use, and it runs before the tests: nox's test sessions (``test``,
    the pre-push gate's ``test-random`` and ``compare-drivers``, ``performance-test``) first run
-   ``glitchygames font-cache-fill`` into ``FILLED_FONT_CACHE_FOLDER`` (``noxfile.
-   FILLED_FONT_CACHE_FOLDER``, ``.cache/font-cache`` in the repository, ignored by git), and
-   ``nox -s font-cache`` runs it alone, before a plain ``pytest``. With no game named, the fill
-   takes every project game's declared fonts, the engine's core faces and every font the
-   project's goldens and bundled demos record; it is idempotent (a kept file is not fetched
-   again). CircleCI keeps the folder between runs (``restore-font-cache-*`` and
-   ``save-font-cache-*``, keyed on the catalogs' pins), so it downloads only when a catalog
-   changes.
+   ``glitchygames font-cache-fill`` into ``FILLED_FONT_CACHE_FOLDER``, and ``nox -s
+   font-cache`` runs it alone, before a plain ``pytest``. ``GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER``
+   names the folder for the fill and the suite alike (``filled_font_cache_folder``, as
+   ``noxfile.filled_font_cache_folder`` reads it): unset or empty, ``.cache/font-cache`` in the
+   repository (ignored by git); a folder outside the checkout that survives runs where CircleCI
+   keeps no cache (the Raspberry Pi jobs set it); ``~`` is the home folder, and a relative value
+   is from the repository. With no game named, the fill takes every project game's declared
+   fonts, the engine's core faces and every font the project's goldens and bundled demos record;
+   it is idempotent (a kept file is not fetched again). CircleCI keeps the repository's folder
+   between runs (``restore-font-cache-*``, by the newest key, and ``save-font-cache-*``, keyed
+   on what the folder holds after a fill that succeeded: ``nox -s font-cache-manifest``), so it
+   downloads only what changed.
 2. The harness (tests/harness.py) applies ``font_cache_environment`` before the engine is
    imported. With the folder present, ``GLITCHYGAMES_FONT_CACHE_ROOT`` and
    ``GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT`` both name it: a cached face resolves from it, and
@@ -36,19 +40,47 @@ them equal to ``glitchygames.fonts.font_cache``'s.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 import pytest
 
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
 PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parent.parent
-# Rule 1: the folder the fill fills (noxfile.FILLED_FONT_CACHE_FOLDER, from the repository)
-FILLED_FONT_CACHE_FOLDER: Final[Path] = PROJECT_ROOT / '.cache' / 'font-cache'
+# Rule 1: the variable naming the folder the fill fills and the suite reads, and its default
+# (noxfile's, from the repository)
+FILLED_FONT_CACHE_FOLDER_VARIABLE: Final[str] = 'GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER'
+DEFAULT_FILLED_FONT_CACHE_FOLDER: Final[Path] = Path('.cache') / 'font-cache'
 # The engine's names (glitchygames/fonts/font_cache.py: rules 2 and 11)
 FONT_CACHE_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_CACHE_ROOT'
 FONT_CACHE_READ_ONLY_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT'
 # The font cache's own folder under its root (font_cache.FONTS_FOLDER): a filled root has it
 FONTS_FOLDER: Final[str] = 'fonts'
+
+
+def filled_font_cache_folder(
+    *, environment: Mapping[str, str], project_root: Path = PROJECT_ROOT
+) -> Path:
+    """Return the folder the fill fills and the suite reads (rule 1).
+
+    Args:
+        environment: The variables to read.
+        project_root: The repository, which a relative folder is from.
+
+    Returns:
+        ``FILLED_FONT_CACHE_FOLDER_VARIABLE``'s folder, absolute (``~`` is the home folder);
+        unset or empty, the repository's ``DEFAULT_FILLED_FONT_CACHE_FOLDER``.
+    """
+    value = environment.get(FILLED_FONT_CACHE_FOLDER_VARIABLE, '')
+    folder = Path(value).expanduser() if value else DEFAULT_FILLED_FONT_CACHE_FOLDER
+    return folder if folder.is_absolute() else project_root / folder
+
+
+# The folder this run reads, from the run's environment (a nox session passes its own on)
+FILLED_FONT_CACHE_FOLDER: Final[Path] = filled_font_cache_folder(environment=os.environ)
 
 
 def font_cache_environment(*, folder: Path) -> dict[str, str]:

@@ -109,33 +109,35 @@ commands:
             - ~/.local/share/uv/python
 
   # The font cache the test sessions fill before their tests and the suite reads, read-only
-  # (noxfile.FILLED_FONT_CACHE_FOLDER, tests/filled_font_cache.py: decision 14 of
-  # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). Kept between runs, keyed on the
-  # font catalogs' pins: a step first writes every catalog's blob (git ls-files -s, the same on
-  # every OS) into the key file, so a changed catalog makes a new key; the restore then falls back
-  # to the last key, and the fill (idempotent) downloads only what the change added. Restored
-  # before the tests by every test job, the split machines included; the Raspberry Pi jobs keep no
-  # CircleCI cache (their test session fills the folder on the host)
+  # (noxfile.filled_font_cache_folder, tests/filled_font_cache.py: decision 14 of
+  # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). Restored by every job that runs a
+  # session reading it (tests/test_ci_config.py finds them by what they run), the split machines
+  # included, from the newest saved cache (the key's prefix): the fill (idempotent) then downloads
+  # only what that cache lacks. The Raspberry Pi jobs keep no CircleCI cache: their folder is on
+  # the host, outside the checkout (GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER)
   restore-font-cache-posix:
     steps:
-      - run:
-          name: "Name the font catalogs' pins for the font cache's key"
-          command: |
-            mkdir -p .cache
-            git ls-files -s -- ':(glob)**/catalog.toml' > .cache/font-cache-key.txt
-            cat .cache/font-cache-key.txt
       - restore_cache:
           keys:
-            - font-cache-v1-{{ arch }}-{{ checksum ".cache/font-cache-key.txt" }}
-            - font-cache-v1-{{ arch }}-
+            - font-cache-v2-{{ arch }}-
 
-  # Saved after the tests whatever they did, once the fill has run: skipped when the key exists
-  # (CircleCI never overwrites one), so a split job's first machine saves it
+  # Saved under what the folder holds after the fill (nox -s font-cache-manifest: the fill tool's
+  # version and every file), so anything that changes what the fill downloads (a game's new
+  # declaration, a re-recorded golden, a new pin, a new fill tool) saves a new cache. Only when
+  # every step before succeeded: the test session fails on a failed fill, so a partial folder is
+  # never saved (a run whose tests fail saves nothing either; the next starts from the last saved
+  # cache). Skipped when the key exists (CircleCI never overwrites one): a split job's first
+  # machine saves it
   save-font-cache-posix:
     steps:
+      - run:
+          name: "Name what the font cache holds, for its key (nox -s font-cache-manifest)"
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s font-cache-manifest
       - save_cache:
-          key: font-cache-v1-{{ arch }}-{{ checksum ".cache/font-cache-key.txt" }}
-          when: always
+          key: font-cache-v2-{{ arch }}-{{ checksum ".cache/font-cache-manifest.txt" }}
           paths:
             - .cache/font-cache
 
@@ -548,24 +550,21 @@ commands:
   # As restore-font-cache-posix / save-font-cache-posix, on Windows
   restore-font-cache-windows:
     steps:
-      - run:
-          name: "Name the font catalogs' pins for the font cache's key"
-          shell: powershell.exe
-          command: |
-            $ErrorActionPreference = "Stop"
-            New-Item -ItemType Directory -Force -Path .cache | Out-Null
-            git ls-files -s -- ':(glob)**/catalog.toml' | Out-File -Encoding ascii .cache/font-cache-key.txt
-            Get-Content .cache/font-cache-key.txt
       - restore_cache:
           keys:
-            - font-cache-v1-windows-{{ checksum ".cache/font-cache-key.txt" }}
-            - font-cache-v1-windows-
+            - font-cache-v2-windows-
 
   save-font-cache-windows:
     steps:
+      - run:
+          name: "Name what the font cache holds, for its key (nox -s font-cache-manifest)"
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = "Stop"
+            $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+            nox -s font-cache-manifest
       - save_cache:
-          key: font-cache-v1-windows-{{ checksum ".cache/font-cache-key.txt" }}
-          when: always
+          key: font-cache-v2-windows-{{ checksum ".cache/font-cache-manifest.txt" }}
           paths:
             - .cache/font-cache
 
@@ -895,6 +894,11 @@ jobs:
       GLITCHYGAMES_TEST_RSS_LIMIT_MB: "1500"
       # As on the other test jobs: roll the suite's order (noxfile.choose_suite_order)
       GLITCHYGAMES_TEST_ORDER: "roll"
+      # The font cache the test session fills and the suite reads, on the host outside the
+      # checkout, so it survives the runner's checkouts: it downloads only what changed, with no
+      # CircleCI cache (the suite reads the same variable: tests/harness.py; the owner,
+      # 2026-12-07, Task 18 review I3)
+      GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER: "~/.cache/glitchygames-filled-font-cache"
 
     steps:
       - checkout
@@ -1073,12 +1077,15 @@ jobs:
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s lint-docs
+      # The tests read the font cache as every test job's do (test-markdown fills it first)
+      - restore-font-cache-posix
       - run:
           name: "Run the tests that read Markdown (nox -s test-markdown)"
           command: |
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s test-markdown
+      - save-font-cache-posix
       - store_test_results:
           path: test-results
           when: always
