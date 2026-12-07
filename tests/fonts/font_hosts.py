@@ -15,6 +15,12 @@ Each double answers as the real host is documented to, whatever the fetcher woul
   httpx2 raises when a peer closes before the whole body, ``ReadTimeout`` when it stops sending).
 - A misconfigured release (``redirect_in_a_circle``): every request for its URL answers 302 back
   to the same URL, as a host whose redirect rule points at itself does.
+- A slow host (``pace_bodies``): every body chunk, across all bodies, waits until the test lets one
+  more through (``release_chunk``), so a test decides exactly when each chunk arrives, with no
+  sleep and no thread.
+- A host that sends its headers and then nothing (``stall_body``): the body never yields a byte
+  and never ends, as a host trickling slower than any per-operation timeout looks to a client
+  that has not given up yet.
 
 A test fills the table (``serve_jsdelivr``, ``serve_github_asset``), may make a URL time out
 (the transport raises ``httpx2.ReadTimeout``, as httpx2 does when a host stops answering), and
@@ -26,6 +32,7 @@ test file: pytest collects only ``test_*.py``.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Final, Literal
 
 import httpx2
@@ -59,6 +66,10 @@ class FontHosts:
         self.body_failures: dict[str, type[httpx2.TransportError]] = {}
         self.timing_out: set[str] = set()
         self.circular_redirects: set[str] = set()
+        self.stalled_bodies: set[str] = set()
+        self.paced = False
+        self.chunks_released = 0
+        self.chunk_gates: list[asyncio.Future[None]] = []
         self.requested: list[str] = []
         self.chunks_served = 0
         self.responses: list[httpx2.Response] = []
@@ -103,6 +114,25 @@ class FontHosts:
         """
         self.circular_redirects.add(url)
 
+    def pace_bodies(self) -> None:
+        """Make every body chunk wait until ``release_chunk`` lets one more through."""
+        self.paced = True
+
+    def release_chunk(self) -> None:
+        """Let one more paced body chunk through, waking the bodies waiting for one."""
+        self.chunks_released += 1
+        waiting_gates, self.chunk_gates = self.chunk_gates, []
+        for gate in waiting_gates:
+            gate.set_result(None)
+
+    def stall_body(self, *, url: str) -> None:
+        """Make this URL answer 200 with a body that never yields a byte and never ends.
+
+        Args:
+            url: The URL whose host goes silent after its headers.
+        """
+        self.stalled_bodies.add(url)
+
     def time_out(self, *, url: str) -> None:
         """Make a request for this URL time out.
 
@@ -143,6 +173,8 @@ class FontHosts:
             raise httpx2.ReadTimeout(message, request=request)
         if url in self.circular_redirects:
             return httpx2.Response(status_code=302, headers={'Location': url})
+        if url in self.stalled_bodies:
+            return httpx2.Response(status_code=200, content=self._silent_body())
         host = request.url.host
         if host == JSDELIVR_HOST:
             return self._jsdelivr(request=request)
@@ -189,5 +221,22 @@ class FontHosts:
             if failure is not None and start > 0:
                 message = 'the connection stopped in the middle of the body'
                 raise failure(message, request=request)
+            await self._next_chunk_released()
             self.chunks_served += 1
             yield content[start : start + self.chunk_size]
+
+    async def _silent_body(self) -> AsyncIterator[bytes]:
+        """A body whose first chunk never comes: it waits on a future nothing resolves.
+
+        Yields:
+            bytes: Nothing ever: the wait never ends.
+        """
+        await asyncio.get_running_loop().create_future()
+        yield b''
+
+    async def _next_chunk_released(self) -> None:
+        """Wait, when bodies are paced, until the test has released one more chunk."""
+        while self.paced and self.chunks_served >= self.chunks_released:
+            gate = asyncio.get_running_loop().create_future()
+            self.chunk_gates.append(gate)
+            await gate

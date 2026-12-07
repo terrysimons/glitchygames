@@ -1,5 +1,6 @@
 """Tests for glitchygames/fonts/resolver.py: finding a font file by name, game catalog first."""
 
+import argparse
 import hashlib
 import itertools
 import shutil
@@ -30,6 +31,7 @@ from glitchygames.fonts.font_cache import (
     store_fetched,
 )
 from glitchygames.fonts.font_licenses import store_artifact
+from glitchygames.fonts.font_manager import FontManager
 from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
     FontRequest,
@@ -775,6 +777,21 @@ def test_declared_font_ids_of_a_game_declaring_none_is_empty():
     game_class = _scene_class(module='no_such_game_anywhere')
     assert declared_font_ids(game_class=game_class, font_name_option=None) == ()
     assert declared_font_ids(game_class=game_class, font_name_option='Arial') == ()
+
+
+def test_declared_font_ids_of_a_game_declaring_none_with_the_real_default_is_vera():
+    """``--font-name`` defaults to Vera, a catalog id, so even a game declaring none lists it.
+
+    So an empty declaration is never what avoids a download session: ``missing_fonts`` is (Vera
+    is bundled, so nothing is missing).
+    """
+    options = FontManager.args(argparse.ArgumentParser()).parse_args([])
+    game_class = _scene_class(module='no_such_game_anywhere')
+
+    declared = declared_font_ids(game_class=game_class, font_name_option=options.font_name)
+
+    assert declared == ('vera',)
+    assert missing_fonts(font_ids=declared, game_package=None) == ()
 
 
 def test_declared_font_ids_refuses_an_unknown_id_naming_the_class():

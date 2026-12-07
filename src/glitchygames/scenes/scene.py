@@ -3324,9 +3324,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # Every catalog font the game draws with, by id (the game's own fonts/catalog.toml, then the
     # engine's), on the class it hands GameEngine: the wrapper's loader fetches the ones not yet
     # cached before the game starts, so none downloads mid-frame. A --font-name that is a catalog
-    # id is added by the engine; a system font name is not. An id in neither catalog is refused
-    # at start. Empty: a game that declares none makes no download session
-    # (glitchygames/fonts/resolver.py declared_font_ids)
+    # id is added by the engine (the default, Vera, is one); a system font name is not. An id in
+    # neither catalog is refused at start. Whether a download session is made is decided by
+    # what is missing, never by this list being empty: Vera is bundled, so a game declaring none
+    # needs none (glitchygames/fonts/resolver.py declared_font_ids and missing_fonts)
     FONTS: ClassVar[Sequence[str]] = ()
 
     def __init__(

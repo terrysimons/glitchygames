@@ -357,8 +357,10 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
             value is a system font name and is left out.
 
     Returns:
-        tuple[str, ...]: Lower-case ids, duplicates dropped, order kept. Empty for a game that
-            declares none (no download session is then needed).
+        tuple[str, ...]: Lower-case ids, duplicates dropped, order kept. ``--font-name``
+            defaults to ``Vera``, a catalog id, so a game declaring no ``FONTS`` still lists
+            ``vera``: whether a download session is needed is ``missing_fonts``' answer (nothing
+            is missing for a bundled face), never an empty declaration.
 
     Raises:
         UnknownFontError: An id in ``FONTS`` is in neither the game's catalog nor the engine's;

@@ -36,6 +36,7 @@ from glitchygames.fonts.fetch import (
     FetchedFile,
     FetchFailure,
     FontClient,
+    SourceAbandonedError,
     fetch_artifact,
     fetch_file,
     font_client,
@@ -43,7 +44,7 @@ from glitchygames.fonts.fetch import (
 from tests.fonts.font_hosts import GITHUB_ASSET_HOST, FontHosts
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
     from pytest_mock import MockerFixture
 
@@ -607,6 +608,64 @@ def test_a_file_with_only_bundled_sources_fails_with_no_remote_source():
 
     assert result == FetchFailure(
         font_id='test-sans-regular', file=file, reasons=(NO_REMOTE_SOURCE,)
+    )
+    assert hosts.requested == []
+
+
+def test_an_attempt_runner_sees_each_source_and_an_abandoned_one_is_a_reason():
+    """A caller's runner gets every attempt with its URL; giving one up moves to the next source."""
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(FONTSOURCE, GITHUB))
+    attempted: list[str] = []
+
+    async def abandon_the_first(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
+        attempted.append(url)
+        if len(attempted) == 1:
+            attempt.close()
+            raise SourceAbandonedError(reason=f'{url}: given up')
+        return await attempt
+
+    result = run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_file(
+            entry=font_entry(file),
+            file=file,
+            client=client,
+            progress=ProgressRecord(),
+            attempt_source=abandon_the_first,
+        ),
+    )
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=1)
+    assert attempted == [url_of(FONTSOURCE), url_of(GITHUB)]
+    assert hosts.requested[0] != url_of(FONTSOURCE)
+
+
+def test_an_abandoned_artifact_attempt_is_its_failure():
+    """An artifact's one attempt goes through the runner too; giving it up is the reason."""
+    notice = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'
+    artifact = license_artifact(content=notice)
+    hosts = FontHosts()
+
+    def abandon(url: str, attempt: Coroutine[object, object, bytes]) -> Awaitable[bytes]:
+        attempt.close()
+        raise SourceAbandonedError(reason=f'{url}: given up')
+
+    result = run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_artifact(
+            entry=font_entry(),
+            artifact=artifact,
+            client=client,
+            progress=ProgressRecord(),
+            attempt_source=abandon,
+        ),
+    )
+
+    assert result == FetchFailure(
+        font_id='test-sans-regular', file=artifact, reasons=(f'{artifact.origin}: given up',)
     )
     assert hosts.requested == []
 

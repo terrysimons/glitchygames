@@ -37,6 +37,12 @@ The only code in the engine that opens a network connection for fonts. The rules
    fetched at the same time, waits for and reuses it. Nothing is kept at module level.
 9. Nothing here writes to disk: storing verified bytes under ``font_cache_root`` is the cache's
    job (``font_cache``).
+10. A caller may run each source attempt (one source of a file, or an artifact's origin) through
+    its own runner, ``attempt_source``: it is given the URL and the attempt's coroutine and
+    returns the attempt's bytes. The download session gives each attempt a total deadline this
+    way, since httpx2's timeouts are per operation (``glitchygames.fonts.session``). A runner that
+    gives an attempt up raises ``SourceAbandonedError`` with its reason, which counts as that
+    source's failure (rule 7). With no runner, each attempt is simply awaited.
 """
 
 from __future__ import annotations
@@ -66,7 +72,7 @@ from glitchygames.fonts.downloads import (
 from glitchygames.fonts.font_cache import content_matches
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable, Coroutine
 
     from glitchygames.fonts.catalog import FontEntry, FontSource
 
@@ -90,6 +96,8 @@ UNREADABLE_ZIP_ERRORS: Final[tuple[type[Exception], ...]] = (
 NO_REMOTE_SOURCE: Final[str] = 'no remote source'
 
 type ProgressCallback = Callable[[int], None]
+# Rule 10: given the URL and one source attempt's coroutine, returns the attempt's bytes
+type SourceAttempt = Callable[[str, Coroutine[object, object, bytes]], Awaitable[bytes]]
 
 
 class FetchedFile(BaseModel):
@@ -129,6 +137,20 @@ class _SourceFailedError(Exception):
     def __init__(self, *, reason: str) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+class SourceAbandonedError(_SourceFailedError):
+    """A caller's runner gave a source attempt up (rule 10); the reason names the URL."""
+
+
+async def _attempt_directly(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
+    """Await a source attempt with no runner of the caller's (rule 10).
+
+    Returns:
+        bytes: The attempt's verified bytes.
+    """
+    del url
+    return await attempt
 
 
 class FontClient(httpx2.AsyncClient):
@@ -345,16 +367,15 @@ def _member_content(*, archive: bytes, source: GithubZipSource, file: FontFile, 
 
 
 async def _source_content(
-    *, client: FontClient, source: FontSource, file: FontFile, progress: ProgressCallback
+    *, client: FontClient, source: FontSource, file: FontFile, url: str, progress: ProgressCallback
 ) -> bytes:
-    """Get a file's verified bytes from one remote source (rules 4 to 8).
+    """Get a file's verified bytes from one remote source, at its download URL (rules 4 to 8).
 
     A failing source raises its ``_SourceFailedError`` from the helper that found the failure.
 
     Returns:
         bytes: The verified bytes.
     """
-    url = download_url(source=source, file_format=file.format)
     if isinstance(source, GithubZipSource):
         archive = await _asset_content(client=client, source=source, url=url, progress=progress)
         return _member_content(archive=archive, source=source, file=file, url=url)
@@ -364,15 +385,21 @@ async def _source_content(
 
 
 async def fetch_file(
-    *, entry: FontEntry, file: FontFile, client: FontClient, progress: ProgressCallback
+    *,
+    entry: FontEntry,
+    file: FontFile,
+    client: FontClient,
+    progress: ProgressCallback,
+    attempt_source: SourceAttempt = _attempt_directly,
 ) -> FetchedFile | FetchFailure:
-    """Download a catalog file from the first source that gives its pinned bytes (rules 3-8).
+    """Download a catalog file from the first source that gives its pinned bytes (rules 3-8, 10).
 
     Args:
         entry: The face the file belongs to.
         file: The catalog file.
         client: The session's client (``font_client``).
         progress: Called with each chunk's byte count as it arrives.
+        attempt_source: Runs each source's attempt (rule 10); by default it is just awaited.
 
     Returns:
         FetchedFile | FetchFailure: The verified bytes and their source, or every reason.
@@ -381,9 +408,13 @@ async def fetch_file(
     for source_index, source in enumerate(file.sources):
         if isinstance(source, BundledSource):
             continue
+        url = download_url(source=source, file_format=file.format)
         try:
-            content = await _source_content(
-                client=client, source=source, file=file, progress=progress
+            content = await attempt_source(
+                url,
+                _source_content(
+                    client=client, source=source, file=file, url=url, progress=progress
+                ),
             )
         except _SourceFailedError as error:
             reasons.append(error.reason)
@@ -398,14 +429,16 @@ async def fetch_artifact(
     artifact: LicenseArtifact,
     client: FontClient,
     progress: ProgressCallback,
+    attempt_source: SourceAttempt = _attempt_directly,
 ) -> FetchedFile | FetchFailure:
-    """Download a fetched license artifact and keep it only when verified (rules 3-5, 7).
+    """Download a fetched license artifact and keep it only when verified (rules 3-5, 7, 10).
 
     Args:
         entry: The face the artifact belongs to.
         artifact: The artifact; its origin must be an https URL.
         client: The session's client (``font_client``).
         progress: Called with each chunk's byte count as it arrives.
+        attempt_source: Runs the attempt (rule 10); by default it is just awaited.
 
     Returns:
         FetchedFile | FetchFailure: The verified bytes, or the reason.
@@ -417,12 +450,15 @@ async def fetch_artifact(
         message = f'artifact {artifact.origin!r} is committed beside the catalog, never fetched'
         raise ValueError(message)
     try:
-        content = await _download_verified(
-            client=client,
-            url=artifact.origin,
-            size=artifact.bytes,
-            sha256=artifact.sha256,
-            progress=progress,
+        content = await attempt_source(
+            artifact.origin,
+            _download_verified(
+                client=client,
+                url=artifact.origin,
+                size=artifact.bytes,
+                sha256=artifact.sha256,
+                progress=progress,
+            ),
         )
     except _SourceFailedError as error:
         return FetchFailure(font_id=entry.id, file=artifact, reasons=(error.reason,))
