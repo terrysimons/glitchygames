@@ -2932,6 +2932,13 @@ first:**
 - Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
   draws those characters with another face, chosen by script (sub-plan 5, where the first faces
   for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
+- Live games inside the Arcade (the owner, 2026-12-06: "as long as the arcade calls setup on all of
+  the games in its setup, that should be fine"): today only recordings run inner, and a tile's
+  replay refuses a missing font (sub-plan 3, Task 11). When live inner games arrive, the Arcade's
+  own start gathers every tile game's declared fonts (each game's `FONTS` and catalog, read from
+  the class without running it, as `font-cache-fill` does) into its one loading screen, so every
+  tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
+  its loader did not plan.
 - A credits or about screen in the wrapper that shows players the font credits their license
   requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
