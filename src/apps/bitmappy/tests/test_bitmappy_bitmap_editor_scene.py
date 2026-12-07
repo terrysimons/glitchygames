@@ -810,10 +810,15 @@ class TestScrollToControllerAnimation:
         mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
         # Should not crash
 
-    def test_no_film_strips_attr_returns_early(self, mock_editor):
-        """Test early return when film_strips attribute is missing."""
-        del mock_editor.film_strips
+    def test_a_visible_animation_keeps_the_scroll(self, mock_editor, mocker):
+        """An animation already in view scrolls nothing."""
+        mock_editor.film_strips = {'idle': mocker.Mock()}
+        mock_editor.film_strip_scroll_offset = 0
+        mock_editor.max_visible_strips = 2
+        mock_editor.update_film_strip_visibility = mocker.Mock()
+        mock_editor.update_scroll_arrows = mocker.Mock()
         mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
+        assert mock_editor.film_strip_scroll_offset == 0
 
     def test_animation_not_found_returns_early(self, mock_editor, mocker):
         """Test early return when animation name is not in film strips."""

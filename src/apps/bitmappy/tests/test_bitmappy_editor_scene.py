@@ -168,6 +168,9 @@ def _setup_editor_state(editor, mocker):
     editor.film_strips = {}
     editor.film_strip_sprites = {}
     editor.film_strip_scroll_offset = 0
+    # Set by the real __init__ (None until the strips and their arrow are made)
+    editor.scroll_up_arrow = None
+    editor.film_strip_widget = None
     editor.max_visible_strips = 2
     editor.is_dragging_film_strips = False
     editor.film_strip_drag_start_y = None
@@ -551,10 +554,13 @@ class TestUpdateFilmStripVisibility:
 class TestNavigateFrame:
     """Tests for _navigate_frame."""
 
-    def test_no_canvas_does_nothing(self, mock_editor):
-        """Does nothing when canvas is not available."""
-        mock_editor.canvas = None
+    def test_animation_with_no_frames_does_nothing(self, mock_editor):
+        """An animation with no frames has nowhere to go."""
+        mock_editor.canvas.current_animation = 'empty'
+        mock_editor.canvas.animated_sprite._animations = {'empty': []}
+        mock_editor.selected_frame = 0
         mock_editor.film_strip_coordinator._navigate_frame(1)
+        assert mock_editor.selected_frame == 0
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
@@ -771,10 +777,13 @@ class TestSwitchToFilmStrip:
 class TestScrollToCurrentAnimation:
     """Tests for _scroll_to_current_animation."""
 
-    def test_no_canvas(self, mock_editor):
-        """Does nothing when canvas is not available."""
-        mock_editor.canvas = None
+    def test_animation_missing_from_the_sprite(self, mock_editor):
+        """Does nothing when the canvas's animation is not one of the sprite's."""
+        mock_editor.canvas.current_animation = 'missing'
+        mock_editor.canvas.animated_sprite._animations = {'a': []}
+        mock_editor.film_strip_scroll_offset = 1
         mock_editor.film_strip_coordinator.scroll_to_current_animation()
+        assert mock_editor.film_strip_scroll_offset == 1
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
@@ -1380,10 +1389,14 @@ class TestAnimationRename:
         mock_editor.on_animation_rename('nonexistent', 'new_name')
         # Should not raise
 
-    def test_get_sprite_to_update(self, mock_editor):
-        """Returns canvas animated_sprite for rename."""
-        result = mock_editor.film_strip_coordinator._get_sprite_to_update_for_rename()
-        assert result == mock_editor.canvas.animated_sprite
+    def test_rename_renames_the_canvas_sprite(self, mock_editor):
+        """The rename goes to the canvas's own animated sprite."""
+        mock_editor.canvas.animated_sprite._animations = {'old': []}
+        mock_editor.canvas.current_animation = 'other'
+        mock_editor.film_strip_coordinator.on_animation_rename('old', 'new')
+        mock_editor.canvas.animated_sprite.rename_animation.assert_called_once_with(
+            old_name='old', new_name='new'
+        )
 
 
 # ===========================================================================
@@ -2315,14 +2328,14 @@ class TestCalculateFilmStripDimensions:
         # Color well right is 340 (300 + 40), so film_strip_x = 341
         assert film_strip_x == 341
 
-    def test_without_color_well(self, mock_editor):
-        """Calculates dimensions using canvas position."""
-        mock_editor.color_well = None
-        film_strip_x, _film_strip_width = (
+    def test_width_is_at_least_three_hundred(self, mock_editor):
+        """A color well near the screen's right edge still leaves a 300-pixel strip."""
+        mock_editor.color_well.rect = pygame.Rect(700, 540, 40, 40)
+        film_strip_x, film_strip_width = (
             mock_editor.film_strip_coordinator._calculate_film_strip_dimensions()
         )
-        # Canvas rect right is 320, so film_strip_x = 324
-        assert film_strip_x == 324
+        assert film_strip_x == 741
+        assert film_strip_width == 300
 
     def test_inside_another_game_the_strip_runs_to_its_own_screen(self, mock_editor):
         """In an Arcade tile the strip ends at the tile's render target, not the host's window.
@@ -4561,7 +4574,9 @@ class TestEveryEditorAttributeLookedUpByNameExists:
 
     def test_the_source_has_lookups_to_check(self):
         """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
-        assert len(_editor_attributes_looked_up_by_name()) >= 20
+        # The hasattr sweep (plans/future-work.md) removes lookups batch by batch: the floor
+        # follows it down, and goes with this guard once no lookup by name is left
+        assert len(_editor_attributes_looked_up_by_name()) >= 15
 
     def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
         missing = {
@@ -4590,3 +4605,57 @@ class TestEveryEditorAttributeLookedUpByNameExists:
         }
 
         assert missing == {}
+
+
+# The modules the hasattr sweep has finished (plans/future-work.md, Bitmappy's hasattr calls):
+# each batch adds its modules, and the last batch replaces the list with the whole package
+MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
+    'film_strip.py',
+    'film_strip_animation.py',
+    'film_strip_coordinator.py',
+    'film_strip_events.py',
+    'film_strip_layout.py',
+    'film_strip_rendering.py',
+    'film_strip_sprite.py',
+    'controllers/film_strip_operations.py',
+)
+ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
+
+
+def _attribute_probes(*, package: Path, modules: tuple[str, ...]) -> list[str]:
+    """Each hasattr call in the given modules of a package, as 'module:line'.
+
+    Returns:
+        list[str]: The places, in module and line order.
+
+    """
+    return [
+        f'{module}:{number}'
+        for module in modules
+        for number, line in enumerate(
+            (package / module).read_text(encoding='utf-8').splitlines(), start=1
+        )
+        if ATTRIBUTE_PROBE.search(line)
+    ]
+
+
+class TestSweptModulesProbeNoAttributes:
+    """A module the hasattr sweep finished stays free of hasattr.
+
+    The class of bug: code probing for an attribute of its own app that should simply exist,
+    so a renamed or misspelled attribute reads as absent and the branch silently never runs.
+    Its attributes are declared (None or empty until set) and read plainly instead.
+    """
+
+    def test_swept_modules_have_no_hasattr(self):
+        package = Path(bitmappy.__file__).parent
+
+        assert _attribute_probes(package=package, modules=MODULES_SWEPT_OF_ATTRIBUTE_PROBES) == []
+
+    def test_a_planted_hasattr_is_found(self, tmp_path):
+        """The scan finds a probe (a pattern that matched nothing would pass anything)."""
+        (tmp_path / 'planted.py').write_text(
+            "if hasattr(self.editor, 'canvas'):\n    pass\n", encoding='utf-8'
+        )
+
+        assert _attribute_probes(package=tmp_path, modules=('planted.py',)) == ['planted.py:1']

@@ -45,6 +45,29 @@ class TestUpdateAnimations:
         assert film_strip.preview_animation_times['idle'] == pytest.approx(3.25)
 
 
+class TestDumpAnimationDebugState:
+    """Test FilmStripAnimation.dump_animation_debug_state."""
+
+    def test_dump_logs_the_widget_state_it_has(self, caplog):
+        """The dump reads the widget's own redraw flag and preview timing, not stand-in defaults.
+
+        It once read a misspelled ``_force_redraw`` by name, so it always logged False.
+        """
+        film_strip = make_film_strip()
+        film_strip.force_redraw = True
+        film_strip.preview_animation_times['idle'] = 1.25
+
+        with caplog.at_level(logging.DEBUG, logger='game.tools.film_strip'):
+            film_strip.animation.dump_animation_debug_state(0.016)
+
+        messages = [record.getMessage() for record in caplog.records]
+        assert '  force_redraw: True' in messages
+        assert any(
+            message.startswith('  preview_animation_times: ') and "'idle': 1.25" in message
+            for message in messages
+        )
+
+
 class TestDumpAnimatedSpriteDebug:
     """Test FilmStripAnimation.dump_animated_sprite_debug."""
 

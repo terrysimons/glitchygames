@@ -228,11 +228,9 @@ class TestFilmStripButtonHover:
         result = self.film_strip_widget.get_removal_button_at_position(pos)
         assert result is None
 
-    def test_removal_button_no_attributes(self):
-        """Test that removal button detection works when layouts attribute doesn't exist."""
-        # Remove the layouts attribute
-        if hasattr(self.film_strip_widget, 'removal_button_layouts'):
-            del self.film_strip_widget.removal_button_layouts
+    def test_removal_button_with_no_layouts(self):
+        """With no removal buttons laid out, no position finds one."""
+        self.film_strip_widget.removal_button_layouts.clear()
 
         pos = (15, 35)
         result = self.film_strip_widget.get_removal_button_at_position(pos)

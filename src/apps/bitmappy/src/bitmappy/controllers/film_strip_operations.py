@@ -166,11 +166,7 @@ class FilmStripOperations:
         manager.assign_color_to_controller(controller_id)
 
         # Initialize to first available animation if not set
-        if (
-            not controller_selection.get_animation()
-            and hasattr(self.handler.editor, 'film_strips')
-            and self.handler.editor.film_strips
-        ):
+        if not controller_selection.get_animation() and self.handler.editor.film_strips:
             first_animation = next(iter(self.handler.editor.film_strips.keys()))
             controller_selection.set_selection(first_animation, 0)
             self.handler.log.debug(
@@ -665,7 +661,7 @@ class FilmStripOperations:
         animation_name: str,
     ) -> None:
         """Scroll film strips to show the specified animation for multi-controller system."""
-        if not hasattr(self.handler.editor, 'film_strips') or not self.handler.editor.film_strips:
+        if not self.handler.editor.film_strips:
             return
 
         # Get all animation names in order

@@ -22,6 +22,7 @@ from bitmappy.film_strip import (
     FilmTabWidget,
 )
 from glitchygames import clock, sources
+from glitchygames.checks import required
 from glitchygames.events import KeyEvent
 from glitchygames.sprites.animated import (
     AnimatedSprite,
@@ -266,21 +267,15 @@ class TestFilmStripFunctionality:
         result = strip.get_current_preview_frame('nonexistent_animation')
         assert result == 0
 
-    def test_update_layout_with_parent_canvas(self, mocker):
-        """Test update_layout when parent canvas exists with film strip sprite."""
+    def test_update_layout_rebuilds_the_film_tabs(self):
+        """update_layout makes the strip's film tabs again from its frames."""
         strip = film_strip.FilmStripWidget(0, 0, 100, 100)
+        strip.set_animated_sprite(make_real_animated_sprite())
+        strip.film_tabs.clear()
 
-        # Create a mock parent canvas with film strip sprite
-        mock_parent_canvas = mocker.Mock()
-        mock_film_strip_sprite = mocker.Mock()
-        mock_parent_canvas.film_strip_sprite = mock_film_strip_sprite
-        strip.parent_canvas = mock_parent_canvas
-
-        mock_film_strip_sprite.dirty = 0
-
-        # Should mark the parent canvas's film strip sprite dirty
         strip.update_layout()
-        assert mock_film_strip_sprite.dirty == 1
+
+        assert strip.film_tabs
 
     def test_set_parent_canvas(self, mocker):
         """Test set_parent_canvas method."""
@@ -338,23 +333,15 @@ class TestFilmStripLayout:
         assert strip.rect is not None
         assert strip.rect.height > 0
 
-    def test_update_height_with_parent_canvas(self, mocker):
-        """Test _update_height method with parent canvas."""
+    def test_update_height_fits_one_animation_row(self):
+        """One animation: a label, a frame and padding tall."""
         strip = film_strip.FilmStripWidget(0, 0, 100, 100)
-        mock_sprite = make_real_animated_sprite()
-        strip.set_animated_sprite(mock_sprite)
+        strip.set_animated_sprite(make_real_animated_sprite())
+        strip.rect.height = 1
 
-        # Create a mock parent canvas with film strip sprite
-        mock_parent_canvas = mocker.Mock()
-        mock_film_strip_sprite = mocker.Mock()
-        mock_film_strip_sprite.rect = mocker.Mock()
-        mock_film_strip_sprite.rect.width = 100
-        mock_parent_canvas.film_strip_sprite = mock_film_strip_sprite
-        strip.parent_canvas = mock_parent_canvas
-
-        # Should update parent sprite height
         strip._update_height()
-        assert mock_film_strip_sprite.dirty == 1
+
+        assert strip.rect.height == strip.animation_label_height + strip.frame_height + 40
 
     def test_color_cycling_default(self):
         """Test that the film strip starts with gray as the default background color."""
@@ -679,16 +666,16 @@ class TestFilmStripUpdateAnimations:
         assert widget_with_sprite.animated_sprite.current_frame == 1
         assert widget_with_sprite.force_redraw is True
 
-    def test_update_initializes_debug_timers(self, widget_with_sprite):
-        """Test update_animations initializes debug timers if not present."""
-        # Remove debug timers if present
-        if hasattr(widget_with_sprite, 'debug_start_time'):
-            del widget_with_sprite.debug_start_time
-        if hasattr(widget_with_sprite, 'debug_last_dump_time'):
-            del widget_with_sprite.debug_last_dump_time
-        widget_with_sprite.update_animations(DT_60FPS)
-        assert hasattr(widget_with_sprite, 'debug_start_time')
-        assert hasattr(widget_with_sprite, 'debug_last_dump_time')
+    def test_update_advances_the_debug_timer_from_zero(self):
+        """The debug timers start at 0.0 and the first update adds its dt."""
+        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
+        widget.set_animated_sprite(make_real_animated_sprite())
+        assert (widget.debug_start_time, widget.debug_last_dump_time) == (0.0, 0.0)
+
+        widget.update_animations(DT_60FPS)
+
+        assert widget.debug_start_time == pytest.approx(DT_60FPS)
+        assert widget.debug_last_dump_time == pytest.approx(0.0)
 
     def test_update_triggers_debug_dump_at_interval(self, widget_with_sprite):
         """Test update_animations triggers debug dump at 5-second intervals."""
@@ -958,26 +945,18 @@ class TestFilmStripUpdateHeight:
         assert widget.rect is not None
         assert widget.rect.height == five_height
 
-    def test_update_height_with_parent_canvas(self, mocker):
-        """Test _update_height updates parent canvas film strip sprite."""
+    def test_update_height_changes_only_the_widget(self):
+        """The widget's own rect changes; its strip sprite (none here) is the coordinator's."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         sprite.add_animation('idle', [SpriteFrame(surface)])
         widget.animated_sprite = sprite
 
-        parent_canvas = mocker.Mock()
-        film_strip_sprite = mocker.Mock()
-        film_strip_sprite.rect = pygame.Rect(0, 0, 500, 200)
-        film_strip_sprite.rect.width = 500
-        parent_canvas.film_strip_sprite = film_strip_sprite
-        widget.parent_canvas = parent_canvas
-
         widget._update_height()
-        assert film_strip_sprite.rect is not None
-        assert widget.rect is not None
-        assert film_strip_sprite.rect.height == widget.rect.height
-        assert film_strip_sprite.dirty == 1
+
+        assert widget.rect.height == widget.animation_label_height + widget.frame_height + 40
+        assert widget.film_strip_sprite is None
 
 
 class TestFilmStripClearLayouts:
@@ -2087,11 +2066,12 @@ class TestHasValidCanvasSprite:
         widget.parent_scene = mock_parent
         assert widget._has_valid_canvas_sprite() is True
 
-    def test_parent_scene_without_canvas(self, mocker):
-        """Test returns False when parent scene has no canvas attribute."""
+    def test_parent_scene_set_back_to_none(self, bitmap_editor):
+        """A strip disconnected from its editor again has no valid canvas."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        mock_parent = mocker.Mock(spec=[])
-        widget.parent_scene = mock_parent
+        widget.parent_scene = bitmap_editor
+        widget.parent_scene = None
+
         assert widget._has_valid_canvas_sprite() is False
 
 
@@ -2131,13 +2111,13 @@ class TestGetControllerSelectionColor:
         result = widget._get_controller_selection_color('idle', 0)
         assert result is None
 
-    def test_no_controller_selections(self, mocker):
-        """Test returns None when parent has no controller_selections."""
+    def test_no_controller_selections(self, bitmap_editor):
+        """With no controller selecting anything, a frame has no controller color."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        mock_parent = mocker.Mock(spec=['canvas'])
-        widget.parent_scene = mock_parent
-        result = widget._get_controller_selection_color('idle', 0)
-        assert result is None
+        bitmap_editor.controller_selections.clear()
+        widget.parent_scene = bitmap_editor
+
+        assert widget._get_controller_selection_color('idle', 0) is None
 
 
 class TestToggleOnionSkinning:
@@ -2571,15 +2551,14 @@ class TestAddRemovalButton:
         widget._add_removal_button('idle', 0, 50, 50)
         assert ('idle', 0) in widget.removal_button_layouts
 
-    def test_initializes_layouts_dict_if_missing(self):
-        """Test _add_removal_button initializes removal_button_layouts if absent."""
+    def test_adds_to_the_layouts_the_widget_starts_with(self):
+        """The widget starts with no removal buttons; adding one records its rect."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        # Remove the attribute if it was already set
-        if hasattr(widget, 'removal_button_layouts'):
-            del widget.removal_button_layouts
+        assert widget.removal_button_layouts == {}
+
         widget._add_removal_button('idle', 0, 50, 50)
-        assert hasattr(widget, 'removal_button_layouts')
-        assert ('idle', 0) in widget.removal_button_layouts
+
+        assert list(widget.removal_button_layouts) == [('idle', 0)]
 
 
 class TestUpdateHeightMultipleAnimations:
@@ -2599,19 +2578,19 @@ class TestUpdateHeightMultipleAnimations:
         assert widget.rect is not None
         assert widget.rect.height == expected_height
 
-    def test_update_height_with_parent_canvas(self, mocker):
-        """Test _update_height updates parent canvas sprite."""
+    def test_update_height_counts_at_most_five_rows(self):
+        """Six animations are as tall as five: the strip shows five rows at most."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
-        sprite.add_animation('idle', [SpriteFrame(surface)])
+        for index in range(6):
+            sprite.add_animation(f'animation_{index}', [SpriteFrame(surface)])
         widget.animated_sprite = sprite
-        mock_canvas = mocker.Mock()
-        mock_canvas.film_strip_sprite.rect.width = 500
-        widget.parent_canvas = mock_canvas
+
         widget._update_height()
-        assert mock_canvas.film_strip_sprite.rect.height == widget.rect.height
-        assert mock_canvas.film_strip_sprite.dirty == 1
+
+        row_height = widget.animation_label_height + widget.frame_height + 20
+        assert widget.rect.height == row_height * 5 + 20
 
 
 class TestCreateFilmTabs:
@@ -2695,13 +2674,13 @@ class TestFilmStripHasValidCanvasSprite:
         result = widget._has_valid_canvas_sprite()
         assert result is True
 
-    def test_has_valid_canvas_without_animated_sprite(self, mocker):
-        """Test returns False when parent_scene canvas lacks animated_sprite."""
+    def test_has_valid_canvas_once_connected_to_the_editor(self, bitmap_editor):
+        """Connected to the real editor, whose canvas always holds a sprite, it is valid."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        widget.parent_scene = mocker.Mock()
-        widget.parent_scene.canvas = mocker.Mock(spec=[])
-        result = widget._has_valid_canvas_sprite()
-        assert result is False
+        widget.parent_scene = bitmap_editor
+
+        assert widget._has_valid_canvas_sprite() is True
+        assert bitmap_editor.canvas.animated_sprite is not None
 
 
 class TestFilmStripHandleKeyboardInputEditMode:
@@ -2838,19 +2817,18 @@ class TestFilmStripUpdateLayout:
         widget.update_layout()
         assert len(widget.frame_layouts) > 0
 
-    def test_update_layout_with_parent_canvas(self, mocker):
-        """Test update_layout marks parent film strip sprite dirty."""
+    def test_update_layout_lays_out_every_frame(self):
+        """After update_layout every frame of the strip has a layout rect."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         sprite.add_animation('idle', [SpriteFrame(surface)])
         widget.set_animated_sprite(sprite)
+        widget.frame_layouts.clear()
 
-        widget.parent_canvas = mocker.Mock()
-        widget.parent_canvas.film_strip_sprite = mocker.Mock()
-        widget.parent_canvas.film_strip_sprite.dirty = 0
         widget.update_layout()
-        assert widget.parent_canvas.film_strip_sprite.dirty == 1
+
+        assert list(widget.frame_layouts) == [('idle', 0)]
 
 
 class TestFilmStripDumpDebugState:
@@ -3242,13 +3220,15 @@ class TestFilmStripHandleAddDeleteAnimationTab:
         widget._handle_add_animation_tab_click()
         # Should return without error
 
-    def test_handle_add_animation_no_canvas(self, mocker):
-        """Test _handle_add_animation_tab_click without canvas (lines 2719-2720)."""
+    def test_handle_add_animation_without_an_editor_adds_nothing(self):
+        """A strip not yet connected to an editor has nowhere to add an animation."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        widget.parent_scene = mocker.Mock()
-        widget.parent_scene.canvas = None  # No canvas available
+        widget.set_animated_sprite(make_real_animated_sprite())
+
         widget._handle_add_animation_tab_click()
-        widget.parent_scene.film_strip_coordinator._add_new_animation.assert_called_once()
+
+        assert widget.parent_scene is None
+        assert list(required(widget.animated_sprite, what='the sprite').animations) == ['idle']
 
     def test_handle_add_animation_with_canvas(self, mocker):
         """Test _handle_add_animation_tab_click with canvas inserts after current (line 2725)."""
@@ -3290,13 +3270,15 @@ class TestFilmStripHandleAddDeleteAnimationTab:
         widget._handle_delete_animation_tab_click()
         # Should return without error
 
-    def test_handle_delete_animation_no_canvas(self, mocker):
-        """Test _handle_delete_animation_tab_click without canvas (line 2735)."""
+    def test_handle_delete_animation_without_an_editor_deletes_nothing(self):
+        """A strip not yet connected to an editor has no animation to delete."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        widget.parent_scene = mocker.Mock()
-        widget.parent_scene.canvas = None  # No canvas available
+        widget.set_animated_sprite(make_real_animated_sprite())
+
         widget._handle_delete_animation_tab_click()
-        # Should return without error (no canvas to check)
+
+        assert widget.parent_scene is None
+        assert list(required(widget.animated_sprite, what='the sprite').animations) == ['idle']
 
     def test_handle_delete_animation_with_multiple(self, mocker):
         """Test _handle_delete_animation_tab_click deletes when multiple animations."""
@@ -3407,7 +3389,7 @@ class TestFilmStripClampAnimatedSpriteFrame:
 class TestFilmStripRemoveFrameScrollAdjust:
     """Test _remove_frame scroll adjustment (lines 3046-3048)."""
 
-    def test_remove_frame_adjusts_scroll_for_many_frames(self, mocker):
+    def test_remove_frame_adjusts_scroll_for_many_frames(self, bitmap_editor):
         """Test _remove_frame adjusts scroll offset when more than FRAMES_PER_VIEW remain."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
@@ -3418,16 +3400,27 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 100  # Set a large scroll offset
 
-        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
-        widget.parent_scene = mocker.Mock(
-            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
-        )
+        # The real editor: removing a frame records it and tells the editor's coordinator
+        widget.parent_scene = bitmap_editor
 
         widget._remove_frame('idle', 0)
         # After removal, 5 frames remain (> 4), scroll should be clamped
         assert widget.scroll_offset <= 1  # max(0, 5 - 4) = 1
 
-    def test_remove_frame_resets_scroll_for_few_frames(self, mocker):
+    def test_remove_frame_from_a_strip_without_an_editor(self):
+        """A strip with no editor removes the frame itself; there is no coordinator to tell."""
+        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
+        sprite = AnimatedSprite()
+        surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE), pygame.SRCALPHA)
+        sprite.add_animation('idle', [SpriteFrame(surface, duration=0.5) for _ in range(3)])
+        widget.set_animated_sprite(sprite)
+
+        widget._remove_frame('idle', 0)
+
+        assert widget.parent_scene is None
+        assert len(sprite.animations['idle']) == 2
+
+    def test_remove_frame_resets_scroll_for_few_frames(self, bitmap_editor):
         """Test _remove_frame resets scroll to 0 when FRAMES_PER_VIEW or fewer remain."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
@@ -3437,10 +3430,8 @@ class TestFilmStripRemoveFrameScrollAdjust:
         widget.set_animated_sprite(sprite)
         widget.scroll_offset = 50
 
-        # Removing a frame pauses selection recording (one undo step), nothing else of the scene
-        widget.parent_scene = mocker.Mock(
-            spec=['selection_not_recorded'], selection_not_recorded=contextlib.nullcontext
-        )
+        # The real editor: removing a frame records it and tells the editor's coordinator
+        widget.parent_scene = bitmap_editor
 
         widget._remove_frame('idle', 0)
         # After removal, 2 frames remain (<= 4), scroll resets to 0

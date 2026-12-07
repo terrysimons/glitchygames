@@ -42,8 +42,6 @@ FRAME_COLOR = (10, 20, 30, 255)
 # The film strips start one pixel right of the color well, and the up arrow ten pixels right of that
 FILM_STRIP_GAP_FROM_COLOR_WELL = 1
 SCROLL_ARROW_OFFSET_FROM_STRIP = 10
-# Without a color well the strips start four pixels right of the canvas
-FILM_STRIP_GAP_FROM_CANVAS = 4
 # The film strips' spacing: a slot is the strip height (145) less the overlap (19)
 STRIP_SLOT_HEIGHT = 145 - 19
 # Dragging a film strip scrolls one strip per 100 pixels
@@ -218,16 +216,14 @@ class TestSetupFilmStrips:
         scroll_up_arrow = required(bitmap_editor.scroll_up_arrow, what='the scroll up arrow')
         assert scroll_up_arrow.rect.x == expected_x + SCROLL_ARROW_OFFSET_FROM_STRIP
 
-    def test_film_strip_x_falls_back_to_the_canvas_edge_without_a_color_well(
-        self, bitmap_editor, tmp_path
-    ):
-        """Without a color well, the strips start right of the canvas."""
+    def test_film_strip_x_follows_a_moved_color_well(self, bitmap_editor, tmp_path):
+        """Rebuilt strips start one pixel right of the color well wherever it now is."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
-        del bitmap_editor.color_well
+        bitmap_editor.color_well.rect.x += 20
 
         coordinator.setup_film_strips()
 
-        expected_x = bitmap_editor.canvas.rect.right + FILM_STRIP_GAP_FROM_CANVAS
+        expected_x = bitmap_editor.color_well.rect.right + FILM_STRIP_GAP_FROM_COLOR_WELL
         assert _widget(bitmap_editor, 'idle').rect.x == expected_x
 
     def test_empty_animations_are_left_alone(self, bitmap_editor):
@@ -243,16 +239,13 @@ class TestSetupFilmStrips:
 class TestCreateScrollArrows:
     """_create_scroll_arrows needs a canvas."""
 
-    def test_no_arrow_without_a_canvas(self, bitmap_editor):
-        """Without a canvas no scroll arrow is made."""
-        arrow_before = bitmap_editor.scroll_up_arrow
-        sprites_before = list(bitmap_editor.all_sprites)
-        del bitmap_editor.canvas
-
+    def test_the_arrow_sits_thirty_pixels_above_the_canvas_top(self, bitmap_editor):
+        """The editor's construction made the canvas first, so the arrow is placed from it."""
         bitmap_editor.film_strip_coordinator._create_scroll_arrows()
 
-        assert bitmap_editor.scroll_up_arrow is arrow_before
-        assert list(bitmap_editor.all_sprites) == sprites_before
+        scroll_up_arrow = required(bitmap_editor.scroll_up_arrow, what='the scroll up arrow')
+        assert scroll_up_arrow.rect.y == bitmap_editor.canvas.rect.y - 30
+        assert scroll_up_arrow in bitmap_editor.all_sprites
 
 
 # ---------------------------------------------------------------------------
@@ -263,18 +256,18 @@ class TestCreateScrollArrows:
 class TestSelectInitialFilmStrip:
     """_select_initial_film_strip picks frame 0 of the first animation."""
 
-    def test_uses_strip_order_without_a_canvas_sprite(self, bitmap_editor, tmp_path):
-        """Without a canvas, the first strip key is selected and the strips redraw."""
+    def test_uses_the_canvas_sprite_order_and_redraws_the_strips(self, bitmap_editor, tmp_path):
+        """The first animation of the canvas sprite is selected and shown; the strips redraw."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'idle': 1})
         bitmap_editor.selected_animation = None
         bitmap_editor.selected_frame = None
         _clear_redraw_marks(bitmap_editor)
-        del bitmap_editor.canvas
 
         coordinator._select_initial_film_strip()
 
         assert bitmap_editor.selected_animation == 'walk'
         assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_animation == 'walk'
         assert _widget(bitmap_editor, 'idle').force_redraw
         assert _sprite_of(bitmap_editor, 'idle').dirty == 1
 
@@ -292,11 +285,10 @@ class TestSelectInitialFilmStrip:
 class TestUpdateFilmStripVisibility:
     """update_film_strip_visibility shows only the scrolled-to strips."""
 
-    def test_strip_order_is_used_without_a_canvas(self, bitmap_editor, tmp_path):
-        """Without a canvas the strips are placed in their own order from y 0."""
+    def test_visible_strips_take_slots_from_the_canvas_top(self, bitmap_editor, tmp_path):
+        """Scrolled by one, the second and third strips fill the slots from the canvas's top."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1, 'jump': 1})
         bitmap_editor.film_strip_scroll_offset = 1
-        del bitmap_editor.canvas
 
         coordinator.update_film_strip_visibility()
 
@@ -304,8 +296,9 @@ class TestUpdateFilmStripVisibility:
             film_strip_sprite.visible
             for film_strip_sprite in bitmap_editor.film_strip_sprites.values()
         ] == [False, True, True]
-        assert _widget(bitmap_editor, 'walk').rect.y == 0
-        assert _widget(bitmap_editor, 'jump').rect.y == STRIP_SLOT_HEIGHT
+        canvas_top = bitmap_editor.canvas.rect.y
+        assert _widget(bitmap_editor, 'walk').rect.y == canvas_top
+        assert _widget(bitmap_editor, 'jump').rect.y == canvas_top + STRIP_SLOT_HEIGHT
 
     def test_visible_strips_sit_in_the_first_two_slots_of_the_canvas(self, bitmap_editor, tmp_path):
         """With a canvas the strips are placed from the canvas's top, one slot each."""
@@ -383,16 +376,15 @@ class TestUpdateScrollArrows:
         assert scroll_up_arrow.visible is False
         assert scroll_up_arrow.dirty == 0
 
-    def test_no_canvas_leaves_the_arrow_alone(self, bitmap_editor, tmp_path):
-        """Without a canvas the arrow is not touched."""
+    def test_arrow_follows_the_offset_alone(self, bitmap_editor, tmp_path):
+        """The arrow shows for any offset above 0, even one past the strips there are."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
         scroll_up_arrow = required(bitmap_editor.scroll_up_arrow, what='the scroll up arrow')
         bitmap_editor.film_strip_scroll_offset = 3
-        del bitmap_editor.canvas
 
         coordinator.update_scroll_arrows()
 
-        assert scroll_up_arrow.visible is False
+        assert scroll_up_arrow.visible is True
 
 
 # ---------------------------------------------------------------------------
@@ -403,15 +395,18 @@ class TestUpdateScrollArrows:
 class TestAddNewAnimation:
     """_add_new_animation adds a blank strip and selects it."""
 
-    def test_no_canvas_adds_nothing(self, bitmap_editor, tmp_path):
-        """Without a canvas nothing is added."""
+    def test_the_new_animation_has_one_transparent_frame_of_the_canvas_size(
+        self, bitmap_editor, tmp_path
+    ):
+        """The added animation's one frame is the canvas's size, every pixel the key."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
-        strips_before = list(bitmap_editor.film_strips)
-        del bitmap_editor.canvas
 
         coordinator._add_new_animation()
 
-        assert list(bitmap_editor.film_strips) == strips_before
+        (new_frame,) = bitmap_editor.canvas.animated_sprite.animation_data['strip_2']
+        canvas_size = (bitmap_editor.canvas.pixels_across, bitmap_editor.canvas.pixels_tall)
+        assert new_frame.image.get_size() == canvas_size
+        assert set(new_frame.pixels) == {TRANSPARENCY_KEY_COLOR}
 
     def test_appended_animation_is_selected_and_undoable(self, bitmap_editor, tmp_path):
         """A new strip is added at the end, selected, scrolled to and undoable."""
@@ -431,16 +426,14 @@ class TestAddNewAnimation:
         assert 'strip_3' in bitmap_editor.film_strips
         assert _top_undo_command(bitmap_editor, AnimationAddCommand).animation_name == 'strip_3'
 
-    def test_add_without_history_still_adds(self, bitmap_editor, tmp_path):
-        """An editor with no undo history still adds the animation and selects it."""
+    def test_add_points_the_undo_manager_at_the_new_frame(self, bitmap_editor, tmp_path):
+        """After an add, the undo manager's current frame is the new animation's frame 0."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
-        del bitmap_editor.film_strip_operation_tracker
-        del bitmap_editor.undo_redo_manager
 
         coordinator._add_new_animation()
 
         assert _animation_names(bitmap_editor) == ['idle', 'walk', 'strip_3']
-        assert bitmap_editor.selected_animation == 'strip_3'
+        assert bitmap_editor.undo_redo_manager.current_frame == ('strip_3', 0)
         assert bitmap_editor.canvas.current_animation == 'strip_3'
 
     def test_insert_after_index_places_the_animation(self, bitmap_editor, tmp_path):
@@ -469,16 +462,17 @@ class TestAddNewAnimation:
 class TestDeleteAnimation:
     """_delete_animation removes an animation once confirmed."""
 
-    def test_no_canvas_deletes_nothing(self, bitmap_editor, tmp_path):
-        """Without a canvas the call does nothing."""
+    def test_unknown_animation_deletes_nothing(self, bitmap_editor, tmp_path):
+        """A confirmed delete of an animation the sprite does not have changes nothing."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
         selected_before = bitmap_editor.selected_animation
-        del bitmap_editor.canvas
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        coordinator._delete_animation('walk', confirmed=True)
+        coordinator._delete_animation('missing', confirmed=True)
 
         assert bitmap_editor.selected_animation == selected_before
         assert list(bitmap_editor.film_strips) == ['idle', 'walk']
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before
 
     @pytest.mark.expected_log(
         'WARNING',
@@ -533,18 +527,18 @@ class TestDeleteAnimation:
             1,
         )
 
-    def test_confirmed_delete_without_history_still_deletes(self, bitmap_editor, tmp_path):
-        """An editor with no undo history still deletes the animation."""
+    def test_confirmed_delete_is_one_undo_step(self, bitmap_editor, tmp_path):
+        """A confirmed delete records one AnimationDeleteCommand with the deleted frames."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 2, 'walk': 1})
         bitmap_editor.selected_frame = 0
-        del bitmap_editor.film_strip_operation_tracker
-        del bitmap_editor.undo_redo_manager
 
         coordinator._delete_animation('idle', confirmed=True)
 
         assert _animation_names(bitmap_editor) == ['walk']
         assert bitmap_editor.selected_animation == 'walk'
         assert bitmap_editor.selected_frame == 0
+        command = _top_undo_command(bitmap_editor, AnimationDeleteCommand)
+        assert command.animation_name == 'idle'
 
     def test_select_after_deletion_clamps_to_the_last_frame(self, bitmap_editor, tmp_path):
         """A selected frame past the remaining animation's end is clamped."""
@@ -743,17 +737,16 @@ class TestFilmStripDragScroll:
 
         assert bitmap_editor.film_strip_scroll_offset == 0
 
-    def test_drag_without_canvas_sprite_is_not_clamped(self, bitmap_editor, tmp_path):
-        """Without a canvas sprite the new offset is used unclamped."""
+    def test_drag_past_the_last_page_is_clamped(self, bitmap_editor, tmp_path):
+        """With one animation, a drag of three strips leaves the offset at 0."""
         coordinator = _open(bitmap_editor, tmp_path, {'a': 1})
         bitmap_editor.is_dragging_film_strips = True
         bitmap_editor.film_strip_drag_start_y = 0
         bitmap_editor.film_strip_drag_start_offset = 0
-        del bitmap_editor.canvas
 
         coordinator.handle_film_strip_drag_scroll(3 * DRAG_PIXELS_PER_STRIP + 50)
 
-        assert bitmap_editor.film_strip_scroll_offset == 3
+        assert bitmap_editor.film_strip_scroll_offset == 0
 
     def test_small_drag_keeps_the_offset(self, bitmap_editor, tmp_path):
         """A drag shorter than one strip does not scroll."""
@@ -831,18 +824,21 @@ class TestOnSpriteLoaded:
 class TestOnFilmStripFrameSelected:
     """on_film_strip_frame_selected makes the clicked frame the selection."""
 
-    def test_selection_without_a_canvas(self, bitmap_editor, tmp_path):
-        """Without a canvas or strips, the selection is still recorded."""
+    def test_selection_of_a_strip_no_longer_listed(self, bitmap_editor, tmp_path):
+        """A strip missing from the editor's strips still selects its frame, on the canvas too."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 3})
         widget = _widget(bitmap_editor, 'walk')
         bitmap_editor.film_strips = {}
         bitmap_editor.selected_animation = None
-        del bitmap_editor.canvas
 
         coordinator.on_film_strip_frame_selected(widget, 'walk', 2)
 
         assert bitmap_editor.selected_animation == 'walk'
         assert bitmap_editor.selected_frame == 2
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
+            'walk',
+            2,
+        )
         assert coordinator.selected_strip is widget
 
     def test_unregistered_widget_is_still_selected(self, bitmap_editor, tmp_path):
@@ -922,16 +918,17 @@ class TestOnAnimationRename:
 
         assert list(bitmap_editor.film_strips) == ['idle']
 
-    def test_rename_without_a_canvas_only_redraws(self, bitmap_editor, tmp_path):
-        """With no canvas sprite there is nothing to rename."""
+    def test_rename_follows_the_selection_to_the_new_name(self, bitmap_editor, tmp_path):
+        """The editor's selected animation moves to the new name with the strip."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
+        bitmap_editor.selected_animation = 'walk'
         _clear_redraw_marks(bitmap_editor)
-        del bitmap_editor.canvas
 
         coordinator.on_animation_rename('walk', 'stroll')
 
-        assert list(bitmap_editor.film_strips) == ['walk']
-        assert _widget(bitmap_editor, 'walk').force_redraw
+        assert bitmap_editor.selected_animation == 'stroll'
+        assert list(bitmap_editor.film_strips) == ['stroll']
+        assert _widget(bitmap_editor, 'stroll').force_redraw
 
     def test_rename_of_a_strip_not_in_the_dictionary(self, bitmap_editor, tmp_path):
         """Renaming with no strip for the animation still renames the sprite."""
@@ -975,16 +972,14 @@ class TestOnAnimationRename:
         # The other animation stays, in its place (BUGS.md #178 item 21)
         assert other_current_sprite.animation_order == ['idle', 'stroll']
 
-    def test_rename_tracking_needs_a_tracker(self, bitmap_editor, tmp_path):
-        """With no tracker, a rename records nothing and does not fail."""
+    def test_rename_tracking_records_one_undo_step(self, bitmap_editor, tmp_path):
+        """Tracking a rename adds exactly one step to the undo history."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
-        commands_before = list(bitmap_editor.undo_redo_manager.undo_stack)
-        del bitmap_editor.film_strip_operation_tracker
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
         coordinator._track_animation_rename_for_undo(old_name='walk', new_name='stroll')
 
-        assert not hasattr(bitmap_editor, 'film_strip_operation_tracker')
-        assert bitmap_editor.undo_redo_manager.undo_stack == commands_before
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before + 1
 
     def test_mark_all_dirty_reaches_strip_sprites_and_their_animations(
         self, bitmap_editor, tmp_path
@@ -1087,6 +1082,20 @@ class TestOnFrameRemoved:
         assert _sprite_of(bitmap_editor, 'walk').dirty == 1
         assert _strip_animated_sprite(walk_widget).dirty == 1
 
+    def test_selection_in_an_animation_the_canvas_lacks_moves_back_unclamped(
+        self, bitmap_editor, tmp_path
+    ):
+        """An animation not in the canvas sprite has no frame count to clamp to."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
+        bitmap_editor.selected_animation = 'missing'
+        bitmap_editor.selected_frame = 3
+
+        coordinator.on_frame_removed('missing', 0)
+
+        # Moved back one, not clamped to a frame count; the canvas keeps its own animation
+        assert bitmap_editor.selected_frame == 2
+        assert bitmap_editor.canvas.current_animation == 'walk'
+
     def test_strips_without_sprites_or_animated_sprites_still_redraw(self, bitmap_editor, tmp_path):
         """A strip with no sprite entry, or no animated sprite, is marked as far as it can be."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2, 'loose': 1, 'bare': 1})
@@ -1112,17 +1121,20 @@ class TestOnFrameRemoved:
 
         assert bitmap_editor.selected_frame == 1
 
-    def test_selection_at_frame_zero_stays_without_a_canvas(self, bitmap_editor, tmp_path):
-        """Removing frame 0 while it is selected keeps frame 0."""
+    def test_selection_at_frame_zero_stays_on_the_canvas(self, bitmap_editor, tmp_path):
+        """Removing frame 0 while it is selected keeps frame 0, and the canvas shows it."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
         bitmap_editor.film_strips = {}
         bitmap_editor.selected_animation = 'walk'
         bitmap_editor.selected_frame = 0
-        del bitmap_editor.canvas
 
         coordinator.on_frame_removed('walk', 0)
 
         assert bitmap_editor.selected_frame == 0
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
+            'walk',
+            0,
+        )
 
     def test_canvas_error_falls_back_to_frame_zero(self, bitmap_editor, tmp_path, mocker):
         """If the canvas cannot show the adjusted frame, frame 0 is shown."""
@@ -1234,18 +1246,21 @@ class TestSwitchToFilmStrip:
         assert bitmap_editor.selected_animation == selected_before
         assert _sprite_of(bitmap_editor, 'other').dirty == 0
 
-    def test_switch_without_a_canvas_or_sprites(self, bitmap_editor, tmp_path):
-        """Without a canvas or strip sprites the strip is still selected."""
+    def test_switch_without_strip_sprites_still_shows_the_frame(self, bitmap_editor, tmp_path):
+        """With no strip sprites left, the strip is still selected and the canvas follows."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2, 'idle': 1})
         widget = _widget(bitmap_editor, 'walk')
         coordinator.selected_strip = _widget(bitmap_editor, 'idle')
-        del bitmap_editor.film_strip_sprites
-        del bitmap_editor.canvas
+        bitmap_editor.film_strip_sprites.clear()
 
         coordinator.switch_to_film_strip('walk', 1)
 
         assert widget.is_selected is True
         assert bitmap_editor.selected_frame == 1
+        assert (bitmap_editor.canvas.current_animation, bitmap_editor.canvas.current_frame) == (
+            'walk',
+            1,
+        )
 
 
 class TestScrollToCurrentAnimation:
@@ -1297,15 +1312,15 @@ class TestScrollToCurrentAnimation:
 
         assert bitmap_editor.film_strip_scroll_offset == 1
 
-    def test_no_canvas_keeps_the_scroll(self, bitmap_editor, tmp_path):
-        """Without a canvas nothing scrolls."""
+    def test_a_visible_animation_keeps_the_scroll(self, bitmap_editor, tmp_path):
+        """The canvas's animation already in view scrolls nothing."""
         coordinator = _open(bitmap_editor, tmp_path, {'a': 1})
-        bitmap_editor.film_strip_scroll_offset = 1
-        del bitmap_editor.canvas
+        bitmap_editor.film_strip_scroll_offset = 0
 
         coordinator.scroll_to_current_animation()
 
-        assert bitmap_editor.film_strip_scroll_offset == 1
+        assert bitmap_editor.film_strip_scroll_offset == 0
+        assert bitmap_editor.canvas.current_animation == 'a'
 
 
 class TestScrollUpAndDown:
@@ -1324,10 +1339,9 @@ class TestScrollUpAndDown:
         assert offset_after_scrolling_down == 1
         assert bitmap_editor.film_strip_scroll_offset == 0
 
-    def test_scroll_down_without_a_canvas_does_nothing(self, bitmap_editor, tmp_path):
-        """Without a canvas there is nothing to scroll to."""
-        coordinator = _open(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
-        del bitmap_editor.canvas
+    def test_scroll_down_with_every_strip_in_view_does_nothing(self, bitmap_editor, tmp_path):
+        """With no more animations than the view shows there is nothing to scroll to."""
+        coordinator = _open(bitmap_editor, tmp_path, {'a': 1, 'b': 1})
 
         coordinator.scroll_film_strips_down()
 
@@ -1364,16 +1378,22 @@ class TestSelectVisibleFilmStrips:
         'method_name',
         ['_select_first_visible_film_strip', '_select_last_visible_film_strip'],
     )
-    def test_strip_order_is_used_without_a_canvas(self, bitmap_editor, tmp_path, method_name):
-        """Without a canvas the strip order is used, and a missing strip is skipped."""
+    def test_the_canvas_order_is_used_and_a_missing_strip_is_skipped(
+        self, bitmap_editor, tmp_path, method_name
+    ):
+        """The canvas sprite's order decides; an animation with no strip is still selected."""
         coordinator = _open(bitmap_editor, tmp_path, {'only': 1, 'other': 1})
-        bitmap_editor.film_strips = {'only': _widget(bitmap_editor, 'only')}
+        expected_animation = {
+            '_select_first_visible_film_strip': 'only',
+            '_select_last_visible_film_strip': 'other',
+        }[method_name]
+        bitmap_editor.film_strips = {'unrelated': _widget(bitmap_editor, 'only')}
         bitmap_editor.selected_animation = None
-        del bitmap_editor.canvas
 
         getattr(coordinator, method_name)()
 
-        assert bitmap_editor.selected_animation == 'only'
+        assert bitmap_editor.selected_animation == expected_animation
+        assert bitmap_editor.canvas.current_animation == expected_animation
 
     @pytest.mark.parametrize(
         'method_name',
@@ -1437,11 +1457,11 @@ class TestNavigateFrame:
         assert bitmap_editor.selected_animation is None
 
     def test_navigation_without_strips_still_moves(self, bitmap_editor, tmp_path):
-        """Without strips or strip sprites the canvas still moves to the next frame."""
+        """With no strips or strip sprites left the canvas still moves to the next frame."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 3})
         bitmap_editor.selected_frame = 2
-        del bitmap_editor.film_strips
-        del bitmap_editor.film_strip_sprites
+        bitmap_editor.film_strips.clear()
+        bitmap_editor.film_strip_sprites.clear()
 
         coordinator._navigate_frame(1)
 
@@ -1545,16 +1565,16 @@ class TestHiddenStripsAreNotUpdated:
 class TestUpdateFilmStripSelection:
     """_update_film_strip_selection needs a canvas."""
 
-    def test_no_canvas_changes_nothing(self, bitmap_editor, tmp_path):
-        """Without a canvas no strip changes."""
-        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
-        widget = _widget(bitmap_editor, 'walk')
-        widget.current_animation = 'walk'
-        del bitmap_editor.canvas
+    def test_strips_of_other_animations_are_cleared(self, bitmap_editor, tmp_path):
+        """The canvas's strip keeps its animation; every other strip's is cleared."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'idle': 1})
+        bitmap_editor.canvas.show_frame('walk', 0)
+        _widget(bitmap_editor, 'idle').current_animation = 'idle'
 
         coordinator._update_film_strip_selection()
 
-        assert widget.current_animation == 'walk'
+        assert _widget(bitmap_editor, 'walk').current_animation == 'walk'
+        assert not _widget(bitmap_editor, 'idle').current_animation
 
 
 class TestClearFilmStripsForNewCanvas:
@@ -1647,12 +1667,12 @@ class TestCancelWithoutStripSprites:
     """Cancelling the animation dialog with no strip sprites changes nothing."""
 
     def test_cancel_without_strip_sprites(self, bitmap_editor, tmp_path):
-        """The cancel callback copes with an editor that has no strip sprites."""
+        """The cancel callback copes with an editor whose strip sprites are all gone."""
         coordinator = _open(bitmap_editor, tmp_path, {'a': 1, 'b': 1})
         coordinator._show_delete_animation_confirmation('a')
         dialog = bitmap_editor.next_scene
         assert isinstance(dialog, DeleteAnimationDialogScene)
-        del bitmap_editor.film_strip_sprites
+        bitmap_editor.film_strip_sprites.clear()
 
         required(dialog.on_cancel_callback, what='the cancel callback')()
 
@@ -1746,11 +1766,11 @@ class TestUpdateFilmStripSelectionState:
 class TestNavigateFrameGuards:
     """_navigate_frame needs a canvas animation with frames."""
 
-    def test_no_canvas_does_not_move(self, bitmap_editor, tmp_path):
-        """Without a canvas nothing moves."""
+    def test_no_canvas_animation_does_not_move(self, bitmap_editor, tmp_path):
+        """With no animation on the canvas nothing moves."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
         bitmap_editor.selected_animation = None
-        del bitmap_editor.canvas
+        bitmap_editor.canvas.current_animation = ''
 
         coordinator._navigate_frame(1)
 

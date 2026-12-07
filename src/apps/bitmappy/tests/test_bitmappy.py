@@ -1181,20 +1181,21 @@ class TestFilmStripSpriteGetFramePixelData:
         assert result is not None
         assert result[1] == pixel_data
 
-    def test_frame_with_pixels_attribute(self, mock_groups, mocker):
-        """Falls back to frame.pixels when no get_pixel_data."""
-        frame = mocker.MagicMock(spec=['pixels'])
-        frame.pixels = [(255, 0, 0), (0, 255, 0)]
+    def test_frame_with_no_pixel_list_reads_its_surface(self, mock_groups, mocker):
+        """A real frame given no pixel list supplies its surface's pixels."""
+        surface = pygame.Surface((2, 1), pygame.SRCALPHA)
+        surface.fill((255, 0, 0, 255))
+        frame = SpriteFrame(surface)
         animated = mocker.MagicMock()
         animated._animations = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 0)
         assert result is not None
-        assert result[1] == [(255, 0, 0), (0, 255, 0)]
+        assert [tuple(pixel)[:3] for pixel in result[1]] == [(255, 0, 0), (255, 0, 0)]
 
-    def test_frame_without_pixel_data(self, mock_groups, mocker):
-        """Returns None when frame has neither get_pixel_data nor pixels."""
-        frame = mocker.MagicMock(spec=[])
+    def test_frame_of_no_pixels(self, mock_groups, mocker):
+        """A real frame with a zero-size surface has no pixel data."""
+        frame = SpriteFrame(pygame.Surface((0, 0), pygame.SRCALPHA))
         animated = mocker.MagicMock()
         animated._animations = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
@@ -1241,21 +1242,21 @@ class TestFilmStripSpriteGetFrameDimensions:
         frame.image.get_size.return_value = (16, 16)
         assert sprite._get_frame_dimensions(frame) == (16, 16)
 
-    def test_frame_without_image_uses_canvas(self, mock_groups, mocker):
-        """Falls back to parent canvas dimensions."""
+    def test_frame_size_comes_from_its_image_not_the_canvas(self, mock_groups, mocker):
+        """A real frame's own image decides its size, whatever the canvas's."""
         sprite = self._make_film_strip_sprite(mock_groups, mocker)
         sprite.film_strip_widget.parent_canvas = mocker.MagicMock()
         sprite.film_strip_widget.parent_canvas.pixels_across = 64
         sprite.film_strip_widget.parent_canvas.pixels_tall = 48
-        frame = mocker.MagicMock(spec=[])  # No 'image'
-        assert sprite._get_frame_dimensions(frame) == (64, 48)
+        frame = SpriteFrame(pygame.Surface((16, 8), pygame.SRCALPHA))
+        assert sprite._get_frame_dimensions(frame) == (16, 8)
 
-    def test_frame_without_image_no_canvas(self, mock_groups, mocker):
-        """Falls back to default 32x32 when no canvas available."""
+    def test_one_pixel_frame_without_a_canvas(self, mock_groups, mocker):
+        """With no canvas a real one-pixel frame is still one pixel, never a 32x32 default."""
         sprite = self._make_film_strip_sprite(mock_groups, mocker)
         sprite.film_strip_widget.parent_canvas = None
-        frame = mocker.MagicMock(spec=[])
-        assert sprite._get_frame_dimensions(frame) == (32, 32)
+        frame = SpriteFrame(pygame.Surface((1, 1), pygame.SRCALPHA))
+        assert sprite._get_frame_dimensions(frame) == (1, 1)
 
 
 # ---------------------------------------------------------------------------

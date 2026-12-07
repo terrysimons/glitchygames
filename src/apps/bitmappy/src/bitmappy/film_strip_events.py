@@ -64,7 +64,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             )
 
             # Notify parent scene about the selection change
-            if hasattr(self.widget, 'parent_scene') and self.widget.parent_scene:
+            if self.widget.parent_scene is not None:
                 self.widget.parent_scene.on_film_strip_frame_selected(self.widget, animation, frame)
 
     def handle_click(  # ruff: ignore[too-many-return-statements]
@@ -173,8 +173,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             )
             # Use the scene's global selected_frame to maintain consistency
             global_selected_frame = 0
-            if hasattr(self.widget, 'parent_scene') and self.widget.parent_scene:
-                global_selected_frame = getattr(self.widget.parent_scene, 'selected_frame', 0)
+            if self.widget.parent_scene is not None:
+                global_selected_frame = self.widget.parent_scene.selected_frame
             LOG.debug(
                 'FilmStripWidget: Parent strip clicked, selecting '
                 'strip and calling set_current_frame'
@@ -225,8 +225,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                 # When clicking on preview area, use the scene's global selected_frame
                 # instead of the strip's own selected_frame
                 global_selected_frame = 0
-                if hasattr(self.widget, 'parent_scene') and self.widget.parent_scene:
-                    global_selected_frame = getattr(self.widget.parent_scene, 'selected_frame', 0)
+                if self.widget.parent_scene is not None:
+                    global_selected_frame = self.widget.parent_scene.selected_frame
                 return (anim_name, global_selected_frame)
         return None
 
@@ -245,7 +245,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             return False
 
         # Handle Enter key to commit rename
-        if hasattr(event, 'key') and event.key == pygame.K_RETURN:
+        if event.key == pygame.K_RETURN:
             if self.widget.editing_text and self.widget.original_animation_name:
                 new_name = self.widget.editing_text.strip()
                 LOG.debug(
@@ -255,7 +255,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                 )
                 if new_name and new_name != self.widget.original_animation_name:
                     # Notify parent scene to handle the rename
-                    if hasattr(self.widget, 'parent_scene') and self.widget.parent_scene:
+                    if self.widget.parent_scene is not None:
                         LOG.debug(
                             'FilmStripWidget: Calling parent_scene.on_animation_rename',
                         )
@@ -287,7 +287,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             return True
 
         # Handle Escape key to cancel editing
-        if hasattr(event, 'key') and event.key == pygame.K_ESCAPE:
+        if event.key == pygame.K_ESCAPE:
             # Clear edit mode without committing
             self.widget.editing_animation = None
             self.widget.editing_text = ''
@@ -297,7 +297,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             return True
 
         # Handle backspace
-        if hasattr(event, 'key') and event.key == pygame.K_BACKSPACE and self.widget.editing_text:
+        if event.key == pygame.K_BACKSPACE and self.widget.editing_text:
             self.widget.editing_text = self.widget.editing_text[:-1]
             # Reset cursor blink to show cursor after typing
             self.widget.cursor_blink_time = clock.frame_clock_milliseconds()
@@ -308,8 +308,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         # Handle printable characters
         # Limit length to prevent overflow
         if (
-            hasattr(event, 'unicode')
-            and event.unicode
+            event.unicode
             and event.unicode.isprintable()
             and len(self.widget.editing_text) < ANIMATION_NAME_MAX_LENGTH
         ):
@@ -333,15 +332,10 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             True if the frame is keyboard-selected.
 
         """
-        if not (hasattr(self.widget, 'parent_scene') and self.widget.parent_scene):
-            return False
         parent = self.widget.parent_scene
-        return (
-            hasattr(parent, 'selected_animation')
-            and hasattr(parent, 'selected_frame')
-            and parent.selected_animation == animation_name
-            and parent.selected_frame == frame_index
-        )
+        if parent is None:
+            return False
+        return parent.selected_animation == animation_name and parent.selected_frame == frame_index
 
     def get_controller_selection_color(
         self,
@@ -354,11 +348,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             The controller color tuple, or None if not selected.
 
         """
-        if not (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'controller_selections')
-        ):
+        if self.widget.parent_scene is None:
             return None
 
         for (
@@ -405,12 +395,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         self.widget.force_redraw = True
 
         # Force canvas redraw to show onion skinning changes
-        if (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'canvas')
-            and self.widget.parent_scene.canvas
-        ):
+        if self.widget.parent_scene is not None:
             self.widget.parent_scene.canvas.request_redraw()
             LOG.debug('Forced canvas redraw for onion skinning toggle')
 
@@ -426,7 +411,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         self.widget.layout.update_scroll_for_frame(frame_index)
 
         # Update the parent canvas to show this frame
-        if self.widget.parent_canvas and hasattr(self.widget.parent_canvas, 'canvas_interface'):
+        if self.widget.parent_canvas is not None:
             self.widget.parent_canvas.canvas_interface.set_current_frame(
                 self.widget.current_animation,
                 frame_index,
@@ -499,12 +484,9 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
 
     def handle_add_animation_tab_click(self) -> None:
         """Handle click on the add-animation tab (horizontal bottom tab)."""
-        if not (hasattr(self.widget, 'parent_scene') and self.widget.parent_scene):
+        if self.widget.parent_scene is None:
             return
         current_animation = self.widget.current_animation
-        if not (hasattr(self.widget.parent_scene, 'canvas') and self.widget.parent_scene.canvas):
-            self.widget.parent_scene.film_strip_coordinator._add_new_animation()
-            return
         animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
         try:
             current_index = animations.index(current_animation)
@@ -517,11 +499,9 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
 
     def handle_delete_animation_tab_click(self) -> None:
         """Handle click on the delete-animation tab."""
-        if not (hasattr(self.widget, 'parent_scene') and self.widget.parent_scene):
+        if self.widget.parent_scene is None:
             return
         current_animation = self.widget.current_animation
-        if not (hasattr(self.widget.parent_scene, 'canvas') and self.widget.parent_scene.canvas):
-            return
         animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
         if len(animations) > 1:
             self.widget.parent_scene.film_strip_coordinator._delete_animation(current_animation)
@@ -557,8 +537,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             tab: The film tab that was clicked
 
         """
-        parent_scene = getattr(self.widget, 'parent_scene', None)
-        if not parent_scene:
+        parent_scene = self.widget.parent_scene
+        if parent_scene is None:
             return  # Cannot create frame without parent scene canvas dimensions
         with parent_scene.selection_not_recorded():
             self._insert_and_select_frame_at_tab(tab)
@@ -592,19 +572,14 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         if current_animation not in self.widget.animated_sprite.animations:
             return
 
-        # Create a new blank frame using the canonical helper from parent scene
-        if not (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'canvas')
-        ):
-            return  # Cannot create frame without parent scene canvas dimensions
-
-        frame_width = self.widget.parent_scene.canvas.pixels_across
-        frame_height = self.widget.parent_scene.canvas.pixels_tall
+        # Create a new blank frame using the canonical helper from parent scene (only
+        # insert_frame_at_tab calls this, after checking the strip has its editor)
+        parent_scene = required(self.widget.parent_scene, what="the film strip's editor")
+        frame_width = parent_scene.canvas.pixels_across
+        frame_height = parent_scene.canvas.pixels_tall
 
         # Use the shared helper to create a blank frame with proper SRCALPHA support
-        new_frame = self.widget.parent_scene.film_strip_coordinator._create_blank_frame(
+        new_frame = parent_scene.film_strip_coordinator._create_blank_frame(
             frame_width, frame_height, duration=0.5
         )
 
@@ -701,10 +676,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         """
         LOG.debug('FilmStripWidget: Checking removal button click at %s', pos)
 
-        if (
-            not hasattr(self.widget, 'removal_button_layouts')
-            or not self.widget.removal_button_layouts
-        ):
+        if not self.widget.removal_button_layouts:
             LOG.debug('FilmStripWidget: No removal button layouts found')
             return False
 
@@ -739,7 +711,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                     )
                     # Show confirmation dialog instead of directly removing. The dialog
                     # belongs to the scene's film strip coordinator, not the scene (BUGS.md #90)
-                    if hasattr(self.widget, 'parent_scene') and self.widget.parent_scene:
+                    if self.widget.parent_scene is not None:
                         self.widget.parent_scene.film_strip_coordinator._show_delete_frame_confirmation(
                             anim_name, frame_idx
                         )
@@ -756,7 +728,6 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         """Stop animation and adjust frame index before frame deletion."""
         if not (
             self.widget.animated_sprite
-            and hasattr(self.widget.animated_sprite, 'frame_manager')
             and self.widget.animated_sprite.frame_manager.current_animation == animation_name
         ):
             return
@@ -782,11 +753,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         frame_index: int,
     ) -> None:
         """Capture frame data and track deletion for undo/redo."""
-        if not (
-            hasattr(self.widget, 'parent_scene')
-            and self.widget.parent_scene
-            and hasattr(self.widget.parent_scene, 'film_strip_operation_tracker')
-        ):
+        if self.widget.parent_scene is None:
             return
         frame_to_remove = frames[frame_index]
         frame_data: dict[str, Any] = {
@@ -811,9 +778,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
     def adjust_current_frame_after_deletion(self, animation_name: str, frame_index: int) -> None:
         """Adjust the widget's current frame after a frame deletion."""
         if not (
-            hasattr(self.widget, 'current_animation')
-            and self.widget.current_animation == animation_name
-            and hasattr(self.widget, 'current_frame')
+            self.widget.current_animation == animation_name
             and self.widget.current_frame >= frame_index
         ):
             return
@@ -833,7 +798,6 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         """Ensure the animated sprite's current frame is within bounds after deletion."""
         if not (
             self.widget.animated_sprite
-            and hasattr(self.widget.animated_sprite, 'frame_manager')
             and self.widget.animated_sprite.frame_manager.current_animation == animation_name
         ):
             return
@@ -861,8 +825,8 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             frame_index: Index of the frame to remove
 
         """
-        parent_scene = getattr(self.widget, 'parent_scene', None)
-        if not parent_scene:
+        parent_scene = self.widget.parent_scene
+        if parent_scene is None:
             self._remove_frame_and_select(animation_name, frame_index)
             return
         with parent_scene.selection_not_recorded():
@@ -926,9 +890,10 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
 
         # Tell the editor's film strip coordinator about the removal, so it adjusts the
         # editor's selected frame (asking the scene never reached it: BUGS.md #119)
-        coordinator = getattr(self.widget.parent_scene, 'film_strip_coordinator', None)
-        if coordinator is not None:
-            coordinator.on_frame_removed(animation_name, frame_index)
+        if self.widget.parent_scene is not None:
+            self.widget.parent_scene.film_strip_coordinator.on_frame_removed(
+                animation_name, frame_index
+            )
 
         # CRITICAL: Reinitialize preview animations after frame removal
         # This ensures the preview animation system is updated with the new frame count

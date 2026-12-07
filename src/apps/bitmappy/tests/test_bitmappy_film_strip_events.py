@@ -275,10 +275,10 @@ class TestInsertFrameAtTab:
 
         assert len(strip_sprite(film_strip).animations['idle']) == 2
 
-    def test_a_scene_without_a_canvas_gets_no_frame(self):
-        """Without a canvas there are no frame dimensions, so no frame is made."""
+    def test_a_strip_without_an_editor_gets_no_frame(self):
+        """Without its editor there are no frame dimensions, so no frame is made."""
         film_strip = make_film_strip()
-        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+        assert film_strip.parent_scene is None
 
         film_strip.event_handler.insert_frame_at_tab(
             make_tab(insertion_type='before', target_frame_index=0),

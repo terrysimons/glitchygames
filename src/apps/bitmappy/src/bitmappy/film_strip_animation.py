@@ -119,12 +119,7 @@ class FilmStripAnimation:
         if not self.widget.animated_sprite:
             return
 
-        # Track total time for debugging
-        if not hasattr(self.widget, 'debug_start_time'):
-            self.widget.debug_start_time = 0.0
-        if not hasattr(self.widget, 'debug_last_dump_time'):
-            self.widget.debug_last_dump_time = 0.0
-
+        # Track total time for debugging (both start at 0.0 in FilmStripWidget.__init__)
         self.widget.debug_start_time += dt
 
         # Debug dump every 5 seconds
@@ -245,22 +240,10 @@ class FilmStripAnimation:
         LOG.debug('  current_animation: %s', self.widget.current_animation)
         LOG.debug('  current_frame: %s', self.widget.current_frame)
         LOG.debug('  scroll_offset: %s', self.widget.scroll_offset)
-        LOG.debug(
-            '  _force_redraw: %s',
-            getattr(self.widget, '_force_redraw', False),
-        )
-        LOG.debug(
-            '  preview_animation_times: %s',
-            getattr(self.widget, 'preview_animation_times', {}),
-        )
-        LOG.debug(
-            '  preview_animation_speeds: %s',
-            getattr(self.widget, 'preview_animation_speeds', {}),
-        )
-        LOG.debug(
-            '  preview_frame_durations: %s',
-            getattr(self.widget, 'preview_frame_durations', {}),
-        )
+        LOG.debug('  force_redraw: %s', self.widget.force_redraw)
+        LOG.debug('  preview_animation_times: %s', self.widget.preview_animation_times)
+        LOG.debug('  preview_animation_speeds: %s', self.widget.preview_animation_speeds)
+        LOG.debug('  preview_frame_durations: %s', self.widget.preview_frame_durations)
 
         if self.widget.animated_sprite:
             self.dump_animated_sprite_debug()
@@ -297,7 +280,7 @@ class FilmStripAnimation:
         )
 
         # Dump animation details
-        if hasattr(sprite, 'animations') and sprite.animations:
+        if sprite.animations:
             for anim_name, frames in sprite.animations.items():
                 LOG.debug("  Animation '%s':", anim_name)
                 LOG.debug('    frame count: %s', len(frames))

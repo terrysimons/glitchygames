@@ -2857,10 +2857,25 @@ and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 are don
 `ChatResponse` (`glitchygames/ai/local_service.py`): choices are validated into `ChatChoice`, so a
 missing message or content gives the same handled error with no probe; the retry decorator now keeps
 its callee's return type. Tests build responses from that contract, not from fakes lacking attributes.
-To do: about 270 other `hasattr` calls on Bitmappy's own attributes (unsuppressed; `film_strip_coordinator`
-96, `animated_canvas` 55, `editor` 39, ...), `animated_canvas` ~439-452 and ~1783 among them, and
-about 20 private `_animations` reads under `reportPrivateUsage`. The record below is the to-do as it
-stood.
+The sweep of Bitmappy's own `hasattr` calls (334 on 2026-12-06, none suppressed) runs in three
+batches. **Batch 1, the film strip, done** (2026-12-06): its 162 calls are gone (`film_strip_coordinator`
+96, `film_strip_events` 30, `film_strip_sprite` 11, `film_strip_rendering` 10, `film_strip_layout` 9,
+`film_strip_animation` 3, `film_strip` 1, `controllers/film_strip_operations` 2), with the
+`getattr` lookups of the same state beside them. The editor sets everything the coordinator reads
+before its first call, so those read plainly; the strip's `parent_scene`, `parent_canvas` and
+`film_strip_sprite` are declared None until the coordinator connects the strip (`parent_canvas` and
+`film_strip_sprite` now typed), and readers test `is not None`. Two probes guarded code that never
+ran: the strip's layout resized and dirtied `parent_canvas.film_strip_sprite`, which the canvas never
+has (the coordinator sizes the strip's sprite itself), so that code is gone. Tests that deleted
+editor attributes to reach the probes now drive the real editor through the behavior around them;
+`TestSweptModulesProbeNoAttributes` keeps swept modules free of `hasattr` (each batch adds its
+modules). To do: Batch 2 (`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20,
+`controllers/canvas_operations` 7, `editor_setup` 1; `animated_canvas` ~439-452 and ~1783 among
+them), Batch 3 (the rest, 50, and about 20 private `_animations` reads under `reportPrivateUsage`),
+and typing the strip's `parent_scene` (still `Any`): typed as the editor it exposes five calls to
+the coordinator's protected methods (`_add_new_animation`, `_delete_animation`, `_create_blank_frame`,
+`_show_delete_frame_confirmation`, and the sprite's `_slider_manager`), which want public names. The
+record below is the to-do as it stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

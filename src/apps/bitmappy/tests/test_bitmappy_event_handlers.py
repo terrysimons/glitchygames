@@ -1684,10 +1684,13 @@ class TestFilmStripDragScroll:
 class TestNavigateFrame:
     """Tests for _navigate_frame."""
 
-    def test_no_canvas_returns(self, mock_editor):
-        """No canvas returns early."""
-        mock_editor.canvas = None
+    def test_animation_missing_from_the_sprite_returns(self, mock_editor):
+        """A current animation the canvas sprite does not have moves nothing."""
+        mock_editor.canvas.current_animation = 'missing'
+        mock_editor.canvas.animated_sprite._animations = {}
+        mock_editor.selected_frame = 1
         mock_editor.film_strip_coordinator._navigate_frame(1)
+        assert mock_editor.selected_frame == 1
 
     def test_no_current_animation_returns(self, mock_editor):
         """No current animation returns early."""
