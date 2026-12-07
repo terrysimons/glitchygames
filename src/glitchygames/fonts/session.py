@@ -19,14 +19,25 @@ Rules:
    face fails when any of its downloads fails or its bytes cannot be stored (an ``OSError`` from
    the cache folder); each failure is a ``fetch.FetchFailure`` in ``unavailable``. One artifact
    two faces need is downloaded once and stored for each.
-3. The downloads are coroutines on a private ``asyncio`` loop the session owns. ``step`` runs the
-   loop one iteration at a time (``call_soon(loop.stop)``, then ``run_forever``) until its budget
-   is used, and always at least one iteration, so sockets are read only in that slice, on the
-   calling thread, and a frame never waits on a host. No thread (memory: games are
-   single-threaded).
-4. On an already-running loop (``GameHost.run_async``, the browser) ``start_on_running_loop``
-   makes the session's task on that loop instead, and the awaited ticks advance it; no nested
-   loop. ``step`` then only enforces rule 6's deadlines. A session starts once, either way, and
+3. The downloads are coroutines on a private ``asyncio`` loop the session owns, run on the
+   calling (main) thread. ``step`` runs the loop one iteration at a time (``call_soon(loop.stop)``,
+   then ``run_forever``) until its budget is used, and always at least one iteration, so sockets
+   are read only in that slice and a frame never waits on a host. The one exception, on desktop
+   only, is the host-name lookup: the system's lookup call blocks, so asyncio runs it on the
+   loop's default executor thread (the session gives the loop its own,
+   ``HOST_LOOKUP_THREAD_PREFIX`` threads). That thread only returns addresses and touches no game
+   state. A lookup that hangs (a dead DNS server) outlives a deadline cancel until the system
+   gives up, but the deadline still moves the session on (rule 6), and ``close`` lets the
+   executor go without waiting for it (rule 8). The owner accepted this thread on 2026-12-06,
+   outside the browser only (memory: games are single-threaded; nothing else here runs off the
+   main thread). The browser never runs a session, so never this thread: the font-downloads flag
+   is unavailable under emscripten (``feature_flags``), so ``reason_font_downloads_are_off``
+   answers and ``prepared_font_session`` returns None (rule 1).
+4. For an engine already inside an asyncio loop, ``start_on_running_loop`` makes the session's
+   task on that loop instead, and the awaited ticks advance it; no nested loop. Today the
+   browser (``GameHost.run_async``) makes no session at all (rule 3: downloads are unavailable
+   there); a future browser fetcher (a later plan) would have to use the page's ``fetch``, never
+   a thread. ``step`` then only enforces rule 6's deadlines. A session starts once, either way, and
    never after ``close``. ``step`` called inside a running loop on a session not started there is
    refused at once (``RuntimeError``), before any private loop is made.
 5. The session's task runs in a copy of the ``contextvars`` taken when the session is made, so
@@ -50,8 +61,10 @@ Rules:
 8. When done, every failed face is logged once at WARNING (its id and each reason), then the
    client and the private loop are closed. ``close`` cancels whatever is still running and
    closes them too, and an error no rule above expects (a bug) closes them before ``step``
-   raises it. The caller drops the session once it is done or closed; the resolver then finds
-   the stored files.
+   raises it. Closing shuts the lookup executor down without waiting (a hung lookup's thread
+   ends when the system gives up; queued lookups are cancelled). A session with a private loop
+   cannot be closed from inside another running loop (``RuntimeError``): close it outside. The
+   caller drops the session once it is done or closed; the resolver then finds the stored files.
 """
 
 from __future__ import annotations
@@ -59,6 +72,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
@@ -94,6 +108,11 @@ log: logging.Logger = logging.getLogger('game.fonts')
 # Rule 6: httpx2 times out each connect and each read on its own, so a host trickling a byte
 # just inside the read timeout would hold a source forever; no download may take longer
 SOURCE_DEADLINE_SECONDS: Final[float] = 60.0
+
+# Rule 3: the private loop's host-lookup threads: their names, and how many at once (a session
+# asks a few hosts: jsDelivr, github.com and its release-asset host)
+HOST_LOOKUP_THREAD_PREFIX: Final[str] = 'glitchygames-font-host-lookup'
+HOST_LOOKUP_THREADS: Final[int] = 4
 
 type DownloadKey = tuple[str, ...]
 
@@ -138,8 +157,11 @@ def _planned_file_download(*, request: FontRequest) -> tuple[DownloadKey, int] |
     return None
 
 
-def _refuse_a_running_loop() -> None:
-    """Refuse to run the private loop inside a running one (rule 4).
+def _refuse_a_running_loop(*, message: str) -> None:
+    """Refuse to run the private loop inside a running one (rules 4 and 8).
+
+    Args:
+        message: What the refusal says.
 
     Raises:
         RuntimeError: If this thread is running an event loop.
@@ -148,10 +170,6 @@ def _refuse_a_running_loop() -> None:
         asyncio.get_running_loop()
     except RuntimeError:
         return
-    message = (
-        'a font download session cannot be stepped inside a running event loop before '
-        'start_on_running_loop(): call start_on_running_loop() there, then step it each tick'
-    )
     raise RuntimeError(message)
 
 
@@ -209,6 +227,11 @@ class FontDownloadSession:
         self._attempt_starts: dict[asyncio.Task[bytes], float] = {}
         self._artifact_downloads: dict[DownloadKey, asyncio.Task[FetchedFile | FetchFailure]] = {}
         self._private_loop: asyncio.AbstractEventLoop | None = None
+        # Rule 3: the private loop's executor, where asyncio runs host lookups; no thread starts
+        # until a lookup is asked
+        self._host_lookups = ThreadPoolExecutor(
+            max_workers=HOST_LOOKUP_THREADS, thread_name_prefix=HOST_LOOKUP_THREAD_PREFIX
+        )
         self._task: asyncio.Task[None] | None = None
         self._on_running_loop = False
         self._finished = False
@@ -247,7 +270,13 @@ class FontDownloadSession:
         if self._closed:
             return
         if not self._on_running_loop:
-            _refuse_a_running_loop()
+            _refuse_a_running_loop(
+                message=(
+                    'a font download session cannot be stepped inside a running event loop '
+                    'before start_on_running_loop(): call start_on_running_loop() there, then '
+                    'step it each tick'
+                )
+            )
         try:
             self._advance(budget_seconds=budget_seconds)
         except BaseException:
@@ -278,17 +307,27 @@ class FontDownloadSession:
         """Cancel what still runs, close the client and the private loop (rule 8); idempotent."""
         if self._closed:
             return
-        self._closed = True
         loop = self._private_loop
         if loop is None:
+            self._closed = True
             if self._task is not None:
                 self._task.cancel()
             return
+        _refuse_a_running_loop(
+            message=(
+                'a font download session that was stepped cannot be closed inside a running '
+                'event loop: close it outside the running event loop'
+            )
+        )
+        self._closed = True
         pending = asyncio.all_tasks(loop)
         for task in pending:
             task.cancel()
         loop.run_until_complete(_finished(tasks=pending))
         loop.run_until_complete(loop.shutdown_asyncgens())
+        # Rule 8: not loop.shutdown_default_executor(), which joins the threads and so would
+        # wait on a hung lookup; the lookup's thread ends on its own when the system gives up
+        self._host_lookups.shutdown(wait=False, cancel_futures=True)
         loop.close()
 
     def _advance(self, *, budget_seconds: float) -> None:
@@ -306,6 +345,7 @@ class FontDownloadSession:
         loop = self._private_loop
         if loop is None:
             loop = self._private_loop = asyncio.new_event_loop()
+            loop.set_default_executor(self._host_lookups)
             self._task = loop.create_task(self._run(), context=self._context)
         budget = max(0.0, budget_seconds)
         now = started = self._now()

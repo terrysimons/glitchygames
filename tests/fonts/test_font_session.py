@@ -12,13 +12,20 @@ import hashlib
 import io
 import logging
 import shutil
+import socket
 import sys
+import threading
+import types
 import zipfile
-from typing import TYPE_CHECKING
+from concurrent.futures import ThreadPoolExecutor
+from typing import TYPE_CHECKING, cast
 
+import httpx2
 import pytest
 
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
+from glitchygames.feature_flags import take_flag_options
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -43,6 +50,7 @@ from glitchygames.fonts.resolver import (
     resolve_font_file,
 )
 from glitchygames.fonts.session import (
+    HOST_LOOKUP_THREAD_PREFIX,
     SOURCE_DEADLINE_SECONDS,
     FetchProgress,
     FontDownloadSession,
@@ -54,8 +62,9 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from pytest_mock import MockerFixture
+    from pytest_mock import MockerFixture, MockType
 
+    from glitchygames.engine.game_engine import GameEngine
     from glitchygames.fonts.catalog import FontSource
 
 CHUNK_SIZE = 1024
@@ -1013,6 +1022,151 @@ def test_stepping_inside_a_running_loop_before_starting_there_is_refused_at_once
     assert clients.clients == []
 
 
+def test_closing_inside_a_running_loop_a_session_stepped_outside_is_refused(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """A private loop exists: closing from inside another running loop is named, not half done."""
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.stall_body(url=url_of(fontsource()))
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(
+        clients=clients,
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+    session.step(budget_seconds=0.0)
+
+    async def close_on_the_running_loop() -> None:
+        with pytest.raises(RuntimeError, match='outside the running event loop'):
+            session.close()
+        await asyncio.sleep(0)
+
+    asyncio.run(close_on_the_running_loop())
+    assert not new_event_loop.spy_return.is_closed()
+    session.close()
+
+    assert new_event_loop.spy_return.is_closed()
+    assert clients.clients[0].is_closed
+
+
+class HungHostLookup:
+    """A ``socket.getaddrinfo`` that never returns until the test releases it.
+
+    It runs where asyncio runs every host lookup, on the loop's default executor thread (the
+    session's own executor), as a system lookup that hangs on a dead DNS server would.
+    """
+
+    def __init__(self) -> None:
+        """Start not entered and not released."""
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, *arguments: object, **keyword_arguments: object) -> list[object]:
+        self.entered.set()
+        self.release.wait()
+        message = 'the test released the hung lookup'
+        raise socket.gaierror(message)
+
+
+@pytest.fixture
+def hung_host_lookup(mocker: MockerFixture) -> Iterator[HungHostLookup]:
+    """Make every host lookup hang until the test ends, then let the lookup threads finish.
+
+    Yields:
+        HungHostLookup: The lookup, to wait for it to be entered.
+    """
+    lookup = HungHostLookup()
+    mocker.patch('socket.getaddrinfo', side_effect=lookup)
+    yield lookup
+    lookup.release.set()
+    for thread in threading.enumerate():
+        if thread.name.startswith(HOST_LOOKUP_THREAD_PREFIX):
+            thread.join()
+
+
+def real_transport_clients() -> FontClient:
+    """Make a font client on httpx2's real transport (its lookup is the hung double)."""
+    return font_client(transport=httpx2.AsyncHTTPTransport())
+
+
+def step_until_the_lookup_hangs(
+    *, session: FontDownloadSession, submitted: MockType, lookup: HungHostLookup
+) -> None:
+    """Step until the host lookup is handed to the executor, then wait until its thread is in it."""
+    for _step in range(STEP_LIMIT):
+        if submitted.call_count:
+            lookup.entered.wait()
+            return
+        session.step(budget_seconds=0.0)
+    pytest.fail(f'no host lookup was handed to the executor after {STEP_LIMIT} steps')
+
+
+def test_close_mid_lookup_returns_at_once_and_shuts_the_executor_down_without_waiting(
+    tmp_path: Path, mocker: MockerFixture, hung_host_lookup: HungHostLookup
+):
+    """A lookup that never ends does not hold ``close``: the executor is let go, not joined."""
+    shutdown_calls: list[tuple[bool, bool]] = []
+    real_shutdown = ThreadPoolExecutor.shutdown
+
+    def shutdown_never_waiting(
+        executor: ThreadPoolExecutor, *, wait: bool = True, cancel_futures: bool = False
+    ) -> None:
+        # Keyword-only: asyncio and the session pass ``wait`` by name
+        shutdown_calls.append((wait, cancel_futures))
+        if wait:
+            message = 'the executor was asked to wait for a lookup that never ends'
+            raise AssertionError(message)
+        real_shutdown(executor, wait=False, cancel_futures=cancel_futures)
+
+    mocker.patch.object(
+        ThreadPoolExecutor, 'shutdown', autospec=True, side_effect=shutdown_never_waiting
+    )
+    submitted = mocker.spy(ThreadPoolExecutor, 'submit')
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    session = FontDownloadSession(
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        client_factory=real_transport_clients,
+        counter=SetCounter(),
+    )
+
+    step_until_the_lookup_hangs(session=session, submitted=submitted, lookup=hung_host_lookup)
+    session.close()
+
+    assert not hung_host_lookup.release.is_set()
+    assert (False, True) in shutdown_calls
+    assert new_event_loop.spy_return.is_closed()
+    assert not session.done
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
+def test_a_hung_lookup_is_left_behind_at_the_deadline_and_the_session_moves_on(
+    tmp_path: Path, mocker: MockerFixture, hung_host_lookup: HungHostLookup
+):
+    """The lookup thread outlives the deadline's cancel; the session still fails the font."""
+    submitted = mocker.spy(ThreadPoolExecutor, 'submit')
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    counter = SetCounter()
+    session = FontDownloadSession(
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        client_factory=real_transport_clients,
+        counter=counter,
+    )
+
+    step_until_the_lookup_hangs(session=session, submitted=submitted, lookup=hung_host_lookup)
+    counter.seconds = SOURCE_DEADLINE_SECONDS
+    step_until_done(session=session)
+
+    (failure,) = session.unavailable
+    assert f'{SOURCE_DEADLINE_SECONDS:g} s' in failure.reasons[0]
+    assert not hung_host_lookup.release.is_set()
+
+
 def test_nothing_missing_makes_no_session(mocker: MockerFixture, tmp_path: Path):
     """No requests: no session, no gate asked, no loop."""
     gate = mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off')
@@ -1042,6 +1196,37 @@ def test_downloads_off_makes_no_session_and_opens_nothing(
     (record,) = [record for record in caplog.records if record.name == 'game.fonts']
     assert record.levelno == logging.INFO
     assert FONT_DOWNLOADS_VARIABLE in record.getMessage()
+
+
+def test_the_browser_never_makes_a_session_and_never_makes_a_client(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+):
+    """Under emscripten the font-downloads flag is unavailable: no session, so no thread."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
+    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', 'emscripten')
+    make_client = mocker.patch('glitchygames.fonts.session.font_client')
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    browser_engine = cast(
+        'GameEngine', types.SimpleNamespace(options={'headless': False}, replay_sources=None)
+    )
+
+    with EngineContext(name='browser game').active():
+        current_context().value(slot=CURRENT_ENGINE_SLOT).engine = browser_engine
+        take_flag_options(options={'font_downloads': True})
+        with caplog.at_level(logging.INFO, logger='game.fonts'):
+            session = prepared_font_session(
+                requests=(font_request(entry=entry, tmp_path=tmp_path),), root=tmp_path
+            )
+
+    assert session is None
+    make_client.assert_not_called()
+    new_event_loop.assert_not_called()
+    (record,) = [record for record in caplog.records if record.name == 'game.fonts']
+    assert 'a browser game carries its fonts in its bundle' in record.getMessage()
 
 
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)

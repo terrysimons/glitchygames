@@ -145,14 +145,14 @@ class _SourceFailedError(Exception):
 
 
 class SourceAbandonedError(_SourceFailedError):
-    """A caller's runner gave a source attempt up (rule 10); the reason names the URL."""
+    """A caller's runner gave a download up (rule 10); the reason names the URL."""
 
 
 async def _attempt_directly(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
-    """Await a source attempt with no runner of the caller's (rule 10).
+    """Await a download with no runner of the caller's (rule 10).
 
     Returns:
-        bytes: The attempt's verified bytes.
+        bytes: The download's verified bytes.
     """
     del url
     return await attempt
@@ -423,7 +423,7 @@ async def fetch_file(
         file: The catalog file.
         client: The session's client (``font_client``).
         progress: Called with each chunk's byte count as it arrives.
-        attempt_source: Runs each source's attempt (rule 10); by default it is just awaited.
+        attempt_source: Runs each download (rule 10); by default it is just awaited.
 
     Returns:
         FetchedFile | FetchFailure: The verified bytes and their source, or every reason.
@@ -462,7 +462,7 @@ async def fetch_artifact(
         artifact: The artifact; its origin must be an https URL.
         client: The session's client (``font_client``).
         progress: Called with each chunk's byte count as it arrives.
-        attempt_source: Runs the attempt (rule 10); by default it is just awaited.
+        attempt_source: Runs the download (rule 10); by default it is just awaited.
 
     Returns:
         FetchedFile | FetchFailure: The verified bytes, or the reason.
