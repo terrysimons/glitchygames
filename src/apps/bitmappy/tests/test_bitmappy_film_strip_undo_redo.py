@@ -62,7 +62,7 @@ def _add_frame(editor: _UndoingEditor) -> None:
 
 def _delete_animation(editor: _UndoingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
-    editor.scene.film_strip_coordinator._delete_animation('strip_2', confirmed=True)
+    editor.scene.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
     editor.settle()
 
 
@@ -302,7 +302,7 @@ def second_animation_painted(tmp_path):
 
 def _delete_the_animation(editor: _PaintingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
-    editor.scene.film_strip_coordinator._delete_animation(editor.animation, confirmed=True)
+    editor.scene.film_strip_coordinator.delete_animation(editor.animation, confirmed=True)
     editor.settle()
 
 

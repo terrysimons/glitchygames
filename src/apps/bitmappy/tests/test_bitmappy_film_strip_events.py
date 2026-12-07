@@ -1,8 +1,5 @@
 """Tests for bitmappy.film_strip_events: clicks, tabs, paste and selection colours."""
 
-import contextlib
-from types import SimpleNamespace
-
 import pygame
 import pytest
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
@@ -17,6 +14,7 @@ from bitmappy.film_strip import FilmStripWidget, FilmTabWidget
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.ui.dialogs import DeleteFrameDialogScene
 
 FRAME_SIZE = 4
 
@@ -83,38 +81,6 @@ def make_film_strip(*, frame_counts: dict[str, int] | None = None) -> FilmStripW
     return film_strip
 
 
-class RecordingCoordinator:
-    """Film strip coordinator stand-in that records the animation operations it is asked for."""
-
-    def __init__(self) -> None:
-        """Start with no recorded operations."""
-        self.deleted_animations: list[str] = []
-        self.frame_deletion_dialogs: list[tuple[str, int]] = []
-
-    def _delete_animation(self, animation_name: str) -> None:
-        """Remember the animation that would be deleted."""
-        self.deleted_animations.append(animation_name)
-
-    def _show_delete_frame_confirmation(self, animation_name: str, frame_index: int) -> None:
-        """Remember the frame whose deletion dialog would open."""
-        self.frame_deletion_dialogs.append((animation_name, frame_index))
-
-
-class CanvasStandIn:
-    """Canvas stand-in with the dimensions and frame display the film strip uses."""
-
-    def __init__(self, *, animated_sprite: AnimatedSprite) -> None:
-        """Remember the sprite and start with nothing shown."""
-        self.animated_sprite = animated_sprite
-        self.pixels_across = FRAME_SIZE
-        self.pixels_tall = FRAME_SIZE
-        self.shown_frames: list[tuple[str, int]] = []
-
-    def show_frame(self, animation_name: str, frame_index: int) -> None:
-        """Remember the frame shown."""
-        self.shown_frames.append((animation_name, frame_index))
-
-
 @pytest.fixture
 def isolated_controller_manager(mocker):
     """Give each test its own MultiControllerManager singleton.
@@ -133,13 +99,15 @@ class TestGetControllerSelectionColor:
     def test_selecting_controller_unknown_to_the_manager_has_no_color(
         self,
         isolated_controller_manager,
+        bitmap_editor,
     ):
         """A controller selecting the frame that the manager does not know gives no colour."""
         film_strip = make_film_strip()
         selection = ControllerSelection(controller_id=7, instance_id=70)
         selection.activate()
         selection.set_selection('idle', 1)
-        film_strip.parent_scene = SimpleNamespace(controller_selections={7: selection})
+        bitmap_editor.controller_selections = {7: selection}
+        film_strip.parent_scene = bitmap_editor
         isolated_controller_manager.controllers[0] = ControllerInfo(
             controller_id=0,
             instance_id=10,
@@ -154,13 +122,15 @@ class TestGetControllerSelectionColor:
     def test_selecting_controller_known_to_the_manager_gives_its_color(
         self,
         isolated_controller_manager,
+        bitmap_editor,
     ):
         """The colour comes from the manager's entry for the selecting controller."""
         film_strip = make_film_strip()
         selection = ControllerSelection(controller_id=1, instance_id=11)
         selection.activate()
         selection.set_selection('idle', 1)
-        film_strip.parent_scene = SimpleNamespace(controller_selections={1: selection})
+        bitmap_editor.controller_selections = {1: selection}
+        film_strip.parent_scene = bitmap_editor
         for controller_id, color in ((0, (255, 0, 0)), (1, (0, 0, 255))):
             isolated_controller_manager.controllers[controller_id] = ControllerInfo(
                 controller_id=controller_id,
@@ -210,18 +180,16 @@ class TestHandleFrameClick:
 class TestHandleDeleteAnimationTabClick:
     """Test FilmStripEventHandler.handle_delete_animation_tab_click."""
 
-    def test_last_animation_is_not_deleted(self):
+    def test_last_animation_is_not_deleted(self, bitmap_editor, tmp_path):
         """The delete tab does nothing when the sprite has only one animation."""
-        film_strip = make_film_strip()
-        coordinator = RecordingCoordinator()
-        film_strip.parent_scene = SimpleNamespace(
-            canvas=CanvasStandIn(animated_sprite=strip_sprite(film_strip)),
-            film_strip_coordinator=coordinator,
-        )
+        open_sprite(editor=bitmap_editor, directory=tmp_path, frame_counts={'idle': 2})
+        film_strip = bitmap_editor.film_strips['idle']
+        bitmap_editor.next_scene = None
 
         film_strip.event_handler.handle_delete_animation_tab_click()
 
-        assert coordinator.deleted_animations == []
+        assert list(bitmap_editor.canvas.animated_sprite.animations) == ['idle']
+        assert bitmap_editor.next_scene is None
 
 
 def make_tab(*, insertion_type: str, target_frame_index: int) -> FilmTabWidget:
@@ -286,11 +254,11 @@ class TestInsertFrameAtTab:
 
         assert len(strip_sprite(film_strip).animations['idle']) == 2
 
-    def test_a_strip_on_an_animation_the_sprite_lacks_gets_no_frame(self):
+    def test_a_strip_on_an_animation_the_sprite_lacks_gets_no_frame(self, bitmap_editor):
         """A strip showing an animation the sprite does not have inserts nothing."""
         film_strip = make_film_strip()
         film_strip.current_animation = 'missing'
-        film_strip.parent_scene = SimpleNamespace(selection_not_recorded=contextlib.nullcontext)
+        film_strip.parent_scene = bitmap_editor
 
         film_strip.event_handler.insert_frame_at_tab(
             make_tab(insertion_type='before', target_frame_index=0),
@@ -337,14 +305,15 @@ class TestHandleRemovalButtonClick:
 
         assert len(strip_sprite(film_strip).animations['idle']) == 2
 
-    def test_click_with_a_parent_scene_opens_the_frame_deletion_dialog(self):
+    def test_click_with_a_parent_scene_opens_the_frame_deletion_dialog(self, bitmap_editor):
         """A valid removal button click asks the scene's coordinator to confirm the deletion."""
         film_strip = make_film_strip()
-        coordinator = RecordingCoordinator()
-        film_strip.parent_scene = SimpleNamespace(film_strip_coordinator=coordinator)
+        film_strip.parent_scene = bitmap_editor
         button_rect = pygame.Rect(10, 10, 8, 8)
         film_strip.removal_button_layouts = {('idle', 1): button_rect}
 
         assert film_strip.event_handler.handle_removal_button_click(button_rect.center) is True
 
-        assert coordinator.frame_deletion_dialogs == [('idle', 1)]
+        dialog = bitmap_editor.next_scene
+        assert isinstance(dialog, DeleteFrameDialogScene)
+        assert (dialog.animation_name, dialog.frame_index) == ('idle', 1)

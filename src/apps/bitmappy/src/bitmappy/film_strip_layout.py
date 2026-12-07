@@ -665,8 +665,9 @@ class FilmStripLayout:  # ruff: ignore[too-many-public-methods]
         # Show delete button if there's more than one animation
         # (to prevent deleting the last strip)
         # (frames is never empty here: an empty animation returned above)
-        if self.has_valid_canvas_sprite():
-            animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
+        parent_scene = self.widget.parent_scene
+        if parent_scene is not None:
+            animations = list(parent_scene.canvas.animated_sprite.animations.keys())
             if len(animations) > 1:
                 # Calculate center x position of the film strip
                 center_x = self.widget.rect.width // 2

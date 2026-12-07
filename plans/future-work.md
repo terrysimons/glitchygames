@@ -2854,7 +2854,7 @@ and its `hasattr` is a fair check on a third-party object. Bitmappy's 12 are don
 `ai_manager`, `animated_canvas`, `film_strip_coordinator` and `sprite_inspection` read the public
 `animation_data` plainly (`sprite_inspection` checks `isinstance` instead; `SpriteFrame` always has
 `image` and `duration`). The 3 in `ai_worker._extract_response_content` read the local service's own
-`ChatResponse` (`glitchygames/ai/local_service.py`): choices are validated into `ChatChoice`, so a
+`ChatResponse` (`src/glitchygames/ai/local_service.py`): choices are validated into `ChatChoice`, so a
 missing message or content gives the same handled error with no probe; the retry decorator now keeps
 its callee's return type. Tests build responses from that contract, not from fakes lacking attributes.
 The sweep of Bitmappy's own `hasattr` calls (334 on 2026-12-06, none suppressed) runs in three
@@ -2864,17 +2864,22 @@ batches. **Batch 1, the film strip, done** (2026-12-06): its 162 calls are gone 
 `getattr` lookups of the same state beside them. The editor sets everything the coordinator reads
 before its first call, so those read plainly; the strip's `parent_scene`, `parent_canvas` and
 `film_strip_sprite` are declared None until the coordinator connects the strip (`parent_canvas` and
-`film_strip_sprite` now typed), and readers test `is not None`. Two probes guarded code that never
+`film_strip_sprite` typed), and readers test `is not None`. The strip's `parent_scene` is typed
+as the editor (option A, the owner's call, 2026-12-06): `EditorContext | None`, the protocol the
+coordinator itself holds the editor as (it gained `on_animation_rename`), and the coordinator
+methods the strip calls through it are public (`add_new_animation`, `delete_animation`,
+`create_blank_frame`, `show_delete_frame_confirmation`), so a misspelled name there is a
+type-checker error. Two probes guarded code that never
 ran: the strip's layout resized and dirtied `parent_canvas.film_strip_sprite`, which the canvas never
 has (the coordinator sizes the strip's sprite itself), so that code is gone. Tests that deleted
 editor attributes to reach the probes now drive the real editor through the behavior around them;
 `TestSweptModulesProbeNoAttributes` keeps swept modules free of `hasattr` (each batch adds its
 modules). To do: Batch 2 (`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20,
 `controllers/canvas_operations` 7, `editor_setup` 1; `animated_canvas` ~439-452 and ~1783 among
-them), Batch 3 (the rest, 50, and about 20 private `_animations` reads under `reportPrivateUsage`),
-and typing the strip's `parent_scene` (still `Any`): typed as the editor it exposes five calls to
-the coordinator's protected methods (`_add_new_animation`, `_delete_animation`, `_create_blank_frame`,
-`_show_delete_frame_confirmation`, and the sprite's `_slider_manager`), which want public names. The
+them), and Batch 3 (the rest, 50, and about 20 private `_animations` reads under
+`reportPrivateUsage`). For the owner: `FilmStripSprite` reads the editor's private `_slider_manager`
+(a plain field, no property) under its existing suppression, and its `parent_scene`
+(`BitmapEditorScene | None`) is assigned the coordinator's `EditorContext` under another. The
 record below is the to-do as it stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing

@@ -114,7 +114,7 @@ def _frame_rebuilt_from(frame_data: Mapping[str, Any]) -> SpriteFrame:
 
     from glitchygames.sprites.animated import SpriteFrame
 
-    # SRCALPHA like the editor's own frames (FilmStripCoordinator._create_blank_frame), so
+    # SRCALPHA like the editor's own frames (FilmStripCoordinator.create_blank_frame), so
     # restored pixels keep their alpha
     surface = pygame.Surface((frame_data['width'], frame_data['height']), pygame.SRCALPHA)
     # Only an explicit frame hitbox is recorded; None keeps the hitbox fallback

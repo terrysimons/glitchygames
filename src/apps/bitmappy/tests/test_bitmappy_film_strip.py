@@ -2,7 +2,6 @@
 
 import contextlib
 import math
-from types import SimpleNamespace
 
 import pygame
 import pytest
@@ -28,6 +27,7 @@ from glitchygames.sprites.animated import (
     AnimatedSprite,
     SpriteFrame,
 )
+from glitchygames.ui.dialogs import DeleteFrameDialogScene
 
 # Constants for test values - from test_tools_film_strip.py (smaller widget)
 FUNC_WIDGET_X = 10
@@ -1433,7 +1433,7 @@ class TestFilmStripHandleRemovalButtonClick:
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         assert widget._handle_removal_button_click((10, 10)) is False
 
-    def test_handle_removal_button_click_hit(self, mocker):
+    def test_handle_removal_button_click_hit(self, bitmap_editor):
         """Test _handle_removal_button_click returns True when button is hit."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
@@ -1447,13 +1447,14 @@ class TestFilmStripHandleRemovalButtonClick:
         )
         widget.set_animated_sprite(sprite)
         widget.removal_button_layouts = {('idle', 0): pygame.Rect(5, 20, 11, 30)}
-        film_strip_coordinator = mocker.Mock()
-        # Only the coordinator has the confirmation (BUGS.md #90): a stand-in scene with
-        # nothing but the coordinator fails if the widget asks the scene itself
-        widget.parent_scene = SimpleNamespace(film_strip_coordinator=film_strip_coordinator)
+        # Only the coordinator has the confirmation (BUGS.md #90): the real editor's coordinator
+        # opens the dialog as the editor's next scene
+        widget.parent_scene = bitmap_editor
         result = widget._handle_removal_button_click((10, 30))
         assert result is True
-        film_strip_coordinator._show_delete_frame_confirmation.assert_called_once_with('idle', 0)
+        dialog = bitmap_editor.next_scene
+        assert isinstance(dialog, DeleteFrameDialogScene)
+        assert (dialog.animation_name, dialog.frame_index) == ('idle', 0)
 
 
 class TestFilmStripGetTotalWidth:
@@ -2242,7 +2243,7 @@ class TestHandleRemovalButtonClick:
         widget.parent_scene = mock_parent
         result = widget._handle_removal_button_click((15, 50))
         assert result is True
-        mock_parent.film_strip_coordinator._show_delete_frame_confirmation.assert_called_once_with(
+        mock_parent.film_strip_coordinator.show_delete_frame_confirmation.assert_called_once_with(
             'idle', 1
         )
 
@@ -3243,7 +3244,7 @@ class TestFilmStripHandleAddDeleteAnimationTab:
         widget.parent_scene.canvas.animated_sprite = sprite
 
         widget._handle_add_animation_tab_click()
-        widget.parent_scene.film_strip_coordinator._add_new_animation.assert_called_once_with(
+        widget.parent_scene.film_strip_coordinator.add_new_animation.assert_called_once_with(
             insert_after_index=0,
         )
 
@@ -3262,7 +3263,7 @@ class TestFilmStripHandleAddDeleteAnimationTab:
         widget.parent_scene.canvas.animated_sprite = sprite
 
         widget._handle_add_animation_tab_click()
-        widget.parent_scene.film_strip_coordinator._add_new_animation.assert_called_once_with()
+        widget.parent_scene.film_strip_coordinator.add_new_animation.assert_called_once_with()
 
     def test_handle_delete_animation_no_parent(self):
         """Test _handle_delete_animation_tab_click without parent scene (line 2732)."""
@@ -3294,7 +3295,7 @@ class TestFilmStripHandleAddDeleteAnimationTab:
         widget.parent_scene.canvas.animated_sprite = sprite
 
         widget._handle_delete_animation_tab_click()
-        widget.parent_scene.film_strip_coordinator._delete_animation.assert_called_once_with('idle')
+        widget.parent_scene.film_strip_coordinator.delete_animation.assert_called_once_with('idle')
 
 
 class TestFilmStripHandleRemovalButton:
@@ -3316,7 +3317,7 @@ class TestFilmStripHandleRemovalButton:
 
         result = widget._handle_removal_button_click((15, 25))
         assert result is True
-        widget.parent_scene.film_strip_coordinator._show_delete_frame_confirmation.assert_called_once_with(
+        widget.parent_scene.film_strip_coordinator.show_delete_frame_confirmation.assert_called_once_with(
             'idle', 0
         )
 

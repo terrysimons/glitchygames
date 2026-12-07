@@ -490,12 +490,12 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
         try:
             current_index = animations.index(current_animation)
-            self.widget.parent_scene.film_strip_coordinator._add_new_animation(
+            self.widget.parent_scene.film_strip_coordinator.add_new_animation(
                 insert_after_index=current_index,
             )
         except ValueError:
             # Fallback to end if current animation not found
-            self.widget.parent_scene.film_strip_coordinator._add_new_animation()
+            self.widget.parent_scene.film_strip_coordinator.add_new_animation()
 
     def handle_delete_animation_tab_click(self) -> None:
         """Handle click on the delete-animation tab."""
@@ -504,7 +504,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         current_animation = self.widget.current_animation
         animations = list(self.widget.parent_scene.canvas.animated_sprite.animations.keys())
         if len(animations) > 1:
-            self.widget.parent_scene.film_strip_coordinator._delete_animation(current_animation)
+            self.widget.parent_scene.film_strip_coordinator.delete_animation(current_animation)
 
     def handle_tab_hover(self, pos: tuple[int, int]) -> bool:
         """Handle mouse hover over film tabs.
@@ -579,7 +579,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
         frame_height = parent_scene.canvas.pixels_tall
 
         # Use the shared helper to create a blank frame with proper SRCALPHA support
-        new_frame = parent_scene.film_strip_coordinator._create_blank_frame(
+        new_frame = parent_scene.film_strip_coordinator.create_blank_frame(
             frame_width, frame_height, duration=0.5
         )
 
@@ -712,7 +712,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                     # Show confirmation dialog instead of directly removing. The dialog
                     # belongs to the scene's film strip coordinator, not the scene (BUGS.md #90)
                     if self.widget.parent_scene is not None:
-                        self.widget.parent_scene.film_strip_coordinator._show_delete_frame_confirmation(
+                        self.widget.parent_scene.film_strip_coordinator.show_delete_frame_confirmation(
                             anim_name, frame_idx
                         )
                     return True

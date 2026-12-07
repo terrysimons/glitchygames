@@ -393,7 +393,7 @@ class TestUpdateScrollArrows:
 
 
 class TestAddNewAnimation:
-    """_add_new_animation adds a blank strip and selects it."""
+    """add_new_animation adds a blank strip and selects it."""
 
     def test_the_new_animation_has_one_transparent_frame_of_the_canvas_size(
         self, bitmap_editor, tmp_path
@@ -401,7 +401,7 @@ class TestAddNewAnimation:
         """The added animation's one frame is the canvas's size, every pixel the key."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
 
-        coordinator._add_new_animation()
+        coordinator.add_new_animation()
 
         (new_frame,) = bitmap_editor.canvas.animated_sprite.animation_data['strip_2']
         canvas_size = (bitmap_editor.canvas.pixels_across, bitmap_editor.canvas.pixels_tall)
@@ -412,7 +412,7 @@ class TestAddNewAnimation:
         """A new strip is added at the end, selected, scrolled to and undoable."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-        coordinator._add_new_animation()
+        coordinator.add_new_animation()
 
         animations = bitmap_editor.canvas.animated_sprite.animation_data
         assert list(animations) == ['idle', 'walk', 'strip_3']
@@ -430,7 +430,7 @@ class TestAddNewAnimation:
         """After an add, the undo manager's current frame is the new animation's frame 0."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-        coordinator._add_new_animation()
+        coordinator.add_new_animation()
 
         assert _animation_names(bitmap_editor) == ['idle', 'walk', 'strip_3']
         assert bitmap_editor.undo_redo_manager.current_frame == ('strip_3', 0)
@@ -440,7 +440,7 @@ class TestAddNewAnimation:
         """insert_after_index=0 puts the new strip second."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-        coordinator._add_new_animation(insert_after_index=0)
+        coordinator.add_new_animation(insert_after_index=0)
 
         assert _animation_names(bitmap_editor) == ['idle', 'strip_3', 'walk']
 
@@ -448,7 +448,7 @@ class TestAddNewAnimation:
         """An index past the last animation appends the new strip."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
 
-        coordinator._add_new_animation(insert_after_index=5)
+        coordinator.add_new_animation(insert_after_index=5)
 
         assert _animation_names(bitmap_editor) == ['idle', 'strip_2']
         assert bitmap_editor.selected_animation == 'strip_2'
@@ -460,7 +460,7 @@ class TestAddNewAnimation:
 
 
 class TestDeleteAnimation:
-    """_delete_animation removes an animation once confirmed."""
+    """delete_animation removes an animation once confirmed."""
 
     def test_unknown_animation_deletes_nothing(self, bitmap_editor, tmp_path):
         """A confirmed delete of an animation the sprite does not have changes nothing."""
@@ -468,7 +468,7 @@ class TestDeleteAnimation:
         selected_before = bitmap_editor.selected_animation
         undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        coordinator._delete_animation('missing', confirmed=True)
+        coordinator.delete_animation('missing', confirmed=True)
 
         assert bitmap_editor.selected_animation == selected_before
         assert list(bitmap_editor.film_strips) == ['idle', 'walk']
@@ -483,7 +483,7 @@ class TestDeleteAnimation:
         """The only animation cannot be deleted."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1})
 
-        coordinator._delete_animation('idle', confirmed=True)
+        coordinator.delete_animation('idle', confirmed=True)
 
         assert _animation_names(bitmap_editor) == ['idle']
 
@@ -491,7 +491,7 @@ class TestDeleteAnimation:
         """A confirmed delete of a missing animation changes nothing."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-        coordinator._delete_animation('missing', confirmed=True)
+        coordinator.delete_animation('missing', confirmed=True)
 
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
 
@@ -499,7 +499,7 @@ class TestDeleteAnimation:
         """Without confirmation the dialog for that animation opens and nothing is deleted yet."""
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-        coordinator._delete_animation('walk')
+        coordinator.delete_animation('walk')
 
         dialog = bitmap_editor.next_scene
         assert isinstance(dialog, DeleteAnimationDialogScene)
@@ -514,7 +514,7 @@ class TestDeleteAnimation:
         bitmap_editor.selected_animation = 'walk'
         bitmap_editor.selected_frame = 2
 
-        coordinator._delete_animation('walk', confirmed=True)
+        coordinator.delete_animation('walk', confirmed=True)
 
         assert _animation_names(bitmap_editor) == ['idle']
         assert bitmap_editor.selected_animation == 'idle'
@@ -532,7 +532,7 @@ class TestDeleteAnimation:
         coordinator = _open(bitmap_editor, tmp_path, {'idle': 2, 'walk': 1})
         bitmap_editor.selected_frame = 0
 
-        coordinator._delete_animation('idle', confirmed=True)
+        coordinator.delete_animation('idle', confirmed=True)
 
         assert _animation_names(bitmap_editor) == ['walk']
         assert bitmap_editor.selected_animation == 'walk'
@@ -563,7 +563,7 @@ def test_delete_animation_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp
     """An unconfirmed delete on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
 
-    coordinator._delete_animation('walk')
+    coordinator.delete_animation('walk')
 
     assert isinstance(bitmap_editor.next_scene, DeleteAnimationDialogScene)
     assert _animation_names(bitmap_editor) == ['idle', 'walk']
@@ -573,7 +573,7 @@ def test_delete_frame_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_pat
     """Asking to delete a frame on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
 
-    coordinator._show_delete_frame_confirmation('walk', 1)
+    coordinator.show_delete_frame_confirmation('walk', 1)
 
     assert isinstance(bitmap_editor.next_scene, DeleteFrameDialogScene)
     assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
@@ -648,7 +648,7 @@ class TestDeleteFrameConfirmation:
         """
         coordinator = _open(editor, tmp_path, {'walk': 2})
 
-        coordinator._show_delete_frame_confirmation('walk', 1)
+        coordinator.show_delete_frame_confirmation('walk', 1)
 
         dialog = editor.next_scene
         assert isinstance(dialog, DeleteFrameDialogScene)

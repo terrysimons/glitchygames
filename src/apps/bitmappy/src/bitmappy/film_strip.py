@@ -20,6 +20,7 @@ import pygame
 if TYPE_CHECKING:
     from bitmappy.editor import AnimatedCanvasSprite
     from bitmappy.film_strip_sprite import FilmStripSprite
+    from bitmappy.protocols import EditorContext
     from glitchygames.events.base import KeyEvent
     from glitchygames.sprites import AnimatedSprite, SpriteFrame
 
@@ -161,9 +162,7 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
         # External references: None until the film strip coordinator connects the strip
         # (set_parent_canvas, parent_scene, film_strip_sprite); a standalone strip has none
         self.parent_canvas: AnimatedCanvasSprite | None = None
-        # The editor (an EditorContext) or None; typed Any for now: the strip calls the
-        # coordinator's protected methods through it (plans/future-work.md, Bitmappy hasattr)
-        self.parent_scene: Any = None
+        self.parent_scene: EditorContext | None = None
         self.film_strip_sprite: FilmStripSprite | None = None
 
         # Create composition delegates

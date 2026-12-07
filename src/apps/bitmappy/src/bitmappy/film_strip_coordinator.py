@@ -57,7 +57,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self._preserved_controller_selections: dict[int, Any] | None = None
         self.selected_strip: FilmStripWidget | None = None
 
-    def _create_blank_frame(self, width: int, height: int, duration: float = 0.5) -> SpriteFrame:
+    def create_blank_frame(self, width: int, height: int, duration: float = 0.5) -> SpriteFrame:
         """Create a blank frame, every pixel transparent, with proper alpha support.
 
         This is the canonical method for creating blank frames to ensure consistency
@@ -444,7 +444,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             strip_number += 1
         return f'strip_{strip_number}'
 
-    def _add_new_animation(self, insert_after_index: int | None = None) -> None:
+    def add_new_animation(self, insert_after_index: int | None = None) -> None:
         """Add a new animation (film strip), select its first frame and scroll to it.
 
         One undo step: selecting the new animation is part of adding it, not a step of its own.
@@ -457,7 +457,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self._add_and_select_new_animation(insert_after_index)
 
     def _add_and_select_new_animation(self, insert_after_index: int | None) -> None:
-        """Add a new animation and select it (``_add_new_animation`` makes it one undo step).
+        """Add a new animation and select it (``add_new_animation`` makes it one undo step).
 
         Args:
             insert_after_index: Index to insert the new strip after (None for end)
@@ -475,7 +475,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         pixels_tall = self.editor.canvas.pixels_tall
 
         # Use the shared helper to create a blank frame with proper SRCALPHA support
-        animated_frame = self._create_blank_frame(pixels_across, pixels_tall, duration=1.0)
+        animated_frame = self.create_blank_frame(pixels_across, pixels_tall, duration=1.0)
 
         # Insert the new animation at the specified position
         if insert_after_index is not None:
@@ -569,7 +569,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             'BitmapEditorScene: Selecting frame 0 of newly created animation'
             f" '{new_animation_name}'",
         )
-        # Not an undo step of its own (_add_new_animation pauses recording)
+        # Not an undo step of its own (add_new_animation pauses recording)
         self.editor.canvas.show_frame(new_animation_name, 0)
 
         # Update the undo/redo manager with the current frame for frame-specific operations
@@ -624,7 +624,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Force the canvas to redraw with the new frame
         self.editor.canvas.request_redraw()
 
-    def _delete_animation(self, animation_name: str, *, confirmed: bool = False) -> None:
+    def delete_animation(self, animation_name: str, *, confirmed: bool = False) -> None:
         """Delete an animation (film strip), and select a frame of one that remains.
 
         One undo step: the selection is part of the delete, not a step of its own.
@@ -638,7 +638,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self._delete_animation_and_select(animation_name, confirmed=confirmed)
 
     def _delete_animation_and_select(self, animation_name: str, *, confirmed: bool) -> None:
-        """Delete an animation and select another (``_delete_animation`` makes it one step).
+        """Delete an animation and select another (``delete_animation`` makes it one step).
 
         Args:
             animation_name: The name of the animation to delete
@@ -676,7 +676,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Switch to the first remaining animation and select the previous frame (one always
         # remains: the last animation is never deleted, see the check above)
-        # The selection is part of the delete (_delete_animation): one undo step brings the
+        # The selection is part of the delete (delete_animation): one undo step brings the
         # animation back
         remaining_animations = list(self.editor.canvas.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
         self._select_animation_after_deletion(remaining_animations, animation_name)
@@ -798,7 +798,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Create confirmation callback that deletes the animation
         def on_confirm() -> None:
             self.log.info('User confirmed deletion of animation: %s', animation_name)
-            self._delete_animation(animation_name, confirmed=True)
+            self.delete_animation(animation_name, confirmed=True)
 
         # Create cancel callback that resets tab states
         def on_cancel() -> None:
@@ -825,7 +825,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # raised AttributeError, so no unconfirmed delete ever opened its dialog)
         self.editor.next_scene = confirmation_scene
 
-    def _show_delete_frame_confirmation(self, animation_name: str, frame_index: int) -> None:
+    def show_delete_frame_confirmation(self, animation_name: str, frame_index: int) -> None:
         """Show confirmation dialog before deleting a frame.
 
         Args:

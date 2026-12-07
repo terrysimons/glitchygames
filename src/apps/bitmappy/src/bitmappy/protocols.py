@@ -198,6 +198,10 @@ class EditorContext(Protocol):
         """Handle a frame selection event from a film strip widget."""
         ...
 
+    def on_animation_rename(self, old_name: str, new_name: str) -> None:
+        """Rename an animation, as a film strip's rename editing asks."""
+        ...
+
     def update_film_strip_selection_state(self) -> None:
         """Synchronize film strip selection highlights with current state."""
         ...

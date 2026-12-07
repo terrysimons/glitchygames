@@ -3868,7 +3868,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         """
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
         bitmap_editor.canvas.on_load_file_event(first_sprite)
-        bitmap_editor.film_strip_coordinator._add_new_animation()
+        bitmap_editor.film_strip_coordinator.add_new_animation()
         assert 'strip_3' in bitmap_editor.canvas.animated_sprite.animations
         second_sprite = tmp_path / 'second.toml'
         second_sprite.write_text(
