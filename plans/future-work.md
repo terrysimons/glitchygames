@@ -2932,6 +2932,12 @@ first:**
 - Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
   draws those characters with another face, chosen by script (sub-plan 5, where the first faces
   for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
+- How a browser player overrides a missing font (noted 2026-12-06, no plan yet): sub-plan 3's
+  `--missing-fonts fallback` is a command-line option, and the browser build has no command line;
+  unless the page passes options another way (its address, a button on the error screen), a browser
+  player whose font download fails only gets the error. Browser downloads can fail where the
+  desktop's don't (a host that does not let web pages read its files: GitHub releases may not).
+  Decide before sub-plan 3's Task 17 (the browser downloads) is built.
 - A credits or about screen in the wrapper that shows players the font credits their license
   requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
