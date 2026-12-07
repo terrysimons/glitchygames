@@ -50,10 +50,13 @@ the tests all call these functions, so they never disagree. Results are frozen p
    already replaces a damaged copy from the bundled file (rule 3), and a fill or the loader fetches
    a damaged fetched one again.
 9. ``clear`` removes cache files only: those of the faces named (case-insensitive), or every
-   cache file, and then each folder the removal left empty (a face's ``artifacts`` folder, its
-   face folder, the ``fonts`` folder), never the root and never a folder still holding anything.
-   A face is one face for every game (the cache is keyed on face id and hash), so a game's clear
-   names its own faces and leaves other games' faces alone. No clear forgets the player's
+   cache file, but never a face in ``keep_font_ids``, and then each folder the removal left empty
+   (a face's ``artifacts`` folder, its face folder, the ``fonts`` folder), never the root and
+   never a folder still holding anything. A face is one face for every game (the cache is keyed
+   on face id and hash), and this API knows no games: a face two games declare is removed by a
+   clear that names it. So a caller clearing one game's faces names in ``keep_font_ids`` every
+   face it must keep (the other games' declared faces, the engine's core faces); then the other
+   games' faces stay. No clear forgets the player's
    remembered consent (``<root>/fonts/font-consent.toml``, glitchygames/fonts/loader.py rule 2):
    it is the player's answer, not a copy of anything a fill could fetch again, and forgetting it
    would ask about a face the player declined for good on the next launch; it is not of a cache
@@ -64,9 +67,14 @@ the tests all call these functions, so they never disagree. Results are frozen p
    of an id; later ones are the same face): a valid cached file whose fetched artifacts are all
    verified is counted as already kept, not fetched again (so a fill is idempotent); a file with
    a bundled source (the core faces, until they download on demand) is copied into the cache
-   (``ensure_cached``); the rest are fetched, license artifacts included, by one
-   ``session.FontDownloadSession`` run to completion with ``asyncio.run`` (a tool has no frames;
-   the session's own deadlines hold, checked every ``FILL_DEADLINE_CHECK_SECONDS``). A
+   (the copy ``ensure_cached`` makes); a copy that cannot be written or does not verify fails
+   the face with that reason, and nothing is downloaded for it. The rest (a copied face whose
+   fetched artifacts are missing included: the session then downloads those only, session rule
+   2) are fetched by one ``session.FontDownloadSession`` run to completion on its own private
+   loop: a tool has no frames, so the fill steps it ``FILL_STEP_SECONDS`` at a time and sleeps
+   ``FILL_PAUSE_SECONDS`` between steps through ``clock.raw_sleep`` (the session's deadlines
+   read ``clock.raw_counter_seconds``; nothing here reads or waits on time any other way), and
+   closes it when done (its host-lookup threads are let go without waiting, session rule 8). A
    fetch-only face (its license forbids our redistributing it) is fetched only when its id is in
    ``accepted_terms``, the operator's yes; otherwise it is listed in ``terms_not_accepted`` and
    nothing is asked of any host for it. Only ``GLITCHYGAMES_FONT_DOWNLOADS=never`` stops a fill
@@ -79,7 +87,6 @@ the tests all call these functions, so they never disagree. Results are frozen p
 
 from __future__ import annotations
 
-import asyncio
 import contextlib
 import hashlib
 import logging
@@ -92,6 +99,7 @@ from typing import TYPE_CHECKING, Final, get_args
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames import clock
 from glitchygames.fonts.catalog import FONT_ID_PATTERN, FontFormat
 from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
@@ -101,7 +109,6 @@ if TYPE_CHECKING:
     from glitchygames.fonts.catalog import FontCatalog, FontEntry, FontFile
     from glitchygames.fonts.fetch import FetchFailure, FontClient
     from glitchygames.fonts.resolver import FontRequest
-    from glitchygames.fonts.session import FontDownloadSession
 
 log: logging.Logger = logging.getLogger('game.fonts')
 
@@ -122,9 +129,11 @@ FORMAT_BY_SUFFIX: Final[Mapping[str, FontFormat]] = MappingProxyType({
 ARTIFACT_FILE_NAME: Final[re.Pattern[str]] = re.compile(rf'[0-9a-f]{{{HASH_PREFIX_LENGTH}}}-.+')
 # A pin a file is compared with: its SHA-256, and its size in bytes or None for the hash only
 type ContentPin = tuple[str, int | None]
-# Rule 10: how often a fill's session has its download deadlines enforced; they are a minute
-# long, so a check every few frames' worth of time ends a stalled download on time
-FILL_DEADLINE_CHECK_SECONDS: Final[float] = 0.05
+# Rule 10: a fill's pass over its session, in the loader's proportions (a step of a few
+# milliseconds in a 1/60 s frame): the session reads its sockets only while it steps, so a pass
+# is a short step and then a sleep, never a spin
+FILL_STEP_SECONDS: Final[float] = 0.004
+FILL_PAUSE_SECONDS: Final[float] = 0.012
 
 
 class CorruptBundledFontError(ValueError):
@@ -426,17 +435,30 @@ def ensure_cached(
     content = _verified_bundled_content(bundled=bundled, file=file)
     if cached is None:
         return bundled
-    try:
-        _write_atomically(destination=cached, content=content)
-    except OSError as error:
-        log.warning('Font cache %s is not writable (%s); using the bundled file', root, error)
-        return bundled
-    if not _is_valid_copy(path=cached, file=file):
+    problem = _copy_problem(cached=cached, content=content, file=file)
+    if problem is not None:
         log.warning(
-            'Cached font %s does not match its SHA-256 after writing; using %s', cached, bundled
+            'Font %r is not cached (%s); using the bundled file %s', entry.id, problem, bundled
         )
         return bundled
     return cached
+
+
+def _copy_problem(*, cached: Path, content: bytes, file: FontFile) -> str | None:
+    """Write a verified bundled file's copy into the cache, then check it (rules 3 and 4).
+
+    The one copy a lookup (``ensure_cached``) and a fill (rule 10) make.
+
+    Returns:
+        str | None: None when the cached copy is valid, else why it is not.
+    """
+    try:
+        _write_atomically(destination=cached, content=content)
+    except OSError as error:
+        return f'the font cache folder {cached.parent} is not writable: {error}'
+    if not _is_valid_copy(path=cached, file=file):
+        return f'the cached copy {cached} does not match its SHA-256 after writing'
+    return None
 
 
 class CachedFontFile(BaseModel):
@@ -708,14 +730,22 @@ def verify(*, root: Path | str, catalogs: Iterable[FontCatalog]) -> FontVerifyRe
     return FontVerifyReport(checked=checked, damaged=tuple(damaged), uncataloged=tuple(uncataloged))
 
 
-def clear(*, root: Path | str, font_ids: Iterable[str] | None = None) -> FontClearReport:
-    """Remove cache files: those of some faces, or every one (rule 9).
+def clear(
+    *,
+    root: Path | str,
+    font_ids: Iterable[str] | None = None,
+    keep_font_ids: Iterable[str] = (),
+) -> FontClearReport:
+    """Remove cache files: those of some faces, or every one, but the faces kept (rule 9).
 
     The remembered consent stays (rule 9 says why), and so does every file of no cache shape.
+    This API knows no games: a caller clearing one game's faces names the faces other games
+    share in ``keep_font_ids``.
 
     Args:
         root: The cache root, a path or its text.
         font_ids: The faces whose files go (case-insensitive); None for every cache file.
+        keep_font_ids: Faces never removed, even when named (case-insensitive).
 
     Returns:
         What was removed.
@@ -724,11 +754,12 @@ def clear(*, root: Path | str, font_ids: Iterable[str] | None = None) -> FontCle
 
     root = Path(root)
     wanted = None if font_ids is None else {font_id.lower() for font_id in font_ids}
+    kept = {font_id.lower() for font_id in keep_font_ids}
     listed = inventory(root=root, catalogs=())
     chosen = [
         item
         for item in (*listed.files, *listed.artifacts)
-        if wanted is None or item.font_id in wanted
+        if (wanted is None or item.font_id in wanted) and item.font_id not in kept
     ]
     for item in chosen:
         item.path.unlink(missing_ok=True)
@@ -794,6 +825,9 @@ def fill(
 
     Raises:
         FontDownloadsDisabledError: ``GLITCHYGAMES_FONT_DOWNLOADS`` is ``never``.
+
+    A disabled cache (``root`` None) raises ``FontCacheDisabledError`` (``require_cache_root``),
+    before anything is copied or any client is made.
     """
     from glitchygames.fonts.downloads import (
         FontDownloadsDisabledError,
@@ -819,20 +853,16 @@ def fill(
         if _is_kept(root=cache_root, request=request):
             already_kept.append(font_id)
             continue
-        if request.catalog.bundled_path(file=request.file) is not None:
-            try:
-                ensure_cached(
-                    catalog=request.catalog,
-                    entry=request.entry,
-                    file=request.file,
-                    root=cache_root,
-                )
-            except CorruptBundledFontError as error:
-                reasons_by_font[font_id] = [str(error)]
+        bundled = request.catalog.bundled_path(file=request.file)
+        if bundled is not None:
+            problem = _bundled_copy_problem(root=cache_root, request=request, bundled=bundled)
+            if problem is not None:
+                reasons_by_font[font_id] = [problem]
                 continue
             if _is_kept(root=cache_root, request=request):
                 copied.append(font_id)
                 continue
+            # The file is in the cache now: the session downloads the missing artifacts only
         if request.entry.fetch_only and font_id not in accepted_terms:
             terms_not_accepted.append(font_id)
             continue
@@ -855,10 +885,29 @@ def fill(
     )
 
 
+def _bundled_copy_problem(*, root: Path, request: FontRequest, bundled: Path) -> str | None:
+    """Copy a request's bundled file into the cache unless a valid copy is there (rule 10).
+
+    Returns:
+        str | None: None when the cached file is valid, else why it could not be copied.
+    """
+    cached = cached_font_path(root=root, entry=request.entry, file=request.file)
+    if _is_valid_copy(path=cached, file=request.file):
+        return None
+    try:
+        content = _verified_bundled_content(bundled=bundled, file=request.file)
+    except CorruptBundledFontError as error:
+        return str(error)
+    problem = _copy_problem(cached=cached, content=content, file=request.file)
+    return None if problem is None else f'could not be copied into the font cache: {problem}'
+
+
 def _fetch_failures(
     *, root: Path, requests: Sequence[FontRequest], client_factory: Callable[[], FontClient]
 ) -> tuple[FetchFailure, ...]:
     """Fetch the requests with one session run to completion; no session when there are none.
+
+    The session runs on its own private loop, stepped and paced as rule 10 says.
 
     Returns:
         Every download that failed, or face that could not be stored.
@@ -868,16 +917,12 @@ def _fetch_failures(
     if not requests:
         return ()
     session = FontDownloadSession(requests=requests, root=root, client_factory=client_factory)
-    asyncio.run(_run_to_completion(session=session))
-    return session.unavailable
-
-
-async def _run_to_completion(*, session: FontDownloadSession) -> None:
-    """Run a session on this loop until it is done, enforcing its deadlines as it goes (rule 10)."""
-    session.start_on_running_loop()
     try:
-        while not session.done:
-            await asyncio.sleep(FILL_DEADLINE_CHECK_SECONDS)
-            session.step(0.0)
+        while True:
+            session.step(FILL_STEP_SECONDS)
+            if session.done:
+                break
+            clock.raw_sleep(FILL_PAUSE_SECONDS)
     finally:
         session.close()
+    return session.unavailable

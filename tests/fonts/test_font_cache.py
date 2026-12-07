@@ -6,7 +6,7 @@ import os
 import shutil
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 import pytest
 
@@ -23,8 +23,9 @@ from glitchygames.fonts.catalog import (
     engine_catalog,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
-from glitchygames.fonts.fetch import FontClient, font_client
+from glitchygames.fonts.fetch import NO_REMOTE_SOURCE, FontClient, font_client
 from glitchygames.fonts.font_cache import (
+    FILL_PAUSE_SECONDS,
     FONT_CACHE_ROOT_VARIABLE,
     CorruptBundledFontError,
     FetchedContentMismatchError,
@@ -412,20 +413,22 @@ def _stand_in_request(
     font_id: str = 'test-sans-regular',
     with_notice: bool = True,
     fetch_only: bool = False,
-    bundled: bool = False,
+    sources_kept: Literal['remote', 'bundled-and-remote', 'bundled-only'] = 'remote',
 ) -> FontRequest:
     """Make the request for a stand-in face whose file (and NOTICE) jsDelivr serves.
 
     Returns:
-        The request, its catalog a folder of the test's own; with ``bundled``, the file is also
-            beside that catalog.
+        The request, its catalog a folder of the test's own; with a bundled source, the file is
+            also beside that catalog (and with ``bundled-only``, jsDelivr is not one of its
+            sources).
     """
     catalog_folder = tmp_path / 'catalog'
     sources: tuple[FontSource, ...] = (_stand_in_source(font_id=font_id),)
-    if bundled:
+    if sources_kept != 'remote':
         catalog_folder.mkdir(parents=True, exist_ok=True)
         (catalog_folder / f'{font_id}.ttf').write_bytes(STAND_IN_FONT_CONTENT)
-        sources = (BundledSource(kind='bundled', path=f'{font_id}.ttf'), *sources)
+        bundled = BundledSource(kind='bundled', path=f'{font_id}.ttf')
+        sources = (bundled,) if sources_kept == 'bundled-only' else (bundled, *sources)
     file = FontFile(
         format='ttf',
         sha256=_sha256_of(STAND_IN_FONT_CONTENT),
@@ -459,7 +462,7 @@ def _served_hosts(*, request: FontRequest) -> FontHosts:
     """Make jsDelivr doubles serving a stand-in request's file (its last source) and NOTICE."""
     hosts = FontHosts()
     hosts.serve_jsdelivr(
-        url=download_url(source=request.file.sources[-1], file_format='ttf'),
+        url=download_url(source=_stand_in_source(font_id=request.entry.id), file_format='ttf'),
         content=STAND_IN_FONT_CONTENT,
     )
     hosts.serve_jsdelivr(url=STAND_IN_NOTICE_ORIGIN, content=STAND_IN_NOTICE_CONTENT)
@@ -722,6 +725,28 @@ def test_clear_of_everything_removes_every_cache_file_and_nothing_else(tmp_path:
     assert (tmp_path / 'fonts' / 'verabd').exists() is False
 
 
+def test_clear_keeps_the_faces_it_is_told_to_keep(tmp_path: Path):
+    """A face another game shares, named in keep_font_ids, survives a game's clear."""
+    vera_path, bold_path, _strays = _cache_with_strays(root=tmp_path)
+
+    kept = clear(root=tmp_path, font_ids=('vera', 'verabd'), keep_font_ids=('VERABD',))
+
+    assert (kept.removed_files, vera_path.exists(), bold_path.exists()) == (1, False, True)
+
+    removed = clear(root=tmp_path, font_ids=('verabd',))
+
+    assert (removed.removed_files, bold_path.exists()) == (1, False)
+
+
+def test_clear_of_everything_keeps_the_faces_it_is_told_to_keep(tmp_path: Path):
+    """No ids but some kept: every other face goes."""
+    vera_path, bold_path, _strays = _cache_with_strays(root=tmp_path)
+
+    report = clear(root=tmp_path, keep_font_ids=('vera',))
+
+    assert (report.removed_files, vera_path.exists(), bold_path.exists()) == (1, True, False)
+
+
 def test_clear_of_a_root_that_does_not_exist_removes_nothing(tmp_path: Path):
     """Nothing to clear is no error."""
     report = clear(root=tmp_path / 'absent')
@@ -788,19 +813,105 @@ def test_fill_copies_a_bundled_face_without_a_connection(
 def test_fill_fetches_what_a_copied_bundled_face_still_lacks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    """A bundled file whose fetched artifact is missing is copied, then the session fetches it."""
+    """A copied file whose fetched artifact is missing: only the artifact is downloaded."""
     monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
-    request = _stand_in_request(tmp_path=tmp_path, bundled=True)
+    for sources_kept in ('bundled-and-remote', 'bundled-only'):
+        folder = tmp_path / sources_kept
+        request = _stand_in_request(tmp_path=folder, sources_kept=sources_kept)
+        hosts = _served_hosts(request=request)
+        root = folder / 'cache'
+
+        report = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
+
+        assert report.fetched == ('test-sans-regular',), sources_kept
+        assert (report.copied, report.failures) == ((), ()), sources_kept
+        assert hosts.requested == [STAND_IN_NOTICE_ORIGIN], sources_kept
+        again = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
+        assert again.already_kept == ('test-sans-regular',), sources_kept
+
+
+def test_fill_leaves_a_valid_cached_file_and_fetches_only_its_missing_artifact(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A bundled face already cached but lacking its artifact is not copied again."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path, sources_kept='bundled-only')
     hosts = _served_hosts(request=request)
     root = tmp_path / 'cache'
+    cached = cached_font_path(root=root, entry=request.entry, file=request.file)
+    cached.parent.mkdir(parents=True)
+    cached.write_bytes(STAND_IN_FONT_CONTENT)
+    os.utime(cached, ns=(1_000_000_000, 1_000_000_000))
 
     report = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
 
     assert report.fetched == ('test-sans-regular',)
-    assert report.copied == ()
-    assert STAND_IN_NOTICE_ORIGIN in hosts.requested
-    again = fill(root=root, requests=(request,), client_factory=_CountedClients(hosts=hosts))
-    assert again.already_kept == ('test-sans-regular',)
+    assert hosts.requested == [STAND_IN_NOTICE_ORIGIN]
+    assert cached.stat().st_mtime_ns == 1_000_000_000
+
+
+def test_fill_names_the_missing_artifact_of_a_copied_face_when_it_cannot_be_fetched(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The failure is the artifact's own (its URL and the host's answer), not the font file's."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path, sources_kept='bundled-only')
+
+    report = fill(
+        root=tmp_path / 'cache',
+        requests=(request,),
+        client_factory=_CountedClients(hosts=FontHosts()),
+    )
+
+    assert [failure.font_id for failure in report.failures] == ['test-sans-regular']
+    reasons = report.failures[0].reasons
+    assert all(STAND_IN_NOTICE_ORIGIN in reason and '404' in reason for reason in reasons)
+    assert NO_REMOTE_SOURCE not in ' '.join(reasons)
+
+
+def test_fill_reports_a_cache_that_cannot_be_written_in_the_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker
+):
+    """A bundled face whose copy cannot be written fails with that reason, with no download."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    mocker.patch(
+        'glitchygames.fonts.font_cache._write_atomically', side_effect=OSError('the disk is full')
+    )
+    for sources_kept in ('bundled-only', 'bundled-and-remote'):
+        folder = tmp_path / sources_kept
+        request = _stand_in_request(tmp_path=folder, sources_kept=sources_kept, with_notice=False)
+        hosts = _served_hosts(request=request)
+        clients = _CountedClients(hosts=hosts)
+
+        report = fill(root=folder / 'cache', requests=(request,), client_factory=clients)
+
+        assert [failure.font_id for failure in report.failures] == ['test-sans-regular']
+        reason = report.failures[0].reasons[0]
+        assert 'not writable' in reason, sources_kept
+        assert 'the disk is full' in reason, sources_kept
+        assert (report.copied, report.fetched) == ((), ()), sources_kept
+        assert clients.made == 0, sources_kept
+
+
+def test_fill_paces_its_session_through_the_engine_clock_until_it_is_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker
+):
+    """Fill steps the session and waits between steps only through glitchygames.clock."""
+    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
+    request = _stand_in_request(tmp_path=tmp_path)
+    hosts = _served_hosts(request=request)
+    hosts.pace_bodies()
+    released_per_pause = mocker.patch(
+        'glitchygames.clock.raw_sleep', side_effect=lambda _seconds: hosts.release_chunk()
+    )
+
+    report = fill(
+        root=tmp_path / 'cache', requests=(request,), client_factory=_CountedClients(hosts=hosts)
+    )
+
+    assert report.fetched == ('test-sans-regular',)
+    assert released_per_pause.call_count >= hosts.chunks_served
+    assert all(call.args[0] == FILL_PAUSE_SECONDS for call in released_per_pause.call_args_list)
 
 
 def test_fill_with_the_variable_never_refuses_before_any_connection(tmp_path: Path):

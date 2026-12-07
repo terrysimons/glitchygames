@@ -529,6 +529,34 @@ def test_an_artifact_already_in_the_cache_is_neither_counted_nor_fetched(tmp_pat
     assert hosts.requested == [url_of(fontsource())]
 
 
+def test_a_file_already_in_the_cache_is_neither_counted_nor_fetched(tmp_path: Path):
+    """A face whose file is cached but whose artifact is not fetches the artifact only."""
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
+    hosts.serve_jsdelivr(url=NOTICE_ORIGIN, content=NOTICE_CONTENT)
+    entry = font_entry(
+        file=font_file(content=FONT_CONTENT, sources=(fontsource(),)),
+        artifacts=(notice_artifact(),),
+    )
+    cached_file = cached_font_path(root=tmp_path, entry=entry, file=entry.files[0])
+    cached_file.parent.mkdir(parents=True)
+    cached_file.write_bytes(FONT_CONTENT)
+    session = make_session(
+        clients=RecordedClients(hosts=hosts),
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+
+    assert session.progress.bytes_needed == len(NOTICE_CONTENT)
+    step_until_done(session=session)
+
+    assert hosts.requested == [NOTICE_ORIGIN]
+    assert session.unavailable == ()
+    assert missing_artifacts(entry=entry, root=tmp_path, directory=tmp_path) == ()
+    assert cached_file.read_bytes() == FONT_CONTENT
+
+
 def test_one_artifact_two_faces_need_is_downloaded_once_and_stored_for_each(tmp_path: Path):
     """Regular and Bold sharing a NOTICE: one download, counted once, kept for both faces."""
     hosts = FontHosts(chunk_size=CHUNK_SIZE)

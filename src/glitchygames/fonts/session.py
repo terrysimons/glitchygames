@@ -14,13 +14,14 @@ Rules:
    be stored). Failures are INFO, never WARNING: the loader reports the outcome (decision 15's
    report under ``--missing-fonts error``, the fallback chain's one WARNING per face under
    ``fallback``), so no face is warned about twice.
-2. A session fetches, for each request, its font file and every license artifact its face
-   requires that is fetched (an https origin) and not already verified in the cache. The face's
-   bytes are stored (``font_licenses.store_artifact``, then ``font_cache.store_fetched``) only
-   when all of them arrived verified, so a face whose artifact fails leaves no usable file. A
-   face fails when any of its downloads fails or its bytes cannot be stored (an ``OSError`` from
-   the cache folder); each failure is a ``fetch.FetchFailure`` in ``unavailable``. One artifact
-   two faces need is downloaded once and stored for each.
+2. A session fetches, for each request, its font file unless a valid copy is already in the
+   cache (the file a fill just copied from its bundled source, or one a lookup cached), and every
+   license artifact its face requires that is fetched (an https origin) and not already verified
+   in the cache. A face's downloaded bytes are stored (``font_licenses.store_artifact``, then
+   ``font_cache.store_fetched``) only when all of them arrived verified, so a face whose artifact
+   fails leaves no usable file. A face fails when any of its downloads fails or its bytes cannot
+   be stored (an ``OSError`` from the cache folder); each failure is a ``fetch.FetchFailure`` in
+   ``unavailable``. One artifact two faces need is downloaded once and stored for each.
 3. The downloads are coroutines on a private ``asyncio`` loop the session owns, run on the
    calling (main) thread. ``step`` runs the loop one iteration at a time (``call_soon(loop.stop)``,
    then ``run_forever``) until its budget is used, and always at least one iteration, so sockets
@@ -52,12 +53,13 @@ Rules:
    one deadline: a face waiting for it spends none of its own, and an abandoned zip fails every
    face that needs it (unless a later source answers) without being downloaded again. The counter
    is read as a step starts and after each loop iteration.
-7. ``progress``: ``bytes_needed`` counts each distinct planned download once, a file by its first
-   remote source (a zip asset shared by several files once, keyed by its URL and asset hash; a
-   plain file by its hash), artifacts included. ``bytes_received`` is every byte that arrived,
-   clamped to ``bytes_needed`` (a failed attempt's bytes are not taken back, but cannot push the
-   bar past full). ``waiting`` is true while no byte arrived in the last step. ``done`` is every
-   request stored or failed, never the bar reaching its total.
+7. ``progress``: ``bytes_needed`` counts each distinct planned download once (a file already
+   cached is not planned), a file by its first remote source (a zip asset shared by several
+   files once, keyed by its URL and asset hash; a plain file by its hash), artifacts included.
+   ``bytes_received`` is every byte that arrived, clamped to ``bytes_needed`` (a failed attempt's
+   bytes are not taken back, but cannot push the bar past full). ``waiting`` is true while no
+   byte arrived in the last step. ``done`` is every request stored or failed, never the bar
+   reaching its total.
 8. When done, every failed face is logged once at INFO (its id and each reason; rule 1 says why
    not WARNING), then the client and the private loop are closed. ``close`` cancels whatever is
    still running and closes them too, and an error no rule above expects (a bug) closes them
@@ -89,7 +91,12 @@ from glitchygames.fonts.fetch import (
     fetch_file,
     font_client,
 )
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, store_fetched
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_ROOT_VARIABLE,
+    cached_font_path,
+    store_fetched,
+    verified_content,
+)
 from glitchygames.fonts.font_licenses import (
     fetched_artifact_path,
     store_artifact,
@@ -211,9 +218,17 @@ class FontDownloadSession:
             request.entry.id: self._artifacts_to_fetch(entry=request.entry)
             for request in self._requests
         }
+        # Rule 2: the faces whose file is already valid in the cache fetch their artifacts only
+        self._file_cached = {
+            request.entry.id: self._is_file_cached(request=request) for request in self._requests
+        }
         planned: dict[DownloadKey, int] = {}
         for request in self._requests:
-            file_download = _planned_file_download(request=request)
+            file_download = (
+                None
+                if self._file_cached[request.entry.id]
+                else _planned_file_download(request=request)
+            )
             if file_download is not None:
                 planned[file_download[0]] = file_download[1]
             for artifact in self._artifacts[request.entry.id]:
@@ -381,6 +396,16 @@ class FontDownloadSession:
             is not None
         )
 
+    def _is_file_cached(self, *, request: FontRequest) -> bool:
+        """Say whether a request's file is already valid in the cache (rule 2).
+
+        Returns:
+            bool: True when only the face's artifacts need fetching.
+        """
+        cached = cached_font_path(root=self._root, entry=request.entry, file=request.file)
+        file = request.file
+        return verified_content(path=cached, sha256=file.sha256, size=file.bytes) is not None
+
     def _enforce_deadlines(self, *, now: float) -> None:
         """Cancel every download that has run for the deadline or longer by ``now`` (rule 6)."""
         for attempt, started_seconds in self._attempt_starts.items():
@@ -455,29 +480,35 @@ class FontDownloadSession:
         """Fetch one face's file and artifacts, and store them only when all arrived (rule 2)."""
         entry = request.entry
         artifacts = self._artifacts[entry.id]
-        file_result, *artifact_results = await asyncio.gather(
-            fetch_file(
-                entry=entry,
-                file=request.file,
-                client=client,
-                progress=self._bytes_arrived_now,
-                attempt_source=self._attempt_within_deadline,
-            ),
+        file_cached = self._file_cached[entry.id]
+        file_downloads = (
+            ()
+            if file_cached
+            else (
+                fetch_file(
+                    entry=entry,
+                    file=request.file,
+                    client=client,
+                    progress=self._bytes_arrived_now,
+                    attempt_source=self._attempt_within_deadline,
+                ),
+            )
+        )
+        results = await asyncio.gather(
+            *file_downloads,
             *(
                 self._artifact_result(entry=entry, artifact=artifact, client=client)
                 for artifact in artifacts
             ),
         )
-        results = (file_result, *artifact_results)
         failures = [result for result in results if isinstance(result, FetchFailure)]
         if not failures:
-            file_content, *artifact_contents = (
-                result.content for result in results if isinstance(result, FetchedFile)
-            )
+            contents = [result.content for result in results if isinstance(result, FetchedFile)]
+            file_content = None if file_cached else contents.pop(0)
             failures = self._stored_or_failure(
                 request=request,
                 file_content=file_content,
-                artifact_contents=dict(zip(artifacts, artifact_contents, strict=True)),
+                artifact_contents=dict(zip(artifacts, contents, strict=True)),
             )
         self._unavailable.extend(failures)
         self._fonts_done += 1
@@ -486,10 +517,10 @@ class FontDownloadSession:
         self,
         *,
         request: FontRequest,
-        file_content: bytes,
+        file_content: bytes | None,
         artifact_contents: dict[LicenseArtifact, bytes],
     ) -> list[FetchFailure]:
-        """Store a face's artifacts, then its file (rule 2).
+        """Store a face's artifacts, then its file unless it was already cached (None, rule 2).
 
         Returns:
             list[FetchFailure]: Nothing when stored, else the face's one storing failure.
@@ -498,7 +529,8 @@ class FontDownloadSession:
         try:
             for artifact, content in artifact_contents.items():
                 store_artifact(root=self._root, entry=entry, artifact=artifact, content=content)
-            store_fetched(root=self._root, entry=entry, file=request.file, content=file_content)
+            if file_content is not None:
+                store_fetched(root=self._root, entry=entry, file=request.file, content=file_content)
         except OSError as error:
             reason = f'could not be stored under {self._root}: {error}'
             return [FetchFailure(font_id=entry.id, file=request.file, reasons=(reason,))]
