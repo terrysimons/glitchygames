@@ -1248,6 +1248,29 @@ class TestStartStepsAPadsColor:
 
             assert self._color_of(editor, instance_id=pad.instance_id) == colors[1]
 
+    def test_the_collision_managers_indicator_follows_the_pads_color_on_every_start(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            for _ in range(3):
+                self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+                indicators = scene.visual_collision_manager.get_visible_indicators()
+                assert [indicator.color for indicator in indicators] == [
+                    self._color_of(editor, instance_id=pad.instance_id)
+                ]
+
+    def test_a_re_color_marks_the_film_strips_dirty_so_they_redraw(self, mocker):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            marks = [mocker.spy(strip, 'mark_dirty') for strip in scene.film_strips.values()]
+
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+
+            assert marks
+            assert all(mark.call_count >= 1 for mark in marks)
+
     def test_start_skips_the_colors_other_pads_hold(self):
         first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:

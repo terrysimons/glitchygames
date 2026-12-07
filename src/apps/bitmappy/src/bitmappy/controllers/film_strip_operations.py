@@ -463,6 +463,11 @@ class FilmStripOperations:
                 controller_id,
                 position,
             )
+            # A later Start may have moved the pad to another color
+            self.handler.editor.visual_collision_manager.set_indicator_color(
+                controller_id,
+                controller_info.color,
+            )
 
     # ------------------------------------------------------------------
     # Onion skinning and frame visibility

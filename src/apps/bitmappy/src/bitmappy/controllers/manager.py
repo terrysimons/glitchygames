@@ -192,7 +192,7 @@ class MultiControllerManager:
                 ),
             )
             return
-        # No color yet: the first A or Start gives it one (give_color_once)
+        # No color yet: the first A or Start gives it one (assign_color_to_controller)
         color = NO_COLOR_YET
 
         self.controllers[instance_id] = ControllerInfo(
