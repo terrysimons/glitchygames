@@ -63,7 +63,7 @@ read again in that engine context.
 | empty | No disk cache: the bundled file is read in place (the test harness sets this) |
 
 `GLITCHYGAMES_FONT_DOWNLOADS` is the switch for fetching fonts over the network, read at call time
-by `reason_font_downloads_are_off()` (`glitchygames/fonts/downloads.py`), the one gate every
+by `reason_font_downloads_are_off()` (`src/glitchygames/fonts/downloads.py`), the one gate every
 download asks:
 
 | Value | Meaning |

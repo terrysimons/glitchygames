@@ -69,7 +69,7 @@ Asked: fix `bitmappy.spec`, give every game a `.spec`, and build each game's per
 CI from its spec. Design approved by the owner (2026-12-06); held as a to-do, no branch yet (when
 started: `feature/game-binaries`, stacked on `fix/bitmappy-bundle-listening-tunes`, which changes
 the Bitmappy spec and its packaging guard).
-- The stamp: `bitmappy.spec` never bundles `glitchygames/_build_info.json`, so a frozen app reports
+- The stamp: `bitmappy.spec` never bundles `src/glitchygames/_build_info.json`, so a frozen app reports
   no source revision. The shared engine data includes it; it exists only during a build.
 - One thin spec per game beside its project (`src/games/<game>/<game>.spec`; Bitmappy's moves to
   `src/apps/bitmappy/`), the engine data defined once in a shared build helper, each spec adding
