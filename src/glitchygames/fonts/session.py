@@ -26,16 +26,21 @@ Rules:
    single-threaded).
 4. On an already-running loop (``GameHost.run_async``, the browser) ``start_on_running_loop``
    makes the session's task on that loop instead, and the awaited ticks advance it; no nested
-   loop. ``step`` then only enforces rule 6's deadlines. A session starts once, either way.
+   loop. ``step`` then only enforces rule 6's deadlines. A session starts once, either way, and
+   never after ``close``. ``step`` called inside a running loop on a session not started there is
+   refused at once (``RuntimeError``), before any private loop is made.
 5. The session's task runs in a copy of the ``contextvars`` taken when the session is made, so
    ``current_context()`` inside a download is the creating game's. What a session leaves is a
    shared cache file only: no context's resolution answers are written, and each game resolves
    the file in its own context.
 6. Time is the engine's raw counter (``clock.raw_counter_seconds``, looked up when called), or
    the counter given. httpx2's timeouts are per operation, so a host sending a byte every 29 s
-   would never time out: each source attempt also has a total deadline,
-   ``SOURCE_DEADLINE_SECONDS`` on the counter. Past it the attempt is cancelled, its reason names
-   the deadline, and the next source is tried (``fetch.fetch_file``'s rule 10).
+   would never time out: each download also has a total deadline, ``SOURCE_DEADLINE_SECONDS`` on
+   the counter. Past it the download is cancelled, its reason names the deadline, and the next
+   source is tried (``fetch``'s rule 10). A release zip several faces need is one download with
+   one deadline: a face waiting for it spends none of its own, and an abandoned zip fails every
+   face that needs it (unless a later source answers) without being downloaded again. The counter
+   is read as a step starts and after each loop iteration.
 7. ``progress``: ``bytes_needed`` counts each distinct planned download once, a file by its first
    remote source (a zip asset shared by several files once, keyed by its URL and asset hash; a
    plain file by its hash), artifacts included. ``bytes_received`` is every byte that arrived,
@@ -87,7 +92,7 @@ if TYPE_CHECKING:
 log: logging.Logger = logging.getLogger('game.fonts')
 
 # Rule 6: httpx2 times out each connect and each read on its own, so a host trickling a byte
-# just inside the read timeout would hold a source forever; no source attempt may take longer
+# just inside the read timeout would hold a source forever; no download may take longer
 SOURCE_DEADLINE_SECONDS: Final[float] = 60.0
 
 type DownloadKey = tuple[str, ...]
@@ -131,6 +136,23 @@ def _planned_file_download(*, request: FontRequest) -> tuple[DownloadKey, int] |
             key = ('file', file.sha256)
         return key, download_bytes(source=source, file=file)
     return None
+
+
+def _refuse_a_running_loop() -> None:
+    """Refuse to run the private loop inside a running one (rule 4).
+
+    Raises:
+        RuntimeError: If this thread is running an event loop.
+    """
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    message = (
+        'a font download session cannot be stepped inside a running event loop before '
+        'start_on_running_loop(): call start_on_running_loop() there, then step it each tick'
+    )
+    raise RuntimeError(message)
 
 
 async def _finished(*, tasks: set[asyncio.Task[object]]) -> None:
@@ -183,7 +205,7 @@ class FontDownloadSession:
         self._waiting = True
         self._fonts_done = 0
         self._unavailable: list[FetchFailure] = []
-        # Rule 6: each running source attempt and the counter's seconds when it started
+        # Rule 6: each running download and the counter's seconds when it started
         self._attempt_starts: dict[asyncio.Task[bytes], float] = {}
         self._artifact_downloads: dict[DownloadKey, asyncio.Task[FetchedFile | FetchFailure]] = {}
         self._private_loop: asyncio.AbstractEventLoop | None = None
@@ -224,6 +246,8 @@ class FontDownloadSession:
         """
         if self._closed:
             return
+        if not self._on_running_loop:
+            _refuse_a_running_loop()
         try:
             self._advance(budget_seconds=budget_seconds)
         except BaseException:
@@ -238,8 +262,12 @@ class FontDownloadSession:
         """Make the session's task on the running loop, whose awaited ticks advance it (rule 4).
 
         Raises:
-            RuntimeError: If the session was already started (stepped or started here).
+            RuntimeError: If the session is closed or was already started (stepped or started
+                here).
         """
+        if self._closed:
+            message = 'this font download session is closed; make a new one to download again'
+            raise RuntimeError(message)
         if self._task is not None:
             message = 'this font download session has already started'
             raise RuntimeError(message)
@@ -266,7 +294,7 @@ class FontDownloadSession:
     def _advance(self, *, budget_seconds: float) -> None:
         """Run the work for one step (rules 3 and 4) and raise what the session's task raised."""
         if self._on_running_loop:
-            self._enforce_deadlines()
+            self._enforce_deadlines(now=self._now())
         else:
             self._run_private_loop(budget_seconds=budget_seconds)
         task = self._task
@@ -280,12 +308,15 @@ class FontDownloadSession:
             loop = self._private_loop = asyncio.new_event_loop()
             self._task = loop.create_task(self._run(), context=self._context)
         budget = max(0.0, budget_seconds)
-        started = self._now()
+        now = started = self._now()
         while True:
-            self._enforce_deadlines()
+            self._enforce_deadlines(now=now)
             loop.call_soon(loop.stop)
             loop.run_forever()
-            if self._finished or self._now() - started >= budget:
+            if self._finished:
+                return
+            now = self._now()
+            if now - started >= budget:
                 return
 
     def _now(self) -> float:
@@ -309,9 +340,8 @@ class FontDownloadSession:
             is not None
         )
 
-    def _enforce_deadlines(self) -> None:
-        """Cancel every attempt that has run for the deadline or longer (rule 6)."""
-        now = self._now()
+    def _enforce_deadlines(self, *, now: float) -> None:
+        """Cancel every download that has run for the deadline or longer by ``now`` (rule 6)."""
         for attempt, started_seconds in self._attempt_starts.items():
             if now - started_seconds >= SOURCE_DEADLINE_SECONDS:
                 attempt.cancel()
@@ -322,7 +352,7 @@ class FontDownloadSession:
     async def _attempt_within_deadline(
         self, url: str, attempt: Coroutine[object, object, bytes]
     ) -> bytes:
-        """Run one source attempt as its own task, given up at the deadline (rule 6).
+        """Run one download as its own task, given up at the deadline (rule 6).
 
         Returns:
             bytes: The attempt's verified bytes.

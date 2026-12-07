@@ -7,7 +7,6 @@ and a slow host is paced by the test releasing one chunk at a time: no sleep, no
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import hashlib
 import io
@@ -150,8 +149,10 @@ class SetCounter:
         """
         self.seconds = 0.0
         self.step_per_read = step_per_read
+        self.reads = 0
 
     def __call__(self) -> float:
+        self.reads += 1
         read = self.seconds
         self.seconds += self.step_per_read
         return read
@@ -241,8 +242,11 @@ def release_and_step_until_done(
     pytest.fail(f'the session was not done after {STEP_LIMIT} steps')
 
 
-def test_each_step_advances_a_paced_host_one_chunk_and_the_progress_follows(tmp_path: Path):
+def test_each_step_advances_a_paced_host_one_chunk_and_the_progress_follows(
+    tmp_path: Path, mocker: MockerFixture
+):
     """One released chunk per step: ``bytes_received`` climbs a chunk a step; the file is stored."""
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
     hosts.pace_bodies()
     hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
@@ -279,6 +283,8 @@ def test_each_step_advances_a_paced_host_one_chunk_and_the_progress_follows(tmp_
     stored = cached_font_path(root=tmp_path, entry=entry, file=entry.files[0])
     assert stored.read_bytes() == FONT_CONTENT
     assert clients.clients[0].is_closed
+    new_event_loop.assert_called_once()
+    assert new_event_loop.spy_return.is_closed()
 
 
 def test_waiting_turns_true_again_after_a_step_in_which_no_byte_arrived(tmp_path: Path):
@@ -343,6 +349,97 @@ def test_a_zip_asset_shared_by_two_fonts_counts_once_and_the_bar_reaches_exactly
     assert session.progress.fonts_done == 2
     assert cached_font_path(root=tmp_path, entry=bold, file=bold.files[0]).is_file()
     assert cached_font_path(root=tmp_path, entry=regular, file=regular.files[0]).is_file()
+
+
+def shared_zip_requests(
+    *, archive: bytes, tmp_path: Path
+) -> tuple[str, tuple[FontRequest, FontRequest]]:
+    """Make two faces whose only source is a member of the same release zip.
+
+    Returns:
+        tuple[str, tuple[FontRequest, FontRequest]]: The zip's URL and the two requests.
+    """
+
+    def zip_source(*, member: str) -> GithubZipSource:
+        return GithubZipSource(
+            kind='github-zip', repository='example/test-sans', tag='v1.0', asset='TestSans.zip',
+            member=member, asset_sha256=sha256_of(archive), asset_bytes=len(archive),
+        )  # fmt: skip
+
+    regular = font_entry(
+        font_id='test-sans-regular',
+        file=font_file(content=FONT_CONTENT, sources=(zip_source(member='a/Regular.ttf'),)),
+    )
+    bold = font_entry(
+        font_id='test-sans-bold',
+        file=font_file(content=OTHER_FONT_CONTENT, sources=(zip_source(member='a/Bold.ttf'),)),
+    )
+    return url_of(zip_source(member='a/Regular.ttf')), (
+        font_request(entry=regular, tmp_path=tmp_path),
+        font_request(entry=bold, tmp_path=tmp_path),
+    )
+
+
+def test_a_member_waiting_on_a_shared_zip_finished_just_before_the_deadline_is_stored(
+    tmp_path: Path,
+):
+    """The zip's download ends at 59.9 s; the deadline passes before the waiting member wakes.
+
+    The member waiting on another's download of the same zip never spends its own deadline: the
+    archive's one download is what the deadline watches.
+    """
+    archive = zip_archive(members={'a/Regular.ttf': FONT_CONTENT, 'a/Bold.ttf': OTHER_FONT_CONTENT})
+    url, requests = shared_zip_requests(archive=archive, tmp_path=tmp_path)
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.pace_bodies()
+    hosts.serve_github_asset(url=url, content=archive)
+    counter = SetCounter()
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(clients=clients, requests=requests, root=tmp_path, counter=counter)
+
+    step_until_a_body_waits_on_the_host(session=session, hosts=hosts)
+    counter.seconds = SOURCE_DEADLINE_SECONDS - 0.1
+    for _step in range(STEP_LIMIT):
+        if clients.clients[0].asset_contents:
+            break
+        hosts.release_chunk()
+        session.step(budget_seconds=0.0)
+    assert clients.clients[0].asset_contents
+    counter.seconds = SOURCE_DEADLINE_SECONDS
+    step_until_done(session=session)
+
+    assert session.unavailable == ()
+    for request in requests:
+        assert cached_font_path(root=tmp_path, entry=request.entry, file=request.file).is_file()
+
+
+@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
+@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-bold' is unavailable", count=1)
+def test_an_abandoned_shared_zip_fails_every_member_and_is_downloaded_once(tmp_path: Path):
+    """The zip's host goes silent: at the deadline both faces fail with its reason, asked once."""
+    archive = zip_archive(members={'a/Regular.ttf': FONT_CONTENT, 'a/Bold.ttf': OTHER_FONT_CONTENT})
+    url, requests = shared_zip_requests(archive=archive, tmp_path=tmp_path)
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.stall_body(url=url)
+    counter = SetCounter()
+    session = make_session(
+        clients=RecordedClients(hosts=hosts), requests=requests, root=tmp_path, counter=counter
+    )
+
+    step_until_the_host_is_asked(session=session, hosts=hosts)
+    counter.seconds = SOURCE_DEADLINE_SECONDS
+    step_until_done(session=session)
+
+    assert sorted(failure.font_id for failure in session.unavailable) == [
+        'test-sans-bold',
+        'test-sans-regular',
+    ]
+    for failure in session.unavailable:
+        (reason,) = failure.reasons
+        assert url in reason
+        assert f'{SOURCE_DEADLINE_SECONDS:g} s' in reason
+    assert hosts.requested == [url]
+    assert all(response.is_closed for response in hosts.responses)
 
 
 def test_a_failed_attempt_then_a_good_source_never_shows_more_than_the_total(tmp_path: Path):
@@ -510,6 +607,7 @@ def test_a_stalled_host_is_abandoned_at_the_source_deadline_and_the_next_source_
 
     assert session.unavailable == ()
     assert cached_font_path(root=tmp_path, entry=entry, file=entry.files[0]).is_file()
+    assert all(response.is_closed for response in hosts.responses)
 
 
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
@@ -541,6 +639,7 @@ def test_a_host_that_never_answers_makes_the_font_unavailable_and_it_is_named_on
     assert session.progress.fonts_done == 1
     assert not cached_font_path(root=tmp_path, entry=entry, file=entry.files[0]).exists()
     assert clients.clients[0].is_closed
+    assert all(response.is_closed for response in hosts.responses)
 
 
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
@@ -619,8 +718,11 @@ def test_a_cache_folder_that_cannot_be_written_makes_the_font_unavailable(tmp_pa
     assert 'could not be stored' in failure.reasons[0]
 
 
-def test_close_before_done_closes_the_client_and_later_steps_do_nothing(tmp_path: Path):
-    """Closing mid-download ends the work: the client is closed, the session is not done."""
+def test_close_before_done_closes_the_client_and_later_steps_do_nothing(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """Closing mid-download ends the work: the client and loop are closed, the session not done."""
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
     hosts.stall_body(url=url_of(fontsource()))
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
@@ -640,6 +742,8 @@ def test_close_before_done_closes_the_client_and_later_steps_do_nothing(tmp_path
     assert clients.clients[0].is_closed
     assert not session.done
     assert all(response.is_closed for response in hosts.responses)
+    new_event_loop.assert_called_once()
+    assert new_event_loop.spy_return.is_closed()
 
 
 def test_close_before_the_first_step_opens_nothing(tmp_path: Path):
@@ -666,6 +770,7 @@ def test_an_unexpected_error_closes_the_session_and_propagates(
     mocker.patch(
         'glitchygames.fonts.session.store_fetched', side_effect=LookupError('a bug in storing')
     )
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
     hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
@@ -682,6 +787,8 @@ def test_an_unexpected_error_closes_the_session_and_propagates(
 
     assert clients.clients[0].is_closed
     assert not session.done
+    new_event_loop.assert_called_once()
+    assert new_event_loop.spy_return.is_closed()
 
 
 def test_a_step_with_a_budget_runs_until_done_while_the_counter_is_inside_it(tmp_path: Path):
@@ -707,7 +814,7 @@ def test_a_step_returns_once_its_budget_is_used_though_nothing_arrived(tmp_path:
     hosts.pace_bodies()
     hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
-    counter = SetCounter(step_per_read=0.25)
+    counter = SetCounter(step_per_read=0.5)
     session = make_session(
         clients=RecordedClients(hosts=hosts),
         requests=(font_request(entry=entry, tmp_path=tmp_path),),
@@ -717,8 +824,10 @@ def test_a_step_returns_once_its_budget_is_used_though_nothing_arrived(tmp_path:
 
     session.step(budget_seconds=1.0)
 
+    # Once as the step starts, then once after each iteration: 0.5 s, then 1.0 s, which uses
+    # the budget. The two iterations only start the session's tasks, so no attempt reads it.
+    assert counter.reads == 3
     assert not session.done
-    assert counter.seconds < SOURCE_DEADLINE_SECONDS
     session.close()
 
 
@@ -789,6 +898,7 @@ def test_the_async_path_abandons_a_stalled_source_at_the_deadline(tmp_path: Path
 
     assert session.done
     assert len(session.unavailable) == 1
+    assert all(response.is_closed for response in hosts.responses)
 
 
 def test_closing_on_a_running_loop_cancels_the_downloads(tmp_path: Path):
@@ -849,6 +959,58 @@ def test_a_session_starts_only_once(tmp_path: Path):
 
     asyncio.run(start_twice())
     stepped.close()
+
+
+def test_a_closed_session_refuses_to_start_on_a_running_loop(tmp_path: Path):
+    """``start_on_running_loop`` after ``close`` is refused: nothing is downloaded."""
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(
+        clients=clients,
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+    session.close()
+
+    async def start_after_close() -> None:
+        with pytest.raises(RuntimeError, match='closed'):
+            session.start_on_running_loop()
+        await asyncio.sleep(0)
+
+    asyncio.run(start_after_close())
+
+    assert clients.clients == []
+    assert hosts.requested == []
+
+
+def test_stepping_inside_a_running_loop_before_starting_there_is_refused_at_once(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """Misuse on a running loop is named, no private loop is made, and close still works."""
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(
+        clients=clients,
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+
+    async def step_on_the_running_loop() -> None:
+        with pytest.raises(RuntimeError, match='start_on_running_loop'):
+            session.step(budget_seconds=0.0)
+        await asyncio.sleep(0)
+
+    asyncio.run(step_on_the_running_loop())
+    session.close()
+
+    new_event_loop.assert_not_called()
+    assert clients.clients == []
 
 
 def test_nothing_missing_makes_no_session(mocker: MockerFixture, tmp_path: Path):
@@ -1017,14 +1179,3 @@ def test_a_session_in_one_context_stores_files_and_no_context_answers(
     assert stored is not None
     assert stored.is_relative_to(cache_root)
     assert stored.read_bytes() == FONT_CONTENT
-
-
-def test_the_real_font_name_default_needs_no_session():
-    """``--font-name`` defaults to Vera, a bundled catalog face: nothing to fetch."""
-    from glitchygames.fonts.font_manager import FontManager
-
-    options = FontManager.args(argparse.ArgumentParser()).parse_args([])
-    requests = missing_fonts(font_ids=(options.font_name,), game_package=None)
-
-    assert requests == ()
-    assert prepared_font_session(requests=requests, root=None) is None

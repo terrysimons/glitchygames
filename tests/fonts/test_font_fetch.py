@@ -643,6 +643,94 @@ def test_an_attempt_runner_sees_each_source_and_an_abandoned_one_is_a_reason():
     assert hosts.requested[0] != url_of(FONTSOURCE)
 
 
+def test_a_runner_wraps_a_shared_archive_download_once_not_each_members_wait():
+    """Two members of one zip: the runner sees the archive's one download, never a member's wait."""
+    archive = zip_archive(
+        members={MEMBER_NAME: FONT_CONTENT, OTHER_MEMBER_NAME: OTHER_FONT_CONTENT}
+    )
+    regular_source = zip_source(archive=archive)
+    bold_source = zip_source(archive=archive, member=OTHER_MEMBER_NAME)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(regular_source), content=archive)
+    regular = font_file(content=FONT_CONTENT, sources=(regular_source,))
+    bold = font_file(content=OTHER_FONT_CONTENT, sources=(bold_source,))
+    entry = font_entry(regular, bold)
+    attempted: list[str] = []
+
+    async def record(url: str, attempt: Coroutine[object, object, bytes]) -> bytes:
+        attempted.append(url)
+        return await attempt
+
+    async def both(client: FontClient) -> list[FetchedFile | FetchFailure]:
+        return list(
+            await asyncio.gather(
+                *(
+                    fetch_file(
+                        entry=entry,
+                        file=file,
+                        client=client,
+                        progress=ProgressRecord(),
+                        attempt_source=record,
+                    )
+                    for file in (regular, bold)
+                )
+            )
+        )
+
+    results = run_with_client(hosts=hosts, work=both)
+
+    assert results == [
+        FetchedFile(content=FONT_CONTENT, source_index=0),
+        FetchedFile(content=OTHER_FONT_CONTENT, source_index=0),
+    ]
+    assert attempted == [url_of(regular_source)]
+
+
+def test_an_abandoned_archive_download_is_the_archives_refusal_for_every_member():
+    """The runner gives the shared download up: each member fails with that reason, asked once."""
+    archive = zip_archive(
+        members={MEMBER_NAME: FONT_CONTENT, OTHER_MEMBER_NAME: OTHER_FONT_CONTENT}
+    )
+    regular_source = zip_source(archive=archive)
+    bold_source = zip_source(archive=archive, member=OTHER_MEMBER_NAME)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(regular_source), content=archive)
+    regular = font_file(content=FONT_CONTENT, sources=(regular_source,))
+    bold = font_file(content=OTHER_FONT_CONTENT, sources=(bold_source,))
+    entry = font_entry(regular, bold)
+    attempted: list[str] = []
+
+    def abandon(url: str, attempt: Coroutine[object, object, bytes]) -> Awaitable[bytes]:
+        attempted.append(url)
+        attempt.close()
+        raise SourceAbandonedError(reason=f'{url}: given up')
+
+    async def both(client: FontClient) -> list[FetchedFile | FetchFailure]:
+        return list(
+            await asyncio.gather(
+                *(
+                    fetch_file(
+                        entry=entry,
+                        file=file,
+                        client=client,
+                        progress=ProgressRecord(),
+                        attempt_source=abandon,
+                    )
+                    for file in (regular, bold)
+                )
+            )
+        )
+
+    results = run_with_client(hosts=hosts, work=both)
+
+    assert [result.reasons for result in results if isinstance(result, FetchFailure)] == [
+        (f'{url_of(regular_source)}: given up',),
+        (f'{url_of(regular_source)}: given up',),
+    ]
+    assert attempted == [url_of(regular_source)]
+    assert hosts.requested == []
+
+
 def test_an_abandoned_artifact_attempt_is_its_failure():
     """An artifact's one attempt goes through the runner too; giving it up is the reason."""
     notice = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'

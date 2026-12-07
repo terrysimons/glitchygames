@@ -37,12 +37,17 @@ The only code in the engine that opens a network connection for fonts. The rules
    fetched at the same time, waits for and reuses it. Nothing is kept at module level.
 9. Nothing here writes to disk: storing verified bytes under ``font_cache_root`` is the cache's
    job (``font_cache``).
-10. A caller may run each source attempt (one source of a file, or an artifact's origin) through
-    its own runner, ``attempt_source``: it is given the URL and the attempt's coroutine and
-    returns the attempt's bytes. The download session gives each attempt a total deadline this
-    way, since httpx2's timeouts are per operation (``glitchygames.fonts.session``). A runner that
-    gives an attempt up raises ``SourceAbandonedError`` with its reason, which counts as that
-    source's failure (rule 7). With no runner, each attempt is simply awaited.
+10. A caller may run each download (a plain source's file, a release archive, an artifact's
+    origin) through its own runner, ``attempt_source``: it is given the URL and the download's
+    coroutine and returns its verified bytes. The download session gives each download a total
+    deadline this way, since httpx2's timeouts are per operation (``glitchygames.fonts.session``).
+    A release archive shared by several members is one download, run through the runner once by
+    whichever member asks first (rule 8): a member waiting for it is never inside the runner, so
+    it never spends a deadline on the wait, and reading a member from the archive is not a
+    download. A runner that gives a download up raises ``SourceAbandonedError`` with its reason,
+    which counts as that source's failure (rule 7); for an archive it is the archive's kept
+    refusal, so a waiting member fails with it and never downloads the archive again. With no
+    runner, each download is simply awaited.
 """
 
 from __future__ import annotations
@@ -285,9 +290,14 @@ async def _download_verified(
 
 
 async def _asset_content(
-    *, client: FontClient, source: GithubZipSource, url: str, progress: ProgressCallback
+    *,
+    client: FontClient,
+    source: GithubZipSource,
+    url: str,
+    progress: ProgressCallback,
+    attempt_source: SourceAttempt,
 ) -> bytes:
-    """Give a release archive's verified bytes, downloading it once per client (rule 8).
+    """Give a release archive's verified bytes, downloading it once per client (rules 8, 10).
 
     Returns:
         bytes: The archive.
@@ -302,12 +312,15 @@ async def _asset_content(
     async with lock:
         if key not in client.asset_contents and key not in client.asset_refusals:
             try:
-                client.asset_contents[key] = await _download_verified(
-                    client=client,
-                    url=url,
-                    size=source.asset_bytes,
-                    sha256=source.asset_sha256,
-                    progress=progress,
+                client.asset_contents[key] = await attempt_source(
+                    url,
+                    _download_verified(
+                        client=client,
+                        url=url,
+                        size=source.asset_bytes,
+                        sha256=source.asset_sha256,
+                        progress=progress,
+                    ),
                 )
             except _SourceFailedError as error:
                 client.asset_refusals[key] = error.reason
@@ -367,20 +380,31 @@ def _member_content(*, archive: bytes, source: GithubZipSource, file: FontFile, 
 
 
 async def _source_content(
-    *, client: FontClient, source: FontSource, file: FontFile, url: str, progress: ProgressCallback
+    *,
+    client: FontClient,
+    source: FontSource,
+    file: FontFile,
+    progress: ProgressCallback,
+    attempt_source: SourceAttempt,
 ) -> bytes:
-    """Get a file's verified bytes from one remote source, at its download URL (rules 4 to 8).
+    """Get a file's verified bytes from one remote source (rules 4-8, 10).
 
     A failing source raises its ``_SourceFailedError`` from the helper that found the failure.
 
     Returns:
         bytes: The verified bytes.
     """
+    url = download_url(source=source, file_format=file.format)
     if isinstance(source, GithubZipSource):
-        archive = await _asset_content(client=client, source=source, url=url, progress=progress)
+        archive = await _asset_content(
+            client=client, source=source, url=url, progress=progress, attempt_source=attempt_source
+        )
         return _member_content(archive=archive, source=source, file=file, url=url)
-    return await _download_verified(
-        client=client, url=url, size=file.bytes, sha256=file.sha256, progress=progress
+    return await attempt_source(
+        url,
+        _download_verified(
+            client=client, url=url, size=file.bytes, sha256=file.sha256, progress=progress
+        ),
     )
 
 
@@ -408,13 +432,13 @@ async def fetch_file(
     for source_index, source in enumerate(file.sources):
         if isinstance(source, BundledSource):
             continue
-        url = download_url(source=source, file_format=file.format)
         try:
-            content = await attempt_source(
-                url,
-                _source_content(
-                    client=client, source=source, file=file, url=url, progress=progress
-                ),
+            content = await _source_content(
+                client=client,
+                source=source,
+                file=file,
+                progress=progress,
+                attempt_source=attempt_source,
             )
         except _SourceFailedError as error:
             reasons.append(error.reason)
