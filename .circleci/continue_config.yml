@@ -121,12 +121,26 @@ commands:
           keys:
             - font-cache-v2-{{ arch }}-
 
-  # Saved under what the folder holds after the fill (nox -s font-cache-manifest: the fill tool's
-  # version and every file), so anything that changes what the fill downloads (a game's new
-  # declaration, a re-recorded golden, a new pin, a new fill tool) saves a new cache. Only when
-  # every step before succeeded: the test session fails on a failed fill, so a partial folder is
-  # never saved (a run whose tests fail saves nothing either; the next starts from the last saved
-  # cache). Skipped when the key exists (CircleCI never overwrites one): a split job's first
+  # The fill as its own step, right after the restore and before the tests (nox -s font-cache,
+  # in the project's environment): the save after it then depends on the fill alone, never on
+  # the tests. A failed fill fails this step, so the save is skipped; the tests still run (their
+  # step runs always), their own fill reports it, and those needing a face it lacks fail naming
+  # it
+  fill-font-cache-posix:
+    steps:
+      - run:
+          name: "Fill the font cache the tests read (nox -s font-cache)"
+          no_output_timeout: 30m
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s font-cache
+
+  # Saved right after the fill, under what the folder holds then (nox -s font-cache-manifest: the
+  # fill tool's version and every file), so anything that changes what the fill downloads (a
+  # game's new declaration, a re-recorded golden, a new pin, a new fill tool) saves a new cache.
+  # Only when every step before succeeded, so never after a failed fill: a partial folder is
+  # never saved. Skipped when the key exists (CircleCI never overwrites one): a split job's first
   # machine saves it
   save-font-cache-posix:
     steps:
@@ -547,7 +561,18 @@ commands:
             - C:\uv-cache
             - C:\Users\circleci\AppData\Local\uv\python
 
-  # As restore-font-cache-posix / save-font-cache-posix, on Windows
+  # As restore-, fill- and save-font-cache-posix, on Windows
+  fill-font-cache-windows:
+    steps:
+      - run:
+          name: "Fill the font cache the tests read (nox -s font-cache)"
+          no_output_timeout: 30m
+          shell: powershell.exe
+          command: |
+            $ErrorActionPreference = "Stop"
+            $env:PATH = "$env:USERPROFILE\.local\bin;$env:PATH"
+            nox -s font-cache
+
   restore-font-cache-windows:
     steps:
       - restore_cache:
@@ -665,13 +690,14 @@ jobs:
       # build is the macOS binary
       - nox-timer-report
       - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       # 3.15, every session (noxfile.PINNED_PYTHONS; the owner, 2026-11-18: "Only 3.15 for macos
       # too", "Just change that job's name to test-python-3-15-macos"). Linux and Windows run it
       # in jobs of their own (test-python-3-15-linux, -windows), split across six and three
       # machines: the suite alone took Linux 59 minutes on one (jobs 3635, 3705, 3707)
       - nox-test:
           session: test-3.15
-      - save-font-cache-posix
       - nox-performance-test
       - nox-build
       - save-uv-cache-posix
@@ -729,9 +755,10 @@ jobs:
       - install-deps-posix:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
       - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       - nox-test:
           session: test-3.15
-      - save-font-cache-posix
       - save-coverage-share-posix:
           share: linux-test-3.15
       - nox-build
@@ -767,9 +794,10 @@ jobs:
       - install-deps-windows:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
       - restore-font-cache-windows
+      - fill-font-cache-windows
+      - save-font-cache-windows
       - nox-test-windows:
           session: test-3.15
-      - save-font-cache-windows
       - save-coverage-share-windows:
           share: windows-test-3.15
       - nox-build-windows
@@ -1079,13 +1107,14 @@ jobs:
             nox -s lint-docs
       # The tests read the font cache as every test job's do (test-markdown fills it first)
       - restore-font-cache-posix
+      - fill-font-cache-posix
+      - save-font-cache-posix
       - run:
           name: "Run the tests that read Markdown (nox -s test-markdown)"
           command: |
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
             nox -s test-markdown
-      - save-font-cache-posix
       - store_test_results:
           path: test-results
           when: always

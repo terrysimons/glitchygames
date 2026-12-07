@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
@@ -112,15 +113,74 @@ def test_a_pinned_font_license_in_markdown_runs_everything():
         ), path
 
 
-def test_every_committed_font_license_path_is_pinned_package_data():
-    """The pattern names every license folder the repository commits, so none is ever skipped."""
-    committed = git(
-        repository=PROJECT_ROOT, arguments=['ls-files', '--', ':(glob)**/fonts/licenses/**']
-    ).split()
+def pinned_license_paths(*, catalog: Path) -> list[str]:
+    """Return the committed license files a font catalog pins, from the repository.
 
-    assert committed
-    for path in committed:
+    Every ``text`` and committed artifact ``origin`` (not an https URL), relative to the catalog.
+
+    Returns:
+        Their paths, as git names them.
+
+    """
+    found: list[str] = []
+
+    def walk(value: object) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key in {'text', 'origin'} and isinstance(item, str) and '://' not in item:
+                    found.append((catalog.parent / item).relative_to(PROJECT_ROOT).as_posix())
+                else:
+                    walk(item)
+        elif isinstance(value, list):
+            for item in value:
+                walk(item)
+
+    walk(tomllib.loads(catalog.read_text(encoding='utf-8')))
+    return found
+
+
+def font_catalogs() -> list[Path]:
+    """Return every committed font catalog: the engine's, the probe's, the fixtures', a game's.
+
+    Returns:
+        Their paths.
+
+    """
+    listed = git(repository=PROJECT_ROOT, arguments=['ls-files', '--', ':(glob)**/catalog.toml'])
+    return [PROJECT_ROOT / path for path in listed.split()]
+
+
+def test_every_license_a_catalog_pins_or_its_tool_writes_is_never_markdown_only():
+    """Found from the catalogs, not from the pattern: each license folder's files run everything.
+
+    For every committed catalog: each license file in its ``licenses/`` folder (what the catalog
+    tool writes, ``scripts/font_catalog.py``), each one it pins there, and where the tool would
+    write a new Markdown artifact. The probe catalog's folder is ``fonts/probe/licenses/``.
+    """
+    from scripts.font_catalog import LICENSES_FOLDER
+
+    catalogs = font_catalogs()
+    assert PROJECT_ROOT / 'src/glitchygames/fonts/probe/catalog.toml' in catalogs
+    paths: list[str] = []
+    for catalog in catalogs:
+        licenses = catalog.parent / LICENSES_FOLDER
+        paths.append((licenses / 'a-family' / 'COPYRIGHT.md').relative_to(PROJECT_ROOT).as_posix())
+        paths.extend(
+            file.relative_to(PROJECT_ROOT).as_posix()
+            for file in licenses.rglob('*')
+            if file.is_file()
+        )
+        paths.extend(
+            path
+            for path in pinned_license_paths(catalog=catalog)
+            if path.startswith(licenses.relative_to(PROJECT_ROOT).as_posix() + '/')
+        )
+
+    assert len(paths) > len(catalogs)
+    for path in paths:
         assert re.search(ci_change_scope.PINNED_FONT_LICENSE_PATTERN, path), path
+        markdown = path.rsplit('.', maxsplit=1)[0] + '.md'
+        assert ci_change_scope.choose_test_scope(branch='feature', paths=[markdown]) == 'all'
 
 
 def test_main_and_unknown_changes_run_everything():

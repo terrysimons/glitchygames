@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import dataclasses
 import hashlib
+import importlib.util
 import json
 import os
 import platform
@@ -23,6 +24,7 @@ from nox.command import CommandFailed
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Mapping, Sequence
+    from types import ModuleType
 
 # Importing this file changes nothing in the process (tests import it:
 # test_importing_the_noxfile_leaves_the_environment_alone). Each session sets the environment of
@@ -38,14 +40,45 @@ _DOCS_CONFIGURATION = 'zensical.yml'
 # The font cache the test sessions fill before their tests (_fill_font_cache) and the suite
 # reads, read-only (tests/filled_font_cache.py: decision 14 of
 # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md). GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER
-# names it (filled_font_cache_folder): unset or empty, the repository's .cache/font-cache (ignored
-# by git), which CircleCI keeps between runs (continue_config.yml's restore-font-cache-* and
-# save-font-cache-*); a folder outside the checkout that survives runs on a machine that keeps no
-# CircleCI cache (the Raspberry Pi jobs). The harness reads the same variable the same way;
-# tests/test_ci_config.py holds the two equal
-FILLED_FONT_CACHE_FOLDER_VARIABLE = 'GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER'
-DEFAULT_FILLED_FONT_CACHE_FOLDER = Path('.cache') / 'font-cache'
+# names it, read by one reader the harness shares (tests/filled_font_cache_folder.py): unset or
+# empty, the repository's .cache/font-cache, which CircleCI keeps between runs
+# (continue_config.yml's restore-font-cache-* and save-font-cache-*); a folder outside the
+# checkout that survives runs on a machine that keeps no CircleCI cache (the Raspberry Pi jobs)
 _REPOSITORY = Path(__file__).resolve().parent
+# The one reader of the folder's variable, which the harness imports too: loaded from its file,
+# as nox puts no repository folder on sys.path and nothing is installed when the noxfile loads
+# (it uses the standard library only)
+_FILLED_FONT_CACHE_FOLDER_READER_PATH = _REPOSITORY / 'tests' / 'filled_font_cache_folder.py'
+
+
+def _filled_font_cache_folder_reader() -> ModuleType:
+    """Load tests/filled_font_cache_folder.py, the folder's one reader, from its file.
+
+    Returns:
+        The module.
+
+    Raises:
+        RuntimeError: If Python cannot load it.
+
+    """
+    specification = importlib.util.spec_from_file_location(
+        'filled_font_cache_folder', _FILLED_FONT_CACHE_FOLDER_READER_PATH
+    )
+    if specification is None or specification.loader is None:
+        message = f'Cannot load {_FILLED_FONT_CACHE_FOLDER_READER_PATH}'
+        raise RuntimeError(message)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+_FILLED_FONT_CACHE_FOLDER_READER = _filled_font_cache_folder_reader()
+DEFAULT_FILLED_FONT_CACHE_FOLDER: Path = (
+    _FILLED_FONT_CACHE_FOLDER_READER.DEFAULT_FILLED_FONT_CACHE_FOLDER
+)
+filled_font_cache_folder: Callable[..., Path] = (
+    _FILLED_FONT_CACHE_FOLDER_READER.filled_font_cache_folder
+)
 # What CircleCI's save keys the folder on (nox -s font-cache-manifest, after a fill that
 # succeeded): the fill tool's version and every file the folder holds, so whatever changes what
 # the fill downloads (a game's new declaration, a re-recorded golden, a new pin, a new fill tool)
@@ -403,27 +436,6 @@ def _glitchygames(
     )
 
 
-def filled_font_cache_folder(*, environment: Mapping[str, str] | None = None) -> Path:
-    """Return the folder the test sessions fill and the suite reads.
-
-    As tests/filled_font_cache.py's ``filled_font_cache_folder`` reads it (a test holds the two
-    equal).
-
-    Args:
-        environment: The variables to read (default: this process's).
-
-    Returns:
-        ``GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER``'s folder, absolute (``~`` is the home folder; a
-        relative one is from the repository); unset or empty, the repository's
-        ``DEFAULT_FILLED_FONT_CACHE_FOLDER``.
-
-    """
-    variables = os.environ if environment is None else environment
-    value = variables.get(FILLED_FONT_CACHE_FOLDER_VARIABLE, '')
-    folder = Path(value).expanduser() if value else DEFAULT_FILLED_FONT_CACHE_FOLDER
-    return folder if folder.is_absolute() else _REPOSITORY / folder
-
-
 def _filled_font_cache_environment() -> dict[str, str]:
     """Return the fill's environment for the tests' folder: its root, absolute.
 
@@ -431,7 +443,7 @@ def _filled_font_cache_environment() -> dict[str, str]:
         ``GLITCHYGAMES_FONT_CACHE_ROOT`` naming ``filled_font_cache_folder()``.
 
     """
-    return {_FONT_CACHE_ROOT_VARIABLE: str(filled_font_cache_folder())}
+    return {_FONT_CACHE_ROOT_VARIABLE: str(filled_font_cache_folder(environment=os.environ))}
 
 
 def font_cache_fill_tool_digest(*, project_root: Path) -> str:
@@ -477,16 +489,17 @@ def font_cache_manifest_lines(*, folder: Path, project_root: Path) -> list[str]:
 def font_cache_manifest(session: nox.Session) -> None:
     """Write what the filled font cache holds (``FILLED_FONT_CACHE_MANIFEST``): CircleCI's key.
 
-    CircleCI's save-font-cache-* runs it after the test session, and only when every step before
-    succeeded: the session fails on a failed fill, so a partial folder is never saved. Its
-    checksum is the save's key, so any change in what the fill left (or in the fill tool) saves
+    CircleCI's save-font-cache-* runs it right after its own fill step (``nox -s font-cache``,
+    before the tests), and only when every step before succeeded: a failed fill fails that step,
+    so a partial folder is never saved, and the tests never decide it. Its checksum is the save's
+    key, so any change in what the fill left (or in the fill tool) saves
     a new cache, which the next run's restore (by prefix: the newest) starts from. Fails when
     the folder is not there.
 
     Usage:
         nox -s font-cache-manifest
     """
-    folder = filled_font_cache_folder()
+    folder = filled_font_cache_folder(environment=os.environ)
     if not folder.is_dir():
         session.error(f'No filled font cache at {folder}: the fill did not run (nox -s font-cache)')
     lines = font_cache_manifest_lines(folder=folder, project_root=_REPOSITORY)
@@ -537,7 +550,8 @@ def _font_cache_fill_failure() -> str:
     """
     return (
         f'The font cache fill failed (glitchygames font-cache-fill into '
-        f'{filled_font_cache_folder()}; its output names each font and why): the tests needing '
+        f'{filled_font_cache_folder(environment=os.environ)}; its output names each font and '
+        'why): the tests needing '
         'a font it could not fetch fail naming it. Connect and run nox -s font-cache'
     )
 

@@ -130,13 +130,14 @@ that survives runs on a machine that keeps no CircleCI cache, as the Raspberry P
 - `replay-metrics`, `measure-staged` (and so `measure-on-raspberry-pi`) and a measuring
   `docs-deploy` run it before measuring, into the root the measurement reads (a replay never
   downloads).
-- CircleCI restores the folder, the newest saved one, before every job that runs a session
-  reading it (the test jobs and the Markdown checks), and saves it after
-  (`restore-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`). The save's key
-  is `nox -s font-cache-manifest`'s list of the fill tool's version and every file the folder
-  holds, so anything that changes what the fill downloads saves a new cache; it saves only when
-  every step before succeeded, so a failed fill's partial folder is never kept. The Raspberry Pi
-  jobs keep no CircleCI cache: their folder is on the host.
+- CircleCI restores the folder, the newest saved one, in every job that runs a session reading
+  it (the test jobs and the Markdown checks), fills it as a step of its own (`nox -s
+  font-cache`) and saves it right after, before the tests (`restore-font-cache-*`,
+  `fill-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`), so the save
+  depends on the fill alone. The save's key is `nox -s font-cache-manifest`'s list of the fill
+  tool's version and every file the folder holds, so anything that changes what the fill
+  downloads saves a new cache; a failed fill skips the save, so its partial folder is never
+  kept. The Raspberry Pi jobs keep no CircleCI cache: their folder is on the host.
 
 The test harness then points `GLITCHYGAMES_FONT_CACHE_ROOT` and
 `GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` at the folder, with `GLITCHYGAMES_FONT_DOWNLOADS=never`:

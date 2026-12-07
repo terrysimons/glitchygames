@@ -24,6 +24,7 @@ from scripts.workspace_packages import workspace_members
 
 from glitchygames.process import OutputCapture, run_command
 from tests.ansible_inventory import raspberry_pi_hosts
+from tests.filled_font_cache_folder import FILLED_FONT_CACHE_FOLDER_VARIABLE
 from tests.ledger_repositories import environment_without_git_variables, git
 
 if TYPE_CHECKING:
@@ -4455,7 +4456,9 @@ def test_the_font_reading_jobs_are_found_by_what_they_run():
 def test_every_job_reading_fonts_restores_the_font_cache_first_and_saves_it_after():
     """Every CircleCI job running a font-reading session starts from the kept folder.
 
-    Found by what its steps run, so a new job, or a session moved to another step, is held too.
+    Restored, then filled (``nox -s font-cache``) and saved right after, before the tests, so the
+    save depends on the fill, never on the tests. Found by what its steps run, so a new job, or a
+    session moved to another step, is held too.
     A self-hosted runner's job (the Raspberry Pis) keeps no CircleCI cache, by the owner's rule
     for those jobs: its folder is on the host (the next test).
     """
@@ -4467,9 +4470,13 @@ def test_every_job_reading_fonts_restores_the_font_cache_first_and_saves_it_afte
             continue
         first_reading = next(index for index, (_step, found) in enumerate(steps) if found)
         (restore,) = [index for index, step in enumerate(names) if step.startswith('restore-font')]
+        (fill,) = [index for index, step in enumerate(names) if step.startswith('fill-font')]
         (save,) = [index for index, step in enumerate(names) if step.startswith('save-font')]
-        assert restore < first_reading < save, (name, names)
-        assert names[restore].removeprefix('restore-') == names[save].removeprefix('save-'), name
+        # The save follows the fill directly, before the tests: it depends on the fill alone
+        assert restore < fill < save < first_reading, (name, names)
+        assert save == fill + 1, (name, names)
+        system = names[restore].removeprefix('restore-')
+        assert names[fill].removeprefix('fill-') == names[save].removeprefix('save-') == system
 
 
 def test_the_raspberry_pi_jobs_keep_their_font_cache_on_the_host():
@@ -4482,12 +4489,10 @@ def test_the_raspberry_pi_jobs_keep_their_font_cache_on_the_host():
 
     assert pi_jobs
     for name in pi_jobs:
-        folder = configuration['jobs'][name]['environment'][
-            noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE
-        ]
+        folder = configuration['jobs'][name]['environment'][FILLED_FONT_CACHE_FOLDER_VARIABLE]
         assert folder.startswith('~/'), name
         resolved = noxfile.filled_font_cache_folder(
-            environment={noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE: folder}
+            environment={FILLED_FONT_CACHE_FOLDER_VARIABLE: folder}
         )
         assert not resolved.is_relative_to(PROJECT_ROOT), name
 
@@ -4506,13 +4511,15 @@ def test_the_font_cache_is_saved_under_what_the_fill_left_and_restored_from_the_
     commands = font_cache_commands()
 
     assert set(commands) == {
-        'restore-font-cache-posix',
-        'save-font-cache-posix',
-        'restore-font-cache-windows',
-        'save-font-cache-windows',
+        f'{action}-font-cache-{system}'
+        for action in ('restore', 'fill', 'save')
+        for system in ('posix', 'windows')
     }
     assert noxfile.FILLED_FONT_CACHE_MANIFEST.as_posix() == FONT_CACHE_MANIFEST
     for system in ('posix', 'windows'):
+        (fill,) = commands[f'fill-font-cache-{system}']
+        assert re.search(r'^\s*nox -s font-cache$', fill['run']['command'], re.MULTILINE), system
+        assert 'when' not in fill['run'], system
         (restore,) = commands[f'restore-font-cache-{system}']
         manifest, save = commands[f'save-font-cache-{system}']
         (prefix,) = restore['restore_cache']['keys']
@@ -4528,7 +4535,7 @@ def test_the_kept_folder_is_the_one_the_test_sessions_fill_and_the_harness_reads
     """One folder everywhere: noxfile's, the harness's and CircleCI's saved path; git ignores it."""
     import noxfile
 
-    from tests.filled_font_cache import DEFAULT_FILLED_FONT_CACHE_FOLDER
+    from tests.filled_font_cache_folder import DEFAULT_FILLED_FONT_CACHE_FOLDER
 
     commands = font_cache_commands()
     saved = {
@@ -4554,29 +4561,58 @@ def test_the_kept_folder_is_the_one_the_test_sessions_fill_and_the_harness_reads
 
 
 @pytest.mark.parametrize(
-    'value',
-    ['', '.cache/elsewhere', '~/.cache/glitchygames-filled-font-cache', '/srv/font-cache'],
+    ('value', 'expected'),
+    [
+        ('', PROJECT_ROOT / '.cache' / 'font-cache'),
+        ('.cache/elsewhere', PROJECT_ROOT / '.cache' / 'elsewhere'),
+        (
+            '~/.cache/glitchygames-filled-font-cache',
+            Path.home() / '.cache' / 'glitchygames-filled-font-cache',
+        ),
+        ('/srv/font-cache', Path('/srv/font-cache')),
+    ],
     ids=['unset', 'relative', 'home', 'absolute'],
 )
-def test_the_fill_and_the_harness_read_the_folder_variable_alike(value):
-    """One variable names the folder for the fill (the noxfile) and the suite (the harness)."""
-    import noxfile
-
-    from tests.filled_font_cache import FILLED_FONT_CACHE_FOLDER_VARIABLE, filled_font_cache_folder
+def test_the_folder_variable_has_one_reader(value, expected):
+    """One reader: unset is the repository's folder; ``~`` is home; a relative path, the root's."""
+    from tests.filled_font_cache_folder import (
+        FILLED_FONT_CACHE_FOLDER_VARIABLE,
+        filled_font_cache_folder,
+    )
 
     environment = {FILLED_FONT_CACHE_FOLDER_VARIABLE: value} if value else {}
 
-    assert noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE == FILLED_FONT_CACHE_FOLDER_VARIABLE
-    folder = noxfile.filled_font_cache_folder(environment=environment)
-    assert folder == filled_font_cache_folder(environment=environment)
-    assert folder.is_absolute()
+    assert filled_font_cache_folder(environment=environment) == expected
+
+
+def test_the_noxfile_and_the_harness_share_the_folders_reader():
+    """One reader, no copy to drift: the noxfile loads its file, and the harness imports it.
+
+    The noxfile loads it from its file because nox puts no repository folder on sys.path.
+    """
+    import noxfile
+
+    import tests.filled_font_cache
+    import tests.filled_font_cache_folder
+
+    reader_file = Path(tests.filled_font_cache_folder.__file__).resolve()
+
+    reader = noxfile._FILLED_FONT_CACHE_FOLDER_READER
+    assert reader.__file__ is not None
+    assert Path(reader.__file__).resolve() == reader_file
+    assert noxfile.filled_font_cache_folder is reader.filled_font_cache_folder
+    assert (
+        tests.filled_font_cache.filled_font_cache_folder
+        is tests.filled_font_cache_folder.filled_font_cache_folder
+    )
+    assert 'def filled_font_cache_folder' not in Path(noxfile.__file__).read_text(encoding='utf-8')
 
 
 def test_the_fill_goes_into_the_folder_the_variable_names(monkeypatch, tmp_path):
     """A session's fill and the root it gives the fill follow the variable (the Pi jobs')."""
     import noxfile
 
-    monkeypatch.setenv(noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'fonts-here'))
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'fonts-here'))
     session = RecordingSession(posargs=[])
 
     noxfile.font_cache(session)
@@ -4658,7 +4694,7 @@ def test_the_manifest_session_writes_the_manifest_of_the_filled_folder(
 
     folder = tmp_path / 'font-cache'
     add_files(folder=folder, names=('fonts/a/1.ttf',))
-    monkeypatch.setenv(noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE, str(folder))
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(folder))
     manifest = tmp_path / 'repository' / '.cache' / 'font-cache-manifest.txt'
     mocker.patch.object(noxfile, 'FILLED_FONT_CACHE_MANIFEST', manifest)
 
@@ -4673,7 +4709,7 @@ def test_the_manifest_session_fails_with_no_filled_folder(monkeypatch, mocker, t
     """No folder, no manifest: the step fails, and CircleCI saves nothing after it."""
     import noxfile
 
-    monkeypatch.setenv(noxfile.FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'absent'))
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'absent'))
     manifest = tmp_path / 'font-cache-manifest.txt'
     mocker.patch.object(noxfile, 'FILLED_FONT_CACHE_MANIFEST', manifest)
 
@@ -4809,7 +4845,11 @@ def filled_font_cache_environment() -> dict[str, str]:
     """
     import noxfile
 
-    return {'GLITCHYGAMES_FONT_CACHE_ROOT': str(noxfile.filled_font_cache_folder())}
+    return {
+        'GLITCHYGAMES_FONT_CACHE_ROOT': str(
+            noxfile.filled_font_cache_folder(environment=os.environ)
+        )
+    }
 
 
 def assert_filled_before(*, session: RecordingSession, fill: tuple[str, ...], first_test: int):
@@ -4989,7 +5029,8 @@ def test_the_font_cache_session_fills_the_kept_folder():
     assert session.commands == [fill]
     environment = session.environments[fill]
     assert isinstance(environment, dict)
-    assert environment['GLITCHYGAMES_FONT_CACHE_ROOT'] == str(noxfile.filled_font_cache_folder())
+    folder = noxfile.filled_font_cache_folder(environment=os.environ)
+    assert environment['GLITCHYGAMES_FONT_CACHE_ROOT'] == str(folder)
 
 
 # The pre-push hooks' nox sessions that run no test and replay no golden, each with why: every

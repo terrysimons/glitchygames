@@ -35,11 +35,12 @@ if TYPE_CHECKING:
 
 # A Markdown path: .pre-commit-config.yaml's exclude, the one definition (a test holds them equal)
 MARKDOWN_PATTERN: Final = r'\.md$'
-# A font license artifact committed beside its face (any fonts folder's licenses/): package data
-# whose SHA-256 the catalog pins, so a change to one runs every test job even when it is named
-# .md. The hooks still skip it, as they skip all Markdown: a hook rewriting its bytes would break
-# its pin.
-PINNED_FONT_LICENSE_PATTERN: Final = r'(^|/)fonts/licenses/'
+# A font license artifact committed beside its face (the licenses/ folder beside any catalog
+# under a fonts folder: fonts/licenses/, the probe's fonts/probe/licenses/, the fixtures'):
+# package data whose SHA-256 the catalog pins, so a change to one runs every test job even when it
+# is named .md. The hooks still skip it, as they skip all Markdown: a hook rewriting its bytes
+# would break its pin.
+PINNED_FONT_LICENSE_PATTERN: Final = r'(^|/)fonts/(.+/)?licenses/'
 TEST_SCOPE_ALL: Final = 'all'
 TEST_SCOPE_MARKDOWN: Final = 'markdown'
 # continue_config.yml's test-scope values, in its enum's order

@@ -1171,7 +1171,6 @@ def browser_distributions() -> set[str]:
 BROWSER_COMMAND_PROBE = """
 import importlib.machinery, json, re, sys
 from pathlib import Path
-from typing import Final
 
 bundle = Path(sys.argv[1]).resolve()
 allowed = set(json.loads(sys.argv[2]))
