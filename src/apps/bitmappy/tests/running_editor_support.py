@@ -44,6 +44,18 @@ class RunningEditor:
         self.manager = manager
         self.scene = manager.active_scene
 
+    def undo_steps(self) -> int:
+        """Every step undo can take: the global stack and every frame's own stack.
+
+        Returns:
+            int: The count.
+
+        """
+        undo_redo = self.scene.undo_redo_manager
+        return len(undo_redo.undo_stack) + sum(
+            len(stack) for stack in undo_redo.frame_undo_stacks.values()
+        )
+
     def run_frame(self, *frame_events: pygame.event.Event) -> None:
         """Post the events, then run one frame of the editor."""
         for event in frame_events:
@@ -260,18 +272,6 @@ class UndoingEditor(RunningEditor):
         """
         red, green, blue, *_ = self.scene.canvas.canvas_interface.get_pixel_at(x, y)
         return (red, green, blue)
-
-    def undo_steps(self) -> int:
-        """Every step undo can take: the global stack and every frame's own stack.
-
-        Returns:
-            int: The count.
-
-        """
-        undo_redo = self.scene.undo_redo_manager
-        return len(undo_redo.undo_stack) + sum(
-            len(stack) for stack in undo_redo.frame_undo_stacks.values()
-        )
 
     def state(self) -> tuple[dict[str, tuple[str, ...]], tuple[str, int]]:
         """What one undo must restore: every frame's pixels, by animation, and the selection.

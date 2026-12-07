@@ -853,6 +853,89 @@ class TestMappedControllersOnly:
 
 
 @runs_the_editor_on_devices
+class TestAFreedSlotStartsFresh:
+    """A pad that takes a slot another pad freed starts in that slot's fresh state.
+
+    Slots are the lowest free one, so a slot is routinely taken by a different pad. Everything
+    Bitmappy keeps per slot (mode, trigger state, selection, drag, movements, indicators) goes
+    with the pad that left; the next occupant must not inherit a mode, a held trigger or a drag
+    (the review's probe: pad B in slot 0 stayed in CANVAS with L2 at 1.0, so its first A painted
+    and its first L2 pull was swallowed).
+    """
+
+    def test_a_different_pad_in_a_freed_slot_starts_in_the_fresh_state(self):
+        first_pad = dataclasses.replace(STAND_IN_PAD, device_index=0, instance_id=3)
+        second_pad = dataclasses.replace(STAND_IN_PAD, device_index=1, instance_id=4)
+        with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
+            scene = editor.scene
+            scan_interval = scene.multi_controller_manager.scan_interval
+            # The first pad takes slot 0, then pulls L2 fully and holds it: CANVAS
+            slot = _assign_pad(editor, instance_id=first_pad.instance_id)
+            editor.controller_axis(
+                instance_id=first_pad.instance_id,
+                axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                value=TRIGGER_FULLY_PULLED,
+            )
+            assert slot == 0
+            assert scene.mode_switcher.get_controller_mode(slot) is ControllerMode.CANVAS
+            # ...and holds A: a drag in progress
+            editor.run_frame(
+                controller_button(
+                    instance_id=first_pad.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                    pressed=True,
+                )
+            )
+            assert scene.controller_handler.controller_drags[slot]['active'] is True
+            undo_steps_while_dragging = editor.undo_steps()
+
+            # Both leave; the second pad comes back alone and takes the freed slot 0
+            editor.unplug(instance_id=first_pad.instance_id)
+            editor.unplug(instance_id=second_pad.instance_id)
+            advance_frame_clock(seconds=scan_interval)
+            editor.run_frame()
+            # While slot 0 is empty, nothing is kept for it
+            assert scene.mode_switcher.get_controller_mode(0) is None
+            assert 0 not in scene.controller_selections
+            assert 0 not in scene.mode_switcher.trigger_detector.last_trigger_states
+            assert 0 not in scene.controller_handler.controller_drags
+            assert 0 not in scene.visual_collision_manager.indicators
+            # The drag ended as a release would: its paint is one undo step
+            assert editor.undo_steps() == undo_steps_while_dragging + 1
+            editor.plug_in(device_index=second_pad.device_index)
+            advance_frame_clock(seconds=scan_interval)
+            editor.run_frame()
+
+            assert _slots(editor) == {second_pad.instance_id: 0}
+            detector = scene.mode_switcher.trigger_detector
+            assert detector.get_trigger_state(0, 'L2') == 0.0
+            assert detector.get_trigger_state(0, 'R2') == 0.0
+            assert scene.mode_switcher.get_controller_mode(0) in {None, ControllerMode.FILM_STRIP}
+            assert all(
+                selection.instance_id != first_pad.instance_id
+                for selection in scene.controller_selections.values()
+            )
+            assert scene.controller_handler.controller_drags == {}
+            assert (
+                scene.controller_handler.is_controller_button_held(0, pygame.CONTROLLER_BUTTON_A)
+                is False
+            )
+
+            # Its first A press paints nothing; its first L2 pull steps the mode
+            _assign_pad(editor, instance_id=second_pad.instance_id)
+            assert scene.controller_handler.controller_drags == {}
+            assert scene.controller_selections[0].instance_id == second_pad.instance_id
+            advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+            editor.controller_axis(
+                instance_id=second_pad.instance_id,
+                axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                value=TRIGGER_FULLY_PULLED,
+            )
+
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.CANVAS
+
+
+@runs_the_editor_on_devices
 class TestTriggersOnTheControllerLayer:
     """Triggers are read from the controller layer's own values (0..32767 as 0.0..1.0)."""
 

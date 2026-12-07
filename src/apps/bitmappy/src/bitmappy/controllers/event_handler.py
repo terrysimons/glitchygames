@@ -253,6 +253,37 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         self.film_strip.reinitialize_multi_controller_system(preserved_controller_selections)
 
     # ──────────────────────────────────────────────────────────────────────
+    # Following the connected controllers
+    # ──────────────────────────────────────────────────────────────────────
+
+    def scan_for_controllers(self) -> None:
+        """Follow the engine's mapped controllers, dropping the state of every slot freed."""
+        self.editor.multi_controller_manager.scan_for_controllers(
+            input_devices=self.editor.input_devices, on_slot_freed=self.forget_slot
+        )
+
+    def forget_slot(self, controller_id: int) -> None:
+        """Drop everything kept for a slot whose controller left, so its next occupant starts fresh.
+
+        A drag in progress ends as a release would (its pixels stay one undo step), and the
+        continuous movements stop; then the slot's mode and trigger history, selection, drag
+        record and indicators go. Slots are the lowest free one, so the next occupant is often
+        another pad, which must not inherit a mode, a held trigger or a drag.
+
+        Args:
+            controller_id: The freed slot.
+
+        """
+        self.canvas.handle_controller_drag_end(controller_id)
+        self.canvas.stop_canvas_continuous_movement(controller_id)
+        self.slider.stop_slider_continuous_adjustment(controller_id)
+        self.controller_drags.pop(controller_id, None)
+        self.editor.mode_switcher.unregister_controller(controller_id)
+        self.editor.controller_selections.pop(controller_id, None)
+        self.indicators.forget_slot(controller_id)
+        self.log.debug('Controller slot %s freed: its state is dropped', controller_id)
+
+    # ──────────────────────────────────────────────────────────────────────
     # Core controller event dispatch
     # ──────────────────────────────────────────────────────────────────────
 
@@ -264,9 +295,7 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
 
         """
         # Scan for controllers and update manager
-        self.editor.multi_controller_manager.scan_for_controllers(
-            input_devices=self.editor.input_devices
-        )
+        self.scan_for_controllers()
 
         # Get controller info
         instance_id = event.instance_id

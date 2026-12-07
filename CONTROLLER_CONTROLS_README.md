@@ -18,11 +18,16 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 - **Unmapped devices are not used**: a joystick or pad SDL has no mapping for, and every device
   when the game runs with `--input-mode joystick`, takes no controller slot and does nothing in
   Bitmappy. It says so once in the log, as a warning naming the device.
-- **Up to four**: mapped controllers take slots 0 to 3 in the order they appear (the lowest free
-  slot, so a pad plugged back in takes the slot it freed); a fifth takes none, and the log says so.
+- **Up to four**: mapped controllers take slots 0 to 3 in the order they appear, each the lowest
+  free slot; a fifth takes none, and the log says so.
+- **A freed slot starts fresh**: when a controller is unplugged, its slot forgets everything:
+  mode, trigger positions, selection and indicators. A drag in progress ends as if A were
+  released. The next controller to take the slot, often a different one, starts in Film Strip
+  Mode.
 
 ### **Controller Assignment Strategy**
-- **Assignment**: A connected controller is assigned its slot on its first button press
+- **Assignment**: A controller holds a slot from the moment it is found; its first button press
+  assigns it
 - **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller and take the next color
 - **Color "Stealing"**: Colors follow activation order, and every activation takes the next color (wrapping after Yellow), so pressing Start again re-colors your controller
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation

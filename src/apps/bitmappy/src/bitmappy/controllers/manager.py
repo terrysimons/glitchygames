@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self
 from glitchygames import clock
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
 
     from glitchygames.input.input_devices import InputDevice
 
@@ -113,7 +113,12 @@ class MultiControllerManager:
             cls._instance = cls()
         return cls._instance
 
-    def scan_for_controllers(self, *, input_devices: Iterable[InputDevice]) -> list[int]:
+    def scan_for_controllers(
+        self,
+        *,
+        input_devices: Iterable[InputDevice],
+        on_slot_freed: Callable[[int], None],
+    ) -> list[int]:
         """Follow the engine's mapped controllers: connect new ones, disconnect gone ones.
 
         At most one scan per ``scan_interval``, as the editor scans every frame it draws.
@@ -121,6 +126,10 @@ class MultiControllerManager:
         Args:
             input_devices: The devices the game sees (``Scene.input_devices``). Only those with
                 a controller layer (``device.controller``) are used.
+            on_slot_freed: Called with each slot a gone controller freed, before any new
+                controller can take it, so the editor drops everything it keeps for that slot
+                (``ControllerEventHandler.forget_slot``): the next occupant, often another pad,
+                starts fresh.
 
         Returns:
             The instance ids of the controllers that hold a slot.
@@ -151,7 +160,9 @@ class MultiControllerManager:
 
         for instance_id in list(self.controllers.keys()):
             if instance_id not in mapped_instance_ids:
+                freed_slot = self.controllers[instance_id].controller_id
                 self._handle_controller_disconnect(instance_id)
+                on_slot_freed(freed_slot)
 
         for instance_id in mapped_instance_ids:
             if instance_id not in self.controllers:
@@ -212,20 +223,21 @@ class MultiControllerManager:
         return None
 
     def _handle_controller_disconnect(self, instance_id: int) -> None:
-        """Handle controller disconnection."""
-        if instance_id in self.controllers:
-            controller_info = self.controllers[instance_id]
-            LOG.debug(
-                'Controller %s disconnected (instance_id=%s)',
-                controller_info.controller_id,
-                instance_id,
-            )
+        """Handle controller disconnection: the one path that frees a slot."""
+        if instance_id not in self.controllers:
+            return
+        controller_info = self.controllers[instance_id]
+        LOG.debug(
+            'Controller %s disconnected (instance_id=%s)',
+            controller_info.controller_id,
+            instance_id,
+        )
 
-            # Remove from assigned controllers
-            if instance_id in self.assigned_controllers:
-                del self.assigned_controllers[instance_id]
+        # Remove from assigned controllers
+        if instance_id in self.assigned_controllers:
+            del self.assigned_controllers[instance_id]
 
-            del self.controllers[instance_id]
+        del self.controllers[instance_id]
 
     def assign_color_to_controller(self, controller_id: int) -> None:
         """Assign a color to a controller based on activation order."""

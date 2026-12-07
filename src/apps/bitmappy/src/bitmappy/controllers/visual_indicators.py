@@ -292,9 +292,7 @@ class VisualIndicators:
     def render_visual_indicators(self) -> None:
         """Render visual indicators for multi-controller system."""
         # Scan for new controllers
-        self.handler.editor.multi_controller_manager.scan_for_controllers(
-            input_devices=self.handler.editor.input_devices
-        )
+        self.handler.scan_for_controllers()
 
         # Register any new controllers
         self._register_new_controllers()
@@ -649,6 +647,18 @@ class VisualIndicators:
                     controller_id,
                     instance_id,
                 )
+
+    def forget_slot(self, controller_id: int) -> None:
+        """Drop a freed slot's indicators: its slider and collision indicators.
+
+        The film strip markers need nothing: each frame rebuilds them from the selections.
+
+        Args:
+            controller_id: The freed slot.
+
+        """
+        self._remove_slider_indicator(controller_id)
+        self.handler.editor.visual_collision_manager.remove_controller_indicator(controller_id)
 
     def _remove_slider_indicator(self, controller_id: int) -> None:
         """Remove slider indicator for a controller."""

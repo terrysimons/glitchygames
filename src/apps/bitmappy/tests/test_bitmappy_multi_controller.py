@@ -54,6 +54,10 @@ def pad(instance_id: int):
     return dataclasses.replace(STAND_IN_PAD, instance_id=instance_id)
 
 
+def ignore_freed_slot(controller_id: int) -> None:
+    """Stand in for the editor's slot clean-up where a test does not check freed slots."""
+
+
 """Test suite for multi-controller system.
 
 This module provides comprehensive tests for the multi-controller navigation system,
@@ -88,7 +92,9 @@ class TestMultiControllerManager:
 
     def test_scan_for_controllers(self):
         """A scan follows the engine's mapped controllers (Scene.input_devices), opening none."""
-        connected_ids = self.manager.scan_for_controllers(input_devices=[connected(pad(0))])
+        connected_ids = self.manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, input_devices=[connected(pad(0))]
+        )
 
         assert connected_ids == [0]
         assert self.manager.controllers[0].controller_id == 0
@@ -689,7 +695,9 @@ class TestMultiControllerManagerCleanup:
         mocker.patch('glitchygames.clock.elapsed_seconds', return_value=0.0)
         manager = MultiControllerManager()
 
-        assert manager.scan_for_controllers(input_devices=[connected(pad(3))]) == [3]
+        assert manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, input_devices=[connected(pad(3))]
+        ) == [3]
 
 
 class TestMultiControllerManagerAssignment:
@@ -892,9 +900,16 @@ class TestMultiControllerManagerScanning:
             status=ControllerStatus.ASSIGNED,
         )
         manager.assigned_controllers[7] = 1
+        freed_slots: list[int] = []
+
+        def slot_freed(controller_id: int) -> None:
+            # The editor drops the slot's state before any new controller can take it
+            assert 8 not in manager.controllers
+            freed_slots.append(controller_id)
 
         connected_ids = manager.scan_for_controllers(
-            input_devices=[connected(pad(5)), connected(pad(8))]
+            on_slot_freed=slot_freed,
+            input_devices=[connected(pad(5)), connected(pad(8))],
         )
 
         assert connected_ids == [5, 8]
@@ -903,6 +918,8 @@ class TestMultiControllerManagerScanning:
         assert manager.controllers[8].controller_id == 1
         assert 7 not in manager.controllers
         assert manager.assigned_controllers == {}
+        # Only the gone controller's slot is reported freed, once
+        assert freed_slots == [1]
 
     @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'has no game-controller mapping')
     def test_an_unmapped_joystick_takes_no_slot_and_is_logged_once(self):
@@ -910,9 +927,11 @@ class TestMultiControllerManagerScanning:
         manager = MultiControllerManager()
         devices = [connected(STAND_IN_STICK), connected(STAND_IN_PAD)]
 
-        connected_ids = manager.scan_for_controllers(input_devices=devices)
+        connected_ids = manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, input_devices=devices
+        )
         advance_frame_clock(seconds=manager.scan_interval)
-        manager.scan_for_controllers(input_devices=devices)
+        manager.scan_for_controllers(on_slot_freed=ignore_freed_slot, input_devices=devices)
 
         assert connected_ids == [STAND_IN_PAD.instance_id]
         assert manager.controllers[STAND_IN_PAD.instance_id].controller_id == 0
@@ -922,7 +941,7 @@ class TestMultiControllerManagerScanning:
     def test_an_unmapped_joystick_plugged_back_in_is_logged_again(self):
         manager = MultiControllerManager()
         for devices in ([connected(STAND_IN_STICK)], [], [connected(STAND_IN_STICK)]):
-            manager.scan_for_controllers(input_devices=devices)
+            manager.scan_for_controllers(on_slot_freed=ignore_freed_slot, input_devices=devices)
             advance_frame_clock(seconds=manager.scan_interval)
 
         assert manager.devices_without_a_slot == {STAND_IN_STICK.instance_id}
@@ -934,7 +953,8 @@ class TestMultiControllerManagerScanning:
         instance_ids = [0, 9, 21, 4000, 77]
 
         connected_ids = manager.scan_for_controllers(
-            input_devices=[connected(pad(instance_id)) for instance_id in instance_ids]
+            on_slot_freed=ignore_freed_slot,
+            input_devices=[connected(pad(instance_id)) for instance_id in instance_ids],
         )
 
         assert connected_ids == instance_ids[:4]
@@ -945,10 +965,14 @@ class TestMultiControllerManagerScanning:
     def test_a_scan_within_the_interval_reuses_the_known_controllers(self):
         """A second scan less than scan_interval later reads no devices."""
         manager = MultiControllerManager()
-        manager.scan_for_controllers(input_devices=[connected(pad(5))])
+        manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, input_devices=[connected(pad(5))]
+        )
         advance_frame_clock(seconds=manager.scan_interval / 2)
 
-        connected_ids = manager.scan_for_controllers(input_devices=[connected(pad(6))])
+        connected_ids = manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, input_devices=[connected(pad(6))]
+        )
 
         assert connected_ids == [5]
 
