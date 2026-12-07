@@ -45,7 +45,10 @@ a = Analysis(
         # The capability probe — capabilities.py reads probe/catalog.toml beside itself and the
         # probe faces it lists; every font resolution runs the probe
         ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe'),
-        # Color palettes — palette.py resolves via Path(__file__).parent / 'resources'
+        # The listening tunes (ABC files and index.json) — pipe_tunes.TUNES_DIRECTORY reads them
+        # beside the module for --listening-pipes, a flag on every game, Bitmappy included
+        ('src/glitchygames/audio/listening/tunes', 'glitchygames/audio/listening/tunes'),
+        # Color palettes —palette.py resolves via Path(__file__).parent / 'resources'
         ('src/glitchygames/color/resources', 'glitchygames/color/resources'),
         # Editor assets — eraser.toml, raspberry.toml, icons
         ('src/glitchygames/assets', 'glitchygames/assets'),
