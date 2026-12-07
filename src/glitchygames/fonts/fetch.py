@@ -26,10 +26,11 @@ The only code in the engine that opens a network connection for fonts. The rules
    finds the member by its exact name (never extracted to a path), refuses a member whose
    declared size passes the file's ``bytes`` before reading it, reads at most ``bytes`` of it
    (zipfile itself stops at the declared size and fails the CRC on a longer body), and checks
-   the member against the file's SHA-256.
+   the member against the file's SHA-256. Whatever zipfile raises for an archive or member it
+   cannot read (``UNREADABLE_ZIP_ERRORS``) is that source's reason.
 7. A source that fails (an HTTP status other than 200, a transport error or timeout, a non-https
    redirect, a wrong size or hash, a swapped archive, a missing or oversized member, an archive
-   zipfile cannot read) adds one reason, naming its URL, and the next source is tried. All
+   or member zipfile cannot read) adds one reason, naming its URL, and the next source is tried. All
    failing returns a ``FetchFailure``; a source failure never raises.
 8. One asset is downloaded once per client: the client keeps each archive it fetched (or the
    reason it could not) in memory for its life, and a second member of the same archive, even
@@ -44,6 +45,7 @@ import asyncio
 import contextlib
 import io
 import zipfile
+import zlib
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Final
 
@@ -74,6 +76,16 @@ CONNECT_TIMEOUT_SECONDS: Final[float] = 10.0
 READ_TIMEOUT_SECONDS: Final[float] = 30.0
 MAX_REDIRECTS: Final[int] = 5
 HTTPS_SCHEME: Final[str] = 'https'
+# Rule 6: what zipfile raises for an archive or member it cannot read: a corrupt archive or a
+# CRC mismatch (BadZipFile), an encrypted member (RuntimeError), a compression method it lacks
+# (NotImplementedError), a corrupt deflate stream (zlib.error), a member that ends early (EOFError)
+UNREADABLE_ZIP_ERRORS: Final[tuple[type[Exception], ...]] = (
+    zipfile.BadZipFile,
+    RuntimeError,
+    NotImplementedError,
+    zlib.error,
+    EOFError,
+)
 # Rule 3: the one reason of a file that has nothing but bundled sources
 NO_REMOTE_SOURCE: Final[str] = 'no remote source'
 
@@ -262,7 +274,10 @@ async def _asset_content(
         _SourceFailedError: If the archive cannot be had, now or when it was first asked for.
     """
     key = (url, source.asset_sha256)
-    async with client.asset_locks.setdefault(key, asyncio.Lock()):
+    lock = client.asset_locks.get(key)
+    if lock is None:
+        lock = client.asset_locks[key] = asyncio.Lock()
+    async with lock:
         if key not in client.asset_contents and key not in client.asset_refusals:
             try:
                 client.asset_contents[key] = await _download_verified(
@@ -317,8 +332,12 @@ def _member_content(*, archive: bytes, source: GithubZipSource, file: FontFile, 
     try:
         with zipfile.ZipFile(io.BytesIO(archive)) as opened_archive:
             content = _read_member(opened_archive=opened_archive, source=source, file=file, url=url)
-    except zipfile.BadZipFile as error:
-        raise _SourceFailedError(reason=f'{url}: not a readable zip archive ({error})') from error
+    except UNREADABLE_ZIP_ERRORS as error:
+        reason = (
+            f'{url}: zip archive or its member {source.member!r} could not be read '
+            f'({type(error).__name__}: {error})'
+        )
+        raise _SourceFailedError(reason=reason) from error
     if not content_matches(content=content, sha256=file.sha256, size=file.bytes):
         reason = f'{url}: member {source.member!r} does not match the pinned SHA-256 and size'
         raise _SourceFailedError(reason=reason)

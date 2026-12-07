@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import io
+import struct
 import zipfile
 from typing import TYPE_CHECKING
 
@@ -217,7 +218,7 @@ def test_a_redirect_to_an_http_url_fails_the_source_without_asking_it():
     """A downgraded redirect is refused before the http URL is requested, and the next answers."""
     hosts = FontHosts()
     hosts.serve_github_asset(url=url_of(SECOND_GITHUB), content=FONT_CONTENT)
-    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT, redirect_scheme='http')
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT, location_form='http')
     file = font_file(content=FONT_CONTENT, sources=(GITHUB,))
     fallback_file = font_file(content=FONT_CONTENT, sources=(GITHUB, SECOND_GITHUB))
 
@@ -263,7 +264,8 @@ def test_a_swapped_zip_is_never_opened(mocker: MockerFixture):
     hosts = FontHosts()
     hosts.serve_github_asset(url=url_of(source), content=swapped)
     file = font_file(content=FONT_CONTENT, sources=(source,))
-    opened = mocker.spy(zipfile.ZipFile, 'getinfo')
+    # The constructor parses the central directory: never calling it is never opening the archive
+    opened = mocker.patch('zipfile.ZipFile', wraps=zipfile.ZipFile)
 
     result = fetch_one(hosts=hosts, file=file)
 
@@ -272,6 +274,149 @@ def test_a_swapped_zip_is_never_opened(mocker: MockerFixture):
     assert 'SHA-256' in result.reasons[0]
     assert MEMBER_NAME not in result.reasons[0]
     assert opened.call_count == 0
+
+
+def test_a_relative_redirect_location_resolves_to_https():
+    """A Location of just a path resolves on the redirecting https host and is followed."""
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT, location_form='relative')
+    file = font_file(content=FONT_CONTENT, sources=(GITHUB,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested == [
+        url_of(GITHUB),
+        'https://github.com/github-production-release-asset/0',
+    ]
+
+
+@pytest.mark.parametrize('error', [httpx2.ReadTimeout, httpx2.RemoteProtocolError])
+def test_a_body_cut_off_midway_is_a_reason_and_the_next_source_answers(
+    error: type[httpx2.TransportError],
+):
+    """A connection that stalls or drops mid-body fails its source; every response is closed."""
+    hosts = FontHosts(chunk_size=1024)
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    hosts.fail_mid_body(url=url_of(FONTSOURCE), error=error)
+    hosts.serve_github_asset(url=url_of(GITHUB), content=FONT_CONTENT)
+    only_fontsource = font_file(content=FONT_CONTENT, sources=(FONTSOURCE,))
+    both = font_file(content=FONT_CONTENT, sources=(FONTSOURCE, GITHUB))
+
+    failure = fetch_one(hosts=hosts, file=only_fontsource)
+    recovered = fetch_one(hosts=hosts, file=both)
+
+    assert isinstance(failure, FetchFailure)
+    assert failure.reasons[0].startswith(url_of(FONTSOURCE))
+    assert error.__name__ in failure.reasons[0]
+    assert recovered == FetchedFile(content=FONT_CONTENT, source_index=1)
+    assert hosts.responses
+    assert all(response.is_closed for response in hosts.responses)
+
+
+# Header offsets from PKWARE's ZIP specification, APPNOTE.TXT sections 4.3.7 (local file header)
+# and 4.3.12 (central directory header):
+# https://pkware.cachefly.net/webdocs/casestudies/APPNOTE.TXT
+LOCAL_HEADER_SIGNATURE = b'PK\x03\x04'
+CENTRAL_HEADER_SIGNATURE = b'PK\x01\x02'
+LOCAL_FLAGS_OFFSET = 6
+LOCAL_METHOD_OFFSET = 8
+LOCAL_NAME_LENGTH_OFFSET = 26
+LOCAL_HEADER_LENGTH = 30
+CENTRAL_FLAGS_OFFSET = 8
+CENTRAL_METHOD_OFFSET = 10
+CENTRAL_UNCOMPRESSED_SIZE_OFFSET = 24
+ENCRYPTED_FLAG = 0x0001
+AES_METHOD = 99  # WinZip AES: zipfile has no decompressor for it
+# A deflate block header of 0xFF says "final block, type 3"; type 3 is reserved (RFC 1951 3.2.3)
+RESERVED_DEFLATE_BLOCK = 0xFF
+
+
+def patched_archive(*, compression: int, patch: Callable[[bytearray, int, int], None]) -> bytes:
+    """Build a one-member zip with zipfile, then change bytes of its headers.
+
+    ``patch`` gets the archive, the local header's offset and the central header's offset.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, mode='w', compression=compression) as archive:
+        archive.writestr(MEMBER_NAME, FONT_CONTENT)
+    patched = bytearray(buffer.getvalue())
+    patch(patched, patched.index(LOCAL_HEADER_SIGNATURE), patched.index(CENTRAL_HEADER_SIGNATURE))
+    return bytes(patched)
+
+
+def encrypted_member(archive: bytearray, local: int, central: int) -> None:
+    """Set the encrypted flag in both headers (zipfile writes no encryption, but reads the flag)."""
+    struct.pack_into('<H', archive, local + LOCAL_FLAGS_OFFSET, ENCRYPTED_FLAG)
+    struct.pack_into('<H', archive, central + CENTRAL_FLAGS_OFFSET, ENCRYPTED_FLAG)
+
+
+def unsupported_compression(archive: bytearray, local: int, central: int) -> None:
+    """Name WinZip AES as the member's method in both headers."""
+    struct.pack_into('<H', archive, local + LOCAL_METHOD_OFFSET, AES_METHOD)
+    struct.pack_into('<H', archive, central + CENTRAL_METHOD_OFFSET, AES_METHOD)
+
+
+def corrupt_deflate_stream(archive: bytearray, local: int, central: int) -> None:
+    """Make the member's first deflate block a reserved type."""
+    del central
+    name_length, extra_length = struct.unpack_from('<HH', archive, local + LOCAL_NAME_LENGTH_OFFSET)
+    archive[local + LOCAL_HEADER_LENGTH + name_length + extra_length] = RESERVED_DEFLATE_BLOCK
+
+
+def understated_size(archive: bytearray, local: int, central: int) -> None:
+    """Make the central directory declare 100 bytes for a member that holds more."""
+    del local
+    struct.pack_into('<I', archive, central + CENTRAL_UNCOMPRESSED_SIZE_OFFSET, 100)
+
+
+@pytest.mark.parametrize(
+    ('compression', 'patch', 'zipfile_says'),
+    [
+        (zipfile.ZIP_DEFLATED, encrypted_member, 'encrypted'),
+        (zipfile.ZIP_DEFLATED, unsupported_compression, 'compression method is not supported'),
+        (zipfile.ZIP_DEFLATED, corrupt_deflate_stream, 'invalid block type'),
+        (zipfile.ZIP_STORED, understated_size, 'Bad CRC-32'),
+    ],
+    ids=['encrypted', 'unsupported-compression', 'corrupt-deflate', 'header-declares-less'],
+)
+def test_an_unreadable_member_is_a_reason_and_the_next_source_is_tried(
+    compression: int, patch: Callable[[bytearray, int, int], None], zipfile_says: str
+):
+    """Whatever zipfile raises reading the member fails that source, never fetch_file."""
+    archive = patched_archive(compression=compression, patch=patch)
+    source = zip_source(archive=archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=archive)
+    file = font_file(content=FONT_CONTENT, sources=(source, FONTSOURCE))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert len(result.reasons) == 2
+    assert MEMBER_NAME in result.reasons[0]
+    assert zipfile_says in result.reasons[0]
+    assert result.reasons[1] == f'{url_of(FONTSOURCE)}: HTTP 404'
+
+
+def test_a_member_that_ends_early_is_a_reason(mocker: MockerFixture):
+    """The EOFError zipfile raises for a short member fails the source.
+
+    Injected: on this Python zipfile refuses an in-memory member that would read past the central
+    directory ("Overlapped entries") before it can run out of bytes, so no archive built here
+    reaches its EOFError; a member read from a short file object does.
+    """
+    archive = zip_archive(members={MEMBER_NAME: FONT_CONTENT})
+    source = zip_source(archive=archive)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=url_of(source), content=archive)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+    mocker.patch.object(zipfile.ZipExtFile, 'read', side_effect=EOFError('ended early'))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert 'EOFError' in result.reasons[0]
 
 
 def test_a_member_larger_than_the_files_bytes_is_refused_without_reading_it(
