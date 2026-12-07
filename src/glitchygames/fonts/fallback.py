@@ -44,6 +44,10 @@ Rules:
    draws (``FontManager``'s ``bundled_font_path``) at once, so the line is logged before the game
    starts. When step d's Vera is damaged too, the line is an ERROR naming that damage instead.
 
+A recording writes how each declared font resolved at the game's start (``recorded_font``, for
+the header's ``fonts``): its own file by SHA-256, or the face this chain answered; a replay pins
+it (``resolver.pin_fonts``) instead of asking the chain again.
+
 Per-run substitution in the renderer (a line holding a script the chosen face lacks) is decision
 2b, sub-plan 5 (``plans/future-work.md``); this chain answers for a whole face.
 """
@@ -56,13 +60,20 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.font_cache import CorruptBundledFontError
-from glitchygames.fonts.resolver import available_path, catalog_faces, resolve_font_file
+from glitchygames.fonts.resolver import (
+    PYGAME_DEFAULT_FACE_ID,
+    FontRecord,
+    available_path,
+    catalog_faces,
+    pygame_default_font_path,
+    resolve_font,
+    resolve_font_file,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -84,10 +95,9 @@ CORE_FACE_FOR_ROLE: Final[Mapping[FontKind, tuple[str, str | None]]] = MappingPr
 BOLD_WEIGHT: Final[int] = 700
 # Rule 2c
 UNIFONT_FONT_ID: Final[str] = 'unifont'
-# Rule 2d
+# Rule 2d (the face id answered when Vera cannot be used either is the resolver's
+# PYGAME_DEFAULT_FACE_ID, which a recording's fonts may name)
 VERA_FONT_ID: Final[str] = 'vera'
-# Rule 2d: the face id answered when Vera cannot be used either
-PYGAME_DEFAULT_FACE_ID: Final[str] = 'pygame-default'
 
 
 class FallbackStep(enum.StrEnum):
@@ -139,16 +149,6 @@ def role_of(*, entry: FontEntry) -> FontKind:
             return kind
     message = f'font {entry.id!r} has no kind'
     raise ValueError(message)
-
-
-def pygame_default_font_path() -> Path:
-    """Return the file of pygame's own default font, the last fallback when Vera cannot load.
-
-    Returns:
-        The file ``pygame.font.Font(None, size)`` loads, inside the pygame package.
-
-    """
-    return Path(pygame.__file__).parent / pygame.font.get_default_font()
 
 
 def fallback_path(*, entry: FontEntry, game_package: str | None, reason: str) -> FallbackAnswer:
@@ -321,6 +321,39 @@ def _chain_answer(
     return FallbackAnswer(path=vera, face_id=VERA_FONT_ID, step=FallbackStep.VERA), None
 
 
+def recorded_font(*, font_id: str, game_package: str | None) -> FontRecord:
+    """Say how a declared font resolves now, for a recording's ``fonts`` (font sub-plan 3, Task 11).
+
+    The answer is the one the draw path (``FontManager``'s ``bundled_font_path``) gives: the
+    face's own file, named by its catalog SHA-256; or, when the face is unavailable, the face the
+    chain answers (rule 4's memo, so the face the game was drawn with); or, when its file cannot
+    be used (altered, unreadable), Vera, or pygame's own font for Vera itself.
+
+    Args:
+        font_id: The declared id (case-insensitive).
+        game_package: The running game's top-level package, or None.
+
+    Returns:
+        FontRecord: The record, its id lower case.
+    """
+    wanted = font_id.lower()
+    try:
+        resolution = resolve_font(font_name=wanted, game_package=game_package)
+    except CorruptBundledFontError, OSError:
+        # As bundled_font_path draws a name whose file failed
+        replacement = PYGAME_DEFAULT_FACE_ID if wanted == VERA_FONT_ID else VERA_FONT_ID
+        return FontRecord(font_id=wanted, sha256=None, fallback_id=replacement)
+    if resolution.sha256 is not None:
+        return FontRecord(font_id=wanted, sha256=resolution.sha256, fallback_id=None)
+    answer = required(
+        fallback_for_name(
+            font_name=wanted, game_package=game_package, reason='; '.join(resolution.reasons)
+        ),
+        what=f'the fallback face of declared font {wanted!r}',
+    )
+    return FontRecord(font_id=wanted, sha256=None, fallback_id=answer.face_id)
+
+
 __all__ = [
     'BOLD_WEIGHT',
     'CORE_FACE_FOR_ROLE',
@@ -334,5 +367,6 @@ __all__ = [
     'fallback_for_name',
     'fallback_path',
     'pygame_default_font_path',
+    'recorded_font',
     'role_of',
 ]

@@ -89,7 +89,7 @@ from glitchygames.fonts.font_manager import (
     RESOLVED_FONT_PATHS_SLOT,
     SYSTEM_FONT_FALLBACKS_SLOT,
 )
-from glitchygames.fonts.resolver import UNREADABLE_GAME_CATALOGS_SLOT
+from glitchygames.fonts.resolver import PINNED_FONTS_SLOT, UNREADABLE_GAME_CATALOGS_SLOT
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
 from glitchygames.input.state import reset_current_input
@@ -505,6 +505,8 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=FALLBACK_ANSWERS_SLOT)
     # ...and the unreadable game font catalogs it has warned about (glitchygames.fonts.resolver)
     default_context().reset_value(slot=UNREADABLE_GAME_CATALOGS_SLOT)
+    # ...and a replay's pinned fonts (glitchygames.fonts.resolver)
+    default_context().reset_value(slot=PINNED_FONTS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()

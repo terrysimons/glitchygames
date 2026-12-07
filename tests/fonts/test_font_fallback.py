@@ -31,14 +31,21 @@ from glitchygames.fonts.catalog import (
 from glitchygames.fonts.fallback import (
     CORE_FACE_FOR_ROLE,
     FALLBACK_ANSWERS_SLOT,
+    VERA_FONT_ID,
     FallbackAnswer,
     FallbackStep,
     fallback_for_name,
     fallback_path,
+    recorded_font,
     role_of,
 )
-from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, store_fetched
-from tests.fonts.font_fixtures import fixture_catalog
+from glitchygames.fonts.font_cache import (
+    FONT_CACHE_ROOT_VARIABLE,
+    CorruptBundledFontError,
+    store_fetched,
+)
+from glitchygames.fonts.resolver import PYGAME_DEFAULT_FACE_ID, FontRecord
+from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera, fixture_catalog
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -582,3 +589,40 @@ def test_a_face_with_no_kind_has_no_role():
 
     with pytest.raises(ValueError, match='has no kind'):
         role_of(entry=face)
+
+
+# --- what a recording writes for a declared font (sub-plan 3, Task 11)
+
+
+def test_a_recorded_font_on_disk_names_its_files_hash():
+    """A face on disk is recorded by its file's catalog SHA-256."""
+    vera = engine_catalog().entry(font_id='vera')
+    assert vera is not None
+
+    record = recorded_font(font_id='Vera', game_package=None)
+
+    assert record == FontRecord(font_id='vera', sha256=vera.files[0].sha256, fallback_id=None)
+
+
+def test_a_recorded_vera_whose_file_is_damaged_names_pygames_font(
+    mocker: MockerFixture, tmp_path: Path
+):
+    """As the draw path does, a damaged Vera is drawn with pygame's own font."""
+    catalog = engine_catalog_with_only_an_altered_vera(folder=tmp_path)
+    mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
+
+    record = recorded_font(font_id='vera', game_package=None)
+
+    assert record.fallback_id == PYGAME_DEFAULT_FACE_ID
+
+
+def test_a_recorded_face_whose_file_is_damaged_names_vera(mocker: MockerFixture):
+    """As the draw path does, any other face whose file cannot be used is drawn with Vera."""
+    mocker.patch(
+        'glitchygames.fonts.fallback.resolve_font',
+        side_effect=CorruptBundledFontError('stand-in: altered bundled file'),
+    )
+
+    record = recorded_font(font_id='verabd', game_package=None)
+
+    assert record.fallback_id == VERA_FONT_ID

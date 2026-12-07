@@ -44,6 +44,17 @@ reports them unavailable.
 value is a system font and is not added). An id in neither catalog raises ``UnknownFontError``
 naming the class. The ids are lower case, each once, in the order declared.
 
+A replay pins its recording's fonts (font sub-plan 3, Task 11; glitchygames/replay/driver.py,
+rule 1): ``pin_fonts`` puts the header's ``FontRecord``s in this engine context
+(``PINNED_FONTS_SLOT``), and ``resolve_font`` then answers a pinned id as the recorded run drew
+it, never with a fetch or the fallback chain: a recorded file by its face's id and SHA-256 (the
+game's catalog, then the engine's; cached or bundled, every license artifact present), or the
+recorded fallback face, resolved unpinned (``PYGAME_DEFAULT_FACE_ID``: pygame's own font). Ids
+not pinned resolve as before, and another engine context never sees the pins.
+``pinned_font_refusal`` says why a record cannot be drawn as recorded (its file, or its fallback
+face, not on disk), which refuses the replay before it starts. ``FontResolution.sha256`` names
+the catalog hash of the file resolved, which a recording writes (``fallback.recorded_font``).
+
 ``MissingFontsPolicy`` is what ``--missing-fonts`` chooses for a declared font still not on disk
 after the wrapper's loader (the owner's decision 15, ``glitchygames/fonts/loader.py``): ``error``
 (the default) stops the game before its first frame, ``fallback`` starts it with the fallback
@@ -57,10 +68,12 @@ import enum
 import importlib.resources
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self
 
-from pydantic import BaseModel, ConfigDict
+import pygame
+from pydantic import BaseModel, ConfigDict, model_validator
 
+from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.capabilities import front_end_capabilities
 from glitchygames.fonts.catalog import (
@@ -94,6 +107,11 @@ _FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
 UNREADABLE_GAME_CATALOGS_SLOT: ContextSlot[set[str]] = ContextSlot(
     name='glitchygames.fonts.resolver.unreadable_game_catalogs', factory=set
 )
+# The face id of pygame's own font, which draws when Vera, the fallback chain's last face, cannot
+# be used (glitchygames/fonts/fallback.py, rule 2d); a recording may name it as a fallback
+PYGAME_DEFAULT_FACE_ID: Final[str] = 'pygame-default'
+# How many hex digits of a SHA-256 a message shows
+SHORT_SHA256_DIGITS: Final[int] = 16
 
 
 class MissingFontsPolicy(enum.StrEnum):
@@ -103,6 +121,60 @@ class MissingFontsPolicy(enum.StrEnum):
     ERROR = 'error'
     # The game starts and the fallback face draws each missing font, logged once
     FALLBACK = 'fallback'
+
+
+def pygame_default_font_path() -> Path:
+    """Return the file of pygame's own default font, the last fallback when Vera cannot load.
+
+    Returns:
+        The file ``pygame.font.Font(None, size)`` loads, inside the pygame package.
+
+    """
+    return Path(pygame.__file__).parent / pygame.font.get_default_font()
+
+
+class FontRecord(BaseModel):
+    """How one declared font resolved at a recorded game's start (a recording's ``fonts``).
+
+    Attributes:
+        font_id: The declared id, lower case.
+        sha256: The catalog SHA-256 of the file its own face was drawn from, or None.
+        fallback_id: The face the fallback chain drew it with when its own face was unavailable
+            (``PYGAME_DEFAULT_FACE_ID`` for pygame's own font), or None.
+
+    Exactly one of ``sha256`` and ``fallback_id`` is set, and a face is never its own fallback.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    font_id: str
+    sha256: str | None
+    fallback_id: str | None
+
+    @model_validator(mode='after')
+    def _one_answer(self) -> Self:
+        """Refuse a record naming both a file and a fallback, or neither, or itself as fallback.
+
+        Returns:
+            The record.
+
+        Raises:
+            ValueError: If the record does not name exactly one answer.
+        """
+        if (self.sha256 is None) == (self.fallback_id is None):
+            message = f'font record {self.font_id!r} must set exactly one of sha256 and fallback_id'
+            raise ValueError(message)
+        if self.fallback_id == self.font_id:
+            message = f'font record {self.font_id!r} names the face as its own fallback'
+            raise ValueError(message)
+        return self
+
+
+# A replay's pinned fonts, per engine context: each recorded font id to how the recorded run drew
+# it (``pin_fonts``; ``resolve_font`` answers a pinned id with it)
+PINNED_FONTS_SLOT: ContextSlot[dict[str, FontRecord]] = ContextSlot(
+    name='glitchygames.fonts.resolver.pinned_fonts', factory=dict
+)
 
 
 def preferred_formats() -> tuple[str, ...]:
@@ -149,13 +221,14 @@ def game_catalog(*, game_package: str | None) -> FontCatalog | None:
     return load_catalog(path=Path(str(resource)))
 
 
-def _first_usable_path(
+def _first_usable_file(
     *, catalog: FontCatalog, entry: FontEntry, formats: tuple[str, ...]
-) -> Path | None:
+) -> tuple[Path, FontFile] | None:
     """Find the first file of an entry, in the given format order, that has a path.
 
     Returns:
-        Path | None: The verified path, or None when no file has one.
+        tuple[Path, FontFile] | None: The verified path and its catalog file, or None when no
+            file has one.
     """
     root = font_cache_root()
     for file_format in formats:
@@ -164,8 +237,20 @@ def _first_usable_path(
                 continue
             path = ensure_cached(catalog=catalog, entry=entry, file=file, root=root)
             if path is not None:
-                return path
+                return path, file
     return None
+
+
+def _first_usable_path(
+    *, catalog: FontCatalog, entry: FontEntry, formats: tuple[str, ...]
+) -> Path | None:
+    """Find the first file of an entry, in the given format order, that has a path.
+
+    Returns:
+        Path | None: The verified path, or None when no file has one.
+    """
+    usable = _first_usable_file(catalog=catalog, entry=entry, formats=formats)
+    return None if usable is None else usable[0]
 
 
 def _readable_game_catalog(*, game_package: str | None, asked_for: str) -> FontCatalog | None:
@@ -230,15 +315,18 @@ def _artifact_refusal(*, catalog: FontCatalog, entry: FontEntry) -> str | None:
     return '; '.join(reasons) if reasons else None
 
 
-def _game_path(*, font_id: str, game_package: str | None) -> tuple[Path | None, str | None]:
+def _game_file(
+    *, font_id: str, game_package: str | None
+) -> tuple[tuple[Path, FontFile] | None, str | None]:
     """Resolve a name through the game's catalog.
 
     The capability probe (``preferred_formats``) runs outside the game's error handling: a probe
     that cannot run is the engine's failure and propagates, never blamed on the game's font.
 
     Returns:
-        tuple[Path | None, str | None]: The game's path (None when the game has no such font, its
-            catalog cannot be read, or the face cannot be used), and why the game's face cannot
+        tuple[tuple[Path, FontFile] | None, str | None]: The game's path and catalog file (None
+            when the game has no such font, its catalog cannot be read, or the face cannot be
+            used), and why the game's face cannot
             be used, naming the game (None when it can, or the game has no such face to try: an
             unreadable catalog is its own WARNING, never each name's). Noted at INFO; the caller
             logs the face's one WARNING once it knows what draws it.
@@ -249,16 +337,16 @@ def _game_path(*, font_id: str, game_package: str | None) -> tuple[Path | None, 
     catalog, entry = found
     formats = preferred_formats()
     try:
-        path = _first_usable_path(catalog=catalog, entry=entry, formats=formats)
+        usable = _first_usable_file(catalog=catalog, entry=entry, formats=formats)
     except (OSError, ValueError) as error:
         # CorruptBundledFontError is a ValueError, so a bad hash lands here too.
         return None, _game_reason(game_package=game_package, failure=str(error))
-    if path is None:
+    if usable is None:
         return None, _game_reason(game_package=game_package, failure=NOT_ON_DISK)
     refusal = _artifact_refusal(catalog=catalog, entry=entry)
     if refusal is not None:
         return None, _game_reason(game_package=game_package, failure=refusal)
-    return path, None
+    return usable, None
 
 
 def _game_reason(*, game_package: str | None, failure: str) -> str:
@@ -277,6 +365,8 @@ class FontResolution(BaseModel):
 
     Attributes:
         path: The verified file, or None when no face of the name is available.
+        sha256: The catalog SHA-256 of ``path``'s file, or None when there is no file or it is
+            pygame's own font (a replay's pinned fallback).
         reasons: Why each face of the name tried and not used could not be used, in order (the
             game's, then the engine's); empty when the first face tried answered, or no catalog
             holds the name.
@@ -285,6 +375,7 @@ class FontResolution(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     path: Path | None
+    sha256: str | None
     reasons: tuple[str, ...]
 
 
@@ -302,30 +393,170 @@ def resolve_font(
     Returns:
         FontResolution: The path and the reasons. When the game's face of the name cannot be
             used and the engine's face of that id answers, that substitution is the face's one
-            WARNING, naming the reason and the engine's face drawn.
+            WARNING, naming the reason and the engine's face drawn. During a replay a pinned name
+            (``pin_fonts``) answers as the recorded run drew it (``_pinned_resolution``).
 
     An engine file whose hash differs raises ``CorruptBundledFontError``: it propagates.
     """
-    game_path, game_reason = _game_path(font_id=font_name, game_package=game_package)
-    if game_path is not None:
-        return FontResolution(path=game_path, reasons=())
+    pin = current_context().value(slot=PINNED_FONTS_SLOT).get(font_name.lower())
+    if pin is not None:
+        return _pinned_resolution(pin=pin, game_package=game_package)
+    return _unpinned_resolution(
+        font_name=font_name, game_package=game_package, missing_reason=missing_reason
+    )
+
+
+def _unpinned_resolution(
+    *, font_name: str, game_package: str | None, missing_reason: str | None
+) -> FontResolution:
+    """Find a font file by name, the game's catalog first, then the engine's (``resolve_font``).
+
+    Returns:
+        FontResolution: The path, its hash and the reasons.
+    """
+    game_usable, game_reason = _game_file(font_id=font_name, game_package=game_package)
+    if game_usable is not None:
+        game_path, game_file = game_usable
+        return FontResolution(path=game_path, sha256=game_file.sha256, reasons=())
     game_reasons = () if game_reason is None else (game_reason,)
     catalog = engine_catalog()
     entry = catalog.entry(font_id=font_name)
     if entry is None:
-        return FontResolution(path=None, reasons=game_reasons)
-    path = _first_usable_path(catalog=catalog, entry=entry, formats=preferred_formats())
-    engine_reason = NOT_ON_DISK if path is None else _artifact_refusal(catalog=catalog, entry=entry)
-    if engine_reason is not None:
+        return FontResolution(path=None, sha256=None, reasons=game_reasons)
+    usable = _first_usable_file(catalog=catalog, entry=entry, formats=preferred_formats())
+    engine_reason = (
+        NOT_ON_DISK if usable is None else _artifact_refusal(catalog=catalog, entry=entry)
+    )
+    if usable is None or engine_reason is not None:
         log.info('Engine font %r is unavailable (%s)', font_name, engine_reason)
-        return FontResolution(path=None, reasons=(*game_reasons, f'engine: {engine_reason}'))
+        return FontResolution(
+            path=None, sha256=None, reasons=(*game_reasons, f'engine: {engine_reason}')
+        )
     if game_reason is not None:
         log.warning(
             "Font %r is unavailable (%s): drawn with the engine's face of that id",
             font_name.lower(),
             missing_reason or game_reason,
         )
-    return FontResolution(path=path, reasons=game_reasons)
+    path, file = usable
+    return FontResolution(path=path, sha256=file.sha256, reasons=game_reasons)
+
+
+def pin_fonts(*, records: Iterable[FontRecord]) -> None:
+    """Pin a replay's recorded fonts in this engine context, replacing any pinned before.
+
+    From then on ``resolve_font`` answers each pinned id as the recorded run drew it, never with a
+    fetch or the fallback chain: by the recorded file (its id and SHA-256, cached or bundled), or
+    by the recorded fallback face. Ids not pinned resolve as before. The pins are this context's
+    alone (``PINNED_FONTS_SLOT``): another game in the process (the Arcade) never sees them.
+
+    Args:
+        records: The recording's fonts (``FontRecord``); none pins nothing.
+    """
+    pins = current_context().reset_value(slot=PINNED_FONTS_SLOT)
+    pins.update({record.font_id.lower(): record for record in records})
+
+
+def _pinned_file(*, record: FontRecord, game_package: str | None) -> tuple[Path | None, str]:
+    """Find a recorded file by its face's id and its SHA-256: the game's catalog, then the engine's.
+
+    Returns:
+        tuple[Path | None, str]: The verified file (cached or bundled, every license artifact
+            present), or None; and why not (empty when found). A file that cannot be read or
+            whose hash differs counts as not on disk, its reason given.
+    """
+    sha256 = required(record.sha256, what='a pinned file record')
+    candidates: list[tuple[FontCatalog, FontEntry]] = []
+    game = _game_entry(font_id=record.font_id, game_package=game_package)
+    if game is not None:
+        candidates.append(game)
+    engine = engine_catalog()
+    engine_entry = engine.entry(font_id=record.font_id)
+    if engine_entry is not None:
+        candidates.append((engine, engine_entry))
+    root = font_cache_root()
+    listed = False
+    reasons: list[str] = []
+    for catalog, entry in candidates:
+        for file in entry.files:
+            if file.sha256 != sha256:
+                continue
+            listed = True
+            try:
+                path = ensure_cached(catalog=catalog, entry=entry, file=file, root=root)
+            except (OSError, ValueError) as error:
+                # CorruptBundledFontError is a ValueError
+                reasons.append(str(error))
+                continue
+            refusal = None if path is None else _artifact_refusal(catalog=catalog, entry=entry)
+            if path is not None and refusal is None:
+                return path, ''
+            if refusal is not None:
+                reasons.append(refusal)
+    short = sha256[:SHORT_SHA256_DIGITS]
+    if not listed:
+        return None, f'no font catalog lists its recorded file (SHA-256 {short}...)'
+    why = f' ({"; ".join(reasons)})' if reasons else ''
+    return None, f'its recorded file (SHA-256 {short}...) is not on disk{why}'
+
+
+def _pinned_resolution(*, pin: FontRecord, game_package: str | None) -> FontResolution:
+    """Answer a pinned id as the recorded run drew it (``pin_fonts``).
+
+    Returns:
+        FontResolution: The recorded file; or the recorded fallback face's file (pygame's own
+            font's for ``PYGAME_DEFAULT_FACE_ID``), resolved unpinned; or no path, with the
+            reason, when the recorded file is not on disk (the replay's start refuses that
+            first: ``pinned_font_refusal``).
+    """
+    if pin.sha256 is not None:
+        path, reason = _pinned_file(record=pin, game_package=game_package)
+        if path is None:
+            log.info('Pinned font %r is unavailable (%s)', pin.font_id, reason)
+            return FontResolution(path=None, sha256=None, reasons=(f'pinned: {reason}',))
+        return FontResolution(path=path, sha256=pin.sha256, reasons=())
+    fallback_id = required(pin.fallback_id, what='a pinned fallback record')
+    log.info('Font %r is drawn with %r, as its recording was', pin.font_id, fallback_id)
+    if fallback_id == PYGAME_DEFAULT_FACE_ID:
+        return FontResolution(path=pygame_default_font_path(), sha256=None, reasons=())
+    return _unpinned_resolution(
+        font_name=fallback_id, game_package=game_package, missing_reason=None
+    )
+
+
+def pinned_font_refusal(*, record: FontRecord, game_package: str | None) -> str | None:
+    """Say why a replay cannot draw a recorded font as the recorded run did.
+
+    Args:
+        record: The recorded font.
+        game_package: The replayed game's top-level package, or None.
+
+    Returns:
+        str | None: None when the recorded file is on disk (cached or bundled, verified, every
+            license artifact present), or the recorded fallback face is (pygame's own font
+            always is); otherwise why, naming the font (and its fallback). Nothing is fetched.
+    """
+    if record.sha256 is not None:
+        path, reason = _pinned_file(record=record, game_package=game_package)
+        return None if path is not None else f'font {record.font_id!r}: {reason}'
+    fallback_id = required(record.fallback_id, what='a fallback record')
+    if fallback_id == PYGAME_DEFAULT_FACE_ID:
+        return None
+    try:
+        resolution = _unpinned_resolution(
+            font_name=fallback_id, game_package=game_package, missing_reason=None
+        )
+    except (OSError, ValueError) as error:
+        # CorruptBundledFontError is a ValueError
+        reasons: tuple[str, ...] = (str(error),)
+    else:
+        if resolution.path is not None:
+            return None
+        reasons = resolution.reasons or ('no font catalog holds it',)
+    return (
+        f'font {record.font_id!r} was drawn with its fallback {fallback_id!r}, which is not on '
+        f'disk ({"; ".join(reasons)})'
+    )
 
 
 def resolve_font_file(*, font_name: str, game_package: str | None) -> Path | None:
@@ -513,6 +744,23 @@ def _is_catalog_id(*, font_id: str, game_package: str | None) -> bool:
     return engine_catalog().entry(font_id=font_id) is not None
 
 
+def game_font_package(*, game_class: type[Scene]) -> str | None:
+    """Return the package whose font catalog a game's own fonts come from.
+
+    Args:
+        game_class: The game's scene class (as given to ``GameEngine``).
+
+    Returns:
+        str | None: The class's top-level package, or None for a class in the engine's own
+            package, which has no game catalog (as ``font_manager.current_game_package``).
+    """
+    # Imported here: the replay package imports the fonts package
+    from glitchygames.replay.tools.identity import game_package
+
+    package = game_package(game=game_class)
+    return None if package == __name__.partition('.')[0] else package
+
+
 def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) -> tuple[str, ...]:
     """List the catalog fonts a game uses: its ``FONTS``, then ``--font-name`` when a catalog id.
 
@@ -531,12 +779,7 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
         UnknownFontError: An id in ``FONTS`` is in neither the game's catalog nor the engine's;
             the message names the class.
     """
-    # Imported here: the replay package imports the fonts package
-    from glitchygames.replay.tools.identity import game_package
-
-    package = game_package(game=game_class)
-    # The engine's own package has no game catalog (as font_manager.current_game_package)
-    game_package_name = None if package == __name__.partition('.')[0] else package
+    game_package_name = game_font_package(game_class=game_class)
     declared = [font_id.lower() for font_id in game_class.FONTS]
     for font_id in declared:
         if not _is_catalog_id(font_id=font_id, game_package=game_package_name):
@@ -554,7 +797,10 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
 
 __all__ = [
     'GAME_FONT_CATALOG',
+    'PINNED_FONTS_SLOT',
+    'PYGAME_DEFAULT_FACE_ID',
     'CorruptBundledFontError',
+    'FontRecord',
     'FontRequest',
     'FontResolution',
     'MissingFontsPolicy',
@@ -562,7 +808,11 @@ __all__ = [
     'catalog_faces',
     'declared_font_ids',
     'game_catalog',
+    'game_font_package',
     'missing_fonts',
+    'pin_fonts',
+    'pinned_font_refusal',
+    'pygame_default_font_path',
     'resolve_font',
     'resolve_font_file',
 ]

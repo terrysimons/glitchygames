@@ -24,7 +24,18 @@ session again, and every frame's sprites are compared with the recorded frame. T
    not two positive integers is a malformed header (``UNUSABLE_INPUT``). A header without one
    (not written by the engine's recorder, which always writes it, format 2 included) keeps the
    recorded ``--resolution``, with a warning. A size that changes during the recorded run is
-   not recorded, so a game that reads the live size every frame can still diverge. The engine
+   not recorded, so a game that reads the live size every frame can still diverge. Fonts
+   (``font_record_refusal``; font sub-plan 3, Task 11, the owner's decision 15): the header's
+   ``fonts`` (glitchygames/recording.py) are pinned in the replay's engine context
+   (``resolver.pin_fonts``), so each recorded font is drawn as the recorded run drew it, by its
+   recorded file (its id and SHA-256, cached or bundled) or its recorded fallback face, whatever
+   the font cache holds now. A replay never downloads: a recorded file, or a recorded fallback
+   face, not on disk refuses the recording (``ReplayRefusedError``, ``ExitCode.UNUSABLE_INPUT``),
+   naming each font and ``font-cache-fill``, before any frame and with no connection opened; a
+   ``fonts`` that is not a list of font records is a malformed header (``UNUSABLE_INPUT``). A
+   header without ``fonts`` (made before it) pins nothing: its fonts resolve as a live run's
+   would. The pins are the context's alone, so an Arcade tile's never answer for another game.
+   The engine
    installs the sources before the first frame; while installed they own the internal-post
    tracker (glitchygames/recording.py).
 2. Pump: the real queue is drained (through the live doors' pump) and each event classified
@@ -259,7 +270,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self, cast, override
 
 import pygame
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from glitchygames import clock
 from glitchygames.checks import required
@@ -269,6 +280,12 @@ from glitchygames.feature_flags import FEATURE_FLAGS, option_name
 from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
     FONT_SYSTEM_THREE_VALUE_MEANING,
+)
+from glitchygames.fonts.resolver import (
+    FontRecord,
+    game_font_package,
+    pin_fonts,
+    pinned_font_refusal,
 )
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import (
@@ -294,6 +311,7 @@ from glitchygames.recording import (
     EVENT_ORIGIN_FIELD,
     EVENT_TYPE_FIELD,
     EXTERNAL_ORIGIN,
+    FONTS_HEADER_FIELD,
     GAME_HEADER_FIELD,
     INPUT_CHANGES_FIELD,
     INTERNAL_ORIGIN,
@@ -426,8 +444,7 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     'sound_cache',
     'sound_diagnostics',
     # What a live start does with a declared font still missing after the wrapper's loader. The
-    # loader never runs in a replay; refusing a replay whose recorded font is missing
-    # (ExitCode.UNUSABLE_INPUT, decision 15) is font sub-plan 3's Task 11, still to come
+    # loader never runs in a replay: a replay pins its recorded fonts or refuses (rule 1)
     'missing_fonts',
     # Every feature flag's option (--lucid-circuit): what this run wants and can have
     # (glitchygames/feature_flags.py, rule 4)
@@ -556,7 +573,7 @@ class FrameOverlay(Protocol):
 
 
 class ReplayRefusedError(RuntimeError):
-    """The recording cannot be replayed by this game (a recording of another game)."""
+    """The recording cannot be replayed by this game (another game's, or a font not on disk)."""
 
 
 class ReplayExitPolicy(enum.Enum):
@@ -3179,6 +3196,63 @@ def modules_not_compared(
     )
 
 
+def recorded_fonts(*, header: Mapping[str, Any]) -> tuple[FontRecord, ...]:
+    """Read a header's ``fonts``: how each declared font resolved at the recorded game's start.
+
+    Args:
+        header: The recording's header fields.
+
+    Returns:
+        The records, in order; none for a header without ``fonts`` (made before it).
+
+    Raises:
+        TraceFormatError: If ``fonts`` is not a list of font records (a malformed header).
+
+    """
+    if FONTS_HEADER_FIELD not in header:
+        return ()
+    recorded = header[FONTS_HEADER_FIELD]
+    if not isinstance(recorded, list):
+        message = f'The recording header {FONTS_HEADER_FIELD} is not a list: {recorded!r}'
+        raise TraceFormatError(message)
+    try:
+        return tuple(FontRecord.model_validate(entry) for entry in cast('list[Any]', recorded))
+    except ValidationError as error:
+        message = (
+            f'The recording header {FONTS_HEADER_FIELD} is not a list of font records: {error}'
+        )
+        raise TraceFormatError(message) from error
+
+
+def font_record_refusal(*, header: Mapping[str, Any], game_package: str | None) -> str | None:
+    """Say why a replay cannot draw its recorded fonts as recorded (rule 1), fetching nothing.
+
+    Args:
+        header: The recording's header fields.
+        game_package: The replayed game's top-level package (``resolver.game_font_package``),
+            whose font catalog is asked first, as the replay's own drawing asks it.
+
+    Returns:
+        None when every recorded file (or recorded fallback face) is on disk, or the header has
+        no ``fonts``; otherwise the refusal, naming each font, why, and the fix
+        (``font-cache-fill``). A malformed ``fonts`` raises TraceFormatError
+        (``recorded_fonts``).
+
+    """
+    refusals = [
+        refusal
+        for record in recorded_fonts(header=header)
+        if (refusal := pinned_font_refusal(record=record, game_package=game_package)) is not None
+    ]
+    if not refusals:
+        return None
+    return (
+        f'it was drawn with fonts that are not on disk ({"; ".join(refusals)}). A replay never '
+        "downloads: fill the font cache with font-cache-fill (the game's --font-cache-fill), "
+        'then replay it'
+    )
+
+
 def check_recorded_game(
     *, header: Mapping[str, Any], game_class: type, is_rebaseline: bool = False
 ) -> None:
@@ -3361,8 +3435,10 @@ def start_replay(
 ) -> ReplaySources:
     """Read a recording and prepare the run to replay it (rule 1); the caller installs it.
 
-    A recording of another game raises ReplayRefusedError (``check_recorded_game``); an
-    unreadable file raises TraceFormatError or OSError (``ReplaySources.from_path``). The engine
+    A recording of another game raises ReplayRefusedError (``check_recorded_game``), and so does
+    one whose recorded font is not on disk (``font_record_refusal``; its fonts are pinned
+    otherwise); an unreadable file, or a malformed ``fonts``, raises TraceFormatError or OSError
+    (``ReplaySources.from_path``, ``recorded_fonts``). The engine
     exits with ``ExitCode.UNUSABLE_INPUT`` on each, or ``ExitCode.MISSING_INPUT`` for a missing
     file.
 
@@ -3384,6 +3460,9 @@ def start_replay(
 
     Returns:
         The replay's sources, not yet installed.
+
+    Raises:
+        ReplayRefusedError: If a recorded font is not on disk (``font_record_refusal``).
 
     """
     # Local options (REPLAY_LOCAL_OPTIONS): the recorded ones applied below never replace them
@@ -3430,6 +3509,14 @@ def start_replay(
     )
     sources = ReplaySources.from_path(path=path, options=replay_options)
     check_recorded_game(header=sources.header, game_class=game_class, is_rebaseline=is_rebaseline)
+    # Before anything runs: a recorded font not on disk refuses the replay, and the rest are
+    # pinned in this (the replay's) engine context (rule 1)
+    font_refusal = font_record_refusal(
+        header=sources.header, game_package=game_font_package(game_class=game_class)
+    )
+    if font_refusal is not None:
+        raise ReplayRefusedError(font_refusal)
+    pin_fonts(records=recorded_fonts(header=sources.header))
     recorded_version = sources.header.get(ENGINE_VERSION_HEADER_FIELD)
     installed_version = installed_engine_version()
     if recorded_version != installed_version:

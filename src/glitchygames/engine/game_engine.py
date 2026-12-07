@@ -86,6 +86,7 @@ from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
     FONT_SYSTEM_THREE_VALUE_MEANING,
 )
+from glitchygames.fonts.resolver import declared_font_ids, game_font_package
 from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import LiveDeviceRegistry, ReplayController
@@ -106,6 +107,7 @@ from glitchygames.recording import (
     CUSTOM_EVENT_TYPES_HEADER_FIELD,
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,
+    FONTS_HEADER_FIELD,
     MIDI_PORTS_HEADER_FIELD,
     RECORDED_AT_HEADER_FIELD,
     SAVES_HEADER_FIELD,
@@ -116,6 +118,7 @@ from glitchygames.recording import (
     custom_event_types_header,
     discard_custom_events_queued_before_the_run,
     discard_events_left_at_the_runs_end,
+    fonts_header,
     forget_pending_posts,
     json_safe_value,
     pending_internal_posts,
@@ -2589,7 +2592,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         Returns:
             The game and scene class names, engine, pygame and Python versions, the screen
-            size, every command-line option (JSON-safe), the start time and the random seed.
+            size, every command-line option (JSON-safe), the start time, the random seed and the
+            declared fonts as they resolved (``fonts_header``).
 
         """
         active_scene = self.scene_manager.active_scene
@@ -2625,6 +2629,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             # The engine's custom event ids this run allocated: a replay in a process that
             # allocated them otherwise moves the recorded events to its own (BUGS.md #211.1)
             CUSTOM_EVENT_TYPES_HEADER_FIELD: custom_event_types_header(),
+            # Each declared font as it resolved at the game's start: a replay pins them or
+            # refuses (rule 1 of glitchygames/replay/driver.py)
+            FONTS_HEADER_FIELD: fonts_header(
+                font_ids=declared_font_ids(
+                    game_class=game_class, font_name_option=self.options.get('font_name')
+                ),
+                game_package=game_font_package(game_class=game_class),
+            ),
             # Each run's provenance, newest first (glitchygames/recording_history.py): this one
             # paces its frames when it has a target FPS (0 is uncapped)
             MEASUREMENT_RUNS_HEADER_FIELD: [

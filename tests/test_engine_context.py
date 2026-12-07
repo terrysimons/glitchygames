@@ -85,7 +85,14 @@ from glitchygames.fonts.font_manager import (
     ink_extent_key,
     ink_extent_with_shaped_lines,
 )
-from glitchygames.fonts.resolver import UNREADABLE_GAME_CATALOGS_SLOT, catalog_faces
+from glitchygames.fonts.resolver import (
+    PINNED_FONTS_SLOT,
+    UNREADABLE_GAME_CATALOGS_SLOT,
+    FontRecord,
+    catalog_faces,
+    pin_fonts,
+    resolve_font_file,
+)
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
@@ -1289,6 +1296,22 @@ def check_unreadable_game_catalogs(*, first: EngineContext, second: EngineContex
     assert default_context().value(slot=UNREADABLE_GAME_CATALOGS_SLOT) == default_entries
 
 
+def check_pinned_fonts(*, first: EngineContext, second: EngineContext) -> None:
+    """A replay's pins answer in its own context only, and the default context keeps its own."""
+    default_pins = dict(default_context().value(slot=PINNED_FONTS_SLOT))
+    vera_file = resolve_font_file(font_name='vera', game_package=None)
+    with first.active():
+        pin_fonts(records=[FontRecord(font_id='verabd', sha256=None, fallback_id='vera')])
+        assert resolve_font_file(font_name='verabd', game_package=None) == vera_file
+    assert second.value(slot=PINNED_FONTS_SLOT) == {}
+    with second.active():
+        # The other game draws its own face: the first one's pin never answers here
+        assert resolve_font_file(font_name='verabd', game_package=None) != vera_file
+
+    assert set(first.value(slot=PINNED_FONTS_SLOT)) == {'verabd'}
+    assert default_context().value(slot=PINNED_FONTS_SLOT) == default_pins
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1566,6 +1589,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
     'glitchygames.fonts.fallback.answers': check_fallback_answers,
     'glitchygames.fonts.resolver.unreadable_game_catalogs': check_unreadable_game_catalogs,
+    'glitchygames.fonts.resolver.pinned_fonts': check_pinned_fonts,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,

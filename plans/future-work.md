@@ -2986,9 +2986,6 @@ first:**
   designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
   not shown). Add them to the catalog schema if the prompt should say who made the face and what
   its terms allow.
-- Inner games (Arcade tiles) start no loading screen and were not checked against a declared
-  font that is not cached. Tiles replay headless, so they fall under the replay refusal of a
-  missing recorded font (decision 15, sub-plan 3's Task 11); confirm it covers them once built.
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 

@@ -331,7 +331,17 @@ record `freetype` for what is now `auto`; `recording-file.md` has the field). It
   [`--rebaseline`](#rebaselining-rebaseline-new) does, and only it;
 - its window does not open at the recorded display size: `UNUSABLE_INPUT` (65), with one line
   naming both sizes (`Cannot replay PATH: it was recorded on a 800x600 display, but the window
-  opened at 800x480 (the window manager chose another size); refusing to replay it`).
+  opened at 800x480 (the window manager chose another size); refusing to replay it`);
+- a font it was drawn with is not on disk: `UNUSABLE_INPUT` (65), before any frame and with no
+  connection opened, naming each font and the fix, `font-cache-fill` (a replay never downloads).
+  The header's `fonts` names every font the game declares as it resolved at the recorded start:
+  by its id and the SHA-256 of the file drawn, or by the fallback face that drew it. The replay
+  pins those answers in its own engine context (`resolver.pin_fonts`), so each font is drawn as
+  recorded whatever the font cache holds now: a font recorded with a fallback face is drawn with
+  that face even after the font is downloaded. A recorded file is found by its face's id and
+  hash in the game's catalog, then the engine's, cached or bundled; a recorded fallback face must
+  be on disk too. A recording without `fonts` (every one made before it, the goldens included)
+  pins nothing. An Arcade tile's pins are its own context's: they never answer for another game.
 
 Games read the display's size (PaddleSlap places its paddles at half the screen height), so the
 replay opens its window at the size the recorded display had (the header's `screen_size`), not

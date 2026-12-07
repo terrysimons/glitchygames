@@ -109,6 +109,11 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
 - **It is presentation.** It runs before the game is built and before a requested recording
   starts, never in a replay, so a recording made after a loading screen is the same as one made
   with every font cached.
+- **A replay never downloads.** A recording names each declared font as it resolved at the
+  game's start (its file's SHA-256, or the fallback face that drew it), and its replay draws
+  exactly that, whatever the font cache holds now; a recorded file not on disk refuses the replay
+  (`ExitCode.UNUSABLE_INPUT`), naming the font and `font-cache-fill`
+  ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
 - **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
   downloads run on the page's loop.
 

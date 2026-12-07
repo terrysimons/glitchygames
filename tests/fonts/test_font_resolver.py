@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 import pytest
+from pydantic import ValidationError
 
 from glitchygames.fonts import resolver
 from glitchygames.fonts.capabilities import FrontEndCapabilities, probe_file_path
@@ -26,6 +27,7 @@ from glitchygames.fonts.catalog import (
     load_catalog,
 )
 from glitchygames.fonts.credits import UnknownFontError
+from glitchygames.fonts.fallback import pygame_default_font_path
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     CorruptBundledFontError,
@@ -35,11 +37,15 @@ from glitchygames.fonts.font_licenses import store_artifact
 from glitchygames.fonts.font_manager import FontManager
 from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
+    FontRecord,
     FontRequest,
     catalog_faces,
     declared_font_ids,
     game_catalog,
     missing_fonts,
+    pin_fonts,
+    pinned_font_refusal,
+    resolve_font,
     resolve_font_file,
 )
 from glitchygames.scenes import Scene
@@ -903,3 +909,200 @@ def test_declared_font_ids_knows_the_games_own_catalog(game_package: str):
 def test_a_scene_declares_no_fonts_by_default():
     """``Scene.FONTS`` is empty, as ``Scene.SOUNDS`` is."""
     assert Scene.FONTS == ()
+
+
+# --- a replay's pinned fonts (sub-plan 3, Task 11)
+
+
+def _vera_sha256() -> str:
+    return _engine_vera_entry().files[0].sha256
+
+
+class TestFontRecord:
+    """A recorded font names its file's hash or the fallback face that drew it, never both."""
+
+    def test_a_file_or_a_fallback_is_accepted(self):
+        by_file = FontRecord(font_id='vera', sha256=_vera_sha256(), fallback_id=None)
+        by_fallback = FontRecord(font_id='verabd', sha256=None, fallback_id='vera')
+
+        assert by_file.sha256 == _vera_sha256()
+        assert by_fallback.fallback_id == 'vera'
+
+    @pytest.mark.parametrize(
+        ('sha256', 'fallback_id'), [(None, None), ('0' * 64, 'vera')], ids=['neither', 'both']
+    )
+    def test_exactly_one_of_hash_and_fallback_is_set(self, sha256, fallback_id):
+        with pytest.raises(ValidationError, match='exactly one'):
+            FontRecord(font_id='verabd', sha256=sha256, fallback_id=fallback_id)
+
+    def test_a_face_is_never_its_own_fallback(self):
+        with pytest.raises(ValidationError, match='its own fallback'):
+            FontRecord(font_id='vera', sha256=None, fallback_id='vera')
+
+    def test_it_is_frozen_and_refuses_unknown_fields(self):
+        assert FontRecord.model_config.get('frozen') is True
+        with pytest.raises(ValidationError):
+            FontRecord.model_validate({
+                'font_id': 'vera',
+                'sha256': _vera_sha256(),
+                'fallback_id': None,
+                'size': 12,
+            })
+
+
+class TestPinnedFonts:
+    """While a replay's pins are set, a pinned name answers with what the recorded run drew."""
+
+    def test_a_pinned_file_answers_by_id_and_hash_over_the_games_face(self, game_package: str):
+        """The game's ``vera`` would win, but the recording drew the engine's: the pin answers."""
+        pin_fonts(records=[FontRecord(font_id='vera', sha256=_vera_sha256(), fallback_id=None)])
+
+        resolution = resolve_font(font_name='Vera', game_package=game_package)
+
+        assert resolution.path == _engine_vera_path()
+        assert resolution.sha256 == _vera_sha256()
+
+    def test_a_pinned_fallback_answers_though_the_face_is_on_disk(self):
+        pin_fonts(records=[FontRecord(font_id='verabd', sha256=None, fallback_id='vera')])
+
+        assert resolve_font_file(font_name='verabd', game_package=None) == _engine_vera_path()
+
+    def test_a_pinned_pygame_font_answers_with_pygames_file(self):
+        pin_fonts(records=[FontRecord(font_id='vera', sha256=None, fallback_id='pygame-default')])
+
+        resolution = resolve_font(font_name='vera', game_package=None)
+
+        assert resolution.path == pygame_default_font_path()
+        assert resolution.sha256 is None
+
+    def test_a_pinned_file_not_on_disk_answers_nothing_saying_why(self):
+        pin_fonts(records=[FontRecord(font_id='vera', sha256='0' * 64, fallback_id=None)])
+
+        resolution = resolve_font(font_name='vera', game_package=None)
+
+        assert resolution.path is None
+        assert len(resolution.reasons) == 1
+        assert 'recorded file' in resolution.reasons[0]
+
+    def test_pinning_replaces_the_earlier_pins(self):
+        pin_fonts(records=[FontRecord(font_id='verabd', sha256=None, fallback_id='vera')])
+        pin_fonts(records=[])
+
+        assert resolve_font_file(font_name='verabd', game_package=None) != _engine_vera_path()
+
+    def test_an_unpinned_name_resolves_as_before(self):
+        pin_fonts(records=[FontRecord(font_id='verabd', sha256=None, fallback_id='vera')])
+
+        assert resolve_font_file(font_name='vera', game_package=None) == _engine_vera_path()
+        assert resolve_font(font_name='vera', game_package=None).sha256 == _vera_sha256()
+
+
+class TestPinnedFontRefusal:
+    """Why a replay cannot draw a recorded font as recorded: names the font and font-cache-fill."""
+
+    def test_a_file_on_disk_and_a_fallback_on_disk_are_not_refused(self):
+        by_file = FontRecord(font_id='vera', sha256=_vera_sha256(), fallback_id=None)
+        by_fallback = FontRecord(font_id='verabd', sha256=None, fallback_id='vera')
+        by_pygame = FontRecord(font_id='vera', sha256=None, fallback_id='pygame-default')
+
+        for record in (by_file, by_fallback, by_pygame):
+            assert pinned_font_refusal(record=record, game_package=None) is None
+
+    def test_a_cached_file_is_not_refused(self, mocker: MockerFixture, cache_root: Path):
+        entry = _engine_vera_entry().model_copy(
+            update={'files': (_remote_only_file(file_format='ttf', content=b'stand-in'),)}
+        )
+        _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+        store_fetched(root=cache_root, entry=entry, file=entry.files[0], content=b'stand-in')
+        record = FontRecord(font_id='vera', sha256=entry.files[0].sha256, fallback_id=None)
+
+        assert pinned_font_refusal(record=record, game_package=None) is None
+
+    def test_a_file_no_catalog_lists_is_refused_naming_the_font(self):
+        record = FontRecord(font_id='vera', sha256='0' * 64, fallback_id=None)
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert "'vera'" in refusal
+        assert '0000000000000000' in refusal
+        assert 'no font catalog lists it' in refusal
+
+    def test_a_file_not_cached_is_refused_naming_the_font(
+        self, mocker: MockerFixture, cache_root: Path
+    ):
+        entry = _engine_vera_entry().model_copy(
+            update={'files': (_remote_only_file(file_format='ttf', content=b'stand-in'),)}
+        )
+        _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+        record = FontRecord(font_id='vera', sha256=entry.files[0].sha256, fallback_id=None)
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert "'vera'" in refusal
+        assert 'not on disk' in refusal
+
+    def test_a_fallback_face_not_on_disk_is_refused_naming_both(self, mocker: MockerFixture):
+        remote = _engine_vera_entry().model_copy(
+            update={
+                'id': 'standin-remote',
+                'files': (_remote_only_file(file_format='ttf', content=b'stand-in'),),
+            }
+        )
+        _engine_with(mocker=mocker, entry=remote, directory=ENGINE_FOLDER)
+        record = FontRecord(font_id='vera', sha256=None, fallback_id='standin-remote')
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert "'vera'" in refusal
+        assert "'standin-remote'" in refusal
+        assert 'not on disk' in refusal
+
+    def test_a_fallback_face_no_catalog_holds_is_refused(self):
+        record = FontRecord(font_id='vera', sha256=None, fallback_id='no-such-face')
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert 'no font catalog holds it' in refusal
+
+    def test_a_damaged_fallback_face_is_refused_not_raised(
+        self, mocker: MockerFixture, tmp_path: Path
+    ):
+        catalog = engine_catalog_with_only_an_altered_vera(folder=tmp_path)
+        mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
+        record = FontRecord(font_id='verabd', sha256=None, fallback_id='vera')
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert "'vera'" in refusal
+
+    def test_a_damaged_bundled_file_is_refused_not_raised(
+        self, mocker: MockerFixture, tmp_path: Path
+    ):
+        catalog = engine_catalog_with_only_an_altered_vera(folder=tmp_path)
+        mocker.patch.object(resolver, 'engine_catalog', return_value=catalog)
+        record = FontRecord(font_id='vera', sha256=_vera_sha256(), fallback_id=None)
+
+        refusal = pinned_font_refusal(record=record, game_package=None)
+
+        assert refusal is not None
+        assert "'vera'" in refusal
+
+
+def test_a_pinned_file_missing_its_license_artifact_is_refused(
+    mocker: MockerFixture, cache_root: Path
+):
+    """The recorded file is on disk, but a license file it requires is not: refused, naming it."""
+    entry = _vera_needing_a_fetched_artifact()
+    _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
+    record = FontRecord(font_id='vera', sha256=entry.files[0].sha256, fallback_id=None)
+
+    refusal = pinned_font_refusal(record=record, game_package=None)
+
+    assert refusal is not None
+    assert 'not on disk' in refusal
+    assert 'artifact license-text' in refusal
