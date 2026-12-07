@@ -70,7 +70,7 @@ def _render_static_sprite_ascii(
     """Render ASCII output for a single-frame (static) sprite.
 
     Args:
-        sprite: An AnimatedSprite with _animations.
+        sprite: An AnimatedSprite; its animation_data is read.
         renderer: The ASCII renderer to use.
 
     """
@@ -95,7 +95,7 @@ def _render_animated_sprite_ascii(
     """Render ASCII output for all animation frames side-by-side.
 
     Args:
-        sprite: An AnimatedSprite with _animations.
+        sprite: An AnimatedSprite; its animation_data is read.
         renderer: The ASCII renderer to use.
 
     """
