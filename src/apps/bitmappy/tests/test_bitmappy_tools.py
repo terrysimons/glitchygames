@@ -5,6 +5,7 @@ from typing import cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import make_sprite_of_pixel_rows
 
 from bitmappy.ai_worker import (
     _extract_response_content,
@@ -86,45 +87,35 @@ class TestPixelsHaveAlpha:
 
 
 class TestSpriteHasPerPixelAlpha:
-    """Test _sprite_has_per_pixel_alpha function."""
+    """Test _sprite_has_per_pixel_alpha function, on real animated sprites."""
 
-    def test_sprite_without_animations_attribute(self):
-        """Test sprite without _animations returns False."""
-
-        class DummySprite:
-            pass
-
-        assert _sprite_has_per_pixel_alpha(DummySprite()) is False  # type: ignore[invalid-argument-type]
-
-    def test_sprite_with_opaque_frames(self, mocker):
-        """Test sprite with only opaque pixels returns False."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0, 255), (0, 255, 0, 255)]
-        sprite._animations = {'idle': [frame]}
+    def test_a_sprite_whose_animations_have_no_frames_has_no_alpha(self):
+        """An animation with no frames has no pixel to be translucent."""
+        sprite = make_sprite_of_pixel_rows(animations={'idle': []})
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_sprite_with_transparent_frames(self, mocker):
+    def test_sprite_with_opaque_frames(self):
+        """Test sprite with only opaque pixels returns False."""
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255), (0, 255, 0, 255)]]}
+        )
+        assert _sprite_has_per_pixel_alpha(sprite) is False
+
+    def test_sprite_with_transparent_frames(self):
         """Test sprite with transparent pixels returns True."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0, 128), (0, 255, 0, 255)]
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 128), (0, 255, 0, 255)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
-    def test_sprite_with_rgb_only_frames(self, mocker):
+    def test_sprite_with_rgb_only_frames(self):
         """Test sprite with RGB-only pixels (no alpha) returns False."""
-        sprite = mocker.Mock()
-        frame = mocker.Mock()
-        frame.get_pixel_data.return_value = [(255, 0, 0), (0, 255, 0)]
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(animations={'idle': [[(255, 0, 0), (0, 255, 0)]]})
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_sprite_with_empty_animations(self, mocker):
+    def test_sprite_with_empty_animations(self):
         """Test sprite with empty animations dict returns False."""
-        sprite = mocker.Mock()
-        sprite._animations = {}
-        assert _sprite_has_per_pixel_alpha(sprite) is False
+        assert _sprite_has_per_pixel_alpha(make_sprite_of_pixel_rows(animations={})) is False
 
 
 class TestCalculateAnimationDuration:

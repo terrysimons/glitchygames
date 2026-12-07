@@ -486,23 +486,22 @@ class LoadingCanvas(Protocol):
         ...
 
 
+class FileIOCanvas(DropCanvas, LoadingCanvas, Protocol):
+    """The editor's canvas as FileIOManager uses it: a drop target and what loads the file."""
+
+
 class FileIOEditorContext(Protocol):
-    """What FileIOManager needs from the editor: its canvas, its film strips and its sprites.
+    """What FileIOManager needs from the editor: its canvas and its film strips.
 
     The canvas may be absent while the editor is being built.
     """
 
     @property
-    def canvas(self) -> DropCanvas | None:
+    def canvas(self) -> FileIOCanvas | None:
         """The canvas, or None before it exists."""
         ...
 
     @property
     def film_strip_sprites(self) -> Mapping[str, DropTarget]:
         """The film strips, by animation name (each may take a dropped file)."""
-        ...
-
-    @property
-    def all_sprites(self) -> Iterable[Any]:
-        """The scene's sprites (the one that loads files is the canvas sprite)."""
         ...

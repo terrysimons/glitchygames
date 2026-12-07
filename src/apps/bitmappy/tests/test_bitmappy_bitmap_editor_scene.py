@@ -876,12 +876,14 @@ class TestTrackControllerModeChange:
         mock_editor.controller_handler._track_controller_mode_change(0, new_mode)
         mock_editor.controller_position_operation_tracker.add_controller_mode_change.assert_not_called()
 
-    def test_skips_without_tracker(self, mock_editor, mocker):
-        """Test that mode changes are not tracked when tracker is missing."""
-        del mock_editor.controller_position_operation_tracker
+    def test_a_controller_with_no_mode_yet_is_not_tracked(self, mock_editor, mocker):
+        """A switch from no mode (a controller not registered yet) records no undo step."""
+        mock_editor.applying_undo_redo = False
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
         new_mode = mocker.Mock()
         new_mode.value = 'canvas'
         mock_editor.controller_handler._track_controller_mode_change(0, new_mode)
+        mock_editor.controller_position_operation_tracker.add_controller_mode_change.assert_not_called()
 
     def test_tracks_mode_change(self, mock_editor, mocker):
         """Test that mode change is tracked properly."""

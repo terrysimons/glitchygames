@@ -7,7 +7,10 @@ from pathlib import Path
 import pydantic
 import pygame
 import pytest
-from src.apps.bitmappy.tests.real_editor_support import make_frame_without_a_pixel_list
+from src.apps.bitmappy.tests.real_editor_support import (
+    make_frame_without_a_pixel_list,
+    make_sprite_of_pixel_rows,
+)
 from src.apps.bitmappy.tests.training_library_support import (
     HAS_ALPHA_ANIMATED,
     HAS_ALPHA_STATIC,
@@ -42,6 +45,7 @@ from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TR
 from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.bitmappy_sprite import BitmappySprite
 from glitchygames.sprites.file_format import detect_file_format
 from glitchygames.sprites.frame import SpriteFrame
@@ -133,77 +137,54 @@ def mock_logger():
 
 
 class TestSpriteHasPerPixelAlpha:
-    """Tests for _sprite_has_per_pixel_alpha function."""
+    """Tests for _sprite_has_per_pixel_alpha function, on real animated sprites."""
 
-    def test_no_animations_attribute(self):
-        """Sprite without _animations returns False."""
-        sprite = object()
-        assert _sprite_has_per_pixel_alpha(sprite) is False  # type: ignore[invalid-argument-type]
+    def test_a_new_sprite_has_no_alpha(self):
+        """A real AnimatedSprite starts with no animations: no pixel has alpha."""
+        assert _sprite_has_per_pixel_alpha(AnimatedSprite()) is False
 
-    def test_empty_animations(self, mocker):
-        """Sprite with empty _animations returns False."""
-        sprite = mocker.MagicMock()
-        sprite._animations = {}
-        assert _sprite_has_per_pixel_alpha(sprite) is False
+    def test_empty_animations(self):
+        """Sprite with empty animations returns False."""
+        assert _sprite_has_per_pixel_alpha(make_sprite_of_pixel_rows(animations={})) is False
 
-    def test_rgb_pixels_only(self, mocker):
+    def test_rgb_pixels_only(self):
         """All RGB pixels (no alpha component) should return False."""
-        frame = mocker.MagicMock()
-        frame.get_pixel_data.return_value = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0), (0, 255, 0), (0, 0, 255)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_rgba_pixels_all_opaque(self, mocker):
+    def test_rgba_pixels_all_opaque(self):
         """All RGBA pixels with alpha=255 should return False."""
-        frame = mocker.MagicMock()
-        frame.get_pixel_data.return_value = [
-            (255, 0, 0, 255),
-            (0, 255, 0, 255),
-            (0, 0, 255, 255),
-        ]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is False
 
-    def test_rgba_pixel_with_non_opaque_alpha(self, mocker):
+    def test_rgba_pixel_with_non_opaque_alpha(self):
         """RGBA pixel with alpha != 255 should return True."""
-        frame = mocker.MagicMock()
-        frame.get_pixel_data.return_value = [
-            (255, 0, 0, 255),
-            (0, 255, 0, 128),
-            (0, 0, 255, 255),
-        ]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'idle': [frame]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255), (0, 255, 0, 128), (0, 0, 255, 255)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
-    def test_alpha_zero_detected(self, mocker):
+    def test_alpha_zero_detected(self):
         """RGBA pixel with alpha=0 (fully transparent) should return True."""
-        frame = mocker.MagicMock()
-        frame.get_pixel_data.return_value = [(0, 0, 0, 0)]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'default': [frame]}
+        sprite = make_sprite_of_pixel_rows(animations={'default': [[(0, 0, 0, 0)]]})
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
-    def test_multiple_animations_second_has_alpha(self, mocker):
+    def test_multiple_animations_second_has_alpha(self):
         """Alpha in a second animation should still be detected."""
-        frame_opaque = mocker.MagicMock()
-        frame_opaque.get_pixel_data.return_value = [(255, 0, 0, 255)]
-        frame_transparent = mocker.MagicMock()
-        frame_transparent.get_pixel_data.return_value = [(0, 0, 0, 100)]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'idle': [frame_opaque], 'walk': [frame_transparent]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255)]], 'walk': [[(0, 0, 0, 100)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
-    def test_multiple_frames_last_has_alpha(self, mocker):
+    def test_multiple_frames_last_has_alpha(self):
         """Alpha in a later frame should still be detected."""
-        frame1 = mocker.MagicMock()
-        frame1.get_pixel_data.return_value = [(255, 0, 0, 255)]
-        frame2 = mocker.MagicMock()
-        frame2.get_pixel_data.return_value = [(0, 0, 0, 50)]
-        sprite = mocker.MagicMock()
-        sprite._animations = {'idle': [frame1, frame2]}
+        sprite = make_sprite_of_pixel_rows(
+            animations={'idle': [[(255, 0, 0, 255)], [(0, 0, 0, 50)]]}
+        )
         assert _sprite_has_per_pixel_alpha(sprite) is True
 
 

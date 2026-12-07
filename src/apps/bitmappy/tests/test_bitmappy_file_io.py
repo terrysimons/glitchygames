@@ -26,7 +26,7 @@ from tests.interrupted_writes import cut_writes_short
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from bitmappy.protocols import DropCanvas, DropTarget
+    from bitmappy.protocols import DropTarget
 
 # A minimal valid converted sprite, as the PNG conversion writes it
 CONVERTED_TOML = (
@@ -77,22 +77,6 @@ def _drop_event(*, file_path: Path | str) -> events.DropFileEvent:
     return events.DropFileEvent(pygame.DROPFILE, file=str(file_path))
 
 
-class StandInCanvas:
-    """The editor's canvas as FileIOManager reads it (``protocols.DropCanvas``)."""
-
-    def __init__(
-        self,
-        *,
-        rect: pygame.Rect | None = None,
-        pixels_across: int = 32,
-        pixels_tall: int = 32,
-    ) -> None:
-        """Hold where the canvas is and its size in pixels."""
-        self.rect = rect
-        self.pixels_across = pixels_across
-        self.pixels_tall = pixels_tall
-
-
 class StandInStrip:
     """A film strip that answers a drop with its handler (``protocols.DropTarget``)."""
 
@@ -119,14 +103,12 @@ class StandInEditor:
     def __init__(
         self,
         *,
-        canvas: DropCanvas | None = None,
+        canvas: StandInCanvas | None = None,
         film_strip_sprites: dict[str, DropTarget] | None = None,
-        all_sprites: list[object] | None = None,
     ) -> None:
-        """Hold the canvas, the film strips and the scene's sprites."""
+        """Hold the canvas and the film strips."""
         self.canvas = canvas
         self.film_strip_sprites: dict[str, DropTarget] = film_strip_sprites or {}
-        self.all_sprites: list[object] = all_sprites or []
 
 
 def _declines(event: events.DropFileEvent) -> bool:
@@ -179,16 +161,26 @@ class FakeAnimatedSprite:
         return self._animations
 
 
-class FakeCanvasSprite:
-    """A canvas sprite that loads a fixed animated sprite on on_load_file_event."""
+class StandInCanvas:
+    """The editor's canvas as FileIOManager uses it (``protocols.FileIOCanvas``).
+
+    A drop target (where it is and its size in pixels) and what loads a file: a load gives it
+    the fixed animated sprite it was built with.
+    """
 
     def __init__(
         self,
         *,
-        animated_sprite: FakeAnimatedSprite | None,
+        rect: pygame.Rect | None = None,
+        pixels_across: int = 32,
+        pixels_tall: int = 32,
+        animated_sprite: FakeAnimatedSprite | None = None,
         mini_view: FakeMiniView | None = None,
     ) -> None:
-        """Remember the sprite to load and start with an empty canvas."""
+        """Hold where the canvas is, its size and the sprite to load; start with no pixels."""
+        self.rect = rect
+        self.pixels_across = pixels_across
+        self.pixels_tall = pixels_tall
         self._sprite_to_load = animated_sprite
         self.animated_sprite: FakeAnimatedSprite | None = None
         self.mini_view = mini_view
@@ -318,11 +310,8 @@ class TestOnDropFileEvent:
         """A TOML file dropped over the canvas is loaded into the canvas sprite."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = StandInEditor(
-            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
-            all_sprites=[object(), canvas_sprite],
-        )
+        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
+        editor = StandInEditor(canvas=canvas_sprite)
         _set_mouse_position(position=(10, 10))
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=dropped_file))
@@ -333,11 +322,8 @@ class TestOnDropFileEvent:
         """A file dropped away from the canvas loads nothing."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = StandInEditor(
-            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
-            all_sprites=[canvas_sprite],
-        )
+        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
+        editor = StandInEditor(canvas=canvas_sprite)
         _set_mouse_position(position=(500, 500))
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=dropped_file))
@@ -347,11 +333,10 @@ class TestOnDropFileEvent:
     def test_png_dropped_on_the_canvas_is_converted_then_loaded(self, tmp_path):
         """A PNG over the canvas is converted to a TOML next to it, which is then loaded."""
         png_path = _write_png(path=tmp_path / 'block.png', size=(2, 2), fill=(10, 20, 30))
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = StandInEditor(
-            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2),
-            all_sprites=[canvas_sprite],
+        canvas_sprite = StandInCanvas(
+            rect=pygame.Rect(0, 0, 100, 100), pixels_across=2, pixels_tall=2
         )
+        editor = StandInEditor(canvas=canvas_sprite)
         _set_mouse_position(position=(1, 1))
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=png_path))
@@ -373,11 +358,8 @@ class TestOnDropFileEvent:
         """A file named .png that is not an image is reported and not loaded."""
         broken_png = tmp_path / 'broken.png'
         broken_png.write_text('not a png', encoding='utf-8')
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = StandInEditor(
-            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
-            all_sprites=[canvas_sprite],
-        )
+        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
+        editor = StandInEditor(canvas=canvas_sprite)
         _set_mouse_position(position=(1, 1))
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=broken_png))
@@ -389,11 +371,8 @@ class TestOnDropFileEvent:
         """A dropped .txt file over the canvas loads nothing."""
         text_file = tmp_path / 'notes.txt'
         text_file.write_text('hello', encoding='utf-8')
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
-        editor = StandInEditor(
-            canvas=StandInCanvas(rect=pygame.Rect(0, 0, 100, 100)),
-            all_sprites=[canvas_sprite],
-        )
+        canvas_sprite = StandInCanvas(rect=pygame.Rect(0, 0, 100, 100))
+        editor = StandInEditor(canvas=canvas_sprite)
         _set_mouse_position(position=(1, 1))
 
         FileIOManager(editor).on_drop_file_event(_drop_event(file_path=text_file))
@@ -600,11 +579,11 @@ class TestLoadConvertedSprite:
     def test_first_frame_pixels_reach_the_canvas_and_mini_view(self, restore_onion_skinning):
         """The first frame's pixels are copied, transparent magenta made opaque."""
         mini_view = FakeMiniView()
-        canvas_sprite = FakeCanvasSprite(
+        canvas_sprite = StandInCanvas(
             animated_sprite=FakeAnimatedSprite({'idle': [_two_by_one_frame()]}),
             mini_view=mini_view,
         )
-        editor = StandInEditor(all_sprites=[canvas_sprite])
+        editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -625,16 +604,16 @@ class TestLoadConvertedSprite:
         'Could not find canvas sprite to load converted file',
     )
     def test_no_canvas_sprite_loads_nothing(self):
-        """Without a sprite that loads files, nothing happens."""
-        editor = StandInEditor(all_sprites=[object()])
+        """An editor still being built, with no canvas, loads nothing."""
+        editor = StandInEditor()
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
     def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
         """A loaded sprite with no animations transfers no pixels."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=FakeAnimatedSprite({}))
+        canvas_sprite = StandInCanvas(animated_sprite=FakeAnimatedSprite({}))
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(all_sprites=[canvas_sprite])
+        editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -643,9 +622,9 @@ class TestLoadConvertedSprite:
 
     def test_animation_without_frames_leaves_canvas_pixels_alone(self):
         """An animation with no frames transfers no pixels."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=FakeAnimatedSprite({'idle': []}))
+        canvas_sprite = StandInCanvas(animated_sprite=FakeAnimatedSprite({'idle': []}))
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(all_sprites=[canvas_sprite])
+        editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -653,9 +632,9 @@ class TestLoadConvertedSprite:
 
     def test_nothing_loaded_leaves_canvas_pixels_alone(self):
         """A canvas whose load produced no animated sprite keeps its pixels."""
-        canvas_sprite = FakeCanvasSprite(animated_sprite=None)
+        canvas_sprite = StandInCanvas(animated_sprite=None)
         canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(all_sprites=[canvas_sprite])
+        editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_converted_sprite('sprite.toml')
 
@@ -668,12 +647,12 @@ class TestLoadConvertedSprite:
     def test_load_error_is_logged_not_raised(self, caplog):
         """An error inside the canvas load is caught and logged."""
 
-        class BrokenCanvasSprite(FakeCanvasSprite):
+        class BrokenCanvas(StandInCanvas):
             def on_load_file_event(self, event: events.HashableEvent | str) -> None:
                 msg = 'cannot read'
                 raise OSError(msg)
 
-        editor = StandInEditor(all_sprites=[BrokenCanvasSprite(animated_sprite=None)])
+        editor = StandInEditor(canvas=BrokenCanvas())
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
             FileIOManager(editor)._load_converted_sprite('sprite.toml')

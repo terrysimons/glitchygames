@@ -87,6 +87,31 @@ def make_frame_without_a_pixel_list(
     return SpriteFrame(surface)
 
 
+def make_sprite_of_pixel_rows(
+    *, animations: dict[str, list[list[tuple[int, ...]]]]
+) -> AnimatedSprite:
+    """A real AnimatedSprite whose frames hold the given pixels, each frame one row of them.
+
+    Args:
+        animations: Animation name to its frames, each frame's pixel list (RGB or RGBA tuples,
+            kept as given, as SpriteFrame.set_pixel_data keeps them).
+
+    Returns:
+        The sprite.
+
+    """
+    frames: dict[str, list[SpriteFrame]] = {}
+    for name, frame_pixels in animations.items():
+        frames[name] = []
+        for pixels in frame_pixels:
+            frame = SpriteFrame(pygame.Surface((len(pixels), 1), pygame.SRCALPHA))
+            frame.set_pixel_data(pixels)
+            frames[name].append(frame)
+    sprite = AnimatedSprite()
+    sprite.animation_data = frames
+    return sprite
+
+
 def make_real_canvas(
     *,
     pixels: list[tuple[int, ...]],

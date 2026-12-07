@@ -4595,11 +4595,18 @@ class TestEveryEditorAttributeLookedUpByNameExists:
     A test's stand-in editor given the attribute hides it; the real editor shows it.
     """
 
-    def test_the_source_has_lookups_to_check(self):
-        """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
-        # The hasattr sweep (plans/future-work.md) removes lookups batch by batch: the floor
-        # follows it down, and goes with this guard once no lookup by name is left
-        assert len(_editor_attributes_looked_up_by_name()) >= 4
+    def test_the_scan_finds_a_lookup_and_none_is_left(self):
+        """The pattern matches both forms, and the source has no editor lookup by name left.
+
+        The hasattr sweep's batch 3 removed the last ones (ai_manager, file_io and the
+        controller handler's undo tracking), so the pattern is proved on the two forms; this
+        guard is replaced by the package-wide sweep guard once the sweep is finished.
+        """
+        assert ATTRIBUTE_LOOKED_UP_BY_NAME.findall("hasattr(self.editor, 'canvas')") == ['canvas']
+        assert ATTRIBUTE_LOOKED_UP_BY_NAME.findall("getattr(editor, 'debug_text', None)") == [
+            'debug_text'
+        ]
+        assert _editor_attributes_looked_up_by_name() == {}
 
     def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
         missing = {
@@ -4665,6 +4672,8 @@ MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
     'controllers/slider_operations.py',
     'controllers/visual_indicators.py',
     'ai_manager.py',
+    'file_io.py',
+    'sprite_inspection.py',
 )
 ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
 # Of those, the modules also free of getattr (the same probe with a default, which hid a
@@ -4682,6 +4691,8 @@ MODULES_SWEPT_OF_NAMED_LOOKUPS = (
     'controllers/slider_operations.py',
     'controllers/visual_indicators.py',
     'ai_manager.py',
+    'file_io.py',
+    'sprite_inspection.py',
 )
 NAMED_LOOKUP = re.compile(r'\bgetattr\(')
 

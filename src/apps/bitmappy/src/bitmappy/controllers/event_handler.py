@@ -653,10 +653,9 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
                 which is right only before the switch.
 
         """
-        # The editor sets the flag around undo and redo, not the handler (BUGS.md #178 item 22)
-        if getattr(self.editor, 'applying_undo_redo', False):
-            return
-        if not hasattr(self.editor, 'controller_position_operation_tracker'):
+        # The editor sets the flag around undo and redo, not the handler (BUGS.md #178 item 22);
+        # it and the tracker exist before the handler (EditorSetup.init_undo_redo_system)
+        if self.editor.applying_undo_redo:
             return
 
         if old_mode is None:

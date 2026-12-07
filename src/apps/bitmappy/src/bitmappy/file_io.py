@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeIs
+from typing import TYPE_CHECKING
 
 import pygame
 
@@ -24,23 +24,13 @@ if TYPE_CHECKING:
     from glitchygames import events
     from glitchygames.sprites.animated import SpriteFrame
 
-    from .protocols import DropCanvas, DropTarget, FileIOEditorContext, LoadingCanvas
+    from .protocols import DropTarget, FileIOCanvas, FileIOEditorContext, LoadingCanvas
 
 
 # Module-level, so its handler is added once: added in __init__, each instance added another
 # to the one shared logger, never removed (3,545 over Bitmappy's tests, 2026-11-23)
 FILE_IO_LOG = logging.getLogger('game.tools.bitmappy.file_io')
 FILE_IO_LOG.addHandler(logging.NullHandler())
-
-
-def _loads_files(sprite: object) -> TypeIs[LoadingCanvas]:
-    """Whether a scene sprite is the one that loads sprite files (the canvas sprite).
-
-    Returns:
-        True for a sprite with ``on_load_file_event``.
-
-    """
-    return hasattr(sprite, 'on_load_file_event')
 
 
 class FileIOManager:
@@ -61,23 +51,23 @@ class FileIOManager:
         self.editor = editor
         self.log = FILE_IO_LOG
 
-    def _canvas(self) -> DropCanvas | None:
+    def _canvas(self) -> FileIOCanvas | None:
         """Return the editor's canvas, or None while the editor is being built.
 
         Returns:
             The canvas, or None.
 
         """
-        return getattr(self.editor, 'canvas', None)
+        return self.editor.canvas
 
     def _film_strip_sprites(self) -> Mapping[str, DropTarget]:
-        """Return the editor's film strips, none while the editor is being built.
+        """Return the editor's film strips by animation name (empty before any is made).
 
         Returns:
             The film strips by animation name.
 
         """
-        return getattr(self.editor, 'film_strip_sprites', None) or {}
+        return self.editor.film_strip_sprites
 
     # ──────────────────────────────────────────────────────────────────────
     # Drop event handling
@@ -348,7 +338,9 @@ class FileIOManager:
 
         """
         self.log.info('=== STARTING _load_converted_sprite ===')
-        canvas_sprite = self._find_canvas_sprite()
+        # The editor's canvas is the sprite that loads files (it was found by scanning the
+        # scene's sprites for an on_load_file_event; the canvas is the only one that has it)
+        canvas_sprite = self._canvas()
 
         if canvas_sprite is None:
             self.log.warning('Could not find canvas sprite to load converted file')
@@ -357,27 +349,6 @@ class FileIOManager:
         self._load_sprite_into_canvas(canvas_sprite, toml_path)
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)
-
-    def _find_canvas_sprite(self) -> LoadingCanvas | None:
-        """Find the canvas sprite in the scene that can handle file loading.
-
-        Returns:
-            The canvas sprite if found, or None.
-
-        """
-        all_sprites: list[pygame.sprite.Sprite] = list(self.editor.all_sprites)
-        self.log.info('Searching for canvas sprite in %s sprites...', len(all_sprites))
-        for i, sprite in enumerate(all_sprites):
-            self.log.info(
-                'Sprite %s: %s - has on_load_file_event: %s',
-                i,
-                type(sprite),
-                hasattr(sprite, 'on_load_file_event'),
-            )
-            if _loads_files(sprite):
-                self.log.info('Found canvas sprite: %s', type(sprite))
-                return sprite
-        return None
 
     def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, toml_path: str) -> None:
         """Load a TOML sprite file into the canvas sprite.
@@ -463,7 +434,7 @@ class FileIOManager:
         self.log.info('Transferred %s pixels to canvas', len(pixel_data))
 
         # Update mini view pixels too
-        mini_view = getattr(canvas_sprite, 'mini_view', None)
+        mini_view = canvas_sprite.mini_view
         if mini_view is not None:
             mini_view.pixels = pixel_data.copy()
             self.log.info('Updated mini view pixels')
@@ -480,7 +451,7 @@ class FileIOManager:
         canvas_sprite.request_redraw()
 
         # Update mini view if it exists
-        mini_view = getattr(canvas_sprite, 'mini_view', None)
+        mini_view = canvas_sprite.mini_view
         if mini_view is not None:
             self.log.info('Updating mini view...')
             mini_view.pixels = canvas_sprite.pixels.copy()
