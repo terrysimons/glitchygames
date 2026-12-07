@@ -41,6 +41,11 @@ lives in `src/glitchygames/fonts/bitstream_vera/`.
 The scripts column is what the catalog tool measured in each file's character map, not what a
 font's marketing says. Read the exact ids from `catalog.toml`.
 
+The engine's core faces are every face in this table but Vera's: twelve families, 15 faces
+(`catalog.CORE_FACE_IDS`, the owner's list): a font cache fill makes them ready beside a game's
+declared fonts, and a game's cache clear never removes them. They stay core when they stop being
+bundled and download on demand.
+
 ## The font cache
 
 A font file is read through a disk cache, `<root>/fonts/<id>/<first 16 hex of SHA-256>.<format>`.
@@ -80,14 +85,15 @@ it is unavailable in the browser, where a game carries its fonts in its bundle.
 Cache operations are one API, `src/glitchygames/fonts/font_cache.py` (`inventory`, `verify`,
 `clear`, `fill`; its docstring is the contract), and the tools only call it
 (`src/glitchygames/replay/tools/font_cache_tools.py`). Each is a game flag working on that game's
-own faces (its declared fonts and its own catalog's) and a `glitchygames` subcommand that runs
-each `--game` as a child, or with no game works on the whole cache:
+own faces (its declared fonts and its own catalog's; a fill takes its declared fonts and the core
+faces) and a `glitchygames` subcommand that runs each `--game` as a child, or with no game works
+on the whole cache:
 
 | Tool | What it does |
 | --- | --- |
 | `font-cache-list` | One line per cache file (face, format, path, size, whether a catalog pins it; license artifacts apart), then the total |
 | `font-cache-verify` | Reads each pinned file whole and names each damaged one and why, removing nothing; exits `UNUSABLE_INPUT` when one is damaged |
-| `font-cache-clear` | Removes cache files, never the remembered consent; a game's clear keeps the faces another project game declares and the core faces |
+| `font-cache-clear` | Removes cache files, never the remembered consent; a game's clear keeps the faces another project game declares and the core faces (it asks each other game, waiting at most the project's `game-timeout-seconds`) |
 | `font-cache-fill` | Makes a game's declared fonts and the core faces ready ahead of time, even with `--no-font-downloads`; with no game, the project's games and then every font its goldens and bundled demos record, fallback faces included |
 | `font-credits` | Lists the credit text each face's license asks to show players |
 

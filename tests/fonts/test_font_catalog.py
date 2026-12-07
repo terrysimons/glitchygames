@@ -12,6 +12,8 @@ import pytest
 from pydantic import ValidationError
 
 from glitchygames.fonts.catalog import (
+    CORE_FACE_IDS,
+    CORE_FAMILY_COUNT,
     ENGINE_CATALOG_PATH,
     FontCatalog,
     FontEntry,
@@ -23,6 +25,7 @@ from glitchygames.fonts.catalog import (
     engine_catalog,
     load_catalog,
 )
+from glitchygames.fonts.fallback import CORE_FACE_FOR_ROLE
 from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
 from glitchygames.fonts.font_licenses import (
     COPYRIGHT_LINE,
@@ -1128,3 +1131,46 @@ def test_store_artifact_with_the_cache_disabled_refuses_clearly(tmp_path: Path):
             artifact=entry.required_artifacts[0],
             content=SAMPLE_LICENSE_TEXT.encode('utf-8'),
         )
+
+
+# The owner's core (2026-12-06, decision 12): the twelve core families, each face of them
+CORE_FAMILIES = (
+    'Noto Sans',
+    'Atkinson Hyperlegible Next',
+    'Lexend',
+    'JetBrains Mono',
+    'Noto Sans Mono',
+    'Press Start 2P',
+    'Monogram',
+    'Pixelify Sans',
+    'Silkscreen',
+    'Bungee',
+    'Russo One',
+    'Orbitron',
+)
+
+
+def test_the_core_faces_are_every_face_of_the_twelve_core_families():
+    """15 faces, each an engine entry, and together every engine face of the twelve families."""
+    catalog = engine_catalog()
+    entries = [catalog.entry(font_id=font_id) for font_id in CORE_FACE_IDS]
+
+    assert len(CORE_FACE_IDS) == len(set(CORE_FACE_IDS)) == 15
+    assert all(entry is not None for entry in entries), CORE_FACE_IDS
+    assert len(CORE_FAMILIES) == CORE_FAMILY_COUNT
+    assert {entry.family for entry in entries if entry is not None} == set(CORE_FAMILIES)
+    assert {entry.id for entry in catalog.fonts if entry.family in CORE_FAMILIES} == set(
+        CORE_FACE_IDS
+    )
+
+
+def test_every_face_the_fallback_chain_draws_with_is_a_core_face():
+    """The role table's faces are among the core faces a fill makes ready and a clear keeps."""
+    named = {
+        face_id
+        for face_ids in CORE_FACE_FOR_ROLE.values()
+        for face_id in face_ids
+        if face_id is not None
+    }
+
+    assert named <= set(CORE_FACE_IDS)

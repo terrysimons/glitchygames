@@ -2909,6 +2909,12 @@ sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, sc
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
 `font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
 
+**To do (found in sub-plan 3's Task 13, carry 8):** a host lookup that hangs can delay the exit of
+a CLI process that downloaded fonts (`font-cache-fill`): the download session lets its
+host-lookup threads go without waiting (session rule 8), but a thread still blocked in the
+system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
+doubles, so they never start such a thread and cannot show it.
+
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 

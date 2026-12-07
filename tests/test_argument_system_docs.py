@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from glitchygames.events.game import GameEventManager
+from glitchygames.replay.tools.registry import tool_flags
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -56,3 +57,14 @@ def test_missing_fonts_is_documented_with_both_values_and_its_default():
 
     assert '{error,fallback}' in bullet
     assert 'default `error`' in bullet
+
+
+def test_the_tool_flags_section_counts_the_tool_options():
+    """The Tool flags section's count is the registry's: it said 59 long after it was not."""
+    section = ARGUMENT_SYSTEM_PAGE.read_text(encoding='utf-8').split('#### Tool flags', 1)[1]
+    section = ' '.join(section.split('\n#### ', 1)[0].split())
+
+    count = re.search(r'(\d+) tool options', section)
+
+    assert count is not None, section
+    assert int(count.group(1)) == len(tool_flags())

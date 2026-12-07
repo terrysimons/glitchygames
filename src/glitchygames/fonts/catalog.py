@@ -37,6 +37,34 @@ ENGINE_CATALOG_PATH: Final[Path] = Path(__file__).parent / 'catalog.toml'
 
 HTTPS_PREFIX: Final[str] = 'https://'
 
+# The engine's core faces (the owner, 2026-12-06, decision 12): every face of its twelve core
+# families, 15 in all (Noto Sans, Atkinson Hyperlegible Next and JetBrains Mono each have a bold).
+# What a font cache fill makes ready beside a game's declared fonts, and what a game's cache
+# clear never removes (glitchygames/replay/tools/font_cache_tools.py). Named here, not derived
+# from the catalog's entries: being core is the owner's decision about the engine, not something
+# a face's files say, and Task 16 removes their bundled ``core/`` files (they then download on
+# demand like any face), so a set read off bundled sources would empty. A face added to or
+# taken from the core changes this tuple, and tests/fonts/test_font_catalog.py checks every id
+# is an engine entry, the twelve families, and that the fallback chain's faces are among them.
+CORE_FACE_IDS: Final[tuple[str, ...]] = (
+    'noto-sans-regular',
+    'noto-sans-bold',
+    'atkinson-hyperlegible-next-regular',
+    'atkinson-hyperlegible-next-bold',
+    'lexend-regular',
+    'jetbrains-mono-regular',
+    'jetbrains-mono-bold',
+    'noto-sans-mono-regular',
+    'press-start-2p-regular',
+    'monogram-regular',
+    'pixelify-sans-regular',
+    'silkscreen-regular',
+    'bungee-regular',
+    'russo-one-regular',
+    'orbitron-regular',
+)
+CORE_FAMILY_COUNT: Final[int] = 12
+
 FontKind = Literal['readable', 'pixel', 'display', 'monospace']
 FontFormat = Literal['ttf', 'otf', 'woff', 'woff2']
 # A face's id: also its folder's name in the font cache (font_cache rule 1)

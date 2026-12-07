@@ -1117,10 +1117,11 @@ FONT_CACHE_GAMES_OPTION = ToolOption(
     kind='games',
     metavar='GAME',
     help=(
-        "a game whose own faces (its declared fonts and its own catalog's) to work on, given once "
-        "per game (default: the whole font cache; for font-cache-fill, the project's "
-        "[tool.glitchygames] games and then its recordings' fonts; for font-credits, every "
-        f'engine face): {GAME_FORMS_TEXT}'
+        "a game whose own faces (its declared fonts and its own catalog's; for font-cache-fill, "
+        "its declared fonts and the engine's core faces) to work on, given once per game "
+        "(default: the whole font cache; for font-cache-fill, the project's [tool.glitchygames] "
+        "games and then its recordings' fonts; for font-credits, every engine face): "
+        f'{GAME_FORMS_TEXT}'
     ),
 )
 # font-cache-fill's yes to a fetch-only face's terms (the owner's decision 10, ruling R4)

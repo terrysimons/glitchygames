@@ -27,7 +27,7 @@ The rules:
    request). Only ``GLITCHYGAMES_FONT_DOWNLOADS=never`` stops it (or a value it refuses), with
    ``ExitCode.OPTIONS_REFUSED``, before anything is copied, any game started or any client made.
 3. A game's fill asks for its declared fonts and the engine's core faces
-   (``fallback.CORE_FACE_IDS``, the faces the fallback chain draws a missing face with), each
+   (``catalog.CORE_FACE_IDS``: every face of the twelve core families, the owner's), each
    built by ``resolver.face_request``, whether it is cached or not: the API fills only what it is
    asked for. The command's recorded fonts are each record's file by its SHA-256, or its
    fallback face (pygame's own font needs nothing).
@@ -46,9 +46,10 @@ The rules:
    It asks each other game of the project (``[tool.glitchygames] games``, read from the project
    the current directory is in, as ``--verify`` finds it) which fonts it declares, by starting it
    with ``--font-cache-list --declared-fonts`` (a hidden option: it prints the ids, one per
-   line) and reading its standard output. A game it cannot ask stops the clear before anything is
-   removed. The command with no game clears the whole cache. No clear forgets the player's
-   remembered consent (``font_cache`` rule 9).
+   line) and reading its standard output, waiting at most the project's
+   ``game-timeout-seconds`` for each, as ``verify`` does. A game it cannot ask (or that does not
+   answer in time) stops the clear before anything is removed. The command with no game clears
+   the whole cache. No clear forgets the player's remembered consent (``font_cache`` rule 9).
 7. ``verify`` exits ``ExitCode.UNUSABLE_INPUT`` when it found a damaged file; ``font-credits``
    when a game declares an id no catalog holds, as every tool does for a catalog it cannot read.
 8. ``font-credits`` lists the credit text a face's license requires players to see
@@ -71,13 +72,12 @@ from glitchygames.__main__ import PYGAME_BANNER_VARIABLE
 from glitchygames.bundled_demos import bundled_demos
 from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
-from glitchygames.fonts.catalog import engine_catalog
+from glitchygames.fonts.catalog import CORE_FACE_IDS, engine_catalog
 from glitchygames.fonts.credits import UnknownFontError, font_credits
 from glitchygames.fonts.downloads import (
     FontDownloadsVariableError,
     reason_the_variable_forbids_font_downloads,
 )
-from glitchygames.fonts.fallback import CORE_FACE_IDS
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
@@ -94,7 +94,7 @@ from glitchygames.fonts.resolver import (
     game_catalog,
     game_font_package,
 )
-from glitchygames.process import OutputCapture, run_command
+from glitchygames.process import OutputCapture, TimeoutExpired, run_command
 from glitchygames.replay.driver import recorded_fonts
 from glitchygames.replay.tools.cache_tools import (
     CacheRoot,
@@ -470,14 +470,25 @@ def other_games_declared_fonts(*, game: type[Scene] | Scene) -> frozenset[str] |
             launch = resolve_game(game=other, project_root=project_root)
         except UnknownGameError as error:
             return refused(message=f'{cannot_ask}: {error}', exit_code=ExitCode.OPTIONS_REFUSED)
-        finished = run_command(
-            command=[*launch.command, LIST_FLAG, DECLARED_FONTS_FLAG],
-            # pygame's banner hidden, so the standard output is the ids alone
-            environment={**os.environ, PYGAME_BANNER_VARIABLE: '1'},
-            timeout_seconds=None,
-            capture_output=OutputCapture.APART,
-            working_directory=project_root,
-        )
+        try:
+            finished = run_command(
+                command=[*launch.command, LIST_FLAG, DECLARED_FONTS_FLAG],
+                # pygame's banner hidden, so the standard output is the ids alone
+                environment={**os.environ, PYGAME_BANNER_VARIABLE: '1'},
+                # As verify and measure bound each game they start: an editor or a server
+                # among the games never hangs the clear
+                timeout_seconds=settings.game_timeout_seconds,
+                capture_output=OutputCapture.APART,
+                working_directory=project_root,
+            )
+        except TimeoutExpired:
+            return refused(
+                message=(
+                    f'{cannot_ask}: it did not answer within {settings.game_timeout_seconds:g} '
+                    'seconds ([tool.glitchygames] game-timeout-seconds), so it was stopped'
+                ),
+                exit_code=ExitCode.INTERNAL_ERROR,
+            )
         if finished.returncode != ExitCode.SUCCESS:
             sys.stderr.write(finished.stderr or '')
             return refused(

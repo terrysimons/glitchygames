@@ -65,17 +65,20 @@ the tests all call these functions, so they never disagree. Results are frozen p
    file's shape, so rule 7 already keeps it.
 10. ``fill`` makes faces ready ahead of time (CI before the tests, a player before going
    offline). It takes explicit requests (``resolver.FontRequest``), so a caller may pass a
-   game's declared fonts, the fonts recordings pin, or both. For each face (the first request
-   of an id; later ones are the same face): a valid cached file whose fetched artifacts are all
-   verified is counted as already kept, not fetched again (so a fill is idempotent); a file with
-   a bundled source (the core faces, until they download on demand) is copied into the cache
-   (the copy ``ensure_cached`` makes); a copy that cannot be written or does not verify fails
-   the face with that reason, and nothing is downloaded for it. The rest (a copied face whose
-   fetched artifacts are missing included: the session then downloads those only, session rule
-   2) are fetched by one ``session.FontDownloadSession`` run to completion on its own private
-   loop: a tool has no frames, so the fill steps it ``FILL_STEP_SECONDS`` at a time and sleeps
-   ``FILL_PAUSE_SECONDS`` between steps through ``clock.raw_sleep`` (the session's deadlines
-   read ``clock.raw_counter_seconds``; nothing here reads or waits on time any other way), and
+   game's declared fonts, the fonts recordings pin, or both. For each file asked for (a face
+   id and the file's SHA-256: a later request of the same file is the same file, but two files
+   of one face, as two recordings pinned, are both made ready): a valid cached file whose
+   fetched artifacts are all verified is counted as already kept, not fetched again (so a fill
+   is idempotent); a file with a bundled source (the core faces, until they download on
+   demand) is copied into the cache (the copy ``ensure_cached`` makes); a copy that cannot be
+   written or does not verify fails the face with that reason, and nothing is downloaded for
+   it. The rest (a copied face whose fetched artifacts are missing included: the session then
+   downloads those only, session rule 2) are fetched by one ``session.FontDownloadSession`` run
+   to completion on its own private loop (a session fetches one file per face, so a second file
+   of a face waits for another session after it): a tool has no frames, so the fill steps it
+   ``FILL_STEP_SECONDS`` at a time and sleeps ``FILL_PAUSE_SECONDS`` between steps through
+   ``clock.raw_sleep`` (the session's deadlines read ``clock.raw_counter_seconds``; nothing here
+   reads or waits on time any other way), and
    closes it when done (its host-lookup threads are let go without waiting, session rule 8). A
    fetch-only face (its license forbids our redistributing it) is fetched only when its id is in
    ``accepted_terms``, the operator's yes; otherwise it is listed in ``terms_not_accepted`` and
@@ -585,6 +588,9 @@ class FontFillFailure(BaseModel):
 class FontFillReport(BaseModel):
     """What a ``fill`` did (rule 10), each list of face ids in request order.
 
+    A face is listed once per file of it asked for: twice when two recordings pinned two of its
+    files.
+
     Attributes:
         already_kept: Faces whose cached file and artifacts were valid already.
         copied: Faces copied from their bundled file.
@@ -858,15 +864,16 @@ def fill(
     cache_root = require_cache_root(
         root=None if root is None else Path(root), purpose='the fonts a fill makes ready'
     )
-    faces: dict[str, FontRequest] = {}
+    files: dict[tuple[str, str], FontRequest] = {}
     for request in requests:
-        faces.setdefault(request.entry.id, request)
+        files.setdefault(_file_key(request=request), request)
     already_kept: list[str] = []
     copied: list[str] = []
     terms_not_accepted: list[str] = []
     to_fetch: list[FontRequest] = []
-    reasons_by_font: dict[str, list[str]] = {}
-    for font_id, request in faces.items():
+    reasons_by_file: dict[tuple[str, str], list[str]] = {}
+    for key, request in files.items():
+        font_id = request.entry.id
         if _is_kept(root=cache_root, request=request):
             already_kept.append(font_id)
             continue
@@ -874,7 +881,7 @@ def fill(
         if bundled is not None:
             problem = _bundled_copy_problem(root=cache_root, request=request, bundled=bundled)
             if problem is not None:
-                reasons_by_font[font_id] = [problem]
+                reasons_by_file[key] = [problem]
                 continue
             if _is_kept(root=cache_root, request=request):
                 copied.append(font_id)
@@ -884,22 +891,72 @@ def fill(
             terms_not_accepted.append(font_id)
             continue
         to_fetch.append(request)
-    for failure in _fetch_failures(
+    for key, reasons in _fetch_reasons_by_file(
         root=cache_root, requests=to_fetch, client_factory=client_factory
-    ):
-        reasons_by_font.setdefault(failure.font_id, []).extend(failure.reasons)
+    ).items():
+        reasons_by_file.setdefault(key, []).extend(reasons)
     return FontFillReport(
         already_kept=tuple(already_kept),
         copied=tuple(copied),
         fetched=tuple(
-            request.entry.id for request in to_fetch if request.entry.id not in reasons_by_font
+            request.entry.id
+            for request in to_fetch
+            if _file_key(request=request) not in reasons_by_file
         ),
         terms_not_accepted=tuple(terms_not_accepted),
         failures=tuple(
             FontFillFailure(font_id=font_id, reasons=tuple(reasons))
-            for font_id, reasons in reasons_by_font.items()
+            for (font_id, _sha256), reasons in reasons_by_file.items()
         ),
     )
+
+
+def _file_key(*, request: FontRequest) -> tuple[str, str]:
+    """A fill request's file: its face id and the file's SHA-256 (rule 10).
+
+    Returns:
+        The key.
+    """
+    return request.entry.id, request.file.sha256
+
+
+def _fetch_reasons_by_file(
+    *, root: Path, requests: Sequence[FontRequest], client_factory: Callable[[], FontClient]
+) -> dict[tuple[str, str], list[str]]:
+    """Fetch the requests, one file of each face per session, and gather what failed.
+
+    Returns:
+        Every reason, by the file that failed (``_file_key``).
+    """
+    reasons_by_file: dict[tuple[str, str], list[str]] = {}
+    for batch in _one_file_per_face(requests=requests):
+        by_face = {request.entry.id: request for request in batch}
+        for failure in _fetch_failures(root=root, requests=batch, client_factory=client_factory):
+            key = _file_key(request=by_face[failure.font_id])
+            reasons_by_file.setdefault(key, []).extend(failure.reasons)
+    return reasons_by_file
+
+
+def _one_file_per_face(*, requests: Sequence[FontRequest]) -> list[list[FontRequest]]:
+    """Split the requests into batches holding at most one file of each face, in order.
+
+    A download session keeps its state per face (one file each), so two files of one face (two
+    recordings pinned them) go to two sessions, one after the other (rule 10).
+
+    Returns:
+        The batches; usually one.
+    """
+    batches: list[list[FontRequest]] = []
+    for request in requests:
+        batch = next(
+            (each for each in batches if all(other.entry.id != request.entry.id for other in each)),
+            None,
+        )
+        if batch is None:
+            batches.append([request])
+        else:
+            batch.append(request)
+    return batches
 
 
 def _bundled_copy_problem(*, root: Path, request: FontRequest, bundled: Path) -> str | None:
@@ -922,7 +979,7 @@ def _bundled_copy_problem(*, root: Path, request: FontRequest, bundled: Path) ->
 def _fetch_failures(
     *, root: Path, requests: Sequence[FontRequest], client_factory: Callable[[], FontClient]
 ) -> tuple[FetchFailure, ...]:
-    """Fetch the requests with one session run to completion; no session when there are none.
+    """Fetch the requests (a batch, never empty) with one session run to completion.
 
     The session runs on its own private loop, stepped and paced as rule 10 says.
 
@@ -931,8 +988,6 @@ def _fetch_failures(
     """
     from glitchygames.fonts.session import FontDownloadSession
 
-    if not requests:
-        return ()
     session = FontDownloadSession(requests=requests, root=root, client_factory=client_factory)
     try:
         while True:

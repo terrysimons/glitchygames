@@ -25,9 +25,14 @@ import pytest
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
-from glitchygames.fonts.catalog import FontsourceSource, GithubSource, download_url, engine_catalog
+from glitchygames.fonts.catalog import (
+    CORE_FACE_IDS,
+    FontsourceSource,
+    GithubSource,
+    download_url,
+    engine_catalog,
+)
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
-from glitchygames.fonts.fallback import CORE_FACE_IDS
 from glitchygames.fonts.fetch import FontClient, font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path, ensure_cached
 from glitchygames.fonts.loader import CONSENT_FILE_NAME
@@ -45,6 +50,8 @@ from glitchygames.replay.tools.registry import tool_named, tool_summary
 from glitchygames.scenes import Scene
 from tests.fonts.font_hosts import FontHosts
 from tests.stand_in_games import (
+    NEVER_ENDING_GAME_SOURCE,
+    NEVER_ENDING_GAME_TIMEOUT_SECONDS,
     use_stand_in_game,
     write_header_only_recording,
     write_stand_in_distribution,
@@ -64,11 +71,13 @@ GAME_HANDLERS = (
     font_cache_clear_on_the_game,
     font_cache_fill_on_the_game,
 )
-# Engine faces with bundled files, none of them a core face: copied, never downloaded
-OWN_FACE = 'lexend-regular'
-SHARED_FACE = 'bungee-regular'
-OTHER_FACE = 'orbitron-regular'
-CORE_FACE = CORE_FACE_IDS[0]
+# Engine faces with bundled files, none of them a core face (Vera's styles): copied, never
+# downloaded
+OWN_FACE = 'verabd'
+SHARED_FACE = 'verait'
+OTHER_FACE = 'verabi'
+# A core face the fallback chain's role table does not name: core all the same (the owner)
+CORE_FACE = 'orbitron-regular'
 
 # The stand-in game package's faces: a redistributable one jsDelivr serves, a fetch-only one a
 # GitHub release serves, and one whose license wants a credit shown to players
@@ -76,8 +85,11 @@ PACKAGE = 'standin_font_tools_game'
 FETCHED_ID = 'standin-tools-fetched'
 FETCH_ONLY_ID = 'standin-tools-fetch-only'
 CREDITED_ID = 'standin-tools-credited'
+TWO_FILES_ID = 'standin-tools-two-files'
 FONT_CONTENT = bytes(range(256)) * 8
 ONLY_CONTENT = bytes(reversed(range(256))) * 4
+TTF_CONTENT = bytes(range(0, 256, 2)) * 16
+WOFF2_CONTENT = bytes(range(1, 256, 2)) * 16
 CREDIT_TEXT = 'Stand-in Sans by A. Designer.\n\nShown in the credits, as its license asks.\n'
 FETCHED_SOURCE = FontsourceSource(
     kind='fontsource', font_id=FETCHED_ID, version='5.0.0', subset='latin', weight=400,
@@ -86,7 +98,10 @@ FETCHED_SOURCE = FontsourceSource(
 FETCH_ONLY_SOURCE = GithubSource(
     kind='github', repository='example/standin-only', tag='v1.0', asset='StandinOnly-Regular.ttf'
 )
+TWO_FILES_SOURCE = FETCHED_SOURCE.model_copy(update={'font_id': TWO_FILES_ID})
 FETCHED_URL = download_url(source=FETCHED_SOURCE, file_format='ttf')
+TWO_FILES_TTF_URL = download_url(source=TWO_FILES_SOURCE, file_format='ttf')
+TWO_FILES_WOFF2_URL = download_url(source=TWO_FILES_SOURCE, file_format='woff2')
 FETCH_ONLY_URL = download_url(source=FETCH_ONLY_SOURCE, file_format='ttf')
 
 
@@ -173,6 +188,44 @@ bytes = {len(FONT_CONTENT)}
 [[font.files.sources]]
 kind = "fontsource"
 font_id = "{CREDITED_ID}"
+version = "5.0.0"
+subset = "latin"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "{TWO_FILES_ID}"
+family = "Stand-in Two Files Sans"
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "OFL.txt"
+
+[[font.files]]
+format = "ttf"
+sha256 = "{sha256_of(TTF_CONTENT)}"
+bytes = {len(TTF_CONTENT)}
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "{TWO_FILES_ID}"
+version = "5.0.0"
+subset = "latin"
+weight = 400
+style = "normal"
+
+[[font.files]]
+format = "woff2"
+sha256 = "{sha256_of(WOFF2_CONTENT)}"
+bytes = {len(WOFF2_CONTENT)}
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "{TWO_FILES_ID}"
 version = "5.0.0"
 subset = "latin"
 weight = 400
@@ -555,21 +608,22 @@ def test_a_games_clear_keeps_a_face_another_game_declares_and_the_core_faces(
     """Carry 4: one game's clear never breaks another offline.
 
     The other game is asked which fonts it declares (``--font-cache-list --declared-fonts``) and
-    says ``bungee-regular``: that face stays, as does the core face; the game's own face goes,
-    and another face (no game's here) is not this game's to remove.
+    says ``verait``: that face stays, as does every core face (the one this game declares too);
+    the game's own face goes, and another face (no game's here) is not this game's to remove.
     """
     other_game = write_game_script(
         tmp_path, name='other', printed=f'{SHARED_FACE}\n', exit_code=ExitCode.SUCCESS
     )
     project = write_project(tmp_path / 'project', games=[str(other_game)])
     monkeypatch.chdir(project)
-    for font_id in (OWN_FACE, SHARED_FACE, CORE_FACE, OTHER_FACE):
+    for font_id in (OWN_FACE, SHARED_FACE, OTHER_FACE, *CORE_FACE_IDS):
         cache_engine_face(root=cache_root, font_id=font_id)
 
     status = font_cache_clear_on_the_game(options={}, game=GameDeclaringItsFaces)
 
     assert status == ExitCode.SUCCESS
-    assert cached_faces(cache_root) == {SHARED_FACE, CORE_FACE, OTHER_FACE}
+    assert CORE_FACE in cached_faces(cache_root)
+    assert cached_faces(cache_root) == {SHARED_FACE, OTHER_FACE, *CORE_FACE_IDS}
     assert started_with(other_game) == ['--font-cache-list', '--declared-fonts']
     assert capsys.readouterr().out.splitlines() == [
         f'removed 1 font cache files ({cached_size_text(font_id=OWN_FACE)})',
@@ -633,6 +687,33 @@ def test_a_games_clear_removes_nothing_when_another_game_cannot_say(
     assert status == expected
     assert cached_faces(cache_root) == {OWN_FACE}
     assert not capsys.readouterr().out
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', 'did not answer within')
+def test_a_games_clear_stops_another_game_at_the_projects_timeout_and_removes_nothing(
+    cache_root, tmp_path, monkeypatch
+):
+    """A game that never answers is stopped at ``game-timeout-seconds``, as verify's are.
+
+    It stands for an editor or a server among the project's games: the clear never hangs on it,
+    and since it could not say which faces it needs, nothing is removed.
+    """
+    project = tmp_path / 'project'
+    project.mkdir()
+    script = project / 'never_ending_game.py'
+    script.write_text(NEVER_ENDING_GAME_SOURCE, encoding='utf-8')
+    (project / 'pyproject.toml').write_text(
+        f'[tool.glitchygames]\ngames = [{json.dumps(str(script))}]\n'
+        f'game-timeout-seconds = {NEVER_ENDING_GAME_TIMEOUT_SECONDS}\n',
+        encoding='utf-8',
+    )
+    monkeypatch.chdir(project)
+    cache_engine_face(root=cache_root, font_id=OWN_FACE)
+
+    status = font_cache_clear_on_the_game(options={}, game=GameDeclaringItsFaces)
+
+    assert status == ExitCode.INTERNAL_ERROR
+    assert cached_faces(cache_root) == {OWN_FACE}
 
 
 @pytest.mark.expected_log('ERROR', 'game.tools', '--font-cache-clear: ')
@@ -818,7 +899,7 @@ def test_the_game_flag_and_the_command_use_the_real_client_by_default():
 # --- Fill with no game: the project's games, then its recordings' fonts ---
 
 
-def lexend_file_hash() -> str:
+def own_face_file_hash() -> str:
     """The SHA-256 a recording pins Lexend's file by.
 
     Returns:
@@ -835,7 +916,7 @@ def recorded_fonts_header() -> dict[str, object]:
     """
     return {
         'fonts': [
-            {'font_id': OWN_FACE, 'sha256': lexend_file_hash(), 'fallback_id': None},
+            {'font_id': OWN_FACE, 'sha256': own_face_file_hash(), 'fallback_id': None},
             {'font_id': 'a-missing-face', 'sha256': None, 'fallback_id': SHARED_FACE},
             {'font_id': 'another-missing-face', 'sha256': None, 'fallback_id': 'pygame-default'},
             {'font_id': OTHER_FACE, 'sha256': '0' * 64, 'fallback_id': None},
@@ -965,6 +1046,54 @@ def test_fill_with_no_game_fetches_a_recorded_font_through_the_seam(
     assert f'fetched {FETCHED_ID}' in capsys.readouterr().out
 
 
+def test_fill_with_no_game_fills_every_file_the_recordings_pin_of_one_face(
+    cache_root, tmp_path, stand_in_package, downloads_allowed, capsys
+):
+    """Two recordings pinned two listed files of one face: both are filled (review I1).
+
+    A replay of either refuses unless its own file is on disk, and the refusal names this fill;
+    a fill that kept only the first pin would say it succeeded while the second replay fails.
+    """
+    project = write_project(tmp_path / 'project', games=[])
+    folder = project / 'tests' / 'fixtures' / 'replays'
+    folder.mkdir(parents=True)
+    for name, content in (('ttf.jsonl.gz', TTF_CONTENT), ('woff2.jsonl.gz', WOFF2_CONTENT)):
+        write_header_only_recording(
+            path=folder / name,
+            header={
+                'game': f'{stand_in_package}.game:FontToolsGame',
+                'fonts': [
+                    {'font_id': TWO_FILES_ID, 'sha256': sha256_of(content), 'fallback_id': None}
+                ],
+            },
+        )
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=TWO_FILES_TTF_URL, content=TTF_CONTENT)
+    hosts.serve_jsdelivr(url=TWO_FILES_WOFF2_URL, content=WOFF2_CONTENT)
+    arguments = command.build_command_parser().parse_args([
+        'font-cache-fill',
+        '--project-root',
+        str(project),
+    ])
+
+    status = font_cache_fill_command(
+        tool=tool_named(name='font-cache-fill'),
+        arguments=arguments,
+        game_arguments=[],
+        client_factory=CountedClients(hosts=hosts),
+    )
+
+    assert status == ExitCode.SUCCESS
+    catalog = required(game_catalog(game_package=stand_in_package), what=stand_in_package)
+    entry = required(catalog.entry(font_id=TWO_FILES_ID), what=TWO_FILES_ID)
+    for file in entry.files:
+        assert cached_font_path(root=cache_root, entry=entry, file=file).is_file(), file.format
+    assert sorted(hosts.requested) == sorted([TWO_FILES_TTF_URL, TWO_FILES_WOFF2_URL])
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        'font cache fill: 0 already kept, 0 copied, 2 fetched, 0 unavailable'
+    )
+
+
 # --- font-credits ---
 
 
@@ -980,7 +1109,7 @@ def test_credits_on_the_game_show_its_faces_credit_text(stand_in_package, capsys
         '',
         '    Shown in the credits, as its license asks.',
         # declared (fetched, vera), then the catalog's other two faces
-        '1 of 4 faces need a credit shown to players',
+        '1 of 5 faces need a credit shown to players',
     ]
 
 

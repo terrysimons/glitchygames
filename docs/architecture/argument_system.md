@@ -348,11 +348,13 @@ says where the rest come from.
 
 #### Tool flags
 
-Every recording, replay, measurement and sound-cache tool is described once, in `TOOLS` in
-`src/glitchygames/replay/tools/registry.py`, and `add_game_flags()` adds each tool's flag and its
-options to this Diagnostics group (which is why the group holds 59 options: `--verify`,
-`--measure`, `--report`, `--compare-trace`, `--sound-render`, `--input-script`, `--only`,
-`--force` and the rest). The same table builds the `glitchygames` subcommands, so a tool is the
+Every recording, replay, measurement, sound tool, sound-cache and font-cache tool
+(`font-cache-list`, `font-cache-verify`, `font-cache-clear`, `font-cache-fill`, `font-credits`)
+is described once, in `TOOLS` in `src/glitchygames/replay/tools/registry.py`, and
+`add_game_flags()` adds each tool's flag and its options to this Diagnostics group: 60 tool
+options (`--verify`, `--measure`, `--report`, `--compare-trace`, `--sound-render`,
+`--input-script`, `--only`, `--force`, `--accept-terms` and the rest, the two hidden ones
+included), beside the engine's own diagnostics. The same table builds the `glitchygames` subcommands, so a tool is the
 same command either way; the tool table, the options and the exit codes are in
 [Gameplay Recording and Replay](gameplay_replay.md), and the project settings the subcommands
 read are `[tool.glitchygames]` in `pyproject.toml` (its `games`, `golden-globs`,
