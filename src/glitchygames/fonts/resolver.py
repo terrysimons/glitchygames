@@ -898,7 +898,7 @@ def game_font_package(*, game_class: type[Scene]) -> str | None:
 
 
 def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) -> tuple[str, ...]:
-    """List the catalog fonts a game uses: its ``FONTS``, then ``--font-name`` when a catalog id.
+    """List the catalog fonts a game uses: ``FONTS``, ``SCREEN_FONT``, a catalog ``--font-name``.
 
     Args:
         game_class: The game's scene class (as given to ``GameEngine``).
@@ -912,18 +912,21 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
             is missing for a bundled face), never an empty declaration.
 
     Raises:
-        UnknownFontError: An id in ``FONTS`` is in neither the game's catalog nor the engine's;
-            the message names the class.
+        UnknownFontError: An id in ``FONTS`` or ``SCREEN_FONT`` is in neither the game's catalog
+            nor the engine's; the message names the class and the attribute.
     """
     game_package_name = game_font_package(game_class=game_class)
-    declared = [font_id.lower() for font_id in game_class.FONTS]
-    for font_id in declared:
+    named = [('FONTS', font_id.lower()) for font_id in game_class.FONTS]
+    if game_class.SCREEN_FONT is not None:
+        named.append(('SCREEN_FONT', game_class.SCREEN_FONT.lower()))
+    for attribute, font_id in named:
         if not _is_catalog_id(font_id=font_id, game_package=game_package_name):
             message = (
-                f'{game_class.__name__}.FONTS names {font_id!r}: '
+                f'{game_class.__name__}.{attribute} names {font_id!r}: '
                 "no font catalog (the game's or the engine's) holds it"
             )
             raise UnknownFontError(message)
+    declared = [font_id for _, font_id in named]
     if font_name_option and _is_catalog_id(
         font_id=font_name_option.lower(), game_package=game_package_name
     ):

@@ -3329,6 +3329,11 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # what is missing, never by this list being empty: Vera is bundled, so a game declaring none
     # needs none (glitchygames/fonts/resolver.py declared_font_ids and missing_fonts)
     FONTS: ClassVar[Sequence[str]] = ()
+    # The catalog font the engine's own screens draw this game's text in (the pause screen's
+    # message, the game-over screen's lines: font_manager.screen_font), on the class it hands
+    # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
+    # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
+    SCREEN_FONT: ClassVar[str | None] = None
 
     def __init__(
         self: Self,

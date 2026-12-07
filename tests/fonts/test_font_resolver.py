@@ -986,6 +986,36 @@ def test_declared_font_ids_ignores_a_system_font_name():
     assert declared_font_ids(game_class=game_class, font_name_option='Arial') == ('vera',)
 
 
+def test_declared_font_ids_add_the_games_screen_font_after_its_fonts():
+    """A game's ``SCREEN_FONT`` is declared too: made ready, pinned and credited like ``FONTS``."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('vera',))
+    game_class.SCREEN_FONT = 'press-start-2p-regular'
+
+    assert declared_font_ids(game_class=game_class, font_name_option=None) == (
+        'vera',
+        'press-start-2p-regular',
+    )
+
+
+def test_a_screen_font_also_in_fonts_is_declared_once():
+    """Naming the face in both places lists it once, where ``FONTS`` puts it."""
+    game_class = _scene_class(module='no_such_game_anywhere', fonts=('press-start-2p-regular',))
+    game_class.SCREEN_FONT = 'Press-Start-2P-Regular'
+
+    assert declared_font_ids(game_class=game_class, font_name_option=None) == (
+        'press-start-2p-regular',
+    )
+
+
+def test_a_screen_font_no_catalog_holds_is_refused_naming_the_class():
+    """Planted defect: a misspelled screen font fails as a misspelled ``FONTS`` entry does."""
+    game_class = _scene_class(module='no_such_game_anywhere')
+    game_class.SCREEN_FONT = 'no-such-face'
+
+    with pytest.raises(UnknownFontError, match=r'StandInScene\.SCREEN_FONT.*no-such-face'):
+        declared_font_ids(game_class=game_class, font_name_option=None)
+
+
 def test_declared_font_ids_of_a_game_declaring_none_is_empty():
     """No ``FONTS`` and no catalog id option: nothing to download."""
     game_class = _scene_class(module='no_such_game_anywhere')

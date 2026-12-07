@@ -47,6 +47,7 @@ from glitchygames.fonts.font_manager import (
     bundled_font,
     bundled_font_path,
     current_game_package,
+    face_grid,
     fitted_font,
     font_cache_key,
     font_file_of,
@@ -57,6 +58,7 @@ from glitchygames.fonts.font_manager import (
     pad_to_line_height,
     render_label,
     render_line,
+    screen_font,
 )
 from glitchygames.fonts.resolver import missing_fonts, resolve_font_file
 from glitchygames.fonts.scripts import SCRIPT_RANGES
@@ -65,6 +67,7 @@ from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprit
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
+from glitchygames.ui.message_screen import MessageScreen
 from tests.fonts.font_fixtures import (
     fixture_catalog,
     fixture_font_path,
@@ -2499,3 +2502,115 @@ class TestRenderLabelAsksTheShapingHelperFirst:
         assert ink_pixels(surface=label) != ink_pixels(
             surface=_shaped(font_path=font_path, text=ARABIC_WORD)
         )
+
+
+def game_naming_screen_font(screen_font: str | None) -> type[Scene]:
+    """Return a stand-in game class naming this ``SCREEN_FONT`` (None: naming none).
+
+    Returns:
+        The class.
+    """
+
+    class ScreenFontGame(Scene):
+        SCREEN_FONT = screen_font
+
+    return ScreenFontGame
+
+
+class TestTheGamesScreenFont:
+    """The engine's own screens draw in the font the running game names (``Scene.SCREEN_FONT``)."""
+
+    @pytest.mark.parametrize(('bold', 'size'), [(True, 45), (True, 14), (False, 30)])
+    def test_a_game_naming_none_gets_the_engines_font(self, bold, size):
+        """None, the default: exactly the engine's bundled font, so such a game draws as before."""
+        with EngineContext(name='screen-font-none').active():
+            run_engine_of(game=game_naming_screen_font(None))
+
+            assert screen_font(bold=bold, size=size) is bundled_font(
+                bold=bold, size=size, relative=True
+            )
+
+    def test_without_an_engine_the_engines_font_answers(self):
+        with EngineContext(name='screen-font-no-engine').active():
+            assert screen_font(bold=True, size=45) is bundled_font(
+                bold=True, size=45, relative=True
+            )
+
+    @pytest.mark.parametrize(
+        ('size', 'drawn_size'), [(45, 40), (30, 24), (19, 16), (16, 16), (14, 8), (5, 8)]
+    )
+    def test_a_pixel_face_is_drawn_at_a_multiple_of_its_grid(self, size, drawn_size):
+        """The size asked is rounded down to the face's grid (never under one cell), never bold."""
+        with EngineContext(name='screen-font-pixel').active():
+            run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
+
+            font = screen_font(bold=True, size=size)
+
+            # The face's own configuration at that size, with no bold asked of it
+            assert font is FontManager.text_font(
+                font_config={'font_name': 'press-start-2p-regular', 'font_size': drawn_size}
+            )
+            assert font.point_size == drawn_size
+            drawn_file = font_file_of(font=font)
+            assert drawn_file is not None
+            assert drawn_file.name == 'PressStart2P-Regular.ttf'
+
+    def test_a_face_without_a_grid_keeps_the_size_asked(self):
+        with EngineContext(name='screen-font-readable').active():
+            run_engine_of(game=game_naming_screen_font('noto-sans-regular'))
+
+            font = screen_font(bold=True, size=45)
+
+            assert font is FontManager.text_font(
+                font_config={'font_name': 'noto-sans-regular', 'font_size': 45}
+            )
+            assert font.point_size == 45
+
+    @pytest.mark.usefixtures('display_for_sprites')
+    def test_the_pause_message_of_a_game_naming_none_is_vera_bold(self):
+        """The pause screen's PAUSED, for a game naming no screen font: bold Vera at 45."""
+        with EngineContext(name='screen-font-pause').active():
+            run_engine_of(game=game_naming_screen_font(None))
+            backdrop = pygame.Surface((320, 240))
+            backdrop.fill((0, 0, 0))
+
+            drawn = MessageScreen()._message()
+
+            expected = render_line(
+                font=bundled_font(bold=True, size=45, relative=True),
+                text='PAUSED',
+                color=(255, 255, 255),
+            )
+            assert rendered_bytes(drawn) == rendered_bytes(expected)
+            vera_bold = font_file_of(font=bundled_font(bold=True, size=45, relative=True))
+            assert vera_bold is not None
+            assert vera_bold.name == 'VeraBd.ttf'
+
+    @pytest.mark.usefixtures('display_for_sprites')
+    def test_the_game_over_lines_of_a_game_naming_a_pixel_face_are_drawn_in_it(self):
+        """A game-over line at 30, for a game naming Press Start 2P: that face at 24."""
+        with EngineContext(name='screen-font-game-over').active():
+            run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
+
+            line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 0, 0), font_size=30)
+
+            press_start = FontManager.text_font(
+                font_config={'font_name': 'press-start-2p-regular', 'font_size': 24}
+            )
+            expected = render_line(font=press_start, text='GAME OVER', color=(255, 0, 0))
+            assert rendered_bytes(line.image) == rendered_bytes(expected)
+            assert line.image.get_size() == (9 * 24, 24)
+
+    @pytest.mark.parametrize(
+        ('font_id', 'grid'),
+        [
+            ('press-start-2p-regular', 8),
+            ('PRESS-START-2P-REGULAR', 8),
+            ('vera', None),
+            ('nope', None),
+        ],
+    )
+    def test_a_faces_grid_is_the_catalogs(self, font_id, grid):
+        """A pixel face's grid, any case; None for a face without one or an id no catalog holds."""
+        with EngineContext(name='screen-font-grid').active():
+            assert face_grid(font_id=font_id) == grid

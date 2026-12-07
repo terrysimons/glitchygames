@@ -863,6 +863,32 @@ sessions, `tests/harness.py` (it sets `GLITCHYGAMES_FONT_CACHE_ROOT` empty today
   then a local `uv run nox -s test-3.15` from an empty folder (fills, then passes offline).
 - [ ] **Step 5: Commit.**
 
+### Task 19: Brave Adventurer draws its text in its own font, the engine's screens included
+
+Decisions (the owner, 2026-12-07): Brave declares Press Start 2P for its title screen and both
+editions' HUDs; the engine's pause and game-over screens use the game's font too ("Use the game's
+font"), named once by the game.
+
+Why: a shipped game declares a font, so the font path (declaration, cache, loader, pins in
+recordings, credits) runs in a real game.
+
+- Brave declares `press-start-2p-regular` in `FONTS` (`brave_adventurer_core/fonts.py`,
+  `GAME_FONT_ID`) and draws the title screen and both HUDs in it, at multiples of its 8-px grid,
+  at real size through the font call. Layout fits (measured; the lives label is held by its right
+  edge). Committed as bddbdd446.
+- `font-credits` lists each face's designer and copyright line (`credits.font_notices`).
+- A game names the font of the engine's own screens once: `Scene.SCREEN_FONT` (a catalog id on
+  the class given to the engine, declared like `FONTS`; None, the default, keeps the engine's
+  current font, so a game naming none draws exactly as before). `font_manager.screen_font` gives
+  it to the pause screen's message (`ui/message_screen.py`) and the game-over screen's lines
+  (`CenteredLineSprite`); a pixel face's size is rounded down to its grid. Brave names its face
+  with the switch to its own downloaded face (below), so its recordings are rebaselined once.
+- Recordings: Brave's goldens, demos and AI-behaviour capture are rebaselined from their
+  committed paths as a reviewed step (inputs and frame times kept), staged for the owner.
+- Tests: Brave's title, HUD, pause and game-over text read from the screen in its face; a game
+  naming no screen font still draws Vera; the member tests at 100%, the replay tests, tests/fonts
+  and the guards; then the full `uv run nox -s test-3.15`.
+
 ### Task 15: Docs, rules and the master plan
 
 **Files:**

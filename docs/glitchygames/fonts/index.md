@@ -275,6 +275,27 @@ name only the game's catalog held is drawn as a system font. Most games ship no 
 such file. Use the catalog tool below to write the entries instead of editing the
 file by hand.
 
+## The engine screens' font
+
+The engine's own screens draw a game's text too: the pause screen's `PAUSED` and the game-over
+screen's lines. A game names the font they use once, on the scene class it gives the engine:
+
+```python
+class MyGameScene(Scene):
+    FONTS = ('press-start-2p-regular',)
+    SCREEN_FONT = 'press-start-2p-regular'
+```
+
+`SCREEN_FONT` is a catalog id (the game's catalog, then the engine's), declared like `FONTS`: the
+loading screen makes it ready, a recording pins it and `font-credits` lists it; an id no catalog
+holds is refused at start, naming the class. `None`, the default, keeps the engine's current font
+(bold Vera, or the face `--font-name` picks), so a game that names none draws exactly as before.
+`font_manager.screen_font` gives it to the screens: the named face as it is (never emboldened),
+at the screen's size scaled by `--font-size`, and for a pixel face rounded down to a multiple of
+its grid (never under one cell), so its glyphs stay whole pixels. The watched replay's start
+screen, a `MessageScreen` too, follows it. A game whose launcher is a separate scene (Brave
+Adventurer's title screen) names it on that class, the one the engine is given.
+
 ## Asking for a font
 
 `--font-name` accepts any catalog id, in any case:

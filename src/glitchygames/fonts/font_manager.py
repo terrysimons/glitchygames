@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from glitchygames.events.base import HashableEvent
+    from glitchygames.scenes import Scene
 
 import pygame
 import pygame.freetype
@@ -34,7 +35,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.fallback import fallback_for_name, pygame_default_font_path
-from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font
+from glitchygames.fonts.resolver import CorruptBundledFontError, catalog_faces, resolve_font
 from glitchygames.fonts.shaping import (
     SHAPING_SCRIPT_TEXT,
     ShapedLine,
@@ -450,14 +451,32 @@ def current_game_package() -> str | None:
         the game is in the engine's own package (the engine's catalog is never a game's).
 
     """
-    from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
     from glitchygames.replay.tools.identity import game_package
+
+    game = current_game_class()
+    if game is None:
+        return None
+    package = game_package(game=game)
+    return None if package == ENGINE_PACKAGE else package
+
+
+def current_game_class() -> type[Scene] | None:
+    """Return the scene class the game engine of this engine context was given, if any.
+
+    Read at call time, as ``current_game_package`` reads it (its docstring: why not the active
+    scene). A built game (``GameEngine(game=<scene>)``) answers with its class.
+
+    Returns:
+        The class, or None when the context has no engine, or its engine no game.
+
+    """
+    from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 
     game_engine = current_context().value(slot=CURRENT_ENGINE_SLOT).engine
     if game_engine is None or game_engine.game is None:
         return None
-    package = game_package(game=game_engine.game)
-    return None if package == ENGINE_PACKAGE else package
+    game = game_engine.game
+    return game if isinstance(game, type) else type(game)
 
 
 def bundled_font_path(*, font_name: str, missing_reason: str | None = None) -> Path | None:
@@ -933,6 +952,54 @@ def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
         font_config['font_bold'] = False
         font_config['font_italic'] = False
     return FontManager.text_font(font_config=font_config)
+
+
+def screen_font(*, bold: bool, size: int) -> TextFont:
+    """Return the font the engine's own screens draw the running game's text in.
+
+    The game names it once, ``Scene.SCREEN_FONT`` on the class it gives the engine (a catalog
+    id, declared like ``FONTS``). None, the default (or no engine, or no game), is the engine's
+    current font: ``bundled_font(bold=bold, size=size, relative=True)``, so a game naming none
+    draws exactly as before. A named face is drawn as it is (never emboldened for ``bold``; the
+    player's --font-bold still reaches it, as it reaches any catalog face), at ``size`` scaled by
+    --font-size; a pixel face's size is then rounded down to a multiple of its grid, never under
+    one cell, so its glyphs stay whole pixels. Used by the pause screen's message
+    (``ui/message_screen.py``) and the game-over screen's lines (``CenteredLineSprite``).
+
+    Args:
+        bold: Whether the engine's font is asked for bold (the engine's own face only).
+        size: The size at the default --font-size.
+
+    Returns:
+        The font (the engine's cached one for its configuration).
+
+    """
+    game = current_game_class()
+    font_id = None if game is None else game.SCREEN_FONT
+    if font_id is None:
+        return bundled_font(bold=bold, size=size, relative=True)
+    font_size = relative_font_size(size=size)
+    grid = face_grid(font_id=font_id)
+    if grid is not None:
+        font_size = max(grid, font_size // grid * grid)
+    return FontManager.text_font(font_config={'font_name': font_id, 'font_size': font_size})
+
+
+def face_grid(*, font_id: str) -> int | None:
+    """Return a catalog face's pixel grid, looked up as the running game resolves its fonts.
+
+    Args:
+        font_id: The face's catalog id (any case).
+
+    Returns:
+        The grid of a pixel face, or None for a face without one or an id no catalog holds.
+
+    """
+    wanted = font_id.lower()
+    for _catalog, entry in catalog_faces(game_package=current_game_package()):
+        if entry.id == wanted:
+            return entry.grid
+    return None
 
 
 def relative_font_size(*, size: int) -> int:
