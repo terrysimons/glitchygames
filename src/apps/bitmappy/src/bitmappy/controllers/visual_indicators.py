@@ -387,9 +387,7 @@ class VisualIndicators:
 
         selections = self.handler.editor.controller_selections
         for controller_id, controller_selection in selections.items():
-            if not (
-                controller_selection.is_active() and hasattr(self.handler.editor, 'mode_switcher')
-            ):
+            if not controller_selection.is_active():
                 continue
 
             controller_mode = self.handler.editor.mode_switcher.get_controller_mode(controller_id)
@@ -412,8 +410,9 @@ class VisualIndicators:
     ) -> None:
         """Create slider indicators with collision avoidance for multiple controllers."""
         # The slider the mode names (only slider modes are grouped here)
-        slider_attribute, _channel_name = SLIDER_CHANNELS_BY_MODE_VALUE[slider_mode]
-        slider = getattr(self.handler.editor, slider_attribute)
+        slider = self.handler.editor.slider_manager.slider_for_channel(
+            SLIDER_CHANNELS_BY_MODE_VALUE[slider_mode]
+        )
 
         # In palette order, as the film strip orders them
         controllers.sort(key=lambda controller: controller_color_priority(controller['color']))

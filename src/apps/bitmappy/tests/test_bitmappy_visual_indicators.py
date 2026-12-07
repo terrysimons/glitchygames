@@ -22,6 +22,7 @@ from bitmappy.indicators.collision import (
     VisualCollisionManager,
 )
 from glitchygames import clock
+from glitchygames.ui.sliders import ColorChannel
 
 RED = (255, 0, 0)
 GREEN = (0, 255, 0)
@@ -74,6 +75,28 @@ class FakeCanvas:
         self.redraw_count += 1
 
 
+class FakeSliderManager:
+    """The editor's slider manager stand-in: it gives the slider of a color channel."""
+
+    def __init__(self, editor: FakeEditor) -> None:
+        """Hold the editor whose sliders it gives."""
+        self.editor = editor
+
+    def slider_for_channel(self, channel: ColorChannel) -> FakeSlider:
+        """Return the editor's slider for a channel, as SliderManager.slider_for_channel does.
+
+        Returns:
+            FakeSlider: That channel's slider.
+
+        """
+        return {
+            ColorChannel.RED: self.editor.red_slider,
+            ColorChannel.GREEN: self.editor.green_slider,
+            ColorChannel.BLUE: self.editor.blue_slider,
+            ColorChannel.ALPHA: self.editor.alpha_slider,
+        }[channel]
+
+
 class FakeEditor:
     """An editor stand-in exposing the state VisualIndicators reads and writes."""
 
@@ -89,6 +112,7 @@ class FakeEditor:
         self.red_slider = FakeSlider(rect=pygame.Rect(100, 10, 200, 20))
         self.green_slider = FakeSlider(rect=pygame.Rect(100, 40, 200, 20))
         self.blue_slider = FakeSlider(rect=pygame.Rect(100, 70, 200, 20))
+        self.slider_manager = FakeSliderManager(editor=self)
         self.all_sprites = pygame.sprite.Group()
         self.dirty = 0
 

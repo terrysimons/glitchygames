@@ -73,9 +73,8 @@ def _setup_sliders(editor, mocker):
         ('alpha_slider', 255, '255', (13, 540, 256, 9), 'alpha_slider_bbox', (10, 538, 260, 13)),
     ]
 
-    # Create a SliderManager for the editor (bypass __init__ to avoid real setup)
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__ (it only declares the manager's own state); setup is not run
+    slider_manager = SliderManager(editor)
     slider_manager.log = mocker.Mock()
 
     for slider_name, value, text, text_rect, bbox_name, bbox_rect in slider_configs:
@@ -95,12 +94,6 @@ def _setup_sliders(editor, mocker):
         bbox.image.fill((0, 0, 0, 0))
         # Bounding boxes are now owned by the SliderManager
         setattr(slider_manager, bbox_name, bbox)
-
-    # Initialize SliderManager labels as None (they'd be created during setup)
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
 
     editor._slider_manager = slider_manager
 
@@ -1844,7 +1837,7 @@ class TestSliderBboxHover:
     def test_hover_shows_border(self, mock_editor, mocker):
         """Hovering draws a 2-pixel border in the colour and leaves the inside transparent."""
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
@@ -1861,7 +1854,7 @@ class TestSliderBboxHover:
         """Hides border on unhover."""
         mock_editor._slider_manager.red_slider_bbox.visible = True
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=False,
             border_color=(255, 0, 0),
         )
@@ -1873,7 +1866,7 @@ class TestSliderBboxHover:
         bbox.visible = True
         bbox.dirty = 0
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'red_slider_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
@@ -1881,13 +1874,15 @@ class TestSliderBboxHover:
         assert bbox.dirty == 0
         assert bbox.image.get_at((0, 0)).a == 0
 
-    def test_nonexistent_bbox(self, mock_editor):
-        """Does nothing when bbox attribute does not exist."""
+    def test_a_box_not_set_up_yet_is_skipped(self, mock_editor):
+        """Before setup_sliders_and_color_well a box is None: hovering draws nothing."""
+        mock_editor._slider_manager.red_slider_bbox = None
         mock_editor._slider_manager._update_slider_bbox_hover(
-            'nonexistent_bbox',
+            mock_editor._slider_manager.red_slider_bbox,
             is_hovered=True,
             border_color=(255, 0, 0),
         )
+        assert mock_editor._slider_manager.red_slider_bbox is None
 
 
 # ===========================================================================
@@ -1900,17 +1895,18 @@ class TestSliderTextHoverBorder:
 
     def test_add_hover_border(self, mock_editor, mocker):
         """Adds white border on hover."""
-        mock_editor.red_slider.text_sprite.hover_border_added = False
-        del mock_editor.red_slider.text_sprite.hover_border_added
         text_image = pygame.Surface((50, 10), flags=0, depth=32)
         text_image.fill((0, 0, 0))
         mock_editor.red_slider.text_sprite.image = text_image
         mock_editor.red_slider.text_sprite.rect = pygame.Rect(0, 0, 50, 10)
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'red_slider',
+            mock_editor.red_slider,
             is_text_hovered=True,
         )
-        assert mock_editor.red_slider.text_sprite.hover_border_added is True
+        assert (
+            mock_editor.red_slider.text_sprite
+            in mock_editor._slider_manager.text_boxes_with_hover_border
+        )
         assert mock_editor.red_slider.text_sprite.dirty == 1
         # A white 2-pixel border around the text, the inside left as it was
         for border_pixel in ((0, 0), (1, 1), (49, 9), (25, 0), (0, 5)):
@@ -1918,20 +1914,23 @@ class TestSliderTextHoverBorder:
         assert tuple(text_image.get_at((25, 5)))[:3] == (0, 0, 0)
 
     def test_remove_hover_border(self, mock_editor, mocker):
-        """Removes hover border when no longer hovering."""
-        mock_editor.red_slider.text_sprite.hover_border_added = True
+        """Removes hover border when no longer hovering, redrawing the text."""
+        text_sprite = mock_editor.red_slider.text_sprite
+        mock_editor._slider_manager.text_boxes_with_hover_border.add(text_sprite)
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'red_slider',
+            mock_editor.red_slider,
             is_text_hovered=False,
         )
-        assert mock_editor.red_slider.text_sprite.hover_border_added is False
+        assert text_sprite not in mock_editor._slider_manager.text_boxes_with_hover_border
+        text_sprite.update_text.assert_called_once_with(text_sprite.text)
 
-    def test_nonexistent_slider(self, mock_editor):
-        """Does nothing for nonexistent slider."""
+    def test_leaving_a_text_box_without_a_border_redraws_nothing(self, mock_editor):
+        """A text box that never had the border is left alone when not hovered."""
         mock_editor._slider_manager._update_slider_text_hover_border(
-            'nonexistent_slider',
-            is_text_hovered=True,
+            mock_editor.red_slider,
+            is_text_hovered=False,
         )
+        mock_editor.red_slider.text_sprite.update_text.assert_not_called()
 
 
 # ===========================================================================
@@ -2725,10 +2724,10 @@ class TestOnLeftMouseButtonDownEvent:
         assert mock_editor.film_strip_drag_start_y == 562
         assert mock_editor.film_strip_drag_start_offset == 3
 
-    def test_missing_sliders_are_skipped(self, mock_editor, mocker):
-        """Sliders the editor does not have are not committed; the alpha text box is."""
-        del mock_editor.red_slider
-        del mock_editor.blue_slider
+    def test_only_the_editing_text_boxes_are_committed(self, mock_editor, mocker):
+        """Text boxes not being edited are not committed; the editing alpha text box is."""
+        mock_editor.red_slider.text_sprite.is_active = False
+        mock_editor.blue_slider.text_sprite.is_active = False
         mock_editor.green_slider.text_sprite.is_active = True
         mock_editor.alpha_slider.text_sprite.is_active = True
         mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
@@ -2743,6 +2742,8 @@ class TestOnLeftMouseButtonDownEvent:
 
         mock_editor.green_slider.commit_text.assert_called_once_with(event=event)
         mock_editor.alpha_slider.commit_text.assert_called_once_with(event=event)
+        mock_editor.red_slider.commit_text.assert_not_called()
+        mock_editor.blue_slider.commit_text.assert_not_called()
         assert mock_editor.is_dragging_film_strips is False
 
 
@@ -4598,7 +4599,7 @@ class TestEveryEditorAttributeLookedUpByNameExists:
         """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
         # The hasattr sweep (plans/future-work.md) removes lookups batch by batch: the floor
         # follows it down, and goes with this guard once no lookup by name is left
-        assert len(_editor_attributes_looked_up_by_name()) >= 10
+        assert len(_editor_attributes_looked_up_by_name()) >= 5
 
     def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
         missing = {
@@ -4660,6 +4661,9 @@ MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
     'frame_operations.py',
     'history/commands.py',
     'controllers/strategies.py',
+    'slider_manager.py',
+    'controllers/slider_operations.py',
+    'controllers/visual_indicators.py',
 )
 ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
 # Of those, the modules also free of getattr (the same probe with a default, which hid a
@@ -4673,6 +4677,9 @@ MODULES_SWEPT_OF_NAMED_LOOKUPS = (
     'frame_operations.py',
     'history/commands.py',
     'controllers/strategies.py',
+    'slider_manager.py',
+    'controllers/slider_operations.py',
+    'controllers/visual_indicators.py',
 )
 NAMED_LOOKUP = re.compile(r'\bgetattr\(')
 

@@ -118,13 +118,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.animated_sprite = mocker.Mock()
 
     # -- Slider manager (extracted subsystem) --
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__: it only declares the manager's own state
+    slider_manager = SliderManager(editor)
     slider_manager.log = editor.log
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
     slider_manager.alpha_slider_bbox = mocker.Mock()
     slider_manager.alpha_slider_bbox.visible = False
     slider_manager.red_slider_bbox = mocker.Mock()
@@ -155,31 +151,25 @@ class TestGetCurrentColor:
         result = mock_editor.get_current_color()
         assert result == (100, 150, 200, 128)
 
-    def test_returns_white_when_no_sliders(self, mock_editor):
-        """Test fallback to opaque white when sliders are missing."""
-        del mock_editor.red_slider
-        del mock_editor.green_slider
-        del mock_editor.blue_slider
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_a_new_editor_reports_opaque_white(self, bitmap_editor):
+        """The real editor's sliders exist from its __init__ and start at opaque white."""
+        assert bitmap_editor.get_current_color() == (255, 255, 255, 255)
 
-    def test_returns_white_without_the_alpha_slider(self, mock_editor):
-        """Test fallback to opaque white when only the alpha slider is missing."""
-        del mock_editor.alpha_slider
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_alpha_comes_from_the_alpha_slider(self, bitmap_editor):
+        """A transparent color set on the real sliders reports its alpha, not opaque."""
+        bitmap_editor.apply_color(red=255, green=255, blue=255, alpha=0)
+        assert bitmap_editor.get_current_color() == (255, 255, 255, 0)
 
-    def test_returns_white_on_value_error(self, mock_editor):
-        """Test fallback to white when slider values raise ValueError."""
-        mock_editor.red_slider.value = 'invalid'
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_a_slider_set_out_of_range_reports_its_clamped_value(self, bitmap_editor):
+        """The real sliders clamp to 0-255, so the color read back is always in range."""
+        bitmap_editor.red_slider.value = 300
+        bitmap_editor.green_slider.value = -5
+        assert bitmap_editor.get_current_color()[:2] == (255, 0)
 
-    def test_returns_white_on_attribute_error(self, mock_editor):
-        """Test fallback to white when slider has no .value attribute."""
-        mock_editor.red_slider = object()  # No .value attribute
-        result = mock_editor.get_current_color()
-        assert result == (255, 255, 255, 255)
+    def test_reports_the_color_set_through_apply_color(self, bitmap_editor):
+        """What apply_color sets on the real sliders is what get_current_color reads."""
+        bitmap_editor.apply_color(red=10, green=20, blue=30, alpha=40)
+        assert bitmap_editor.get_current_color() == (10, 20, 30, 40)
 
     def test_zero_slider_values(self, mock_editor):
         """Test that zero slider values produce transparent black."""
@@ -237,11 +227,11 @@ class TestInitializeSliderValues:
         mock_editor._slider_manager._initialize_slider_values()
         assert mock_editor.canvas.active_color == (255, 255, 255, 255)
 
-    def test_no_canvas_does_not_crash(self, mock_editor):
-        """Test that missing canvas is handled gracefully."""
-        mock_editor.canvas = None
+    def test_picking_the_starting_color_turns_the_eraser_off(self, mock_editor):
+        """Setting the color means painting with it: the canvas's eraser goes off."""
+        mock_editor.canvas.erasing = True
         mock_editor._slider_manager._initialize_slider_values()
-        assert mock_editor.red_slider.value == 255
+        assert mock_editor.canvas.erasing is False
 
 
 # ===========================================================================
@@ -444,10 +434,9 @@ class TestTriggerValuesFromSnapshot:
 class TestIsAnyControllerInSliderMode:
     """Tests for SliderManager.is_any_controller_in_slider_mode()."""
 
-    def test_returns_false_when_no_mode_switcher(self, mock_editor):
-        """Test returns False when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        assert mock_editor._slider_manager.is_any_controller_in_slider_mode() is False
+    def test_a_new_editor_has_no_controller_in_slider_mode(self, bitmap_editor):
+        """The real editor's mode switcher exists from __init__ and starts with no controller."""
+        assert bitmap_editor.slider_manager.is_any_controller_in_slider_mode() is False
 
     def test_returns_false_when_no_controllers(self, mock_editor):
         """Test returns False when no controllers are registered."""
@@ -1255,10 +1244,12 @@ class TestSliderAdjustValue:
         mock_editor.controller_handler.slider._slider_adjust_value(0, 10)
         assert mock_editor.red_slider.value == original_red
 
-    def test_no_mode_switcher(self, mock_editor):
-        """Test graceful handling when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        mock_editor.controller_handler.slider._slider_adjust_value(0, 10)  # Should not raise
+    def test_a_controller_with_no_mode_adjusts_nothing(self, mock_editor):
+        """A controller the mode switcher has no mode for leaves every slider as it was."""
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
+        original_red = mock_editor.red_slider.value
+        mock_editor.controller_handler.slider._slider_adjust_value(0, 10)
+        assert mock_editor.red_slider.value == original_red
 
 
 # ===========================================================================
@@ -1269,10 +1260,10 @@ class TestSliderAdjustValue:
 class TestHandleSliderModeNavigation:
     """Tests for handle_slider_mode_navigation()."""
 
-    def test_no_mode_switcher_returns(self, mock_editor):
-        """Test early return when mode_switcher is absent."""
-        del mock_editor.mode_switcher
-        mock_editor.controller_handler.slider.handle_slider_mode_navigation('up')
+    def test_keyboard_navigation_with_no_controller_changes_nothing(self, bitmap_editor):
+        """On the real editor, with no controller registered, navigation registers none."""
+        bitmap_editor.controller_handler.slider.handle_slider_mode_navigation('up')
+        assert bitmap_editor.mode_switcher.controller_modes == {}
 
     def test_no_controller_in_slider_mode_returns(self, mock_editor, mocker):
         """Test early return when no controller is in slider mode (keyboard nav)."""

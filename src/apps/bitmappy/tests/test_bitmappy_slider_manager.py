@@ -197,7 +197,7 @@ class TestHoverEffects:
 
         slider_manager.update_slider_hover_effects(text_center)
 
-        assert text_sprite.hover_border_added is True
+        assert text_sprite in slider_manager.text_boxes_with_hover_border
         assert tuple(text_sprite.image.get_at((0, 0)))[:3] == (255, 255, 255)
 
         # Hovering again keeps the border without redrawing it
@@ -207,8 +207,25 @@ class TestHoverEffects:
 
         slider_manager.update_slider_hover_effects(_outside_everything())
 
-        assert text_sprite.hover_border_added is False
+        assert text_sprite not in slider_manager.text_boxes_with_hover_border
         assert tuple(text_sprite.image.get_at((0, 0)))[:3] != (255, 255, 255)
+
+    def test_a_text_box_hovered_a_second_time_gets_its_border_again(self, editor):
+        """Leaving a text box and coming back shows the white border again.
+
+        The border was drawn only while the text sprite had no hover_border_added attribute
+        (a hasattr probe):
+        leaving set it to False, so it existed, and no later hover drew the border again.
+        """
+        slider_manager = editor._slider_manager
+        text_sprite = editor.green_slider.text_sprite
+        text_center = _center_of(text_sprite.rect)
+
+        slider_manager.update_slider_hover_effects(text_center)
+        slider_manager.update_slider_hover_effects(_outside_everything())
+        slider_manager.update_slider_hover_effects(text_center)
+
+        assert tuple(text_sprite.image.get_at((0, 0)))[:3] == (255, 255, 255)
 
 
 class TestSliderEvents:
@@ -511,14 +528,12 @@ class TestColorApi:
         assert editor.color_well.active_color == (0, 255, 0, 255)
         assert editor.canvas.active_color == (0, 255, 0, 255)
 
-    def test_apply_color_without_a_canvas_sets_the_color_well(self, editor):
-        """An editor without a canvas still gets its sliders and color well set."""
-        editor.canvas = None
-
+    def test_apply_color_sets_the_color_well_and_the_canvas(self, editor):
+        """The real editor's canvas exists before its sliders: both take the color."""
         editor._slider_manager.apply_color(red=5, green=6, blue=7, alpha=8)
 
         assert editor.color_well.active_color == (5, 6, 7, 8)
-        assert editor.canvas is None
+        assert editor.canvas.active_color == (5, 6, 7, 8)
 
 
 class TestSampleColorFromScreen:

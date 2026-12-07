@@ -216,13 +216,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.next_scene = None
 
     # -- Slider manager (extracted subsystem) --
-    slider_manager = SliderManager.__new__(SliderManager)
-    slider_manager.editor = editor
+    # The real __init__: it only declares the manager's own state
+    slider_manager = SliderManager(editor)
     slider_manager.log = editor.log
-    slider_manager.alpha_label = None
-    slider_manager.red_label = None
-    slider_manager.green_label = None
-    slider_manager.blue_label = None
     slider_manager.alpha_slider_bbox = mocker.Mock()
     slider_manager.alpha_slider_bbox.visible = False
     slider_manager.red_slider_bbox = mocker.Mock()
@@ -1772,9 +1768,10 @@ class TestApplyColor:
 class TestIsAnyControllerInSliderMode:
     """Tests for SliderManager.is_any_controller_in_slider_mode."""
 
-    def test_no_mode_switcher_returns_false(self, mock_editor):
-        """No mode_switcher returns False."""
-        del mock_editor.mode_switcher
+    def test_a_controller_with_no_mode_is_not_in_slider_mode(self, mock_editor, mocker):
+        """A registered controller the mode switcher has no mode for returns False."""
+        mock_editor.mode_switcher.controller_modes = {0: mocker.Mock()}
+        mock_editor.mode_switcher.get_controller_mode.return_value = None
         assert mock_editor._slider_manager.is_any_controller_in_slider_mode() is False
 
     def test_no_slider_modes_returns_false(self, mock_editor, mocker):
@@ -2059,19 +2056,25 @@ class TestIsSliderHovered:
     def test_hovered_returns_true(self, mock_editor):
         """Returns True when mouse is over slider."""
         mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
-        assert mock_editor._slider_manager._is_slider_hovered('alpha_slider', (150, 115)) is True
+        assert (
+            mock_editor._slider_manager._is_slider_hovered(mock_editor.alpha_slider, (150, 115))
+            is True
+        )
 
     def test_not_hovered_returns_false(self, mock_editor):
         """Returns False when mouse is not over slider."""
         mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
-        assert mock_editor._slider_manager._is_slider_hovered('alpha_slider', (0, 0)) is False
-
-    def test_missing_slider_returns_false(self, mock_editor):
-        """Returns False for nonexistent slider."""
         assert (
-            mock_editor._slider_manager._is_slider_hovered('nonexistent_slider', (100, 100))
+            mock_editor._slider_manager._is_slider_hovered(mock_editor.alpha_slider, (0, 0))
             is False
         )
+
+    def test_the_slider_edge_is_inclusive_left_and_exclusive_right(self, mock_editor):
+        """A rect holds its left column and not the column one past its width."""
+        mock_editor.alpha_slider.rect = pygame.Rect(100, 100, 200, 30)
+        slider_manager = mock_editor._slider_manager
+        assert slider_manager._is_slider_hovered(mock_editor.alpha_slider, (100, 100)) is True
+        assert slider_manager._is_slider_hovered(mock_editor.alpha_slider, (300, 100)) is False
 
 
 class TestIsSliderTextHovered:
@@ -2081,12 +2084,18 @@ class TestIsSliderTextHovered:
         """Returns True when hovering over slider text sprite."""
         mock_editor.red_slider.text_sprite = mocker.Mock()
         mock_editor.red_slider.text_sprite.rect = pygame.Rect(100, 100, 50, 20)
-        assert mock_editor._slider_manager._is_slider_text_hovered('red_slider', (110, 110)) is True
-
-    def test_missing_slider_returns_false(self, mock_editor):
-        """Returns False for nonexistent slider."""
         assert (
-            mock_editor._slider_manager._is_slider_text_hovered('nonexistent', (100, 100)) is False
+            mock_editor._slider_manager._is_slider_text_hovered(mock_editor.red_slider, (110, 110))
+            is True
+        )
+
+    def test_off_the_text_box_returns_false(self, mock_editor, mocker):
+        """Returns False when the mouse is beside the slider's text box."""
+        mock_editor.red_slider.text_sprite = mocker.Mock()
+        mock_editor.red_slider.text_sprite.rect = pygame.Rect(100, 100, 50, 20)
+        assert (
+            mock_editor._slider_manager._is_slider_text_hovered(mock_editor.red_slider, (150, 110))
+            is False
         )
 
 
