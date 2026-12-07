@@ -10,8 +10,10 @@ Rules:
 
 1. No session (None, and so no loop and no client) when nothing is missing, when
    ``downloads.reason_font_downloads_are_off()`` gives a reason (logged once at INFO), or when the
-   font cache is disabled (each missing font logged unavailable once at WARNING, as nothing could
-   be stored).
+   font cache is disabled (each missing font logged unavailable once at INFO, as nothing could
+   be stored). Failures are INFO, never WARNING: the loader reports the outcome (decision 15's
+   report under ``--missing-fonts error``, the fallback chain's one WARNING per face under
+   ``fallback``), so no face is warned about twice.
 2. A session fetches, for each request, its font file and every license artifact its face
    requires that is fetched (an https origin) and not already verified in the cache. The face's
    bytes are stored (``font_licenses.store_artifact``, then ``font_cache.store_fetched``) only
@@ -56,13 +58,14 @@ Rules:
    clamped to ``bytes_needed`` (a failed attempt's bytes are not taken back, but cannot push the
    bar past full). ``waiting`` is true while no byte arrived in the last step. ``done`` is every
    request stored or failed, never the bar reaching its total.
-8. When done, every failed face is logged once at WARNING (its id and each reason), then the
-   client and the private loop are closed. ``close`` cancels whatever is still running and
-   closes them too, and an error no rule above expects (a bug) closes them before ``step``
-   raises it. Closing shuts the lookup executor down without waiting (a hung lookup's thread
-   ends when the system gives up; queued lookups are cancelled). A session with a private loop
-   cannot be closed from inside another running loop (``RuntimeError``): close it outside. The
-   caller drops the session once it is done or closed; the resolver then finds the stored files.
+8. When done, every failed face is logged once at INFO (its id and each reason; rule 1 says why
+   not WARNING), then the client and the private loop are closed. ``close`` cancels whatever is
+   still running and closes them too, and an error no rule above expects (a bug) closes them
+   before ``step`` raises it. Closing shuts the lookup executor down without waiting (a hung
+   lookup's thread ends when the system gives up; queued lookups are cancelled). A session with a
+   private loop cannot be closed from inside another running loop (``RuntimeError``): close it
+   outside. The caller drops the session once it is done or closed; the resolver then finds the
+   stored files.
 """
 
 from __future__ import annotations
@@ -507,7 +510,7 @@ class FontDownloadSession:
         for failure in self._unavailable:
             reasons_by_font.setdefault(failure.font_id, []).extend(failure.reasons)
         for font_id, reasons in reasons_by_font.items():
-            log.warning('Font %r is unavailable: %s', font_id, '; '.join(reasons))
+            log.info('Font %r is unavailable: %s', font_id, '; '.join(reasons))
 
 
 def prepared_font_session(
@@ -534,7 +537,7 @@ def prepared_font_session(
         return None
     if root is None:
         for request in requests:
-            log.warning(
+            log.info(
                 'Font %r is unavailable: the font cache is disabled (%s is empty), so it cannot '
                 'be downloaded',
                 request.entry.id,

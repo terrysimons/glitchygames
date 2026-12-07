@@ -14,8 +14,16 @@ game still runs.
 A face is available only when a file has a path *and* every license artifact it requires is
 present and verified (``font_licenses.missing_artifacts``: committed ones beside the catalog,
 fetched ones in the font cache). A face with an artifact missing or altered is refused the same
-way as one with no file: a game entry logs one warning and the engine's answers, an engine entry
-logs one warning and resolves to None, so the caller's fallback answers.
+way as one with no file: a game entry gives way to the engine's, an engine entry resolves to None,
+so the caller's fallback answers (``glitchygames/fonts/fallback.py``, the fallback chain). A face
+that is simply not on disk (not downloaded yet, or refused for an artifact) is logged at INFO
+only: the chain's one WARNING names it when something draws it in its place (decision 15, "each
+logged once"). A game catalog or file that is broken (cannot be read, or a hash that differs) is
+still a WARNING, as above.
+
+``available_path`` answers the same question for one entry of a known catalog, and
+``catalog_faces`` lists the faces a game can draw with (its own catalog's, then the engine's):
+the fallback chain asks them which faces could stand in for an unavailable one.
 
 ``missing_fonts`` plans what a wrapper's loader must fetch: for each face asked for, the file it
 would use (``preferred_formats`` order, among the files that have a remote source), listed when no
@@ -196,7 +204,7 @@ def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
         _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=str(error))
         return None
     if path is None:
-        _warn_game_font_failed(
+        _note_game_font_unavailable(
             game_package=game_package,
             font_id=font_id,
             reason='none of its files has a usable path',
@@ -204,9 +212,19 @@ def _game_path(*, font_id: str, game_package: str | None) -> Path | None:
         return None
     refusal = _artifact_refusal(catalog=catalog, entry=entry)
     if refusal is not None:
-        _warn_game_font_failed(game_package=game_package, font_id=font_id, reason=refusal)
+        _note_game_font_unavailable(game_package=game_package, font_id=font_id, reason=refusal)
         return None
     return path
+
+
+def _note_game_font_unavailable(*, game_package: str | None, font_id: str, reason: str) -> None:
+    """Note at INFO that a game's face is not on disk (the fallback chain warns if it stands in)."""
+    log.info(
+        'Game %s font %r is unavailable (%s); trying the engine font of that name',
+        game_package,
+        font_id,
+        reason,
+    )
 
 
 def _warn_game_font_failed(*, game_package: str | None, font_id: str, reason: str) -> None:
@@ -243,9 +261,52 @@ def resolve_font_file(*, font_name: str, game_package: str | None) -> Path | Non
         return None
     refusal = _artifact_refusal(catalog=catalog, entry=entry)
     if refusal is not None:
-        log.warning('Engine font %r is unavailable (%s)', font_name, refusal)
+        log.info('Engine font %r is unavailable (%s)', font_name, refusal)
         return None
     return path
+
+
+def available_path(*, catalog: FontCatalog, entry: FontEntry) -> Path | None:
+    """Find the file an entry of a known catalog would be drawn from, if it is available.
+
+    Args:
+        catalog: The catalog the entry came from (it locates bundled files and artifacts).
+        entry: The face.
+
+    Returns:
+        Path | None: The verified file (``preferred_formats`` order), or None when no file has a
+            path or a required license artifact is missing or altered. Nothing is logged.
+
+    A bundled file that cannot be read or whose hash differs raises ``CorruptBundledFontError``
+    (``ensure_cached``), and a cache that cannot be read may raise ``OSError``: the caller decides.
+    """
+    path = _first_usable_path(catalog=catalog, entry=entry, formats=preferred_formats())
+    if path is None or _artifact_refusal(catalog=catalog, entry=entry) is not None:
+        return None
+    return path
+
+
+def catalog_faces(*, game_package: str | None) -> tuple[tuple[FontCatalog, FontEntry], ...]:
+    """List every face a game can draw with: its own catalog's first, then the engine's.
+
+    Args:
+        game_package: The game's top-level package, or None for the engine's faces only.
+
+    Returns:
+        tuple[tuple[FontCatalog, FontEntry], ...]: Each face with its catalog, in catalog order,
+            the game's before the engine's. An engine face the game shadows (the same id) is
+            still listed, after the game's, as resolution falls to it when the game's fails. No
+            other game's catalog is ever read. A game catalog that cannot be loaded offers
+            nothing (logged at INFO: resolving one of its names warns about it).
+    """
+    try:
+        game = game_catalog(game_package=game_package)
+    except (OSError, ValueError) as error:
+        log.info('Game %s font catalog offers no fallback face (%s)', game_package, error)
+        game = None
+    engine = engine_catalog()
+    game_faces = () if game is None else tuple((game, entry) for entry in game.fonts)
+    return (*game_faces, *((engine, entry) for entry in engine.fonts))
 
 
 class FontRequest(BaseModel):
@@ -408,6 +469,8 @@ __all__ = [
     'CorruptBundledFontError',
     'FontRequest',
     'MissingFontsPolicy',
+    'available_path',
+    'catalog_faces',
     'declared_font_ids',
     'game_catalog',
     'missing_fonts',

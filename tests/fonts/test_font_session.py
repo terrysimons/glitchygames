@@ -72,6 +72,19 @@ NOTICE_ORIGIN = 'https://cdn.jsdelivr.net/gh/example/test-sans@v1.0/NOTICE'
 STEP_LIMIT = 200
 
 
+def records_naming(*, caplog: pytest.LogCaptureFixture, font_id: str) -> list[int]:
+    """List the levels of the font logger's records that name a face as unavailable.
+
+    Returns:
+        Their levels, in order.
+    """
+    return [
+        record.levelno
+        for record in caplog.records
+        if record.name == 'game.fonts' and f'{font_id!r} is unavailable' in record.getMessage()
+    ]
+
+
 def fontsource(*, font_id: str = 'test-sans') -> FontsourceSource:
     """Make a Fontsource source for a stand-in face."""
     return FontsourceSource(
@@ -418,8 +431,6 @@ def test_a_member_waiting_on_a_shared_zip_finished_just_before_the_deadline_is_s
         assert cached_font_path(root=tmp_path, entry=request.entry, file=request.file).is_file()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-bold' is unavailable", count=1)
 def test_an_abandoned_shared_zip_fails_every_member_and_is_downloaded_once(tmp_path: Path):
     """The zip's host goes silent: at the deadline both faces fail with its reason, asked once."""
     archive = zip_archive(members={'a/Regular.ttf': FONT_CONTENT, 'a/Bold.ttf': OTHER_FONT_CONTENT})
@@ -556,7 +567,6 @@ def test_one_artifact_two_faces_need_is_downloaded_once_and_stored_for_each(tmp_
     assert missing_artifacts(entry=bold, root=tmp_path, directory=tmp_path) == ()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-bold' is unavailable", count=1)
 def test_bundled_sources_are_neither_planned_nor_fetched(tmp_path: Path):
     """A bundled source before a remote one is skipped; a file with nothing remote fails."""
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
@@ -615,11 +625,13 @@ def test_a_stalled_host_is_abandoned_at_the_source_deadline_and_the_next_source_
     assert all(response.is_closed for response in hosts.responses)
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_a_host_that_never_answers_makes_the_font_unavailable_and_it_is_named_once(
-    tmp_path: Path,
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    """The only source stalls: past the deadline the font fails, logged once with the reason."""
+    """The only source stalls: past the deadline the font fails, logged once (INFO) with the reason.
+
+    INFO, never WARNING (rule 8): the loader's outcome is the one WARNING or ERROR a face gets.
+    """
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
     hosts.stall_body(url=url_of(fontsource()))
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
@@ -634,8 +646,10 @@ def test_a_host_that_never_answers_makes_the_font_unavailable_and_it_is_named_on
 
     step_until_the_host_is_asked(session=session, hosts=hosts)
     counter.seconds = SOURCE_DEADLINE_SECONDS
-    step_until_done(session=session)
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        step_until_done(session=session)
 
+    assert records_naming(caplog=caplog, font_id='test-sans-regular') == [logging.INFO]
     (failure,) = session.unavailable
     assert failure.font_id == 'test-sans-regular'
     (reason,) = failure.reasons
@@ -647,7 +661,6 @@ def test_a_host_that_never_answers_makes_the_font_unavailable_and_it_is_named_on
     assert all(response.is_closed for response in hosts.responses)
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_a_font_whose_artifact_fails_is_unavailable_and_its_file_is_not_left_usable(
     tmp_path: Path,
 ):
@@ -673,11 +686,10 @@ def test_a_font_whose_artifact_fails_is_unavailable_and_its_file_is_not_left_usa
     assert not cached_font_path(root=tmp_path, entry=entry, file=entry.files[0]).exists()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_a_font_failing_twice_is_named_in_one_record_with_every_reason(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    """The file and its artifact both fail: one WARNING names the font and both reasons."""
+    """The file and its artifact both fail: one record (INFO) names the font and both reasons."""
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
     entry = font_entry(
         file=font_file(content=FONT_CONTENT, sources=(fontsource(),)),
@@ -690,19 +702,22 @@ def test_a_font_failing_twice_is_named_in_one_record_with_every_reason(
         counter=SetCounter(),
     )
 
-    with caplog.at_level(logging.WARNING, logger='game.fonts'):
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
         step_until_done(session=session)
 
     assert len(session.unavailable) == 2
-    (record,) = [record for record in caplog.records if record.name == 'game.fonts']
-    assert record.levelno == logging.WARNING
+    (record,) = [
+        record
+        for record in caplog.records
+        if record.name == 'game.fonts' and 'test-sans-regular' in record.getMessage()
+    ]
+    assert record.levelno == logging.INFO
     message = record.getMessage()
     assert message.count('test-sans-regular') == 1
     assert url_of(fontsource()) in message
     assert NOTICE_ORIGIN in message
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_a_cache_folder_that_cannot_be_written_makes_the_font_unavailable(tmp_path: Path):
     """The bytes arrive but the root is a file, not a folder: the font fails with the reason."""
     root = tmp_path / 'not-a-folder'
@@ -872,7 +887,6 @@ def test_the_async_path_completes_over_awaited_ticks_in_the_creating_context(tmp
     session.close()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_the_async_path_abandons_a_stalled_source_at_the_deadline(tmp_path: Path):
     """``step`` on a running loop enforces the deadline; the loop's ticks do the rest."""
     hosts = FontHosts(chunk_size=CHUNK_SIZE)
@@ -1139,7 +1153,6 @@ def test_close_mid_lookup_returns_at_once_and_shuts_the_executor_down_without_wa
     assert not session.done
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
 def test_a_hung_lookup_is_left_behind_at_the_deadline_and_the_session_moves_on(
     tmp_path: Path, mocker: MockerFixture, hung_host_lookup: HungHostLookup
 ):
@@ -1194,27 +1207,28 @@ def test_downloads_off_makes_no_session_and_opens_nothing(
     assert FONT_DOWNLOADS_VARIABLE in record.getMessage()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-regular' is unavailable", count=1)
-@pytest.mark.expected_log('WARNING', 'game.fonts', "'test-sans-bold' is unavailable", count=1)
 def test_a_disabled_cache_makes_no_session_and_names_each_missing_font(
-    mocker: MockerFixture, tmp_path: Path
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
-    """Nowhere to store: no session, and each missing font is logged unavailable once."""
+    """Nowhere to store: no session, and each missing font is logged unavailable once (INFO)."""
     mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
     regular = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
     bold = font_entry(
         font_id='test-sans-bold', file=font_file(content=OTHER_FONT_CONTENT, sources=(GITHUB,))
     )
 
-    session = prepared_font_session(
-        requests=(
-            font_request(entry=regular, tmp_path=tmp_path),
-            font_request(entry=bold, tmp_path=tmp_path),
-        ),
-        root=None,
-    )
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        session = prepared_font_session(
+            requests=(
+                font_request(entry=regular, tmp_path=tmp_path),
+                font_request(entry=bold, tmp_path=tmp_path),
+            ),
+            root=None,
+        )
 
     assert session is None
+    assert records_naming(caplog=caplog, font_id='test-sans-regular') == [logging.INFO]
+    assert records_naming(caplog=caplog, font_id='test-sans-bold') == [logging.INFO]
 
 
 def test_downloads_allowed_with_a_cache_makes_a_session_that_has_opened_nothing(
@@ -1287,9 +1301,6 @@ def fetching_game_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> It
     sys.modules.pop(name, None)
 
 
-@pytest.mark.expected_log(
-    'WARNING', 'game.fonts', "font 'standin-fetched' failed (none of its files", count=1
-)
 def test_a_session_in_one_context_stores_files_and_no_context_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fetching_game_package: str
 ):

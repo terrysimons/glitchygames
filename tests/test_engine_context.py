@@ -10,6 +10,7 @@ import ast
 import asyncio
 import collections
 import contextvars
+import hashlib
 import importlib.util
 import random
 import re
@@ -73,6 +74,8 @@ from glitchygames.events import (
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
 from glitchygames.fonts import FontManager, GameFont
+from glitchygames.fonts.catalog import FontEntry, FontFile, FontsourceSource, engine_catalog
+from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT, fallback_path
 from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
     INK_EXTENTS_SLOT,
@@ -1211,6 +1214,48 @@ def check_ink_extents(*, first: EngineContext, second: EngineContext) -> None:
     assert default_context().value(slot=INK_EXTENTS_SLOT) == default_entries
 
 
+# A face the fallback chain answers for: Vera's license, a downloadable file never on disk
+UNAVAILABLE_FACE_ID = 'standin-unavailable'
+
+
+def unavailable_face() -> FontEntry:
+    """Return a readable Latin face whose only file is downloadable and never stored."""
+    vera = required(engine_catalog().entry(font_id='vera'), what='Vera')
+    remote_file = FontFile(
+        format='ttf',
+        sha256=hashlib.sha256(UNAVAILABLE_FACE_ID.encode()).hexdigest(),
+        bytes=len(UNAVAILABLE_FACE_ID),
+        sources=(
+            FontsourceSource(
+                kind='fontsource',
+                font_id=UNAVAILABLE_FACE_ID,
+                version='1.0.0',
+                subset='latin',
+                weight=400,
+                style='normal',
+            ),
+        ),
+    )
+    return vera.model_copy(update={'id': UNAVAILABLE_FACE_ID, 'files': (remote_file,)})
+
+
+def check_fallback_answers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context remembers its own fallback answers, and the default context its own."""
+    default_entries = dict(default_context().value(slot=FALLBACK_ANSWERS_SLOT))
+    face = unavailable_face()
+    with first.active():
+        fallback_path(entry=face, game_package=None)
+    assert second.value(slot=FALLBACK_ANSWERS_SLOT) == {}
+    with second.active():
+        fallback_path(entry=face, game_package='standin_other_game')
+
+    assert set(first.value(slot=FALLBACK_ANSWERS_SLOT)) == {(UNAVAILABLE_FACE_ID, None)}
+    assert set(second.value(slot=FALLBACK_ANSWERS_SLOT)) == {
+        (UNAVAILABLE_FACE_ID, 'standin_other_game')
+    }
+    assert default_context().value(slot=FALLBACK_ANSWERS_SLOT) == default_entries
+
+
 def check_singletons(*, first: EngineContext, second: EngineContext) -> None:
     """Each context answers with its own singleton, and the default context its own (C15)."""
     default_instance = Singleton()
@@ -1486,6 +1531,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.font_manager.system_font_fallbacks': check_system_font_fallbacks,
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
+    'glitchygames.fonts.fallback.answers': check_fallback_answers,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
     'glitchygames.events.base.unhandled_event_types': check_unhandled_event_types,
     'glitchygames.sprites.sprite.counters': check_sprite_counters,
@@ -1501,16 +1547,23 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
 }
 
 
+# The warnings a slot's check logs on purpose
+ISOLATION_CHECK_WARNINGS: dict[str, pytest.MarkDecorator] = {
+    # Its check posts a key and a mouse motion no scene handles, to see where each is counted
+    'glitchygames.events.base.unhandled_event_types': pytest.mark.expected_log(
+        'WARNING', 'game.events', 'Unhandled Event', count=2
+    ),
+    # Its check asks for a face that is not on disk in each context: one substitution in each
+    'glitchygames.fonts.fallback.answers': pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'{UNAVAILABLE_FACE_ID!r} is unavailable', count=2
+    ),
+}
+
+
 @pytest.mark.parametrize(
     'slot_name',
     [
-        # Its check posts a key and a mouse motion no scene handles, to see where each is counted
-        pytest.param(
-            slot_name,
-            marks=pytest.mark.expected_log('WARNING', 'game.events', 'Unhandled Event', count=2),
-        )
-        if slot_name == 'glitchygames.events.base.unhandled_event_types'
-        else slot_name
+        pytest.param(slot_name, marks=ISOLATION_CHECK_WARNINGS.get(slot_name, ()))
         for slot_name in sorted(ISOLATION_CHECKS)
     ],
 )

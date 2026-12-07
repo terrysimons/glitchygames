@@ -46,9 +46,12 @@ Rules:
    why, and the three fixes (connect and launch again, ``<game> --font-cache-fill``,
    ``<game> --missing-fonts fallback``); it is logged at ERROR, then shown on the screen until the
    player dismisses it, or written to standard error where no one can answer; the engine exits
-   with ``ExitCode.SERVICE_UNAVAILABLE``. ``fallback``: the game starts, each missing font logged
-   once at WARNING, and today's resolver fallback draws it (the fallback chain by role and script
-   is a later task). The next launch tries again.
+   with ``ExitCode.SERVICE_UNAVAILABLE``. ``fallback``: the game starts and the fallback chain
+   (glitchygames/fonts/fallback.py) draws each missing font. The loader logs each one's reasons at
+   INFO and asks the chain for its answer at once, in the game's engine context, so the chain's
+   WARNING (naming the face asked for and the one used) is the one WARNING the face gets, before
+   the game starts; the session logs its failures at INFO for the same reason. The next launch
+   tries again.
 6. It is presentation: it runs before the game is built and before a requested recording starts,
    never in a replay (a replay has no host) and never with downloads off (no session), so nothing
    it draws or reads is recorded; a recording made after a loading screen equals one made with
@@ -72,6 +75,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from glitchygames import clock
 from glitchygames.fonts.catalog import BundledSource, download_url
 from glitchygames.fonts.downloads import reason_font_downloads_are_off
+from glitchygames.fonts.fallback import fallback_for_name
 from glitchygames.fonts.fetch import FetchFailure
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
@@ -828,11 +832,14 @@ async def _decided(
     )
     if outcome.starts_game:
         for missing in unavailable:
-            log.warning(
-                'Font %r is missing (%s): the fallback font draws it (--missing-fonts fallback)',
+            log.info(
+                'Font %r is missing (%s): the fallback chain draws it (--missing-fonts fallback)',
                 missing.font_id,
                 '; '.join(missing.reasons),
             )
+            # The chain's answer is made now, in the game's engine context: its WARNING is the
+            # one line this face gets, and the game's own lookups find it remembered
+            fallback_for_name(font_name=missing.font_id, game_package=start.plan.game_package)
         return FontStartOutcome.START
     log.error('%s', '\n'.join(outcome.report))
     if not start.player_can_answer:

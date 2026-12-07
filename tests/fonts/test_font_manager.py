@@ -29,7 +29,12 @@ from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts import resolver as resolver_module
-from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, FontCatalog, load_catalog
+from glitchygames.fonts.catalog import (
+    ENGINE_CATALOG_PATH,
+    FontCatalog,
+    FontsourceSource,
+    load_catalog,
+)
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -2084,6 +2089,76 @@ class TestABrokenEngineFont:
 
             assert default_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
             assert noto_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
+
+
+def engine_catalog_without_press_start_2p_on_disk() -> FontCatalog:
+    """The engine catalog with Press Start 2P downloadable only (Task 16's shape), never cached.
+
+    Returns:
+        FontCatalog: The changed catalog (every other face as it is).
+    """
+    catalog = load_catalog(path=ENGINE_CATALOG_PATH)
+    press_start = required(catalog.entry(font_id='press-start-2p-regular'), what='Press Start 2P')
+    remote_file = press_start.files[0].model_copy(
+        update={
+            'sources': (
+                FontsourceSource(
+                    kind='fontsource',
+                    font_id='press-start-2p',
+                    version='5.2.5',
+                    subset='latin',
+                    weight=400,
+                    style='normal',
+                ),
+            )
+        }
+    )
+    downloadable = press_start.model_copy(update={'files': (remote_file,)})
+    return catalog.model_copy(
+        update={
+            'fonts': tuple(
+                downloadable if entry.id == downloadable.id else entry for entry in catalog.fonts
+            )
+        }
+    )
+
+
+class TestACatalogNameWithNoFile:
+    """A catalog name whose face is not on disk is drawn by the fallback chain, never pygame's."""
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.fonts', "Font 'press-start-2p-regular' is unavailable", count=1
+    )
+    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker):
+        mocker.patch.object(
+            resolver_module,
+            'engine_catalog',
+            return_value=engine_catalog_without_press_start_2p_on_disk(),
+        )
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=AssertionError('SysFont called'))
+        mocker.patch.object(
+            pygame.freetype, 'SysFont', side_effect=AssertionError('freetype SysFont called')
+        )
+        noto_file = ENGINE_FONTS_FOLDER / 'core' / 'noto-sans' / CORE_NOTO_SANS_REGULAR_FILE_NAME
+
+        with EngineContext(name='press-start-not-on-disk').active():
+            path = bundled_font_path(font_name='Press-Start-2P-Regular')
+            freetype_font = cast(
+                'pygame.freetype.Font',
+                FontManager.font({'font_name': 'press-start-2p-regular', 'font_size': 16}),
+            )
+            pygame_font = cast(
+                'pygame.font.Font',
+                FontManager.pygame_font({'font_name': 'press-start-2p-regular', 'font_size': 16}),
+            )
+
+        assert path == noto_file
+        assert Path(freetype_font.path) == noto_file
+        assert pygame_pixels(pygame_font) == pygame_pixels(pygame.font.Font(noto_file, 16))
+
+    def test_a_name_in_no_catalog_is_still_a_system_font(self):
+        with EngineContext(name='system-font-name').active():
+            assert bundled_font_path(font_name=FAKE_SYSTEM_FONT_NAME) is None
 
 
 ARABIC_WORD = 'سلام'

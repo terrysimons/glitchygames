@@ -103,13 +103,32 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
   fallback`) until a press dismisses it, or, where no one can answer, the log and standard error
   say it; the game exits with `ExitCode.SERVICE_UNAVAILABLE`, so CI fails.
-  `--missing-fonts fallback` starts the game and logs each missing font once. The next launch
+  `--missing-fonts fallback` starts the game, and the fallback chain (below) draws each missing
+  font, with one warning per font naming it and the face drawn in its place. The next launch
   tries again.
 - **It is presentation.** It runs before the game is built and before a requested recording
   starts, never in a replay, so a recording made after a loading screen is the same as one made
   with every font cached.
 - **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
   downloads run on the page's loop.
+
+## The fallback chain
+
+A catalog font whose face is not on disk (not downloaded yet, or missing a license file it
+requires) is drawn by another face, chosen by `src/glitchygames/fonts/fallback.py` (its docstring
+is the contract) from the missing face's role and scripts. The role is the face's first kind in
+the order pixel, monospace, display, readable. The first answer wins:
+
+1. The role's core face, when it is on disk and covers every script the face declares: Noto
+   Sans (Noto Sans Bold for a face of weight 700), Noto Sans Mono, Press Start 2P, or Russo One.
+   A display face falls to Noto Sans for a script Russo One lacks.
+2. A readable face of the game's catalog or the engine's that is on disk and covers those
+   scripts, the one covering the most scripts first.
+3. Unifont, when it is on disk (it arrives with the script fonts; until then this step passes).
+4. Vera, the one font every build carries.
+
+A face of another game's catalog never answers. Each answer is kept for the life of the game, and
+logged once at WARNING.
 
 ## A game's own fonts
 

@@ -82,6 +82,7 @@ from glitchygames.events.base import (
 )
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT
 from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
     INK_EXTENTS_SLOT,
@@ -499,6 +500,8 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=SHAPED_FONTS_SLOT)
     default_context().reset_value(slot=INK_EXTENTS_SLOT)
     default_context().reset_value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
+    # ...and its fallback chain's answers (glitchygames.fonts.fallback)
+    default_context().reset_value(slot=FALLBACK_ANSWERS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()

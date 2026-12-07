@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import hashlib
 import importlib
+import logging
 import os
 import shutil
 import sys
@@ -41,6 +42,7 @@ from glitchygames.fonts.catalog import (
     download_url,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.fallback import fallback_for_name
 from glitchygames.fonts.fetch import FetchFailure, font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, FONTS_FOLDER
 from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
@@ -112,6 +114,23 @@ FETCHED_URL = download_url(source=FETCHED_SOURCE, file_format='ttf')
 FETCH_ONLY_URL = download_url(source=FETCH_ONLY_SOURCE, file_format='ttf')
 FETCH_ONLY_TERMS = 'Free to use in games; redistribution forbidden'
 FETCH_ONLY_LICENSE_PAGE = 'https://example.com/standin-only/terms'
+# The fallback chain's one WARNING for the stand-in face (glitchygames/fonts/fallback.py)
+SUBSTITUTED_FETCHED_WORDS = f"Font '{FETCHED_ID}' is unavailable: drawn with"
+
+
+def warnings_naming(*, caplog: pytest.LogCaptureFixture, font_id: str) -> int:
+    """Count the WARNING-or-above records of the font loggers that name a face.
+
+    Returns:
+        How many there are.
+    """
+    return sum(
+        1
+        for record in caplog.records
+        if record.name == 'game.fonts'
+        and record.levelno >= logging.WARNING
+        and repr(font_id) in record.getMessage()
+    )
 
 
 def sha256_of(content: bytes) -> str:
@@ -719,7 +738,6 @@ class TestFontLoader:
             FONT_CONTENT
         ]
 
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
     def test_a_failed_fetch_ends_completed_naming_the_font(self, tmp_path):
         session = unit_session(
             requests=(request_for(entry=fetched_entry(), tmp_path=tmp_path),),
@@ -887,7 +905,6 @@ class TestLoadingScreenNeeded:
 
         assert loading_screen_needed(requests=requests) is False
 
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "'standin-fetched' is unavailable")
     def test_a_disabled_cache_needs_none(self, tmp_path, mocker):
         """The harness's empty GLITCHYGAMES_FONT_CACHE_ROOT; downloads allowed."""
         mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
@@ -1174,7 +1191,6 @@ class TestPrepareFonts:
         assert hosts.requested == [FETCHED_URL]
 
     @pytest.mark.usefixtures('gate_open')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_a_failed_fetch_with_error_refuses_after_the_report(self, loading_game_package, hosts):
         hosts.jsdelivr_files.clear()
@@ -1189,17 +1205,34 @@ class TestPrepareFonts:
         assert any(FETCHED_ID in line and '404' in line for line in rest)
 
     @pytest.mark.usefixtures('gate_open')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is missing", count=1)
-    def test_a_failed_fetch_with_fallback_starts_logging_it_once(self, loading_game_package, hosts):
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
+    def test_a_failed_fetch_with_fallback_starts_logging_it_once(
+        self, loading_game_package, hosts, caplog
+    ):
+        """Decision 15's "each logged once": one WARNING names the face, the chain's."""
         hosts.jsdelivr_files.clear()
         screens = RecordedScreens()
         start = start_for(
             package=loading_game_package, fonts=(FETCHED_ID,), policy=MissingFontsPolicy.FALLBACK
         )
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        with (
+            EngineContext(name='fallback-start').active(),
+            caplog.at_level(logging.INFO, logger='game.fonts'),
+        ):
+            assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+            # The game then draws the face: the chain's answer is remembered, not logged again
+            first = fallback_for_name(font_name=FETCHED_ID, game_package=loading_game_package)
+            again = fallback_for_name(font_name=FETCHED_ID, game_package=loading_game_package)
+
         assert screens.reports == []
+        assert first is not None
+        assert again == first
+        assert warnings_naming(caplog=caplog, font_id=FETCHED_ID) == 1
+        assert any(
+            record.levelno == logging.INFO and '404' in record.getMessage()
+            for record in caplog.records
+        )
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_downloads_off_report_on_standard_error_when_no_one_can_answer(
@@ -1235,7 +1268,7 @@ class TestPrepareFonts:
         assert any(CANCELLED_REASON in line for line in screens.reports[0])
 
     @pytest.mark.usefixtures('gate_open')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is missing", count=1)
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
     def test_esc_with_fallback_starts(self, loading_game_package, hosts):
         hosts.pace_bodies()
         start = start_for(
@@ -1388,7 +1421,6 @@ class TestPrepareFonts:
         assert screens.progress[-1].fonts_done == 1
 
     @pytest.mark.usefixtures('gate_open')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetch-only' is unavailable")
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_the_async_start_asks_and_reports_on_awaited_ticks(self, loading_game_package, hosts):
         """The prompt and the report are frames on ticks too; a failed download then refuses."""
@@ -1528,7 +1560,6 @@ class TestTheEngineStart:
         reason='how many chunks arrive in each loader frame follows the real counter'
     )
     @pytest.mark.usefixtures('downloads_allowed')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_a_failed_fetch_exits_unavailable_before_the_first_frame(
         self, loading_game_package, hosts, mocker, capsys
@@ -1552,9 +1583,7 @@ class TestTheEngineStart:
         reason='how many chunks arrive in each loader frame follows the real counter'
     )
     @pytest.mark.usefixtures('downloads_allowed')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is missing", count=1)
-    @pytest.mark.expected_log('WARNING', 'game.fonts', 'standin-fetched')
+    @pytest.mark.expected_log('WARNING', 'game.fonts', 'standin-fetched', count=1)
     def test_a_failed_fetch_with_fallback_starts_the_game(
         self, loading_game_package, hosts, mocker
     ):
@@ -1673,7 +1702,6 @@ class TestTheEngineStart:
         reason='how many chunks arrive in each loader frame follows the real counter'
     )
     @pytest.mark.usefixtures('downloads_allowed')
-    @pytest.mark.expected_log('WARNING', 'game.fonts', "Font 'standin-fetched' is unavailable")
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_start_async_refuses_a_missing_font_too(self, loading_game_package, hosts, mocker):
         hosts.jsdelivr_files.clear()

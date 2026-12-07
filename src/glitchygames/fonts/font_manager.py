@@ -33,6 +33,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.fonts.fallback import fallback_for_name
 from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
 from glitchygames.fonts.shaping import (
     SHAPING_SCRIPT_TEXT,
@@ -463,7 +464,10 @@ def bundled_font_path(*, font_name: str) -> Path | None:
     """Return the file of a font the engine knows, or None when the name is not in a catalog.
 
     The running game's own font catalog answers first, then the engine's (``fonts/resolver.py``).
-    A name that resolves to a file that cannot be used (a bundled file whose SHA-256 differs from
+    A catalog name whose face is not on disk (not downloaded, or refused for a license artifact)
+    is drawn by the face the fallback chain answers (``glitchygames/fonts/fallback.py``: by its
+    role and scripts, ending at Vera), logged once at WARNING; it is never a system font. A name
+    that resolves to a file that cannot be used (a bundled file whose SHA-256 differs from
     its catalog's, or one that cannot be read) never stops the game (the owner, 2026-12-05): one
     ERROR names the font and the reason, and the name means Vera's file from then on in this
     engine context and game, or pygame's own default font's when Vera is the one that failed.
@@ -472,8 +476,8 @@ def bundled_font_path(*, font_name: str) -> Path | None:
         font_name: A font name, in any case (e.g. 'Vera', 'VeraBd', 'noto-sans-regular').
 
     Returns:
-        The font's verified file (or the file drawn in its place), or None for any other name
-        (a system font).
+        The font's verified file (or the file drawn in its place), or None for a name no catalog
+        of this game holds (a system font).
 
     """
     game_package = current_game_package()
@@ -481,7 +485,7 @@ def bundled_font_path(*, font_name: str) -> Path | None:
     resolved_paths = current_context().value(slot=RESOLVED_FONT_PATHS_SLOT)
     if memo_key not in resolved_paths:
         try:
-            resolved_paths[memo_key] = resolve_font_file(
+            resolved_paths[memo_key] = _resolved_or_fallback_path(
                 font_name=font_name, game_package=game_package
             )
         except CorruptBundledFontError, OSError:
@@ -495,6 +499,19 @@ def bundled_font_path(*, font_name: str) -> Path | None:
             log.exception('Engine font %r failed; drawing with %s', memo_key[0], replacement)
             resolved_paths[memo_key] = replacement
     return resolved_paths[memo_key]
+
+
+def _resolved_or_fallback_path(*, font_name: str, game_package: str | None) -> Path | None:
+    """Resolve a name, or let the fallback chain answer for a catalog face not on disk.
+
+    Returns:
+        The resolved file, the chain's face's file, or None for a name in no catalog.
+    """
+    path = resolve_font_file(font_name=font_name, game_package=game_package)
+    if path is not None:
+        return path
+    answer = fallback_for_name(font_name=font_name, game_package=game_package)
+    return None if answer is None else answer.path
 
 
 def pygame_default_font_path() -> Path:

@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import itertools
+import logging
 import shutil
 import sys
 import types
@@ -74,6 +75,22 @@ bytes = 58716
 kind = "bundled"
 path = "VeraBd.ttf"
 """
+
+
+def unavailable_notes(*, caplog: pytest.LogCaptureFixture, piece: str) -> list[int]:
+    """List the levels of the resolver's records holding a piece of text.
+
+    A face not on disk is noted at INFO only: the fallback chain's WARNING is the one line it
+    gets (glitchygames/fonts/fallback.py, rule 5).
+
+    Returns:
+        Their levels, in order.
+    """
+    return [
+        record.levelno
+        for record in caplog.records
+        if record.name == 'game.fonts' and piece in record.getMessage()
+    ]
 
 
 def _engine_vera_path() -> Path:
@@ -213,11 +230,10 @@ def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, 
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'none of its files has a usable path', count=1)
 def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
-    game_package: str, mocker: MockerFixture
+    game_package: str, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ):
-    """A game entry none of whose files gives a path (none cached or bundled) logs once."""
+    """A game entry none of whose files gives a path (none cached or bundled) is noted once."""
     engine_vera = _engine_vera_path()
     mocker.patch.object(
         resolver,
@@ -227,7 +243,12 @@ def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
         ),
     )
 
-    assert resolve_font_file(font_name='vera', game_package=game_package) == engine_vera
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        assert resolve_font_file(font_name='vera', game_package=game_package) == engine_vera
+
+    assert unavailable_notes(caplog=caplog, piece='none of its files has a usable path') == [
+        logging.INFO
+    ]
 
 
 def test_a_probe_failure_is_not_blamed_on_the_games_font(
@@ -449,20 +470,21 @@ def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return root
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
 def test_an_engine_face_with_a_missing_artifact_is_refused(
-    mocker: MockerFixture, tmp_path: Path, cache_root: Path
+    mocker: MockerFixture, cache_root: Path, caplog: pytest.LogCaptureFixture
 ):
     """The file is there but a required fetched artifact is not: the resolver refuses the face."""
     entry = _vera_needing_a_fetched_artifact()
     _engine_with(mocker=mocker, entry=entry, directory=ENGINE_FOLDER)
 
-    assert resolve_font_file(font_name='vera', game_package=None) is None
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        assert resolve_font_file(font_name='vera', game_package=None) is None
+
+    assert unavailable_notes(caplog=caplog, piece='artifact license-text') == [logging.INFO]
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
 def test_an_engine_face_with_an_altered_artifact_is_refused(
-    mocker: MockerFixture, cache_root: Path
+    mocker: MockerFixture, cache_root: Path, caplog: pytest.LogCaptureFixture
 ):
     """An artifact whose bytes are not the pinned ones refuses the face too."""
     entry = _vera_needing_a_fetched_artifact()
@@ -473,7 +495,10 @@ def test_an_engine_face_with_an_altered_artifact_is_refused(
     stored = next(cache_root.rglob('*-OFL.txt'))
     stored.write_bytes(CREDIT_BYTES + b'altered')
 
-    assert resolve_font_file(font_name='vera', game_package=None) is None
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        assert resolve_font_file(font_name='vera', game_package=None) is None
+
+    assert unavailable_notes(caplog=caplog, piece='artifact license-text') == [logging.INFO]
 
 
 def test_a_face_with_every_artifact_verified_resolves(mocker: MockerFixture, cache_root: Path):
@@ -490,9 +515,8 @@ def test_a_face_with_every_artifact_verified_resolves(mocker: MockerFixture, cac
     assert result.is_relative_to(cache_root)
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'artifact license-text', count=1)
 def test_a_game_face_with_a_missing_artifact_logs_once_and_the_engine_answers(
-    game_package: str, mocker: MockerFixture, cache_root: Path
+    game_package: str, mocker: MockerFixture, cache_root: Path, caplog: pytest.LogCaptureFixture
 ):
     """A game's refused face is the game's warning, and the engine's face of that name answers."""
     game = game_catalog(game_package=game_package)
@@ -502,10 +526,12 @@ def test_a_game_face_with_a_missing_artifact_logs_once_and_the_engine_answers(
         resolver, 'game_catalog', return_value=game.model_copy(update={'fonts': (refused,)})
     )
 
-    result = resolve_font_file(font_name='vera', game_package=game_package)
+    with caplog.at_level(logging.INFO, logger='game.fonts'):
+        result = resolve_font_file(font_name='vera', game_package=game_package)
 
     assert result is not None
     assert result.read_bytes() == _engine_vera_path().read_bytes()
+    assert unavailable_notes(caplog=caplog, piece='artifact license-text') == [logging.INFO]
 
 
 def test_missing_fonts_lists_a_face_with_no_copy_and_names_the_file_to_fetch(
