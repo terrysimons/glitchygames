@@ -357,7 +357,8 @@ class TestOnControllerButtonDownEvent:
         """No mode registered means no strategy, so the press is skipped."""
         handler, editor = _make_handler()
         handle_undo = mocker.spy(editor, 'handle_undo')
-        _connect_controller(editor)
+        handler.set_up_slot(_connect_controller(editor))
+        editor.mode_switcher.unregister_controller(CONTROLLER_ID)
 
         handler.on_controller_button_down_event(
             ControllerButtonEvent(
@@ -1101,11 +1102,43 @@ class TestTheFirstPressActsWhetherAOrStart:
             editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_A)
 
             selection = scene.controller_selections[0]
+            first_animation = next(iter(scene.film_strips))
             assert selection.instance_id == instance_id
             assert selection.is_active()
+            assert selection.get_selection() == (first_animation, 0)
             assert selections_shown.call_count == 1
-            assert (scene.selected_animation, scene.selected_frame) == selection.get_selection()
+            assert (scene.selected_animation, scene.selected_frame) == (first_animation, 0)
             assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            # A first makes the pad visible too: its color, once, and its film strip indicator
+            manager = scene.multi_controller_manager
+            pad_color = manager.CONTROLLER_COLORS[0]
+            assert manager.controllers[instance_id].color == pad_color
+            assert manager.next_color_index == 1
+            editor.settle()
+            assert pad_color in editor.film_strip_indicator_row_colors(
+                animation=first_animation, frame=0
+            )
+
+    def test_a_press_on_a_slot_left_without_a_selection_sets_it_up(self):
+        """A press on a known slot that lost its selection sets the slot up, so the press acts.
+
+        The slot lost it as in a scene recreated around the manager, before any render.
+        """
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            editor.run_frame()
+            # The recreated scene has neither the slot's selection nor its mode
+            del scene.controller_selections[0]
+            scene.mode_switcher.unregister_controller(0)
+
+            editor.controller_press(instance_id=pad.instance_id, button=pygame.CONTROLLER_BUTTON_A)
+
+            selection = scene.controller_selections[0]
+            assert selection.is_active()
+            assert selection.get_selection() == (next(iter(scene.film_strips)), 0)
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            assert scene.multi_controller_manager.next_color_index == 1
 
     @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
     def test_a_first_press_of_start_activates_and_colors_the_pad(self, arrival):

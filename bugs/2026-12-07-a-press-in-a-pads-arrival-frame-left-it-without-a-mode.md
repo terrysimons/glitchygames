@@ -79,8 +79,14 @@
     as it is).
   - Modes were registered only by the render and the trigger path.
 - **Sweep, after the fix** (corrected after the re-review's m1 and m3, 2026-12-07):
-  - Selections are made only by `set_up_slot` (active, on the first animation, Film Strip mode)
-    and by the press path's get-or-create, which only a slot with no selection reaches.
+  - Selections are made only by `set_up_slot` (active, on the first animation, Film Strip mode).
+    The press path's get-or-create, which only a slot with no selection reaches (a scene
+    recreated around the manager, before a render), made an inactive one with no mode; after
+    re-review 2 it calls `set_up_slot` too:
+    `test_a_press_on_a_slot_left_without_a_selection_sets_it_up`.
+  - The coordinator's ruling on "Both should work" (2026-12-07): whichever of A and Start comes
+    first gives the pad its color, once, and its film strip indicator; neither recolors it
+    (`give_color_once`, `NO_COLOR_YET`). Pressing Start again used to take the next color.
   - The press path's assignment used to replace `set_up_slot`'s active selection with an inactive
     one, so a first A did nothing until Start. It now keeps the selection, so both work (the
     owner, 2026-12-07: "Both should work."): `TestTheFirstPressActsWhetherAOrStart`.

@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
-from bitmappy.controllers.manager import controller_color_priority
+from bitmappy.controllers.manager import NO_COLOR_YET, controller_color_priority
 from bitmappy.controllers.modes import (
     SLIDER_CHANNELS_BY_MODE_VALUE,
     SLIDER_MODE_CHANNELS,
@@ -557,7 +557,7 @@ class VisualIndicators:
             return
 
         # Only include controllers that have been properly initialized (not default gray)
-        if not animation or controller_info.color == (128, 128, 128):
+        if not animation or controller_info.color == NO_COLOR_YET:
             return
 
         # Group by animation

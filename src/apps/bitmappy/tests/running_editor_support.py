@@ -110,6 +110,28 @@ class RunningEditor:
         frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
         return (sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery)
 
+    def film_strip_indicator_row_colors(
+        self, *, animation: str, frame: int
+    ) -> set[tuple[int, int, int]]:
+        """The screen's colors along the indicator row over a frame's thumbnail.
+
+        The indicators (the keyboard's white triangle and each colored controller's) sit 4 px
+        above the thumbnail, so this reads what the player sees there, after the frames drawn.
+
+        Returns:
+            set[tuple[int, int, int]]: The RGB colors across the thumbnail's width.
+
+        """
+        sprite = self.strip_sprite(animation)
+        frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        row_y = sprite.rect.y + frame_rect.top - 4
+        colors: set[tuple[int, int, int]] = set()
+        for x in range(frame_rect.left, frame_rect.right):
+            red, green, blue, _ = screen.get_at((sprite.rect.x + x, row_y))
+            colors.add((red, green, blue))
+        return colors
+
     def strip_position_off_the_frames(self, animation: str) -> tuple[int, int]:
         """A screen position on a film strip that is on none of its frames.
 

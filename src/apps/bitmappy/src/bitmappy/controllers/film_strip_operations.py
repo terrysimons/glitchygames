@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from bitmappy.controllers.manager import NO_COLOR_YET
 from glitchygames.checks import required
 
 if TYPE_CHECKING:
@@ -181,7 +182,7 @@ class FilmStripOperations:
                 info.controller_id,
                 info.color,
             )
-        manager.assign_color_to_controller(controller_id)
+        manager.give_color_once(controller_id)
 
         self.place_on_the_first_animation(controller_selection)
 
@@ -579,6 +580,10 @@ class FilmStripOperations:
         if not controller_selection.is_active():
             self.handler.log.debug('DEBUG: Controller %s is not active', controller_id)
             return
+        # A first press of A shows the pad as Start would: its color, once, and its indicators
+        controller_info = self.handler.find_controller_info(controller_id)
+        if controller_info is not None and controller_info.color == NO_COLOR_YET:
+            self.multi_controller_activate(controller_id)
 
         animation, frame = controller_selection.get_selection()
         self.handler.log.debug(

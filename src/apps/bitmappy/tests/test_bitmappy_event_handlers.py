@@ -1146,8 +1146,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_connected_controller_assigned(self, mock_editor, mocker):
         """Connected controller gets assigned on first press."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'connected'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.CONNECTED
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.assign_controller.return_value = 0
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
@@ -1161,8 +1162,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_canvas_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Canvas mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()
@@ -1178,8 +1180,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_slider_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Slider mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()

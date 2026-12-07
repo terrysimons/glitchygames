@@ -351,13 +351,9 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         if controller_id is None:
             return
 
-        # Get or create controller selection
+        # A slot that lost its selection (a scene recreated around the manager) is set up again
         if controller_id not in self.editor.controller_selections:
-            self.editor.controller_selections[controller_id] = ControllerSelection(
-                controller_id,
-                instance_id,
-                frames=self.editor.frames_by_animation,
-            )
+            self.set_up_slot(controller_info)
 
         controller_selection = self.editor.controller_selections[controller_id]
 

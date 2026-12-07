@@ -598,8 +598,8 @@ slot and does nothing, logged once as a warning. Each controller
 independently switches between film strip, canvas and slider (A, R, G, B) modes using the
 triggers: L2 steps forward, R2 steps back (R2 does nothing in film strip mode). B undoes
 and X redoes in film strip and canvas modes. A controller is assigned on its first button press
-and takes the next color (Red, Green, Blue, Yellow, in activation order) when its Start button
-activates it, so pressing Start again re-colors it. The full button list, known issues and
+and takes the next color (Red, Green, Blue, Yellow, in that order) on its first A or Start,
+whichever comes first; it keeps that color, and pressing Start again does not re-color it. The full button list, known issues and
 workarounds are in `CONTROLLER_CONTROLS_README.md` at the repository root; the code is
 `src/apps/bitmappy/src/bitmappy/controllers/`.
 
@@ -607,7 +607,7 @@ workarounds are in `CONTROLLER_CONTROLS_README.md` at the repository root; the c
 flowchart TD
     subgraph Assignment["Controller Assignment"]
         CONNECT["Controller connected"] --> FIRST["First button press\nMultiControllerManager.assign_controller()"]
-        FIRST --> START["Start in film strip mode:\nactivate and take the next color"]
+        FIRST --> START["First A or Start in film strip mode:\ntake the next color, once"]
         START --> RED["1st activation: Red"]
         START --> GREEN["2nd: Green"]
         START --> BLUE["3rd: Blue"]

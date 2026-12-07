@@ -42,6 +42,10 @@ class ControllerStatus(Enum):
     ACTIVE = 'active'
 
 
+# A found controller's color until its first A or Start gives it one (it shows no indicator)
+NO_COLOR_YET = (128, 128, 128)
+
+
 @dataclass
 class ControllerInfo:
     """Information about a connected controller."""
@@ -188,8 +192,8 @@ class MultiControllerManager:
                 ),
             )
             return
-        # Don't assign color here - it will be assigned when controller is activated
-        color = (128, 128, 128)  # Default gray color until activated
+        # No color yet: the first A or Start gives it one (give_color_once)
+        color = NO_COLOR_YET
 
         self.controllers[instance_id] = ControllerInfo(
             controller_id=controller_id,
@@ -237,6 +241,20 @@ class MultiControllerManager:
             del self.assigned_controllers[instance_id]
 
         del self.controllers[instance_id]
+
+    def give_color_once(self, controller_id: int) -> None:
+        """Give the controller in this slot the next color, unless it already has one.
+
+        The first of a pad's A and Start colors it; neither recolors it afterwards.
+
+        Args:
+            controller_id: The slot.
+
+        """
+        for info in self.controllers.values():
+            if info.controller_id == controller_id and info.color == NO_COLOR_YET:
+                self.assign_color_to_controller(controller_id)
+                return
 
     def assign_color_to_controller(self, controller_id: int) -> None:
         """Assign a color to a controller based on activation order."""
