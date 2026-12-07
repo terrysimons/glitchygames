@@ -51,9 +51,12 @@ it, never with a fetch or the fallback chain: a recorded file by its face's id a
 game's catalog, then the engine's; cached or bundled, every license artifact present), or the
 recorded fallback face, resolved unpinned (``PYGAME_DEFAULT_FACE_ID``: pygame's own font). Ids
 not pinned resolve as before, and another engine context never sees the pins.
-``pinned_font_refusal`` says why a record cannot be drawn as recorded (its file, or its fallback
-face, not on disk), which refuses the replay before it starts. ``FontResolution.sha256`` names
-the catalog hash of the file resolved, which a recording writes (``fallback.recorded_font``).
+``pinned_font_refusal`` says why a record cannot be drawn as recorded and which cause it is
+(``PinnedFontProblem``: its file, or its fallback face, not on disk, or no longer in any catalog),
+which refuses a plain replay before it starts; a rebaseline draws it with today's file instead
+(glitchygames/replay/driver.py, rule 1). ``pinned_font`` reads a pin.
+``FontResolution.sha256`` names the catalog hash of the file resolved, which a recording writes
+(``fallback.recorded_font``).
 
 ``MissingFontsPolicy`` is what ``--missing-fonts`` chooses for a declared font still not on disk
 after the wrapper's loader (the owner's decision 15, ``glitchygames/fonts/loader.py``): ``error``
@@ -398,7 +401,7 @@ def resolve_font(
 
     An engine file whose hash differs raises ``CorruptBundledFontError``: it propagates.
     """
-    pin = current_context().value(slot=PINNED_FONTS_SLOT).get(font_name.lower())
+    pin = pinned_font(font_id=font_name)
     if pin is not None:
         return _pinned_resolution(pin=pin, game_package=game_package)
     return _unpinned_resolution(
@@ -457,13 +460,14 @@ def pin_fonts(*, records: Iterable[FontRecord]) -> None:
     pins.update({record.font_id.lower(): record for record in records})
 
 
-def _pinned_file(*, record: FontRecord, game_package: str | None) -> tuple[Path | None, str]:
+def _pinned_file(*, record: FontRecord, game_package: str | None) -> tuple[Path | None, str, bool]:
     """Find a recorded file by its face's id and its SHA-256: the game's catalog, then the engine's.
 
     Returns:
-        tuple[Path | None, str]: The verified file (cached or bundled, every license artifact
-            present), or None; and why not (empty when found). A file that cannot be read or
-            whose hash differs counts as not on disk, its reason given.
+        tuple[Path | None, str, bool]: The verified file (cached or bundled, every license
+            artifact present), or None; why not (empty when found); and whether a catalog lists
+            the file at all. A file that cannot be read or whose hash differs counts as not on
+            disk, its reason given.
     """
     sha256 = required(record.sha256, what='a pinned file record')
     candidates: list[tuple[FontCatalog, FontEntry]] = []
@@ -490,14 +494,14 @@ def _pinned_file(*, record: FontRecord, game_package: str | None) -> tuple[Path 
                 continue
             refusal = None if path is None else _artifact_refusal(catalog=catalog, entry=entry)
             if path is not None and refusal is None:
-                return path, ''
+                return path, '', True
             if refusal is not None:
                 reasons.append(refusal)
     short = sha256[:SHORT_SHA256_DIGITS]
     if not listed:
-        return None, f'no font catalog lists its recorded file (SHA-256 {short}...)'
+        return None, f'no font catalog lists its recorded file (SHA-256 {short}...)', False
     why = f' ({"; ".join(reasons)})' if reasons else ''
-    return None, f'its recorded file (SHA-256 {short}...) is not on disk{why}'
+    return None, f'its recorded file (SHA-256 {short}...) is not on disk{why}', True
 
 
 def _pinned_resolution(*, pin: FontRecord, game_package: str | None) -> FontResolution:
@@ -510,7 +514,7 @@ def _pinned_resolution(*, pin: FontRecord, game_package: str | None) -> FontReso
             first: ``pinned_font_refusal``).
     """
     if pin.sha256 is not None:
-        path, reason = _pinned_file(record=pin, game_package=game_package)
+        path, reason, _listed = _pinned_file(record=pin, game_package=game_package)
         if path is None:
             log.info('Pinned font %r is unavailable (%s)', pin.font_id, reason)
             return FontResolution(path=None, sha256=None, reasons=(f'pinned: {reason}',))
@@ -524,7 +528,50 @@ def _pinned_resolution(*, pin: FontRecord, game_package: str | None) -> FontReso
     )
 
 
-def pinned_font_refusal(*, record: FontRecord, game_package: str | None) -> str | None:
+class PinnedFontProblem(enum.StrEnum):
+    """Why a recorded font cannot be drawn as recorded (``pinned_font_refusal``)."""
+
+    # A catalog lists the recorded file, but no valid copy is on disk: filling the cache fixes it
+    FILE_NOT_ON_DISK = 'file-not-on-disk'
+    # No catalog lists the recorded file any more (a catalog upgrade): only a rebaseline fixes it
+    FILE_NOT_LISTED = 'file-not-listed'
+    # The recorded fallback face is in a catalog but not on disk: filling the cache fixes it
+    FALLBACK_NOT_ON_DISK = 'fallback-not-on-disk'
+    # No catalog holds the recorded fallback face any more: only a rebaseline fixes it
+    FALLBACK_NOT_LISTED = 'fallback-not-listed'
+
+
+class PinnedFontRefusal(BaseModel):
+    """Why a recorded font cannot be drawn as the recorded run drew it.
+
+    Attributes:
+        font_id: The recorded font's id.
+        problem: Which cause it is, which decides the fix.
+        reason: The cause in words, naming the font (and its fallback face).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    font_id: str
+    problem: PinnedFontProblem
+    reason: str
+
+
+def pinned_font(*, font_id: str) -> FontRecord | None:
+    """Return this engine context's pin of a font id, if a replay pinned it (``pin_fonts``).
+
+    Args:
+        font_id: The font id (case-insensitive).
+
+    Returns:
+        FontRecord | None: The pinned record, or None when the id is not pinned.
+    """
+    return current_context().value(slot=PINNED_FONTS_SLOT).get(font_id.lower())
+
+
+def pinned_font_refusal(
+    *, record: FontRecord, game_package: str | None
+) -> PinnedFontRefusal | None:
     """Say why a replay cannot draw a recorded font as the recorded run did.
 
     Args:
@@ -532,13 +579,22 @@ def pinned_font_refusal(*, record: FontRecord, game_package: str | None) -> str 
         game_package: The replayed game's top-level package, or None.
 
     Returns:
-        str | None: None when the recorded file is on disk (cached or bundled, verified, every
-            license artifact present), or the recorded fallback face is (pygame's own font
-            always is); otherwise why, naming the font (and its fallback). Nothing is fetched.
+        PinnedFontRefusal | None: None when the recorded file is on disk (cached or bundled,
+            verified, every license artifact present), or the recorded fallback face is
+            (pygame's own font always is); otherwise its cause and why, naming the font (and its
+            fallback). Nothing is fetched.
     """
     if record.sha256 is not None:
-        path, reason = _pinned_file(record=record, game_package=game_package)
-        return None if path is not None else f'font {record.font_id!r}: {reason}'
+        path, reason, listed = _pinned_file(record=record, game_package=game_package)
+        if path is not None:
+            return None
+        return PinnedFontRefusal(
+            font_id=record.font_id,
+            problem=(
+                PinnedFontProblem.FILE_NOT_ON_DISK if listed else PinnedFontProblem.FILE_NOT_LISTED
+            ),
+            reason=f'font {record.font_id!r}: {reason}',
+        )
     fallback_id = required(record.fallback_id, what='a fallback record')
     if fallback_id == PYGAME_DEFAULT_FACE_ID:
         return None
@@ -553,9 +609,18 @@ def pinned_font_refusal(*, record: FontRecord, game_package: str | None) -> str 
         if resolution.path is not None:
             return None
         reasons = resolution.reasons or ('no font catalog holds it',)
-    return (
-        f'font {record.font_id!r} was drawn with its fallback {fallback_id!r}, which is not on '
-        f'disk ({"; ".join(reasons)})'
+    listed = _is_catalog_id(font_id=fallback_id, game_package=game_package)
+    return PinnedFontRefusal(
+        font_id=record.font_id,
+        problem=(
+            PinnedFontProblem.FALLBACK_NOT_ON_DISK
+            if listed
+            else PinnedFontProblem.FALLBACK_NOT_LISTED
+        ),
+        reason=(
+            f'font {record.font_id!r} was drawn with its fallback {fallback_id!r}, which is not '
+            f'on disk ({"; ".join(reasons)})'
+        ),
     )
 
 
@@ -804,6 +869,8 @@ __all__ = [
     'FontRequest',
     'FontResolution',
     'MissingFontsPolicy',
+    'PinnedFontProblem',
+    'PinnedFontRefusal',
     'available_path',
     'catalog_faces',
     'declared_font_ids',
@@ -811,6 +878,7 @@ __all__ = [
     'game_font_package',
     'missing_fonts',
     'pin_fonts',
+    'pinned_font',
     'pinned_font_refusal',
     'pygame_default_font_path',
     'resolve_font',

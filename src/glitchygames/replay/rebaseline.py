@@ -39,7 +39,13 @@ The rules:
    nothing twice), ``dt``, ``input_changes``, re-applied control events, and each frame's
    ``saves_opened``, ``devices_opened`` and ``device_enumeration`` copied from OLD's frame; and
    the current code's sprites and markers. The header is OLD's, except the game's names
-   (``game_class``, ``game_module``, ``game``): they are this run's (``rebaseline_header``). NEW's
+   (``game_class``, ``game_module``, ``game``): they are this run's (``rebaseline_header``); and
+   its ``fonts``, written from what this run resolved (``recording.fonts_header``, as
+   ``custom_event_types`` is this run's), never copied from OLD: a font OLD pins that this machine
+   can still draw as recorded stays as pinned, and one it cannot (no catalog lists its file any
+   more, or it is not on disk) was drawn with today's file, with one WARNING, and NEW records
+   that (the owner, 2026-12-06: "Yes agreed, a rebaseline should work"; glitchygames/replay/
+   driver.py, rule 1). A plain replay of OLD still refuses it. NEW's
    frames stack this run's content hash and processing time in front of OLD's histories, and
    its header this run's ``measurement_runs`` entry in front of OLD's
    (glitchygames/recording_history.py), so an unchanged game shows the same hash one entry
@@ -82,13 +88,17 @@ from typing import TYPE_CHECKING, Any, Self
 import pygame
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.fonts.resolver import declared_font_ids, game_font_package
 from glitchygames.logical_names import logical_name
 from glitchygames.output_files import partial_path
 from glitchygames.recording import (
     CUSTOM_EVENT_TYPES_HEADER_FIELD,
+    FONTS_HEADER_FIELD,
     GameplayRecorder,
     RecordingSources,
     custom_event_types_header,
+    decoded_options,
+    fonts_header,
 )
 from glitchygames.recording_history import (
     MEASUREMENT_RUNS_HEADER_FIELD,
@@ -322,6 +332,8 @@ def rebaseline_header(
     # NEW records the events the replay served and the code posted, both in this process's
     # engine custom event ids (the replay moved OLD's: BUGS.md #211.1), not OLD's
     header[CUSTOM_EVENT_TYPES_HEADER_FIELD] = custom_event_types_header()
+    # NEW's fonts are this run's (Rebaseline.start_recording writes them), never OLD's (rule 3)
+    header.pop(FONTS_HEADER_FIELD, None)
     # Each run's provenance, newest first; NEW's frames stack this run's histories the same way,
     # as glitchygames/recording_history.py describes
     for unreleased_field in UNRELEASED_HEADER_FIELDS:
@@ -464,6 +476,19 @@ class Rebaseline:
             measurement_run=self._measurement_run,
             game_class=self._game_class,
             original_recording=self._replay_sources.recording,
+        )
+        # Each declared font as this run resolved it: pinned ones as OLD pinned them, any OLD
+        # could not have drawn with today's file (rule 3)
+        # --font-name is OLD's, as the replay applied OLD's options
+        font_name_option = decoded_options(
+            recorded=self._replay_sources.header.get(OPTIONS_HEADER_FIELD, {})
+        ).get('font_name')
+        header[FONTS_HEADER_FIELD] = fonts_header(
+            font_ids=declared_font_ids(
+                game_class=self._game_class,
+                font_name_option=None if font_name_option is None else str(font_name_option),
+            ),
+            game_package=game_font_package(game_class=self._game_class),
         )
         replay_seed = self._replay_sources.random_seed
         if replay_seed != header.get(RANDOM_SEED_HEADER_FIELD):

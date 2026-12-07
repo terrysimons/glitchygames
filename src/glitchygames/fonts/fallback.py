@@ -70,6 +70,7 @@ from glitchygames.fonts.resolver import (
     FontRecord,
     available_path,
     catalog_faces,
+    pinned_font,
     pygame_default_font_path,
     resolve_font,
     resolve_font_file,
@@ -324,7 +325,8 @@ def _chain_answer(
 def recorded_font(*, font_id: str, game_package: str | None) -> FontRecord:
     """Say how a declared font resolves now, for a recording's ``fonts`` (font sub-plan 3, Task 11).
 
-    The answer is the one the draw path (``FontManager``'s ``bundled_font_path``) gives: the
+    The answer is the one the draw path (``FontManager``'s ``bundled_font_path``) gives: a
+    replay's pin as pinned (``resolver.pinned_font``: what a rebaseline drew), else the
     face's own file, named by its catalog SHA-256; or, when the face is unavailable, the face the
     chain answers (rule 4's memo, so the face the game was drawn with); or, when its file cannot
     be used (altered, unreadable), Vera, or pygame's own font for Vera itself.
@@ -337,6 +339,11 @@ def recorded_font(*, font_id: str, game_package: str | None) -> FontRecord:
         FontRecord: The record, its id lower case.
     """
     wanted = font_id.lower()
+    pin = pinned_font(font_id=wanted)
+    if pin is not None:
+        # A rebaseline's replay drew it as its recording did: NEW records that, not the file a
+        # pinned fallback resolves to
+        return pin
     try:
         resolution = resolve_font(font_name=wanted, game_package=game_package)
     except CorruptBundledFontError, OSError:

@@ -39,6 +39,7 @@ from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
     FontRecord,
     FontRequest,
+    PinnedFontProblem,
     catalog_faces,
     declared_font_ids,
     game_catalog,
@@ -1024,9 +1025,10 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert "'vera'" in refusal
-        assert '0000000000000000' in refusal
-        assert 'no font catalog lists it' in refusal
+        assert "'vera'" in refusal.reason
+        assert '0000000000000000' in refusal.reason
+        assert 'no font catalog lists it' in refusal.reason
+        assert refusal.problem == PinnedFontProblem.FILE_NOT_LISTED
 
     def test_a_file_not_cached_is_refused_naming_the_font(
         self, mocker: MockerFixture, cache_root: Path
@@ -1040,8 +1042,9 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert "'vera'" in refusal
-        assert 'not on disk' in refusal
+        assert "'vera'" in refusal.reason
+        assert 'not on disk' in refusal.reason
+        assert refusal.problem == PinnedFontProblem.FILE_NOT_ON_DISK
 
     def test_a_fallback_face_not_on_disk_is_refused_naming_both(self, mocker: MockerFixture):
         remote = _engine_vera_entry().model_copy(
@@ -1056,9 +1059,10 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert "'vera'" in refusal
-        assert "'standin-remote'" in refusal
-        assert 'not on disk' in refusal
+        assert "'vera'" in refusal.reason
+        assert "'standin-remote'" in refusal.reason
+        assert 'not on disk' in refusal.reason
+        assert refusal.problem == PinnedFontProblem.FALLBACK_NOT_ON_DISK
 
     def test_a_fallback_face_no_catalog_holds_is_refused(self):
         record = FontRecord(font_id='vera', sha256=None, fallback_id='no-such-face')
@@ -1066,7 +1070,8 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert 'no font catalog holds it' in refusal
+        assert 'no font catalog holds it' in refusal.reason
+        assert refusal.problem == PinnedFontProblem.FALLBACK_NOT_LISTED
 
     def test_a_damaged_fallback_face_is_refused_not_raised(
         self, mocker: MockerFixture, tmp_path: Path
@@ -1078,7 +1083,7 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert "'vera'" in refusal
+        assert "'vera'" in refusal.reason
 
     def test_a_damaged_bundled_file_is_refused_not_raised(
         self, mocker: MockerFixture, tmp_path: Path
@@ -1090,7 +1095,7 @@ class TestPinnedFontRefusal:
         refusal = pinned_font_refusal(record=record, game_package=None)
 
         assert refusal is not None
-        assert "'vera'" in refusal
+        assert "'vera'" in refusal.reason
 
 
 def test_a_pinned_file_missing_its_license_artifact_is_refused(
@@ -1104,5 +1109,5 @@ def test_a_pinned_file_missing_its_license_artifact_is_refused(
     refusal = pinned_font_refusal(record=record, game_package=None)
 
     assert refusal is not None
-    assert 'not on disk' in refusal
-    assert 'artifact license-text' in refusal
+    assert 'not on disk' in refusal.reason
+    assert 'artifact license-text' in refusal.reason
