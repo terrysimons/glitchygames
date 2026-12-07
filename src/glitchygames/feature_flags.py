@@ -69,6 +69,9 @@ LUCID_CIRCUIT = 'lucid-circuit'
 FONT_DOWNLOADS = 'font-downloads'
 # argparse.BooleanOptionalAction's prefix: a flag named with it would be another flag's "off"
 OFF_PREFIX = 'no-'
+# Why a feature that never runs in a replay, or headless, is off there (one wording for every gate)
+REPLAY_OFF_REASON = 'never used in a replay'
+HEADLESS_OFF_REASON = 'never used with --headless'
 
 
 class FeatureFlagDeclarationError(ValueError):
@@ -224,6 +227,32 @@ def _refuse_wrong_ancestors(*, flag: FeatureFlag, flags: FlagDeclarations) -> No
     cycle = [*reversed(upward[: upward.index(met_twice) + 1]), met_twice]
     message = f'Feature flag {met_twice!r} is its own parent: {" -> ".join(cycle)}'
     raise FeatureFlagDeclarationError(message)
+
+
+def reason_a_replay_forbids(*, in_replay: bool) -> str | None:
+    """Say why a feature that never runs in a replay is off, for the gates that share the rule.
+
+    Args:
+        in_replay: Whether the run is playing a recording.
+
+    Returns:
+        ``REPLAY_OFF_REASON`` in a replay, else None.
+
+    """
+    return REPLAY_OFF_REASON if in_replay else None
+
+
+def reason_headless_forbids(*, options: Mapping[str, Any]) -> str | None:
+    """Say why a feature that never runs with ``--headless`` is off, for the gates that share it.
+
+    Args:
+        options: The run's options.
+
+    Returns:
+        ``HEADLESS_OFF_REASON`` for a headless run, else None.
+
+    """
+    return HEADLESS_OFF_REASON if options.get('headless') else None
 
 
 def lucid_circuit_availability() -> str | None:

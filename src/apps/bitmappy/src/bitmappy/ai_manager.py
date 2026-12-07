@@ -37,7 +37,7 @@ from glitchygames.ai_link import (
 )
 from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
-from glitchygames.sources import has_scoped_sources
+from glitchygames.sources import is_replaying
 from glitchygames.sprites import (
     SPRITE_GLYPHS,
     SpriteFactory,
@@ -134,7 +134,7 @@ def ai_off_reason() -> str | None:
         return 'no game engine is running'
     return reason_lucid_circuit_is_off(
         options=engine.options,
-        in_replay=engine.replay_sources is not None or has_scoped_sources(),
+        in_replay=is_replaying(replay_sources=engine.replay_sources),
     )
 
 

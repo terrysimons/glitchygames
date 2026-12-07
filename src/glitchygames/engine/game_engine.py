@@ -37,7 +37,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock, events
-from glitchygames.ai_link import REPLAY_OFF_REASON, AiLink, create_link, log_lucid_circuit_off
+from glitchygames.ai_link import AiLink, create_link, log_lucid_circuit_off
 from glitchygames.argument_types import non_negative_int, unit_interval
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
@@ -76,6 +76,7 @@ from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_GROUP_TITLE,
     FLAG_OPTIONS_SLOT,
+    REPLAY_OFF_REASON,
     add_flag_arguments,
     flag_state_lines,
     take_flag_options,

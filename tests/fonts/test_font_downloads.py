@@ -7,7 +7,14 @@ import pytest
 
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
-from glitchygames.feature_flags import FEATURE_FLAGS, flag_state, take_flag_options
+from glitchygames.feature_flags import (
+    FEATURE_FLAGS,
+    FONT_DOWNLOADS,
+    HEADLESS_OFF_REASON,
+    REPLAY_OFF_REASON,
+    flag_state,
+    take_flag_options,
+)
 from glitchygames.fonts.downloads import (
     FONT_DOWNLOADS_VARIABLE,
     FontDownloadsDisabledError,
@@ -25,7 +32,6 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-FONT_DOWNLOADS = 'font-downloads'
 BROWSER = 'emscripten'
 BROWSER_REASON = 'a browser game carries its fonts in its bundle'
 
@@ -97,7 +103,7 @@ def test_a_replay_turns_downloads_off(downloads_allowed):
     """Never in a replay."""
     run_engine_with(options={'headless': False}, replaying=True)
 
-    assert reason_font_downloads_are_off() == 'never used in a replay'
+    assert reason_font_downloads_are_off() == REPLAY_OFF_REASON
 
 
 def test_playback_inside_a_live_run_counts_as_a_replay(downloads_allowed):
@@ -105,7 +111,7 @@ def test_playback_inside_a_live_run_counts_as_a_replay(downloads_allowed):
     scoped = types.SimpleNamespace(on_uninstalled=lambda: None, on_installed=lambda: None)
     push_scoped_sources(sources=cast('EngineSources', scoped))
     try:
-        assert reason_font_downloads_are_off() == 'never used in a replay'
+        assert reason_font_downloads_are_off() == REPLAY_OFF_REASON
     finally:
         pop_scoped_sources()
 
@@ -114,7 +120,7 @@ def test_headless_turns_downloads_off(downloads_allowed):
     """Never with ``--headless``."""
     run_engine_with(options={'headless': True})
 
-    assert reason_font_downloads_are_off() == 'never used with --headless'
+    assert reason_font_downloads_are_off() == HEADLESS_OFF_REASON
 
 
 def test_the_flag_turns_downloads_off_with_its_reason(downloads_allowed):
@@ -129,6 +135,7 @@ def test_each_reason_comes_in_its_order(monkeypatch, downloads_allowed):
     monkeypatch.setenv(FONT_DOWNLOADS_VARIABLE, 'never')
     take_flag_options(options={'font_downloads': False})
     run_engine_with(options={'headless': True}, replaying=True)
+    variable_reason = reason_the_variable_forbids_font_downloads()
     reasons = [reason_font_downloads_are_off()]
     monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
     reasons.append(reason_font_downloads_are_off())
@@ -137,11 +144,11 @@ def test_each_reason_comes_in_its_order(monkeypatch, downloads_allowed):
     run_engine_with(options={'headless': False})
     reasons.append(reason_font_downloads_are_off())
 
-    assert [(reason or '').split(' ')[0:3] for reason in reasons] == [
-        [FONT_DOWNLOADS_VARIABLE, 'is', 'never'],
-        ['never', 'used', 'in'],
-        ['never', 'used', 'with'],
-        ['turned', 'off', 'by'],
+    assert reasons == [
+        variable_reason,
+        REPLAY_OFF_REASON,
+        HEADLESS_OFF_REASON,
+        'turned off by --no-font-downloads',
     ]
 
 

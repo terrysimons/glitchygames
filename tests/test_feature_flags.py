@@ -447,6 +447,16 @@ def test_the_engine_has_an_option_for_each_flag(arguments, expected):
     assert engine_options(*arguments)['lucid_circuit'] is expected
 
 
+@pytest.mark.parametrize('name', [LUCID_CIRCUIT, FONT_DOWNLOADS])
+def test_each_flags_option_pair_is_on_every_games_command_line(name):
+    """``--NAME`` and ``--no-NAME`` parse as a real game's command line is parsed."""
+    option = option_name(flag_name=name)
+
+    assert engine_options(f'--{name}')[option] is True
+    assert engine_options(f'--no-{name}')[option] is False
+    assert engine_options()[option] is None
+
+
 @pytest.mark.parametrize('removed', ['--ai', '--no-ai', '--ai=1'])
 @pytest.mark.parametrize('others', [(), ('--verify',), ('--replay-trace', 'run.jsonl.gz')])
 def test_the_removed_switch_is_an_unknown_argument(capsys, removed, others):

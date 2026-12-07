@@ -26,13 +26,15 @@ from __future__ import annotations
 import os
 from typing import Final
 
-from glitchygames.feature_flags import flag_state
+from glitchygames.feature_flags import (
+    FONT_DOWNLOADS,
+    flag_state,
+    reason_a_replay_forbids,
+    reason_headless_forbids,
+)
 
 FONT_DOWNLOADS_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_DOWNLOADS'
-FONT_DOWNLOADS_FLAG: Final[str] = 'font-downloads'
 NEVER: Final[str] = 'never'
-REPLAY_REASON: Final[str] = 'never used in a replay'
-HEADLESS_REASON: Final[str] = 'never used with --headless'
 NO_ENGINE_REASON: Final[str] = 'no game engine is running'
 
 
@@ -82,7 +84,7 @@ def reason_font_downloads_are_off() -> str | None:
         NoRunningEngineError,
         current_engine,
     )
-    from glitchygames.sources import has_scoped_sources
+    from glitchygames.sources import is_replaying
 
     variable_reason = reason_the_variable_forbids_font_downloads()
     if variable_reason is not None:
@@ -91,8 +93,9 @@ def reason_font_downloads_are_off() -> str | None:
         engine = current_engine()
     except NoRunningEngineError:
         return NO_ENGINE_REASON
-    if engine.replay_sources is not None or has_scoped_sources():
-        return REPLAY_REASON
-    if engine.options.get('headless'):
-        return HEADLESS_REASON
-    return flag_state(name=FONT_DOWNLOADS_FLAG).reason
+    in_replay = is_replaying(replay_sources=engine.replay_sources)
+    return (
+        reason_a_replay_forbids(in_replay=in_replay)
+        or reason_headless_forbids(options=engine.options)
+        or flag_state(name=FONT_DOWNLOADS).reason
+    )
