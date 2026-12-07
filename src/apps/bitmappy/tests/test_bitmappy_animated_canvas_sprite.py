@@ -1711,6 +1711,46 @@ class TestDragFrameHelpers:
         assert frame.pixels == []
         assert frame.get_pixel_data() == [BLACK_RGBA] * CANVAS_SIZE * CANVAS_SIZE
 
+    def test_a_drag_over_a_frame_without_a_pixel_list_keeps_its_art(self):
+        """A stroke over a frame built from a surface keeps every pixel it did not paint.
+
+        bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md: the drag wrote
+        nothing, the editor's next update rebuilt the frame from its empty pixel list (the key
+        everywhere), and the button up saved the stroke over that, so the frame's art was lost.
+        """
+        animated_sprite = AnimatedSprite()
+        frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE, color=BLUE_RGBA)
+        animated_sprite._animations = {'idle': [frame]}
+        animated_sprite.frame_manager.current_animation = 'idle'
+        canvas = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite,
+            pixels_across=CANVAS_SIZE,
+            pixels_tall=CANVAS_SIZE,
+            pixel_width=PIXEL_WIDTH,
+            pixel_height=PIXEL_HEIGHT,
+        )
+        canvas.active_color = RED_RGBA
+        canvas.on_left_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
+        )
+        canvas.on_left_mouse_drag_event(
+            events.MouseMotionEvent(
+                pygame.MOUSEMOTION, pos=_canvas_position(canvas, pixel_x=1, pixel_y=0)
+            ),
+            None,
+        )
+
+        # The editor's update, then the button up
+        canvas.rebuild_frame_painted_by_drag()
+        canvas.on_left_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(500, 500), button=1)
+        )
+
+        frame_pixels = frame.get_pixel_data()
+        assert frame_pixels[1] == RED_RGBA
+        assert frame_pixels[0] == BLUE_RGBA
+        assert frame_pixels[-1] == BLUE_RGBA
+
     def test_a_drag_paints_a_frame_without_a_pixel_list_as_it_goes(self):
         """A drag over a frame built from a surface shows in the frame before the button is up.
 

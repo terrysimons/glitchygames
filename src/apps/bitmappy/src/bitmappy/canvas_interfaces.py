@@ -245,9 +245,8 @@ class AnimatedCanvasInterface:
 
     def __init__(self, canvas_sprite: AnimatedCanvasSprite) -> None:
         """Initialize with a CanvasSprite instance."""
-        # Stays Any: typed, it exposes a mismatch that needs a fix of its own (a
-        # MockPixelEvent passed as a HashableEvent).
-        self.canvas_sprite: Any = canvas_sprite
+        # Typed, so a misspelled or renamed canvas name is a type-checker error
+        self.canvas_sprite: AnimatedCanvasSprite = canvas_sprite
         # Start on the sprite's first animation (the canvas sets its sprite before this)
         animated: AnimatedSprite = canvas_sprite.animated_sprite
         if animated.animations:
@@ -313,7 +312,7 @@ class AnimatedCanvasInterface:
             current_frame_index: int = self.canvas_sprite.current_frame
 
             # Access the frame through the animated sprite's frames property
-            animated = cast('AnimatedSprite', self.canvas_sprite.animated_sprite)
+            animated = self.canvas_sprite.animated_sprite
             if current_animation in animated.frames:
                 frame = animated.animations[current_animation][current_frame_index]
                 frame_pixel_data = frame.get_pixel_data()

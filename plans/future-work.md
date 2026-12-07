@@ -2884,12 +2884,15 @@ its interface and renderer is gone; its `parent_scene` is `BitmapEditorScene | N
 `voice_manager`, `confirmation_dialog` and the animation update's debug state; the editor's
 `convert_png_to_bitmappy` (public, as the canvas calls it) delegates to the file I/O manager's,
 renamed public too. One probe hid a bug: a drag over a frame with no pixel list (a `SpriteFrame`
-built from a surface) showed nothing until the button went up, because the probe for `pixels`, which
-every frame has, kept the `set_pixel_data` path from running (fixed, with regression tests). Dead code
+built from a surface) erased the frame's art but for the stroke, because the probe for `pixels`, which
+every frame has, kept the `set_pixel_data` path from running; latent, as no app path makes such a frame
+today (fixed, with regression tests; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md).
+The canvas interface's `canvas_sprite` is typed `AnimatedCanvasSprite` (2026-12-07), so its plain reads
+are type-checked; the renderer's stays `Any`, for the owner. Dead code
 found and removed: the static branches, `from_file`'s frame check, and the static save's frame name
 probe (always `'frame'`). For the owner: the editor's `confirmation_dialog` is never set and
 `SceneManager` never calls `scene.handle_event`, so that path looks dead; `show_frame` updates the film
-strips twice; `AnimatedCanvasInterface` and `AnimatedCanvasRenderer` keep `canvas_sprite: Any`. **One editor
+strips twice; `AnimatedCanvasRenderer` keeps `canvas_sprite: Any`. **One editor
 type, done** (2026-12-07): the film strip sprite's `parent_scene` is `EditorContext | None`, as the
 widget's is, so the coordinator's assignment needs no suppression; `EditorContext` gained
 `_slider_manager`, the one thing the sprite read that it lacked. To do: Batch 3 (the rest, 50, and
