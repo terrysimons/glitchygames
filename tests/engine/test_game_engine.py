@@ -1920,12 +1920,14 @@ class TestInitializeEventManagers:
             device.instance_id: device.controller is not None for device in engine.input_devices
         } == {STAND_IN_STICK.instance_id: False, STAND_IN_PAD.instance_id: True}
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.input.devices', 'Device 0 is not in the recording; using a named stand-in'
-    )
     @pytest.mark.usefixtures('event_blocking_restored')
     def test_joystick_mode_blocks_controller_events_and_builds_no_controller_manager(self, mocker):
-        """--input-mode joystick: no controller manager, and SDL drops controller events."""
+        """--input-mode joystick: no controller manager, and SDL drops controller events.
+
+        The lone pad is the device seen, on its joystick layer only. (STAND_IN_PAD alone was
+        at device index 1 while counted as one device, so the engine opened index 0 and saw
+        an 'Unrecorded device 0' stand-in instead; stand_in_registry numbers it 0 now.)
+        """
         engine = _make_engine(mocker, '--input-mode', 'joystick')
         engine.scene_manager.engine_options = engine.options
         install_stand_in_devices(descriptors=[STAND_IN_PAD])
@@ -1934,7 +1936,9 @@ class TestInitializeEventManagers:
 
         assert engine.controller_manager is None
         assert all(pygame.event.get_blocked(event_type) for event_type in events.CONTROLLER_EVENTS)
-        assert [device.controller for device in engine.input_devices] == [None]
+        assert [(device.instance_id, device.controller) for device in engine.input_devices] == [
+            (STAND_IN_PAD.instance_id, None)
+        ]
 
 
 class TestStartMethod:

@@ -65,6 +65,7 @@ from typing import TYPE_CHECKING, Any, Self, TypedDict, Unpack
 import pygame
 
 from glitchygames import live_sources
+from glitchygames.input.devices import CONTROLLER_KIND
 from glitchygames.input.state import MOUSE_BUTTON_COUNT
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import post_input_event
@@ -114,9 +115,14 @@ class PostedPolledInput:
 
     The devices are the session's stand-ins (``descriptors``): each is in every overlaid
     snapshot from the start, at rest until its events move it, as an opened real device's
-    polled positions are, with as many axes, buttons and hats as its descriptor says. A device
-    event for an instance id no descriptor names, or for an axis, button or hat the device does
-    not have, changes nothing (SDL reports no such event).
+    polled positions are, with as many axes, buttons and hats as its descriptor says. A mapped
+    pad (a ``CONTROLLER_KIND`` descriptor) is also on the controller layer from the start, every
+    ``CONTROLLER_AXIS_*`` at 0 and every ``CONTROLLER_BUTTON_*`` released, and follows its
+    controller-layer events (axes, buttons) there, as SDL's ``SDL_GameControllerGetAxis`` and
+    ``GetButton`` do; each layer follows only its own events (a scripted session posts both
+    layers' events of one physical input when it wants both to move). A device event for an
+    instance id no descriptor names (or, on the controller layer, no mapped pad), or for an axis,
+    button or hat the device does not have, changes nothing (SDL reports no such event).
     """
 
     def __init__(self, *, descriptors: Sequence[DeviceDescriptor] = ()) -> None:
@@ -138,6 +144,16 @@ class PostedPolledInput:
         self.device_hats: dict[int, list[tuple[int, int]]] = {
             descriptor.instance_id: [(0, 0)] * descriptor.hat_count for descriptor in descriptors
         }
+        mapped_pads = [
+            descriptor for descriptor in descriptors if descriptor.kind == CONTROLLER_KIND
+        ]
+        self.controller_axes: dict[int, list[int]] = {
+            descriptor.instance_id: [0] * pygame.CONTROLLER_AXIS_MAX for descriptor in mapped_pads
+        }
+        self.controller_buttons: dict[int, list[bool]] = {
+            descriptor.instance_id: [False] * pygame.CONTROLLER_BUTTON_MAX
+            for descriptor in mapped_pads
+        }
 
     def follow(self, event: pygame.event.Event) -> None:
         """Note what a posted event changes in the polled input.
@@ -157,7 +173,17 @@ class PostedPolledInput:
             button_index = event.button - 1
             if button_index < MOUSE_BUTTON_COUNT:
                 self.mouse_buttons[button_index] = event.type == pygame.MOUSEBUTTONDOWN
-        elif event.type == pygame.JOYAXISMOTION:
+        else:
+            self._follow_device_event(event)
+
+    def _follow_device_event(self, event: pygame.event.Event) -> None:
+        """Note what a posted joystick- or controller-layer event changes, on its own layer.
+
+        Args:
+            event: The posted event (any other kind changes nothing).
+
+        """
+        if event.type == pygame.JOYAXISMOTION:
             _set_device_position(
                 positions=self.device_axes,
                 instance_id=event.instance_id,
@@ -179,6 +205,20 @@ class PostedPolledInput:
                 index=event.hat,
                 value=(int(hat_x), int(hat_y)),
             )
+        elif event.type == pygame.CONTROLLERAXISMOTION:
+            _set_device_position(
+                positions=self.controller_axes,
+                instance_id=event.instance_id,
+                index=event.axis,
+                value=int(event.value),
+            )
+        elif event.type in {pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP}:
+            _set_device_position(
+                positions=self.controller_buttons,
+                instance_id=event.instance_id,
+                index=event.button,
+                value=event.type == pygame.CONTROLLERBUTTONDOWN,
+            )
 
     def overlay(self, snapshot: InputSnapshot) -> InputSnapshot:
         """Lay the posted input over a live snapshot.
@@ -189,7 +229,8 @@ class PostedPolledInput:
         Returns:
             The snapshot with the posted held keys added, the posted mouse position (once the
             mouse was moved), the posted mouse buttons, and each stand-in device's posted axes,
-            buttons and hats in place of any live ones (a stand-in has none).
+            buttons and hats (and a mapped pad's controller-layer axes and buttons) in place of
+            any live ones (a stand-in has none).
 
         """
         return dataclasses.replace(
@@ -214,6 +255,17 @@ class PostedPolledInput:
             device_hats={
                 **snapshot.device_hats,
                 **{instance_id: tuple(hats) for instance_id, hats in self.device_hats.items()},
+            },
+            controller_axes={
+                **snapshot.controller_axes,
+                **{instance_id: tuple(axes) for instance_id, axes in self.controller_axes.items()},
+            },
+            controller_buttons={
+                **snapshot.controller_buttons,
+                **{
+                    instance_id: tuple(buttons)
+                    for instance_id, buttons in self.controller_buttons.items()
+                },
             },
         )
 
