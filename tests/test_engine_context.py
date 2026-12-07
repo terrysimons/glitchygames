@@ -77,6 +77,7 @@ from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
     INK_EXTENTS_SLOT,
     RESOLVED_FONT_PATHS_SLOT,
+    SYSTEM_FONT_FALLBACKS_SLOT,
     bundled_font_path,
     ink_extent_key,
     ink_extent_with_shaped_lines,
@@ -147,6 +148,7 @@ from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
+from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.input.test_input_state import snapshot_with
@@ -1150,6 +1152,32 @@ def check_resolved_font_paths(*, first: EngineContext, second: EngineContext) ->
     assert default_context().value(slot=RESOLVED_FONT_PATHS_SLOT) == default_entries
 
 
+def no_system_font(*_arguments: object, **_keywords: object) -> pygame.font.Font:
+    """Stand in for pygame.font.SysFont where it fails (a PyInstaller build).
+
+    Raises:
+        FileNotFoundError: Always, as SysFont does there.
+    """
+    message = 'no system font'
+    raise FileNotFoundError(message)
+
+
+def check_system_font_fallbacks(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context remembers its own failed system fonts, and the default context its own."""
+    default_entries = set(default_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(pygame.font, 'SysFont', no_system_font)
+        with first.active():
+            FontManager.pygame_font({'font_name': 'NoSuchFace', 'font_size': 13})
+
+    assert len(first.value(slot=SYSTEM_FONT_FALLBACKS_SLOT)) == 1
+    assert next(iter(first.value(slot=SYSTEM_FONT_FALLBACKS_SLOT))).startswith(
+        'pygame_NoSuchFace_13_'
+    )
+    assert second.value(slot=SYSTEM_FONT_FALLBACKS_SLOT) == set()
+    assert default_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT) == default_entries
+
+
 def check_shaped_fonts(*, first: EngineContext, second: EngineContext) -> None:
     """Each context opens its own shaped font for the same file, size and text (the default too)."""
     default_entries = dict(default_context().value(slot=SHAPED_FONTS_SLOT))
@@ -1455,6 +1483,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.events.base.shared_instances': check_shared_instances,
     'glitchygames.fonts.font_manager.options': check_font_options,
     'glitchygames.fonts.font_manager.resolved_paths': check_resolved_font_paths,
+    'glitchygames.fonts.font_manager.system_font_fallbacks': check_system_font_fallbacks,
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
     'glitchygames.sprites.bitmappy_sprite.singletons': check_singletons,
@@ -1593,3 +1622,14 @@ def test_two_contexts_hold_two_games_worth_of_state_without_leaking():
     assert frame_clock_seconds() == default_clock
     assert engine_random_seed() == default_seed
     assert current_input() is IDLE_INPUT
+
+
+def test_the_game_frames_one_test_counts_are_not_counted_in_the_next_test():
+    """The harness starts each test before any game frame (glitchygames.game_frames)."""
+    game_frame_clock().begin_frame(logic_scene=None)
+    assert game_frame_clock().game_frames_begun == 1
+
+    harness._reset_all_singleton_instances()
+
+    assert game_frame_clock().game_frames_begun == 0
+    assert game_frame_clock().shown_game_frame is None

@@ -56,7 +56,9 @@ from glitchygames.audio.live import (
     live_streams_holding_chunks,
     take_unreleased_live_stream_reports,
 )
+from glitchygames.audio.route import AUDIO_ROUTE_SLOT
 from glitchygames.audio.voices import release_channels
+from glitchygames.audio.waves import WAVE_REGISTRY_SLOT
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
     set_active_default_background_pattern,
@@ -79,8 +81,10 @@ from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
     INK_EXTENTS_SLOT,
     RESOLVED_FONT_PATHS_SLOT,
+    SYSTEM_FONT_FALLBACKS_SLOT,
 )
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
+from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
 from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
@@ -88,6 +92,7 @@ from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
 from glitchygames.lighting.pools import LIGHT_POOL_CACHE
 from glitchygames.performance.adaptive_clamping import PERFORMANCE_MANAGERS_SLOT
 from glitchygames.recording import reset_internal_post_tracking
+from glitchygames.render_target import RENDER_TARGET_SLOT
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
@@ -463,8 +468,17 @@ def _reset_all_singleton_instances():
     # Sound.play() raise "IndexError: invalid channel index" after another test restarted pygame
     # (tests/test_logging.py). No engine outlives a test here, so nothing needs to keep one
     release_channels()
+    # The default context is heard (glitchygames.audio.route) and has no registered waves
+    # (glitchygames.audio.waves): a test's silence or wave never reaches the next test
+    default_context().reset_value(slot=AUDIO_ROUTE_SLOT)
+    default_context().reset_value(slot=WAVE_REGISTRY_SLOT)
     # No engine is current until a test makes one (glitchygames.engine.game_engine)
     default_context().reset_value(slot=CURRENT_ENGINE_SLOT)
+    # ...no game frame has begun (glitchygames.game_frames), and the default context is outer:
+    # no render target or hosted start (glitchygames.render_target), or every later test would
+    # draw as an inner game
+    default_context().reset_value(slot=GAME_FRAME_CLOCK_SLOT)
+    default_context().reset_value(slot=RENDER_TARGET_SLOT)
     # ...and no feature flag has been asked for (glitchygames.feature_flags)
     default_context().reset_value(slot=FLAG_OPTIONS_SLOT)
     # A fresh performance manager each test (glitchygames.performance.adaptive_clamping)
@@ -479,6 +493,7 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=RESOLVED_FONT_PATHS_SLOT)
     default_context().reset_value(slot=SHAPED_FONTS_SLOT)
     default_context().reset_value(slot=INK_EXTENTS_SLOT)
+    default_context().reset_value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()

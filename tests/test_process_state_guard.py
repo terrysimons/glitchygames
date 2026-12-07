@@ -1332,7 +1332,8 @@ PROCESS_STATE: dict[str, dict[str, str]] = {
     },
     'fonts/font_manager.py': {
         'FontManager._font_cache': (
-            'R9: fonts by their settings, one cache per process (the owner, 2026-10-25).'
+            'R9: fonts by their settings and the file each was made from (a system font found '
+            'by name: settings only), one cache per process (the owner, 2026-10-25).'
         ),
         'FontManager.PYGAME_FONT_FILES': (
             'R9: the file each cached pygame.font font was loaded from, a fact of the font '

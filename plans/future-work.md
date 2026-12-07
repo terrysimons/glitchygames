@@ -2908,12 +2908,27 @@ sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, sc
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 
-- **Pre-existing bug, first on the next branch; needs a regression test proven to fail first,
-  then the fix:** the Vera-fallback branch of `pygame_font` / `get_font`
-  (`fonts/font_manager.py`, the Vera fallback near the `PYGAME_FONT_FILES` writes) is cached
-  under a settings-only key, while its file depends on the game's resolution of "vera": a game
-  whose catalog overrides `vera` could be served another game's Vera object (master decision 5's
-  class). Found in sub-plan 2's Task 6 review, not fixed there.
+- **Done (2026-12-06, fix/font-vera-fallback-cache-key):** the Vera fallback (a system font
+  SysFont cannot load) of `font`, `pygame_font` and `text_font` was cached under a settings-only
+  key while its file depends on the game's resolution of "vera", so a game whose catalog
+  overrides `vera` was served another game's Vera font (master decision 5's class; found in
+  sub-plan 2's Task 6 review). Now `font` and `pygame_font` share one loader
+  (`FontManager._cached_font`) that keys every font made from a file on that file
+  (`font_source_file`, which remembers a failed system font per context in
+  `SYSTEM_FONT_FALLBACKS_SLOT`), and `text_font` keys on its drawing font's file. Regression
+  tests and the class invariant: `tests/fonts/test_font_manager.py` (two games, every entry
+  point, both orders; every cache entry keyed on its font's file).
+- `FontManager.RENDER_CACHE` (`fonts/font_manager.py`, a class-level dict named in the R9 audit
+  row's guard docstring, `tests/test_shared_font_cache_guard.py`) is never read or written:
+  find why it exists (`git log -S RENDER_CACHE`), then remove it or give it its use. Found in
+  the Vera-fallback fix's sweep (2026-12-06); not removed there.
+- **Done (2026-12-06):** the seven engine slots the test harness did not reset. Four now
+  are (audio route, wave registry, game-frame clock, render target; each with a test that a
+  value one test leaves is gone in the next, proven to fail without the reset). Three stay
+  unreset, with their reasons in `HARNESS_RESET_EXEMPT_SLOTS`
+  (`tests/test_engine_context_source_guards.py`): live streams (the evidence the
+  end-of-test sound check reads and empties), inner channels and the private event queue
+  (never written in the default context).
 - Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
   draws those characters with another face, chosen by script (sub-plan 5, where the first faces
   for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.

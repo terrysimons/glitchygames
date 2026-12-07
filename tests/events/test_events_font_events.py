@@ -17,7 +17,7 @@ from glitchygames.events import (
     UnhandledEventError,
 )
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import bundled_font_path, font_cache_key
+from glitchygames.fonts.font_manager import font_cache_key, font_source_file
 from glitchygames.scenes import Scene
 from tests.harness import imported_engine_directory
 
@@ -328,20 +328,23 @@ class TestFontEvents:
             scene.font_events_received.clear()
 
 
-def cache_key(*, font_name: str, font_size: int) -> str:
-    """Return the freetype cache key of a font with the engine's default style.
+def cache_key(*, font_name: str, font_size: int, prefix: str = '') -> str:
+    """Return the cache key of a font with the engine's default style, as FontManager builds it.
 
     Args:
         font_name: The font's name.
         font_size: The font's size.
+        prefix: The font system's prefix (``''`` for freetype, ``'pygame_'`` for pygame.font).
 
     Returns:
-        The key (a pygame.font font's is this with a 'pygame_' prefix).
+        The key, on the file the font is made from in this context (``font_source_file``).
 
     """
     settings = FontManager.font_settings({'font_name': font_name, 'font_size': font_size})
     return font_cache_key(
-        prefix='', settings=settings, font_path=bundled_font_path(font_name=font_name)
+        prefix=prefix,
+        settings=settings,
+        font_path=font_source_file(prefix=prefix, settings=settings),
     )
 
 
@@ -373,7 +376,9 @@ class TestFontManagerCoverage:
         font = FontManager.get_font(font_system='freetype', font_config={'font_name': 'Vera'})
 
         assert isinstance(font, pygame.font.Font)
-        assert 'pygame_' + cache_key(font_name='Vera', font_size=14) in FontManager._font_cache
+        assert (
+            cache_key(font_name='Vera', font_size=14, prefix='pygame_') in FontManager._font_cache
+        )
 
     def test_font_manager_initialization(self):
         """Test FontManager initialization."""
@@ -439,7 +444,7 @@ class TestFontManagerCoverage:
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert result is system_font
         assert (
-            FontManager._font_cache['pygame_' + cache_key(font_name='arial', font_size=16)]
+            FontManager._font_cache[cache_key(font_name='arial', font_size=16, prefix='pygame_')]
             is system_font
         )
 
@@ -471,7 +476,9 @@ class TestFontManagerCoverage:
 
         system_font_lookup.assert_called_once_with('arial', 16, bold=False, italic=False)
         assert result is system_font
-        assert 'pygame_' + cache_key(font_name='arial', font_size=16) in FontManager._font_cache
+        assert (
+            cache_key(font_name='arial', font_size=16, prefix='pygame_') in FontManager._font_cache
+        )
 
     def test_args_method(self):
         """Test args class method."""

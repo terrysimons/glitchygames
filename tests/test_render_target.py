@@ -27,6 +27,7 @@ from glitchygames.render_target import (
 from glitchygames.scenes import SceneManager
 from glitchygames.sources import install_sources
 from glitchygames.sprites import Sprite
+from tests import harness
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -196,3 +197,15 @@ class TestAnInnerFrame:
 
         assert target.get_at((TARGET_SIZE[0] - 1, TARGET_SIZE[1] - 1)).a == OPAQUE
         flip.assert_not_called()
+
+
+def test_a_render_target_one_test_sets_never_makes_the_next_test_inner():
+    """The harness starts each test with the default context outer: no target, no hosted start."""
+    set_render_target(surface=pygame.Surface((4, 4)))
+    request_hosted_start()
+
+    harness._reset_all_singleton_instances()
+
+    assert render_target() is None
+    assert not is_inner_context()
+    assert not hosted_start_requested()
