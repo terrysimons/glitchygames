@@ -1244,10 +1244,10 @@ def check_fallback_answers(*, first: EngineContext, second: EngineContext) -> No
     default_entries = dict(default_context().value(slot=FALLBACK_ANSWERS_SLOT))
     face = unavailable_face()
     with first.active():
-        fallback_path(entry=face, game_package=None)
+        fallback_path(entry=face, game_package=None, reason='not on disk')
     assert second.value(slot=FALLBACK_ANSWERS_SLOT) == {}
     with second.active():
-        fallback_path(entry=face, game_package='standin_other_game')
+        fallback_path(entry=face, game_package='standin_other_game', reason='not on disk')
 
     assert set(first.value(slot=FALLBACK_ANSWERS_SLOT)) == {(UNAVAILABLE_FACE_ID, None)}
     assert set(second.value(slot=FALLBACK_ANSWERS_SLOT)) == {

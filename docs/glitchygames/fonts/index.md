@@ -104,8 +104,8 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   fallback`) until a press dismisses it, or, where no one can answer, the log and standard error
   say it; the game exits with `ExitCode.SERVICE_UNAVAILABLE`, so CI fails.
   `--missing-fonts fallback` starts the game, and the fallback chain (below) draws each missing
-  font, with one warning per font naming it and the face drawn in its place. The next launch
-  tries again.
+  font, with one warning per font naming it, why it is missing and the face drawn in its place.
+  The next launch tries again.
 - **It is presentation.** It runs before the game is built and before a requested recording
   starts, never in a replay, so a recording made after a loading screen is the same as one made
   with every font cached.
@@ -125,10 +125,13 @@ the order pixel, monospace, display, readable. The first answer wins:
 2. A readable face of the game's catalog or the engine's that is on disk and covers those
    scripts, the one covering the most scripts first.
 3. Unifont, when it is on disk (it arrives with the script fonts; until then this step passes).
-4. Vera, the one font every build carries.
+4. Vera, the one font every build carries; pygame's own font if Vera's file is damaged, as a
+   broken font file never stops a game.
 
-A face of another game's catalog never answers. Each answer is kept for the life of the game, and
-logged once at WARNING.
+A face of another game's catalog never answers. A game font that reuses an engine font's id and
+cannot be used is drawn with the engine's face of that id instead. Each answer is kept for the
+life of the game, and logged once at WARNING, saying why the face is missing (an ERROR when Vera
+is damaged too).
 
 ## A game's own fonts
 

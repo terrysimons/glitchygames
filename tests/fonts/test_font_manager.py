@@ -8,6 +8,7 @@ table (the fake_system_fonts fixture), so they never depend on the fonts this ma
 
 import argparse
 import contextlib
+import logging
 import shutil
 import sys
 import types
@@ -56,7 +57,7 @@ from glitchygames.fonts.font_manager import (
     render_label,
     render_line,
 )
-from glitchygames.fonts.resolver import resolve_font_file
+from glitchygames.fonts.resolver import missing_fonts, resolve_font_file
 from glitchygames.fonts.scripts import SCRIPT_RANGES
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
@@ -1778,7 +1779,7 @@ class TestGamePackageScope:
     @pytest.mark.usefixtures('game_scene')
     def test_a_games_lookup_is_memoized_apart_from_no_game(self, mocker):
         bundled_font_path(font_name='Vera')
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         bundled_font_path(font_name='Vera')
 
@@ -1959,7 +1960,7 @@ class TestResolvedPathMemo:
     """A name resolves once per engine context and game package; later lookups read the memo."""
 
     def test_a_second_lookup_in_the_same_context_does_not_resolve_again(self, mocker):
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         first = bundled_font_path(font_name='Vera')
         second = bundled_font_path(font_name='vera')
@@ -1973,7 +1974,7 @@ class TestResolvedPathMemo:
 
     def test_another_context_resolves_on_its_own(self, mocker):
         bundled_font_path(font_name='Vera')
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         with EngineContext(name='memo-other').active():
             bundled_font_path(font_name='Vera')
@@ -2046,7 +2047,7 @@ class TestABrokenEngineFont:
             folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
         )
         mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         with EngineContext(name='corrupt-noto-memo').active():
             for size in (14, 20):
@@ -2123,13 +2124,17 @@ def engine_catalog_without_press_start_2p_on_disk() -> FontCatalog:
     )
 
 
+CORRUPT_GAME_PACKAGE = 'standin_corrupt_face_game'
+CORRUPT_GAME_FACE_ID = 'standin-corrupt'
+
+
 class TestACatalogNameWithNoFile:
     """A catalog name whose face is not on disk is drawn by the fallback chain, never pygame's."""
 
     @pytest.mark.expected_log(
         'WARNING', 'game.fonts', "Font 'press-start-2p-regular' is unavailable", count=1
     )
-    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker):
+    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker, caplog):
         mocker.patch.object(
             resolver_module,
             'engine_catalog',
@@ -2155,10 +2160,71 @@ class TestACatalogNameWithNoFile:
         assert path == noto_file
         assert Path(freetype_font.path) == noto_file
         assert pygame_pixels(pygame_font) == pygame_pixels(pygame.font.Font(noto_file, 16))
+        # The one WARNING says why the face is missing (the resolver's reason, review M3)
+        (warning,) = [
+            record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING
+        ]
+        assert 'not on disk' in warning
 
     def test_a_name_in_no_catalog_is_still_a_system_font(self):
         with EngineContext(name='system-font-name').active():
             assert bundled_font_path(font_name=FAKE_SYSTEM_FONT_NAME) is None
+
+    @pytest.mark.expected_log('WARNING', 'game.fonts', f"Font '{CORRUPT_GAME_FACE_ID}'", count=1)
+    def test_a_corrupt_game_face_with_no_engine_face_of_its_id_gets_one_true_warning(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """Planned by the loader, then drawn: one WARNING, naming the damage and the face drawn.
+
+        Nothing claims the engine's face of that id draws it: the engine has none.
+        """
+        game = write_game_with_a_corrupt_face(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with (
+                EngineContext(name='corrupt-game-face').active(),
+                caplog.at_level(logging.INFO, logger='game.fonts'),
+            ):
+                run_engine_of(game=game)
+                planned = missing_fonts(
+                    font_ids=(CORRUPT_GAME_FACE_ID,), game_package=CORRUPT_GAME_PACKAGE
+                )
+                drawn_with = bundled_font_path(font_name=CORRUPT_GAME_FACE_ID)
+        finally:
+            sys.modules.pop(CORRUPT_GAME_PACKAGE, None)
+
+        assert planned == ()
+        assert drawn_with is not None
+        assert drawn_with.read_bytes() != (tmp_path / 'Corrupt.ttf').read_bytes()
+        (warning,) = [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno >= logging.WARNING and CORRUPT_GAME_FACE_ID in record.getMessage()
+        ]
+        assert 'SHA-256' in warning
+        assert 'drawn with' in warning
+        assert 'engine font of that name' not in warning
+
+
+def write_game_with_a_corrupt_face(*, folder: Path) -> type[Scene]:
+    """Write a stand-in game whose catalog's one face (an id the engine lacks) is altered.
+
+    Returns:
+        The game's scene class (module ``<package>.game``).
+    """
+    fonts_folder = folder / CORRUPT_GAME_PACKAGE / 'fonts'
+    fonts_folder.mkdir(parents=True)
+    (fonts_folder.parent / '__init__.py').write_text('', encoding='utf-8')
+    catalog_text = GAME_CATALOG_TEXT.replace('id = "vera"', f'id = "{CORRUPT_GAME_FACE_ID}"')
+    (fonts_folder / 'catalog.toml').write_text(catalog_text, encoding='utf-8')
+    (fonts_folder / 'COPYRIGHT.TXT').write_bytes(
+        (BUNDLED_FONT_DIRECTORY / 'COPYRIGHT.TXT').read_bytes()
+    )
+    altered = bytearray((BUNDLED_FONT_DIRECTORY / 'VeraBd.ttf').read_bytes())
+    altered[0] ^= 0xFF
+    (fonts_folder / 'VeraBd.ttf').write_bytes(bytes(altered))
+    (folder / 'Corrupt.ttf').write_bytes(bytes(altered))
+    return type('CorruptFaceGame', (Scene,), {'__module__': f'{CORRUPT_GAME_PACKAGE}.game'})
 
 
 ARABIC_WORD = 'سلام'

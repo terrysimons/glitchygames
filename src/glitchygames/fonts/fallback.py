@@ -23,22 +23,26 @@ Rules:
    c. Unifont (``UNIFONT_FONT_ID``, decision 4), whatever the scripts: it covers nearly all of
       them. The real Unifont arrives in sub-plan 5; until then no catalog lists it and this step
       passes (tests use a fixture entry).
-   d. Vera, the one bundled face (``vera``, the game's own where its catalog has one).
+   d. Vera, the one bundled face (``vera``, the game's own where its catalog has one). When
+      Vera's file cannot be used either (altered, unreadable), pygame's own font draws the face
+      (``pygame_default_font_path``): a broken font file never stops the game (the owner,
+      2026-12-05).
 
 3. The faces asked are the running game's catalog's and the engine's
    (``resolver.catalog_faces``): never another game's (master decision 5). A candidate that
    cannot be read (a bundled file that is missing or altered, a cache that cannot be read) is
-   passed over, logged at INFO; only the last step's Vera failing propagates, so
-   ``FontManager``'s ``bundled_font_path`` logs it and draws with pygame's own font.
+   passed over, logged at INFO. The chain never raises for a damaged file: step d ends in
+   pygame's own font.
 4. Answers are memoized per engine context (``FALLBACK_ANSWERS_SLOT``), keyed on the face's id
    and the game package: a face cached later does not change what a running game draws with,
    and another game in the same process (the Arcade) asks afresh.
-5. Each substitution is logged once per face per context, at WARNING, naming the face asked for
-   and the one used, when the answer is first made. It is the one WARNING a missing face gets
-   (decision 15, "each logged once"): the resolver notes a face not on disk at INFO, the font
-   download session logs its failures at INFO, and the loader, under ``--missing-fonts
-   fallback``, asks the chain at once (so the line is logged before the game starts) rather
-   than logging a line of its own.
+5. Each substitution is logged once per face per context, when the answer is first made, naming
+   the face asked for, why it is missing (the caller's reason: the resolver's, or the loader's
+   failed download) and the face used. It is the one WARNING a missing face gets (decision 15,
+   "each logged once"): the resolver notes its reasons at INFO, the font download session logs
+   its failures at INFO, and the loader, under ``--missing-fonts fallback``, asks the path that
+   draws (``FontManager``'s ``bundled_font_path``) at once, so the line is logged before the game
+   starts. When step d's Vera is damaged too, the line is an ERROR naming that damage instead.
 
 Per-run substitution in the renderer (a line holding a script the chosen face lacks) is decision
 2b, sub-plan 5 (``plans/future-work.md``); this chain answers for a whole face.
@@ -52,10 +56,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
+import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.fonts.font_cache import CorruptBundledFontError
 from glitchygames.fonts.resolver import available_path, catalog_faces, resolve_font_file
 
 if TYPE_CHECKING:
@@ -80,6 +86,8 @@ BOLD_WEIGHT: Final[int] = 700
 UNIFONT_FONT_ID: Final[str] = 'unifont'
 # Rule 2d
 VERA_FONT_ID: Final[str] = 'vera'
+# Rule 2d: the face id answered when Vera cannot be used either
+PYGAME_DEFAULT_FACE_ID: Final[str] = 'pygame-default'
 
 
 class FallbackStep(enum.StrEnum):
@@ -89,6 +97,7 @@ class FallbackStep(enum.StrEnum):
     CATALOG_FACE = 'catalog-face'
     UNIFONT = 'unifont'
     VERA = 'vera'
+    PYGAME_DEFAULT = 'pygame-default'
 
 
 class FallbackAnswer(BaseModel):
@@ -132,37 +141,62 @@ def role_of(*, entry: FontEntry) -> FontKind:
     raise ValueError(message)
 
 
-def fallback_path(*, entry: FontEntry, game_package: str | None) -> FallbackAnswer:
+def pygame_default_font_path() -> Path:
+    """Return the file of pygame's own default font, the last fallback when Vera cannot load.
+
+    Returns:
+        The file ``pygame.font.Font(None, size)`` loads, inside the pygame package.
+
+    """
+    return Path(pygame.__file__).parent / pygame.font.get_default_font()
+
+
+def fallback_path(*, entry: FontEntry, game_package: str | None, reason: str) -> FallbackAnswer:
     """Find the face that draws an unavailable face, remembered for this engine context.
 
     Args:
         entry: The unavailable face.
         game_package: The running game's top-level package, or None for the engine's faces only.
+        reason: Why the face is unavailable, for the one line (rule 5).
 
     Returns:
-        FallbackAnswer: The first answer of the chain (rule 2), logged once at WARNING when it
-            is first made in this context (rule 5).
+        FallbackAnswer: The first answer of the chain (rule 2), logged once when it is first
+            made in this context (rule 5): at WARNING, or at ERROR when Vera is damaged too.
     """
     answers = current_context().value(slot=FALLBACK_ANSWERS_SLOT)
     key = (entry.id, game_package)
     if key not in answers:
-        answer = _chain_answer(entry=entry, game_package=game_package)
-        log.warning(
-            'Font %r is unavailable: drawn with %r (the fallback chain answered at its %s step)',
-            entry.id,
-            answer.face_id,
-            answer.step.value,
-        )
+        answer, vera_damage = _chain_answer(entry=entry, game_package=game_package)
+        if vera_damage is None:
+            log.warning(
+                'Font %r is unavailable (%s): drawn with %r (the fallback chain answered at its '
+                '%s step)',
+                entry.id,
+                reason,
+                answer.face_id,
+                answer.step.value,
+            )
+        else:
+            log.error(
+                "Font %r is unavailable (%s): drawn with pygame's own font, as Vera, the fallback "
+                "chain's last face, cannot be used (%s)",
+                entry.id,
+                reason,
+                vera_damage,
+            )
         answers[key] = answer
     return answers[key]
 
 
-def fallback_for_name(*, font_name: str, game_package: str | None) -> FallbackAnswer | None:
+def fallback_for_name(
+    *, font_name: str, game_package: str | None, reason: str
+) -> FallbackAnswer | None:
     """Find the face that draws a catalog name whose face is unavailable.
 
     Args:
         font_name: The font id (case-insensitive).
         game_package: The running game's top-level package, or None.
+        reason: Why the face is unavailable, for the one line (rule 5).
 
     Returns:
         FallbackAnswer | None: ``fallback_path`` of the game's entry of that id, else the
@@ -177,7 +211,9 @@ def fallback_for_name(*, font_name: str, game_package: str | None) -> FallbackAn
         ),
         None,
     )
-    return None if entry is None else fallback_path(entry=entry, game_package=game_package)
+    if entry is None:
+        return None
+    return fallback_path(entry=entry, game_package=game_package, reason=reason)
 
 
 def _core_face_ids(*, entry: FontEntry) -> tuple[str, ...]:
@@ -227,11 +263,15 @@ def _first_on_disk(
     return None
 
 
-def _chain_answer(*, entry: FontEntry, game_package: str | None) -> FallbackAnswer:
+def _chain_answer(
+    *, entry: FontEntry, game_package: str | None
+) -> tuple[FallbackAnswer, str | None]:
     """Walk the chain (rule 2).
 
     Returns:
-        FallbackAnswer: The first step's answer; Vera when no other step answers.
+        tuple[FallbackAnswer, str | None]: The first step's answer (Vera when no other step
+            answers, pygame's own font when Vera cannot be used), and Vera's damage in that last
+            case, else None.
     """
     faces = catalog_faces(game_package=game_package)
 
@@ -265,18 +305,27 @@ def _chain_answer(*, entry: FontEntry, game_package: str | None) -> FallbackAnsw
     ):
         answer = _first_on_disk(candidates=candidates, step=step)
         if answer is not None:
-            return answer
-    vera = required(
-        resolve_font_file(font_name=VERA_FONT_ID, game_package=game_package),
-        what='the bundled Vera font file',
-    )
-    return FallbackAnswer(path=vera, face_id=VERA_FONT_ID, step=FallbackStep.VERA)
+            return answer, None
+    try:
+        vera = required(
+            resolve_font_file(font_name=VERA_FONT_ID, game_package=game_package),
+            what='the bundled Vera font file',
+        )
+    except (CorruptBundledFontError, OSError) as error:
+        pygame_font = FallbackAnswer(
+            path=pygame_default_font_path(),
+            face_id=PYGAME_DEFAULT_FACE_ID,
+            step=FallbackStep.PYGAME_DEFAULT,
+        )
+        return pygame_font, str(error)
+    return FallbackAnswer(path=vera, face_id=VERA_FONT_ID, step=FallbackStep.VERA), None
 
 
 __all__ = [
     'BOLD_WEIGHT',
     'CORE_FACE_FOR_ROLE',
     'FALLBACK_ANSWERS_SLOT',
+    'PYGAME_DEFAULT_FACE_ID',
     'ROLE_ORDER',
     'UNIFONT_FONT_ID',
     'VERA_FONT_ID',
@@ -284,5 +333,6 @@ __all__ = [
     'FallbackStep',
     'fallback_for_name',
     'fallback_path',
+    'pygame_default_font_path',
     'role_of',
 ]

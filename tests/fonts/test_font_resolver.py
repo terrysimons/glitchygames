@@ -93,6 +93,10 @@ def unavailable_notes(*, caplog: pytest.LogCaptureFixture, piece: str) -> list[i
     ]
 
 
+# The one WARNING of a game face the engine's face of that id stands in for
+GIVE_WAY_WORDS = "drawn with the engine's face of that id"
+
+
 def _engine_vera_path() -> Path:
     return ENGINE_FOLDER / 'bitstream_vera' / 'Vera.ttf'
 
@@ -207,7 +211,7 @@ def test_game_without_the_name_falls_to_the_engine(game_package: str):
     assert result == ENGINE_FOLDER / 'bitstream_vera' / 'VeraBd.ttf'
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'standin_game_', count=1)
+@pytest.mark.expected_log('WARNING', 'game.fonts', GIVE_WAY_WORDS, count=1)
 def test_altered_game_file_logs_once_and_falls_to_the_engine(tmp_path: Path, game_package: str):
     """A game file whose hash differs logs one warning and the engine's Vera is used."""
     _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
@@ -215,14 +219,14 @@ def test_altered_game_file_logs_once_and_falls_to_the_engine(tmp_path: Path, gam
     assert result == _engine_vera_path()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'vera', count=1)
+@pytest.mark.expected_log('WARNING', 'game.fonts', GIVE_WAY_WORDS, count=1)
 def test_game_file_missing_logs_once_and_falls_to_the_engine(tmp_path: Path, game_package: str):
     """A catalog naming a file that is not there: ensure_cached finds no path for any file."""
     _game_font_file(tmp_path=tmp_path, package=game_package).unlink()
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'failed', count=1)
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'font catalog cannot be read', count=1)
 def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, game_package: str):
     """A game catalog that is not valid TOML logs once and the engine answers."""
     catalog_file = _game_font_file(tmp_path=tmp_path, package=game_package).parent / 'catalog.toml'
@@ -230,10 +234,11 @@ def test_invalid_game_catalog_logs_once_and_falls_to_the_engine(tmp_path: Path, 
     assert resolve_font_file(font_name='vera', game_package=game_package) == _engine_vera_path()
 
 
+@pytest.mark.expected_log('WARNING', 'game.fonts', GIVE_WAY_WORDS, count=1)
 def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
     game_package: str, mocker: MockerFixture, caplog: pytest.LogCaptureFixture
 ):
-    """A game entry none of whose files gives a path (none cached or bundled) is noted once."""
+    """A game entry none of whose files gives a path: the engine's face draws, one WARNING."""
     engine_vera = _engine_vera_path()
     mocker.patch.object(
         resolver,
@@ -246,9 +251,7 @@ def test_game_entry_with_no_usable_file_logs_once_and_falls_to_the_engine(
     with caplog.at_level(logging.INFO, logger='game.fonts'):
         assert resolve_font_file(font_name='vera', game_package=game_package) == engine_vera
 
-    assert unavailable_notes(caplog=caplog, piece='none of its files has a usable path') == [
-        logging.INFO
-    ]
+    assert unavailable_notes(caplog=caplog, piece='not on disk') == [logging.INFO, logging.WARNING]
 
 
 def test_a_probe_failure_is_not_blamed_on_the_games_font(
@@ -515,6 +518,7 @@ def test_a_face_with_every_artifact_verified_resolves(mocker: MockerFixture, cac
     assert result.is_relative_to(cache_root)
 
 
+@pytest.mark.expected_log('WARNING', 'game.fonts', GIVE_WAY_WORDS, count=1)
 def test_a_game_face_with_a_missing_artifact_logs_once_and_the_engine_answers(
     game_package: str, mocker: MockerFixture, cache_root: Path, caplog: pytest.LogCaptureFixture
 ):
@@ -531,7 +535,11 @@ def test_a_game_face_with_a_missing_artifact_logs_once_and_the_engine_answers(
 
     assert result is not None
     assert result.read_bytes() == _engine_vera_path().read_bytes()
-    assert unavailable_notes(caplog=caplog, piece='artifact license-text') == [logging.INFO]
+    # Noted at INFO as found, then the one WARNING names it and the engine's face drawn
+    assert unavailable_notes(caplog=caplog, piece='artifact license-text') == [
+        logging.INFO,
+        logging.WARNING,
+    ]
 
 
 def test_missing_fonts_lists_a_face_with_no_copy_and_names_the_file_to_fetch(
@@ -696,11 +704,10 @@ def test_a_game_entry_with_a_copy_is_not_missing_even_if_the_engine_has_none(
     assert missing_fonts(font_ids=['vera'], game_package='any_game') == ()
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'SHA-256', count=1)
 def test_a_game_entry_that_fails_is_warned_and_still_planned(
     game_package: str, tmp_path: Path, cache_root: Path
 ):
-    """A game's altered bundled file is the game's warning; its remote file is planned."""
+    """A game's altered bundled file is noted (drawing warns once); its remote file is planned."""
     _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
     game = game_catalog(game_package=game_package)
     assert game is not None
@@ -716,11 +723,10 @@ def test_a_game_entry_that_fails_is_warned_and_still_planned(
     assert [request.entry for request in requests] == [entry]
 
 
-@pytest.mark.expected_log('WARNING', 'game.fonts', 'SHA-256', count=1)
 def test_a_failed_game_entry_with_nothing_to_fetch_leaves_the_engines_to_answer(
     game_package: str, tmp_path: Path, cache_root: Path
 ):
-    """A game's bundled-only entry that fails is warned about; the engine's bundled Vera is fine."""
+    """A game's bundled-only entry that fails is noted; the engine's bundled Vera is fine."""
     _game_font_file(tmp_path=tmp_path, package=game_package).write_bytes(b'not the font')
 
     assert missing_fonts(font_ids=['vera'], game_package=game_package) == ()

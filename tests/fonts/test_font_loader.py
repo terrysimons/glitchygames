@@ -12,21 +12,26 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import hashlib
 import importlib
+import importlib.resources
 import logging
 import os
 import shutil
 import sys
 import tomllib
-from typing import TYPE_CHECKING, Any
+import types
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 import pytest
 from pydantic import ValidationError
 
 from glitchygames.checks import required
-from glitchygames.engine_context import EngineContext
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import loader as loader_module
@@ -40,12 +45,16 @@ from glitchygames.fonts.catalog import (
     FontsourceSource,
     GithubSource,
     download_url,
+    engine_catalog,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
-from glitchygames.fonts.fallback import fallback_for_name
 from glitchygames.fonts.fetch import FetchFailure, font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, FONTS_FOLDER
-from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
+from glitchygames.fonts.font_manager import (
+    RESOLVED_FONT_PATHS_SLOT,
+    bundled_font_path,
+    pygame_default_font_path,
+)
 from glitchygames.fonts.loader import (
     CANCELLED_REASON,
     CONSENT_FILE_NAME,
@@ -77,7 +86,7 @@ from glitchygames.fonts.loading_screen import (
     core_font,
     wrapped,
 )
-from glitchygames.fonts.resolver import FontRequest, missing_fonts
+from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession, prepared_font_session
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.tracing import read_trace_result
@@ -85,11 +94,11 @@ from tests import demo_runs
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
-    from pathlib import Path
+    from collections.abc import Generator, Iterator, Sequence
 
     from pytest_mock import MockerFixture
 
+    from glitchygames.engine import GameEngine
     from glitchygames.fonts.loader import ConsentChoice
     from glitchygames.scenes import Scene
 
@@ -115,22 +124,67 @@ FETCH_ONLY_URL = download_url(source=FETCH_ONLY_SOURCE, file_format='ttf')
 FETCH_ONLY_TERMS = 'Free to use in games; redistribution forbidden'
 FETCH_ONLY_LICENSE_PAGE = 'https://example.com/standin-only/terms'
 # The fallback chain's one WARNING for the stand-in face (glitchygames/fonts/fallback.py)
-SUBSTITUTED_FETCHED_WORDS = f"Font '{FETCHED_ID}' is unavailable: drawn with"
+SUBSTITUTED_FETCHED_WORDS = f"Font '{FETCHED_ID}' is unavailable ("
 
 
-def warnings_naming(*, caplog: pytest.LogCaptureFixture, font_id: str) -> int:
-    """Count the WARNING-or-above records of the font loggers that name a face.
+# A pixel face of the engine (not a core face) the game's catalog reuses the id of
+ENGINE_ID_REUSED = 'silkscreen-regular'
+
+
+def warning_messages_naming(*, caplog: pytest.LogCaptureFixture, font_id: str) -> list[str]:
+    """List the WARNING-or-above messages of the font logger that name a face.
 
     Returns:
-        How many there are.
+        Their messages, in order.
     """
-    return sum(
-        1
+    return [
+        record.getMessage()
         for record in caplog.records
         if record.name == 'game.fonts'
         and record.levelno >= logging.WARNING
         and repr(font_id) in record.getMessage()
+    ]
+
+
+@contextlib.contextmanager
+def running_game(*, game: type[Scene]) -> Generator[None]:
+    """Run a fresh engine context whose engine's game is ``game``, as the engine's start does.
+
+    Only the engine's ``game`` is read by the font lookups (``current_game_package``).
+    """
+    with EngineContext(name='running-game').active():
+        stand_in_engine = cast('GameEngine', types.SimpleNamespace(game=game))
+        current_context().value(slot=CURRENT_ENGINE_SLOT).engine = stand_in_engine
+        yield
+
+
+def engine_catalog_with_only_an_altered_vera(*, folder: Path) -> FontCatalog:
+    """Make an engine catalog of Vera alone, its file's first byte flipped.
+
+    Returns:
+        FontCatalog: The catalog, beside a copy of Vera's folder.
+    """
+    shutil.copytree(ENGINE_CATALOG_PATH.parent / 'bitstream_vera', folder / 'bitstream_vera')
+    vera_file = folder / 'bitstream_vera' / 'Vera.ttf'
+    content = bytearray(vera_file.read_bytes())
+    content[0] ^= 0xFF
+    vera_file.write_bytes(bytes(content))
+    vera = required(engine_catalog().entry(font_id='vera'), what='Vera')
+    return FontCatalog(directory=folder, fonts=(vera,))
+
+
+def engine_id_reused_in_the_games_catalog(*, package: str) -> Path:
+    """Give the stand-in game's downloadable face an engine face's id.
+
+    Returns:
+        Path: The game's catalog file.
+    """
+    catalog_file = Path(str(importlib.resources.files(package).joinpath('fonts/catalog.toml')))
+    text = catalog_file.read_text(encoding='utf-8')
+    catalog_file.write_text(
+        text.replace(f'id = "{FETCHED_ID}"', f'id = "{ENGINE_ID_REUSED}"', 1), encoding='utf-8'
     )
+    return catalog_file
 
 
 def sha256_of(content: bytes) -> str:
@@ -1209,7 +1263,7 @@ class TestPrepareFonts:
     def test_a_failed_fetch_with_fallback_starts_logging_it_once(
         self, loading_game_package, hosts, caplog
     ):
-        """Decision 15's "each logged once": one WARNING names the face, the chain's."""
+        """Decision 15's "each logged once": one WARNING names the face, why, and what draws it."""
         hosts.jsdelivr_files.clear()
         screens = RecordedScreens()
         start = start_for(
@@ -1217,22 +1271,19 @@ class TestPrepareFonts:
         )
 
         with (
-            EngineContext(name='fallback-start').active(),
+            running_game(game=loading_game(package=loading_game_package)),
             caplog.at_level(logging.INFO, logger='game.fonts'),
         ):
             assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
-            # The game then draws the face: the chain's answer is remembered, not logged again
-            first = fallback_for_name(font_name=FETCHED_ID, game_package=loading_game_package)
-            again = fallback_for_name(font_name=FETCHED_ID, game_package=loading_game_package)
+            # The game then draws the face: the same path, its answer remembered, not logged again
+            drawn_with = bundled_font_path(font_name=FETCHED_ID)
 
         assert screens.reports == []
-        assert first is not None
-        assert again == first
-        assert warnings_naming(caplog=caplog, font_id=FETCHED_ID) == 1
-        assert any(
-            record.levelno == logging.INFO and '404' in record.getMessage()
-            for record in caplog.records
-        )
+        assert drawn_with is not None
+        (warning,) = warning_messages_naming(caplog=caplog, font_id=FETCHED_ID)
+        # M3: the reason the face is missing, the download's, is in the one line
+        assert FETCHED_URL in warning
+        assert 'HTTP 404' in warning
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_downloads_off_report_on_standard_error_when_no_one_can_answer(
@@ -1275,11 +1326,12 @@ class TestPrepareFonts:
             package=loading_game_package, fonts=(FETCHED_ID,), policy=MissingFontsPolicy.FALLBACK
         )
 
-        outcome = blocking_start(
-            start=start,
-            screens=RecordedScreens(),
-            events=ScriptedEvents(batches=([key_down(pygame.K_ESCAPE)],)),
-        )
+        with running_game(game=loading_game(package=loading_game_package)):
+            outcome = blocking_start(
+                start=start,
+                screens=RecordedScreens(),
+                events=ScriptedEvents(batches=([key_down(pygame.K_ESCAPE)],)),
+            )
 
         assert outcome is FontStartOutcome.START
 
@@ -1461,6 +1513,73 @@ class TestPrepareFonts:
         assert outcome is FontStartOutcome.START
         assert first_game.value(slot=RESOLVED_FONT_PATHS_SLOT) == {}
         assert second_answers == {memo_key: None}
+
+
+@pytest.mark.usefixtures('loading_game_package', 'cache_root')
+class TestPrepareFontsUnderFallback:
+    """``--missing-fonts fallback``: the loader warms the path that draws (review I1)."""
+
+    @pytest.mark.usefixtures('gate_open')
+    @pytest.mark.expected_log('ERROR', 'game.fonts', f"Font '{FETCHED_ID}' is unavailable", count=1)
+    def test_a_broken_vera_under_fallback_still_starts_the_game(
+        self, loading_game_package, hosts, mocker, tmp_path, caplog
+    ):
+        """A broken font file never stops the game (the owner, 2026-12-05).
+
+        The face fails to download, nothing on disk covers it, and Vera, the chain's last face,
+        is altered: the game starts, drawing it with pygame's own font, and one ERROR says so.
+        """
+        hosts.jsdelivr_files.clear()
+        mocker.patch(
+            'glitchygames.fonts.resolver.engine_catalog',
+            return_value=engine_catalog_with_only_an_altered_vera(folder=tmp_path / 'engine'),
+        )
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), policy=MissingFontsPolicy.FALLBACK
+        )
+
+        with (
+            running_game(game=loading_game(package=loading_game_package)),
+            caplog.at_level(logging.INFO, logger='game.fonts'),
+        ):
+            outcome = blocking_start(start=start, screens=RecordedScreens())
+            drawn_with = bundled_font_path(font_name=FETCHED_ID)
+
+        assert outcome is FontStartOutcome.START
+        assert drawn_with == pygame_default_font_path()
+        (message,) = warning_messages_naming(caplog=caplog, font_id=FETCHED_ID)
+        assert 'Vera' in message
+        assert 'HTTP 404' in message
+
+    @pytest.mark.usefixtures('gate_open')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f"Font '{ENGINE_ID_REUSED}' is unavailable", count=1
+    )
+    def test_a_game_face_reusing_an_engine_id_warns_naming_the_face_drawn(
+        self, loading_game_package, hosts, caplog
+    ):
+        """The game's own face of an engine id fails: the engine's face of that id draws it."""
+        hosts.jsdelivr_files.clear()
+        catalog_file = engine_id_reused_in_the_games_catalog(package=loading_game_package)
+        start = start_for(
+            package=loading_game_package,
+            fonts=(ENGINE_ID_REUSED,),
+            policy=MissingFontsPolicy.FALLBACK,
+        )
+
+        with (
+            running_game(game=loading_game(package=loading_game_package)),
+            caplog.at_level(logging.INFO, logger='game.fonts'),
+        ):
+            assert blocking_start(start=start, screens=RecordedScreens()) is FontStartOutcome.START
+            drawn_with = bundled_font_path(font_name=ENGINE_ID_REUSED)
+
+        engine_path = resolve_font_file(font_name=ENGINE_ID_REUSED, game_package=None)
+        assert catalog_file.is_file()
+        assert drawn_with == engine_path
+        (message,) = warning_messages_naming(caplog=caplog, font_id=ENGINE_ID_REUSED)
+        assert "the engine's face of that id" in message
+        assert 'HTTP 404' in message
 
 
 def test_the_blocking_start_refuses_a_step_that_suspends():

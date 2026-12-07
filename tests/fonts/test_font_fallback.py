@@ -52,7 +52,8 @@ ARABIC_FACE_ID: Final[str] = 'noto-sans-arabic-regular'
 UNIFONT_ID: Final[str] = 'unifont'
 GAME_WITH_ARABIC: Final[str] = 'standin_game_with_arabic'
 OTHER_GAME: Final[str] = 'standin_other_game'
-SUBSTITUTION_WORDS: Final[str] = 'is unavailable: drawn with'
+SUBSTITUTION_WORDS: Final[str] = 'drawn with'
+REASON: Final[str] = 'not on disk: no file of it is cached or bundled'
 
 
 def is_vera(*, path: Path) -> bool:
@@ -308,7 +309,7 @@ def test_an_unavailable_pixel_face_falls_to_press_start_2p_when_it_is_cached(cat
     """The pixel role's core face answers once it is in the font cache."""
     cached = catalogs.cache_engine_face(font_id='press-start-2p-regular')
 
-    answer = fallback_path(entry=PIXEL_FACE, game_package=None)
+    answer = fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=cached, face_id='press-start-2p-regular', step=FallbackStep.CORE_FACE
@@ -323,7 +324,7 @@ def test_an_unavailable_pixel_face_falls_to_vera_when_press_start_2p_is_not_cach
     """Nothing cached covers the face but the bundled Vera, so Vera draws it."""
     del catalogs
 
-    answer = fallback_path(entry=PIXEL_FACE, game_package=None)
+    answer = fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON)
 
     assert answer.face_id == 'vera'
     assert is_vera(path=answer.path)
@@ -350,7 +351,7 @@ def test_a_core_face_whose_license_artifact_is_missing_falls_through_like_a_miss
         )
     )
 
-    answer = fallback_path(entry=PIXEL_FACE, game_package=None)
+    answer = fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON)
 
     assert answer.face_id == 'vera'
     assert is_vera(path=answer.path)
@@ -366,7 +367,7 @@ def test_a_core_face_whose_bundled_file_is_absent_falls_through_to_vera(catalogs
     )
     catalogs.replace_engine_face(entry=press_start.model_copy(update={'files': (absent,)}))
 
-    answer = fallback_path(entry=PIXEL_FACE, game_package=None)
+    answer = fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON)
 
     assert answer.face_id == 'vera'
     assert is_vera(path=answer.path)
@@ -379,7 +380,7 @@ def test_a_bold_readable_latin_face_falls_to_noto_sans_bold(catalogs: Catalogs):
     catalogs.cache_engine_face(font_id='noto-sans-regular')
     bold = catalogs.cache_engine_face(font_id='noto-sans-bold')
 
-    answer = fallback_path(entry=BOLD_LATIN_FACE, game_package=None)
+    answer = fallback_path(entry=BOLD_LATIN_FACE, game_package=None, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=bold, face_id='noto-sans-bold', step=FallbackStep.CORE_FACE
@@ -394,7 +395,7 @@ def test_a_bold_face_takes_the_regular_core_face_when_the_bold_one_is_not_cached
     """The bold core face missing, the regular one of the same role answers."""
     regular = catalogs.cache_engine_face(font_id='noto-sans-regular')
 
-    answer = fallback_path(entry=BOLD_LATIN_FACE, game_package=None)
+    answer = fallback_path(entry=BOLD_LATIN_FACE, game_package=None, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=regular, face_id='noto-sans-regular', step=FallbackStep.CORE_FACE
@@ -408,7 +409,7 @@ def test_an_arabic_readable_face_falls_to_the_cached_arabic_catalog_face(catalog
     catalogs.cache_engine_face(font_id='noto-sans-regular')
     arabic = catalogs.cache_game_face(font_id=ARABIC_FACE_ID)
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=arabic, face_id=ARABIC_FACE_ID, step=FallbackStep.CATALOG_FACE
@@ -421,7 +422,7 @@ def test_an_arabic_readable_face_falls_to_vera_when_no_arabic_face_is_cached(cat
     """No face on disk covers Arabic and there is no Unifont: Vera, the last step."""
     catalogs.cache_engine_face(font_id='noto-sans-regular')
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC, reason=REASON)
 
     assert (answer.face_id, answer.step) == ('vera', FallbackStep.VERA)
     assert is_vera(path=answer.path)
@@ -440,7 +441,7 @@ def test_the_widest_covering_face_answers_first_and_catalog_order_breaks_a_tie(
     catalogs.cache_game_face(font_id=ARABIC_FACE_ID)
     wider = catalogs.cache_engine_face(font_id='standin-arabic-latin')
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=wider, face_id='standin-arabic-latin', step=FallbackStep.CATALOG_FACE
@@ -454,7 +455,7 @@ def test_a_display_face_with_devanagari_falls_to_noto_sans(catalogs: Catalogs):
     catalogs.cache_engine_face(font_id='russo-one-regular')
     noto = catalogs.cache_engine_face(font_id='noto-sans-regular')
 
-    answer = fallback_path(entry=DEVANAGARI_DISPLAY_FACE, game_package=None)
+    answer = fallback_path(entry=DEVANAGARI_DISPLAY_FACE, game_package=None, reason=REASON)
 
     assert answer == FallbackAnswer(
         path=noto, face_id='noto-sans-regular', step=FallbackStep.CORE_FACE
@@ -468,7 +469,7 @@ def test_a_cached_unifont_answers_before_vera(catalogs: Catalogs):
     catalogs.add_engine_face(entry=_unifont_fixture())
     unifont = catalogs.cache_engine_face(font_id=UNIFONT_ID)
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=None)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=None, reason=REASON)
 
     assert answer == FallbackAnswer(path=unifont, face_id=UNIFONT_ID, step=FallbackStep.UNIFONT)
 
@@ -479,7 +480,7 @@ def test_unifont_listed_but_not_cached_passes_to_vera(catalogs: Catalogs):
     """A Unifont entry not on disk is passed over, as today's catalog without one is."""
     catalogs.add_engine_face(entry=_unifont_fixture())
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=None)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=None, reason=REASON)
 
     assert answer.step is FallbackStep.VERA
 
@@ -490,8 +491,10 @@ def test_the_answer_never_names_a_face_of_another_games_catalog(catalogs: Catalo
     """The Arabic face is in one game's catalog and cached: another game never draws with it."""
     catalogs.cache_game_face(font_id=ARABIC_FACE_ID)
 
-    for_the_other_game = fallback_path(entry=ARABIC_FACE, game_package=OTHER_GAME)
-    for_the_owning_game = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC)
+    for_the_other_game = fallback_path(entry=ARABIC_FACE, game_package=OTHER_GAME, reason=REASON)
+    for_the_owning_game = fallback_path(
+        entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC, reason=REASON
+    )
 
     assert for_the_other_game.face_id == 'vera'
     assert for_the_owning_game.face_id == ARABIC_FACE_ID
@@ -508,9 +511,11 @@ def test_the_substitution_is_logged_once_per_face_per_context(
 
     with caplog.at_level(logging.WARNING, logger='game.fonts'):
         with first.active():
-            answers = [fallback_path(entry=PIXEL_FACE, game_package=None) for _ in range(3)]
+            answers = [
+                fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON) for _ in range(3)
+            ]
         with second.active():
-            answers.append(fallback_path(entry=PIXEL_FACE, game_package=None))
+            answers.append(fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON))
 
     assert len(set(answers)) == 1
     substitutions = [
@@ -519,7 +524,7 @@ def test_the_substitution_is_logged_once_per_face_per_context(
         if SUBSTITUTION_WORDS in record.getMessage()
     ]
     expected = (
-        "Font 'standin-pixel' is unavailable: drawn with 'press-start-2p-regular' "
+        f"Font 'standin-pixel' is unavailable ({REASON}): drawn with 'press-start-2p-regular' "
         '(the fallback chain answered at its core-face step)'
     )
     assert substitutions == [expected, expected]
@@ -530,10 +535,10 @@ def test_the_substitution_is_logged_once_per_face_per_context(
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'standin-pixel' is unavailable", count=1)
 def test_a_remembered_answer_stands_after_the_face_it_chose_is_cached(catalogs: Catalogs):
     """Answers are per context: a face cached later does not change what this game draws with."""
-    first = fallback_path(entry=PIXEL_FACE, game_package=None)
+    first = fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON)
     catalogs.cache_engine_face(font_id='press-start-2p-regular')
 
-    assert fallback_path(entry=PIXEL_FACE, game_package=None) == first
+    assert fallback_path(entry=PIXEL_FACE, game_package=None, reason=REASON) == first
 
 
 @pytest.mark.usefixtures('fresh_context')
@@ -545,17 +550,17 @@ def test_a_name_in_a_catalog_is_answered_by_the_chain_and_any_other_name_is_none
     catalogs.add_engine_face(entry=PIXEL_FACE)
     cached = catalogs.cache_engine_face(font_id='press-start-2p-regular')
 
-    answer = fallback_for_name(font_name='StandIn-Pixel', game_package=None)
+    answer = fallback_for_name(font_name='StandIn-Pixel', game_package=None, reason=REASON)
 
     assert answer is not None
     assert answer.path == cached
-    assert fallback_for_name(font_name='Times', game_package=None) is None
+    assert fallback_for_name(font_name='Times', game_package=None, reason=REASON) is None
 
 
 @pytest.mark.usefixtures('fresh_context')
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'standin-arabic' is unavailable", count=1)
 # Vera, the last step, is resolved as any name is: the broken catalog is warned about there
-@pytest.mark.expected_log('WARNING', 'game.fonts', "font 'vera' failed (not a catalog)", count=1)
+@pytest.mark.expected_log('WARNING', 'game.fonts', 'font catalog cannot be read: not a catalog')
 def test_a_games_catalog_that_cannot_be_read_offers_no_face(
     catalogs: Catalogs, mocker: MockerFixture
 ):
@@ -563,7 +568,7 @@ def test_a_games_catalog_that_cannot_be_read_offers_no_face(
     del catalogs
     mocker.patch.object(resolver, 'game_catalog', side_effect=ValueError('not a catalog'))
 
-    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC)
+    answer = fallback_path(entry=ARABIC_FACE, game_package=GAME_WITH_ARABIC, reason=REASON)
 
     assert answer.step is FallbackStep.VERA
     assert is_vera(path=answer.path)
