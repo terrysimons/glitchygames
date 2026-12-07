@@ -35,10 +35,21 @@ from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, FontFile, load_catal
 from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, FONTS_FOLDER, store_fetched
 from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
-from glitchygames.fonts.resolver import PINNED_FONTS_SLOT, FontRecord, resolve_font_file
+from glitchygames.fonts.resolver import (
+    PINNED_FONTS_SLOT,
+    CorruptBundledFontError,
+    FontRecord,
+    resolve_font_file,
+)
 from glitchygames.inner_game import InnerGame, InnerGameState
 from glitchygames.recording import FONTS_HEADER_FIELD
-from glitchygames.replay.driver import REBASELINE_REMEDY, font_record_refusal, recorded_fonts
+from glitchygames.replay.driver import (
+    REBASELINE_REMEDY,
+    ReplayRefusedError,
+    font_record_refusal,
+    pin_recorded_fonts,
+    recorded_fonts,
+)
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.tracing import TraceFormatError, read_trace_result
 from tests import demo_runs
@@ -66,6 +77,11 @@ VERA_SHA256 = (
 UNLISTED_SHA256 = '0' * 64
 # The rebaseline's one WARNING when it draws a pinned font with today's file (the owner, 2026-12-06)
 REDRAWN_WORDS = 'the rebaseline draws it with'
+# The rebaseline's one WARNING for a pin the game no longer declares: NEW's fonts are what it
+# declares, so the pin is not carried over
+DROPPED_WORDS = 'so NEW drops it'
+# A face no catalog holds at all (removed or renamed by a catalog upgrade)
+RETIRED_FONT_ID = 'retired-face'
 # The fallback chain's one WARNING for the stand-in face, when it is not on disk
 SUBSTITUTED_WORDS = f"Font '{FONT_ID}' is unavailable ("
 
@@ -504,7 +520,9 @@ class TestTheRefusalNamesTheFixForItsCause:
 class TestARebaselineResolvesAnUnobtainableFontAgain:
     """Under --rebaseline only a pin no catalog lists any more is drawn with today's file (owner).
 
-    A listed file or face that is only not on disk refuses the rebaseline, as a plain replay.
+    A listed file or face that is only not on disk refuses the rebaseline, as a plain replay, and
+    so does a declared font resolved afresh whose file is not on disk (no fallback face in NEW by
+    accident). A pin the game no longer declares is dropped, never resolved.
     """
 
     @staticmethod
@@ -546,9 +564,12 @@ class TestARebaselineResolvesAnUnobtainableFontAgain:
         exit_status = self.rebaseline(mocker, game=game, path=path, destination=destination)
 
         assert exit_status == ExitCode.SUCCESS
-        warning = next(
+        warnings = [
             record.getMessage() for record in caplog.records if REDRAWN_WORDS in record.getMessage()
-        )
+        ]
+        # One WARNING per redrawn font
+        assert len(warnings) == 1
+        warning = warnings[0]
         assert repr(FONT_ID) in warning
         assert UNLISTED_SHA256[:16] in warning
         assert hebrew_fixture_file().sha256[:16] in warning
@@ -579,13 +600,156 @@ class TestARebaselineResolvesAnUnobtainableFontAgain:
         exit_status = self.rebaseline(mocker, game=game, path=path, destination=destination)
 
         assert exit_status == ExitCode.SUCCESS
-        warning = next(
+        warnings = [
             record.getMessage() for record in caplog.records if REDRAWN_WORDS in record.getMessage()
-        )
+        ]
+        assert len(warnings) == 1
+        warning = warnings[0]
         assert "the fallback face 'retired-face'" in warning
         assert hebrew_fixture_file().sha256[:16] in warning
         new_header = read_trace_result(path=destination).trace
         assert font_entry(header=new_header)['sha256'] == hebrew_fixture_file().sha256
+
+    @staticmethod
+    def refusal_of_rebaseline(
+        mocker: MockerFixture,
+        caplog: pytest.LogCaptureFixture,
+        *,
+        game: type[Scene],
+        path: Path,
+        destination: Path,
+    ) -> str:
+        """Rebaseline a recording the engine refuses, before any frame.
+
+        Returns:
+            The refusal (the engine's ``Cannot replay`` line), after checking the exit status.
+        """
+        with (
+            caplog.at_level(logging.ERROR, logger='game.engine'),
+            pytest.raises(SystemExit) as exit_information,
+        ):
+            build_engine(
+                mocker,
+                game=game,
+                extra_arguments=(
+                    '--replay-trace',
+                    str(path),
+                    '--rebaseline',
+                    str(destination),
+                    '--headless',
+                ),
+            )
+        assert exit_information.value.code == ExitCode.UNUSABLE_INPUT
+        return next(
+            record.getMessage()
+            for record in caplog.records
+            if 'Cannot replay' in record.getMessage()
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+    def test_an_unlisted_file_whose_new_file_is_not_on_disk_refuses_naming_the_fill(
+        self, game_package, cache_root, tmp_path, mocker, caplog
+    ):
+        """Today's answer must be a file: NEW never pins a fallback face by accident (N2)."""
+        path = tmp_path / 'golden.jsonl.gz'
+        game = game_package.FontReplayGame
+        cache_the_font(root=cache_root)
+        record(mocker, game=game, path=path)
+        pin_an_unlisted_file(path=path)
+        # A catalog bump of a download-only face, rebaselined before font-cache-fill
+        shutil.rmtree(cache_root)
+        destination = tmp_path / 'rebaselined.jsonl.gz'
+
+        refusal = self.refusal_of_rebaseline(
+            mocker, caplog, game=game, path=path, destination=destination
+        )
+
+        assert repr(FONT_ID) in refusal
+        assert 'font-cache-fill' in refusal
+        assert REBASELINE_REMEDY not in refusal
+        assert not destination.exists()
+        assert not any(REDRAWN_WORDS in record.getMessage() for record in caplog.records)
+
+    @pytest.mark.usefixtures('game_package', 'cache_root')
+    def test_a_declared_font_whose_file_cannot_be_used_refuses_naming_the_fill(self, mocker):
+        """An altered or unreadable file today would draw a fallback into NEW, so it refuses."""
+        mocker.patch(
+            'glitchygames.replay.driver.resolve_font',
+            side_effect=CorruptBundledFontError('stand-in: altered bundled file'),
+        )
+
+        with pytest.raises(ReplayRefusedError) as refusal:
+            pin_recorded_fonts(
+                header={}, game_package=PACKAGE_NAME, game_font_ids=('vera',), is_rebaseline=True
+            )
+
+        assert "'vera'" in str(refusal.value)
+        assert 'font-cache-fill' in str(refusal.value)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+    def test_a_fallback_face_not_on_disk_still_refuses_naming_the_fill(
+        self, game_package, cache_root, tmp_path, mocker, caplog
+    ):
+        """A recorded fallback face a catalog lists can be had (font-cache-fill), so it refuses."""
+        path = tmp_path / 'golden.jsonl.gz'
+        game = game_package.FontReplayGame
+        cache_the_font(root=cache_root)
+        record(mocker, game=game, path=path)
+
+        def vera_fell_to_the_stand_in(trace: dict[str, Any]) -> None:
+            entry = next(entry for entry in trace[FONTS_HEADER_FIELD] if entry['font_id'] == 'vera')
+            entry['sha256'], entry['fallback_id'] = None, FONT_ID
+
+        rewrite_recording(recording_path=path, change=vera_fell_to_the_stand_in)
+        shutil.rmtree(cache_root)
+        destination = tmp_path / 'rebaselined.jsonl.gz'
+
+        refusal = self.refusal_of_rebaseline(
+            mocker, caplog, game=game, path=path, destination=destination
+        )
+
+        assert "'vera'" in refusal
+        assert 'font-cache-fill' in refusal
+        assert REBASELINE_REMEDY not in refusal
+        assert not destination.exists()
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('WARNING', 'game.replay', DROPPED_WORDS)
+    def test_a_pin_no_catalog_holds_that_the_game_no_longer_declares_is_dropped(
+        self, game_package, cache_root, tmp_path, mocker, caplog
+    ):
+        """A face a catalog upgrade removed, that the game stopped declaring: no crash (N1)."""
+        path = tmp_path / 'golden.jsonl.gz'
+        game = game_package.FontReplayGame
+        cache_the_font(root=cache_root)
+        record(mocker, game=game, path=path)
+
+        def pin_a_retired_face(trace: dict[str, Any]) -> None:
+            trace[FONTS_HEADER_FIELD].append({
+                'font_id': RETIRED_FONT_ID,
+                'sha256': UNLISTED_SHA256,
+                'fallback_id': None,
+            })
+
+        rewrite_recording(recording_path=path, change=pin_a_retired_face)
+        destination = tmp_path / 'rebaselined.jsonl.gz'
+
+        exit_status = self.rebaseline(mocker, game=game, path=path, destination=destination)
+
+        assert exit_status == ExitCode.SUCCESS
+        warnings = [
+            record.getMessage() for record in caplog.records if DROPPED_WORDS in record.getMessage()
+        ]
+        assert len(warnings) == 1
+        warning = warnings[0]
+        assert repr(RETIRED_FONT_ID) in warning
+        assert UNLISTED_SHA256[:16] in warning
+        assert 'no catalog' in warning
+        assert not any(REDRAWN_WORDS in record.getMessage() for record in caplog.records)
+        new_header = read_trace_result(path=destination).trace
+        assert RETIRED_FONT_ID not in {entry['font_id'] for entry in new_header[FONTS_HEADER_FIELD]}
 
     @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
