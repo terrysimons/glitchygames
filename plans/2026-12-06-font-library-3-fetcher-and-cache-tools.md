@@ -125,7 +125,7 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    and the host it comes from, kept so it downloads once; and, under the list, that without them
    the game's text uses a substitute font, with the total size when several are listed. Each
    catalog entry gains `designer` and `description` (Task 14: the catalog tool fills them, the
-   designer from the copyright line, the description reviewed by hand). No sample of the face is
+   designer the people the font's own designer record (name table nameID 9) names, else its README, never the copyright holder (the owner, 2026-12-07), the description reviewed by hand). No sample of the face is
    drawn (it cannot be before the download).
 
 ## Rulings (the designer's, written into the master plan by Task 15)
@@ -713,7 +713,7 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   AUTHORS, FONTLOG, the copyright line from the font's name table), pins and commits them under
   `fonts/licenses/<family-slug>/`, and **refuses to write an entry** that lacks a required
   artifact, naming it, unless `--artifact` supplies it; **`designer` and `description`**
-  (decision 16): `designer` taken from the copyright line (`--designer` overrides), `description`
+  (decision 16): `designer` taken from the font's designer record, nameID 9, else its README, never the copyright holder (the owner, 2026-12-07; `--designer` overrides), `description`
   from `--description`, required for a new entry; existing entries get both in this task, the
   descriptions shown to the owner for review)
 - Modify: `src/glitchygames/fonts/catalog.py` (`FontEntry.designer: str`, `description: str`,
