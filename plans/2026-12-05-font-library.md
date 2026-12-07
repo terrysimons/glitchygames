@@ -85,10 +85,12 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    game's fonts, with small 2D pixel-art vignettes from our own games, in the spirit of the
    loading screens of Breath of the Wild and Tears of the Kingdom (a living scene while you wait),
    not a copy of their look (the owner, 2026-12-05).
-10. **Offline before a first download: boxes are accepted** (the owner, 2026-12-05). A script the
-   core lacks shows boxes until a launch with network fetches its font; the loading screen says
-   fonts are loading and the fetch is tried. No offline fallback font for every script is bundled;
-   revisit if it becomes a problem.
+10. **A missing font is an error unless overridden** (the owner, 2026-12-06, replacing "offline,
+   boxes are accepted" of 2026-12-05): a declared font not on disk after the loader stops the game
+   with a message naming it and the fixes, and an error exit code, so CI fails; `--missing-fonts
+   fallback` lets a player play anyway with the fallback chain's faces. A replay never downloads
+   and refuses when a recorded font is missing. No offline fallback font for every script is
+   bundled (sub-plan 3, decision 15).
 
 ## Approaches considered
 
@@ -262,9 +264,9 @@ Probed once per process from the running build, never assumed from the platform 
   presentation (never recorded, never in a replay; downloads are off there anyway), and a fetch
   never blocks a frame (each loader frame steps the download session for a few milliseconds
   between event pumps; the game stays single-threaded).
-- When a fetch fails (offline, a host down, a hash mismatch), the screen says which fonts could
-  not be fetched, briefly, and the game starts with the fallback chain; the next launch tries
-  again.
+- When a fetch fails (offline, a host down, a hash mismatch), the screen names each font, why,
+  and the fixes, and the game exits with an error code (decision 10); with `--missing-fonts
+  fallback` it starts with the fallback chain instead. The next launch tries again.
 - With every declared font already cached, there is no loading screen: the game starts at once.
 - The loading screen is one game class run by the wrapper: it owns the loader logic (driving
   the fetcher, its progress, its failures; sub-plan 3) and, later, its vignettes (sub-plan 8). The
@@ -409,7 +411,7 @@ Each gets its own implementation plan, linking back here; ordered by what they u
   the spinner turns while no byte arrives and stops once the bar moves.
 - A live game with an uncached declared font shows the loading screen, then starts; with every
   font cached it starts with no loading screen; a failed fetch is named on the screen and the
-  game still starts.
+  game exits with an error, or starts with the fallback chain under `--missing-fonts fallback`.
 
 ## Risks and open points
 

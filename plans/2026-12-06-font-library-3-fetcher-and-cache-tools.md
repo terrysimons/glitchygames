@@ -44,8 +44,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
 
 1. **No ad hoc wait in the power-on.** The wrapper game's loading screen waits on the downloads.
    Its core moves here from sub-plan 8: the loader logic in `GameHost`, a simple loading screen
-   with a progress line, events pumped every frame, the game started when the downloads finish or
-   fail (the fallback chain then, logged). A game whose declared fonts are all cached starts at
+   with a progress line, events pumped every frame, the game started when the downloads finish.
+   When a declared font is still missing, decision 15 decides: an error by default, the fallback
+   chain only with `--missing-fonts fallback`. A game whose declared fonts are all cached starts at
    once with no loading screen. Sub-plan 8 keeps the animated pixel-art vignettes and polish.
 2. **Fallback chain:** (a) "this face is unavailable, which face replaces it?", keyed on the
    unavailable face's kinds and scripts, now; (b) per-run substitution in the renderer (a line
@@ -94,6 +95,19 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    the catalog's pins, so it downloads only when the catalog changes; the tests read the filled
    cache and still run with `GLITCHYGAMES_FONT_DOWNLOADS=never`, so no game or test opens a
    connection (Task 18). No font file is committed as a test fixture.
+15. **A missing font is an error unless the player overrides it** (the owner, 2026-12-06): the
+   option `--missing-fonts` takes `error` (the default) or `fallback`. With `error`, a declared
+   font that is not on disk after the loader (no connection, a failed download, Esc during loading,
+   downloads off) stops the game before its first frame: the loading screen (or, headless, the log
+   and standard error) names each font, why, and the fixes (connect and relaunch, `<game>
+   --font-cache-fill`, or `--missing-fonts fallback`), and the game exits with an error code, so CI
+   fails. With `fallback`, the game starts and the fallback chain (Task 10) draws the missing faces,
+   each logged once. "I want that to be a flag you'd have to override, so by default if a font is
+   missing the user knows, and CI fails, but people can still play the game if they provide the
+   flag override." A replay never downloads: a recorded font file not on disk refuses it with
+   `ExitCode.UNUSABLE_INPUT`, naming `font-cache-fill` (Task 11). Per-run substitution for a script
+   the chosen face lacks (2b, sub-plan 5) is not a missing font and is not governed by this option
+   (the designer's call, to confirm with the owner when sub-plan 5 is planned).
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -120,8 +134,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
   fonts and downloads are allowed, and it is presentation (never recorded, never in a replay).
   The deadline is no longer ad hoc: the loader ends when the session is done (every request
   stored or failed); each source has its own timeout inside httpx2, so no request can stall it
-  longer than its timeouts, and Esc or closing the window during loading starts the game with the
-  fallback chain (closing the window quits as it always does).
+  longer than its timeouts. Esc during loading cancels the downloads; what follows is decision
+  15's (an error by default, the fallback chain with `--missing-fonts fallback`). Closing the
+  window quits as it always does.
 - **Only declared fonts are fetched, only at start**: `FONTS` plus the `--font-name` value. A
   font first asked for mid-game is never fetched then: it resolves or falls back (master: never
   mid-frame).
@@ -213,8 +228,9 @@ and where it names them an authors or FONTLOG file. The rule:
 ## Review Focus
 
 1. A host answering slowly: no loader frame is longer than its step budget plus one socket
-   read, the window answers events throughout, and the game starts with fallbacks when the
-   session fails (Tasks 8 and 9).
+   read, the window answers events throughout, and when the session fails the game exits with
+   the missing-fonts error, or starts with fallbacks under `--missing-fonts fallback` (Tasks 8
+   and 9).
 2. A tampered download (one byte changed, a swapped zip, a zip member larger than its `bytes`):
    discarded, the next source tried, nothing written to the cache (Task 5).
 3. A test, a replay, `--headless` or `--no-font-downloads`: no connection is opened (Task 3).
@@ -486,11 +502,15 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   (frozen: `completed: bool`, `skipped: bool`, `unavailable: tuple[FetchFailure, ...]`); the loop
   per frame: pump events, step the session for a small budget, draw the progress line
   ("Loading fonts: 2 of 5, 41 KB of 120 KB", a note while `waiting`), present; ends when the
-  session is done or the user presses Esc (the game then starts with the fallback chain);
+  session is done or the user presses Esc (cancel; then decision 15 decides);
   `loading_screen_needed(*, requests) -> bool` (false for an empty plan, downloads off, or a
-  disabled cache). On failure the screen names the fonts that could not be fetched for one second
-  of frames at most, then the game starts and the failures are logged (the fallback chain
-  answers); the next launch tries again.
+  disabled cache). After the loader, `missing_fonts_outcome(*, unavailable, policy)` applies
+  decision 15: with `error` the screen names each missing font, its reason and the three fixes
+  until the player dismisses it (headless: the same text on standard error), and the game exits
+  with the engine's "unavailable" exit code (`os.EX_UNAVAILABLE`, today `ExitCode.SERVICE_UNAVAILABLE`:
+  widen its name and description if it reads as AI-only, never a bare number); with `fallback`
+  the game starts and the failures are logged once (the chain answers). The next launch tries
+  again. `--missing-fonts` is a game option documented in `docs/architecture/argument_system.md`.
 - **The consent prompt for fetch-only faces** (the owner, 2026-12-06: decision 10). A face whose
   catalog entry is fetch-only (its license forbids our redistributing it; Aonchló in sub-plan 5)
   is never downloaded without the player's yes. When the plan holds one, the loading screen first
@@ -519,9 +539,12 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   fonts cached: no loader, no screen, the game starts at once and nothing is drawn; a missing font
   shows the screen and its line follows the progress (bytes and fonts done), ends full when done,
   then the game starts; events are pumped every loader frame (a quit event during loading quits as
-  it always does; Esc starts the game with the fallbacks and the unfinished downloads leave
-  nothing in the cache); a failed fetch names the font on the screen, logs the reasons once, and
-  the game still starts with the fallback chain's face; downloads off (variable, replay,
+  it always does; Esc cancels and the unfinished downloads leave nothing in the cache); a failed
+  fetch with the default `--missing-fonts error` names the font, its reason and the fixes, and the
+  game exits with the unavailable code before its first frame (headless too, on standard error);
+  the same with `--missing-fonts fallback` starts the game with the fallback chain's face, logged
+  once; Esc then behaves the same way under each value; a missing font with downloads off
+  (variable, `--no-font-downloads`) is the same error; downloads off (variable, replay,
   `--headless`, flag): no screen and no connection; the async path (`run_async`) awaits ticks
   instead of blocking; two engine contexts in one process (the Arcade): one's loader never answers
   for the other; the recording of a run made after a loading screen is the same as one made with
