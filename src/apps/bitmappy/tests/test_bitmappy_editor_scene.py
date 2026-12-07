@@ -127,7 +127,7 @@ def _setup_canvas(editor, mocker):
     mock_frame_1.duration = 0.5
 
     editor.canvas.animated_sprite = mocker.Mock()
-    editor.canvas.animated_sprite._animations = {
+    editor.canvas.animated_sprite.animation_data = {
         'default': [mock_frame_0, mock_frame_1],
     }
     editor.canvas.animated_sprite._animation_order = ['default']
@@ -458,7 +458,7 @@ class TestHandleFilmStripDragScroll:
         mock_editor.is_dragging_film_strips = True
         mock_editor.film_strip_drag_start_y = 100
         mock_editor.film_strip_drag_start_offset = 0
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'anim1': [mocker.Mock()],
             'anim2': [mocker.Mock()],
             'anim3': [mocker.Mock()],
@@ -488,7 +488,7 @@ class TestSelectInitialFilmStrip:
         """Selects the first animation and frame 0."""
         mock_strip = mocker.Mock()
         mock_editor.film_strips = {'walk': mock_strip}
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'walk': [mocker.Mock()],
         }
         mock_editor.film_strip_coordinator._select_initial_film_strip()
@@ -500,7 +500,7 @@ class TestSelectInitialFilmStrip:
         """Marks all film strip widgets as dirty after selection."""
         mock_strip = mocker.Mock()
         mock_editor.film_strips = {'idle': mock_strip}
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'idle': [mocker.Mock()],
         }
         mock_editor.film_strip_coordinator._select_initial_film_strip()
@@ -538,7 +538,7 @@ class TestUpdateFilmStripVisibility:
 
         mock_editor.film_strips = {'a': strip1, 'b': strip2, 'c': strip3}
         mock_editor.film_strip_sprites = {'a': sprite1, 'b': sprite2, 'c': sprite3}
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
             'c': [mocker.Mock()],
@@ -563,7 +563,7 @@ class TestNavigateFrame:
     def test_animation_with_no_frames_does_nothing(self, mock_editor):
         """An animation with no frames has nowhere to go."""
         mock_editor.canvas.current_animation = 'empty'
-        mock_editor.canvas.animated_sprite._animations = {'empty': []}
+        mock_editor.canvas.animated_sprite.animation_data = {'empty': []}
         mock_editor.selected_frame = 0
         mock_editor.film_strip_coordinator._navigate_frame(1)
         assert mock_editor.selected_frame == 0
@@ -634,7 +634,7 @@ class TestScrollFilmStrips:
     def test_scroll_down_increases_offset(self, mock_editor, mocker):
         """Scrolling down increases offset."""
         mock_editor.film_strip_scroll_offset = 0
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
             'c': [mocker.Mock()],
@@ -647,7 +647,7 @@ class TestScrollFilmStrips:
     def test_scroll_down_stops_at_max(self, mock_editor, mocker):
         """Scrolling down does not exceed max scroll."""
         mock_editor.film_strip_scroll_offset = 1
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
             'c': [mocker.Mock()],
@@ -674,7 +674,7 @@ class TestSelectVisibleFilmStrips:
         """Selects the first visible strip based on scroll offset."""
         mock_strip = mocker.Mock()
         mock_editor.film_strips = {'a': mocker.Mock(), 'b': mock_strip}
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
         }
@@ -693,7 +693,7 @@ class TestSelectVisibleFilmStrips:
         mock_strip_a = mocker.Mock()
         mock_strip_b = mocker.Mock()
         mock_editor.film_strips = {'a': mock_strip_a, 'b': mock_strip_b}
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
         }
@@ -786,7 +786,7 @@ class TestScrollToCurrentAnimation:
     def test_animation_missing_from_the_sprite(self, mock_editor):
         """Does nothing when the canvas's animation is not one of the sprite's."""
         mock_editor.canvas.current_animation = 'missing'
-        mock_editor.canvas.animated_sprite._animations = {'a': []}
+        mock_editor.canvas.animated_sprite.animation_data = {'a': []}
         mock_editor.film_strip_scroll_offset = 1
         mock_editor.film_strip_coordinator.scroll_to_current_animation()
         assert mock_editor.film_strip_scroll_offset == 1
@@ -798,7 +798,7 @@ class TestScrollToCurrentAnimation:
 
     def test_scrolls_up_when_above_visible(self, mock_editor, mocker):
         """Scrolls up when animation is above visible area."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
             'c': [mocker.Mock()],
@@ -814,7 +814,7 @@ class TestScrollToCurrentAnimation:
 
     def test_scrolls_down_when_below_visible(self, mock_editor, mocker):
         """Scrolls down when animation is below visible area."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
             'c': [mocker.Mock()],
@@ -830,7 +830,7 @@ class TestScrollToCurrentAnimation:
 
     def test_no_scroll_when_visible(self, mock_editor, mocker):
         """Does not scroll when animation is already visible."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'a': [mocker.Mock()],
             'b': [mocker.Mock()],
         }
@@ -956,7 +956,7 @@ class TestSynchronizeCanvasState:
     def test_current_animation_missing_switches_to_first(self, mock_editor, mocker):
         """Switches to first animation when current one is missing."""
         mock_editor.canvas.current_animation = 'deleted_anim'
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'walk': [mocker.Mock()],
         }
         mock_editor._synchronize_canvas_state_after_undo()
@@ -971,7 +971,7 @@ class TestSynchronizeCanvasState:
         """Adjusts frame index when it's out of bounds."""
         mock_editor.canvas.current_animation = 'default'
         mock_editor.canvas.current_frame = 5
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock(), mocker.Mock()],
         }
         mocker.patch.object(mock_editor.film_strip_coordinator, 'update_film_strips_for_frame')
@@ -982,7 +982,7 @@ class TestSynchronizeCanvasState:
         """Forces redraw when canvas state is valid."""
         mock_editor.canvas.current_animation = 'default'
         mock_editor.canvas.current_frame = 0
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock(), mocker.Mock()],
         }
         update_film_strips = mocker.patch.object(
@@ -1040,7 +1040,7 @@ class TestHandleCopyPasteFrame:
         mock_frame.get_pixel_data.return_value = [(100, 50, 25)] * 1024
         mock_frame.get_size.return_value = (32, 32)
         mock_frame.duration = 0.5
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mock_frame],
         }
         mock_editor.selected_frame = 0
@@ -1071,7 +1071,7 @@ class TestHandleCopyPasteFrame:
         }
         mock_frame = mocker.Mock()
         mock_frame.get_size.return_value = (32, 32)
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mock_frame],
         }
         mock_editor._frame_operations.handle_paste_frame()
@@ -1349,14 +1349,14 @@ class TestAnimationRename:
         mock_strip = mocker.Mock()
         mock_strip.current_animation = 'old_name'
         mock_strip.animated_sprite = mocker.Mock()
-        mock_strip.animated_sprite._animations = {'old_name': [mocker.Mock()]}
+        mock_strip.animated_sprite.animation_data = {'old_name': [mocker.Mock()]}
         mock_strip.animated_sprite._animation_order = ['old_name']
         mock_strip.animated_sprite.frame_manager = mocker.Mock()
         mock_strip.animated_sprite.frame_manager.current_animation = 'old_name'
 
         mock_editor.film_strips = {'old_name': mock_strip}
         mock_editor.film_strip_sprites = {'old_name': mocker.Mock()}
-        mock_editor.canvas.animated_sprite._animations = {'old_name': [mocker.Mock()]}
+        mock_editor.canvas.animated_sprite.animation_data = {'old_name': [mocker.Mock()]}
         mock_editor.canvas.animated_sprite._animation_order = ['old_name']
         mock_editor.selected_animation = 'old_name'
 
@@ -1385,7 +1385,7 @@ class TestAnimationRename:
     )
     def test_rename_nonexistent_animation(self, mock_editor, mocker):
         """Warns when trying to rename nonexistent animation."""
-        mock_editor.canvas.animated_sprite._animations = {'default': [mocker.Mock()]}
+        mock_editor.canvas.animated_sprite.animation_data = {'default': [mocker.Mock()]}
         mocker.patch.object(
             mock_editor.film_strip_coordinator,
             'update_film_strips_for_animated_sprite_update',
@@ -1395,7 +1395,7 @@ class TestAnimationRename:
 
     def test_rename_renames_the_canvas_sprite(self, mock_editor):
         """The rename goes to the canvas's own animated sprite."""
-        mock_editor.canvas.animated_sprite._animations = {'old': []}
+        mock_editor.canvas.animated_sprite.animation_data = {'old': []}
         mock_editor.canvas.current_animation = 'other'
         mock_editor.film_strip_coordinator.on_animation_rename('old', 'new')
         mock_editor.canvas.animated_sprite.rename_animation.assert_called_once_with(
@@ -2203,7 +2203,7 @@ class TestRenameFilmStripDict:
         mock_strip = mocker.Mock()
         mock_strip.current_animation = 'old'
         mock_strip.animated_sprite = mocker.Mock()
-        mock_strip.animated_sprite._animations = {'old': [mocker.Mock()]}
+        mock_strip.animated_sprite.animation_data = {'old': [mocker.Mock()]}
         mock_strip.animated_sprite._animation_order = ['old']
         mock_strip.animated_sprite.frame_manager = mocker.Mock()
         mock_strip.animated_sprite.frame_manager.current_animation = 'old'
@@ -2406,7 +2406,7 @@ class TestAdjustSelectedFrameAfterRemoval:
     def test_decrements_frame_index(self, mock_editor, mocker):
         """Decrements selected frame when frame before it is removed."""
         mock_editor.selected_frame = 2
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock(), mocker.Mock(), mocker.Mock()],
         }
         mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 1)
@@ -2415,7 +2415,7 @@ class TestAdjustSelectedFrameAfterRemoval:
     def test_stays_at_zero(self, mock_editor, mocker):
         """Stays at frame 0 when frame 0 is removed."""
         mock_editor.selected_frame = 0
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock()],
         }
         mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 0)
@@ -2424,7 +2424,7 @@ class TestAdjustSelectedFrameAfterRemoval:
     def test_clamps_to_max_frame(self, mock_editor, mocker):
         """Clamps to max frame when out of bounds."""
         mock_editor.selected_frame = 5
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock()],
         }
         mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 0)
@@ -2495,8 +2495,8 @@ class TestNewCanvasCreation:
 
         fresh_sprite = mock_editor.canvas.animated_sprite
         assert fresh_sprite.name == 'new_canvas'
-        assert list(fresh_sprite._animations) == ['default']
-        frames = fresh_sprite._animations['default']
+        assert list(fresh_sprite.animation_data) == ['default']
+        frames = fresh_sprite.animation_data['default']
         assert len(frames) == 1
         assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
         assert fresh_sprite.frame_manager.current_animation == 'default'
@@ -2515,7 +2515,7 @@ class TestNewCanvasCreation:
 
         assert mock_editor.canvas.pixels_across == 8
         assert mock_editor.canvas.pixels_tall == 4
-        assert len(mock_editor.canvas.animated_sprite._animations['default']) == 1
+        assert len(mock_editor.canvas.animated_sprite.animation_data['default']) == 1
         assert not mock_editor.debug_text.text
         assert mock_editor.dirty == 1
         assert mock_editor._ai_integration.pending_ai_requests == {}
@@ -3138,7 +3138,7 @@ class TestUndoRedoFallbacks:
     )
     def test_synchronize_with_no_animations_shows_nothing(self, mock_editor):
         """A sprite left with no animations is not switched to any frame."""
-        mock_editor.canvas.animated_sprite._animations = {}
+        mock_editor.canvas.animated_sprite.animation_data = {}
 
         mock_editor._synchronize_canvas_state_after_undo()
 
@@ -3687,7 +3687,9 @@ class TestCanvasRedrawInTheRealEditor:
         )
 
         assert canvas._drag_active is False
-        frame = canvas.animated_sprite._animations[canvas.current_animation][canvas.current_frame]
+        frame = canvas.animated_sprite.animation_data[canvas.current_animation][
+            canvas.current_frame
+        ]
         frame_pixels = frame.get_pixel_data()
         assert [tuple(color)[:3] for color in frame_pixels[:3]] == [PAINT_RGB] * 3
         # The whole stroke undoes in one step

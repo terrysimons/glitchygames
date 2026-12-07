@@ -82,7 +82,7 @@ class TestFilmStripFrameAddition:
         # Create animated sprite with single frame
         frame1 = SpriteFrame(self.surface1, duration=0.5)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {'idle': [frame1]}
+        animated_sprite.animation_data = {'idle': [frame1]}
         animated_sprite.frame_manager.current_animation = 'idle'
         animated_sprite._is_playing = False
         animated_sprite._is_looping = False
@@ -96,7 +96,7 @@ class TestFilmStripFrameAddition:
         film_strip.parent_scene = _mock_parent_scene(animated_sprite, mocker)
 
         # Verify initial state - single frame, animation started by film strip
-        assert len(animated_sprite._animations['idle']) == 1
+        assert len(animated_sprite.animation_data['idle']) == 1
         assert animated_sprite._is_playing  # Film strip starts animation
         assert 'idle' in film_strip.preview_animation_times
         assert film_strip.preview_animation_times['idle'] == TEST_DURATION_0_001  # Single frame
@@ -109,7 +109,7 @@ class TestFilmStripFrameAddition:
         film_strip._insert_frame_at_tab(tab)
 
         # Verify frame was added and animation started
-        assert len(animated_sprite._animations['idle']) == TEST_SIZE_2
+        assert len(animated_sprite.animation_data['idle']) == TEST_SIZE_2
         assert animated_sprite._is_playing
         assert animated_sprite._is_looping
 
@@ -126,7 +126,7 @@ class TestFilmStripFrameAddition:
         # Create animated sprite with single frame
         frame1 = SpriteFrame(self.surface1, duration=0.5)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {'idle': [frame1]}
+        animated_sprite.animation_data = {'idle': [frame1]}
         animated_sprite.frame_manager.current_animation = 'idle'
 
         # Create film strip widget
@@ -143,8 +143,8 @@ class TestFilmStripFrameAddition:
         film_strip._insert_frame_at_tab(tab)
 
         # Verify frame was inserted at index 0: a blank transparent (key) frame, then the red one
-        assert len(animated_sprite._animations['idle']) == TEST_SIZE_2
-        inserted_frame, original_frame = animated_sprite._animations['idle']
+        assert len(animated_sprite.animation_data['idle']) == TEST_SIZE_2
+        inserted_frame, original_frame = animated_sprite.animation_data['idle']
         assert original_frame is frame1
         assert inserted_frame.image.get_size() == (CANVAS_WIDTH, CANVAS_HEIGHT)
         assert _solid_rgb(inserted_frame.image) == (255, 0, 255)
@@ -161,7 +161,7 @@ class TestFilmStripFrameAddition:
         # Create animated sprite with single frame
         frame1 = SpriteFrame(self.surface1, duration=0.5)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {'idle': [frame1]}
+        animated_sprite.animation_data = {'idle': [frame1]}
         animated_sprite.frame_manager.current_animation = 'idle'
 
         # Create film strip widget
@@ -178,8 +178,8 @@ class TestFilmStripFrameAddition:
         film_strip._insert_frame_at_tab(tab)
 
         # Verify frame was inserted at index 1: the red frame, then a blank magenta one
-        assert len(animated_sprite._animations['idle']) == TEST_SIZE_2
-        original_frame, inserted_frame = animated_sprite._animations['idle']
+        assert len(animated_sprite.animation_data['idle']) == TEST_SIZE_2
+        original_frame, inserted_frame = animated_sprite.animation_data['idle']
         assert original_frame is frame1
         assert inserted_frame.image.get_size() == (CANVAS_WIDTH, CANVAS_HEIGHT)
         assert _solid_rgb(inserted_frame.image) == (255, 0, 255)
@@ -213,7 +213,7 @@ class TestFilmStripFrameAddition:
         # Create animated sprite
         frame1 = SpriteFrame(self.surface1, duration=0.5)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {'idle': [frame1]}
+        animated_sprite.animation_data = {'idle': [frame1]}
 
         # Create film strip widget without parent scene
         film_strip = FilmStripWidget(x=0, y=0, width=100, height=50)
@@ -230,7 +230,7 @@ class TestFilmStripFrameAddition:
 
         # Frame should NOT be added when there's no parent scene
         # (the method returns early without doing anything)
-        assert len(animated_sprite._animations['idle']) == 1
+        assert len(animated_sprite.animation_data['idle']) == 1
         assert animated_sprite._is_playing  # Still playing from film strip setup
 
     def test_film_strip_animation_timing_after_reinitialization(self, mocker):
@@ -238,7 +238,7 @@ class TestFilmStripFrameAddition:
         # Create animated sprite with single frame
         frame1 = SpriteFrame(self.surface1, duration=0.1)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {'idle': [frame1]}
+        animated_sprite.animation_data = {'idle': [frame1]}
         animated_sprite.frame_manager.current_animation = 'idle'
 
         # Create film strip widget
@@ -271,7 +271,7 @@ class TestFilmStripFrameAddition:
         frame1 = SpriteFrame(self.surface1, duration=0.5)
         frame2 = SpriteFrame(self.surface2, duration=0.5)
         animated_sprite = AnimatedSprite()
-        animated_sprite._animations = {
+        animated_sprite.animation_data = {
             'idle': [frame1],  # Single frame
             'walk': [frame1, frame2],  # Multi frame
         }
@@ -289,12 +289,12 @@ class TestFilmStripFrameAddition:
         film_strip._insert_frame_at_tab(tab)
 
         # Verify idle animation started
-        assert len(animated_sprite._animations['idle']) == TEST_SIZE_2
+        assert len(animated_sprite.animation_data['idle']) == TEST_SIZE_2
         assert animated_sprite._is_playing
         assert animated_sprite._is_looping
 
         # Verify walk animation unchanged
-        assert len(animated_sprite._animations['walk']) == TEST_SIZE_2
+        assert len(animated_sprite.animation_data['walk']) == TEST_SIZE_2
 
         # Verify preview animations were reinitialized for all animations
         assert 'idle' in film_strip.preview_animation_times

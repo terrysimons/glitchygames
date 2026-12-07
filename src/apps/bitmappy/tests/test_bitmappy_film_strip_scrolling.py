@@ -51,7 +51,7 @@ class TestFilmStripScrolling:
         # Mock the canvas and animated sprite
         self.scene.canvas = self._mocker.Mock()
         self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
+        self.scene.canvas.animated_sprite.animation_data = {
             'anim1': [self._mocker.Mock()],
             'anim2': [self._mocker.Mock()],
             'anim3': [self._mocker.Mock()],
@@ -80,7 +80,7 @@ class TestFilmStripScrolling:
         # Set up with 4 animations, 2 visible, max scroll = 2
         self.scene.canvas = self._mocker.Mock()
         self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
+        self.scene.canvas.animated_sprite.animation_data = {
             'anim1': [self._mocker.Mock()],
             'anim2': [self._mocker.Mock()],
             'anim3': [self._mocker.Mock()],
@@ -101,7 +101,7 @@ class TestFilmStripScrolling:
         # Set up with 4 animations, 2 visible
         self.scene.canvas = self._mocker.Mock()
         self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
+        self.scene.canvas.animated_sprite.animation_data = {
             'anim1': [self._mocker.Mock()],
             'anim2': [self._mocker.Mock()],
             'anim3': [self._mocker.Mock()],
@@ -139,7 +139,7 @@ class TestFilmStripScrolling:
         # Set up with 4 animations, 2 visible, showing first 2
         self.scene.canvas = self._mocker.Mock()
         self.scene.canvas.animated_sprite = self._mocker.Mock()
-        self.scene.canvas.animated_sprite._animations = {
+        self.scene.canvas.animated_sprite.animation_data = {
             'anim1': [self._mocker.Mock()],
             'anim2': [self._mocker.Mock()],
             'anim3': [self._mocker.Mock()],

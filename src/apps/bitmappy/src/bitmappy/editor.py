@@ -332,7 +332,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_frame = SpriteFrame(surface=pygame.Surface((width, height), pygame.SRCALPHA))
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
-        fresh_sprite._animations['default'] = [fresh_frame]  # type: ignore[reportPrivateUsage]
+        fresh_sprite.animation_data['default'] = [fresh_frame]
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 
@@ -1305,7 +1305,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         2. The canvas is pointing to a valid frame index
         3. The canvas state is consistent with the current animation structure
         """
-        animations = self.canvas.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        animations = self.canvas.animated_sprite.animation_data
         current_animation = self.canvas.current_animation
         current_frame = self.canvas.current_frame
 

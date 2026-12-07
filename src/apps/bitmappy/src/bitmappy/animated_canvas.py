@@ -454,10 +454,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             current_frame,
         )
 
-        if current_animation in self.animated_sprite._animations and current_frame < len(  # type: ignore[reportPrivateUsage]
-            self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
+        if current_animation in self.animated_sprite.animation_data and current_frame < len(
+            self.animated_sprite.animation_data[current_animation],
         ):
-            frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
+            frame = self.animated_sprite.animation_data[current_animation][current_frame]
             pixels = frame.get_pixel_data()
             self.log.debug(
                 'Got pixels from frame.get_pixel_data(): %s pixels, first few: %s',
@@ -501,10 +501,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             current_animation,
             current_frame,
         )
-        if current_animation in self.animated_sprite._animations and current_frame < len(  # type: ignore[reportPrivateUsage]
-            self.animated_sprite._animations[current_animation],  # type: ignore[reportPrivateUsage]
+        if current_animation in self.animated_sprite.animation_data and current_frame < len(
+            self.animated_sprite.animation_data[current_animation],
         ):
-            frame = self.animated_sprite._animations[current_animation][current_frame]  # type: ignore[reportPrivateUsage]
+            frame = self.animated_sprite.animation_data[current_animation][current_frame]
             frame_pixels = frame.get_pixel_data()
             self.log.info(
                 'DEBUG: Frame pixels: %s pixels, first few: %s',
@@ -532,7 +532,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def set_frame(self, frame_index: int) -> None:
         """Set the current frame index for the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames and 0 <= frame_index < len(
             frames[self.current_animation],
         ):
@@ -606,7 +606,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def show_frame(self, animation: str, frame: int) -> None:
         """Show a specific frame of the animated sprite."""
         self.log.debug('show_frame called: animation=%s, frame=%s', animation, frame)
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if animation in frames and 0 <= frame < len(frames[animation]):
             self.current_animation = animation
             self.current_frame = frame
@@ -673,7 +673,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def next_frame(self) -> None:
         """Move to the next frame in the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
             self.current_frame = (self.current_frame + 1) % len(frame_list)
@@ -693,7 +693,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def previous_frame(self) -> None:
         """Move to the previous frame in the current animation."""
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
             self.current_frame = (self.current_frame - 1) % len(frame_list)
@@ -731,7 +731,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         self.log.debug('Animation step %s, current_animation=%s', step, self.current_animation)
-        frames = self.animated_sprite._animations  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data
         animations = list(frames.keys())
         if not animations:
             return
@@ -930,7 +930,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self._drag_frame is not None:
             return
         if self.current_animation in self.animated_sprite.frames:
-            self._drag_frame = self.animated_sprite._animations[self.current_animation][  # type: ignore[reportPrivateUsage]
+            self._drag_frame = self.animated_sprite.animation_data[self.current_animation][
                 self.current_frame
             ]
 
@@ -1071,7 +1071,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if current_animation not in self.animated_sprite.frames:
             return
 
-        frame = self.animated_sprite._animations[current_animation][current_frame_index]  # type: ignore[reportPrivateUsage]
+        frame = self.animated_sprite.animation_data[current_animation][current_frame_index]
         frame_pixels = frame.get_pixel_data()
 
         for x, y, _old_color, new_color in self._drag_pixels.values():
@@ -1220,7 +1220,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # Sync frames using ONLY the raw pixel data in memory
             # Don't extract from _image - just use frame.pixels if it exists
             # set_pixel_data() will update _image to match pixels
-            for frames in self.animated_sprite._animations.values():  # type: ignore[reportPrivateUsage]
+            for frames in self.animated_sprite.animation_data.values():
                 for frame in frames:
                     self._sync_frame_pixel_data(frame)
         except (AttributeError, KeyError, TypeError) as sync_error:
@@ -1435,14 +1435,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Create a new animated sprite and load it
         loaded_sprite = AnimatedSprite()
         loaded_sprite.load(filename)
-        if not loaded_sprite._animations:  # type: ignore[reportPrivateUsage]
+        if not loaded_sprite.animation_data:
             # Nothing to draw (no pixels, or only blank ones): keep the canvas's sprite rather
             # than resize to 0x0, which divides by zero
             msg = f'{filename} has no pixels to draw'
             raise ValueError(msg)
 
         # Debug: Check what was loaded
-        self.log.debug('Loaded sprite _animations: %s', list(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
+        self.log.debug('Loaded sprite _animations: %s', list(loaded_sprite.animation_data.keys()))
         self.log.debug('Loaded sprite current_animation: %s', loaded_sprite.current_animation)
         self.log.debug('Loaded sprite is_playing: %s', loaded_sprite.is_playing)
 
@@ -1457,10 +1457,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         # Check if the loaded sprite has different dimensions than the canvas
         if (
-            loaded_sprite._animations  # type: ignore[reportPrivateUsage]
-            and loaded_sprite.current_animation in loaded_sprite._animations  # type: ignore[reportPrivateUsage]
+            loaded_sprite.animation_data
+            and loaded_sprite.current_animation in loaded_sprite.animation_data
         ):
-            first_frame = loaded_sprite._animations[loaded_sprite.current_animation][0]  # type: ignore[reportPrivateUsage]
+            first_frame = loaded_sprite.animation_data[loaded_sprite.current_animation][0]
             sprite_width, sprite_height = first_frame.get_size()
             self.log.debug('Loaded sprite dimensions: %sx%s', sprite_width, sprite_height)
             self.log.debug('Canvas dimensions: %sx%s', self.pixels_across, self.pixels_tall)
@@ -1705,13 +1705,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         # Get the single frame
-        animations = list(self.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
+        animations = list(self.animated_sprite.animation_data.keys())
         if not animations:
             msg = 'No animations found'
             raise ValueError(msg)
 
         animation_name = animations[0]
-        frames = self.animated_sprite._animations[animation_name]  # type: ignore[reportPrivateUsage]
+        frames = self.animated_sprite.animation_data[animation_name]
         if not frames:
             msg = 'No frames found in animation'
             raise ValueError(msg)
@@ -1725,7 +1725,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # One animation, named 'frame' (a static sprite file writes no animation name). It read
         # the frame's name, which a SpriteFrame does not have, so it was always 'frame'
         static_animation_name = 'frame'
-        animated_sprite._animations = {static_animation_name: [frame]}  # type: ignore[reportPrivateUsage]
+        animated_sprite.animation_data = {static_animation_name: [frame]}
         animated_sprite.frame_manager.current_animation = static_animation_name
         animated_sprite.frame_manager.current_frame = 0
 

@@ -130,7 +130,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     # -- Animated sprite on canvas --
     editor.canvas.animated_sprite = mocker.Mock()
-    editor.canvas.animated_sprite._animations = {
+    editor.canvas.animated_sprite.animation_data = {
         'default': [mocker.Mock(), mocker.Mock()],
     }
     editor.canvas.animated_sprite.frame_manager = mocker.Mock()
@@ -1013,7 +1013,7 @@ class TestHandleCopyFrame:
         frame_obj.get_pixel_data.return_value = [(255, 0, 0)] * 16
         frame_obj.get_size.return_value = (4, 4)
         frame_obj.duration = 1.0
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [frame_obj, mocker.Mock()],
         }
         mock_editor.selected_frame = 0
@@ -1049,7 +1049,7 @@ class TestHandlePasteFrame:
         frame_obj = mocker.Mock()
         frame_obj.get_size.return_value = (8, 8)  # Different size
         frame_obj.get_pixel_data.return_value = [(0, 0, 0)] * 64
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [frame_obj],
         }
         mock_editor._frame_operations.handle_paste_frame()
@@ -1683,7 +1683,7 @@ class TestNavigateFrame:
     def test_animation_missing_from_the_sprite_returns(self, mock_editor):
         """A current animation the canvas sprite does not have moves nothing."""
         mock_editor.canvas.current_animation = 'missing'
-        mock_editor.canvas.animated_sprite._animations = {}
+        mock_editor.canvas.animated_sprite.animation_data = {}
         mock_editor.selected_frame = 1
         mock_editor.film_strip_coordinator._navigate_frame(1)
         assert mock_editor.selected_frame == 1
@@ -1696,7 +1696,7 @@ class TestNavigateFrame:
     def test_navigate_forward_wraps(self, mock_editor, mocker):
         """Navigating past last frame wraps to first."""
         mock_editor.canvas.current_animation = 'default'
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock(), mocker.Mock()],
         }
         mock_editor.selected_frame = 1
@@ -1708,7 +1708,7 @@ class TestNavigateFrame:
     def test_navigate_backward_wraps(self, mock_editor, mocker):
         """Navigating before first frame wraps to last."""
         mock_editor.canvas.current_animation = 'default'
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock(), mocker.Mock()],
         }
         mock_editor.selected_frame = 0
@@ -1736,7 +1736,7 @@ class TestScrollFilmStrips:
 
     def test_scroll_down_increments_offset(self, mock_editor, mocker):
         """Scrolling down increments offset when animations exceed visible."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'anim1': [mocker.Mock()],
             'anim2': [mocker.Mock()],
             'anim3': [mocker.Mock()],
@@ -1946,7 +1946,7 @@ class TestSynchronizeCanvasStateAfterUndo:
     )
     def test_current_animation_not_found_switches(self, mock_editor, mocker):
         """Switches to first animation when current is deleted."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'walk': [mocker.Mock()],
         }
         mock_editor.canvas.current_animation = 'deleted'
@@ -1960,7 +1960,7 @@ class TestSynchronizeCanvasStateAfterUndo:
     )
     def test_invalid_frame_adjusts(self, mock_editor, mocker):
         """Invalid frame index is adjusted to last valid frame."""
-        mock_editor.canvas.animated_sprite._animations = {
+        mock_editor.canvas.animated_sprite.animation_data = {
             'default': [mocker.Mock()],
         }
         mock_editor.canvas.current_animation = 'default'
@@ -1975,7 +1975,7 @@ class TestSynchronizeCanvasStateAfterUndo:
             second_frame_color=(0, 0, 255, 255),
         )
         # An undo changed frame 0 behind the canvas's back
-        canvas.animated_sprite._animations['idle'][0].set_pixel_data([(255, 0, 0, 255)] * 4)
+        canvas.animated_sprite.animation_data['idle'][0].set_pixel_data([(255, 0, 0, 255)] * 4)
         assert tuple(canvas.image.get_at((5, 5)))[:3] == (255, 255, 255)
         mock_editor.canvas = canvas
         update_film_strips = mocker.patch.object(

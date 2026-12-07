@@ -78,7 +78,7 @@ def _render_static_sprite_ascii(
         LOG.debug(f'No ASCII for a single-frame sprite without animations: {type(sprite).__name__}')
         return
     try:
-        first_anim = next(iter(sprite._animations.values()))  # type: ignore[reportPrivateUsage]
+        first_anim = next(iter(sprite.animation_data.values()))
         first_frame = first_anim[0] if first_anim else None
         ascii_output = render_frame_to_ascii(first_frame, renderer) if first_frame else ''
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as e:
@@ -103,7 +103,7 @@ def _render_animated_sprite_ascii(
         LOG.debug(f'No ASCII for an animated sprite without animations: {type(sprite).__name__}')
         return
     try:
-        for anim_name, frames in sprite._animations.items():  # type: ignore[reportPrivateUsage]
+        for anim_name, frames in sprite.animation_data.items():
             if frames:
                 LOG.info('  Animation: "%s" (%d frames)', anim_name, len(frames))
                 ascii_output = render_frames_side_by_side(frames, renderer)

@@ -59,7 +59,7 @@ class TestAISStripIntegration:
         mock_frame2 = self._mocker.Mock()
         mock_frame2.pixels = [(0, 0, 255), (255, 255, 0)]  # Blue, Yellow
 
-        scene.canvas.animated_sprite._animations = {'test_animation': [mock_frame1, mock_frame2]}
+        scene.canvas.animated_sprite.animation_data = {'test_animation': [mock_frame1, mock_frame2]}
 
         # Mock the AnimatedSprite.save method
         mock_sprite_class = mocker.patch('glitchygames.sprites.animated.AnimatedSprite')

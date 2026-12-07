@@ -153,12 +153,12 @@ class FakeAnimatedSprite:
 
     def __init__(self, animations: dict[str, list[SpriteFrame]]) -> None:
         """Hold the animations by name."""
-        self._animations = animations
+        self.animation_data = animations
 
     @property
     def animations(self) -> dict[str, list[SpriteFrame]]:
         """Each animation's frames, by name (AnimatedSprite.animations)."""
-        return self._animations
+        return self.animation_data
 
 
 class StandInCanvas:

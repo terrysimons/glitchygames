@@ -119,7 +119,7 @@ class TestFrameCopyPaste:
         scene = self.create_mock_scene()
         scene.canvas = self._mocker.Mock()
         scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.canvas.animated_sprite._animations = {}
+        scene.canvas.animated_sprite.animation_data = {}
         # No selected_animation or selected_frame set
 
         # Should not raise exception, just log warning
@@ -189,7 +189,7 @@ class TestFrameCopyPaste:
         target_frame = self._mocker.Mock(spec=SpriteFrame)
         target_frame.get_size.return_value = (16, 16)  # Different from clipboard
 
-        scene.canvas.animated_sprite._animations = {'test_anim': [target_frame]}
+        scene.canvas.animated_sprite.animation_data = {'test_anim': [target_frame]}
 
         # Set up clipboard with different dimensions
         scene._frame_operations._frame_clipboard = {
@@ -235,7 +235,7 @@ class TestFrameCopyPaste:
         mock_frame.get_size.return_value = (8, 8)
         mock_frame.duration = 0.5
 
-        scene.canvas.animated_sprite._animations = {'test_anim': [mock_frame]}
+        scene.canvas.animated_sprite.animation_data = {'test_anim': [mock_frame]}
 
         # Ensure no early returns by mocking attributes that might cause them
         scene.debug_text = self._mocker.Mock()

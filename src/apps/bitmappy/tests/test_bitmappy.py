@@ -1138,7 +1138,7 @@ class TestFilmStripSpriteGetFramePixelData:
     def test_frame_index_out_of_range(self, mock_groups, mocker):
         """Returns None when frame index is out of range."""
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [mocker.MagicMock()]}
+        animated.animation_data = {'idle': [mocker.MagicMock()]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 5)
         assert result is None
@@ -1146,7 +1146,7 @@ class TestFilmStripSpriteGetFramePixelData:
     def test_animation_not_found(self, mock_groups, mocker):
         """Returns None when animation name is not found."""
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [mocker.MagicMock()]}
+        animated.animation_data = {'idle': [mocker.MagicMock()]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('walk', 0)
         assert result is None
@@ -1157,7 +1157,7 @@ class TestFilmStripSpriteGetFramePixelData:
         pixel_data = [(255, 0, 0, 255), (0, 255, 0, 255)]
         frame.get_pixel_data.return_value = pixel_data
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 0)
         assert result is not None
@@ -1169,7 +1169,7 @@ class TestFilmStripSpriteGetFramePixelData:
         surface.fill((255, 0, 0, 255))
         frame = SpriteFrame(surface)
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 0)
         assert result is not None
@@ -1179,7 +1179,7 @@ class TestFilmStripSpriteGetFramePixelData:
         """A real frame with a zero-size surface has no pixel data."""
         frame = SpriteFrame(pygame.Surface((0, 0), pygame.SRCALPHA))
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 0)
         assert result is None
@@ -1189,7 +1189,7 @@ class TestFilmStripSpriteGetFramePixelData:
         frame = mocker.MagicMock()
         frame.get_pixel_data.return_value = []
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite = self._make_film_strip_sprite(mock_groups, mocker, animated_sprite=animated)
         result = sprite._get_frame_pixel_data('idle', 0)
         assert result is None
@@ -1402,7 +1402,7 @@ class TestFilmStripSpriteSampleColorFromFrame:
         frame.get_pixel_data.return_value = [(255, 0, 0, 255)]
         frame.image.get_size.return_value = (16, 16)
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite.film_strip_widget.animated_sprite = animated
         sprite.film_strip_widget.frame_layouts = {}
         sprite._sample_color_from_frame('idle', 0, 20, 20)
@@ -1416,7 +1416,7 @@ class TestFilmStripSpriteSampleColorFromFrame:
         frame.get_pixel_data.return_value = pixel_data
         frame.image.get_size.return_value = (16, 16)
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite.film_strip_widget.animated_sprite = animated
         frame_rect = pygame.Rect(0, 0, 40, 40)
         sprite.film_strip_widget.frame_layouts = {('idle', 0): frame_rect}
@@ -1433,7 +1433,7 @@ class TestFilmStripSpriteSampleColorFromFrame:
         frame.get_pixel_data.return_value = pixel_data
         frame.image.get_size.return_value = (16, 16)
         animated = mocker.MagicMock()
-        animated._animations = {'idle': [frame]}
+        animated.animation_data = {'idle': [frame]}
         sprite.film_strip_widget.animated_sprite = animated
         frame_rect = pygame.Rect(0, 0, 40, 40)
         sprite.film_strip_widget.frame_layouts = {('idle', 0): frame_rect}
@@ -1590,14 +1590,14 @@ class TestAnimatedCanvasSpriteDragMethods:
         animated_sprite = mocker.MagicMock()
         animated_sprite.current_animation = 'idle'
         animated_sprite.current_frame = 0
-        animated_sprite._animations = {
+        animated_sprite.animation_data = {
             'idle': [mocker.MagicMock()],
         }
         animated_sprite.frames = {'idle': [mocker.MagicMock()]}
         animated_sprite.is_playing = False
         animated_sprite.is_static_sprite.return_value = False
 
-        frame = animated_sprite._animations['idle'][0]
+        frame = animated_sprite.animation_data['idle'][0]
         frame.get_pixel_data.return_value = [(255, 0, 0, 255)] * (32 * 32)
         frame.pixels = [(255, 0, 0, 255)] * (32 * 32)
         frame._image = pygame.Surface((32, 32))
@@ -1619,7 +1619,7 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas = self._make_canvas_sprite(mock_groups, mocker)
         assert canvas._drag_frame is None
         canvas._cache_drag_frame()
-        assert canvas._drag_frame is canvas.animated_sprite._animations['idle'][0]
+        assert canvas._drag_frame is canvas.animated_sprite.animation_data['idle'][0]
 
     def test_cache_drag_frame_already_cached(self, mock_groups, mocker):
         """Second cache call does not overwrite existing cached frame."""
@@ -1739,7 +1739,7 @@ class TestAnimatedCanvasSpriteDragMethods:
             (0, 0): (0, 0, (0, 0, 0, 255), (255, 0, 0, 255)),
             (1, 0): (1, 0, (0, 0, 0, 255), (0, 255, 0, 255)),
         }
-        frame = canvas.animated_sprite._animations['idle'][0]
+        frame = canvas.animated_sprite.animation_data['idle'][0]
         frame.get_pixel_data.return_value = [(0, 0, 0, 255)] * (32 * 32)
         canvas._flush_batched_drag_pixels()
         frame.set_pixel_data.assert_called_once()
@@ -1821,14 +1821,14 @@ class TestAnimatedCanvasSpriteDragCleanup:
         animated_sprite = mocker.MagicMock()
         animated_sprite.current_animation = 'idle'
         animated_sprite.current_frame = 0
-        animated_sprite._animations = {
+        animated_sprite.animation_data = {
             'idle': [mocker.MagicMock()],
         }
         animated_sprite.frames = {'idle': [mocker.MagicMock()]}
         animated_sprite.is_playing = False
         animated_sprite.is_static_sprite.return_value = False
 
-        frame = animated_sprite._animations['idle'][0]
+        frame = animated_sprite.animation_data['idle'][0]
         frame.get_pixel_data.return_value = [(255, 0, 0, 255)] * (32 * 32)
         frame.pixels = [(255, 0, 0, 255)] * (32 * 32)
         frame._image = pygame.Surface((32, 32))

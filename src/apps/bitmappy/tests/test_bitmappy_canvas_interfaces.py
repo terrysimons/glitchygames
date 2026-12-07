@@ -529,7 +529,7 @@ class TestAnimatedCanvasInterfacePixelOps:
         new_pixels = [RED] * PIXEL_COUNT
         animated_interface.set_pixel_data(new_pixels)
         # Verify the frame was updated
-        frame = animated_interface.canvas_sprite.animated_sprite._animations['idle'][0]
+        frame = animated_interface.canvas_sprite.animated_sprite.animation_data['idle'][0]
         stored_pixels = frame.get_pixel_data()
         assert stored_pixels[0] == RED
 
@@ -1680,7 +1680,7 @@ class TestCanvasSetPixelControllerDragPath:
         mock_frame = mocker.Mock()
         mock_frame.get_pixel_data.return_value = [(0, 0, 0)] * 16
         animations_data = {'idle': [mock_frame]}
-        canvas_sprite.animated_sprite._animations = animations_data
+        canvas_sprite.animated_sprite.animation_data = animations_data
         canvas_sprite.animated_sprite.animations = animations_data
         canvas_sprite.animated_sprite._animation_order = ['idle']
         canvas_sprite.animated_sprite.animation_order = ['idle']
@@ -2001,7 +2001,7 @@ class TestAnimatedCanvasInterfaceInitWithEmptyOrder:
         """Animations with an empty recorded order start on the first animation key."""
         animated_sprite = AnimatedSprite()
         surface = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
-        animated_sprite._animations = {
+        animated_sprite.animation_data = {
             'run': [SpriteFrame(surface)],
             'idle': [SpriteFrame(surface)],
         }
@@ -2083,7 +2083,7 @@ def _golden_canvas(*, pixels_across, pixels_tall, pixel_width, pixel_height, fra
         ]
         frames.append(frame)
     animated_sprite = AnimatedSprite()
-    animated_sprite._animations = {'golden': frames}
+    animated_sprite.animation_data = {'golden': frames}
     animated_sprite.frame_manager.current_animation = 'golden'
     return AnimatedCanvasSprite(
         animated_sprite=animated_sprite,
@@ -2146,7 +2146,7 @@ def _golden_state_empty():
 
     """
     canvas = _golden_canvas_8_by_8()
-    frame = canvas.animated_sprite._animations['golden'][0]
+    frame = canvas.animated_sprite.animation_data['golden'][0]
     frame.pixels = [TRANSPARENCY_KEY_COLOR] * 64
     return canvas
 
@@ -2440,7 +2440,7 @@ class TestCanvasRedrawGoldens:
         """
         canvas = _golden_canvas(pixels_across=32, pixels_tall=32, pixel_width=10, pixel_height=10)
         assert canvas.border_thickness == 1
-        frame_pixels = canvas.animated_sprite._animations['golden'][0].pixels
+        frame_pixels = canvas.animated_sprite.animation_data['golden'][0].pixels
         draw_color_over_spy = mocker.spy(canvas_interfaces_module, 'draw_color_over')
         draw_rect_spy = mocker.spy(pygame.draw, 'rect')
 

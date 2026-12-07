@@ -276,7 +276,7 @@ class TestRenderStaticSpriteAscii:
         frame.get_size.return_value = (1, 1)
 
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        sprite.animation_data = {'idle': [frame]}
 
         renderer = mocker.Mock()
         renderer.colorize_pixels.return_value = 'output'
@@ -288,7 +288,7 @@ class TestRenderStaticSpriteAscii:
     def test_handles_empty_animation_list(self, mocker):
         """Test that an empty animation frame list is handled gracefully."""
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': []}
+        sprite.animation_data = {'idle': []}
 
         renderer = mocker.Mock()
         _render_static_sprite_ascii(sprite, renderer)
@@ -309,7 +309,7 @@ class TestRenderStaticSpriteAscii:
         frame = mocker.Mock()
         frame.get_pixel_data.return_value = []
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        sprite.animation_data = {'idle': [frame]}
 
         with caplog.at_level(logging.INFO, logger='game.tools.bitmappy'):
             _render_static_sprite_ascii(sprite, mocker.Mock())
@@ -322,7 +322,7 @@ class TestRenderStaticSpriteAscii:
         frame.get_pixel_data.return_value = [(255, 0, 0)]
         frame.get_size.return_value = (1, 1)
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        sprite.animation_data = {'idle': [frame]}
         renderer = mocker.Mock()
         renderer.colorize_pixels.side_effect = ValueError('renderer bug')
 
@@ -341,7 +341,7 @@ class TestRenderAnimatedSpriteAscii:
         frame2 = mocker.Mock()
 
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {
+        sprite.animation_data = {
             'idle': [frame1],
             'walk': [frame2],
         }
@@ -359,7 +359,7 @@ class TestRenderAnimatedSpriteAscii:
     def test_skips_empty_frame_lists(self, mocker):
         """Test that empty animation frame lists are skipped."""
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': []}
+        sprite.animation_data = {'idle': []}
 
         renderer = mocker.Mock()
 
@@ -376,7 +376,7 @@ class TestRenderAnimatedSpriteAscii:
         frame.get_pixel_data.return_value = [(255, 0, 0)]
         frame.get_size.return_value = (1, 1)
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame]}
+        sprite.animation_data = {'idle': [frame]}
         renderer = mocker.Mock()
         renderer.colorize_pixels.side_effect = ValueError('renderer bug')
 
@@ -401,7 +401,7 @@ class TestRenderAnimatedSpriteAscii:
         frame.get_pixel_data.return_value = []
         frame.get_size.return_value = (0, 0)
         sprite = mocker.Mock(spec=AnimatedSprite)
-        sprite._animations = {'idle': [frame], 'walk': [frame]}
+        sprite.animation_data = {'idle': [frame], 'walk': [frame]}
 
         with caplog.at_level(logging.INFO, logger='game.tools.bitmappy'):
             _render_animated_sprite_ascii(sprite, mocker.Mock())

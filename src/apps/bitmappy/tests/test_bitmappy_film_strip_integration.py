@@ -166,8 +166,8 @@ class TestFilmStripIntegration(FilmStripTestBase):
         assert canvas.current_frame == 0
 
         # Test setting current frame through film strip
-        if animated_sprite._animations:
-            anim_name = next(iter(animated_sprite._animations.keys()))
+        if animated_sprite.animation_data:
+            anim_name = next(iter(animated_sprite.animation_data.keys()))
             canvas.show_frame(anim_name, 0)
             assert canvas.current_animation == anim_name
             assert canvas.current_frame == 0

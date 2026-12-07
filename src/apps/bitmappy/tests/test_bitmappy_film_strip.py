@@ -1065,14 +1065,14 @@ class TestFilmStripScrolling:
 
     def test_calculate_scroll_offset_centers_frame(self, widget_with_many_frames):
         """Test _calculate_scroll_offset tries to center specified frame."""
-        frames = widget_with_many_frames.animated_sprite._animations['walk']
+        frames = widget_with_many_frames.animated_sprite.animation_data['walk']
         offset = widget_with_many_frames._calculate_scroll_offset(5, frames)
         assert isinstance(offset, int)
         assert offset >= 0
 
     def test_calculate_scroll_offset_first_frame(self, widget_with_many_frames):
         """Test _calculate_scroll_offset for first frame."""
-        frames = widget_with_many_frames.animated_sprite._animations['walk']
+        frames = widget_with_many_frames.animated_sprite.animation_data['walk']
         offset = widget_with_many_frames._calculate_scroll_offset(0, frames)
         assert offset == 0
 
@@ -1395,22 +1395,22 @@ class TestFilmStripRemoveFrame:
         """Test _remove_frame with invalid animation name does nothing."""
         widget_with_multi_frame_sprite._remove_frame('nonexistent', 0)
         # All frames should remain
-        assert len(widget_with_multi_frame_sprite.animated_sprite._animations['idle']) == 3
+        assert len(widget_with_multi_frame_sprite.animated_sprite.animation_data['idle']) == 3
 
     def test_remove_frame_out_of_range(self, widget_with_multi_frame_sprite):
         """Test _remove_frame with out-of-range index does nothing."""
         widget_with_multi_frame_sprite._remove_frame('idle', 999)
-        assert len(widget_with_multi_frame_sprite.animated_sprite._animations['idle']) == 3
+        assert len(widget_with_multi_frame_sprite.animated_sprite.animation_data['idle']) == 3
 
     def test_remove_frame_last_frame_prevented(self, widget_with_multi_frame_sprite):
         """Test _remove_frame prevents removing the last frame."""
         # Remove until only one frame left
-        widget_with_multi_frame_sprite.animated_sprite._animations['idle'] = [
-            widget_with_multi_frame_sprite.animated_sprite._animations['idle'][0],
+        widget_with_multi_frame_sprite.animated_sprite.animation_data['idle'] = [
+            widget_with_multi_frame_sprite.animated_sprite.animation_data['idle'][0],
         ]
         widget_with_multi_frame_sprite._remove_frame('idle', 0)
         # Should still have 1 frame
-        assert len(widget_with_multi_frame_sprite.animated_sprite._animations['idle']) == 1
+        assert len(widget_with_multi_frame_sprite.animated_sprite.animation_data['idle']) == 1
 
     def test_remove_frame_adjusts_current_frame(self, widget_with_multi_frame_sprite, mocker):
         """Test _remove_frame adjusts current frame index when current frame is removed."""
@@ -2437,7 +2437,7 @@ class TestCalculateScrollOffset:
     def test_offset_for_last_frame_is_clamped(self):
         """Test scroll offset for last frame is clamped to max scroll."""
         widget, sprite = _make_widget_with_sprite(num_frames=10)
-        frames = sprite._animations['idle']
+        frames = sprite.animation_data['idle']
         offset = widget._calculate_scroll_offset(9, frames)
         frame_width = widget.frame_width + widget.frame_spacing
         assert widget.rect is not None
@@ -2447,7 +2447,7 @@ class TestCalculateScrollOffset:
     def test_offset_for_middle_frame(self):
         """Test scroll offset for a middle frame."""
         widget, sprite = _make_widget_with_sprite(num_frames=20)
-        frames = sprite._animations['idle']
+        frames = sprite.animation_data['idle']
         offset = widget._calculate_scroll_offset(10, frames)
         assert offset > 0
 
@@ -3348,7 +3348,7 @@ class TestFilmStripTrackFrameDeletion:
         sprite.add_animation('idle', [SpriteFrame(surface)])
         widget.set_animated_sprite(sprite)
 
-        frames = sprite._animations['idle']
+        frames = sprite.animation_data['idle']
         widget._track_frame_deletion_for_undo(frames, 'idle', 0)
         # Should return early without error
 
@@ -3368,7 +3368,7 @@ class TestFilmStripClampAnimatedSpriteFrame:
         sprite.frame_manager.current_frame = 5
         sprite.frame_manager.current_animation = 'idle'
 
-        frames = sprite._animations['idle']  # Has 1 frame
+        frames = sprite.animation_data['idle']  # Has 1 frame
         widget._clamp_animated_sprite_frame('idle', frames)
         assert sprite.frame_manager.current_frame == 0
 
@@ -3382,7 +3382,7 @@ class TestFilmStripClampAnimatedSpriteFrame:
 
         sprite.frame_manager.current_animation = 'walk'  # Different from 'idle'
 
-        frames = sprite._animations['idle']
+        frames = sprite.animation_data['idle']
         widget._clamp_animated_sprite_frame('idle', frames)
         # Should not modify anything since animations don't match
 
@@ -3615,7 +3615,7 @@ class TestFilmStripRenderPreviewEdgeCases:
         mock_frame = mocker.Mock(spec=[])
         mock_frame.image = None
         mock_frame.duration = 0.5
-        sprite._animations['idle'] = [mock_frame]
+        sprite.animation_data['idle'] = [mock_frame]
 
         render_surface = opaque_surface((WIDGET_WIDTH, WIDGET_HEIGHT))
         widget.render_preview(render_surface)

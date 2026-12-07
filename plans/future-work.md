@@ -2914,8 +2914,11 @@ probe hid a bug: a slider text box showed its hover border only the first time
 handler's joystick fallback (`event.joy`, `_read_joystick_trigger_values`; the owner said remove it
 after thorough tests of both SDL layers, 2026-12-07; the layering findings are in the sweep's report),
 then the package-wide guard in place of the lookup-by-name guard. The 78 private `_animations` reads
-in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
-owner, unchanged. The record below is the to-do as it stood.
+in Bitmappy's source now read the engine's public `animation_data` (the same live dict, so writes
+through it still land), and their 78 `reportPrivateUsage` suppressions are gone (the owner,
+2026-12-07). None is a fast path: counted in the running editor, no read runs in an idle, hovering,
+playing or drawing frame; the drag's frame cache reads once per stroke. The tests' stand-in sprites
+set `animation_data` instead of `_animations`. The record below is the to-do as it stood.
 
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls

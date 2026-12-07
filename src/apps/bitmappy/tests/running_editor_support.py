@@ -281,7 +281,7 @@ class UndoingEditor(RunningEditor):
                 hashlib.sha256(repr(frame.get_pixel_data()).encode()).hexdigest()
                 for frame in frames
             )
-            for name, frames in self.scene.canvas.animated_sprite._animations.items()
+            for name, frames in self.scene.canvas.animated_sprite.animation_data.items()
         }
         return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
 

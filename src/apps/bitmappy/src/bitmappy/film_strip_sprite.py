@@ -243,7 +243,7 @@ class FilmStripSprite(BitmappySprite):
             LOG.debug('FilmStripSprite: No animated sprite available for color sampling')
             return None
 
-        frames = film_strip_widget.animated_sprite._animations.get(animation, [])  # type: ignore[reportPrivateUsage]
+        frames = film_strip_widget.animated_sprite.animation_data.get(animation, [])
         if frame_idx >= len(frames):
             LOG.debug(f'FilmStripSprite: Frame index {frame_idx} out of range')
             return None
@@ -702,7 +702,7 @@ class FilmStripSprite(BitmappySprite):
             LOG.error('FilmStripSprite: No animated sprite available')
             return False
 
-        frames = film_strip_widget.animated_sprite._animations.get(animation, [])  # type: ignore[reportPrivateUsage]
+        frames = film_strip_widget.animated_sprite.animation_data.get(animation, [])
         if frame_idx >= len(frames):
             LOG.error(f'FilmStripSprite: Frame index {frame_idx} out of range')
             return False
@@ -762,7 +762,7 @@ class FilmStripSprite(BitmappySprite):
         animated_sprite = required(
             film_strip_widget.animated_sprite, what="the film strip's animated sprite"
         )
-        insert_index = len(animated_sprite._animations[current_animation])  # type: ignore[reportPrivateUsage]
+        insert_index = len(animated_sprite.animation_data[current_animation])
 
         # Insert, record and select the frame as one undo step, as a frame tab's insert does
         film_strip_widget.event_handler.insert_frame_as_one_undo_step(new_frame, insert_index)
