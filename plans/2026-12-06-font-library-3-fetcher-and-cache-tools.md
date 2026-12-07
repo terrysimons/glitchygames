@@ -121,7 +121,10 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
 16. **The prompt describes each font** (the owner, 2026-12-06: "Yes exactly"): its family; a
    one-line description (for example "A pixel font in the style of 8-bit arcade games, drawn on an
    8-pixel grid"); the scripts it covers in plain words ("Latin, Greek and Cyrillic letters"); its
-   designer and year; its license by name ("Free license: SIL Open Font License 1.1"); its size
+   designer, and its copyright line as the license requires it (read from the family's pinned
+   `copyright` artifact, never a second copy in the catalog; the owner, 2026-12-07), for example
+   "Lexend, by Bonnie Shaver-Troup and Thomas Jockin, (c) 2018 The Lexend Project Authors"; its
+   license by name ("Free license: SIL Open Font License 1.1"); its size
    and the host it comes from, kept so it downloads once; and, under the list, that without them
    the game's text uses a substitute font, with the total size when several are listed. Each
    catalog entry gains `designer` and `description` (Task 14: the catalog tool fills them, the
