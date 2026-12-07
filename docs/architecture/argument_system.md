@@ -426,6 +426,18 @@ Added by `GameEventManager.args()` in `src/glitchygames/events/game.py`.
   (`glitchygames.state.high_scores`) does with a saved entry it cannot read: refuse it (keep the
   file as it is, save nothing; the game-over screen still shows the run's score) or drop it with
   a warning
+- `--missing-fonts {error,fallback}` (`choice`, default `error`): what the game does when a font
+  it declares (`Scene.FONTS`, and a `--font-name` that is a catalog id) is still missing after
+  the wrapper's loading screen: no connection, a failed download, Esc during loading, or
+  downloads off (`--no-font-downloads`, `--headless`, `GLITCHYGAMES_FONT_DOWNLOADS=never`).
+  `error` stops the game before its first frame: the loading screen names each font, why, and
+  the three fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
+  fallback`) until the player dismisses it, or, with no window anyone can answer (`--headless`,
+  the dummy driver), the log and standard error say it; the game then exits with
+  `ExitCode.SERVICE_UNAVAILABLE`, so CI fails. `fallback` starts the game, each missing font
+  logged once and drawn by the fallback font. The owner's decision 15 (2026-12-06); the loader is
+  `src/glitchygames/fonts/loader.py`, whose docstring is the contract. A replay never runs the
+  loader and never takes a recorded value of this option (`REPLAY_LOCAL_OPTIONS`)
 
 #### Midi Options
 

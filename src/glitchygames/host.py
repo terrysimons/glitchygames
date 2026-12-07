@@ -26,6 +26,14 @@ It has two parts:
 
 As in the replay viewer (an inner replay under an outer viewer), the outer tick only decides
 when inner frames run, never what they do.
+
+Before the inner game is built, the host makes its declared fonts ready: ``prepare_fonts``
+(blocking) or ``prepare_fonts_async`` (one awaited tick per loader frame, the browser) runs the
+wrapper's font loader (glitchygames/fonts/loader.py, whose docstring is the contract) on the
+game's display, pumping the host's own doors each loader frame. The engine calls it after the CRT
+power-on and before ``_build_game``, so the game's constructors already find the downloaded fonts
+and a requested recording has not started: the loader is presentation, never recorded, and never
+inside an inner frame. A game whose declared fonts are all on disk passes straight through.
 """
 
 from __future__ import annotations
@@ -47,6 +55,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from glitchygames.audio.accounting import AudioFrameAccount
+    from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import DeviceRegistry
     from glitchygames.input.state import InputSnapshot
     from glitchygames.replay.driver import FrameOverlay
@@ -474,6 +483,61 @@ class GameHost:
         """
         self.sources = sources
         self.pacer = TickPacer()
+
+    def prepare_fonts(self: Self, *, start: FontStart, screen: pygame.Surface) -> FontStartOutcome:
+        """Make the inner game's declared fonts ready, blocking, before it is built.
+
+        The wrapper's font loader (glitchygames/fonts/loader.py ``prepare_fonts``) draws on
+        ``screen`` and pumps these doors each loader frame; a plan with nothing missing returns
+        at once, drawing nothing.
+
+        Args:
+            start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
+            screen: The game's display surface.
+
+        Returns:
+            Whether the game starts, the run ends (the window was closed), or the engine refuses
+            to start it (a missing font under ``--missing-fonts error``).
+
+        """
+        # Imported here: a replay, which has no host, never loads the loader
+        from glitchygames.fonts.loader import prepare_fonts
+        from glitchygames.fonts.loading_screen import LoadingScreen
+
+        return prepare_fonts(
+            start=start, screens=LoadingScreen(screen=screen), pump_events=self.sources.pump_events
+        )
+
+    async def prepare_fonts_async(
+        self: Self,
+        *,
+        start: FontStart,
+        screen: pygame.Surface,
+        wait_for_tick: Callable[[], Awaitable[float]],
+    ) -> FontStartOutcome:
+        """Make the inner game's declared fonts ready one awaited tick per loader frame.
+
+        As ``prepare_fonts``, for a host that must not block (a browser): the download session
+        runs on the running loop and each tick steps it (glitchygames/fonts/loader.py, rule 4).
+
+        Args:
+            start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
+            screen: The game's display surface.
+            wait_for_tick: Waits for the next outer tick and returns its timestamp (seconds).
+
+        Returns:
+            As ``prepare_fonts``.
+
+        """
+        from glitchygames.fonts.loader import prepare_fonts_async
+        from glitchygames.fonts.loading_screen import LoadingScreen
+
+        return await prepare_fonts_async(
+            start=start,
+            screens=LoadingScreen(screen=screen),
+            pump_events=self.sources.pump_events,
+            wait_for_tick=wait_for_tick,
+        )
 
     def run(self: Self, *, scene_manager: SceneManager) -> None:
         """Run the inner game's frames in the blocking loop, paced by the engine's timer.

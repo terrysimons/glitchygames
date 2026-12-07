@@ -217,6 +217,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
+    from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
 
@@ -4014,6 +4015,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         profiler = self._begin_start()
         with self._crash_boundary(profiler=profiler):
             if self._begin_run():
+                font_start = self._font_start()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
                     startup_sounds = self._prepared_startup_sounds()
@@ -4029,6 +4031,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                         ),
                         sound_cues=sound_cues,
                     )
+                if self.host is not None and not self._fonts_let_the_game_start(
+                    outcome=await self.host.prepare_fonts_async(
+                        start=font_start, screen=self.screen, wait_for_tick=wait_for_tick
+                    )
+                ):
+                    return
                 self._build_game(paced_by_timer=False)
                 await run_frames()
 
@@ -4177,6 +4185,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """Construct the game and run its scenes: the whole run inside start()'s crash boundary."""
         if not self._begin_run():
             return
+        font_start = self._font_start()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
             startup_sounds = self._prepared_startup_sounds()
@@ -4189,6 +4198,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 ),
                 sound_cues=sound_cues,
             )
+        if self.host is not None and not self._fonts_let_the_game_start(
+            outcome=self.host.prepare_fonts(start=font_start, screen=self.screen)
+        ):
+            return
         self._build_game(paced_by_timer=True)
         if self.host is not None:
             self.host.run(scene_manager=self.scene_manager)
@@ -4355,6 +4368,58 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.scene_manager.switch_to_scene(scene)
         self._configure_timer_and_performance(paced_by_timer=paced_by_timer)
         self._start_requested_trace_recording()
+
+    def _font_start(self: Self) -> FontStart:
+        """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
+
+        The plan (glitchygames/fonts/loader.py ``plan_declared_fonts``) is what the host's loader
+        fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
+        inside the crash boundary, before the power-on plays (a programmer's error, refused at
+        start as an undeclarable sound is).
+
+        Returns:
+            The plan with ``--missing-fonts``, the command the report's fixes name, and whether a
+            player can answer the window (not ``--headless``, not the dummy driver).
+        """
+        from glitchygames.fonts.loader import (
+            FontStart,
+            MissingFontsPolicy,
+            plan_declared_fonts,
+            player_can_answer,
+        )
+
+        return FontStart(
+            plan=plan_declared_fonts(
+                game_class=self.game, font_name_option=self.options.get('font_name')
+            ),
+            policy=MissingFontsPolicy(
+                self.options.get('missing_fonts', MissingFontsPolicy.ERROR.value)
+            ),
+            command_name=Path(sys.argv[0]).name,
+            player_can_answer=player_can_answer(
+                headless=bool(self.options.get('headless')),
+                video_driver=pygame.display.get_driver(),
+            ),
+        )
+
+    def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
+        """Act on how the host's font step ended (glitchygames/fonts/loader.py, rules 3 and 5).
+
+        Args:
+            outcome: The host's answer.
+
+        Returns:
+            True to build the game; False when the window was closed during loading, so the run
+            ends normally with nothing built.
+
+        """
+        from glitchygames.fonts.loader import FontStartOutcome
+
+        if outcome is FontStartOutcome.REFUSED:
+            # A declared font is missing under --missing-fonts error (decision 15); the loader
+            # logged and showed (or wrote) the report
+            exit_with(exit_code=ExitCode.SERVICE_UNAVAILABLE)
+        return outcome is FontStartOutcome.START
 
     def _prepared_startup_sounds(self: Self) -> StartupSounds | None:
         """Make, once, the compile of the game's declared sounds (``Scene.SOUNDS``).

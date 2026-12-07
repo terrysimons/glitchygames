@@ -29,10 +29,17 @@ unavailable.
 ``--font-name`` value when that is a catalog id (the game's catalog, then the engine's; any other
 value is a system font and is not added). An id in neither catalog raises ``UnknownFontError``
 naming the class. The ids are lower case, each once, in the order declared.
+
+``MissingFontsPolicy`` is what ``--missing-fonts`` chooses for a declared font still not on disk
+after the wrapper's loader (the owner's decision 15, ``glitchygames/fonts/loader.py``): ``error``
+(the default) stops the game before its first frame, ``fallback`` starts it with the fallback
+face. It is defined here, beside ``missing_fonts``, because the engine's options import it and
+the loader's own module is imported only by a live start.
 """
 
 from __future__ import annotations
 
+import enum
 import importlib.resources
 import logging
 from pathlib import Path
@@ -65,6 +72,15 @@ GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
 # Formats tried, in order, when the front end cannot load WOFF2; ``preferred_formats`` adds WOFF2
 # first where it can
 _FORMATS_WITHOUT_WOFF2: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+
+
+class MissingFontsPolicy(enum.StrEnum):
+    """What ``--missing-fonts`` does with a declared font still missing after the loader."""
+
+    # The game stops before its first frame, naming each font, why, and the fixes
+    ERROR = 'error'
+    # The game starts and the fallback face draws each missing font, logged once
+    FALLBACK = 'fallback'
 
 
 def preferred_formats() -> tuple[str, ...]:
@@ -391,6 +407,7 @@ __all__ = [
     'GAME_FONT_CATALOG',
     'CorruptBundledFontError',
     'FontRequest',
+    'MissingFontsPolicy',
     'declared_font_ids',
     'game_catalog',
     'missing_fonts',

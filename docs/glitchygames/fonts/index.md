@@ -75,6 +75,40 @@ download asks:
 `--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
 it is unavailable in the browser, where a game carries its fonts in its bundle.
 
+## The loading screen
+
+Before a game is built, the wrapper (`GameHost.prepare_fonts`, `src/glitchygames/host.py`) makes
+the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog id. The loader is
+`src/glitchygames/fonts/loader.py`, whose docstring is the contract; the screen is
+`src/glitchygames/fonts/loading_screen.py`.
+
+- **Nothing missing, nothing shown.** A game whose declared fonts are all cached or bundled starts
+  at once: no screen, no event pumped. Every game declaring none is such a game (Vera is bundled).
+- **Missing fonts are fetched on a loading screen.** One line, "Loading fonts: 2 of 5, 41 KB of
+  120 KB", on a plain background drawn with Vera, with a note while the server has sent nothing.
+  Each loader frame pumps the events, gives the downloads a few milliseconds and draws; it ends when
+  every download is stored or failed. Esc cancels the downloads (nothing unfinished is stored);
+  closing the window ends the run, as it always does.
+- **A fetch-only face asks first.** A face whose license forbids our redistributing it is
+  downloaded only after the player says yes, on a prompt naming the face, the site it comes from
+  and its terms: "Download it", "Use the plain font", or the plain font and don't ask again. That
+  last answer is kept in `font-consent.toml` under the font cache root, never in the package. A
+  declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
+  and nothing fetch-only fetched, with `--headless`, on the dummy driver, with downloads off or in
+  a replay.
+- **A font still missing is an error unless the player overrides it.** `--missing-fonts error`
+  (the default) stops the game before its first frame: the screen names each font, why, and the
+  fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
+  fallback`) until a press dismisses it, or, where no one can answer, the log and standard error
+  say it; the game exits with `ExitCode.SERVICE_UNAVAILABLE`, so CI fails.
+  `--missing-fonts fallback` starts the game and logs each missing font once. The next launch
+  tries again.
+- **It is presentation.** It runs before the game is built and before a requested recording
+  starts, never in a replay, so a recording made after a loading screen is the same as one made
+  with every font cached.
+- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
+  downloads run on the page's loop.
+
 ## A game's own fonts
 
 A game may ship fonts in its package. List them in `<game package>/fonts/catalog.toml`, which has

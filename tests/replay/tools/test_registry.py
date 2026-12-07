@@ -644,7 +644,8 @@ def test_no_tool_option_clashes_with_any_of_our_games_arguments(console_script):
     A game argument with a tool's flag would make argparse refuse to build the parser, so the
     game's --help would fail. Run as the installed console script runs it, in a child. The
     engine's own options are in the same parser, so --invalid-high-scores (the high-score
-    tables' policy, game code plan sub-plan 2) clashes with no tool and no game either.
+    tables' policy, game code plan sub-plan 2) and --missing-fonts (font library decision 15)
+    clash with no tool and no game either, and every game has them.
     """
     entry_point = game_entry_point(console_script=console_script)
 
@@ -654,6 +655,7 @@ def test_no_tool_option_clashes_with_any_of_our_games_arguments(console_script):
     for tool in TOOLS:
         assert tool.flag in finished.stdout, console_script
     assert '--invalid-high-scores' in finished.stdout, console_script
+    assert '--missing-fonts' in finished.stdout, console_script
 
 
 @pytest.mark.parametrize('console_script', sorted(EXPECTED_ALL_CONSOLE_SCRIPTS))
