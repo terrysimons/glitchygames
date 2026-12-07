@@ -259,7 +259,36 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
     def scan_for_controllers(self) -> None:
         """Follow the engine's mapped controllers, dropping the state of every slot freed."""
         self.editor.multi_controller_manager.scan_for_controllers(
-            input_devices=self.editor.input_devices, on_slot_freed=self.forget_slot
+            input_devices=self.editor.input_devices,
+            on_slot_freed=self.forget_slot,
+            on_slot_taken=self.set_up_slot,
+        )
+
+    def set_up_slot(self, controller_info: ControllerInfo) -> None:
+        """Set up a slot for the controller that now holds it: the one path for a found pad.
+
+        It gets a fresh, active selection and Film Strip mode, so its first press (even one in
+        the frame it was found) reaches a strategy. The scan calls this for every controller it
+        gives a slot; the render calls it for a known slot left without a selection (a scene
+        recreated around the manager's controllers). ``forget_slot`` is its counterpart.
+
+        Args:
+            controller_info: The controller and the slot it holds.
+
+        """
+        controller_id = controller_info.controller_id
+        selection = ControllerSelection(
+            controller_id,
+            controller_info.instance_id,
+            frames=self.editor.frames_by_animation,
+        )
+        selection.activate()
+        self.editor.controller_selections[controller_id] = selection
+        self.editor.mode_switcher.register_controller(controller_id, ControllerMode.FILM_STRIP)
+        self.log.debug(
+            'Controller slot %s set up for instance %s (Film Strip)',
+            controller_id,
+            controller_info.instance_id,
         )
 
     def forget_slot(self, controller_id: int) -> None:

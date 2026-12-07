@@ -24,6 +24,10 @@ def ignore_freed_slot(controller_id: int) -> None:
     """Stand in for the editor's slot clean-up where a test does not check freed slots."""
 
 
+def ignore_taken_slot(controller_info: ControllerInfo) -> None:
+    """Stand in for the editor's slot set-up where a test does not check taken slots."""
+
+
 """Test suite for multi-controller system.
 
 This module provides comprehensive tests for the multi-controller navigation system,
@@ -59,7 +63,9 @@ class TestMultiControllerManager:
     def test_scan_for_controllers(self):
         """A scan follows the engine's mapped controllers (Scene.input_devices), opening none."""
         connected_ids = self.manager.scan_for_controllers(
-            on_slot_freed=ignore_freed_slot, input_devices=[connected(stand_in_pad(0))]
+            on_slot_freed=ignore_freed_slot,
+            on_slot_taken=ignore_taken_slot,
+            input_devices=[connected(stand_in_pad(0))],
         )
 
         assert connected_ids == [0]
@@ -662,7 +668,9 @@ class TestMultiControllerManagerCleanup:
         manager = MultiControllerManager()
 
         assert manager.scan_for_controllers(
-            on_slot_freed=ignore_freed_slot, input_devices=[connected(stand_in_pad(3))]
+            on_slot_freed=ignore_freed_slot,
+            on_slot_taken=ignore_taken_slot,
+            input_devices=[connected(stand_in_pad(3))],
         ) == [3]
 
 
@@ -873,8 +881,11 @@ class TestMultiControllerManagerScanning:
             assert 8 not in manager.controllers
             freed_slots.append(controller_id)
 
+        taken_slots: list[ControllerInfo] = []
+
         connected_ids = manager.scan_for_controllers(
             on_slot_freed=slot_freed,
+            on_slot_taken=taken_slots.append,
             input_devices=[connected(stand_in_pad(5)), connected(stand_in_pad(8))],
         )
 
@@ -884,8 +895,9 @@ class TestMultiControllerManagerScanning:
         assert manager.controllers[8].controller_id == 1
         assert 7 not in manager.controllers
         assert manager.assigned_controllers == {}
-        # Only the gone controller's slot is reported freed, once
+        # Only the gone controller's slot is reported freed, once; only the new one's taken
         assert freed_slots == [1]
+        assert taken_slots == [manager.controllers[8]]
 
     @pytest.mark.expected_log('WARNING', MANAGER_LOGGER, 'has no game-controller mapping')
     def test_an_unmapped_joystick_takes_no_slot_and_is_logged_once(self):
@@ -894,9 +906,11 @@ class TestMultiControllerManagerScanning:
         devices = [connected(STAND_IN_STICK), connected(STAND_IN_PAD)]
 
         connected_ids = manager.scan_for_controllers(
-            on_slot_freed=ignore_freed_slot, input_devices=devices
+            on_slot_freed=ignore_freed_slot, on_slot_taken=ignore_taken_slot, input_devices=devices
         )
-        manager.scan_for_controllers(on_slot_freed=ignore_freed_slot, input_devices=devices)
+        manager.scan_for_controllers(
+            on_slot_freed=ignore_freed_slot, on_slot_taken=ignore_taken_slot, input_devices=devices
+        )
 
         assert connected_ids == [STAND_IN_PAD.instance_id]
         assert manager.controllers[STAND_IN_PAD.instance_id].controller_id == 0
@@ -906,7 +920,11 @@ class TestMultiControllerManagerScanning:
     def test_an_unmapped_joystick_plugged_back_in_is_logged_again(self):
         manager = MultiControllerManager()
         for devices in ([connected(STAND_IN_STICK)], [], [connected(STAND_IN_STICK)]):
-            manager.scan_for_controllers(on_slot_freed=ignore_freed_slot, input_devices=devices)
+            manager.scan_for_controllers(
+                on_slot_freed=ignore_freed_slot,
+                on_slot_taken=ignore_taken_slot,
+                input_devices=devices,
+            )
 
         assert manager.devices_without_a_slot == {STAND_IN_STICK.instance_id}
 
@@ -918,6 +936,7 @@ class TestMultiControllerManagerScanning:
 
         connected_ids = manager.scan_for_controllers(
             on_slot_freed=ignore_freed_slot,
+            on_slot_taken=ignore_taken_slot,
             input_devices=[connected(stand_in_pad(instance_id)) for instance_id in instance_ids],
         )
 
@@ -930,17 +949,23 @@ class TestMultiControllerManagerScanning:
         """No scan is skipped as too soon: the next one, at once, sees a pad swapped."""
         manager = MultiControllerManager()
         freed_slots: list[int] = []
+        taken_slots: list[ControllerInfo] = []
         manager.scan_for_controllers(
-            on_slot_freed=freed_slots.append, input_devices=[connected(stand_in_pad(5))]
+            on_slot_freed=freed_slots.append,
+            on_slot_taken=taken_slots.append,
+            input_devices=[connected(stand_in_pad(5))],
         )
 
         connected_ids = manager.scan_for_controllers(
-            on_slot_freed=freed_slots.append, input_devices=[connected(stand_in_pad(6))]
+            on_slot_freed=freed_slots.append,
+            on_slot_taken=taken_slots.append,
+            input_devices=[connected(stand_in_pad(6))],
         )
 
         assert connected_ids == [6]
         assert manager.controllers[6].controller_id == 0
         assert freed_slots == [0]
+        assert [(info.instance_id, info.controller_id) for info in taken_slots] == [(5, 0), (6, 0)]
 
     def test_disconnecting_an_unassigned_controller(self):
         """An unassigned controller is removed without touching the assignments."""

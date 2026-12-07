@@ -614,39 +614,14 @@ class VisualIndicators:
     # ------------------------------------------------------------------
 
     def _register_new_controllers(self) -> None:
-        """Register any new controllers that have been detected."""
-        # Check for any controllers that aren't registered yet
-        for (
-            instance_id,
-            controller_info,
-        ) in self.handler.editor.multi_controller_manager.controllers.items():
-            controller_id = controller_info.controller_id
-            if controller_id not in self.handler.editor.controller_selections:
-                # Register new controller
-                from bitmappy.controllers.selection import ControllerSelection
+        """Set up every known slot left without a selection (``handler.set_up_slot``).
 
-                self.handler.editor.controller_selections[controller_id] = ControllerSelection(
-                    controller_id,
-                    instance_id,
-                    frames=self.handler.editor.frames_by_animation,
-                )
-
-                # Activate the controller
-                self.handler.editor.controller_selections[controller_id].activate()
-
-                # Register with mode switcher
-                from bitmappy.controllers.modes import ControllerMode
-
-                self.handler.editor.mode_switcher.register_controller(
-                    controller_id,
-                    ControllerMode.FILM_STRIP,
-                )
-
-                self.handler.log.debug(
-                    'BitmapEditorScene: Registered and activated new controller %s (instance %s)',
-                    controller_id,
-                    instance_id,
-                )
+        The scan sets up each slot it gives out; this catches the manager's controllers that
+        outlived the editor's selections (a scene recreated around the singleton manager).
+        """
+        for controller_info in self.handler.editor.multi_controller_manager.controllers.values():
+            if controller_info.controller_id not in self.handler.editor.controller_selections:
+                self.handler.set_up_slot(controller_info)
 
     def forget_slot(self, controller_id: int) -> None:
         """Drop a freed slot's collision indicator.

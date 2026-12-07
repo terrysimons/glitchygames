@@ -268,7 +268,10 @@ class TestOnControllerButtonDownEvent:
             ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=99, button=0),
         )
 
-        assert editor.controller_selections == {}
+        # The plugged-in pad is set up by the press's scan; the unknown instance gets nothing
+        assert [selection.instance_id for selection in editor.controller_selections.values()] == [
+            INSTANCE_ID
+        ]
         assert editor.multi_controller_manager.assigned_controllers == {}
 
     def test_the_first_press_assigns_and_reaches_the_strategy(self, mocker):
@@ -732,6 +735,15 @@ def _slots(editor: DeviceDrivenEditor) -> dict[int, int]:
     }
 
 
+def _assert_every_selection_has_a_mode(editor: DeviceDrivenEditor) -> None:
+    """Every slot with a selection has a mode, so its presses reach a strategy."""
+    scene = editor.scene
+    assert all(
+        scene.mode_switcher.get_controller_mode(slot) is not None
+        for slot in scene.controller_selections
+    )
+
+
 def _assign_pad(editor: DeviceDrivenEditor, *, instance_id: int = STAND_IN_PAD.instance_id) -> int:
     """Press the pad's A on the controller layer, so it is assigned; return its slot.
 
@@ -871,9 +883,10 @@ class TestHotPlugIsFollowedAtOnce:
     """
 
     @pytest.mark.parametrize('frames_before_the_press', [0, 1])
-    def test_a_press_in_the_frame_a_pad_is_plugged_in_or_the_next_is_acted_on(
+    def test_a_press_in_the_frame_a_pad_is_plugged_in_or_the_next_takes_effect(
         self, frames_before_the_press
     ):
+        """The pad's first press, Start, assigns and activates it, even in its arrival frame."""
         first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
             editor.run_frame()
@@ -885,12 +898,31 @@ class TestHotPlugIsFollowedAtOnce:
             for _ in range(frames_before_the_press):
                 editor.run_frame()
             editor.controller_press(
-                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
+                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
             )
 
-            manager = editor.scene.multi_controller_manager
+            scene = editor.scene
+            manager = scene.multi_controller_manager
             assert manager.assigned_controllers == {first_pad.instance_id: 0}
-            assert editor.scene.controller_selections[0].instance_id == first_pad.instance_id
+            assert scene.controller_selections[0].instance_id == first_pad.instance_id
+            # The press reached Film Strip's strategy: Start activated the pad
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            assert scene.controller_selections[0].is_active()
+            _assert_every_selection_has_a_mode(editor)
+
+    def test_a_press_in_the_editors_first_frame_takes_effect(self):
+        """A pad present at the start, pressed in the editor's very first frame, is set up."""
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            editor.controller_press(
+                instance_id=pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+
+            scene = editor.scene
+            assert scene.multi_controller_manager.assigned_controllers == {pad.instance_id: 0}
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            assert scene.controller_selections[0].is_active()
+            _assert_every_selection_has_a_mode(editor)
 
     def test_an_unplugged_pad_loses_its_slot_at_once_and_a_late_press_does_nothing(self):
         first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
@@ -953,11 +985,9 @@ class TestHotPlugIsFollowedAtOnce:
         """SDL gives a replugged pad a new instance id: the old id goes, the new one starts fresh.
 
         The pad leaves slot 0 in CANVAS with L2 held and comes back as a new instance; its first
-        press, in the next frame, assigns it slot 0 in Film Strip with both triggers released,
-        and nothing still names the old instance. The stand-in registry keeps the other pad at
-        index 1, so the new instance takes index 2 (SDL would renumber). A press in the very
-        frame a pad arrives leaves it with no mode
-        (bugs/2026-12-07-a-press-in-a-pads-arrival-frame-left-it-without-a-mode.md).
+        press, in the frame it arrives, assigns it slot 0 in Film Strip with both triggers
+        released, and nothing still names the old instance. The stand-in registry keeps the
+        other pad at index 1, so the new instance takes index 2 (SDL would renumber).
         """
         first_pad, second_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
         first_pad_again = dataclasses.replace(first_pad, device_index=2, instance_id=55)
@@ -973,7 +1003,6 @@ class TestHotPlugIsFollowedAtOnce:
 
             editor.unplug(instance_id=first_pad.instance_id)
             editor.plug_in_new_device(descriptor=first_pad_again)
-            editor.run_frame()
             editor.controller_press(
                 instance_id=first_pad_again.instance_id, button=pygame.CONTROLLER_BUTTON_A
             )
@@ -990,19 +1019,14 @@ class TestHotPlugIsFollowedAtOnce:
             )
             assert scene.controller_handler.controller_drags == {}
 
-    def test_a_pad_absent_at_the_start_is_picked_up_from_the_frame_after_it_arrives(self):
-        """A pad first plugged in after the editor started is in Film Strip and acts on a press.
-
-        Its press comes in the next frame: one in the arrival frame itself leaves it with no
-        mode (bugs/2026-12-07-a-press-in-a-pads-arrival-frame-left-it-without-a-mode.md).
-        """
+    def test_a_pad_absent_at_the_start_is_picked_up_on_its_first_event(self):
+        """A pad first plugged in after the editor started acts on a press in its arrival frame."""
         present_pad, later_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
         with running_editor_with_devices(descriptors=[present_pad]) as editor:
             editor.run_frame()
             assert _slots(editor) == {present_pad.instance_id: 0}
 
             editor.plug_in_new_device(descriptor=later_pad)
-            editor.run_frame()
             editor.controller_press(
                 instance_id=later_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
             )
@@ -1123,8 +1147,6 @@ class TestAFreedSlotStartsFresh:
         with running_editor_with_devices(descriptors=[first_pad, second_pad]) as editor:
             scene = editor.scene
             handler = scene.controller_handler
-            # A first frame registers the pads (Film Strip) before any press
-            editor.run_frame()
             slot = _assign_pad(editor, instance_id=first_pad.instance_id)
             # Start activates it (only an active controller shows on a slider)
             editor.controller_press(

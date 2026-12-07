@@ -2925,8 +2925,10 @@ engine on stand-in devices (`running_editor_with_devices`; the golden harness's 
 stand-in pad is found). Bug files: the four `bugs/2026-12-07-*` on triggers and buttons, slots, the
 scripted-session snapshots and the lone stand-in pad. After review: a freed slot starts fresh
 for its next pad (`scan_for_controllers(on_slot_freed=...)` calls
-`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), and the
-one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
+`ControllerEventHandler.forget_slot`: mode, trigger history, selection, drag, indicators), a found
+pad is set up before its first event (`on_slot_taken` calls `ControllerEventHandler.set_up_slot`,
+the owner's choice, 2026-12-07: a press in its arrival frame used to leave it without a mode), and
+the one-second scan throttle is gone (the owner, 2026-12-07: "we can remove it but we'll need to be
 sure to test it"); the scan reads the device list once per drawn frame and once per controller
 button press, so a pad plugged in or unplugged is followed from that frame or press, and the tests
 that leaned on the throttle see real stand-in pads. Still open: one posted event moving both layers of a stand-in waits for the hardware check of real

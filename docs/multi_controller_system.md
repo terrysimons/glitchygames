@@ -70,8 +70,13 @@ controller_selections = {}
 # on_slot_freed is called with each slot a gone controller freed, before anyone can take it:
 # the editor passes ControllerEventHandler.forget_slot, which drops that slot's mode, trigger
 # history, selection, drag and indicators, so the next occupant (often another pad) starts fresh.
+# on_slot_taken is called with each newly found controller's info once it holds a slot, before
+# any of its events is handled: the editor passes ControllerEventHandler.set_up_slot (an active
+# selection and Film Strip mode), so even a press in the frame the pad arrived takes effect.
 connected_instance_ids = manager.scan_for_controllers(
-    input_devices=scene.input_devices, on_slot_freed=lambda controller_id: None
+    input_devices=scene.input_devices,
+    on_slot_freed=lambda controller_id: None,
+    on_slot_taken=lambda controller_info: None,
 )
 
 # Set up a controller: only a connected controller can be assigned (None otherwise)
@@ -120,7 +125,9 @@ for entry in history:
 ```python
 # Set up multiple controllers
 connected_instance_ids = manager.scan_for_controllers(
-    input_devices=scene.input_devices, on_slot_freed=lambda controller_id: None
+    input_devices=scene.input_devices,
+    on_slot_freed=lambda controller_id: None,
+    on_slot_taken=lambda controller_info: None,
 )
 for instance_id in connected_instance_ids:
     controller_id = manager.assign_controller(instance_id)
@@ -417,7 +424,7 @@ The multi-controller system provides a foundation for:
 
 ### MultiControllerManager
 
-- `scan_for_controllers(input_devices=..., on_slot_freed=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`, read on every call: the editor scans once per drawn frame and once per controller button press, so a pad plugged in or unplugged is followed at once): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag and indicators). Returns the instance IDs holding a slot
+- `scan_for_controllers(input_devices=..., on_slot_freed=..., on_slot_taken=...)` - Follow the engine's mapped game controllers (`Scene.input_devices`, read on every call: the editor scans once per drawn frame and once per controller button press, so a pad plugged in or unplugged is followed at once): each takes the lowest free slot 0-3; unmapped devices and a fifth controller take none (logged once). Each slot a gone controller frees is passed to `on_slot_freed` before any new controller can take it (the editor's `ControllerEventHandler.forget_slot` drops the slot's mode, trigger history, selection, drag and indicators). Each newly found controller's info is passed to `on_slot_taken` once it holds a slot, before any of its events is handled (the editor's `ControllerEventHandler.set_up_slot` gives it an active selection and Film Strip mode). Returns the instance IDs holding a slot
 - `assign_controller(instance_id)` - Assign a controller ID to a connected controller
 - `activate_controller(instance_id)` - Activate an assigned controller
 - `assign_color_to_controller(controller_id)` - Give a controller the next color in activation order

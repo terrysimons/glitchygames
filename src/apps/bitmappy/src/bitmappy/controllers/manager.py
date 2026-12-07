@@ -114,6 +114,7 @@ class MultiControllerManager:
         *,
         input_devices: Iterable[InputDevice],
         on_slot_freed: Callable[[int], None],
+        on_slot_taken: Callable[[ControllerInfo], None],
     ) -> list[int]:
         """Follow the engine's mapped controllers: connect new ones, disconnect gone ones.
 
@@ -129,6 +130,9 @@ class MultiControllerManager:
                 controller can take it, so the editor drops everything it keeps for that slot
                 (``ControllerEventHandler.forget_slot``): the next occupant, often another pad,
                 starts fresh.
+            on_slot_taken: Called with each newly found controller's info once it holds a
+                slot, before any of its events is handled, so the editor sets the slot up
+                (``ControllerEventHandler.set_up_slot``: selection and Film Strip mode).
 
         Returns:
             The instance ids of the controllers that hold a slot.
@@ -160,6 +164,8 @@ class MultiControllerManager:
         for instance_id in mapped_instance_ids:
             if instance_id not in self.controllers:
                 self._handle_controller_connect(instance_id)
+                if instance_id in self.controllers:
+                    on_slot_taken(self.controllers[instance_id])
 
         return list(self.controllers.keys())
 
