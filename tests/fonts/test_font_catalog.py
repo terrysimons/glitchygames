@@ -12,6 +12,10 @@ from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     FontCatalog,
     FontEntry,
+    FontFile,
+    GithubZipSource,
+    download_bytes,
+    download_url,
     engine_catalog,
     load_catalog,
 )
@@ -270,6 +274,174 @@ def test_a_duplicate_id_fails_to_load_naming_the_id(tmp_path: Path):
 
     with pytest.raises(ValueError, match='sample'):
         load_catalog(path=path)
+
+
+ZIP_SOURCE_LINES = """kind = "github-zip"
+repository = "owner/name"
+tag = "v1.2"
+asset = "Fonts.zip"
+member = "fonts/Sample.ttf"
+asset_sha256 = "{asset_sha256}"
+asset_bytes = 5000"""
+
+
+def _zip_catalog_text(*, remove_line: str = '', asset_sha256: str = VALID_SHA256) -> str:
+    """Build a one-entry catalog whose only source is a github-zip source.
+
+    Returns:
+        str: The catalog text.
+    """
+    zip_lines = ZIP_SOURCE_LINES.format(asset_sha256=asset_sha256)
+    if remove_line:
+        zip_lines = '\n'.join(
+            line for line in zip_lines.splitlines() if not line.startswith(remove_line)
+        )
+    return _catalog_text().replace('kind = "bundled"\npath = "Sample.ttf"', zip_lines)
+
+
+def _only_file(*, catalog: FontCatalog) -> FontFile:
+    return catalog.fonts[0].files[0]
+
+
+def test_a_github_zip_source_loads(tmp_path: Path):
+    """A zip source loads with every one of its fields."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+
+    source = _only_file(catalog=catalog).sources[0]
+    assert isinstance(source, GithubZipSource)
+    assert (source.member, source.asset_bytes, source.asset_sha256) == (
+        'fonts/Sample.ttf',
+        5000,
+        VALID_SHA256,
+    )
+
+
+def test_a_github_zip_source_without_a_member_fails_to_load(tmp_path: Path):
+    """A zip source must say which member of the archive is the font."""
+    path = _write(directory=tmp_path, text=_zip_catalog_text(remove_line='member'))
+
+    with pytest.raises(ValidationError, match='member'):
+        load_catalog(path=path)
+
+
+def test_a_github_zip_source_with_a_short_asset_sha256_fails_to_load(tmp_path: Path):
+    """The archive's checksum is 64 lowercase hex characters like a file's."""
+    path = _write(directory=tmp_path, text=_zip_catalog_text(asset_sha256='abc123'))
+
+    with pytest.raises(ValidationError, match='asset_sha256'):
+        load_catalog(path=path)
+
+
+def _source_catalog(*, tmp_path: Path, source_lines: str) -> FontFile:
+    text = _catalog_text().replace('kind = "bundled"\npath = "Sample.ttf"', source_lines)
+    return _only_file(catalog=load_catalog(path=_write(directory=tmp_path, text=text)))
+
+
+def test_fontsource_download_url_is_the_versioned_jsdelivr_url(tmp_path: Path):
+    """A Fontsource file is fetched from the versioned jsDelivr path with the file's format."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines=(
+            'kind = "fontsource"\nfont_id = "noto-sans"\nversion = "5.0.1"\n'
+            'subset = "latin"\nweight = 400\nstyle = "normal"'
+        ),
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans@5.0.1/latin-400-normal.ttf'
+    )
+
+
+def test_github_download_url_is_the_release_asset_url(tmp_path: Path):
+    """A GitHub release file is the release's asset."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines='kind = "github"\nrepository = "owner/name"\ntag = "v1"\nasset = "A.ttf"',
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://github.com/owner/name/releases/download/v1/A.ttf'
+    )
+
+
+def test_github_zip_download_url_is_the_archive_asset_url(tmp_path: Path):
+    """A zip source downloads the archive, not the member."""
+    file = _only_file(
+        catalog=load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://github.com/owner/name/releases/download/v1.2/Fonts.zip'
+    )
+
+
+def test_download_url_refuses_a_bundled_source(tmp_path: Path):
+    """A bundled file has nothing to download."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+    file = _only_file(catalog=catalog)
+
+    with pytest.raises(ValueError, match='bundled'):
+        download_url(source=file.sources[0], file_format=file.format)
+
+
+def test_every_download_url_is_https(tmp_path: Path):
+    """Invariant: no remote source kind yields a URL that is not https."""
+    remote_lines = (
+        (
+            'kind = "fontsource"\nfont_id = "x"\nversion = "1"\nsubset = "latin"\n'
+            'weight = 700\nstyle = "italic"'
+        ),
+        'kind = "github"\nrepository = "o/n"\ntag = "t"\nasset = "a.ttf"',
+        ZIP_SOURCE_LINES.format(asset_sha256=VALID_SHA256),
+    )
+    for source_lines in remote_lines:
+        file = _source_catalog(tmp_path=tmp_path, source_lines=source_lines)
+        assert download_url(source=file.sources[0], file_format=file.format).startswith('https://')
+
+
+def test_download_bytes_counts_the_archive_for_a_zip_source(tmp_path: Path):
+    """A zip source downloads the whole archive, so its size is the archive's."""
+    file = _only_file(
+        catalog=load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+    )
+
+    assert download_bytes(source=file.sources[0], file=file) == 5000
+
+
+def test_download_bytes_counts_the_file_for_a_direct_source(tmp_path: Path):
+    """Any other source downloads the font file itself."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines='kind = "github"\nrepository = "o/n"\ntag = "t"\nasset = "a.ttf"',
+    )
+
+    assert download_bytes(source=file.sources[0], file=file) == file.bytes == 10
+
+
+def test_a_fetch_only_entry_with_only_remote_sources_loads(tmp_path: Path):
+    """A face we may not redistribute loads when every source is remote."""
+    text = _zip_catalog_text().replace(
+        'scripts = ["Latn"]', 'scripts = ["Latn"]\nfetch_only = true'
+    )
+
+    catalog = load_catalog(path=_write(directory=tmp_path, text=text))
+
+    assert catalog.fonts[0].fetch_only is True
+
+
+def test_an_entry_is_not_fetch_only_by_default(tmp_path: Path):
+    """Fetch-only is opt-in."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+
+    assert catalog.fonts[0].fetch_only is False
+
+
+def test_a_fetch_only_entry_with_a_bundled_source_is_refused(tmp_path: Path):
+    """A face our license forbids redistributing must not be bundled."""
+    text = _catalog_text(extra_font_line='fetch_only = true')
+
+    with pytest.raises(ValidationError, match='fetch_only'):
+        load_catalog(path=_write(directory=tmp_path, text=text))
 
 
 def _checked_file_count(*, catalog: FontCatalog) -> int:

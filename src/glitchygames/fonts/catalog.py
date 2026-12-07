@@ -4,6 +4,25 @@ A catalog is a TOML file holding an array of ``[[font]]`` tables, each with a ne
 ``[font.license]`` table and ``[[font.files]]`` tables, each of which lists its
 ``[[font.files.sources]]``. Files marked ``bundled`` live beside the catalog; others are
 downloaded by later sub-plans. The engine's own catalog is ``catalog.toml`` in this package.
+
+Source kinds:
+
+- ``bundled``: a file beside the catalog (``path``).
+- ``fontsource``: the versioned jsDelivr URL
+  ``https://cdn.jsdelivr.net/fontsource/fonts/{font_id}@{version}/{subset}-{weight}-{style}.{ext}``,
+  the extension being the file's format.
+- ``github``: a release asset that is the font file itself,
+  ``https://github.com/{repository}/releases/download/{tag}/{asset}``.
+- ``github-zip``: a release asset that is an archive; ``member`` names the font inside it,
+  ``asset_sha256`` and ``asset_bytes`` describe the archive (the file's own ``sha256`` and
+  ``bytes`` describe the extracted member). Downloaded from the same URL form as ``github``.
+
+``download_url`` gives a remote source's URL and ``download_bytes`` the number of bytes a download
+of that source transfers (the archive's size for a zip, else the file's).
+
+``FontEntry.fetch_only`` marks a face whose license forbids our redistributing it: it is
+downloaded only on the player's machine, after consent. Such an entry may not have a ``bundled``
+source; loading a catalog that gives it one is refused.
 """
 
 from __future__ import annotations
@@ -73,8 +92,32 @@ class GithubSource(BaseModel):
     asset: str
 
 
+class GithubZipSource(BaseModel):
+    """A font file inside a zip archive attached to a GitHub release.
+
+    Attributes:
+        kind: Always ``'github-zip'``.
+        repository: The ``owner/name`` repository.
+        tag: The release tag.
+        asset: The archive's file name.
+        member: The font file's path inside the archive.
+        asset_sha256: The archive's SHA-256, 64 lowercase hex characters.
+        asset_bytes: The archive's size in bytes.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    kind: Literal['github-zip']
+    repository: str
+    tag: str
+    asset: str
+    member: str
+    asset_sha256: str = Field(pattern=r'^[0-9a-f]{64}$')
+    asset_bytes: int
+
+
 FontSource = Annotated[
-    BundledSource | FontsourceSource | GithubSource,
+    BundledSource | FontsourceSource | GithubSource | GithubZipSource,
     Field(discriminator='kind'),
 ]
 
@@ -128,6 +171,8 @@ class FontEntry(BaseModel):
         scripts: ISO 15924 codes of the scripts the face covers.
         license: The face's license.
         files: The face's files.
+        fetch_only: Whether the face may only be downloaded on the player's machine, never
+            bundled (its license forbids our redistributing it).
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -141,6 +186,24 @@ class FontEntry(BaseModel):
     scripts: frozenset[str]
     license: FontLicense
     files: tuple[FontFile, ...]
+    fetch_only: bool = False
+
+    @model_validator(mode='after')
+    def _fetch_only_has_no_bundled_source(self) -> FontEntry:
+        """Reject a fetch-only face that has a bundled source.
+
+        Returns:
+            FontEntry: This entry.
+
+        Raises:
+            ValueError: If the entry is fetch-only and any of its files has a bundled source.
+        """
+        if self.fetch_only and any(
+            isinstance(source, BundledSource) for file in self.files for source in file.sources
+        ):
+            message = f'font {self.id!r} is fetch_only but has a bundled source'
+            raise ValueError(message)
+        return self
 
     @model_validator(mode='after')
     def _grid_only_for_pixel_faces(self) -> FontEntry:
@@ -196,6 +259,45 @@ class FontCatalog(BaseModel):
             if isinstance(source, BundledSource):
                 return self.directory / source.path
         return None
+
+
+def download_url(*, source: FontSource, file_format: str) -> str:
+    """Give the URL a remote source is downloaded from.
+
+    Args:
+        source: A fontsource, github or github-zip source.
+        file_format: The file's format, used as the Fontsource file extension.
+
+    Returns:
+        str: The https URL.
+
+    Raises:
+        ValueError: If the source is bundled, which has nothing to download.
+    """
+    if source.kind == 'bundled':
+        message = f'a bundled source ({source.path!r}) has no download URL'
+        raise ValueError(message)
+    if source.kind == 'fontsource':
+        return (
+            f'https://cdn.jsdelivr.net/fontsource/fonts/{source.font_id}@{source.version}/'
+            f'{source.subset}-{source.weight}-{source.style}.{file_format}'
+        )
+    return f'https://github.com/{source.repository}/releases/download/{source.tag}/{source.asset}'
+
+
+def download_bytes(*, source: FontSource, file: FontFile) -> int:
+    """Count the bytes downloading a source transfers.
+
+    Args:
+        source: The source to download.
+        file: The file the source provides.
+
+    Returns:
+        int: The archive's size for a zip source, else the file's size.
+    """
+    if isinstance(source, GithubZipSource):
+        return source.asset_bytes
+    return file.bytes
 
 
 def load_catalog(*, path: Path) -> FontCatalog:
