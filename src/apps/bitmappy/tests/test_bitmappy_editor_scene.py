@@ -2009,8 +2009,8 @@ class TestCheckCurrentFrameHasContent:
         assert result is True
 
     def test_no_canvas(self, mock_editor):
-        """Returns False when canvas is not available."""
-        del mock_editor.canvas
+        """Returns False while the editor has no canvas (AIEditorContext's canvas is None)."""
+        mock_editor.canvas = None
         result = mock_editor._ai_integration._check_current_frame_has_content()
         assert result is False
 
@@ -4599,7 +4599,7 @@ class TestEveryEditorAttributeLookedUpByNameExists:
         """The scan finds the lookups (a pattern that matched nothing would pass anything)."""
         # The hasattr sweep (plans/future-work.md) removes lookups batch by batch: the floor
         # follows it down, and goes with this guard once no lookup by name is left
-        assert len(_editor_attributes_looked_up_by_name()) >= 5
+        assert len(_editor_attributes_looked_up_by_name()) >= 4
 
     def test_the_built_editor_has_every_attribute_looked_up(self, bitmap_editor):
         missing = {
@@ -4664,6 +4664,7 @@ MODULES_SWEPT_OF_ATTRIBUTE_PROBES = (
     'slider_manager.py',
     'controllers/slider_operations.py',
     'controllers/visual_indicators.py',
+    'ai_manager.py',
 )
 ATTRIBUTE_PROBE = re.compile(r'\bhasattr\(')
 # Of those, the modules also free of getattr (the same probe with a default, which hid a
@@ -4680,6 +4681,7 @@ MODULES_SWEPT_OF_NAMED_LOOKUPS = (
     'slider_manager.py',
     'controllers/slider_operations.py',
     'controllers/visual_indicators.py',
+    'ai_manager.py',
 )
 NAMED_LOOKUP = re.compile(r'\bgetattr\(')
 

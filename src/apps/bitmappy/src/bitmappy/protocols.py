@@ -285,6 +285,11 @@ class AICanvas(Protocol):
         """The canvas's height in pixels."""
         ...
 
+    @property
+    def current_animation(self) -> str:
+        """The animation the canvas shows ('' when none)."""
+        ...
+
     def on_load_file_event(self, event: HashableEvent | str) -> None:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
         ...
@@ -311,8 +316,8 @@ class AIEditorContext(Protocol):
         ...
 
     @property
-    def all_sprites(self) -> Iterable[Any]:
-        """The scene's sprites (marked to redraw after a sprite loads)."""
+    def all_sprites(self) -> Iterable[pygame.sprite.DirtySprite]:
+        """The scene's sprites, all dirty sprites (marked to redraw after a sprite loads)."""
         ...
 
 
