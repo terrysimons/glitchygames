@@ -16,8 +16,7 @@ from .constants import LOG
 from .history.commands import FramePasteCommand
 
 if TYPE_CHECKING:
-    from bitmappy.editor import BitmapEditorScene
-    from bitmappy.protocols import FrameCanvas
+    from bitmappy.protocols import EditorContext, FrameCanvas
     from glitchygames import events
     from glitchygames.sprites.animated import SpriteFrame
 
@@ -66,7 +65,8 @@ class FilmStripSprite(BitmappySprite):
         """Initialize the film strip sprite."""
         super().__init__(x=x, y=y, width=width, height=height, groups=groups)  # type: ignore[arg-type]
         self.film_strip_widget: FilmStripWidget | None = film_strip_widget
-        self.parent_scene: BitmapEditorScene | None = None
+        # The editor, as every Bitmappy subsystem holds it, once the coordinator connects the strip
+        self.parent_scene: EditorContext | None = None
         # The canvas a frame click shows its frame on, once the editor sets it
         self.parent_canvas: FrameCanvas | None = None
         self.name = 'Film Strip'

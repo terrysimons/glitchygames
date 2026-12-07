@@ -2889,13 +2889,15 @@ every frame has, kept the `set_pixel_data` path from running (fixed, with regres
 found and removed: the static branches, `from_file`'s frame check, and the static save's frame name
 probe (always `'frame'`). For the owner: the editor's `confirmation_dialog` is never set and
 `SceneManager` never calls `scene.handle_event`, so that path looks dead; `show_frame` updates the film
-strips twice; `AnimatedCanvasInterface` and `AnimatedCanvasRenderer` keep `canvas_sprite: Any`. To do:
-the one editor type (both film strip `parent_scene`s as `EditorContext | None`, its own commit), and
-Batch 3 (the rest, 50, and about 20 private `_animations` reads under `reportPrivateUsage`). For the
-owner: `FilmStripSprite` reads the editor's private `_slider_manager`
-(a plain field, no property) under its existing suppression, and its `parent_scene`
-(`BitmapEditorScene | None`) is assigned the coordinator's `EditorContext` under another. The
-record below is the to-do as it stood.
+strips twice; `AnimatedCanvasInterface` and `AnimatedCanvasRenderer` keep `canvas_sprite: Any`. **One editor
+type, done** (2026-12-07): the film strip sprite's `parent_scene` is `EditorContext | None`, as the
+widget's is, so the coordinator's assignment needs no suppression; `EditorContext` gained
+`_slider_manager`, the one thing the sprite read that it lacked. To do: Batch 3 (the rest, 50, and
+about 20 private `_animations` reads under `reportPrivateUsage`). For the owner: `FilmStripSprite`
+reads the editor's private `_slider_manager` (a plain field, no property, not a fast path) under its
+existing suppression; the canvas's `parent_scene` (`BitmapEditorScene | None`) is still assigned the
+coordinator's `EditorContext` under a suppression (`film_strip_coordinator`, the canvas connection).
+The record below is the to-do as it stood.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

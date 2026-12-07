@@ -257,7 +257,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip.set_parent_canvas(self.editor.canvas)
 
         # Set parent scene reference for the film strip sprite
-        film_strip_sprite.parent_scene = self.editor  # type: ignore[reportAttributeAccessIssue] # ty: ignore[invalid-assignment]
+        film_strip_sprite.parent_scene = self.editor
 
         # Set parent scene reference for the film strip widget
         film_strip.parent_scene = self.editor

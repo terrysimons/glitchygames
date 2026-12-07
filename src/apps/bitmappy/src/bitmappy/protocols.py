@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from bitmappy.history.undo_redo import UndoRedoManager
     from bitmappy.indicators.collision import VisualCollisionManager
     from bitmappy.scroll_arrow import ScrollArrowSprite
+    from bitmappy.slider_manager import SliderManager
     from glitchygames.events import DropFileEvent, HashableEvent
     from glitchygames.sprites import AnimatedSprite
     from glitchygames.sprites.frame import SpriteFrame
@@ -66,6 +67,9 @@ class EditorContext(Protocol):
 
     controller_handler: Any  # ControllerEventHandler (avoids circular import)
     film_strip_coordinator: FilmStripCoordinator
+    # A private field (no property): the film strip sprite samples a color through it, a
+    # cross-class read kept under its suppression for the owner (the private-fields rule)
+    _slider_manager: SliderManager
 
     # ── State collections ────────────────────────────────────────────────
 
