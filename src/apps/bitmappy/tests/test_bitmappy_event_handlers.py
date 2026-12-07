@@ -15,6 +15,7 @@ from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.controllers.visual_indicators import VisualIndicators
 from bitmappy.editor import BitmapEditorScene
+from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
@@ -491,8 +492,7 @@ class TestOnLeftMouseButtonDownEvent:
 
     def test_scroll_arrow_up_navigates(self, mock_editor, mocker):
         """Clicking visible up scroll arrow navigates to previous animation."""
-        arrow = mocker.Mock()
-        arrow.direction = 'up'
+        arrow = ScrollArrowSprite(direction='up')
         arrow.visible = True
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[arrow])
         mocker.patch.object(mock_editor.film_strip_coordinator, 'scroll_to_current_animation')
@@ -892,13 +892,13 @@ class TestHandleArrowKeyNavigation:
         result = mock_editor._handle_arrow_key_navigation(event)
         assert result is False
 
-    def test_no_canvas_skips(self, mock_editor, mocker):
-        """UP arrow with no canvas doesn't crash."""
-        mock_editor.canvas = None
+    def test_up_arrow_moves_the_canvas_to_the_previous_animation(self, mock_editor, mocker):
+        """UP arrow is consumed and moves the canvas (the editor always has one)."""
         event = mocker.Mock()
         event.key = pygame.K_UP
         result = mock_editor._handle_arrow_key_navigation(event)
         assert result is True
+        mock_editor.canvas.previous_animation.assert_called_once_with()
 
 
 # ===========================================================================
@@ -1104,8 +1104,8 @@ class TestHandleFilmStripTextInput:
     """Tests for _handle_film_strip_text_input."""
 
     def test_no_film_strips_returns_false(self, mock_editor, mocker):
-        """No film_strips attribute returns False."""
-        del mock_editor.film_strips
+        """An editor with no film strips (built empty in __init__) returns False."""
+        mock_editor.film_strips = {}
         result = mock_editor._handle_film_strip_text_input(mocker.Mock())
         assert result is False
 

@@ -9,6 +9,10 @@ from typing import NamedTuple, cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import (
+    make_frame_without_a_pixel_list,
+    make_real_canvas,
+)
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     running_editor_manager,
@@ -19,8 +23,11 @@ from bitmappy.canvas_interfaces import (
     AnimatedCanvasInterface,
     AnimatedCanvasRenderer,
     AnimatedSpriteSerializer,
+    MockPixelEvent,
+    MockTrigger,
 )
 from bitmappy.pixel_sprite import BitmapPixelSprite
+from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
@@ -478,11 +485,11 @@ class TestShouldTrackFrameSelection:
         canvas.parent_scene = None
         assert canvas._should_track_frame_selection() is False
 
-    def test_returns_false_without_undo_redo_manager(self, mocker):
-        """Test returns False when parent has no undo_redo_manager."""
+    def test_returns_false_while_a_sprite_loads(self, mocker):
+        """A load's own frame selections are not undo steps (BUGS.md #211 item 5)."""
         canvas, _ = _make_canvas(mocker)
-        parent = mocker.Mock(spec=[])
-        canvas.parent_scene = parent
+        canvas.parent_scene = ParentSceneStandIn()
+        canvas._loading_sprite = True
         assert canvas._should_track_frame_selection() is False
 
     def test_returns_false_when_applying_undo_redo(self, mocker):
@@ -771,10 +778,10 @@ class TestIsSingleFrameAnimation:
         animated_sprite.add_animation('walk', [frame])
         assert canvas._is_single_frame_animation() is False
 
-    def test_no_animated_sprite_returns_false(self, mocker):
-        """Test returns False when no animated sprite."""
+    def test_a_sprite_without_animations_returns_false(self, mocker):
+        """A sprite with no animations is not a single frame."""
         canvas, _ = _make_canvas(mocker)
-        canvas.animated_sprite = None
+        canvas.animated_sprite = AnimatedSprite()
         assert canvas._is_single_frame_animation() is False
 
 
@@ -806,24 +813,23 @@ class TestOnPixelUpdateEvent:
     def test_pixel_update_modifies_pixel(self, mocker):
         """Test on_pixel_update_event updates the pixel at the given index."""
         canvas, _ = _make_canvas(mocker)
-        event = mocker.Mock()
-        trigger = mocker.Mock()
-        trigger.pixel_number = 5
-        trigger.pixel_color = RED_RGBA
+        trigger = MockTrigger(pixel_number=5, pixel_color=RED_RGBA)
 
-        canvas.on_pixel_update_event(event, trigger)
+        canvas.on_pixel_update_event(MockPixelEvent(), trigger)
         assert canvas.pixels[5] == RED_RGBA
         assert canvas.dirty == 1
 
-    def test_pixel_update_without_pixel_number_does_nothing(self, mocker):
-        """Test on_pixel_update_event ignores trigger without pixel_number."""
+    def test_pixel_update_tells_the_editors_film_strips(self, mocker):
+        """A pixel the canvas interface painted reaches the film strips through the editor."""
         canvas, _ = _make_canvas(mocker)
-        event = mocker.Mock()
-        trigger = mocker.Mock(spec=[])  # No pixel_number attribute
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
 
-        original_pixels = canvas.pixels.copy()
-        canvas.on_pixel_update_event(event, trigger)
-        assert canvas.pixels == original_pixels
+        canvas.on_pixel_update_event(
+            MockPixelEvent(), MockTrigger(pixel_number=0, pixel_color=RED_RGBA)
+        )
+
+        assert parent_scene.film_strip_coordinator.names()[0] == 'pixel_update'
 
 
 class TestUpdateAnimation:
@@ -837,17 +843,16 @@ class TestUpdateAnimation:
         animated_sprite.update.assert_called_once_with(0.016)
 
 
-class _PixelDataFrame:
-    """A drag frame with only get/set_pixel_data (no pixel list): the drag's slow path."""
+def _frame_without_a_pixel_list(*, width=4, height=1, color=BLACK_RGBA):
+    """The shared frame built from a surface alone, with this file's small defaults.
 
-    def __init__(self) -> None:
-        self.stored: list[tuple[int, ...]] = [(0, 0, 0, 255)] * 4
+    Returns:
+        SpriteFrame: The frame, every pixel ``color``.
 
-    def get_pixel_data(self) -> list[tuple[int, ...]]:
-        return list(self.stored)
-
-    def set_pixel_data(self, pixels: list[tuple[int, ...]]) -> None:
-        self.stored[:] = pixels
+    """
+    frame = make_frame_without_a_pixel_list(width=width, height=height, color=color)
+    assert frame.pixels == []
+    return frame
 
 
 class TestAPixelWrittenDuringADragForgetsItsFramesSurfaces:
@@ -859,7 +864,7 @@ class TestAPixelWrittenDuringADragForgetsItsFramesSurfaces:
 
     def test_the_drag_frames_surfaces_are_forgotten_mirror_included(self, mocker):
         canvas, animated_sprite = _make_canvas(mocker)
-        drag_frame = _PixelDataFrame()
+        drag_frame = _frame_without_a_pixel_list()
         canvas._drag_frame = drag_frame
         animated_sprite._surface_cache[drag_frame] = pygame.Surface((4, 4))
         animated_sprite._surface_cache[drag_frame, MIRRORED_CACHE_KEY] = pygame.Surface((4, 4))
@@ -871,8 +876,8 @@ class TestAPixelWrittenDuringADragForgetsItsFramesSurfaces:
 
     def test_other_frames_surfaces_are_kept(self, mocker):
         canvas, animated_sprite = _make_canvas(mocker)
-        canvas._drag_frame = _PixelDataFrame()
-        other_frame = _PixelDataFrame()
+        canvas._drag_frame = _frame_without_a_pixel_list()
+        other_frame = _frame_without_a_pixel_list()
         animated_sprite._surface_cache[other_frame] = pygame.Surface((4, 4))
 
         canvas._update_drag_frame_pixel(1, (255, 0, 0, 255))
@@ -1239,12 +1244,12 @@ class TestNavigationWithParentScene:
         assert animated_sprite.current_animation == 'walk'
         assert canvas.current_animation == 'walk'
 
-    def test_show_frame_uses_pixels_of_a_frame_without_pixel_data_method(self):
-        """A frame object without get_pixel_data supplies its pixels attribute instead."""
+    def test_show_frame_shows_the_pixels_of_a_frame_without_a_pixel_list(self):
+        """A frame built from a surface alone shows its image's pixels."""
         canvas, animated_sprite = _make_real_canvas()
-        frame_without_method = type('BareFrame', (), {'pixels': [GREEN_RGBA] * PIXEL_COUNT})()
-        animated_sprite._animations['idle'][1] = frame_without_method  # pyright: ignore[reportCallIssue] - a frame stand-in
-        canvas.animated_sprite.set_frame = lambda frame_index: None
+        animated_sprite._animations['idle'][1] = _frame_without_a_pixel_list(
+            width=CANVAS_SIZE, height=CANVAS_SIZE, color=GREEN_RGBA
+        )
 
         canvas.show_frame('idle', 1)
 
@@ -1418,15 +1423,21 @@ class TestFromFile:
         reloaded = AnimatedSprite(str(sprite_path)).animation_data['blink'][0]
         assert pygame.image.tobytes(reloaded.read_only_image, 'RGBA') == game_bytes
 
-    def test_file_without_frames_is_refused(self, mocker):
-        """A loaded object without frames raises ValueError."""
-        mocker.patch(
-            'bitmappy.animated_canvas.SpriteFactory.load_sprite',
-            return_value=object(),
+    def test_a_static_sprite_file_opens_as_one_frame(self, tmp_path):
+        """A static sprite file (no animation sections) loads as one frame and is not refused.
+
+        The sprite loader always returns an AnimatedSprite, a static sprite as one frame; the
+        old refusal of a loaded object without frames could not happen.
+        """
+        sprite_path = tmp_path / 'dot.toml'
+        sprite_path.write_text(STATIC_SPRITE_TOML)
+
+        canvas = AnimatedCanvasSprite.from_file(
+            str(sprite_path), pixels_across=2, pixels_tall=2, pixel_width=8, pixel_height=8
         )
 
-        with pytest.raises(ValueError, match='does not contain animated sprite data'):
-            AnimatedCanvasSprite.from_file('not_animated.toml')
+        assert [len(frames) for frames in canvas.animated_sprite.animations.values()] == [1]
+        assert canvas.pixels[0][:3] == (255, 0, 0)
 
 
 class TestMouseEditing:
@@ -1535,7 +1546,7 @@ class TestMouseEditing:
         assert frame_pixels[:3] == [RED_RGBA] * 3
         assert canvas._drag_active is False
         assert canvas._drag_pixels == {}
-        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame is None
 
     def test_drag_stroke_reaches_undo(self, bitmap_editor):
         """A real click-and-drag stroke is one undo step, every pixel of it (BUGS.md #101).
@@ -1669,14 +1680,9 @@ class TestDragFrameHelpers:
         assert canvas._get_old_pixel_color(0) == GREEN_RGBA
 
     def test_old_colour_falls_back_to_frame_pixel_data(self):
-        """A frame without a pixel list supplies the old colour from its pixel data."""
+        """A frame without a pixel list supplies the old colour from its image."""
         canvas, _ = _make_real_canvas()
-        bare_frame = type(
-            'BareFrame',
-            (),
-            {'get_pixel_data': lambda self: [BLUE_RGBA]},
-        )()
-        canvas._drag_frame = bare_frame
+        canvas._drag_frame = _frame_without_a_pixel_list(width=1, color=BLUE_RGBA)
 
         assert canvas._get_old_pixel_color(0) == BLUE_RGBA
         assert canvas._get_old_pixel_color(5) == TRANSPARENCY_KEY_COLOR
@@ -1684,28 +1690,59 @@ class TestDragFrameHelpers:
     def test_update_falls_back_to_set_pixel_data(self):
         """A frame without a pixel list is updated through get/set_pixel_data."""
         canvas, animated_sprite = _make_real_canvas()
-        stored_pixels = [BLACK_RGBA, BLACK_RGBA]
-
-        class BareFrame:
-            """A frame with only get/set_pixel_data."""
-
-            def get_pixel_data(self):
-                """Return a copy of the stored pixels."""
-                return list(stored_pixels)
-
-            def set_pixel_data(self, pixels):
-                """Replace the stored pixels."""
-                stored_pixels[:] = pixels
-
-        drag_frame = BareFrame()
+        drag_frame = _frame_without_a_pixel_list(width=2)
         canvas._drag_frame = drag_frame
-        animated_sprite._surface_cache = {drag_frame: 'cached'}
+        animated_sprite._surface_cache = {drag_frame: pygame.Surface((2, 1))}
 
         canvas._update_drag_frame_pixel(1, RED_RGBA)
         canvas._update_drag_frame_pixel(9, RED_RGBA)
 
-        assert stored_pixels == [BLACK_RGBA, RED_RGBA]
+        assert drag_frame.get_pixel_data() == [BLACK_RGBA, RED_RGBA]
         assert drag_frame not in animated_sprite._surface_cache
+
+    def test_a_pixel_past_a_frame_without_a_pixel_list_writes_nothing(self):
+        """A drag write past the end of a frame built from a surface leaves the frame alone."""
+        canvas = make_real_canvas(pixels=[BLACK_RGBA] * CANVAS_SIZE * CANVAS_SIZE)
+        frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE)
+        canvas._drag_frame = frame
+
+        canvas._update_drag_frame_pixel(CANVAS_SIZE * CANVAS_SIZE, RED_RGBA)
+
+        assert frame.pixels == []
+        assert frame.get_pixel_data() == [BLACK_RGBA] * CANVAS_SIZE * CANVAS_SIZE
+
+    def test_a_drag_paints_a_frame_without_a_pixel_list_as_it_goes(self):
+        """A drag over a frame built from a surface shows in the frame before the button is up.
+
+        The drag's write probed the frame for a pixel list, which every SpriteFrame has (empty
+        for a frame built from a surface), so the get/set_pixel_data path for such a frame never
+        ran and the frame showed nothing of the drag until the button went up.
+        """
+        animated_sprite = AnimatedSprite()
+        frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE)
+        animated_sprite._animations = {'idle': [frame]}
+        animated_sprite.frame_manager.current_animation = 'idle'
+        canvas = AnimatedCanvasSprite(
+            animated_sprite=animated_sprite,
+            pixels_across=CANVAS_SIZE,
+            pixels_tall=CANVAS_SIZE,
+            pixel_width=PIXEL_WIDTH,
+            pixel_height=PIXEL_HEIGHT,
+        )
+        canvas.active_color = RED_RGBA
+        canvas.on_left_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
+        )
+
+        canvas.on_left_mouse_drag_event(
+            events.MouseMotionEvent(
+                pygame.MOUSEMOTION, pos=_canvas_position(canvas, pixel_x=1, pixel_y=0)
+            ),
+            None,
+        )
+
+        assert frame.get_pixel_data()[1] == RED_RGBA
+        assert frame.get_pixel_data()[0] == BLACK_RGBA
 
     def test_update_without_a_drag_frame_does_nothing(self):
         """With no drag frame there is nothing to update."""
@@ -1961,12 +1998,12 @@ class TestSaving:
         with pytest.raises(ValueError, match=message):
             canvas._save_as_static_sprite('unused.toml', 'toml')
 
-    def test_static_save_without_a_sprite_is_refused(self):
-        """Saving a static sprite with no animated sprite raises ValueError."""
+    def test_static_save_of_a_sprite_without_animations_is_refused(self):
+        """Saving a sprite with no animations as static raises ValueError; it is not one frame."""
         canvas, _ = _make_real_canvas(frame_count=1)
-        canvas.animated_sprite = None
+        canvas.animated_sprite = AnimatedSprite()
 
-        with pytest.raises(ValueError, match='No animated sprite to save'):
+        with pytest.raises(ValueError, match='No animations found'):
             canvas._save_as_static_sprite('unused.toml', 'toml')
         assert canvas._is_single_frame_animation() is False
 
@@ -2173,7 +2210,7 @@ class TestLoading:
 
     def test_png_that_cannot_convert_is_refused(self, bitmap_editor, mocker):
         """A PNG that does not convert (injected) raises ValueError from the loader."""
-        mocker.patch.object(bitmap_editor._file_io, '_convert_png_to_bitmappy', return_value=None)
+        mocker.patch.object(bitmap_editor._file_io, 'convert_png_to_bitmappy', return_value=None)
 
         with pytest.raises(ValueError, match='Failed to convert PNG'):
             bitmap_editor.canvas._load_sprite_from_file('picture.png')
@@ -2191,7 +2228,7 @@ class TestLoading:
         sprite_path = tmp_path / 'blinker.toml'
         sprite_path.write_text(ANIMATED_SPRITE_TOML)
         convert = mocker.patch.object(
-            bitmap_editor._file_io, '_convert_png_to_bitmappy', return_value=str(sprite_path)
+            bitmap_editor._file_io, 'convert_png_to_bitmappy', return_value=str(sprite_path)
         )
 
         loaded_sprite = bitmap_editor.canvas._load_sprite_from_file('picture.png')
@@ -2224,28 +2261,28 @@ class TestLoading:
 
         assert loaded_sprites == [animated_sprite]
 
-    def test_sprite_without_animations_is_resized_by_its_size(self, mocker):
-        """A loaded sprite with no animations is sized by its own get_size."""
+    def test_sprite_without_frames_for_its_animation_keeps_the_canvas_size(self):
+        """A loaded sprite with no frames to size the canvas by leaves the canvas as it is.
+
+        An AnimatedSprite has no size of its own (only its frames do), so the old probe for one
+        never found it.
+        """
         canvas, _ = _make_real_canvas()
-        resize = mocker.patch.object(canvas, '_resize_canvas_to_sprite_size')
-        static_sprite = type(
-            'StaticSprite', (), {'_animations': {}, 'get_size': lambda self: (8, 6)}
-        )()
 
-        canvas._check_and_resize_canvas(static_sprite)
+        canvas._check_and_resize_canvas(AnimatedSprite())
 
-        assert resize.call_args.args == (8, 6)
+        assert (canvas.pixels_across, canvas.pixels_tall) == (CANVAS_SIZE, CANVAS_SIZE)
 
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy',
-        'Cannot access parent or debug_text - description not updated',
+        'No editor to show the description in - description not updated',
     )
     def test_finalize_without_a_parent_scene_keeps_going(self):
         """Finalizing a load with no parent scene still copies the frame to the canvas."""
         canvas, animated_sprite = _make_real_canvas()
         canvas.pixels = [GREEN_RGBA] * PIXEL_COUNT
-        del canvas.parent_scene
+        canvas.parent_scene = None
 
         canvas._finalize_sprite_loading(animated_sprite, 'sprite.toml')
 
@@ -2258,28 +2295,24 @@ class TestCurrentFramePixels:
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
     )
-    def test_sprite_without_animations_supplies_its_own_pixels(self):
-        """A sprite with no animations supplies its pixel data directly."""
+    def test_sprite_without_animations_supplies_the_canvas_pixels(self):
+        """A sprite with no animations has no pixels of its own: the canvas's are kept.
+
+        An AnimatedSprite has neither get_pixel_data nor a pixel list (its frames do), so the
+        old probes for them never found either.
+        """
         canvas, _ = _make_real_canvas()
-        canvas.animated_sprite = type(
-            'StaticSprite',
-            (),
-            {'_animations': {}, 'animation_data': {}, 'get_pixel_data': lambda self: [RED_RGB]},
-        )()
+        canvas.pixels = [RED_RGB] * PIXEL_COUNT
+        canvas.animated_sprite = AnimatedSprite()
 
-        assert canvas._get_current_frame_pixels() == [RED_RGBA]
+        assert canvas._get_current_frame_pixels() == [RED_RGBA] * PIXEL_COUNT
 
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy', "Animation 'idle' or frame 0 not found"
-    )
-    def test_sprite_without_animations_supplies_its_pixel_list(self):
-        """A sprite with no animations and no get_pixel_data supplies its pixels list."""
-        canvas, _ = _make_real_canvas()
-        canvas.animated_sprite = type(
-            'StaticSprite', (), {'_animations': {}, 'animation_data': {}, 'pixels': [RED_RGBA]}
-        )()
+    def test_a_frame_of_rgb_pixels_supplies_them_as_rgba(self):
+        """The shown frame supplies the pixels, an RGB pixel made opaque RGBA."""
+        canvas, animated_sprite = _make_real_canvas()
+        animated_sprite._animations['idle'][0].set_pixel_data([RED_RGB] * PIXEL_COUNT)
 
-        assert canvas._get_current_frame_pixels() == [RED_RGBA]
+        assert canvas._get_current_frame_pixels() == [RED_RGBA] * PIXEL_COUNT
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy', 'No current frame pixels to copy to canvas'
@@ -2406,7 +2439,7 @@ class TestDragEdges:
         canvas._cleanup_drag_state()
 
         assert canvas._drag_active is False
-        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame is None
 
     def test_cleanup_forgets_the_drag_frame_and_its_pending_rebuild(self):
         """Ending a drag forgets its frame and leaves no rebuild pending."""
@@ -2416,7 +2449,7 @@ class TestDragEdges:
 
         canvas._cleanup_drag_state()
 
-        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame is None
         assert canvas._drag_frame_painted is False
 
     def test_mouse_up_without_drag_pixels_or_scene_syncs_the_frame(self):

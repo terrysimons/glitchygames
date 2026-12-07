@@ -150,7 +150,7 @@ class FileIOManager:
         self.log.info('Drop detected on canvas at %s', mouse_position)
         if file_path.lower().endswith('.png'):
             self.log.info('PNG file detected - converting to bitmappy format')
-            converted_toml_path = self._convert_png_to_bitmappy(file_path)
+            converted_toml_path = self.convert_png_to_bitmappy(file_path)
             if converted_toml_path:
                 # Auto-load the converted TOML file
                 self._load_converted_sprite(converted_toml_path)
@@ -167,7 +167,7 @@ class FileIOManager:
     # PNG-to-TOML conversion pipeline
     # ──────────────────────────────────────────────────────────────────────
 
-    def _convert_png_to_bitmappy(self, file_path: str) -> str | None:
+    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
         """Convert a PNG file to bitmappy TOML format.
 
         Args:

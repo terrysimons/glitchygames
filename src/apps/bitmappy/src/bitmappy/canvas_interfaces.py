@@ -15,6 +15,7 @@ from pydantic import BaseModel
 
 # Import the default file format constant
 from glitchygames import clock
+from glitchygames.checks import required
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.ui.checkerboard import (
@@ -247,19 +248,16 @@ class AnimatedCanvasInterface:
         # Stays Any: typed, it exposes a mismatch that needs a fix of its own (a
         # MockPixelEvent passed as a HashableEvent).
         self.canvas_sprite: Any = canvas_sprite
-        # Set initial animation using sprite introspection
-        if hasattr(canvas_sprite, 'animated_sprite') and canvas_sprite.animated_sprite:
-            animated: AnimatedSprite = canvas_sprite.animated_sprite
-            if animated.animations:
-                animation_order = animated.animation_order
-                if animation_order:
-                    # Use the first animation in the file order
-                    self.current_animation: str = animation_order[0]
-                else:
-                    # Fall back to the first key in animations
-                    self.current_animation = next(iter(animated.animations.keys()))
+        # Start on the sprite's first animation (the canvas sets its sprite before this)
+        animated: AnimatedSprite = canvas_sprite.animated_sprite
+        if animated.animations:
+            animation_order = animated.animation_order
+            if animation_order:
+                # Use the first animation in the file order
+                self.current_animation: str = animation_order[0]
             else:
-                self.current_animation = ''
+                # Fall back to the first key in animations
+                self.current_animation = next(iter(animated.animations.keys()))
         else:
             self.current_animation = ''
         self.current_frame: int = 0
@@ -271,13 +269,9 @@ class AnimatedCanvasInterface:
             list[tuple[int, int, int, int]]: The pixel data.
 
         """
-        pixels: list[tuple[int, ...]]
-        if hasattr(self.canvas_sprite, 'animated_sprite'):
-            animated: AnimatedSprite = self.canvas_sprite.animated_sprite
-            frame: SpriteFrame = animated.animations[self.current_animation][self.current_frame]
-            pixels = frame.get_pixel_data()
-        else:
-            pixels = self.canvas_sprite.pixels.copy()
+        animated: AnimatedSprite = self.canvas_sprite.animated_sprite
+        frame: SpriteFrame = animated.animations[self.current_animation][self.current_frame]
+        pixels: list[tuple[int, ...]] = frame.get_pixel_data()
 
         # Ensure all pixels are RGBA format
         rgba_pixels: list[tuple[int, int, int, int]] = []
@@ -292,14 +286,9 @@ class AnimatedCanvasInterface:
 
     def set_pixel_data(self, pixels: list[tuple[int, int, int, int]]) -> None:
         """Set the pixel data from a list of RGBA tuples."""
-        if hasattr(self.canvas_sprite, 'animated_sprite'):
-            animated: AnimatedSprite = self.canvas_sprite.animated_sprite
-            frame: SpriteFrame = animated.animations[self.current_animation][self.current_frame]
-            frame.set_pixel_data(pixels)
-        else:
-            self.canvas_sprite.pixels = pixels.copy()
-            # Mark the canvas dirty so it redraws
-            self.canvas_sprite.dirty = 1
+        animated: AnimatedSprite = self.canvas_sprite.animated_sprite
+        frame: SpriteFrame = animated.animations[self.current_animation][self.current_frame]
+        frame.set_pixel_data(pixels)
 
     def get_dimensions(self) -> tuple[int, int]:
         """Get the canvas dimensions as (width, height) in pixels.
@@ -319,20 +308,19 @@ class AnimatedCanvasInterface:
         """
         if 0 <= x < self.canvas_sprite.pixels_across and 0 <= y < self.canvas_sprite.pixels_tall:
             pixel_num: int = y * self.canvas_sprite.pixels_across + x
-            if hasattr(self.canvas_sprite, 'animated_sprite'):
-                # Get the current frame from the canvas (not the animated sprite)
-                current_animation: str = self.canvas_sprite.current_animation
-                current_frame_index: int = self.canvas_sprite.current_frame
+            # Get the current frame from the canvas (not the animated sprite)
+            current_animation: str = self.canvas_sprite.current_animation
+            current_frame_index: int = self.canvas_sprite.current_frame
 
-                # Access the frame through the animated sprite's frames property
-                animated = cast('AnimatedSprite', self.canvas_sprite.animated_sprite)
-                if current_animation in animated.frames:
-                    frame = animated.animations[current_animation][current_frame_index]
-                    frame_pixel_data = frame.get_pixel_data()
-                    frame_pixel = frame_pixel_data[pixel_num]
-                    if len(frame_pixel) == RGBA_COMPONENT_COUNT:
-                        return (frame_pixel[0], frame_pixel[1], frame_pixel[2], frame_pixel[3])
-                    return (frame_pixel[0], frame_pixel[1], frame_pixel[2], 255)
+            # Access the frame through the animated sprite's frames property
+            animated = cast('AnimatedSprite', self.canvas_sprite.animated_sprite)
+            if current_animation in animated.frames:
+                frame = animated.animations[current_animation][current_frame_index]
+                frame_pixel_data = frame.get_pixel_data()
+                frame_pixel = frame_pixel_data[pixel_num]
+                if len(frame_pixel) == RGBA_COMPONENT_COUNT:
+                    return (frame_pixel[0], frame_pixel[1], frame_pixel[2], frame_pixel[3])
+                return (frame_pixel[0], frame_pixel[1], frame_pixel[2], 255)
             pixel: tuple[int, ...] = self.canvas_sprite.pixels[pixel_num]
             if len(pixel) == RGBA_COMPONENT_COUNT:
                 return pixel
@@ -359,14 +347,10 @@ class AnimatedCanvasInterface:
         """
         if old_color == new_color or controller_drag_active:
             return False
-        if not (hasattr(self.canvas_sprite, 'parent_scene') and self.canvas_sprite.parent_scene):
-            return False
         parent = self.canvas_sprite.parent_scene
-        return hasattr(parent, 'canvas_operation_tracker') and not getattr(
-            parent,
-            'applying_undo_redo',
-            False,
-        )
+        if parent is None:
+            return False
+        return not parent.applying_undo_redo
 
     def set_pixel_at(
         self,
@@ -427,16 +411,14 @@ class AnimatedCanvasInterface:
             The old color tuple, or None.
 
         """
-        if hasattr(self.canvas_sprite, 'animated_sprite'):
-            current_animation: str = self.canvas_sprite.current_animation
-            current_frame_index: int = self.canvas_sprite.current_frame
-            animated: AnimatedSprite = self.canvas_sprite.animated_sprite
-            if current_animation in animated.frames:
-                frame: SpriteFrame = animated.animations[current_animation][current_frame_index]
-                frame_pixels: list[tuple[int, ...]] = frame.get_pixel_data()
-                return frame_pixels[pixel_num]
-            return None
-        return self.canvas_sprite.pixels[pixel_num]
+        current_animation: str = self.canvas_sprite.current_animation
+        current_frame_index: int = self.canvas_sprite.current_frame
+        animated: AnimatedSprite = self.canvas_sprite.animated_sprite
+        if current_animation in animated.frames:
+            frame: SpriteFrame = animated.animations[current_animation][current_frame_index]
+            frame_pixels: list[tuple[int, ...]] = frame.get_pixel_data()
+            return frame_pixels[pixel_num]
+        return None
 
     def _is_controller_drag_active(self) -> bool:
         """Check if any controller has an active drag: it records its own pixels for undo.
@@ -471,16 +453,11 @@ class AnimatedCanvasInterface:
         old_color: tuple[int, ...] | None,
         color: tuple[int, int, int] | tuple[int, int, int, int],
     ) -> None:
-        """Collect pixel changes for undo/redo tracking."""
-        parent_scene: Any = self.canvas_sprite.parent_scene
-
-        # Ensure tracking structures exist
-        if not hasattr(parent_scene, 'current_pixel_changes'):
-            parent_scene.current_pixel_changes = []
-        if not hasattr(parent_scene, 'current_pixel_changes_dict'):
-            # Use a dict for O(1) deduplication lookups during drag
-            # Maps (x, y) -> (x, y, old_color, new_color) for fast replacement
-            parent_scene.current_pixel_changes_dict = {}
+        """Collect pixel changes for undo/redo tracking (the editor's, built in its __init__)."""
+        # Only called when _should_track_color_change found the editor
+        parent_scene: EditorContext = required(
+            self.canvas_sprite.parent_scene, what="the canvas's editor"
+        )
 
         # Performance optimization: Use dict for O(1) deduplication to prevent memory bloat
         # If the same pixel was already changed in this drag, replace the old entry
@@ -526,33 +503,28 @@ class AnimatedCanvasInterface:
         pixel_num: int,
         color: tuple[int, int, int] | tuple[int, int, int, int],
     ) -> None:
-        """Update the pixel data in the frame or static sprite."""
-        if hasattr(self.canvas_sprite, 'animated_sprite'):
-            current_animation: str = self.canvas_sprite.current_animation
-            current_frame_index: int = self.canvas_sprite.current_frame
+        """Update the pixel data in the canvas's current frame."""
+        current_animation: str = self.canvas_sprite.current_animation
+        current_frame_index: int = self.canvas_sprite.current_frame
 
-            # Access the frame through the animated sprite's frames property
-            animated: AnimatedSprite = self.canvas_sprite.animated_sprite
-            if current_animation in animated.frames:
-                frame: SpriteFrame = animated.animations[current_animation][current_frame_index]
-                frame_pixels = frame.get_pixel_data()
-                frame_pixels[pixel_num] = cast('tuple[int, int, int, int]', color)
-                frame.set_pixel_data(frame_pixels)
+        # Access the frame through the animated sprite's frames property
+        animated: AnimatedSprite = self.canvas_sprite.animated_sprite
+        if current_animation in animated.frames:
+            frame: SpriteFrame = animated.animations[current_animation][current_frame_index]
+            frame_pixels = frame.get_pixel_data()
+            frame_pixels[pixel_num] = cast('tuple[int, int, int, int]', color)
+            frame.set_pixel_data(frame_pixels)
 
-                # Clear the surface cache for this frame so it gets regenerated
-                animated.clear_surface_cache()
+            # Clear the surface cache for this frame so it gets regenerated
+            animated.clear_surface_cache()
 
-                # Mark canvas as dirty so it will redraw
-                self.canvas_sprite.dirty = 1
-
-                # Trigger pixel update event to notify film strip
-                if hasattr(self.canvas_sprite, 'on_pixel_update_event'):
-                    mock_event = MockPixelEvent()
-                    mock_trigger = MockTrigger(pixel_number=pixel_num, pixel_color=color)
-                    self.canvas_sprite.on_pixel_update_event(mock_event, mock_trigger)
-        else:
-            self.canvas_sprite.pixels[pixel_num] = color
+            # Mark canvas as dirty so it will redraw
             self.canvas_sprite.dirty = 1
+
+            # Trigger pixel update event to notify film strip
+            mock_event = MockPixelEvent()
+            mock_trigger = MockTrigger(pixel_number=pixel_num, pixel_color=color)
+            self.canvas_sprite.on_pixel_update_event(mock_event, mock_trigger)
 
     def get_surface(self) -> pygame.Surface:
         """Get the current rendered surface.
@@ -642,12 +614,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
 
         """
         LOG.debug('DEBUG: AnimatedCanvasRenderer.force_redraw called')
-        if hasattr(self.canvas_sprite, 'animated_sprite'):
-            self._redraw_animated_sprite()
-        else:
-            # Fall back to static rendering
-            self._redraw_static_pixels(self.canvas_sprite.pixels)
-
+        self._redraw_animated_sprite()
         self._draw_hover_effects()
 
         return self.canvas_sprite.image
@@ -688,12 +655,8 @@ class AnimatedCanvasRenderer(CanvasRenderer):
 
         # Check if selected frame should be visible (for comparison mode)
         selected_frame_visible = True
-        if hasattr(self.canvas_sprite, 'parent_scene') and self.canvas_sprite.parent_scene:
-            selected_frame_visible = getattr(
-                self.canvas_sprite.parent_scene,
-                'selected_frame_visible',
-                True,
-            )
+        if self.canvas_sprite.parent_scene is not None:
+            selected_frame_visible = self.canvas_sprite.parent_scene.selected_frame_visible
 
         border_thickness = self.canvas_sprite.border_thickness
         LOG.debug('DEBUG RENDERER: border_thickness=%s', border_thickness)
@@ -753,14 +716,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             List of pixel tuples.
 
         """
-        if hasattr(frame, 'get_pixel_data'):
-            return frame.get_pixel_data()
-        return getattr(
-            frame,
-            'pixels',
-            [TRANSPARENCY_KEY_COLOR]
-            * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
-        )
+        return frame.get_pixel_data()
 
     def _draw_onion_frame(self, frame_pixels: list[tuple[int, ...]], onion_alpha: int) -> None:
         """Draw one onion frame over what the canvas image already shows.
@@ -799,27 +755,12 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             List of pixel tuples for the current frame.
 
         """
-        frame = frames[current_animation][current_frame]
-
-        if hasattr(frame, 'get_pixel_data'):
-            frame_pixels = frame.get_pixel_data()
-            LOG.debug(
-                'DEBUG: Using frame.get_pixel_data(): %s pixels, first few: %s',
-                len(frame_pixels),
-                frame_pixels[:3],
-            )
-        else:
-            frame_pixels = getattr(
-                frame,
-                'pixels',
-                [TRANSPARENCY_KEY_COLOR]
-                * (self.canvas_sprite.pixels_across * self.canvas_sprite.pixels_tall),
-            )
-            LOG.debug(
-                'DEBUG: Using fallback frame pixels: %s pixels, first few: %s',
-                len(frame_pixels),
-                frame_pixels[:3],
-            )
+        frame_pixels = frames[current_animation][current_frame].get_pixel_data()
+        LOG.debug(
+            'DEBUG: Using frame.get_pixel_data(): %s pixels, first few: %s',
+            len(frame_pixels),
+            frame_pixels[:3],
+        )
         return frame_pixels
 
     def _canvas_checkerboard(self) -> pygame.Surface:
@@ -1006,10 +947,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
     def _draw_hover_effects(self) -> None:
         """Draw hover effects on the canvas (pixel hover + canvas border)."""
         # Draw hover effect for the hovered pixel (white border to match keyboard selector)
-        if (
-            hasattr(self.canvas_sprite, 'hovered_pixel')
-            and self.canvas_sprite.hovered_pixel is not None
-        ):
+        if self.canvas_sprite.hovered_pixel is not None:
             hover_x, hover_y = self.canvas_sprite.hovered_pixel
             pixel_x = hover_x * self.canvas_sprite.pixel_width
             pixel_y = hover_y * self.canvas_sprite.pixel_height
@@ -1024,7 +962,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             )
 
         # Draw canvas hover border (1px white border around entire canvas perimeter)
-        if hasattr(self.canvas_sprite, 'is_hovered') and self.canvas_sprite.is_hovered:
+        if self.canvas_sprite.is_hovered:
             # Draw white border around the entire canvas perimeter
             pygame.draw.rect(
                 self.canvas_sprite.image,
@@ -1044,18 +982,13 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         return (self.canvas_sprite.pixel_width, self.canvas_sprite.pixel_height)
 
     def _get_controller_scene(self) -> EditorContext | None:
-        """Get the parent scene if it has controller support.
+        """Get the editor, which holds the controllers' selections and modes.
 
         Returns:
-            The parent scene with controller data, or None.
+            The canvas's editor, or None before the editor connects the canvas.
 
         """
-        if not (hasattr(self.canvas_sprite, 'parent_scene') and self.canvas_sprite.parent_scene):
-            return None
-        scene: Any = self.canvas_sprite.parent_scene
-        if hasattr(scene, 'controller_selections') and hasattr(scene, 'mode_switcher'):
-            return scene
-        return None
+        return self.canvas_sprite.parent_scene
 
     def _has_active_controllers_in_canvas_mode(self) -> bool:
         """Check if there are any active controllers in canvas mode.
@@ -1065,7 +998,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
 
         """
         scene = self._get_controller_scene()
-        if not scene:
+        if scene is None:
             return False
         # Check if any controller is active in canvas mode
         for controller_id in scene.controller_selections:
@@ -1107,7 +1040,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         """
         indicator_colors_by_pixel: dict[int, tuple[int, int, int]] = {}
         scene = self._get_controller_scene()
-        if not scene or not hasattr(scene, 'controller_handler'):
+        if scene is None:
             return indicator_colors_by_pixel
         pixels_across: int = self.canvas_sprite.pixels_across
         pixels_tall: int = self.canvas_sprite.pixels_tall

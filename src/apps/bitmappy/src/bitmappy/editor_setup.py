@@ -561,8 +561,6 @@ class EditorSetup:
         self.editor.applying_undo_redo = False
         self.editor.selection_recording_paused = False
 
-        # These are set up in the GameEngine class.
-        if not hasattr(self.editor, '_initialized'):
-            self.editor.log.info('Game Options: %s', self.editor.options)
-
-            self.editor._initialized = True  # pyright: ignore[reportPrivateUsage]
+        # Once per editor: its __init__ is the only caller. (An _initialized flag guarded this
+        # line, from when the block also set up fonts; it was never set before this call.)
+        self.editor.log.info('Game Options: %s', self.editor.options)

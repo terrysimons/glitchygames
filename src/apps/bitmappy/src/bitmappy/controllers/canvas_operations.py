@@ -51,10 +51,7 @@ class CanvasOperations:
             controller_id: The controller that released the A button.
 
         """
-        if not (
-            hasattr(self.handler, 'controller_drags')
-            and controller_id in self.handler.controller_drags
-        ):
+        if controller_id not in self.handler.controller_drags:
             return
 
         drag_info = self.handler.controller_drags[controller_id]
@@ -125,10 +122,7 @@ class CanvasOperations:
 
         # Absorb any pending single pixel operation from canvas interface
         # This merges the initial A button pixel with the drag pixels
-        if (
-            hasattr(self.handler.editor, 'current_pixel_changes')
-            and self.handler.editor.current_pixel_changes
-        ):
+        if self.handler.editor.current_pixel_changes:
             pending_count = len(self.handler.editor.current_pixel_changes)
             self.handler.log.debug(
                 'DEBUG: Absorbing %s pending pixel(s) from canvas interface',
@@ -273,8 +267,7 @@ class CanvasOperations:
 
         """
         editor = self.handler.editor
-        erasing = getattr(getattr(editor, 'canvas', None), 'erasing', False) is True
-        return brush_color_for(color=editor.get_current_color(), erasing=erasing)
+        return brush_color_for(color=editor.get_current_color(), erasing=editor.canvas.erasing)
 
     def _get_canvas_pixel_color(
         self,
@@ -325,12 +318,9 @@ class CanvasOperations:
             old_color: The original color before painting.
 
         """
-        if not (
-            hasattr(self.handler, 'controller_drags')
-            and controller_id in self.handler.controller_drags
-        ):
+        if controller_id not in self.handler.controller_drags:
             self.handler.log.debug(
-                'DEBUG: No controller drags or controller %s not in controller_drags',
+                'DEBUG: Controller %s not in controller_drags',
                 controller_id,
             )
             return
@@ -390,7 +380,7 @@ class CanvasOperations:
         if (
             old_position != new_position
             # The editor's flag, not the handler's, which nothing sets (BUGS.md #178 item 22)
-            and not getattr(self.handler.editor, 'applying_undo_redo', False)
+            and not self.handler.editor.applying_undo_redo
             and not self._is_controller_in_continuous_movement(controller_id)
         ):
             # Get current mode for context
@@ -410,10 +400,7 @@ class CanvasOperations:
 
         # If controller is in an active drag operation, paint at the new position
         # (the paint method will check if the pixel needs painting)
-        if (
-            hasattr(self.handler, 'controller_drags')
-            and controller_id in self.handler.controller_drags
-        ):
+        if controller_id in self.handler.controller_drags:
             drag_info = self.handler.controller_drags[controller_id]
             if drag_info['active']:
                 self.handler.log.debug(
@@ -443,17 +430,11 @@ class CanvasOperations:
 
         """
         # Check for canvas continuous movement
-        if (
-            hasattr(self.handler, 'canvas_continuous_movements')
-            and controller_id in self.handler.canvas_continuous_movements
-        ):
+        if controller_id in self.handler.canvas_continuous_movements:
             return True
 
         # Check for slider continuous adjustment
-        return bool(
-            hasattr(self.handler, 'slider_continuous_adjustments')
-            and controller_id in self.handler.slider_continuous_adjustments,
-        )
+        return controller_id in self.handler.slider_continuous_adjustments
 
     # ------------------------------------------------------------------
     # Continuous canvas movement
@@ -575,8 +556,7 @@ class CanvasOperations:
 
                 # If this controller has an active drag operation, paint at the new position
                 if (
-                    hasattr(self.handler, 'controller_drags')
-                    and controller_id in self.handler.controller_drags
+                    controller_id in self.handler.controller_drags
                     and self.handler.controller_drags[controller_id]['active']
                 ):
                     self.canvas_paint_at_controller_position(controller_id)

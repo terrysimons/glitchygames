@@ -583,7 +583,7 @@ flowchart TD
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
         WHERE -->|"Canvas: .toml"| CLOAD
-        WHERE -->|"Canvas: .png"| CONVERT["_convert_png_to_bitmappy()\nPNG -> TOML"]
+        WHERE -->|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -> TOML"]
         CONVERT --> CLOAD
     end
 ```

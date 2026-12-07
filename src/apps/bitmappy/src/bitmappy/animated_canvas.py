@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Self, cast, override
+from typing import TYPE_CHECKING, Self, override
 
 import pygame
 
@@ -35,6 +35,7 @@ from .pixel_sprite import BitmapPixelSprite
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from bitmappy.canvas_interfaces import MockPixelEvent, MockTrigger
     from bitmappy.editor import BitmapEditorScene
     from glitchygames import events
 
@@ -117,6 +118,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # it to its film strip coordinator's on_sprite_loaded
         self.on_sprite_loaded: Callable[[AnimatedSprite], None] | None = None
 
+        # Hover state for the pixel outline and the canvas border. Declared before the first
+        # redraw below (_initialize_canvas_surface draws the first frame, hover effects included)
+        self.hovered_pixel: tuple[int, int] | None = None
+        self.is_hovered: bool = False
+
         # Initialize sprite data and frame management
         self._initialize_sprite_data(animated_sprite)
 
@@ -128,12 +134,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Initialize canvas surface and UI components
         self._initialize_canvas_surface(x, y, width, height, groups)  # type: ignore[arg-type]
-
-        # Initialize hover tracking for pixel hover effects
-        self.hovered_pixel: tuple[int, int] | None = None
-
-        # Initialize hover tracking for canvas border effect
-        self.is_hovered: bool = False
 
         # True when a drag has painted the frame's pixels this frame: its picture (and so its
         # film strip thumbnail and visible bounds) is rebuilt once, before the frame is drawn
@@ -147,6 +147,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Mini view reference for synchronized pixel updates (set externally)
         self.mini_view: AnimatedCanvasSprite | None = None
+
+        # The mouse drag in progress: set by a left button down on the canvas and by its drag
+        # events, cleared on button up (_cleanup_drag_state). _drag_frame is the frame the
+        # drag paints, cached on its first drag event (_cache_drag_frame); None between drags
+        self._drag_active: bool = False
+        self._drag_pixels: dict[
+            tuple[int, int],
+            tuple[int, int, tuple[int, ...], tuple[int, ...]],
+        ] = {}
+        self._drag_frame: SpriteFrame | None = None
 
     def _initialize_dimensions(
         self,
@@ -184,7 +194,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.animated_sprite: AnimatedSprite = animated_sprite
         # Use the sprite's current animation if set and not empty, otherwise start empty
-        if hasattr(animated_sprite, 'current_animation') and animated_sprite.current_animation:
+        if animated_sprite.current_animation:
             self.current_animation = animated_sprite.current_animation
         else:
             self.current_animation = ''  # Start with empty animation
@@ -211,7 +221,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.active_color: tuple[int, int, int, int] = (0, 0, 0, 255)
         # The eraser: painting leaves the transparency key, whatever the active color
         self.erasing = False
-        # Set border thickness using the internal method
+        # One pixel until _update_border_thickness picks it for the pixel size, just below
+        self.border_thickness = 1
         self._update_border_thickness()
 
     @property
@@ -245,7 +256,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )  # Very large sprites
         )
 
-        old_border_thickness = getattr(self, 'border_thickness', 1)
+        old_border_thickness = self.border_thickness
         self.border_thickness = 0 if should_disable_borders else 1
 
         # Clear pixel cache if border thickness changed
@@ -431,33 +442,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             list[tuple[int, int, int, int]]: The current frame pixels.
 
         """
-        pixels = []
+        pixels: list[tuple[int, ...]] = []
 
-        # Check if this is a static sprite (no frames)
-        if not self.animated_sprite.animation_data:
-            # Static sprite - get pixels directly
-            if hasattr(self.animated_sprite, 'get_pixel_data'):
-                pixels = cast(
-                    'list[tuple[int, ...]]',
-                    self.animated_sprite.get_pixel_data(),  # type: ignore[union-attr] # ty: ignore[not-callable]
-                )
-                self.log.debug(
-                    'Got pixels from animated_sprite.get_pixel_data(): %s pixels, first few: %s',
-                    len(pixels),
-                    pixels[:5],
-                )
-            elif hasattr(self.animated_sprite, 'pixels'):
-                pixels = cast(
-                    'list[tuple[int, ...]]',
-                    self.animated_sprite.pixels.copy(),  # type: ignore[union-attr] # ty: ignore[missing-attribute]
-                )
-                self.log.debug(
-                    'Got pixels from animated_sprite.pixels: %s pixels, first few: %s',
-                    len(pixels),
-                    pixels[:5],
-                )
-
-        # Animated sprite with frames
+        # A sprite's pixels are its frames' (a static sprite loads as one frame)
         current_animation = self.current_animation
         current_frame = self.current_frame
         self.log.debug(
@@ -564,11 +551,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.canvas_interface.set_current_frame(self.current_animation, frame_index)
 
             # Update the undo/redo manager with the current frame for frame-specific operations
-            if (
-                hasattr(self, 'parent_scene')
-                and self.parent_scene
-                and hasattr(self.parent_scene, 'undo_redo_manager')
-            ):
+            if self.parent_scene is not None:
                 self.parent_scene.undo_redo_manager.set_current_frame(
                     self.current_animation,
                     frame_index,
@@ -600,15 +583,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             True if frame selection should be tracked.
 
         """
-        if not (hasattr(self, 'parent_scene') and self.parent_scene):
-            return False
         parent = self.parent_scene
-        if not hasattr(parent, 'undo_redo_manager'):
+        if parent is None:
             return False
         return not (
-            self._loading_sprite
-            or getattr(parent, 'applying_undo_redo', False)
-            or parent.selection_recording_paused
+            self._loading_sprite or parent.applying_undo_redo or parent.selection_recording_paused
         )
 
     def _selection_is_part_of_an_action(self) -> bool:
@@ -619,7 +598,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         """
         parent = self.parent_scene
-        if parent is None or not hasattr(parent, 'undo_redo_manager'):
+        if parent is None:
             return False
         return self._loading_sprite or parent.selection_recording_paused
 
@@ -663,7 +642,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.request_redraw()
 
             # Notify the parent scene about the frame change
-            if hasattr(self, 'parent_scene') and self.parent_scene:
+            if self.parent_scene is not None:
                 self.log.debug(
                     'Notifying parent scene about frame change: %s[%s]',
                     animation,
@@ -677,22 +656,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.log.debug('No parent scene found to notify about frame change')
 
             # Get the frame data
-            frame_obj = frames[animation][frame]
-            if hasattr(frame_obj, 'get_pixel_data'):
-                self.pixels = frame_obj.get_pixel_data()
-            else:
-                # Fallback to frame pixels if available
-                self.pixels = getattr(
-                    frame_obj,
-                    'pixels',
-                    [TRANSPARENCY_KEY_COLOR] * (self.pixels_across * self.pixels_tall),
-                )
+            self.pixels = frames[animation][frame].get_pixel_data()
 
             # Mark the canvas dirty so it redraws
             self.dirty = 1
 
             # Notify parent scene to update film strips
-            if hasattr(self, 'parent_scene') and self.parent_scene:
+            if self.parent_scene is not None:
                 self.parent_scene.film_strip_coordinator.update_film_strips_for_frame(
                     animation,
                     frame,
@@ -709,7 +679,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
-            if hasattr(self, 'parent_scene') and self.parent_scene:
+            if self.parent_scene is not None:
                 self.log.debug(
                     'Notifying parent scene about frame change: %s[%s]',
                     self.current_animation,
@@ -729,7 +699,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
-            if hasattr(self, 'parent_scene') and self.parent_scene:
+            if self.parent_scene is not None:
                 self.log.debug(
                     'Notifying parent scene about frame change: %s[%s]',
                     self.current_animation,
@@ -787,7 +757,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.show_frame(target_animation, preserved_frame)
 
         # Notify the parent scene to switch film strips
-        if hasattr(self, 'parent_scene') and self.parent_scene:
+        if self.parent_scene is not None:
             self.log.debug('Notifying parent scene to switch to film strip %s', target_animation)
             self.parent_scene.film_strip_coordinator.switch_to_film_strip(
                 target_animation,
@@ -851,16 +821,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         Returns:
             AnimatedCanvasSprite: The newly created animated canvas sprite.
 
-        Raises:
-            ValueError: If the file does not contain animated sprite data.
-
         """
-        # Load the animated sprite
+        # Load the animated sprite (a static sprite loads as one frame)
         animated_sprite = SpriteFactory.load_sprite(filename=filename)
-
-        if not hasattr(animated_sprite, 'frames'):
-            msg = f'File {filename} does not contain animated sprite data'
-            raise ValueError(msg)
 
         return cls(
             animated_sprite=animated_sprite,
@@ -927,10 +890,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Mark that we're starting a potential drag operation
             self._drag_active = False  # Will be set to True on first drag event
-            self._drag_pixels: dict[
-                tuple[int, int],
-                tuple[int, int, tuple[int, ...], tuple[int, ...]],
-            ] = {}  # Track pixels changed during drag for batched updates
+            self._drag_pixels = {}  # Track pixels changed during drag for batched updates
 
             # Check for control-click (flood fill mode)
             held_keys = current_input()
@@ -966,19 +926,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _cache_drag_frame(self) -> None:
         """Cache the current frame reference for the active drag operation."""
-        if hasattr(self, '_drag_frame'):
+        if self._drag_frame is not None:
             return
-        if (
-            hasattr(self, 'animated_sprite')
-            and hasattr(self, 'current_animation')
-            and hasattr(self, 'current_frame')
-            and self.current_animation in self.animated_sprite.frames
-        ):
+        if self.current_animation in self.animated_sprite.frames:
             self._drag_frame = self.animated_sprite._animations[self.current_animation][  # type: ignore[reportPrivateUsage]
                 self.current_frame
             ]
-        else:
-            self._drag_frame = None
 
     def _get_old_pixel_color(self, pixel_num: int) -> tuple[int, ...]:
         """Get the old color at a pixel position, preferring frame data over canvas.
@@ -995,10 +948,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             return old_color
 
         # Fast path: directly access frame.pixels to avoid array copy
-        if hasattr(self._drag_frame, 'pixels') and pixel_num < len(self._drag_frame.pixels):
-            return self._drag_frame.pixels[pixel_num]
+        frame_pixels_in_place = self._drag_frame.pixels
+        if pixel_num < len(frame_pixels_in_place):
+            return frame_pixels_in_place[pixel_num]
 
-        # Fallback: use get_pixel_data() copy (rare)
+        # A frame built from a surface keeps no pixel list: read them from its image (rare)
         frame_pixels = self._drag_frame.get_pixel_data()
         return frame_pixels[pixel_num] if pixel_num < len(frame_pixels) else TRANSPARENCY_KEY_COLOR
 
@@ -1015,12 +969,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # The frame's pixel list is written in place; its picture is rebuilt once this frame,
         # by rebuild_frame_painted_by_drag
-        if hasattr(self._drag_frame, 'pixels'):
-            if pixel_num < len(self._drag_frame.pixels):
-                self._drag_frame.pixels[pixel_num] = color
+        frame_pixels_in_place = self._drag_frame.pixels
+        if frame_pixels_in_place:
+            if pixel_num < len(frame_pixels_in_place):
+                frame_pixels_in_place[pixel_num] = color
             return
 
-        # Fallback: slower get/set_pixel_data path
+        # A frame built from a surface keeps no pixel list (its pixels are its image's): write
+        # through set_pixel_data, which gives it one. A probe for the pixel list, which every
+        # SpriteFrame has (empty or not), kept this path from ever running, so such a frame
+        # showed none of a drag until the button went up
         frame_pixels = self._drag_frame.get_pixel_data()
         if pixel_num < len(frame_pixels):
             frame_pixels[pixel_num] = color
@@ -1032,12 +990,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Rebuild a frame's image surface from its pixel data.
 
         Args:
-            frame: The frame object with pixels and _image attributes.
+            frame: The frame whose image is rebuilt from its pixels.
 
         """
-        if not (hasattr(frame, 'pixels') and hasattr(frame, 'image')):
-            return
-
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
         # the pixels; a surface shared with a compiled sprite is left alone
         # (see glitchygames/sprites/compiled_sprites.py)
@@ -1055,9 +1010,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not self._drag_frame_painted:
             return
         self._drag_frame_painted = False
-        drag_frame = getattr(self, '_drag_frame', None)
-        if drag_frame is not None:
-            self._rebuild_frame_image_from_pixels(drag_frame)
+        if self._drag_frame is not None:
+            self._rebuild_frame_image_from_pixels(self._drag_frame)
         if self.parent_scene is not None:
             self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
 
@@ -1079,9 +1033,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             return
 
         self._drag_active = True
-        if not hasattr(self, '_drag_pixels'):
-            self._drag_pixels = {}  # Already typed in on_left_mouse_button_down_event
-
         self._cache_drag_frame()
 
         pixel_key = (x, y)
@@ -1107,9 +1058,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _flush_batched_drag_pixels(self) -> None:
         """Apply all batched pixel changes from a drag operation to the sprite frame."""
-        if not hasattr(self, 'animated_sprite'):
-            return
-
         current_animation = self.current_animation
         current_frame_index = self.current_frame
 
@@ -1130,11 +1078,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     def _sync_drag_frame_surface(self) -> None:
         """Sync the drag frame surface from pixels when fast-path was used."""
-        if not (hasattr(self, '_drag_frame') and self._drag_frame is not None):
+        frame_obj = self._drag_frame
+        if frame_obj is None:
             return
 
-        frame_obj = self._drag_frame
-        if hasattr(frame_obj, 'pixels') and frame_obj.pixels:
+        if frame_obj.pixels:
             try:
                 frame_obj.set_pixel_data(list(frame_obj.pixels))
             except (AttributeError, TypeError, ValueError) as sync_error:
@@ -1163,18 +1111,17 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
         self._drag_active = False
-        self._drag_pixels = {}  # Already typed in on_left_mouse_button_down_event
+        self._drag_pixels = {}
         self._drag_frame_painted = False
-        if hasattr(self, '_drag_frame'):
-            del self._drag_frame
+        self._drag_frame = None
 
     @override
     def on_left_mouse_button_up_event(self, event: events.MouseButtonEvent) -> None:
         """Handle mouse button up - flush batched drag updates."""
-        if not (hasattr(self, '_drag_active') and self._drag_active):
+        if not self._drag_active:
             return
 
-        if hasattr(self, '_drag_pixels') and self._drag_pixels:
+        if self._drag_pixels:
             self._flush_batched_drag_pixels()
             # The stroke goes to undo here; it used to be submitted only from the branch
             # below, where there are no drag pixels to submit (BUGS.md #101)
@@ -1184,7 +1131,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             self._update_animated_sprite_frame()
 
-            if hasattr(self, 'parent_scene') and self.parent_scene:
+            if self.parent_scene is not None:
                 self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
 
         self._cleanup_drag_state()
@@ -1214,7 +1161,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                     self.dirty = 1
 
             # Mouse is over canvas but outside pixel grid - clear pixel hover
-            elif hasattr(self, 'hovered_pixel') and self.hovered_pixel is not None:
+            elif self.hovered_pixel is not None:
                 self.hovered_pixel = None
                 self.dirty = 1  # Mark for redraw to remove pixel hover effect
         else:
@@ -1225,25 +1172,21 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # Show mouse cursor when leaving canvas
                 pygame.mouse.set_visible(True)
 
-            if hasattr(self, 'hovered_pixel') and self.hovered_pixel is not None:
+            if self.hovered_pixel is not None:
                 self.hovered_pixel = None
                 self.dirty = 1  # Mark for redraw to remove pixel hover effect
 
-    def on_pixel_update_event(self, _event: events.HashableEvent, trigger: object) -> None:
-        """Handle pixel update events."""
-        if hasattr(trigger, 'pixel_number'):
-            pixel_num: int = trigger.pixel_number  # type: ignore[union-attr] # ty: ignore[invalid-assignment]
-            new_color: tuple[int, ...] = trigger.pixel_color  # type: ignore[union-attr] # ty: ignore[missing-attribute]
+    def on_pixel_update_event(self, _event: MockPixelEvent, trigger: MockTrigger) -> None:
+        """Show a pixel the canvas interface painted (its only caller), and tell the film strips."""
+        self.pixels[trigger.pixel_number] = trigger.pixel_color
+        self.dirty = 1
 
-            self.pixels[pixel_num] = new_color
-            self.dirty = 1
+        # Notify parent scene to update film strips
+        if self.parent_scene is not None:
+            self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
 
-            # Notify parent scene to update film strips
-            if hasattr(self, 'parent_scene') and self.parent_scene:
-                self.parent_scene.film_strip_coordinator._update_film_strips_for_pixel_update()  # type: ignore[reportPrivateUsage]
-
-            # Update the animated sprite's frame data
-            self._update_animated_sprite_frame()
+        # Update the animated sprite's frame data
+        self._update_animated_sprite_frame()
 
     def on_mouse_leave_window_event(self, event: events.HashableEvent) -> None:
         """Handle mouse leaving window event."""
@@ -1290,7 +1233,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         try:
             # Only sync if frame already has pixels in memory
             # Don't extract from _image - use the raw pixel data we have
-            if hasattr(frame, 'pixels') and frame.pixels:
+            if frame.pixels:
                 # Just sync pixels to surface - set_pixel_data updates _image to match
                 # pixels
                 # This ensures _image matches what's in frame.pixels
@@ -1443,9 +1386,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             message: The message to show.
 
         """
-        parent_scene = getattr(self, 'parent_scene', None)
-        if parent_scene is not None and hasattr(parent_scene, 'debug_text'):
-            parent_scene.debug_text.text = message
+        if self.parent_scene is not None:
+            self.parent_scene.debug_text.text = message
 
     def _load_sprite_from_file(self, filename: str) -> AnimatedSprite:
         """Load an animated sprite from a file.
@@ -1467,11 +1409,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             self.log.info('PNG file detected - converting to bitmappy format first')
             # The conversion lives on the editor's file I/O delegate, not the canvas
             # (BUGS.md #89: the canvas called a method it never had)
-            parent_scene = getattr(self, 'parent_scene', None)
+            parent_scene = self.parent_scene
             if parent_scene is None:
                 msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
                 raise ValueError(msg)
-            converted_toml_path = parent_scene._file_io._convert_png_to_bitmappy(filename)
+            converted_toml_path = parent_scene.convert_png_to_bitmappy(filename)
             if converted_toml_path:
                 filename = converted_toml_path
                 self.log.info('Using converted TOML file: %s', filename)
@@ -1493,7 +1435,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             raise ValueError(msg)
 
         # Debug: Check what was loaded
-        self.log.debug('Loaded sprite has _animations: %s', hasattr(loaded_sprite, '_animations'))
         self.log.debug('Loaded sprite _animations: %s', list(loaded_sprite._animations.keys()))  # type: ignore[reportPrivateUsage]
         self.log.debug('Loaded sprite current_animation: %s', loaded_sprite.current_animation)
         self.log.debug('Loaded sprite is_playing: %s', loaded_sprite.is_playing)
@@ -1528,29 +1469,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 )
                 self._resize_canvas_to_sprite_size(sprite_width, sprite_height)
         else:
-            # No frames or animation - but the animated sprite loader already converted it
-            self.log.info('Using already-converted animated sprite from static sprite')
-
-            # Check if we need to resize the canvas
-            if hasattr(loaded_sprite, 'get_size'):
-                sprite_size = cast(
-                    'tuple[int, int]',
-                    loaded_sprite.get_size(),  # type: ignore[union-attr] # ty: ignore[not-callable]
-                )
-                sprite_width, sprite_height = sprite_size
-                self.log.debug('Static sprite dimensions: %sx%s', sprite_width, sprite_height)
-                self.log.debug('Canvas dimensions: %sx%s', self.pixels_across, self.pixels_tall)
-
-                # If sprite has different dimensions than canvas, resize canvas to match
-                if sprite_width != self.pixels_across or sprite_height != self.pixels_tall:
-                    self.log.info(
-                        'Resizing canvas from %sx%s to %sx%s',
-                        self.pixels_across,
-                        self.pixels_tall,
-                        sprite_width,
-                        sprite_height,
-                    )
-                    self._resize_canvas_to_sprite_size(sprite_width, sprite_height)
+            # The current animation is not one of the sprite's: no frame gives the size, so the
+            # canvas keeps its own
+            self.log.info('Loaded sprite has no frames for its current animation: canvas kept')
 
     def _update_ui_components(self, loaded_sprite: AnimatedSprite) -> None:
         """Update UI components after loading a sprite.
@@ -1564,23 +1485,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Notify parent scene about sprite load
         LOG.debug(
-            f'DEBUG: Checking callbacks - hasattr(parent_scene): {hasattr(self, "parent_scene")},'
-            f' hasattr(on_sprite_loaded): {hasattr(self, "on_sprite_loaded")}',
+            'DEBUG: Checking callbacks - parent_scene: %s, on_sprite_loaded: %s',
+            self.parent_scene,
+            self.on_sprite_loaded,
         )
-        if hasattr(self, 'parent_scene') and self.parent_scene:
+        if self.parent_scene is not None:
             self.log.debug('Calling parent scene _on_sprite_loaded')
             LOG.debug('DEBUG: Calling parent scene _on_sprite_loaded')
             self.parent_scene.film_strip_coordinator.on_sprite_loaded(loaded_sprite)
-        elif hasattr(self, 'on_sprite_loaded') and self.on_sprite_loaded:
+        elif self.on_sprite_loaded is not None:
             self.log.debug('Calling on_sprite_loaded callback')
             LOG.debug('DEBUG: Calling on_sprite_loaded callback')
             self.on_sprite_loaded(loaded_sprite)
         else:
-            LOG.debug(
-                'DEBUG: No callback found - hasattr(parent_scene):'
-                f' {hasattr(self, "parent_scene")}, hasattr(on_sprite_loaded):'
-                f' {hasattr(self, "on_sprite_loaded")}',
-            )
             self.log.debug('No parent scene or callback found')
 
     def _setup_animation_state(self, loaded_sprite: AnimatedSprite) -> None:
@@ -1655,22 +1572,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.info('Successfully loaded animated sprite from %s', filename)
 
         # Update AI textbox with sprite description or default prompt
-        self.log.debug('Checking parent and debug_text access...')
-        self.log.debug("hasattr(self, 'parent_scene'): %s", hasattr(self, 'parent_scene'))
-        if hasattr(self, 'parent_scene'):
-            self.log.debug(
-                "hasattr(self.parent_scene, 'debug_text'): %s",
-                hasattr(self.parent_scene, 'debug_text'),
-            )
-            self.log.debug('self.parent_scene type: %s', type(self.parent_scene))
+        self.log.debug('self.parent_scene type: %s', type(self.parent_scene))
 
-        if (
-            hasattr(self, 'parent_scene')
-            and self.parent_scene is not None
-            and hasattr(self.parent_scene, 'debug_text')
-        ):
+        if self.parent_scene is not None:
             # Get description from loaded sprite, or use default prompt if empty
-            description = getattr(loaded_sprite, 'description', '')
+            description = loaded_sprite.description
             self.log.debug("Loaded sprite description: '%s'", description)
             self.log.debug(
                 'Description is not empty: %s', bool(description and description.strip())
@@ -1685,7 +1591,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 )
             self.parent_scene.debug_text.text += pixel_row_repair_notice(loaded_sprite)
         else:
-            self.log.warning('Cannot access parent or debug_text - description not updated')
+            self.log.warning('No editor to show the description in - description not updated')
 
     def _resize_canvas_to_sprite_size(self, sprite_width: int, sprite_height: int) -> None:
         """Resize the canvas to match the sprite dimensions, fitted to the scene's own screen.
@@ -1763,7 +1669,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # shared and nothing read (BUGS.md #110 item 2).
 
         # Update AI sprite positioning after canvas resize
-        if hasattr(self, 'parent_scene') and self.parent_scene:
+        if self.parent_scene is not None:
             self.parent_scene._update_ai_sprite_position()  # type: ignore[reportPrivateUsage]
 
         self.log.info(
@@ -1780,9 +1686,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             bool: True if the condition is met, False otherwise.
 
         """
-        if not hasattr(self, 'animated_sprite') or not self.animated_sprite:
-            return False
-
         # Check if there's only one animation with one frame
         animation_data = self.animated_sprite.animation_data
         return len(animation_data) == 1 and len(next(iter(animation_data.values()))) == 1
@@ -1791,13 +1694,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Save a single-frame animation as a static sprite.
 
         Raises:
-            ValueError: If there is no animated sprite, no animations, or no frames to save.
+            ValueError: If there are no animations, or no frames to save.
 
         """
-        if not hasattr(self, 'animated_sprite') or not self.animated_sprite:
-            msg = 'No animated sprite to save'
-            raise ValueError(msg)
-
         # Get the single frame
         animations = list(self.animated_sprite._animations.keys())  # type: ignore[reportPrivateUsage]
         if not animations:
@@ -1816,10 +1715,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Create a new AnimatedSprite with the frame data
         animated_sprite = AnimatedSprite()
 
-        # Set up the frame data using the sprite's name or a default
-        animation_name = getattr(frame, 'name', 'frame') or 'frame'
-        animated_sprite._animations = {animation_name: [frame]}  # type: ignore[reportPrivateUsage]
-        animated_sprite.frame_manager.current_animation = animation_name
+        # One animation, named 'frame' (a static sprite file writes no animation name). It read
+        # the frame's name, which a SpriteFrame does not have, so it was always 'frame'
+        static_animation_name = 'frame'
+        animated_sprite._animations = {static_animation_name: [frame]}  # type: ignore[reportPrivateUsage]
+        animated_sprite.frame_manager.current_animation = static_animation_name
         animated_sprite.frame_manager.current_frame = 0
 
         # Preserve every sprite-level field the writer saves: name, description, frame_anchor,
@@ -1884,7 +1784,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         frame = self.animated_sprite.animation_data[current_anim][current_frame]
         frame.image = self._build_surface_from_canvas_pixels()
 
-        if hasattr(self, 'parent_scene') and self.parent_scene:
+        if self.parent_scene is not None:
             self.parent_scene.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
 
     def get_canvas_surface(self) -> pygame.Surface:

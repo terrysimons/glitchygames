@@ -413,7 +413,7 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path == str(tmp_path / 'two.toml')
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -429,7 +429,7 @@ class TestConvertPngToBitmappy:
         """Without a canvas the image is scaled to 32x32."""
         png_path = _write_png(path=tmp_path / 'small.png', size=(4, 4), fill=(1, 2, 3))
 
-        output_path = FileIOManager(StandInEditor())._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         pixels = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))['sprite']['pixels']
@@ -447,7 +447,7 @@ class TestConvertPngToBitmappy:
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
         caplog.set_level(logging.INFO, logger='game')
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -467,7 +467,7 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -483,7 +483,7 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=2, pixels_tall=1))
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -494,7 +494,7 @@ class TestConvertPngToBitmappy:
         png_path = _write_png(path=tmp_path / 'opaque.png', size=(1, 1), fill=(9, 8, 7, 255))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=1, pixels_tall=1))
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         data = tomllib.loads(Path(output_path).read_text(encoding='utf-8'))
@@ -518,7 +518,7 @@ class TestConvertPngToBitmappy:
         pygame.image.save(surface, str(png_path))
         editor = StandInEditor(canvas=StandInCanvas(pixels_across=4, pixels_tall=1))
 
-        output_path = FileIOManager(editor)._convert_png_to_bitmappy(str(png_path))
+        output_path = FileIOManager(editor).convert_png_to_bitmappy(str(png_path))
 
         assert output_path is not None
         sprite_text = Path(output_path).read_text(encoding='utf-8')
@@ -538,7 +538,7 @@ class TestConvertPngToBitmappy:
         broken_png = tmp_path / 'broken.png'
         broken_png.write_bytes(b'\x00\x01')
 
-        assert FileIOManager(StandInEditor())._convert_png_to_bitmappy(str(broken_png)) is None
+        assert FileIOManager(StandInEditor()).convert_png_to_bitmappy(str(broken_png)) is None
 
 
 class TestValidateTomlContent:

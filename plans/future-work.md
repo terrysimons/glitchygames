@@ -2874,10 +2874,25 @@ ran: the strip's layout resized and dirtied `parent_canvas.film_strip_sprite`, w
 has (the coordinator sizes the strip's sprite itself), so that code is gone. Tests that deleted
 editor attributes to reach the probes now drive the real editor through the behavior around them;
 `TestSweptModulesProbeNoAttributes` keeps swept modules free of `hasattr` (each batch adds its
-modules). To do: Batch 2 (`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20,
-`controllers/canvas_operations` 7, `editor_setup` 1; `animated_canvas` ~439-452 and ~1783 among
-them), and Batch 3 (the rest, 50, and about 20 private `_animations` reads under
-`reportPrivateUsage`). For the owner: `FilmStripSprite` reads the editor's private `_slider_manager`
+modules). **Batch 2, the canvas and editor, done** (2026-12-06): its 122 calls are gone
+(`animated_canvas` 55, `editor` 39, `canvas_interfaces` 20, `controllers/canvas_operations` 7,
+`editor_setup` 1), and those modules are also free of `getattr` (a second scan in the same test
+class). The canvas always has an `AnimatedSprite`, so every static-sprite else-branch in the canvas,
+its interface and renderer is gone; its `parent_scene` is `BitmapEditorScene | None` (readers test
+`is not None`), `on_sprite_loaded` is declared, and its hover and drag state is declared in
+`__init__` (hover before the first redraw, which draws hover effects). The editor declares
+`voice_manager`, `confirmation_dialog` and the animation update's debug state; the editor's
+`convert_png_to_bitmappy` (public, as the canvas calls it) delegates to the file I/O manager's,
+renamed public too. One probe hid a bug: a drag over a frame with no pixel list (a `SpriteFrame`
+built from a surface) showed nothing until the button went up, because the probe for `pixels`, which
+every frame has, kept the `set_pixel_data` path from running (fixed, with regression tests). Dead code
+found and removed: the static branches, `from_file`'s frame check, and the static save's frame name
+probe (always `'frame'`). For the owner: the editor's `confirmation_dialog` is never set and
+`SceneManager` never calls `scene.handle_event`, so that path looks dead; `show_frame` updates the film
+strips twice; `AnimatedCanvasInterface` and `AnimatedCanvasRenderer` keep `canvas_sprite: Any`. To do:
+the one editor type (both film strip `parent_scene`s as `EditorContext | None`, its own commit), and
+Batch 3 (the rest, 50, and about 20 private `_animations` reads under `reportPrivateUsage`). For the
+owner: `FilmStripSprite` reads the editor's private `_slider_manager`
 (a plain field, no property) under its existing suppression, and its `parent_scene`
 (`BitmapEditorScene | None`) is assigned the coordinator's `EditorContext` under another. The
 record below is the to-do as it stood.

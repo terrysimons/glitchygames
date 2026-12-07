@@ -639,15 +639,17 @@ class TestStopSliderContinuousAdjustment:
 class TestTrackControllerDragPixel:
     """Tests for _track_controller_drag_pixel()."""
 
-    def test_no_controller_drags_attr(self, mock_editor):
-        """Test no-op when controller_drags attribute is missing."""
-        del mock_editor.controller_handler.controller_drags
-        mock_editor.controller_handler.canvas._track_controller_drag_pixel(
+    def test_no_drag_yet_tracks_nothing(self, bitmap_editor):
+        """The real handler starts with no drags (declared in its __init__): nothing is tracked."""
+        handler = bitmap_editor.controller_handler
+        assert handler.controller_drags == {}
+        handler.canvas._track_controller_drag_pixel(
             0,
             (1, 2),
             (255, 0, 0),
             (0, 0, 0),
         )
+        assert handler.controller_drags == {}
 
     def test_controller_not_in_drags(self, mock_editor):
         """Test no-op when controller_id is not tracked."""

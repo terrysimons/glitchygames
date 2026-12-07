@@ -7,6 +7,10 @@ from typing import cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import (
+    make_frame_without_a_pixel_list,
+    make_real_canvas,
+)
 
 from bitmappy import canvas_interfaces as canvas_interfaces_module
 from bitmappy import onion_skinning
@@ -20,6 +24,7 @@ from bitmappy.canvas_interfaces import (
 )
 from bitmappy.controllers.event_handler import ControllerEventHandler
 from bitmappy.editor import AnimatedCanvasSprite
+from glitchygames.checks import MissingValueError
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.animated import (
     AnimatedSprite,
@@ -73,9 +78,11 @@ def _every_pixel_rgb(surface):
 
 
 def _static_canvas_stand_in(*, pixels, pixel_size, image, **attributes):
-    """Build the attributes AnimatedCanvasRenderer reads from a canvas without an animated sprite.
+    """Build the attributes AnimatedCanvasRenderer reads from a canvas showing no frame.
 
-    The renderer draws into ``image``, a real surface, so a test reads what was drawn.
+    Its sprite has no animations, so the renderer draws the canvas's own pixels (the redraw's
+    fallback when the canvas's animation and frame are not the sprite's). The renderer draws into
+    ``image``, a real surface, so a test reads what was drawn.
 
     Returns:
         SimpleNamespace: The canvas stand-in.
@@ -93,6 +100,9 @@ def _static_canvas_stand_in(*, pixels, pixel_size, image, **attributes):
         'hovered_pixel': None,
         'is_hovered': False,
         'parent_scene': None,
+        'animated_sprite': AnimatedSprite(),
+        'current_animation': '',
+        'current_frame': 0,
     }
     canvas_attributes.update(attributes)
     return SimpleNamespace(**canvas_attributes)
@@ -447,11 +457,13 @@ class TestAnimatedCanvasInterfaceInit:
         interface = AnimatedCanvasInterface(canvas_sprite)
         assert interface.current_animation == 'walk'
 
-    def test_init_with_no_animated_sprite(self, mocker):
-        """Test initialization when canvas sprite has no animated_sprite."""
-        canvas_sprite = mocker.Mock(spec=[])
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        assert not interface.current_animation
+    def test_init_starts_on_the_canvas_sprites_first_frame(self):
+        """A real canvas's interface starts on its sprite's animation, frame 0."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+
+        interface = AnimatedCanvasInterface(canvas)
+
+        assert interface.get_current_frame() == ('idle', 0)
 
     def test_init_with_empty_animations(self, mocker):
         """Test initialization when animated sprite has no animations."""
@@ -504,17 +516,11 @@ class TestAnimatedCanvasInterfacePixelOps:
         # All pixels should be RGBA
         assert all(len(p) == 4 for p in result)
 
-    def test_get_pixel_data_ensures_rgba(self, mocker):
-        """Test get_pixel_data converts RGB pixels to RGBA."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels = [RED_RGB] * PIXEL_COUNT
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        # Simulate no animated_sprite attribute
-        del canvas_sprite.animated_sprite
+    def test_get_pixel_data_ensures_rgba(self):
+        """Test get_pixel_data converts the frame's RGB pixels to RGBA."""
+        canvas = make_real_canvas(pixels=[RED_RGB] * PIXEL_COUNT)
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        result = interface.get_pixel_data()
+        result = canvas.canvas_interface.get_pixel_data()
         assert all(len(p) == 4 for p in result)
         assert result[0] == (255, 0, 0, 255)
 
@@ -527,18 +533,15 @@ class TestAnimatedCanvasInterfacePixelOps:
         stored_pixels = frame.get_pixel_data()
         assert stored_pixels[0] == RED
 
-    def test_set_pixel_data_on_static_sprite(self, mocker):
-        """Test set_pixel_data falls back to static sprite."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        del canvas_sprite.animated_sprite
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_set_pixel_data_writes_the_frame_not_the_canvas_pixels(self):
+        """set_pixel_data writes the interface's frame; the canvas shows it on its next sync."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
         new_pixels = [RED] * PIXEL_COUNT
-        interface.set_pixel_data(new_pixels)
-        assert canvas_sprite.pixels == new_pixels
-        assert canvas_sprite.dirty == 1
+
+        canvas.canvas_interface.set_pixel_data(new_pixels)
+
+        assert canvas.animated_sprite.animations['idle'][0].get_pixel_data() == new_pixels
+        assert canvas.pixels == [MAGENTA] * PIXEL_COUNT
 
     def test_get_dimensions(self, animated_interface):
         """Test get_dimensions returns canvas dimensions."""
@@ -558,79 +561,60 @@ class TestAnimatedCanvasInterfacePixelOps:
 class TestAnimatedCanvasInterfaceSetPixelAt:
     """Test AnimatedCanvasInterface set_pixel_at with various scenarios."""
 
-    def test_set_pixel_at_out_of_bounds(self, mocker):
+    def test_set_pixel_at_out_of_bounds(self):
         """Test set_pixel_at ignores out-of-bounds coordinates."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        del canvas_sprite.animated_sprite
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        # Should not raise or modify anything
-        interface.set_pixel_at(-1, -1, RED)
+        canvas.canvas_interface.set_pixel_at(-1, -1, RED)
 
-    def test_set_pixel_at_skip_drag_ops(self, mocker):
-        """Test set_pixel_at with skip_drag_ops fast path."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        del canvas_sprite.animated_sprite
+        assert canvas.pixels == [MAGENTA] * PIXEL_COUNT
+        assert canvas.animated_sprite.animations['idle'][0].get_pixel_data() == (
+            [MAGENTA] * PIXEL_COUNT
+        )
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface.set_pixel_at(0, 0, RED, skip_drag_ops=True)
-        assert canvas_sprite.pixels[0] == RED
-        assert canvas_sprite.dirty == 1
+    def test_set_pixel_at_skip_drag_ops(self):
+        """The skip_drag_ops fast path paints the canvas's pixels only, not the frame."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        canvas.dirty = 0
+
+        canvas.canvas_interface.set_pixel_at(0, 0, RED, skip_drag_ops=True)
+
+        assert canvas.pixels[0] == RED
+        assert canvas.dirty == 1
+        assert canvas.animated_sprite.animations['idle'][0].get_pixel_data()[0] == MAGENTA
 
 
 class TestAnimatedCanvasInterfaceShouldTrackColorChange:
     """Test AnimatedCanvasInterface _should_track_color_change."""
 
-    def test_same_color_not_tracked(self, mocker):
+    def test_same_color_not_tracked(self, bitmap_editor):
         """Test same color change is not tracked."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(RED, RED, controller_drag_active=False)
         assert result is False
 
-    def test_controller_drag_active_not_tracked(self, mocker):
+    def test_controller_drag_active_not_tracked(self, bitmap_editor):
         """Test color change during controller drag is not tracked."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(RED, GREEN, controller_drag_active=True)
         assert result is False
 
-    def test_no_parent_scene_not_tracked(self, mocker):
-        """Test color change without parent scene is not tracked."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene = None
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_no_parent_scene_not_tracked(self):
+        """Test color change on a canvas with no editor is not tracked."""
+        interface = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_interface
         result = interface._should_track_color_change(RED, GREEN, controller_drag_active=False)
         assert result is False
 
-    def test_tracked_when_parent_has_tracker(self, mocker):
-        """Test color change is tracked when parent has canvas_operation_tracker."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene = mocker.Mock()
-        canvas_sprite.parent_scene.canvas_operation_tracker = mocker.Mock()
-        canvas_sprite.parent_scene.applying_undo_redo = False
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_tracked_when_parent_has_tracker(self, bitmap_editor):
+        """Test color change on the editor's canvas is tracked."""
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(RED, GREEN, controller_drag_active=False)
         assert result is True
 
-    def test_not_tracked_during_undo_redo(self, mocker):
+    def test_not_tracked_during_undo_redo(self, bitmap_editor):
         """Test color change is not tracked when undo/redo is being applied."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene = mocker.Mock()
-        canvas_sprite.parent_scene.canvas_operation_tracker = mocker.Mock()
-        canvas_sprite.parent_scene.applying_undo_redo = True
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        bitmap_editor.applying_undo_redo = True
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(RED, GREEN, controller_drag_active=False)
         assert result is False
 
@@ -638,12 +622,9 @@ class TestAnimatedCanvasInterfaceShouldTrackColorChange:
 class TestAnimatedCanvasInterfaceIsControllerDragActive:
     """Test AnimatedCanvasInterface _is_controller_drag_active."""
 
-    def test_no_parent_scene(self, mocker):
-        """Test returns False when no parent scene."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene = None
-        del canvas_sprite.animated_sprite
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_no_parent_scene(self):
+        """Test returns False on a canvas with no editor."""
+        interface = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_interface
         assert interface._is_controller_drag_active() is False
 
     def test_no_controller_drags(self, bitmap_editor):
@@ -671,18 +652,16 @@ class TestAnimatedCanvasInterfaceIsControllerDragActive:
 class TestAnimatedCanvasInterfaceSetCurrentFrame:
     """Test AnimatedCanvasInterface set_current_frame and get_current_frame."""
 
-    def test_set_current_frame(self, mocker):
+    def test_set_current_frame(self):
         """Test set_current_frame updates animation and frame."""
-        canvas_sprite = mocker.Mock(spec=[])
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        interface = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_interface
         interface.set_current_frame('walk', 2)
         assert interface.current_animation == 'walk'
         assert interface.current_frame == 2
 
-    def test_get_current_frame(self, mocker):
+    def test_get_current_frame(self):
         """Test get_current_frame returns tuple of animation and frame."""
-        canvas_sprite = mocker.Mock(spec=[])
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        interface = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_interface
         interface.current_animation = 'idle'
         interface.current_frame = 3
         result = interface.get_current_frame()
@@ -709,89 +688,49 @@ class TestAnimatedSpriteSerializer:
 class TestCollectPixelChangeDictionaryTrimming:
     """Test _collect_pixel_change dictionary trimming when exceeding max entries."""
 
-    def test_collect_pixel_change_trims_dict_beyond_max(self, mocker):
+    def test_collect_pixel_change_trims_dict_beyond_max(self, bitmap_editor):
         """Test that _collect_pixel_change trims dict when exceeding 2000 entries."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = 100
-        canvas_sprite.pixels_tall = 100
-        canvas_sprite.pixels = [MAGENTA] * 10000
-        canvas_sprite.dirty = 0
-        del canvas_sprite.animated_sprite
-
-        parent_scene = mocker.Mock()
         # Pre-populate with 2001 unique pixel changes to trigger trimming
-        parent_scene.current_pixel_changes = []
-        parent_scene.current_pixel_changes_dict = {
+        bitmap_editor.current_pixel_changes_dict.update({
             (i, 0): (i, 0, MAGENTA, RED) for i in range(2001)
-        }
-        canvas_sprite.parent_scene = parent_scene
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        })
+        interface = bitmap_editor.canvas.canvas_interface
 
         # Call _collect_pixel_change - dict already over 2000, should trigger trimming
         interface._collect_pixel_change(50, 50, MAGENTA, GREEN)
 
         # Should be trimmed to around 1500 entries (plus the new one)
-        dict_size = len(parent_scene.current_pixel_changes_dict)
+        dict_size = len(bitmap_editor.current_pixel_changes_dict)
         assert dict_size <= 1501
 
-    def test_collect_pixel_change_updates_existing_entry(self, mocker):
+    def test_collect_pixel_change_updates_existing_entry(self, bitmap_editor):
         """Test that _collect_pixel_change updates existing entry keeping original old_color."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        del canvas_sprite.animated_sprite
-
-        parent_scene = mocker.Mock()
-        parent_scene.current_pixel_changes = []
-        parent_scene.current_pixel_changes_dict = {
-            (1, 1): (1, 1, MAGENTA, RED),  # Existing entry
-        }
-        canvas_sprite.parent_scene = parent_scene
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        bitmap_editor.current_pixel_changes_dict[1, 1] = (1, 1, MAGENTA, RED)  # Existing entry
+        interface = bitmap_editor.canvas.canvas_interface
 
         # Update same pixel with new color
         interface._collect_pixel_change(1, 1, RED, GREEN)
 
         # Should keep original old_color (MAGENTA), but update new_color to GREEN
-        assert parent_scene.current_pixel_changes_dict[1, 1] == (1, 1, MAGENTA, GREEN)
+        assert bitmap_editor.current_pixel_changes_dict[1, 1] == (1, 1, MAGENTA, GREEN)
 
-    def test_collect_pixel_change_initializes_structures(self, mocker):
-        """Test _collect_pixel_change creates tracking structures if missing."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        del canvas_sprite.animated_sprite
-
-        parent_scene = mocker.Mock(spec=['some_other_attr'])
-        canvas_sprite.parent_scene = parent_scene
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_collect_pixel_change_collects_into_the_editors_pending_changes(self, bitmap_editor):
+        """A change goes into the editor's pending changes, which its __init__ built empty."""
+        assert bitmap_editor.current_pixel_changes_dict == {}
+        interface = bitmap_editor.canvas.canvas_interface
 
         interface._collect_pixel_change(0, 0, MAGENTA, RED)
 
-        assert hasattr(parent_scene, 'current_pixel_changes')
-        assert hasattr(parent_scene, 'current_pixel_changes_dict')
-        assert (0, 0) in parent_scene.current_pixel_changes_dict
+        assert bitmap_editor.current_pixel_changes_dict == {(0, 0): (0, 0, MAGENTA, RED)}
 
-    def test_collect_pixel_change_starts_timer_on_first_pixel(self, mocker):
-        """Test _collect_pixel_change starts timer on first pixel change."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        del canvas_sprite.animated_sprite
-
-        parent_scene = mocker.Mock(spec=['some_other_attr'])
-        canvas_sprite.parent_scene = parent_scene
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_collect_pixel_change_starts_timer_on_first_pixel(self, bitmap_editor):
+        """Test _collect_pixel_change starts the editor's timer on the first pixel change."""
+        assert bitmap_editor.pixel_change_timer is None
+        interface = bitmap_editor.canvas.canvas_interface
 
         interface._collect_pixel_change(2, 3, MAGENTA, RED)
 
-        assert hasattr(parent_scene, 'pixel_change_timer')
+        assert bitmap_editor.pixel_change_timer is not None
 
 
 class TestGetCurrentFramePixelsDefaultHandling:
@@ -818,47 +757,25 @@ class TestGetCurrentFramePixelsDefaultHandling:
         assert result == [RED] * PIXEL_COUNT
         frame.get_pixel_data.assert_called_once()
 
-    def test_get_current_frame_pixels_fallback_to_pixels_attr(self, mocker):
-        """Test _get_current_frame_pixels falls back to pixels attribute."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.image = pygame.Surface((CANVAS_SIZE * 10, CANVAS_SIZE * 10))
-        canvas_sprite.pixel_width = 10
-        canvas_sprite.pixel_height = 10
+    def test_get_current_frame_pixels_of_a_frame_without_a_pixel_list(self):
+        """A frame built from a surface alone supplies its image's pixels."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        frame = make_frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE, color=GREEN)
 
-        # Frame without get_pixel_data but with pixels attribute
-        frame = mocker.Mock(spec=['pixels'])
-        frame.pixels = [GREEN] * PIXEL_COUNT
-
-        frames = {'idle': [frame]}
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
-        result = renderer._get_current_frame_pixels(frames, 'idle', 0)
+        result = canvas.canvas_renderer._get_current_frame_pixels({'idle': [frame]}, 'idle', 0)
 
         assert result == [GREEN] * PIXEL_COUNT
 
-    def test_get_current_frame_pixels_fallback_to_magenta_default(self, mocker):
-        """Test _get_current_frame_pixels falls back to magenta when frame has no pixel data."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.image = pygame.Surface((CANVAS_SIZE * 10, CANVAS_SIZE * 10))
-        canvas_sprite.pixel_width = 10
-        canvas_sprite.pixel_height = 10
+    def test_get_current_frame_pixels_of_a_transparent_frame_are_the_key(self):
+        """A transparent frame built from a surface alone reads back as the key."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        frame = make_frame_without_a_pixel_list(
+            width=CANVAS_SIZE, height=CANVAS_SIZE, color=TRANSPARENCY_KEY_COLOR
+        )
 
-        # Frame without get_pixel_data or pixels
-        frame = mocker.Mock(spec=[])
+        result = canvas.canvas_renderer._get_current_frame_pixels({'idle': [frame]}, 'idle', 0)
 
-        frames = {'idle': [frame]}
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
-        result = renderer._get_current_frame_pixels(frames, 'idle', 0)
-
-        assert len(result) == PIXEL_COUNT
-        assert result[0] == TRANSPARENCY_KEY_COLOR
+        assert result == [TRANSPARENCY_KEY_COLOR] * PIXEL_COUNT
 
 
 class TestHasActiveControllersInCanvasMode:
@@ -874,14 +791,10 @@ class TestHasActiveControllersInCanvasMode:
         renderer = AnimatedCanvasRenderer(canvas_sprite)
         assert renderer._has_active_controllers_in_canvas_mode() is False
 
-    def test_no_controller_selections_returns_false(self, mocker):
-        """Test returns False when parent scene lacks controller_selections."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.parent_scene.controller_selections
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
+    def test_no_controller_selections_returns_false(self, bitmap_editor):
+        """Test returns False when the editor has no controller selected."""
+        assert bitmap_editor.controller_selections == {}
+        renderer = bitmap_editor.canvas.canvas_renderer
         assert renderer._has_active_controllers_in_canvas_mode() is False
 
     def test_controller_in_canvas_mode_within_bounds(self, mocker):
@@ -1040,32 +953,11 @@ class TestGetControllerIndicatorForPixel:
 
         assert result is None
 
-    def test_controller_without_controller_handler_returns_none(self, mocker):
-        """Test returns None when scene has no controller handler to look controllers up."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
+    def test_the_editor_without_controllers_returns_none(self, bitmap_editor):
+        """The real editor with no controller connected draws no indicator."""
+        renderer = bitmap_editor.canvas.canvas_renderer
 
-        mock_scene = mocker.Mock()
-        mock_scene.controller_selections = {0: mocker.Mock()}
-
-        mock_mode = mocker.Mock()
-        mock_mode.value = 'canvas'
-        mock_scene.mode_switcher.get_controller_mode.return_value = mock_mode
-
-        mock_position = mocker.Mock()
-        mock_position.is_valid = True
-        mock_position.position = (0, 0)
-        mock_scene.mode_switcher.get_controller_position.return_value = mock_position
-
-        del mock_scene.controller_handler
-
-        canvas_sprite.parent_scene = mock_scene
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
-        result = renderer._get_controller_indicator_for_pixel(0)
-
-        assert result is None
+        assert renderer._get_controller_indicator_for_pixel(0) is None
 
     def test_controller_info_none_returns_none(self, mocker):
         """Test returns None when controller info is None."""
@@ -1128,7 +1020,7 @@ class TestAnimatedCanvasRendererForceRedraw:
     """Test AnimatedCanvasRenderer force_redraw paths."""
 
     def test_force_redraw_static_fallback(self):
-        """Without an animated_sprite, force_redraw draws the static pixels into the image."""
+        """Showing no frame, force_redraw draws the canvas's own pixels into the image."""
         canvas_sprite = _static_canvas_stand_in(
             pixels=[RED] * PIXEL_COUNT,
             pixel_size=10,
@@ -1186,14 +1078,10 @@ class TestAnimatedCanvasRendererHelpers:
         result = renderer._get_controller_scene()
         assert result is None
 
-    def test_get_controller_scene_with_missing_attrs(self, mocker):
-        """Test _get_controller_scene returns None when scene lacks required attrs."""
-        canvas_sprite = mocker.Mock()
-        del canvas_sprite.parent_scene.controller_selections
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
-        result = renderer._get_controller_scene()
-        assert result is None
+    def test_get_controller_scene_is_the_editor(self, bitmap_editor):
+        """The controller scene is the canvas's editor, which holds the controllers."""
+        renderer = bitmap_editor.canvas.canvas_renderer
+        assert renderer._get_controller_scene() is bitmap_editor
 
     def test_get_controller_scene_returns_scene(self, mocker):
         """Test _get_controller_scene returns scene when it has required attrs."""
@@ -1277,31 +1165,22 @@ class TestAnimatedCanvasRendererHelpers:
         result = renderer._get_frame_pixel_data(frame)
         assert result == [RED] * PIXEL_COUNT
 
-    def test_get_frame_pixel_data_fallback_to_pixels_attr(self, mocker):
-        """Test _get_frame_pixel_data falls back to pixels attribute."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
+    def test_get_frame_pixel_data_of_a_frame_without_a_pixel_list(self):
+        """A frame built from a surface alone supplies its image's pixels."""
+        renderer = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_renderer
+        frame = make_frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE, color=GREEN)
 
-        frame = mocker.Mock(spec=['pixels'])
-        frame.pixels = [GREEN] * PIXEL_COUNT
+        assert renderer._get_frame_pixel_data(frame) == [GREEN] * PIXEL_COUNT
 
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
+    def test_get_frame_pixel_data_of_a_transparent_frame_is_the_key(self):
+        """A transparent frame built from a surface alone reads back as the key."""
+        renderer = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_renderer
+        frame = make_frame_without_a_pixel_list(
+            width=CANVAS_SIZE, height=CANVAS_SIZE, color=TRANSPARENCY_KEY_COLOR
+        )
+
         result = renderer._get_frame_pixel_data(frame)
-        assert result == [GREEN] * PIXEL_COUNT
-
-    def test_get_frame_pixel_data_fallback_to_magenta(self, mocker):
-        """Test _get_frame_pixel_data falls back to magenta fill when no data available."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-
-        frame = mocker.Mock(spec=[])
-
-        renderer = AnimatedCanvasRenderer(canvas_sprite)
-        result = renderer._get_frame_pixel_data(frame)
-        assert len(result) == PIXEL_COUNT
-        assert result[0] == TRANSPARENCY_KEY_COLOR
+        assert result == [TRANSPARENCY_KEY_COLOR] * PIXEL_COUNT
 
 
 def _scene_with_canvas_controller(*, position, color):
@@ -1932,45 +1811,28 @@ class TestAnimatedCanvasInterfaceGetOldPixelColor:
         result = interface._get_old_pixel_color(0)
         assert result is None
 
-    def test_get_old_color_from_static(self, mocker):
-        """Test _get_old_pixel_color retrieves from static pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels = [RED] * PIXEL_COUNT
-        del canvas_sprite.animated_sprite
+    def test_get_old_color_is_none_when_the_canvas_shows_no_animation(self):
+        """A canvas on an animation its sprite does not have gives no old color."""
+        canvas = make_real_canvas(pixels=[RED] * PIXEL_COUNT)
+        canvas.current_animation = 'walk'
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        result = interface._get_old_pixel_color(0)
-        assert result == RED
+        assert canvas.canvas_interface._get_old_pixel_color(0) is None
 
 
 class TestAnimatedCanvasInterfaceUpdateFramePixelData:
     """Test AnimatedCanvasInterface._update_frame_pixel_data."""
 
-    def test_update_frame_data_in_animated_sprite(self, mocker):
-        """Test _update_frame_pixel_data updates animated frame pixel."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = CANVAS_SIZE
-        canvas_sprite.pixels_tall = CANVAS_SIZE
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        canvas_sprite.current_animation = 'idle'
-        canvas_sprite.current_frame = 0
+    def test_update_frame_data_in_animated_sprite(self):
+        """_update_frame_pixel_data writes the frame, and the canvas shows the pixel."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        canvas.dirty = 0
+        frame = canvas.animated_sprite.animations['idle'][0]
 
-        animated_sprite = AnimatedSprite()
-        surface = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
-        frame = SpriteFrame(surface)
-        magenta_pixels = cast('list[tuple[int, ...]]', [MAGENTA] * PIXEL_COUNT)
-        frame.set_pixel_data(magenta_pixels)
-        animated_sprite.add_animation('idle', [frame])
-        canvas_sprite.animated_sprite = animated_sprite
-        del canvas_sprite.on_pixel_update_event  # Remove to test without event
+        canvas.canvas_interface._update_frame_pixel_data(0, RED)
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface._update_frame_pixel_data(0, RED)
-        # Frame data should be updated
-        updated_pixels = frame.get_pixel_data()
-        assert updated_pixels[0] == RED
-        assert canvas_sprite.dirty == 1
+        assert frame.get_pixel_data()[0] == RED
+        assert canvas.pixels[0] == RED
+        assert canvas.dirty == 1
 
     def test_update_frame_data_triggers_pixel_event(self, mocker):
         """Test _update_frame_pixel_data triggers pixel update event."""
@@ -1994,17 +1856,17 @@ class TestAnimatedCanvasInterfaceUpdateFramePixelData:
         interface._update_frame_pixel_data(0, RED)
         canvas_sprite.on_pixel_update_event.assert_called_once()
 
-    def test_update_frame_data_static_fallback(self, mocker):
-        """Test _update_frame_pixel_data falls back to static pixels."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels = [MAGENTA] * PIXEL_COUNT
-        canvas_sprite.dirty = 0
-        del canvas_sprite.animated_sprite
+    def test_update_frame_data_on_an_animation_the_sprite_lacks_writes_nothing(self):
+        """A canvas on an animation its sprite does not have writes no frame and no pixel."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        canvas.current_animation = 'walk'
+        canvas.dirty = 0
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface._update_frame_pixel_data(0, RED)
-        assert canvas_sprite.pixels[0] == RED
-        assert canvas_sprite.dirty == 1
+        canvas.canvas_interface._update_frame_pixel_data(0, RED)
+
+        assert canvas.animated_sprite.animations['idle'][0].get_pixel_data()[0] == MAGENTA
+        assert canvas.pixels[0] == MAGENTA
+        assert canvas.dirty == 0
 
 
 class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
@@ -2026,14 +1888,9 @@ class TestAnimatedCanvasInterfaceSetPixelAtFullPath:
 class TestAnimatedCanvasInterfaceShouldTrackWithTracker:
     """Test _should_track_color_change with canvas_operation_tracker."""
 
-    def test_should_track_with_operation_tracker(self, mocker):
-        """Test color change is tracked when operation tracker exists."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.canvas_operation_tracker = mocker.Mock()
-        canvas_sprite.parent_scene.applying_undo_redo = False
-        del canvas_sprite.animated_sprite
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_should_track_with_operation_tracker(self, bitmap_editor):
+        """Test color change on the editor's canvas is tracked."""
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(
             RED,
             GREEN,
@@ -2041,14 +1898,10 @@ class TestAnimatedCanvasInterfaceShouldTrackWithTracker:
         )
         assert result is True
 
-    def test_should_not_track_during_undo_redo(self, mocker):
+    def test_should_not_track_during_undo_redo(self, bitmap_editor):
         """Test color change not tracked during undo/redo application."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.canvas_operation_tracker = mocker.Mock()
-        canvas_sprite.parent_scene.applying_undo_redo = True
-        del canvas_sprite.animated_sprite
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        bitmap_editor.applying_undo_redo = True
+        interface = bitmap_editor.canvas.canvas_interface
         result = interface._should_track_color_change(
             RED,
             GREEN,
@@ -2060,53 +1913,37 @@ class TestAnimatedCanvasInterfaceShouldTrackWithTracker:
 class TestAnimatedCanvasInterfaceCollectPixelChange:
     """Test AnimatedCanvasInterface._collect_pixel_change."""
 
-    def test_collect_first_pixel_change_starts_timer(self, mocker):
-        """Test collecting first pixel change starts a timer."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.current_pixel_changes = []
-        canvas_sprite.parent_scene.current_pixel_changes_dict = {}
-        del canvas_sprite.animated_sprite
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+    def test_collect_first_pixel_change_starts_timer(self, bitmap_editor):
+        """Test collecting first pixel change starts the editor's timer."""
+        interface = bitmap_editor.canvas.canvas_interface
         interface._collect_pixel_change(0, 0, MAGENTA, RED)
 
-        assert (0, 0) in canvas_sprite.parent_scene.current_pixel_changes_dict
-        assert hasattr(canvas_sprite.parent_scene, 'pixel_change_timer')
+        assert (0, 0) in bitmap_editor.current_pixel_changes_dict
+        assert bitmap_editor.pixel_change_timer is not None
 
-    def test_collect_duplicate_pixel_updates_existing(self, mocker):
+    def test_collect_duplicate_pixel_updates_existing(self, bitmap_editor):
         """Test collecting same pixel again updates new_color, keeps old_color."""
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.parent_scene.current_pixel_changes = []
-        canvas_sprite.parent_scene.current_pixel_changes_dict = {
-            (0, 0): (0, 0, MAGENTA, RED),
-        }
-        del canvas_sprite.animated_sprite
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
+        bitmap_editor.current_pixel_changes_dict[0, 0] = (0, 0, MAGENTA, RED)
+        interface = bitmap_editor.canvas.canvas_interface
         interface._collect_pixel_change(0, 0, RED, GREEN)
 
-        entry = canvas_sprite.parent_scene.current_pixel_changes_dict[0, 0]
+        entry = bitmap_editor.current_pixel_changes_dict[0, 0]
         # Original old_color (MAGENTA) should be preserved, new_color updated to GREEN
         assert entry == (0, 0, MAGENTA, GREEN)
 
-    def test_collect_initializes_tracking_structures(self, mocker):
-        """Test _collect_pixel_change initializes structures if missing."""
-        canvas_sprite = mocker.Mock(spec=[])
-        canvas_sprite.parent_scene = mocker.Mock(spec=[])
-        del canvas_sprite.animated_sprite
+    def test_collect_needs_the_editor(self):
+        """Collecting on a canvas with no editor is refused (only called once one is found)."""
+        interface = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT).canvas_interface
 
-        interface = AnimatedCanvasInterface(canvas_sprite)
-        interface._collect_pixel_change(1, 1, MAGENTA, BLUE)
-
-        assert hasattr(canvas_sprite.parent_scene, 'current_pixel_changes')
-        assert hasattr(canvas_sprite.parent_scene, 'current_pixel_changes_dict')
+        with pytest.raises(MissingValueError, match="the canvas's editor is missing"):
+            interface._collect_pixel_change(1, 1, MAGENTA, BLUE)
 
 
 class TestAnimatedCanvasRendererMethods:
     """Test AnimatedCanvasRenderer render and force_redraw methods."""
 
     def test_render_draws_static_pixels_with_borders_and_hover(self):
-        """Render without an animated sprite draws the pixels, their borders and the hover."""
+        """Render showing no frame draws the canvas's pixels, their borders and the hover."""
         canvas_sprite = _static_canvas_stand_in(
             pixels=[MAGENTA] * PIXEL_COUNT,
             pixel_size=8,

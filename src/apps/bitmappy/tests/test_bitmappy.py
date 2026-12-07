@@ -7,6 +7,7 @@ from pathlib import Path
 import pydantic
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import make_frame_without_a_pixel_list
 from src.apps.bitmappy.tests.training_library_support import (
     HAS_ALPHA_ANIMATED,
     HAS_ALPHA_STATIC,
@@ -1635,11 +1636,9 @@ class TestAnimatedCanvasSpriteDragMethods:
     def test_cache_drag_frame_first_time(self, mock_groups, mocker):
         """Caching drag frame stores frame reference."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        # Remove _drag_frame if it was set during init
-        if hasattr(canvas, '_drag_frame'):
-            del canvas._drag_frame
+        assert canvas._drag_frame is None
         canvas._cache_drag_frame()
-        assert hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame is canvas.animated_sprite._animations['idle'][0]
 
     def test_cache_drag_frame_already_cached(self, mock_groups, mocker):
         """Second cache call does not overwrite existing cached frame."""
@@ -1667,11 +1666,11 @@ class TestAnimatedCanvasSpriteDragMethods:
         assert result == (10, 20, 30, 255)
 
     def test_get_old_pixel_color_fallback_get_pixel_data(self, mock_groups, mocker):
-        """Falls back to get_pixel_data() when frame has no pixels attribute."""
+        """A frame with no pixel list (built from a surface) gives its image's pixel."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        frame = mocker.MagicMock(spec=['get_pixel_data'])
-        frame.get_pixel_data.return_value = [(50, 60, 70, 255)] * (32 * 32)
-        canvas._drag_frame = frame
+        canvas._drag_frame = make_frame_without_a_pixel_list(
+            width=32, height=32, color=(50, 60, 70, 255)
+        )
         result = canvas._get_old_pixel_color(0)
         assert result == (50, 60, 70, 255)
 
@@ -1692,20 +1691,18 @@ class TestAnimatedCanvasSpriteDragMethods:
         assert frame.pixels[5] == (255, 0, 0, 255)
 
     def test_update_drag_frame_pixel_slow_path(self, mock_groups, mocker):
-        """Falls back to get/set_pixel_data when no pixels attribute."""
+        """A frame with no pixel list is written through set_pixel_data, which gives it one."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        frame = mocker.MagicMock(spec=['get_pixel_data', 'set_pixel_data'])
-        frame_pixels = [(0, 0, 0, 255)] * (32 * 32)
-        frame.get_pixel_data.return_value = frame_pixels
+        frame = make_frame_without_a_pixel_list(width=32, height=32, color=(0, 0, 0, 255))
         canvas._drag_frame = frame
         canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
-        frame.set_pixel_data.assert_called_once()
+        assert frame.pixels[5] == (255, 0, 0, 255)
+        assert frame.image.get_at((5, 0)) == (255, 0, 0, 255)
 
     def test_the_slow_path_forgets_the_drag_frames_surfaces(self, mock_groups, mocker):
         """A pixel written through set_pixel_data drops that frame's cached surfaces."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        frame = mocker.MagicMock(spec=['get_pixel_data', 'set_pixel_data'])
-        frame.get_pixel_data.return_value = [(0, 0, 0, 255)] * (32 * 32)
+        frame = make_frame_without_a_pixel_list(width=32, height=32, color=(0, 0, 0, 255))
         canvas._drag_frame = frame
 
         canvas._update_drag_frame_pixel(5, (255, 0, 0, 255))
@@ -1737,12 +1734,13 @@ class TestAnimatedCanvasSpriteDragMethods:
         rgb_rows = pygame.surfarray.array3d(frame.image).reshape(-1, 3)
         assert (0, 255, 0) not in {tuple(int(component) for component in row) for row in rgb_rows}
 
-    def test_rebuild_frame_image_no_image(self, mock_groups, mocker):
-        """Does nothing when frame has no image."""
+    def test_rebuild_frame_image_draws_the_frames_pixels(self, mock_groups, mocker):
+        """The frame's image is rebuilt from its pixel list."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        frame = mocker.MagicMock(spec=['pixels'])
+        frame = make_frame_without_a_pixel_list(width=4, height=4, color=(0, 0, 0, 255))
         frame.pixels = [(255, 0, 0, 255)] * 16
         canvas._rebuild_frame_image_from_pixels(frame)
+        assert frame.image.get_at((3, 3)) == (255, 0, 0, 255)
         # Should not raise
 
     def test_rebuild_frame_image_draws_the_frame_pixels(self, mock_groups, mocker):
@@ -1765,12 +1763,13 @@ class TestAnimatedCanvasSpriteDragMethods:
         canvas._flush_batched_drag_pixels()
         frame.set_pixel_data.assert_called_once()
 
-    def test_flush_batched_drag_pixels_no_animated_sprite(self, mock_groups, mocker):
-        """Does nothing when no animated sprite."""
+    def test_flush_batched_drag_pixels_on_an_animation_the_sprite_lacks(self, mock_groups, mocker):
+        """Does nothing when the canvas is on an animation its sprite does not have."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        del canvas.animated_sprite
+        canvas.current_animation = 'walk'
         canvas._drag_pixels = {(0, 0): (0, 0, (0, 0, 0), (255, 0, 0))}
         canvas._flush_batched_drag_pixels()
+        canvas.animated_sprite.forget_frame_surfaces.assert_not_called()
         # Should not raise
 
     def test_sync_drag_frame_surface(self, mock_groups, mocker):
@@ -1785,9 +1784,9 @@ class TestAnimatedCanvasSpriteDragMethods:
     def test_sync_drag_frame_surface_no_drag_frame(self, mock_groups, mocker):
         """Does nothing when no drag frame."""
         canvas = self._make_canvas_sprite(mock_groups, mocker)
-        if hasattr(canvas, '_drag_frame'):
-            del canvas._drag_frame
+        assert canvas._drag_frame is None
         canvas._sync_drag_frame_surface()
+        assert canvas._drag_frame is None
         # Should not raise
 
     def test_sync_drag_frame_surface_error_handled(self, mock_groups, mocker):
@@ -1897,7 +1896,7 @@ class TestAnimatedCanvasSpriteDragCleanup:
         assert canvas._drag_active is False
         assert canvas._drag_pixels == {}
         assert canvas._drag_frame_painted is False
-        assert not hasattr(canvas, '_drag_frame')
+        assert canvas._drag_frame is None
 
     def test_cleanup_drag_state_no_drag_frame(self, mock_groups, mocker):
         """Cleanup works even without a drag frame."""
