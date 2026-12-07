@@ -22,17 +22,30 @@ import brave_adventurer_modes
 import brave_adventurer_papyrus
 from brave_adventurer import game as brave_adventurer_game
 from brave_adventurer.game import BraveAdventurerScene
+from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR
+from brave_adventurer_core.fonts import game_font
 from brave_adventurer_modes import GAMES_BY_NAME, game_for_recording, launcher, recorded_game
-from brave_adventurer_modes.title import GAME_CHOICES, GameChoiceCard, TitleScene
+from brave_adventurer_modes.title import (
+    CARD_PADDING,
+    CHOSEN_NAME_COLOR,
+    GAME_CHOICES,
+    HELP_TEXT,
+    SUBTITLE_TEXT,
+    TITLE_TEXT,
+    GameChoiceCard,
+    TitleScene,
+)
 from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.events import ControllerButtonEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
-from glitchygames.fonts.font_manager import bundled_font
+from glitchygames.fonts.catalog import engine_catalog
+from glitchygames.fonts.font_manager import render_line
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
-from glitchygames.recording import post_input_event
+from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
+from glitchygames.replay.tools.font_cache_tools import font_credits_on_the_game
 from glitchygames.replay.tools.golden_traces import (
     SCREEN_RESOLUTION,
     GoldenTraceEngine,
@@ -44,6 +57,7 @@ from glitchygames.replay.tools.golden_traces import (
     release,
 )
 from glitchygames.scenes import SceneManager
+from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
 
@@ -59,6 +73,8 @@ PAPYRUS_GOLDEN = REPLAY_FIXTURES_DIRECTORY / 'golden-papyrus.jsonl.gz'
 # Another game's recording: the launcher must refuse it, not show the title screen
 MR_MUNCHER_GOLDEN = PROJECT_ROOT / 'src/games/mr-muncher/tests/fixtures/replays/golden.jsonl.gz'
 FRAME_SECONDS = 1 / 60
+# Frames a screen runs before a test reads its pixels
+IDLE_FRAMES = 30
 SCREEN_SIZE = (800, 480)
 
 
@@ -72,6 +88,24 @@ def _start_display():
         # The harness's canvas pattern on it: a new display is black, which its black-frame
         # guard fails
         show_canvas_on_new_display(size=SCREEN_SIZE)
+
+
+def _pixels_of_color(
+    *, surface: pygame.Surface, color: tuple[int, int, int]
+) -> set[tuple[int, int]]:
+    """Return where a surface shows exactly a color, fully opaque.
+
+    Returns:
+        The (x, y) of each such pixel.
+
+    """
+    width, height = surface.get_size()
+    return {
+        (x, y)
+        for y in range(height)
+        for x in range(width)
+        if tuple(surface.get_at((x, y))) == (*color, 255)
+    }
 
 
 def _replay_arguments(recording: Path) -> list[str]:
@@ -322,21 +356,87 @@ class TestTheTitleScreen:
             assert 'Egyptian' in GAME_CHOICES[1].description
             assert 'sprite-sheet' in GAME_CHOICES[1].description
 
+    def test_the_title_screen_declares_press_start_2p(self):
+        """The launcher's first scene declares the face, so its loading screen fetches it."""
+        assert TitleScene.FONTS == ('press-start-2p-regular',)
+
     @pytest.mark.draws_frames
-    def test_the_cards_are_drawn_in_the_engines_bold_vera(self, tmp_path):
-        """Gap: the cards' fonts were pygame's default (freesansbold), made per card."""
+    def test_the_cards_are_drawn_in_press_start_2p(self, tmp_path):
+        """The cards' fonts: the game's declared face, one cached font each, on its 8-px grid."""
         with _title_screen(tmp_path) as manager:
             scene = manager.active_scene
             assert isinstance(scene, TitleScene)
             cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
 
-            assert all(
-                card._name_font is bundled_font(bold=True, size=25, relative=True) for card in cards
-            )
-            assert all(
-                card._description_font is bundled_font(bold=True, size=15, relative=True)
-                for card in cards
-            )
+            assert all(card._name_font is game_font(size=24) for card in cards)
+            assert all(card._description_font is game_font(size=8) for card in cards)
+            for card in cards:
+                for font in (card._name_font, card._description_font):
+                    assert font.font.name == 'Press Start 2P'
+                    assert font.point_size % 8 == 0
+
+    @pytest.mark.draws_frames
+    def test_the_title_lines_are_drawn_in_press_start_2p(self, tmp_path):
+        """Each line is the face's own render at a multiple of 8 px, never a scaled image."""
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
+            expected = [
+                (TITLE_TEXT, HUD_SHADOW_COLOR, 40),
+                (TITLE_TEXT, CHOSEN_NAME_COLOR, 40),
+                (SUBTITLE_TEXT, HUD_TEXT_COLOR, 16),
+                (HELP_TEXT, HUD_TEXT_COLOR, 8),
+            ]
+            assert len(lines) == len(expected)
+            for line, (text, color, size) in zip(lines, expected, strict=True):
+                drawn = render_line(font=game_font(size=size), text=text, color=color)
+                assert pygame.image.tobytes(line.image, 'RGBA') == pygame.image.tobytes(
+                    drawn, 'RGBA'
+                ), text
+
+    @pytest.mark.draws_frames
+    def test_nothing_on_the_title_screen_is_clipped_or_overlaps(self, tmp_path):
+        """Invariant, read on the screen after idle frames: every line whole and apart.
+
+        Press Start 2P is wider than Vera: each line and card lies on the screen, the title,
+        subtitle, cards and help never meet, each card's text fits inside it, and the screen
+        shows every pixel of each line's ink (a clipped line would show fewer).
+        """
+        with _title_screen(tmp_path) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, TitleScene)
+            for _ in range(IDLE_FRAMES):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            screen = pygame.display.get_surface()
+            screen_rect = screen.get_rect()
+            lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
+            cards = [s for s in scene.all_sprites if isinstance(s, GameChoiceCard)]
+            # The title's shadow sits under the title by design: the title stands for both
+            _, title, subtitle, help_line = lines
+            apart = [title.rect.union(lines[0].rect), subtitle.rect, *(c.rect for c in cards)]
+            apart.append(help_line.rect)
+            for rect in (*apart, *(line.rect for line in lines)):
+                assert screen_rect.contains(rect), rect
+            for index, rect in enumerate(apart):
+                assert rect.collidelist(apart[index + 1 :]) == -1, rect
+            for card in cards:
+                inner_width = card.rect.width - 2 * CARD_PADDING
+                for font, text in (
+                    (card._name_font, card.choice.title),
+                    (card._description_font, card.choice.description),
+                ):
+                    assert font.size(text)[0] <= inner_width, text
+            for line, color in (
+                (title, CHOSEN_NAME_COLOR),
+                (subtitle, HUD_TEXT_COLOR),
+                (help_line, HUD_TEXT_COLOR),
+            ):
+                ink = _pixels_of_color(surface=line.image, color=color)
+                on_screen = _pixels_of_color(surface=screen.subsurface(line.rect), color=color)
+                assert ink
+                assert on_screen == ink
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
@@ -554,6 +654,16 @@ class TestTheTitleScreen:
         trace = read_trace_result(path=recording).trace
         scenes = [frame['scene'] for frame in trace['frames']]
         assert trace['game'] == logical_name(scene_class=TitleScene)
+        # The recording pins the declared face as it resolved: by id and its file's SHA-256
+        [press_start] = [
+            entry
+            for entry in trace[FONTS_HEADER_FIELD]
+            if entry['font_id'] == 'press-start-2p-regular'
+        ]
+        assert (
+            press_start['sha256']
+            == engine_catalog().entry(font_id='press-start-2p-regular').files[0].sha256
+        )
         assert scenes[0] == TitleScene.__name__
         assert scenes[-1] == PapyrusBraveAdventurerScene.__name__
         assert recorded_game(path=recording) == logical_name(scene_class=TitleScene)
@@ -568,3 +678,23 @@ class TestTheTitleScreen:
             brave_adventurer_modes.main()
 
         assert exit_info.value.code == ExitCode.SUCCESS
+
+
+class TestTheGamesFontCredits:
+    """``font-credits`` on each game lists the face it draws with, its designer and copyright."""
+
+    @pytest.mark.parametrize(
+        'game', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
+    )
+    def test_the_credits_list_press_start_2p(self, game, capsys):
+        assert font_credits_on_the_game(options={'font_name': 'Vera'}, game=game) == (
+            ExitCode.SUCCESS
+        )
+
+        lines = capsys.readouterr().out.splitlines()
+        heading = 'Press Start 2P (press-start-2p-regular, OFL-1.1), designed by CodeMan38'
+        assert heading in lines
+        assert lines[lines.index(heading) + 1] == (
+            '    Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with'
+            ' Reserved Font Name "Press Start 2P".'
+        )

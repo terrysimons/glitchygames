@@ -27,6 +27,7 @@ from brave_adventurer_core.constants import (
     GAME_OVER_RUMBLE_LOW,
     GROUND_Y,
     HUD_FONT_SIZE,
+    HUD_MARGIN,
     HUD_SHADOW_COLOR,
     HUD_TEXT_COLOR,
     LAYER_FAR_BACKGROUND,
@@ -54,6 +55,7 @@ from brave_adventurer_core.drawing import (
     draw_pyramids,
     draw_sky,
 )
+from brave_adventurer_core.fonts import GAME_FONT_ID, game_font
 from brave_adventurer_core.levels import LEVEL_1
 from brave_adventurer_core.sounds import EFFECTS, BraveAdventurerSounds, request_sounds
 from glitchygames.camera import Camera2D, FollowAxes
@@ -64,11 +66,10 @@ from glitchygames.collision.solids import (
     world_x_flush_left_of,
     world_x_flush_right_of,
 )
-from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
-from glitchygames.sprites.hud_label import HudLabel, HudLabelStyle
+from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
     HighScoreEntry,
@@ -88,6 +89,7 @@ if TYPE_CHECKING:
         JoyButtonEvent,
         KeyEvent,
     )
+    from glitchygames.fonts.font_manager import TextFont
 
 log = logging.getLogger('game')
 
@@ -103,6 +105,9 @@ class BraveAdventurerSceneBase(Scene):
     VERSION = '1.0'
     # Every sound the game plays, compiled when it starts (Scene.SOUNDS)
     SOUNDS = tuple(EFFECTS.values())
+    # The face the HUD is drawn in (brave_adventurer_core/fonts.py): made ready before the game
+    # is built, and pinned in its recordings (Scene.FONTS)
+    FONTS = (GAME_FONT_ID,)
     # Each game's own: its level manager (its enemies and gold scarabs), its player and where
     # it starts (standing on the ground), and the name its high scores are saved under
     LEVEL_MANAGER_CLASS: ClassVar[type[LevelManager]]
@@ -270,7 +275,7 @@ class BraveAdventurerSceneBase(Scene):
     def setup(self: Self) -> None:
         """Set up the game scene."""
         super().setup()
-        self.hud_font = hud_font = bundled_font(bold=True, size=HUD_FONT_SIZE, relative=True)
+        self.hud_font = hud_font = game_font(size=HUD_FONT_SIZE)
         self._add_hud_labels(font=hud_font)
         # The engine aims the camera at the player each frame (x only: the camera stays at the
         # top of the world) and places every world sprite from it
@@ -292,13 +297,17 @@ class BraveAdventurerSceneBase(Scene):
             font=font, color=HUD_TEXT_COLOR, shadow_color=HUD_SHADOW_COLOR, layer=LAYER_HUD
         )
         self.score_label = HudLabel(
-            groups=self.all_sprites, text=self._score_text(), position=(10, 10), style=style
+            groups=self.all_sprites,
+            text=self._score_text(),
+            position=(HUD_MARGIN, HUD_MARGIN),
+            style=style,
         )
+        # Held by its right edge, so a wider count (or a wider face) grows it leftward, on screen
         self.lives_label = HudLabel(
             groups=self.all_sprites,
             text=self._lives_text(),
-            position=(self.screen_width - 110, 10),
-            style=style,
+            position=(self.screen_width - HUD_MARGIN, HUD_MARGIN),
+            style=style.model_copy(update={'anchor': HudAnchor.TOP_RIGHT}),
         )
 
     @override

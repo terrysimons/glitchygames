@@ -61,6 +61,8 @@ as the games do:
 | start the chosen game | Space or Return | A or Start | release, after a press on this screen (as the pause and game-over screens go on), so the game never gets that release |
 | quit | Q | B or Back | press (Esc does nothing here, on press or release: the browser's touch Pause button sends it) |
 
+Its text, like the games' HUD, is drawn in the game's font (see [Font](#font)).
+
 Starting a game sets `next_scene` to a new scene of that game, built with the run's options, in
 the same engine: the game then runs as it does from its own `main()`. Its game-over screen
 restarts that game, not the title screen. A recording made from the title screen holds the
@@ -455,8 +457,8 @@ Two things follow from this order:
     render phase, reads it.
 
 `render()` replaces `Scene.render`: it fills the sky color, draws the `LayeredDirty` group,
-draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each with
-a 1 px shadow), and sets `self.rects = None` so the whole screen is presented.
+draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each 10 px from the edges and with a 1 px shadow,
+in the game's font at 16 px; the lives label is held by its right edge), and sets `self.rects = None` so the whole screen is presented.
 
 ## Input
 
@@ -534,6 +536,29 @@ plays them on the library's channels:
 Each plays at the volume it always had (0.35, 0.25, 0.3, 0.4, 0.4), and its 16-bit samples are
 byte-identical to the synth-toolkit functions they replaced. Without an audio device the library
 still compiles them and a play is a silent no-op. The game has no live voices.
+
+## Font
+
+The title screen and both games draw every line of their own text in Press Start 2P
+(`press-start-2p-regular`, by CodeMan38, OFL-1.1 with the Reserved Font Name "Press Start 2P"),
+a pixel face on an 8-pixel grid from the engine's catalog. `brave_adventurer_core/fonts.py`
+names it (`GAME_FONT_ID`) and gives it at a size (`game_font`, scaled by `--font-size` and
+`--font-dpi` as the engine's own text is); `TitleScene` and `BraveAdventurerSceneBase` declare it
+in `FONTS`. Every size is a multiple of 8: the HUD at 16, the title at 40, the subtitle at 16,
+the card names at 24, and the card lines and the help line at 8. The face advances exactly its
+size per character, so a line's width is its length times its size; the sizes were chosen so
+everything fits the 800-pixel screen. Text is drawn at its real size through the font call,
+never scaled as an image. The engine's pause and game-over screens keep the engine's Vera.
+
+Declaring the face runs the engine's font path for it
+([Fonts](../glitchygames/fonts/index.md)): the face is made ready before the game is built,
+fetched on the loading screen when it is not cached (Press Start 2P is still bundled with the
+engine today, so nothing is fetched; once the engine stops bundling its core faces it is
+downloaded once, on the first launch, and read from the font cache after that); a recording's
+header pins it by its file's SHA-256, so a replay draws exactly the recorded face; and
+`uv run brave-adventurer --font-credits` lists it with its designer and copyright line.
+`--font-name` does not change it: that option picks the engine's default face, which only the
+pause and game-over screens draw with.
 
 ## State, score and saves
 

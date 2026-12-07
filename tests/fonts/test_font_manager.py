@@ -1155,6 +1155,19 @@ class TestEngineSitesFollowTheFontSystem:
         else:
             assert line.image.get_size() == (expected_width, expected_height)
 
+    def test_a_game_over_line_in_a_font_the_caller_gives(self, font_system, display_for_sprites):
+        """A game's own face (a declared catalog font) draws the line: that font's render."""
+        FontManager.set_font_system(font_system=font_system)
+        font = FontManager.text_font(
+            font_config={'font_name': 'press-start-2p-regular', 'font_size': 16}
+        )
+
+        line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 255, 255), font=font)
+
+        expected = render_line(font=font, text='GAME OVER', color=(255, 255, 255))
+        assert rendered_bytes(line.image) == rendered_bytes(expected)
+        assert line.rect.center == (160, 120)
+
     def test_the_debug_font(self, font_system):
         FontManager.set_font_system(font_system=font_system)
 

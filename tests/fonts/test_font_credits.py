@@ -1,6 +1,7 @@
 """Tests for glitchygames/fonts/credits.py: the credit text a license requires players to see."""
 
 import hashlib
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -12,7 +13,14 @@ from glitchygames.fonts.catalog import (
     LicenseArtifact,
     engine_catalog,
 )
-from glitchygames.fonts.credits import FontCredit, UnknownFontError, font_credits
+from glitchygames.fonts.credits import (
+    FontCredit,
+    FontNotice,
+    UnknownFontError,
+    copyright_line,
+    font_credits,
+    font_notices,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -173,3 +181,122 @@ def test_a_shown_artifact_fetched_into_the_cache_gives_its_credit(
     credited = font_credits(font_ids=['sample'], catalogs=[remote])
 
     assert [credit.text for credit in credited] == [CREDIT_TEXT]
+
+
+# --- font_notices: each face's designer and copyright line (decision 16) ---
+
+COPYRIGHT_TEXT = (
+    'Copyright\n'
+    '=========\n'
+    '\n'
+    'Copyright (c) 2003 by A. Holder, Inc. All Rights Reserved. Sample\n'
+    'Face is a trademark of A. Holder, Inc.\n'
+    '\n'
+    'Permission is hereby granted.\n'
+)
+
+
+def _catalog_with_copyright(*, directory: Path, text: str) -> FontCatalog:
+    """Build a one-face catalog whose copyright artifact, committed in ``directory``, holds text.
+
+    Returns:
+        FontCatalog: The catalog.
+    """
+    (directory / 'COPYRIGHT.txt').write_text(text, encoding='utf-8')
+    data = (directory / 'COPYRIGHT.txt').read_bytes()
+    entry = (
+        engine_catalog()
+        .fonts[0]
+        .model_copy(
+            update={
+                'id': 'sample',
+                'family': 'Sample Face',
+                'designer': 'A. Designer',
+                'required_artifacts': (
+                    LicenseArtifact(
+                        kind='copyright',
+                        origin='COPYRIGHT.txt',
+                        sha256=hashlib.sha256(data).hexdigest(),
+                        bytes=len(data),
+                        shown_to_players=False,
+                    ),
+                ),
+            }
+        )
+    )
+    return FontCatalog(directory=directory, fonts=(entry,))
+
+
+def test_a_notice_names_the_designer_and_the_copyright_paragraph(tmp_path: Path):
+    """The notice's copyright is the paragraph of the first dated copyright line, on one line."""
+    catalog = _catalog_with_copyright(directory=tmp_path, text=COPYRIGHT_TEXT)
+
+    assert font_notices(font_ids=['sample'], catalogs=[catalog]) == (
+        FontNotice(
+            font_id='sample',
+            family='Sample Face',
+            designer='A. Designer',
+            copyright=(
+                'Copyright (c) 2003 by A. Holder, Inc. All Rights Reserved. Sample Face is a'
+                ' trademark of A. Holder, Inc.'
+            ),
+            license=catalog.fonts[0].license.spdx,
+        ),
+    )
+
+
+def test_a_notice_without_a_readable_copyright_has_none(tmp_path: Path):
+    """An artifact failing its pin yields no text, as every credit does."""
+    catalog = _catalog_with_copyright(directory=tmp_path, text=COPYRIGHT_TEXT)
+    (tmp_path / 'COPYRIGHT.txt').write_text('Copyright 2099 Someone Else\n', encoding='utf-8')
+
+    [notice] = font_notices(font_ids=['sample'], catalogs=[catalog])
+
+    assert notice.copyright is None
+    assert notice.designer == 'A. Designer'
+
+
+def test_notices_follow_the_order_asked_and_refuse_an_unknown_id(tmp_path: Path):
+    """Every face asked gets a notice, in order; a face no catalog holds raises, named."""
+    catalog = _catalog_with_copyright(directory=tmp_path, text=COPYRIGHT_TEXT)
+    other = catalog.fonts[0].model_copy(update={'id': 'other', 'family': 'Other'})
+    both = catalog.model_copy(update={'fonts': (catalog.fonts[0], other)})
+
+    notices = font_notices(font_ids=['other', 'sample'], catalogs=[both])
+
+    assert [notice.font_id for notice in notices] == ['other', 'sample']
+    with pytest.raises(UnknownFontError, match='no-such-face'):
+        font_notices(font_ids=['sample', 'no-such-face'], catalogs=[catalog])
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_face_has_a_notice_with_a_dated_copyright(entry: FontEntry):
+    """Invariant: every engine face credits its designer and a one-line dated copyright."""
+    [notice] = font_notices(font_ids=[entry.id], catalogs=[engine_catalog()])
+
+    assert notice.designer == entry.designer
+    assert notice.copyright is not None
+    assert notice.copyright.startswith('Copyright ')
+    assert '\n' not in notice.copyright
+    assert re.search(r'\b(19|20)\d\d\b', notice.copyright)
+
+
+def test_press_start_2p_credits_codeman38_and_its_project_authors():
+    """The face Brave Adventurer draws in: its designer and its copyright line (Task 19)."""
+    [notice] = font_notices(font_ids=['press-start-2p-regular'], catalogs=[engine_catalog()])
+
+    assert (notice.family, notice.designer) == ('Press Start 2P', 'CodeMan38')
+    assert notice.copyright == (
+        'Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font'
+        ' Name "Press Start 2P".'
+    )
+
+
+@pytest.mark.parametrize(
+    'text',
+    ['Copyright\n=========\n', 'Copyright The Authors, no year\n', ''],
+    ids=['heading-only', 'undated', 'empty'],
+)
+def test_a_text_without_a_dated_copyright_line_has_no_copyright_line(text: str):
+    """Only a line starting ``Copyright`` that holds a year counts (font_licenses' rule)."""
+    assert copyright_line(text=text) is None

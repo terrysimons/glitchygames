@@ -28,6 +28,7 @@ from brave_adventurer_core.constants import (
     GAME_OVER_RUMBLE_HIGH,
     GAME_OVER_RUMBLE_LOW,
     GROUND_Y,
+    HUD_TEXT_COLOR,
     LAYER_HUD,
     PIT_EDGE_COLOR,
     PIT_FLOOR_COLOR,
@@ -36,6 +37,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus import game as papyrus_game
@@ -50,7 +52,6 @@ from glitchygames.events import JoyAxisEvent, KeyEvent
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
@@ -70,6 +71,8 @@ from glitchygames.world import position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 
 FRAME_SECONDS = 1 / 60
+# Frames a screen runs before a test reads its pixels
+IDLE_FRAMES = 30
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
 REPLAY_FIXTURES_DIRECTORY = Path(__file__).parents[1] / 'fixtures' / 'replays'
 SCREEN_SIZE = (800, 480)
@@ -1158,24 +1161,80 @@ class TestHud:
         assert real_scene.lives_label is None
         assert not [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
 
-    def test_every_label_is_in_the_bundled_vera_bold_at_16(self, real_scene):
-        """A font with its own hinting measures the same on every platform (PR #328).
+    def test_both_editions_declare_press_start_2p(self, real_scene):
+        """The game's font goes through the font path: declared, so cached, pinned and credited."""
+        assert type(real_scene).FONTS == ('press-start-2p-regular',)
 
-        pygame's default font has none, so Windows laid it out a pixel narrower than macOS and
-        Linux, and the recordings' HUD sprites differed there.
+    def test_every_label_is_in_press_start_2p_at_16(self, real_scene):
+        """The declared pixel face, at a multiple of its 8-pixel grid (the owner, 2026-12-07).
+
+        A face drawn from a font file measures the same on every platform (PR #328: pygame's
+        default font laid out a pixel narrower on Windows).
         """
         real_scene.setup()
         labels = [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
         assert labels
         for label in labels:
             font = label.style.font
-            # The engine's font, scaled by --font-size too (relative): one cached TextFont
-            assert font is bundled_font(bold=True, size=16, relative=True)
-            assert (font.font.name, font.font.style_name, font.point_size) == (
-                'Bitstream Vera Sans',
-                'Bold',
-                16,
-            )
+            # The game's font, scaled by --font-size too (relative): one cached TextFont
+            assert font is game_font(size=16)
+            assert (font.font.name, font.point_size) == ('Press Start 2P', 16)
+            assert font.point_size % 8 == 0
+
+    @pytest.mark.parametrize(
+        ('score', 'lives'), [(0, 3), (999_999, 99)], ids=['start', 'longest-likely']
+    )
+    def test_the_labels_fit_on_the_screen_and_never_meet(self, real_scene, score, lives):
+        """Invariant: Press Start 2P is wider than Vera; the labels stay whole and apart."""
+        real_scene.setup()
+        real_scene.player.score = score
+        real_scene.player.lives = lives
+        real_scene.render(_filled_surface())
+        assert real_scene.score_label is not None
+        assert real_scene.lives_label is not None
+        screen_rect = pygame.Rect((0, 0), SCREEN_SIZE)
+        score_rects = [sprite.rect for sprite in real_scene.score_label.sprites_in_draw_order]
+        lives_rects = [sprite.rect for sprite in real_scene.lives_label.sprites_in_draw_order]
+        for rect in (*score_rects, *lives_rects):
+            assert screen_rect.contains(rect), rect
+        assert (
+            not score_rects[0]
+            .unionall(score_rects)
+            .colliderect(lives_rects[0].unionall(lives_rects))
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES)
+    def test_the_screen_shows_the_hud_in_press_start_2p(self, scene_class):
+        """By screen pixels after idle frames: each label is one 16-pixel cell per character.
+
+        Press Start 2P advances exactly its size per character (Vera Bold at 16 does not), and
+        every white pixel of the HUD's band lies on a label, so nothing is clipped or misplaced.
+        """
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, scene_class)
+            for _ in range(IDLE_FRAMES):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            screen = pygame.display.get_surface()
+            assert scene.score_label is not None
+            assert scene.lives_label is not None
+            labels = (scene.score_label, scene.lives_label)
+            band = pygame.Rect(0, 0, SCREEN_SIZE[0], max(label.rect.bottom for label in labels))
+            white_pixels = {
+                (x, y)
+                for y in range(band.top, band.bottom)
+                for x in range(band.left, band.right)
+                if screen.get_at((x, y))[:3] == HUD_TEXT_COLOR
+            }
+            assert white_pixels
+            for label in labels:
+                assert label.rect.size == (16 * len(label.text), 16)
+                on_label = {pixel for pixel in white_pixels if label.rect.collidepoint(pixel)}
+                assert on_label, label.text
+                white_pixels -= on_label
+            assert not white_pixels
 
     @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
     def test_the_labels_follow_the_font_system(self, real_scene, font_system):

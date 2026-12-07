@@ -54,9 +54,10 @@ The rules:
    the whole cache. No clear forgets the player's remembered consent (``font_cache`` rule 9).
 7. ``verify`` exits ``ExitCode.UNUSABLE_INPUT`` when it found a damaged file; ``font-credits``
    when a game declares an id no catalog holds, as every tool does for a catalog it cannot read.
-8. ``font-credits`` lists the credit text a face's license requires players to see
-   (``font_credits``): on a game, its declared and own-catalog faces; with no game, every engine
-   face. It reads no cache root to start (a fetched artifact is read from it when there is one).
+8. ``font-credits`` lists each face's designer and copyright line (``font_notices``), then
+   under it the credit text its license requires players to see (``font_credits``): on a game,
+   its declared and own-catalog faces; with no game, every engine face. It reads no cache root
+   to start (a fetched artifact is read from it when there is one).
 9. Downloads go only through the injected client factory (``client_factory``, defaulting to
    ``fetch.font_client``: the handler seam a test gives its host doubles through). ``fetch`` is
    imported only when a fill starts: this module is on every game's import path (the tool
@@ -77,7 +78,7 @@ from glitchygames.bundled_demos import bundled_demos
 from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import CORE_FACE_IDS, engine_catalog
-from glitchygames.fonts.credits import UnknownFontError, font_credits
+from glitchygames.fonts.credits import UnknownFontError, font_credits, font_notices
 from glitchygames.fonts.downloads import (
     FontDownloadsVariableError,
     reason_the_variable_forbids_font_downloads,
@@ -128,7 +129,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from glitchygames.fonts.catalog import FontCatalog
-    from glitchygames.fonts.credits import FontCredit
+    from glitchygames.fonts.credits import FontCredit, FontNotice
     from glitchygames.fonts.fetch import FontClient
     from glitchygames.fonts.font_cache import (
         FontCacheInventory,
@@ -256,18 +257,44 @@ def fill_exit_code(report: FontFillReport) -> ExitCode:
     return ExitCode.SUCCESS
 
 
-def describe_credits(found: Sequence[FontCredit], *, asked: int) -> list[str]:
-    """Each credit, its text indented under its face, then how many need one (``font-credits``).
+def describe_credits(notices: Sequence[FontNotice], *, found: Sequence[FontCredit]) -> list[str]:
+    """Each face, designer and copyright line, its credit text indented under it (``font-credits``).
+
+    Args:
+        notices: Every face asked about, in order (``font_notices``).
+        found: The credits their licenses require shown (``font_credits``).
 
     Returns:
-        The lines.
+        The lines: per face its heading, its copyright line and its credit text (each indented,
+        when it has one), then how many need a credit shown.
     """
+    credit_texts = {credit.font_id: credit.text for credit in found}
     lines: list[str] = []
-    for credit in found:
-        lines.append(f'{credit.family} ({credit.font_id}, {credit.license}):')
-        lines.extend(f'    {line}' if line else '' for line in credit.text.splitlines())
-    lines.append(f'{len(found)} of {asked} faces need a credit shown to players')
+    for notice in notices:
+        lines.append(
+            f'{notice.family} ({notice.font_id}, {notice.license}), designed by {notice.designer}'
+        )
+        if notice.copyright is not None:
+            lines.append(f'    {notice.copyright}')
+        lines.extend(
+            f'    {line}' if line else ''
+            for line in credit_texts.get(notice.font_id, '').splitlines()
+        )
+    lines.append(f'{len(found)} of {len(notices)} faces need a credit shown to players')
     return lines
+
+
+def _say_credits(*, font_ids: Sequence[str], catalogs: Sequence[FontCatalog]) -> None:
+    """Print the faces' notices and credits (``describe_credits``).
+
+    An id in none of the catalogs propagates ``font_notices``' ``UnknownFontError``.
+    """
+    _say_lines(
+        describe_credits(
+            font_notices(font_ids=font_ids, catalogs=catalogs),
+            found=font_credits(font_ids=font_ids, catalogs=catalogs),
+        )
+    )
 
 
 def _say_lines(lines: Iterable[str]) -> None:
@@ -610,9 +637,7 @@ def font_credits_on_the_game(*, options: dict[str, Any], game: type[Scene] | Sce
         font_ids, catalogs = game_faces(game=game, options=options)
     except (OSError, ValueError) as error:
         return refused(message=f'--font-credits: {error}', exit_code=ExitCode.UNUSABLE_INPUT)
-    _say_lines(
-        describe_credits(font_credits(font_ids=font_ids, catalogs=catalogs), asked=len(font_ids))
-    )
+    _say_credits(font_ids=font_ids, catalogs=catalogs)
     return ExitCode.SUCCESS
 
 
@@ -836,7 +861,5 @@ def font_credits_command(
         return run_each_game(tool=tool, arguments=arguments, games=named)
     engine = engine_catalog()
     font_ids = [entry.id for entry in engine.fonts]
-    _say_lines(
-        describe_credits(font_credits(font_ids=font_ids, catalogs=(engine,)), asked=len(font_ids))
-    )
+    _say_credits(font_ids=font_ids, catalogs=(engine,))
     return ExitCode.SUCCESS

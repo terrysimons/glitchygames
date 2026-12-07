@@ -102,7 +102,7 @@ on the whole cache:
 | `font-cache-verify` | Reads each pinned file whole and names each damaged one and why, removing nothing; exits `UNUSABLE_INPUT` when one is damaged |
 | `font-cache-clear` | Removes cache files, never the remembered consent; a game's clear keeps the faces another project game declares and the core faces (it asks each other game, waiting at most the project's `game-timeout-seconds`) |
 | `font-cache-fill` | Makes a game's declared fonts and the core faces ready ahead of time, even with `--no-font-downloads`; with no game, the project's games and then every font its goldens and bundled demos record, fallback faces included |
-| `font-credits` | Lists the credit text each face's license asks to show players |
+| `font-credits` | Lists each face with its designer and copyright line, and the credit text its license asks to show players |
 
 With `GLITCHYGAMES_FONT_CACHE_ROOT` empty each cache tool exits `OPTIONS_REFUSED`, and so does
 `font-cache-fill` with `GLITCHYGAMES_FONT_DOWNLOADS=never` (or a value it refuses), before any game

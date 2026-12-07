@@ -1622,9 +1622,9 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         name='font-credits',
         help=(
-            "list the credits a font's license requires players to see, each face's text under "
-            "its name; on a game, its declared and own catalog's faces (the command with no "
-            f'game: every engine face); exits {ExitCode.SUCCESS:d}, '
+            "list each face's designer and copyright line, and under it the credit its "
+            "license requires players to see; on a game, its declared and own catalog's faces "
+            f'(the command with no game: every engine face); exits {ExitCode.SUCCESS:d}, '
             f'{ExitCode.UNUSABLE_INPUT:d} for a face no catalog holds; runs no game (default: '
             'off)'
         ),

@@ -1170,30 +1170,160 @@ def test_fill_with_no_game_fills_every_file_the_recordings_pin_of_one_face(
 
 
 def test_credits_on_the_game_show_its_faces_credit_text(stand_in_package, capsys):
-    """A face whose license wants a credit shown: its text, indented under the face's name."""
+    """Each face with its designer and copyright line; a shown credit's text indented under it.
+
+    The stand-in faces' copyright artifacts are fetched ones not in this test's cache, so only
+    Vera's committed one gives a copyright line.
+    """
     game = stand_in_game(package=stand_in_package)
 
     assert font_credits_on_the_game(options={'font_name': 'Vera'}, game=game) == ExitCode.SUCCESS
 
+    # Declared (fetched, vera), then the catalog's other three faces
     assert capsys.readouterr().out.splitlines() == [
-        f'Stand-in Credited Sans ({CREDITED_ID}, OFL-1.1):',
+        f'Stand-in Tools Sans ({FETCHED_ID}, OFL-1.1), designed by Stand-in Designer',
+        'Bitstream Vera Sans (vera, Bitstream-Vera), designed by Jim Lyles (Bitstream)',
+        (
+            '    Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera is a'
+            ' trademark of Bitstream, Inc.'
+        ),
+        (
+            f'Stand-in Tools Only ({FETCH_ONLY_ID}, LicenseRef-Standin-Only), designed by'
+            ' Stand-in Designer'
+        ),
+        f'Stand-in Credited Sans ({CREDITED_ID}, OFL-1.1), designed by Stand-in Designer',
         '    Stand-in Sans by A. Designer.',
         '',
         '    Shown in the credits, as its license asks.',
-        # declared (fetched, vera), then the catalog's other two faces
+        f'Stand-in Two Files Sans ({TWO_FILES_ID}, OFL-1.1), designed by Stand-in Designer',
         '1 of 5 faces need a credit shown to players',
     ]
 
 
-def test_credits_with_no_game_ask_every_engine_face(capsys):
-    """No engine face's license asks for a shown credit today: each is asked, none listed."""
-    faces = len(engine_catalog().fonts)
+# What ``font-credits`` with no game prints: every engine face in catalog order
+ENGINE_CREDITS_LINES = [
+    'Bitstream Vera Sans (vera, Bitstream-Vera), designed by Jim Lyles (Bitstream)',
+    (
+        '    Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera'
+        ' is a trademark of Bitstream, Inc.'
+    ),
+    'Bitstream Vera Sans (verabd, Bitstream-Vera), designed by Jim Lyles (Bitstream)',
+    (
+        '    Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera'
+        ' is a trademark of Bitstream, Inc.'
+    ),
+    'Bitstream Vera Sans (verait, Bitstream-Vera), designed by Jim Lyles (Bitstream)',
+    (
+        '    Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera'
+        ' is a trademark of Bitstream, Inc.'
+    ),
+    'Bitstream Vera Sans (verabi, Bitstream-Vera), designed by Jim Lyles (Bitstream)',
+    (
+        '    Copyright (c) 2003 by Bitstream, Inc. All Rights Reserved. Bitstream Vera'
+        ' is a trademark of Bitstream, Inc.'
+    ),
+    'Noto Sans (noto-sans-regular, OFL-1.1), designed by Monotype Design Team',
+    (
+        '    Copyright 2022 The Noto Project Authors'
+        ' (https://github.com/notofonts/latin-greek-cyrillic)'
+    ),
+    'Noto Sans (noto-sans-bold, OFL-1.1), designed by Monotype Design Team',
+    (
+        '    Copyright 2022 The Noto Project Authors'
+        ' (https://github.com/notofonts/latin-greek-cyrillic)'
+    ),
+    (
+        'Atkinson Hyperlegible Next (atkinson-hyperlegible-next-regular, OFL-1.1),'
+        ' designed by Elliott Scott, Megan Eiswerth, Linus Boman, Theodore Petrosky,'
+        ' Letters from Sweden'
+    ),
+    (
+        '    Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors'
+        ' (https://github.com/googlefonts/atkinson-hyperlegible-next)'
+    ),
+    (
+        'Atkinson Hyperlegible Next (atkinson-hyperlegible-next-bold, OFL-1.1), designed'
+        ' by Elliott Scott, Megan Eiswerth, Linus Boman, Theodore Petrosky, Letters from'
+        ' Sweden'
+    ),
+    (
+        '    Copyright 2020-2024 The Atkinson Hyperlegible Next Project Authors'
+        ' (https://github.com/googlefonts/atkinson-hyperlegible-next)'
+    ),
+    'Lexend (lexend-regular, OFL-1.1), designed by Bonnie Shaver-Troup, Thomas Jockin',
+    (
+        '    Copyright 2018 The Lexend Project Authors'
+        ' (https://github.com/googlefonts/lexend), with Reserved Font Name “RevReading'
+        ' Lexend”.'
+    ),
+    (
+        'JetBrains Mono (jetbrains-mono-regular, OFL-1.1), designed by Philipp Nurullin,'
+        ' Konstantin Bulenkov'
+    ),
+    (
+        '    Copyright 2020 The JetBrains Mono Project Authors'
+        ' (https://github.com/JetBrains/JetBrainsMono)'
+    ),
+    (
+        'JetBrains Mono (jetbrains-mono-bold, OFL-1.1), designed by Philipp Nurullin,'
+        ' Konstantin Bulenkov'
+    ),
+    (
+        '    Copyright 2020 The JetBrains Mono Project Authors'
+        ' (https://github.com/JetBrains/JetBrainsMono)'
+    ),
+    'Noto Sans Mono (noto-sans-mono-regular, OFL-1.1), designed by Monotype Design Team',
+    (
+        '    Copyright 2022 The Noto Project Authors'
+        ' (https://github.com/notofonts/latin-greek-cyrillic)'
+    ),
+    'Press Start 2P (press-start-2p-regular, OFL-1.1), designed by CodeMan38',
+    (
+        '    Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with'
+        ' Reserved Font Name "Press Start 2P".'
+    ),
+    'Monogram (monogram-regular, CC0-1.0), designed by Vinicius Menezio',
+    '    Copyright Vinicius Menezio 2024',
+    'Pixelify Sans (pixelify-sans-regular, OFL-1.1), designed by Stefie Justprince',
+    (
+        '    Copyright 2021 The Pixelify Sans Project Authors'
+        ' (https://github.com/eifetx/Pixelify-Sans)'
+    ),
+    'Silkscreen (silkscreen-regular, OFL-1.1), designed by Jason Kottke',
+    '    Copyright 2001 The Silkscreen Project Authors (https://github.com/googlefonts/silkscreen)',
+    'Bungee (bungee-regular, OFL-1.1), designed by David Jonathan Ross',
+    '    Copyright 2023 The Bungee Project Authors (https://github.com/djrrb/Bungee)',
+    'Russo One (russo-one-regular, OFL-1.1), designed by Jovanny Lemonad',
+    '    Copyright (c) 2011-2012, Jovanny Lemonad (jovanny.ru), with Reserved Font Name "Russo"',
+    'Orbitron (orbitron-regular, OFL-1.1), designed by Matt McInerney',
+    (
+        '    Copyright 2018 The Orbitron Project Authors'
+        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"'
+    ),
+    'Noto Sans Arabic (noto-sans-arabic-regular, OFL-1.1), designed by Monotype Design Team',
+    '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)',
+    'Noto Sans Hebrew (noto-sans-hebrew-regular, OFL-1.1), designed by Monotype Design Team',
+    '    Copyright 2024 The Noto Project Authors (https://github.com/notofonts/hebrew)',
+    (
+        'Noto Sans Devanagari (noto-sans-devanagari-regular, OFL-1.1), designed by'
+        ' Monotype Design Team'
+    ),
+    '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari)',
+    'Noto Sans Thai (noto-sans-thai-regular, OFL-1.1), designed by Monotype Design Team',
+    '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai)',
+    '0 of 23 faces need a credit shown to players',
+]
 
+
+def test_credits_with_no_game_ask_every_engine_face(capsys):
+    """Every engine face, with its designer and copyright line; none needs a shown credit today.
+
+    Written out (not derived from ``font_notices``): each designer is the catalog's, each copyright
+    line the paragraph of the face's committed copyright artifact.
+    """
     assert command.main(['font-credits']) == ExitCode.SUCCESS
 
-    assert capsys.readouterr().out.splitlines() == [
-        f'0 of {faces} faces need a credit shown to players'
-    ]
+    assert capsys.readouterr().out.splitlines() == ENGINE_CREDITS_LINES
 
 
 def test_credits_run_each_named_game(tmp_path):
