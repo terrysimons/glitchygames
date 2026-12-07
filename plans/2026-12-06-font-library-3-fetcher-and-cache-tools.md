@@ -108,6 +108,10 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    `ExitCode.UNUSABLE_INPUT`, naming `font-cache-fill` (Task 11). Per-run substitution for a script
    the chosen face lacks (2b, sub-plan 5) is not a missing font and is not governed by this option
    (the designer's call, to confirm with the owner when sub-plan 5 is planned).
+   **The browser build defaults to `fallback`** (the owner, 2026-12-06: "let's have the web builds
+   run with the fallback enabled"): a browser page has no command line to pass the override, so a
+   web player whose download fails plays with the fallback faces (logged once) instead of seeing
+   an error (Task 17). Desktop, headless and CI keep `error`.
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -768,6 +772,7 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   `tests/fonts/test_font_session.py`
 
 **Interfaces and rules:**
+- `--missing-fonts` defaults to `fallback` under Emscripten (decision 15); desktop keeps `error`.
 - The browser plans TTF, never WOFF2 (master decision 6, `preferred_formats()`).
 - No thread in the browser: the session creates no executor under Emscripten (the page's fetch
   looks hosts up).
@@ -777,7 +782,8 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   a real browser (jsDelivr for Fontsource; GitHub releases, which may not allow it): a kind the
   browser cannot read is skipped there with its reason, and the plan records the answers.
 
-- [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; boot mounts,
+- [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; `--missing-fonts`
+  defaults to `fallback` there and to `error` on the desktop (both branches); boot mounts,
   loads and flushes the font cache folder (the storage test's pattern); a stored font is flushed;
   the session under a patched Emscripten platform makes no executor and runs on the running loop
   over awaited ticks; a source kind marked unreadable in the browser is skipped with its reason.
