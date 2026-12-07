@@ -993,6 +993,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             frame: The frame whose image is rebuilt from its pixels.
 
         """
+        # A frame built from a surface keeps no pixel list: its image is its pixels, and
+        # rebuilding it from the empty list would erase it to the key (a drag write past the end
+        # of a smaller frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-
+        # list-erased-it.md)
+        if not frame.pixels:
+            return
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
         # the pixels; a surface shared with a compiled sprite is left alone
         # (see glitchygames/sprites/compiled_sprites.py)

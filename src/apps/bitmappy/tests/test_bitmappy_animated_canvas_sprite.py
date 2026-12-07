@@ -1717,6 +1717,11 @@ class TestDragFrameHelpers:
         bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md: the drag wrote
         nothing, the editor's next update rebuilt the frame from its empty pixel list (the key
         everywhere), and the button up saved the stroke over that, so the frame's art was lost.
+
+        The stroke starts off the canvas, as the editor allows: it sends a left drag over the
+        canvas to the canvas wherever the button went down (BitmapEditorScene's
+        on_left_mouse_drag_event). A press on the canvas paints through the interface first,
+        which gives the frame a pixel list, so a stroke begun on the canvas never met the bug.
         """
         animated_sprite = AnimatedSprite()
         frame = _frame_without_a_pixel_list(width=CANVAS_SIZE, height=CANVAS_SIZE, color=BLUE_RGBA)
@@ -1730,8 +1735,10 @@ class TestDragFrameHelpers:
             pixel_height=PIXEL_HEIGHT,
         )
         canvas.active_color = RED_RGBA
+        press_off_the_canvas = (500, 500)
+        assert not canvas.rect.collidepoint(press_off_the_canvas)
         canvas.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=press_off_the_canvas, button=1)
         )
         canvas.on_left_mouse_drag_event(
             events.MouseMotionEvent(
@@ -1750,6 +1757,37 @@ class TestDragFrameHelpers:
         assert frame_pixels[1] == RED_RGBA
         assert frame_pixels[0] == BLUE_RGBA
         assert frame_pixels[-1] == BLUE_RGBA
+
+    def test_a_drag_past_a_smaller_frame_without_a_pixel_list_keeps_its_art(self):
+        """A stroke past the end of a smaller frame built from a surface leaves the frame whole.
+
+        bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md, the second path:
+        the write past the frame's end gave it no pixel list but marked it painted, and the
+        editor's update rebuilt it from that empty list (the key everywhere).
+        """
+        canvas = make_real_canvas(pixels=[BLUE_RGBA] * CANVAS_SIZE * CANVAS_SIZE)
+        # The frame shown becomes a smaller one, while the canvas keeps its size and pixels
+        frame = _frame_without_a_pixel_list(width=2, height=2, color=BLUE_RGBA)
+        canvas.animated_sprite._animations['idle'][0] = frame
+        canvas.active_color = RED_RGBA
+        canvas.on_left_mouse_button_down_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(500, 500), button=1)
+        )
+        canvas.on_left_mouse_drag_event(
+            events.MouseMotionEvent(
+                pygame.MOUSEMOTION,
+                pos=_canvas_position(canvas, pixel_x=CANVAS_SIZE - 1, pixel_y=CANVAS_SIZE - 1),
+            ),
+            None,
+        )
+
+        # The editor's update, then the button up
+        canvas.rebuild_frame_painted_by_drag()
+        canvas.on_left_mouse_button_up_event(
+            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(500, 500), button=1)
+        )
+
+        assert frame.get_pixel_data() == [BLUE_RGBA] * 4
 
     def test_a_drag_paints_a_frame_without_a_pixel_list_as_it_goes(self):
         """A drag over a frame built from a surface shows in the frame before the button is up.
