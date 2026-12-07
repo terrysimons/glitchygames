@@ -108,10 +108,25 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    `ExitCode.UNUSABLE_INPUT`, naming `font-cache-fill` (Task 11). Per-run substitution for a script
    the chosen face lacks (2b, sub-plan 5) is not a missing font and is not governed by this option
    (the designer's call, to confirm with the owner when sub-plan 5 is planned).
-   **The browser build defaults to `fallback`** (the owner, 2026-12-06: "let's have the web builds
-   run with the fallback enabled"): a browser page has no command line to pass the override, so a
-   web player whose download fails plays with the fallback faces (logged once) instead of seeing
-   an error (Task 17). Desktop, headless and CI keep `error`.
+   **In the browser the player chooses** (the owner, 2026-12-06, replacing a same-day browser
+   default of `fallback`): a page has no command line, so when a declared font is missing the
+   loading screen asks first, describing each font (decision 16) with two buttons, **Download**
+   and **Play without**. Download: the fonts download and the game starts normally with
+   `--missing-fonts error` in force. Play without: nothing is downloaded and the game starts as
+   under `--missing-fonts fallback`. A "Play without" is not remembered (the next visit asks
+   again, so the game can still get its real fonts); once the fonts are in the browser's storage
+   nothing is missing and no prompt shows. If Download fails, the error screen names each font and
+   the reason and offers a **Play with substitute fonts** button (the fallback). Desktop, headless
+   and CI download without asking, with `error` the default (Task 17).
+16. **The prompt describes each font** (the owner, 2026-12-06: "Yes exactly"): its family; a
+   one-line description (for example "A pixel font in the style of 8-bit arcade games, drawn on an
+   8-pixel grid"); the scripts it covers in plain words ("Latin, Greek and Cyrillic letters"); its
+   designer and year; its license by name ("Free license: SIL Open Font License 1.1"); its size
+   and the host it comes from, kept so it downloads once; and, under the list, that without them
+   the game's text uses a substitute font, with the total size when several are listed. Each
+   catalog entry gains `designer` and `description` (Task 14: the catalog tool fills them, the
+   designer from the copyright line, the description reviewed by hand). No sample of the face is
+   drawn (it cannot be before the download).
 
 ## Rulings (the designer's, written into the master plan by Task 15)
 
@@ -694,7 +709,12 @@ inner game, before `scene_manager.start()`, never inside the inner game's frames
   text and every required artifact it can find in the font's repository (LICENSE/OFL.txt, NOTICE,
   AUTHORS, FONTLOG, the copyright line from the font's name table), pins and commits them under
   `fonts/licenses/<family-slug>/`, and **refuses to write an entry** that lacks a required
-  artifact, naming it, unless `--artifact` supplies it)
+  artifact, naming it, unless `--artifact` supplies it; **`designer` and `description`**
+  (decision 16): `designer` taken from the copyright line (`--designer` overrides), `description`
+  from `--description`, required for a new entry; existing entries get both in this task, the
+  descriptions shown to the owner for review)
+- Modify: `src/glitchygames/fonts/catalog.py` (`FontEntry.designer: str`, `description: str`,
+  both required, plain text of one line)
 - Create: `scripts/check_font_sources.py` (every remote source of every catalog fetched, its
   bytes compared with the pin, one line each), a `font-sources` nox session in `noxfile.py`
   (development only: not in the pre-push gate or CI; its docstring says so)
@@ -772,7 +792,9 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   `tests/fonts/test_font_session.py`
 
 **Interfaces and rules:**
-- `--missing-fonts` defaults to `fallback` under Emscripten (decision 15); desktop keeps `error`.
+- The browser's download prompt (decisions 15 and 16): Download / Play without, and on a failed
+  download the error screen's Play with substitute fonts button; the desktop never asks (except
+  Task 9's consent prompt for fetch-only faces, which the browser prompt also covers).
 - The browser plans TTF, never WOFF2 (master decision 6, `preferred_formats()`).
 - No thread in the browser: the session creates no executor under Emscripten (the page's fetch
   looks hosts up).
@@ -782,8 +804,12 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   a real browser (jsDelivr for Fontsource; GitHub releases, which may not allow it): a kind the
   browser cannot read is skipped there with its reason, and the plan records the answers.
 
-- [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; `--missing-fonts`
-  defaults to `fallback` there and to `error` on the desktop (both branches); boot mounts,
+- [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; under Emscripten
+  a missing font shows the prompt with each font's description lines (pixels and text), Download
+  starts the session and the game starts with `error` in force, Play without starts the game with
+  the fallback and opens no connection, a failed download shows the error with the substitute
+  button and pressing it starts the game with the fallback, a second visit with the font stored
+  shows no prompt; the desktop shows no prompt (both branches); boot mounts,
   loads and flushes the font cache folder (the storage test's pattern); a stored font is flushed;
   the session under a patched Emscripten platform makes no executor and runs on the running loop
   over awaited ticks; a source kind marked unreadable in the browser is skipped with its reason.
