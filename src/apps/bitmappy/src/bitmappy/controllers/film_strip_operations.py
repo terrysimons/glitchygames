@@ -167,7 +167,9 @@ class FilmStripOperations:
 
         # Initialize to first available animation if not set
         if not controller_selection.get_animation() and self.handler.editor.film_strips:
-            first_animation = next(iter(self.handler.editor.film_strips.keys()))
+            first_animation = self.handler.editor.film_strip_coordinator.animation_names_in_order()[
+                0
+            ]
             controller_selection.set_selection(first_animation, 0)
             self.handler.log.debug(
                 "DEBUG: Controller %s initialized to '%s', frame 0",
@@ -308,8 +310,8 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         current_animation, _current_frame = controller_selection.get_selection()
 
-        # Get all animation names in order (not empty: the editor always has a film strip)
-        animation_names = list(self.handler.editor.film_strips.keys())
+        # The animations in the sprite's order (not empty: the editor always has one)
+        animation_names = self.handler.editor.film_strip_coordinator.animation_names_in_order()
 
         # Find current animation index
         try:
@@ -365,8 +367,8 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         current_animation, _current_frame = controller_selection.get_selection()
 
-        # Get all animation names in order (not empty: the editor always has a film strip)
-        animation_names = list(self.handler.editor.film_strips.keys())
+        # The animations in the sprite's order (not empty: the editor always has one)
+        animation_names = self.handler.editor.film_strip_coordinator.animation_names_in_order()
 
         # Find current animation index
         try:
@@ -664,8 +666,8 @@ class FilmStripOperations:
         if not self.handler.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.handler.editor.film_strips.keys())
+        # The animations in the sprite's order
+        animation_names = self.handler.editor.film_strip_coordinator.animation_names_in_order()
         if animation_name not in animation_names:
             return
 
@@ -871,7 +873,7 @@ class FilmStripOperations:
 
         # Always reset to first strip and frame 0 when loading new files
         # since animation names and structure will be different
-        first_animation = next(iter(self.handler.editor.film_strips.keys()))
+        first_animation = self.handler.editor.film_strip_coordinator.animation_names_in_order()[0]
         controller_selection.set_selection(first_animation, 0)
         controller_selection.activate()
         self.handler.log.debug(

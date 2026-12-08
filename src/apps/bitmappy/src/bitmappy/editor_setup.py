@@ -90,9 +90,16 @@ def editor_ai_panel_rect(editor: BitmapEditorScene) -> pygame.Rect:
         pygame.Rect: The text box's rect.
 
     """
+    # The strips in the sprite's animation order (the dicts' order means nothing). A canvas
+    # resized during a load places the panel before the new strips are built: the old strips,
+    # of no animation the sprite has, come after, in the order they were made.
+    animation_order = editor.film_strip_coordinator.animation_names_in_order()
+    strip_names = [name for name in animation_order if name in editor.film_strips] + [
+        name for name in editor.film_strips if name not in animation_order
+    ]
     return ai_panel_rect(
         color_well_rect=editor.color_well.rect,
-        film_strip_rects=[strip.rect for strip in editor.film_strips.values()],
+        film_strip_rects=[editor.film_strips[name].rect for name in strip_names],
         screen_width=editor.screen_width,
         screen_height=editor.screen_height,
     )

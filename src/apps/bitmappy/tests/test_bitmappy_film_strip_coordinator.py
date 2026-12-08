@@ -468,36 +468,111 @@ class TestAddNewAnimation:
 
 
 class TestTheStripsFollowTheSpritesOrder:
-    """The strips, the sprite and the saved file keep one animation order, and history keeps it.
+    """The sprite's animation order is the one order: the strips shown, the controllers, the file.
 
     The conservation rules behind
     bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md and
-    bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md: every reader takes the strips'
-    dict order as the animations' order, so after each film strip action, and its undo and redo,
-    the strips, their sprites, the sprite and the saved file are in one order; an undo gives back
-    the order before the action and a redo the order after it.
+    bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md. The strip dicts are looked up
+    by name; every reader of the animations' order takes it from the sprite
+    (FilmStripCoordinator.animation_names_in_order). So after each film strip action, and its
+    undo and redo, each animation has its one strip, the strips are shown top to bottom in the
+    sprite's order at every scroll position, a controller's "next animation" walks that order,
+    and the saved file lists it; an undo gives back the order before the action and a redo the
+    order after it.
     """
 
     @staticmethod
-    def _assert_one_order(editor: BitmapEditorScene, tmp_path) -> list[str]:
-        """Check the strips, their sprites and the saved file follow the sprite's order.
+    def _strips_shown_at_each_scroll(editor: BitmapEditorScene) -> list[list[str]]:
+        """Scroll through every offset and return the strips shown there, top to bottom.
+
+        The scroll offset and the strips shown are put back afterwards.
+
+        Returns:
+            list[list[str]]: For each scroll offset, the animations of the strips shown.
+
+        """
+        offset_before = editor.film_strip_scroll_offset
+        shown_at_each_scroll = []
+        for offset in range(len(editor.film_strip_sprites)):
+            editor.film_strip_scroll_offset = offset
+            editor.update_film_strip_visibility()
+            shown = [
+                (strip_sprite.rect.y, name)
+                for name, strip_sprite in editor.film_strip_sprites.items()
+                if strip_sprite.visible
+            ]
+            shown_at_each_scroll.append([name for _top, name in sorted(shown)])
+        editor.film_strip_scroll_offset = offset_before
+        editor.update_film_strip_visibility()
+        return shown_at_each_scroll
+
+    @staticmethod
+    def _controller_walk(editor: BitmapEditorScene) -> list[str]:
+        """Walk a controller from the first animation through "next animation", once around.
+
+        The controller is removed and the scroll offset put back afterwards.
+
+        Returns:
+            list[str]: The animations the controller visited, the first one first.
+
+        """
+        first_animation = _animation_names(editor)[0]
+        offset_before = editor.film_strip_scroll_offset
+        selection = ControllerSelection(controller_id=0, instance_id=10)
+        selection.set_selection(first_animation, 0)
+        selection.activate()
+        editor.controller_selections[0] = selection
+        visited = [first_animation]
+        for _step in range(len(editor.film_strips) - 1):
+            editor.controller_handler.film_strip.multi_controller_next_animation(controller_id=0)
+            visited.append(selection.get_animation())
+        del editor.controller_selections[0]
+        editor.film_strip_scroll_offset = offset_before
+        editor.update_film_strip_visibility()
+        return visited
+
+    @classmethod
+    def _assert_one_order(cls, editor: BitmapEditorScene, tmp_path) -> list[str]:
+        """Check the strips, the screen, a controller and the saved file follow the sprite's order.
 
         Returns:
             list[str]: That order.
 
         """
         names = _animation_names(editor)
-        assert list(editor.film_strips) == names
-        assert list(editor.film_strip_sprites) == names
+        assert sorted(editor.film_strips) == sorted(names)
+        assert sorted(editor.film_strip_sprites) == sorted(names)
+        for name in names:
+            strip_sprite = editor.film_strip_sprites[name]
+            assert strip_sprite.film_strip_widget is editor.film_strips[name]
+            strip_animated_sprite = required(
+                editor.film_strips[name].animated_sprite, what=f"the {name!r} strip's sprite"
+            )
+            assert list(strip_animated_sprite.animation_data) == [name]
+        visible = editor.max_visible_strips
+        assert cls._strips_shown_at_each_scroll(editor) == [
+            names[offset : offset + visible] for offset in range(len(names))
+        ]
+        undo_steps_before = len(editor.undo_redo_manager.undo_stack)
+        assert cls._controller_walk(editor) == names
+        assert len(editor.undo_redo_manager.undo_stack) == undo_steps_before
         assert _saved_animation_order(editor, tmp_path / 'saved.toml') == names
         return names
 
-    def test_each_action_and_its_undo_and_redo_keep_one_order(self, bitmap_editor, tmp_path):
-        """Add, rename and delete in the middle, each undone and redone, keep one order."""
+    @pytest.mark.parametrize('position', ['first', 'middle', 'last'])
+    def test_each_action_and_its_undo_and_redo_keep_one_order(
+        self, bitmap_editor, tmp_path, position
+    ):
+        """Insert after, rename and delete the first, middle or last animation, undone and redone.
+
+        The strip tab's insert goes after the strip's own animation (after the last appends).
+        """
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+        index = {'first': 0, 'middle': 1, 'last': 2}[position]
+        renamed = ('walk', 'run', 'jump')[index]
         actions = [
-            lambda: coordinator.add_new_animation(insert_after_index=0),
-            lambda: coordinator.on_animation_rename('run', 'sprint'),
+            lambda: coordinator.add_new_animation(insert_after_index=index),
+            lambda: coordinator.on_animation_rename(renamed, 'sprint'),
             lambda: coordinator.delete_animation('sprint', confirmed=True),
         ]
         for action in actions:
@@ -508,6 +583,25 @@ class TestTheStripsFollowTheSpritesOrder:
             assert self._assert_one_order(bitmap_editor, tmp_path) == before
             bitmap_editor.handle_redo()
             assert self._assert_one_order(bitmap_editor, tmp_path) == after
+
+    def test_a_chain_of_actions_undone_and_redone_keeps_one_order(self, bitmap_editor, tmp_path):
+        """Insert, rename the first, delete the last; undo all three, then redo all three."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+        orders = [self._assert_one_order(bitmap_editor, tmp_path)]
+        for action in (
+            lambda: coordinator.add_new_animation(insert_after_index=0),
+            lambda: coordinator.on_animation_rename('walk', 'stroll'),
+            lambda: coordinator.delete_animation('jump', confirmed=True),
+        ):
+            action()
+            orders.append(self._assert_one_order(bitmap_editor, tmp_path))
+
+        for expected in reversed(orders[:-1]):
+            bitmap_editor.handle_undo()
+            assert self._assert_one_order(bitmap_editor, tmp_path) == expected
+        for expected in orders[1:]:
+            bitmap_editor.handle_redo()
+            assert self._assert_one_order(bitmap_editor, tmp_path) == expected
 
     def test_redo_of_an_insert_puts_the_animation_back_in_its_place(self, bitmap_editor, tmp_path):
         """Insert after the first, undo, redo: the animation is second again, saved second too.
@@ -981,10 +1075,10 @@ class TestOnAnimationRename:
     def test_the_strips_keep_the_sprites_order_after_a_rename(
         self, bitmap_editor, tmp_path, renamed
     ):
-        """Renaming an animation anywhere keeps the strips and their sprites in the sprite's order.
+        """Renaming an animation anywhere keeps its place in the order every strip reader sees.
 
-        The order of the editor's strips is the animations' order to every reader of it (controller
-        navigation and scrolling): renaming one must not move it
+        The readers (the strips shown, controller navigation and scrolling) take the order from
+        the sprite: renaming one must not move it
         (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
         """
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
@@ -993,8 +1087,11 @@ class TestOnAnimationRename:
 
         expected = ['renamed' if name == renamed else name for name in ('walk', 'run', 'jump')]
         assert _animation_names(bitmap_editor) == expected
-        assert list(bitmap_editor.film_strips) == expected
-        assert list(bitmap_editor.film_strip_sprites) == expected
+        assert coordinator.animation_names_in_order() == expected
+        assert sorted(bitmap_editor.film_strips) == sorted(expected)
+        assert sorted(bitmap_editor.film_strip_sprites) == sorted(expected)
+        shown = [name for name in expected if bitmap_editor.film_strip_sprites[name].visible]
+        assert shown == expected[:2]
 
     @pytest.mark.expected_log(
         'WARNING',

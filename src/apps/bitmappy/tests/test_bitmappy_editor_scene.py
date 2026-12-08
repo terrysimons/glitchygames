@@ -1376,7 +1376,11 @@ class TestAnimationRename:
         assert list(animations) == ['new_name', 'other']
         # The same frames, in order: the rename moves them, it copies or drops none
         assert animations['new_name'] == frames
-        assert list(bitmap_editor.film_strips) == ['new_name', 'other']
+        assert bitmap_editor.film_strip_coordinator.animation_names_in_order() == [
+            'new_name',
+            'other',
+        ]
+        assert set(bitmap_editor.film_strips) == {'new_name', 'other'}
         assert bitmap_editor.film_strips['new_name'] is widget
         assert set(bitmap_editor.film_strip_sprites) == {'new_name', 'other'}
         assert bitmap_editor.selected_animation == 'new_name'

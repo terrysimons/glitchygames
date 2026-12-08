@@ -7,6 +7,7 @@ deprecated/disabled methods, pixel/canvas operations, and event handler stubs.
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 
 from bitmappy.constants import (
     JOYSTICK_HAT_DOWN,
@@ -793,7 +794,30 @@ class TestCollectDragPixelChanges:
 
 
 class TestScrollToControllerAnimation:
-    """Tests for _scroll_to_controller_animation()."""
+    """Tests for _scroll_to_controller_animation(), on the real editor with a real sprite open.
+
+    The animations' order is the sprite's (FilmStripCoordinator.animation_names_in_order); two
+    strips are shown at a time.
+    """
+
+    @staticmethod
+    def _open(editor: BitmapEditorScene, tmp_path, names: list[str]) -> None:
+        """Open a real sprite of one-frame animations with the given names, as File > Load does."""
+        open_sprite(editor=editor, directory=tmp_path, frame_counts=dict.fromkeys(names, 1))
+
+    @staticmethod
+    def _shown_strips(editor: BitmapEditorScene) -> list[str]:
+        """Return the animations whose film strips are shown, in the sprite's order.
+
+        Returns:
+            list[str]: The shown animations.
+
+        """
+        return [
+            name
+            for name in editor.canvas.animated_sprite.animation_data
+            if editor.film_strip_sprites[name].visible
+        ]
 
     def test_no_film_strips_returns_early(self, mock_editor):
         """Test early return when no film strips exist."""
@@ -801,62 +825,57 @@ class TestScrollToControllerAnimation:
         mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
         # Should not crash
 
-    def test_a_visible_animation_keeps_the_scroll(self, mock_editor, mocker):
+    def test_a_visible_animation_keeps_the_scroll(self, bitmap_editor, tmp_path):
         """An animation already in view scrolls nothing."""
-        mock_editor.film_strips = {'idle': mocker.Mock()}
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        assert mock_editor.film_strip_scroll_offset == 0
+        self._open(bitmap_editor, tmp_path, ['idle', 'walk', 'run'])
 
-    def test_animation_not_found_returns_early(self, mock_editor, mocker):
-        """Test early return when animation name is not in film strips."""
-        mock_editor.film_strips = {'idle': mocker.Mock(), 'walk': mocker.Mock()}
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
+        bitmap_editor.controller_handler.film_strip._scroll_to_controller_animation('walk')
 
-    def test_scrolls_up_to_show_animation(self, mock_editor, mocker):
-        """Test scrolling up when target animation is above visible area."""
-        mock_editor.film_strips = {
-            'idle': mocker.Mock(),
-            'walk': mocker.Mock(),
-            'run': mocker.Mock(),
-            'jump': mocker.Mock(),
-        }
-        mock_editor.film_strip_scroll_offset = 3  # Currently scrolled past 'idle'
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        assert mock_editor.film_strip_scroll_offset == 0
+        assert bitmap_editor.film_strip_scroll_offset == 0
+        assert self._shown_strips(bitmap_editor) == ['idle', 'walk']
 
-    def test_scrolls_down_to_show_animation(self, mock_editor, mocker):
-        """Test scrolling down when target animation is below visible area."""
-        mock_editor.film_strips = {
-            'idle': mocker.Mock(),
-            'walk': mocker.Mock(),
-            'run': mocker.Mock(),
-            'jump': mocker.Mock(),
-        }
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
-        # 'jump' is at index 3, max_visible=2, so offset = 3 - 2 + 1 = 2
-        assert mock_editor.film_strip_scroll_offset == 2
+    def test_animation_not_found_returns_early(self, bitmap_editor, tmp_path):
+        """An animation the sprite does not have scrolls nothing."""
+        self._open(bitmap_editor, tmp_path, ['idle', 'walk', 'run'])
+        bitmap_editor.film_strip_scroll_offset = 1
+        bitmap_editor.update_film_strip_visibility()
 
-    def test_calls_visibility_and_scroll_updates(self, mock_editor, mocker):
-        """Test that visibility and scroll arrow updates are called."""
-        mock_editor.film_strips = {'idle': mocker.Mock(), 'walk': mocker.Mock()}
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.max_visible_strips = 2
-        mock_editor.update_film_strip_visibility = mocker.Mock()
-        mock_editor.update_scroll_arrows = mocker.Mock()
-        mock_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
-        mock_editor.update_film_strip_visibility.assert_called_once()
-        mock_editor.update_scroll_arrows.assert_called_once()
+        bitmap_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
+
+        assert bitmap_editor.film_strip_scroll_offset == 1
+        assert self._shown_strips(bitmap_editor) == ['walk', 'run']
+
+    def test_scrolls_up_to_show_animation(self, bitmap_editor, tmp_path):
+        """Scrolled past 'idle', the view scrolls up so that 'idle' is the top strip."""
+        self._open(bitmap_editor, tmp_path, ['idle', 'walk', 'run', 'jump'])
+        bitmap_editor.film_strip_scroll_offset = 2
+        bitmap_editor.update_film_strip_visibility()
+
+        bitmap_editor.controller_handler.film_strip._scroll_to_controller_animation('idle')
+
+        assert bitmap_editor.film_strip_scroll_offset == 0
+        assert self._shown_strips(bitmap_editor) == ['idle', 'walk']
+
+    def test_scrolls_down_to_show_animation(self, bitmap_editor, tmp_path):
+        """'jump', fourth of four, is shown as the bottom strip: offset 3 - 2 + 1 = 2."""
+        self._open(bitmap_editor, tmp_path, ['idle', 'walk', 'run', 'jump'])
+
+        bitmap_editor.controller_handler.film_strip._scroll_to_controller_animation('jump')
+
+        assert bitmap_editor.film_strip_scroll_offset == 2
+        assert self._shown_strips(bitmap_editor) == ['run', 'jump']
+
+    def test_calls_visibility_and_scroll_updates(self, bitmap_editor, tmp_path):
+        """A scroll updates the strips shown and the up arrow, which shows once scrolled down."""
+        self._open(bitmap_editor, tmp_path, ['idle', 'walk', 'run'])
+        up_arrow = bitmap_editor.scroll_up_arrow
+        assert up_arrow is not None
+        assert not up_arrow.visible
+
+        bitmap_editor.controller_handler.film_strip._scroll_to_controller_animation('run')
+
+        assert self._shown_strips(bitmap_editor) == ['walk', 'run']
+        assert up_arrow.visible
 
 
 # ===========================================================================

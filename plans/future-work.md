@@ -2950,7 +2950,15 @@ test_bitmappy_ai_strip_integration.py 1. Two bugs were found and fixed: a rename
 restored animation's film strip went to the end of the editor's strips, so controller navigation
 skipped it (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md);
 and the redo of an inserted animation put it last in the sprite and the saved file
-(bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). Batch 3 rebuilt the last 12 that
+(bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). The first bug's fix now has one
+order source (the owner, 2026-12-08, review item I2): every reader takes the animations' order from
+the sprite (`FilmStripCoordinator.animation_names_in_order`), and `order_strips_as_the_sprite`, which
+kept the strip dicts in step, is gone. Found on the way, not fixed (the owner's call): after a scroll
+a hidden strip keeps its last rect, the one the strip shown there now has, and the hit tests take the
+first strip whose rect holds the point, so a PNG dropped on the top strip goes to the hidden one
+(measured: with a, b, c open and scrolled down one, a is hidden at b's rect, and a comes first);
+and the AI panel is not placed again after a load that keeps the canvas size (measured: three
+strips open, the panel stays at y 414, where its rule says 304). Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
 Kept on a stand-in frame, for the owner: test_bitmappy_film_strip.py's

@@ -42,8 +42,14 @@ sprite's order after an action.
 
 ## Fix and tests
 
-- `FilmStripCoordinator.order_strips_as_the_sprite()` puts both dicts in the sprite's animation
-  order, in place (`_order_keys_in_place`). The rename and the incremental strip add call it.
+- One order source (the owner, 2026-12-08, review item I2): every reader of the animations' order
+  takes it from the sprite through `FilmStripCoordinator.animation_names_in_order()` (the strips
+  shown, controller navigation and scrolling, the first animation a controller starts on, the
+  panels' strip rects). The strip dicts are looked up by name only; their order means nothing, so
+  an action that sets a strip key cannot move a strip. The first fix,
+  `order_strips_as_the_sprite()` (which put both dicts back in the sprite's order after the rename
+  and the incremental add), is removed: it guarded two known writers, and a new writer that forgot
+  it would have brought the bug back.
 - The delete's undo: `AnimationAddCommand` (which the undo runs) now puts the frames back at the
   recorded position before it rebuilds the strips, so they are built in order
   (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). A first fix that reordered the
@@ -55,19 +61,31 @@ sprite's order after an action.
     `test_next_animation_after_an_insert_goes_to_the_inserted_strip`
     (test_bitmappy_film_strip_operations.py): next went to jump and run.
   - `TestAnimationRename.test_rename_animation` (test_bitmappy_editor_scene.py), rebuilt.
-- Conservation invariant: `TestTheStripsFollowTheSpritesOrder` adds, renames and deletes in the
-  middle of three animations, undoing and redoing each, and checks after every step that the
-  strips, their sprites and the sprite's animations are in one order. It failed on the insert and
-  on the delete's undo before their fixes. With the insert's ordering call planted out, it and
-  the insert's controller test fail again.
+- Conservation invariant: `TestTheStripsFollowTheSpritesOrder` inserts after, renames and deletes
+  the first, middle or last of three animations, undoing and redoing each, plus a chain of three
+  actions undone and redone in turn. After every step it checks that each animation has its one
+  strip, the strips are shown top to bottom in the sprite's order at every scroll offset, a
+  controller's "next animation" walks that order, and the saved file lists it. Planted (a scratch
+  pytest plugin, never in the tree): readers taking the dicts' order again fail all four of its
+  order tests, and so does a plant where only the controllers read the dicts' order.
 
 ## Defect class and sweep
 
-- **Class**: a strip dict changed by adding a key, so its order is no longer the sprite's.
-- **Sweep** (every write to `film_strips` / `film_strip_sprites` in Bitmappy's source):
-  - `_create_single_film_strip`: covered. Its callers either rebuild every strip in the sprite's
-    order (`_create_film_strips`) or now reorder after (`_add_single_film_strip`).
-  - `_rename_in_film_strips_dict`: fixed (1).
+- **Class**: a second copy of the animations' order (the strip dicts' insertion order) read as
+  the order, so any write that adds a key puts the copy out of step with the sprite.
+- **Sweep of the readers** (2026-12-08, every iteration of `film_strips` / `film_strip_sprites`
+  in Bitmappy's source): the five that read an order (controller previous / next animation, the
+  controller's scroll, the first animation a controller starts on, twice) and the panels' strip
+  rects now take the sprite's order; the coordinator's own readers already walked
+  `animation_data` and now share the helper. Every other iteration marks or finds by name, where
+  the order does not matter (debug logs list the keys). The hit tests (a file dropped on a strip,
+  the mouse-in-strips check) take the first strip whose rect holds the point; a hidden strip keeps
+  its last rect, so after a scroll it can win over the strip shown there. That is a separate
+  defect (hidden strips take input), recorded in plans/future-work.md.
+- **Sweep of the writers** (the first fix, kept for the record):
+  - `_create_single_film_strip`: its callers either rebuild every strip in the sprite's order
+    (`_create_film_strips`) or add one (`_add_single_film_strip`); the order no longer matters.
+  - `_rename_in_film_strips_dict`: fixed (1); the renamed key goes last, which no longer matters.
   - `on_sprite_loaded`, `clear_film_strips_for_new_canvas` and the strip reset: covered. They
     clear the dicts and rebuild from the sprite.
   - `AnimationDeleteCommand.undo`: fixed (3). `AnimationAddCommand` and `AnimationRenameCommand`

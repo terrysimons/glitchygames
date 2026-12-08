@@ -35,21 +35,6 @@ FILM_STRIP_COORDINATOR_LOG = logging.getLogger('game.tools.bitmappy.film_strip_c
 FILM_STRIP_COORDINATOR_LOG.addHandler(logging.NullHandler())
 
 
-def _order_keys_in_place[Value](mapping: dict[str, Value], *, key_order: list[str]) -> None:
-    """Put a dict's keys in the given order, in place; keys not in the order go last, as they were.
-
-    Args:
-        mapping: The dict to reorder.
-        key_order: The keys in the order wanted.
-
-    """
-    position = {key: index for index, key in enumerate(key_order)}
-    past_the_order = len(position)
-    ordered = sorted(mapping.items(), key=lambda item: position.get(item[0], past_the_order))
-    mapping.clear()
-    mapping.update(ordered)
-
-
 class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
     """Coordinates film strip operations for the Bitmappy editor.
 
@@ -352,8 +337,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite.animation_data.keys())
+        animation_names = self.animation_names_in_order()
 
         if animation_names:
             first_animation = animation_names[0]
@@ -374,8 +358,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite.animation_data.keys())
+        animation_names = self.animation_names_in_order()
 
         # Show only the visible range of strips
         start_index = self.editor.film_strip_scroll_offset
@@ -546,18 +529,20 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Select, scroll to, and activate the new animation
         self._activate_new_animation(new_animation_name)
 
-    def order_strips_as_the_sprite(self) -> None:
-        """Put the film strips and their sprites in the canvas sprite's animation order, in place.
+    def animation_names_in_order(self) -> list[str]:
+        """The animations in the canvas sprite's order: the one order source for the film strips.
 
-        Every reader takes the strips' dict order as the animations' order (controller
-        navigation and scrolling, the strip rects for the panels): a strip added or renamed by
-        setting a key went to the end of the dicts instead
+        The strip dicts (`film_strips`, `film_strip_sprites`) are looked up by name only; their
+        insertion order means nothing. Every reader of the animations' order (the strips shown,
+        controller navigation and scrolling, the panels' strip rects) takes it from here, so an
+        action that adds or renames a strip key cannot move a strip
         (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
-        A strip of no animation the sprite has keeps its place after them.
+
+        Returns:
+            list[str]: The animation names, in the sprite's (and the saved file's) order.
+
         """
-        animation_order = list(self.editor.canvas.animated_sprite.animation_data)
-        _order_keys_in_place(self.editor.film_strips, key_order=animation_order)
-        _order_keys_in_place(self.editor.film_strip_sprites, key_order=animation_order)
+        return list(self.editor.canvas.animated_sprite.animation_data)
 
     def _add_single_film_strip(
         self,
@@ -588,8 +573,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             strip_spacing=strip_spacing,
             groups=self.editor.all_sprites,
         )
-        # An animation inserted between others got its strip at the end of the dicts
-        self.order_strips_as_the_sprite()
 
         self.update_film_strip_visibility()
 
@@ -1278,9 +1261,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             del self.editor.film_strip_sprites[old_name]
             self.log.debug("Updated film_strip_sprites dict: '%s' -> '%s'", old_name, new_name)
 
-        # The new key went to the end of each dict: put it back in the animation's place
-        self.order_strips_as_the_sprite()
-
         self._update_film_strip_layout_after_rename(strip_widget, new_name)
 
     def _mark_all_film_strips_dirty(self) -> None:
@@ -1558,8 +1538,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not current_animation:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite.animation_data.keys())
+        animation_names = self.animation_names_in_order()
         if current_animation not in animation_names:
             return
 
@@ -1613,8 +1592,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite.animation_data.keys())
+        animation_names = self.animation_names_in_order()
 
         # Find the first visible animation
         start_index = self.editor.film_strip_scroll_offset
@@ -1706,8 +1684,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         if not self.editor.film_strips:
             return
 
-        # Get all animation names in order
-        animation_names = list(self.editor.canvas.animated_sprite.animation_data.keys())
+        animation_names = self.animation_names_in_order()
 
         # Find the last visible animation
         start_index = self.editor.film_strip_scroll_offset
