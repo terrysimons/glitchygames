@@ -70,13 +70,14 @@ the tests all call these functions, so they never disagree. Results are frozen p
    id and the file's SHA-256: a later request of the same file is the same file, but two files
    of one face, as two recordings pinned, are both made ready): a valid cached file whose
    fetched artifacts are all verified is counted as already kept, not fetched again (so a fill
-   is idempotent); a file with a bundled source (the core faces, until they download on
-   demand) is copied into the cache (the copy ``ensure_cached`` makes); a copy that cannot be
-   written or does not verify fails the face with that reason, and nothing is downloaded for
-   it. The rest (a copied face whose fetched artifacts are missing included: the session then
-   downloads those only, session rule 2) are fetched by one ``session.FontDownloadSession`` run
-   to completion on its own private loop (a session fetches one file per face, so a second file
-   of a face waits for another session after it): a tool has no frames, so the fill steps it
+   is idempotent); a file with a bundled source (Vera's faces: the core faces download on
+   demand like any face) is copied into the cache (the copy ``ensure_cached`` makes); a copy
+   that cannot be written or does not verify fails the face with that reason, and nothing is
+   downloaded for it. The rest (a copied face whose fetched artifacts are missing included: the
+   session then downloads those only, session rule 2) are fetched by one
+   ``session.FontDownloadSession`` run to completion on its own private loop (a session
+   fetches one file per face, so a second file of a face waits for another session after
+   it): a tool has no frames, so the fill steps it
    ``FILL_STEP_SECONDS`` at a time and sleeps ``FILL_PAUSE_SECONDS`` between steps through
    ``clock.raw_sleep`` (the session's deadlines read ``clock.raw_counter_seconds``; nothing here
    reads or waits on time any other way), and

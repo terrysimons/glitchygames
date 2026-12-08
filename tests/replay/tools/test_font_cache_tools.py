@@ -40,6 +40,7 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     cached_font_path,
     ensure_cached,
+    store_fetched,
 )
 from glitchygames.fonts.loader import CONSENT_FILE_NAME
 from glitchygames.fonts.resolver import game_catalog
@@ -54,6 +55,7 @@ from glitchygames.replay.tools.font_cache_tools import (
 )
 from glitchygames.replay.tools.registry import tool_named, tool_summary
 from glitchygames.scenes import Scene
+from tests.fonts.catalog_checks import filled_engine_face_path
 from tests.fonts.font_hosts import FontHosts
 from tests.stand_in_games import (
     NEVER_ENDING_GAME_SOURCE,
@@ -366,16 +368,32 @@ def engine_entry(font_id: str) -> FontEntry:
 
 
 def cache_engine_face(*, root: Path, font_id: str) -> Path:
-    """Copy an engine face's bundled file into the cache, as a lookup would.
+    """Put an engine face's file in the cache, as a lookup or a download would.
+
+    Vera's faces are copied from their bundled files; every other engine face (the core faces:
+    decision 12, only Vera ships) is stored with its bytes from the filled font cache, as its
+    download would store it.
 
     Returns:
         The cached file.
     """
     entry = engine_entry(font_id)
-    return required(
-        ensure_cached(catalog=engine_catalog(), entry=entry, file=entry.files[0], root=root),
-        what=font_id,
-    )
+    copied = ensure_cached(catalog=engine_catalog(), entry=entry, file=entry.files[0], root=root)
+    if copied is not None:
+        return copied
+    content = filled_engine_face_path(font_id=font_id).read_bytes()
+    return store_fetched(root=root, entry=entry, file=entry.files[0], content=content)
+
+
+def keep_core_faces(*, root: Path) -> None:
+    """Put every core face in the cache, as an earlier fill would have downloaded them.
+
+    The core faces download from their upstream hosts, which these tests' doubles do not serve
+    (GitLab, a release zip): a fill on such a cache counts them kept and connects only for the
+    game's own faces.
+    """
+    for font_id in CORE_FACE_IDS:
+        cache_engine_face(root=root, font_id=font_id)
 
 
 def cached_faces(root: Path) -> set[str]:
@@ -841,14 +859,16 @@ def test_a_game_whose_catalog_cannot_be_read_is_unusable_input(
 # --- Fill on a game: its declared fonts and the core faces, through the doubles ---
 
 
-def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
+def test_fill_on_the_game_fetches_its_declared_font_and_keeps_the_core_faces(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """The declared face arrives through the doubles, with --no-font-downloads given (decision 7).
 
-    The core faces are asked for explicitly (the API fills only what it is asked for): bundled
-    today, so copied with no connection. A second fill counts everything kept.
+    The core faces are asked for explicitly (the API fills only what it is asked for); already
+    in the cache here, they are counted kept, with no connection. A second fill counts
+    everything kept.
     """
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package)
     hosts = served_hosts()
     clients = CountedClients(hosts=hosts)
@@ -860,11 +880,9 @@ def test_fill_on_the_game_fetches_its_declared_font_and_copies_the_core_faces(
     assert status == ExitCode.SUCCESS
     assert hosts.requested == [FETCHED_URL]
     assert cached_faces(cache_root) == {FETCHED_ID, *CORE_FACE_IDS}
-    lines = capsys.readouterr().out.splitlines()
-    assert [f'copied {font_id} from its bundled file' for font_id in CORE_FACE_IDS] == lines[:-2]
-    assert lines[-2:] == [
+    assert capsys.readouterr().out.splitlines() == [
         f'fetched {FETCHED_ID}',
-        f'font cache fill: 0 already kept, {len(CORE_FACE_IDS)} copied, 1 fetched, 0 unavailable',
+        f'font cache fill: {len(CORE_FACE_IDS)} already kept, 0 copied, 1 fetched, 0 unavailable',
     ]
 
     again = font_cache_fill_on_the_game(options={}, game=game, client_factory=clients)
@@ -883,6 +901,7 @@ def test_fill_on_the_game_names_each_font_it_could_not_fetch(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """Carry 1: a failed download is the tool's line (font and reasons) and the unavailable exit."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package)
 
     status = font_cache_fill_on_the_game(
@@ -901,6 +920,7 @@ def test_fill_refuses_a_fetch_only_face_without_its_terms_accepted(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """Ruling R4: no --accept-terms naming it, no connection for it, and the unavailable exit."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
 
@@ -920,6 +940,7 @@ def test_fill_fetches_a_fetch_only_face_whose_terms_were_accepted(
     cache_root, stand_in_package, downloads_allowed, capsys
 ):
     """--accept-terms naming it (any case) is the operator's yes: fetched from its own site."""
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
 
@@ -951,6 +972,7 @@ def test_a_fill_with_no_client_given_downloads_through_the_real_client(
     Looked up when the fill starts, not when this module is imported: the module is on every
     game's import path, and ``fetch`` imports httpx2, which the browser bundle lacks.
     """
+    keep_core_faces(root=cache_root)
     game = stand_in_game(package=stand_in_package, fonts=(FETCH_ONLY_ID,))
     hosts = served_hosts()
     mocker.patch.object(fetch_module, 'font_client', CountedClients(hosts=hosts))
@@ -1251,11 +1273,9 @@ ENGINE_CREDITS_LINES = [
         ' (https://github.com/googlefonts/atkinson-hyperlegible-next)'
     ),
     'Lexend (lexend-regular, OFL-1.1), designed by Bonnie Shaver-Troup, Thomas Jockin',
-    (
-        '    Copyright 2018 The Lexend Project Authors'
-        ' (https://github.com/googlefonts/lexend), with Reserved Font Name “RevReading'
-        ' Lexend”.'
-    ),
+    # Each core face's line is its file's own name-table line (COPYRIGHT.txt), as the catalog
+    # tool pinned it; Lexend's names no Reserved Font Name (its OFL.txt's header does)
+    '    Copyright 2019 The Lexend Project Authors (https://github.com/googlefonts/lexend)',
     (
         'JetBrains Mono (jetbrains-mono-regular, OFL-1.1), designed by Philipp Nurullin,'
         ' Konstantin Bulenkov'
@@ -1280,7 +1300,7 @@ ENGINE_CREDITS_LINES = [
     'Press Start 2P (press-start-2p-regular, OFL-1.1), designed by CodeMan38',
     (
         '    Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with'
-        ' Reserved Font Name "Press Start 2P".'
+        ' Reserved Font Name "Press Start 2P"'
     ),
     'Monogram (monogram-regular, CC0-1.0), designed by Vinicius Menezio',
     '    Copyright Vinicius Menezio 2024',
@@ -1298,7 +1318,7 @@ ENGINE_CREDITS_LINES = [
     'Orbitron (orbitron-regular, OFL-1.1), designed by Matt McInerney',
     (
         '    Copyright 2018 The Orbitron Project Authors'
-        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"'
+        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron".'
     ),
     'Noto Sans Arabic (noto-sans-arabic-regular, OFL-1.1), designed by Monotype Design Team',
     '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)',

@@ -150,170 +150,6 @@ kind = "bundled"
 path = "bitstream_vera/VeraBI.ttf"
 
 [[font]]
-id = "noto-sans-arabic-regular"
-family = "Noto Sans Arabic"
-designer = "Monotype Design Team"
-description = "A plain, unmodulated Arabic sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Arabic menus, dialogue and running text."
-weight = 400
-italic = false
-kinds = ["readable"]
-scripts = ["Arab"]
-
-[font.license]
-spdx = "OFL-1.1"
-text = "licenses/noto-sans-arabic/LICENSE"
-
-[[font.required_artifacts]]
-kind = "license-text"
-origin = "licenses/noto-sans-arabic/LICENSE"
-sha256 = "91053c23e8a0fe5fc9b5fdbe5ff74ceffd66f6f996c123f1a6ca4c23487c1fff"
-bytes = 4380
-shown_to_players = false
-
-[[font.required_artifacts]]
-kind = "copyright"
-origin = "licenses/noto-sans-arabic/COPYRIGHT.txt"
-sha256 = "27a1c0397b085de6cb1f949f8f3f10d2ab60efd99631133199373ab007e45f07"
-bytes = 78
-shown_to_players = false
-
-[[font.files]]
-format = "ttf"
-sha256 = "40b54820d53b3c2e40e437cc47afe084a8a8997a90656a593f16982a030dace2"
-bytes = 151388
-
-[[font.files.sources]]
-kind = "fontsource"
-font_id = "noto-sans-arabic"
-version = "5.3.0"
-subset = "arabic"
-weight = 400
-style = "normal"
-
-[[font]]
-id = "noto-sans-hebrew-regular"
-family = "Noto Sans Hebrew"
-designer = "Monotype Design Team"
-description = "A plain, unmodulated Hebrew sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Hebrew menus, dialogue and running text."
-weight = 400
-italic = false
-kinds = ["readable"]
-scripts = ["Hebr"]
-
-[font.license]
-spdx = "OFL-1.1"
-text = "licenses/noto-sans-hebrew/LICENSE"
-
-[[font.required_artifacts]]
-kind = "license-text"
-origin = "licenses/noto-sans-hebrew/LICENSE"
-sha256 = "7387750a626d005e86adc8b9321567f001fc2f6ef5c8f275261c454fe86981d4"
-bytes = 4380
-shown_to_players = false
-
-[[font.required_artifacts]]
-kind = "copyright"
-origin = "licenses/noto-sans-hebrew/COPYRIGHT.txt"
-sha256 = "69bc7c94e52f5a1bd763f857102f2c2274b7704e604ff79c0a843d5310b3baab"
-bytes = 78
-shown_to_players = false
-
-[[font.files]]
-format = "ttf"
-sha256 = "47202b2373dbd7f2aa17958ff4585ade5020eda652016fcb9425356534894e10"
-bytes = 17220
-
-[[font.files.sources]]
-kind = "fontsource"
-font_id = "noto-sans-hebrew"
-version = "5.3.0"
-subset = "hebrew"
-weight = 400
-style = "normal"
-
-[[font]]
-id = "noto-sans-devanagari-regular"
-family = "Noto Sans Devanagari"
-designer = "Monotype Design Team"
-description = "A plain, unmodulated Devanagari sans-serif from Google's Noto collection, for Hindi, Marathi, Nepali and other languages written in Devanagari."
-weight = 400
-italic = false
-kinds = ["readable"]
-scripts = ["Deva"]
-
-[font.license]
-spdx = "OFL-1.1"
-text = "licenses/noto-sans-devanagari/LICENSE"
-
-[[font.required_artifacts]]
-kind = "license-text"
-origin = "licenses/noto-sans-devanagari/LICENSE"
-sha256 = "79c44862256af9a67fc23df7c45ae289e730c7f6d4f8fb8ef593bd3c314b6d6d"
-bytes = 4384
-shown_to_players = false
-
-[[font.required_artifacts]]
-kind = "copyright"
-origin = "licenses/noto-sans-devanagari/COPYRIGHT.txt"
-sha256 = "4b01753e038e0b4e22448b7607e8a0b2382346065749dd688d6d390afed21cbe"
-bytes = 82
-shown_to_players = false
-
-[[font.files]]
-format = "ttf"
-sha256 = "de3b255978ea080faf14c20966d421200d45a90b6d91adc47d83d030d8061df9"
-bytes = 189564
-
-[[font.files.sources]]
-kind = "fontsource"
-font_id = "noto-sans-devanagari"
-version = "5.3.0"
-subset = "devanagari"
-weight = 400
-style = "normal"
-
-[[font]]
-id = "noto-sans-thai-regular"
-family = "Noto Sans Thai"
-designer = "Monotype Design Team"
-description = "A modern, loopless Thai sans-serif from Google's Noto collection, the clean style seen in headlines and signage; for Thai menus and dialogue."
-weight = 400
-italic = false
-kinds = ["readable"]
-scripts = ["Thai"]
-
-[font.license]
-spdx = "OFL-1.1"
-text = "licenses/noto-sans-thai/LICENSE"
-
-[[font.required_artifacts]]
-kind = "license-text"
-origin = "licenses/noto-sans-thai/LICENSE"
-sha256 = "bd85ada3eef71267263e0fd24a40ae20380015c7cf1afa0c27a4340b03431320"
-bytes = 4378
-shown_to_players = false
-
-[[font.required_artifacts]]
-kind = "copyright"
-origin = "licenses/noto-sans-thai/COPYRIGHT.txt"
-sha256 = "c66f7479bb965cf9a2f401497b084a1c3d85e1ade9c96611106c2ee913bafa83"
-bytes = 76
-shown_to_players = false
-
-[[font.files]]
-format = "ttf"
-sha256 = "701ae675851cf42d80a822a583b99811be33987cde095a3d9dc10f72fc9d535a"
-bytes = 20488
-
-[[font.files.sources]]
-kind = "fontsource"
-font_id = "noto-sans-thai"
-version = "5.3.0"
-subset = "thai"
-weight = 400
-style = "normal"
-
-[[font]]
 id = "noto-sans-regular"
 family = "Noto Sans"
 designer = "Monotype Design Team"
@@ -900,3 +736,167 @@ bytes = 38576
 [[font.files.sources]]
 kind = "url"
 url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/orbitron/Orbitron%5Bwght%5D.ttf"
+
+[[font]]
+id = "noto-sans-arabic-regular"
+family = "Noto Sans Arabic"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Arabic sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Arabic menus, dialogue and running text."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Arab"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-arabic/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-arabic/LICENSE"
+sha256 = "91053c23e8a0fe5fc9b5fdbe5ff74ceffd66f6f996c123f1a6ca4c23487c1fff"
+bytes = 4380
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-arabic/COPYRIGHT.txt"
+sha256 = "27a1c0397b085de6cb1f949f8f3f10d2ab60efd99631133199373ab007e45f07"
+bytes = 78
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "40b54820d53b3c2e40e437cc47afe084a8a8997a90656a593f16982a030dace2"
+bytes = 151388
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-arabic"
+version = "5.3.0"
+subset = "arabic"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-hebrew-regular"
+family = "Noto Sans Hebrew"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Hebrew sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Hebrew menus, dialogue and running text."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Hebr"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-hebrew/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-hebrew/LICENSE"
+sha256 = "7387750a626d005e86adc8b9321567f001fc2f6ef5c8f275261c454fe86981d4"
+bytes = 4380
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-hebrew/COPYRIGHT.txt"
+sha256 = "69bc7c94e52f5a1bd763f857102f2c2274b7704e604ff79c0a843d5310b3baab"
+bytes = 78
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "47202b2373dbd7f2aa17958ff4585ade5020eda652016fcb9425356534894e10"
+bytes = 17220
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-hebrew"
+version = "5.3.0"
+subset = "hebrew"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-devanagari-regular"
+family = "Noto Sans Devanagari"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Devanagari sans-serif from Google's Noto collection, for Hindi, Marathi, Nepali and other languages written in Devanagari."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Deva"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-devanagari/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-devanagari/LICENSE"
+sha256 = "79c44862256af9a67fc23df7c45ae289e730c7f6d4f8fb8ef593bd3c314b6d6d"
+bytes = 4384
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-devanagari/COPYRIGHT.txt"
+sha256 = "4b01753e038e0b4e22448b7607e8a0b2382346065749dd688d6d390afed21cbe"
+bytes = 82
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "de3b255978ea080faf14c20966d421200d45a90b6d91adc47d83d030d8061df9"
+bytes = 189564
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-devanagari"
+version = "5.3.0"
+subset = "devanagari"
+weight = 400
+style = "normal"
+
+[[font]]
+id = "noto-sans-thai-regular"
+family = "Noto Sans Thai"
+designer = "Monotype Design Team"
+description = "A modern, loopless Thai sans-serif from Google's Noto collection, the clean style seen in headlines and signage; for Thai menus and dialogue."
+weight = 400
+italic = false
+kinds = ["readable"]
+scripts = ["Thai"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/noto-sans-thai/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/noto-sans-thai/LICENSE"
+sha256 = "bd85ada3eef71267263e0fd24a40ae20380015c7cf1afa0c27a4340b03431320"
+bytes = 4378
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/noto-sans-thai/COPYRIGHT.txt"
+sha256 = "c66f7479bb965cf9a2f401497b084a1c3d85e1ade9c96611106c2ee913bafa83"
+bytes = 76
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "701ae675851cf42d80a822a583b99811be33987cde095a3d9dc10f72fc9d535a"
+bytes = 20488
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "noto-sans-thai"
+version = "5.3.0"
+subset = "thai"
+weight = 400
+style = "normal"
