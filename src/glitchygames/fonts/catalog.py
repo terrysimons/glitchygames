@@ -16,6 +16,10 @@ Source kinds:
 - ``github-zip``: a release asset that is an archive; ``member`` names the font inside it,
   ``asset_sha256`` and ``asset_bytes`` describe the archive (the file's own ``sha256`` and
   ``bytes`` describe the extracted member). Downloaded from the same URL form as ``github``.
+- ``url``: a plain https URL that is the font file itself (``url``), for a file no release
+  carries: the engine's core faces without a release name a file of the family's repository at
+  a commit (``raw.githubusercontent.com/<owner>/<name>/<commit>/<path>``), so the URL never
+  changes what it serves. Verified by hash and size like every source.
 
 ``download_url`` gives a remote source's URL and ``download_bytes`` the number of bytes a download
 of that source transfers (the archive's size for a zip, else the file's).
@@ -186,8 +190,38 @@ class GithubZipSource(BaseModel):
     asset_bytes: int
 
 
+class UrlSource(BaseModel):
+    """A font file downloaded from a plain https URL (a file of a repository at a commit).
+
+    Attributes:
+        kind: Always ``'url'``.
+        url: The https URL the file is downloaded from, with a host and a path.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    kind: Literal['url']
+    url: str
+
+    @model_validator(mode='after')
+    def _url_is_https(self) -> UrlSource:
+        """Reject a URL that is not https or names no host and path.
+
+        Returns:
+            UrlSource: The source, unchanged.
+
+        Raises:
+            ValueError: If the URL is not an https URL with a host and a path.
+        """
+        host, _separator, path = self.url.removeprefix(HTTPS_PREFIX).partition('/')
+        if not self.url.startswith(HTTPS_PREFIX) or not host or not path:
+            message = f'url source {self.url!r} is not an https URL with a host and a path'
+            raise ValueError(message)
+        return self
+
+
 FontSource = Annotated[
-    BundledSource | FontsourceSource | GithubSource | GithubZipSource,
+    BundledSource | FontsourceSource | GithubSource | GithubZipSource | UrlSource,
     Field(discriminator='kind'),
 ]
 
@@ -396,7 +430,7 @@ def download_url(*, source: FontSource, file_format: str) -> str:
     """Give the URL a remote source is downloaded from.
 
     Args:
-        source: A fontsource, github or github-zip source.
+        source: A fontsource, github, github-zip or url source.
         file_format: The file's format, used as the Fontsource file extension.
 
     Returns:
@@ -408,6 +442,8 @@ def download_url(*, source: FontSource, file_format: str) -> str:
     if source.kind == 'bundled':
         message = f'a bundled source ({source.path!r}) has no download URL'
         raise ValueError(message)
+    if source.kind == 'url':
+        return source.url
     if source.kind == 'fontsource':
         return (
             f'https://cdn.jsdelivr.net/fontsource/fonts/{source.font_id}@{source.version}/'

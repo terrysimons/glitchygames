@@ -395,6 +395,26 @@ def test_github_zip_download_url_is_the_archive_asset_url(tmp_path: Path):
     )
 
 
+PINNED_URL = 'https://raw.githubusercontent.com/owner/name/0123456789abcdef/fonts/A.ttf'
+
+
+def test_url_download_url_is_the_source_url_itself(tmp_path: Path):
+    """A ``url`` source is fetched from exactly the URL it records (a commit-pinned file)."""
+    file = _source_catalog(tmp_path=tmp_path, source_lines=f'kind = "url"\nurl = "{PINNED_URL}"')
+
+    assert download_url(source=file.sources[0], file_format=file.format) == PINNED_URL
+
+
+@pytest.mark.parametrize(
+    'url',
+    ['http://example.com/A.ttf', 'ftp://example.com/A.ttf', 'fonts/A.ttf', 'https://'],
+)
+def test_a_url_source_that_is_not_an_https_url_is_refused(tmp_path: Path, url: str):
+    """Planted defects: a ``url`` source must name an https URL with a host and a path."""
+    with pytest.raises(ValidationError, match='not an https URL'):
+        _source_catalog(tmp_path=tmp_path, source_lines=f'kind = "url"\nurl = "{url}"')
+
+
 def test_download_url_refuses_a_bundled_source(tmp_path: Path):
     """A bundled file has nothing to download."""
     catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
@@ -413,6 +433,7 @@ def test_every_download_url_is_https(tmp_path: Path):
         ),
         'kind = "github"\nrepository = "o/n"\ntag = "t"\nasset = "a.ttf"',
         ZIP_SOURCE_LINES.format(asset_sha256=VALID_SHA256),
+        f'kind = "url"\nurl = "{PINNED_URL}"',
     )
     for source_lines in remote_lines:
         file = _source_catalog(tmp_path=tmp_path, source_lines=source_lines)

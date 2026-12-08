@@ -222,7 +222,8 @@ Probed once per process from the running build, never assumed from the platform 
   of last resort, then Vera. Sub-plan 3 builds it as "which face replaces an unavailable face"
   (keyed on that face's kinds and scripts); substituting per run of text inside a line (a script
   the chosen face lacks) is sub-plan 5's. Unifont's step is tested with a fixture entry until
-  sub-plan 5 catalogs the real file with a plain-URL source kind.
+  sub-plan 5 catalogs the real file with the plain-URL source kind (`url`, which sub-plan 3's
+  Task 16 adds for the core faces that have no release: the owner, 2026-12-08).
 - Rendering: a line containing any character of a script that needs shaping (or a right-to-left
   one) is drawn with `pygame.font` wherever the capability layer says it shapes, cut into
   direction runs: runs of right-to-left letters (with the spaces, digits and punctuation between

@@ -55,8 +55,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    Mono, pixel Press Start 2P (8 px grid), display Russo One falling to the readable face for any
    script it lacks. A face's role is its first kind in the order pixel, monospace, display,
    readable.
-4. **Unifont:** its chain step now, tested with a fixture entry; the real Unifont and the `url`
-   source kind arrive in sub-plan 5. Until then the step finds nothing cached and passes to Vera.
+4. **Unifont:** its chain step now, tested with a fixture entry; the real Unifont arrives in
+   sub-plan 5. Until then the step finds nothing cached and passes to Vera. The `url` source kind
+   it needs comes earlier, in Task 16 (the owner, 2026-12-08).
 5. **License texts are committed** for every cataloged face (`src/glitchygames/fonts/licenses/
    <family-slug>/`), not fetched. The master's line is rewritten to match.
 6. **The four Noto script faces** (Arabic, Hebrew, Devanagari, Thai Regular, Fontsource script
@@ -83,7 +84,11 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    of fonts"): the engine package, the binaries and the browser bundles carry Vera only (the
    default face every screen and golden is drawn with, and what the loading screen draws with
    before anything is downloaded). The twelve core faces become download-on-demand catalog entries
-   like any other (Task 16); the tests read them from the font cache CI fills (decision 14). Offline before a first download, text falls back to Vera (master decision 10).
+   like any other (Task 16); the tests read them from the font cache CI fills (decision 14).
+   Offline before a first download, text falls back to Vera (master decision 10). Each core face
+   is the full, uncut upstream file, pinned by hash: a GitHub release where the family has one,
+   otherwise a commit-pinned `url` source; never a Fontsource subset, so no core face loses a
+   script and a Reserved Font Name face stays unmodified (the owner, 2026-12-08).
 13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
    browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
    lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
@@ -751,33 +756,55 @@ Decision 12. Read first: `src/glitchygames/fonts/catalog.toml` and its module do
 sub-plan 1 plan's core list, `tests/test_engine_wheel.py`, the Bitmappy packaging guard,
 `bitmappy.spec`, `MANIFEST.in` and the package data in `pyproject.toml`.
 
+Owner decided 2026-12-08, after the first attempt measured Fontsource's files: Fontsource serves
+each family cut into per-script subsets, never the whole font (Noto Sans: 629 KB covering
+Cyrillic, Devanagari, Greek and Latin bundled, 28 KB Latin only from Fontsource), and subsetting a
+Reserved Font Name face (Lexend, Press Start 2P, Russo One, Orbitron) breaks the "never subset"
+rule. So every core face is the full, uncut upstream file: a GitHub release where the family has
+one, otherwise a commit-pinned `url` source (the kind is pulled forward from sub-plan 5 into this
+task); no Fontsource subsets; license texts are each family's own, with its copyright lines. TTF
+only here; WOFF2 waits for Task 17.
+
 **Files:**
-- Modify: `src/glitchygames/fonts/catalog.toml` (each of the twelve core faces gains its remote
-  sources, added with Task 14's tool: Fontsource (WOFF2 and TTF) where the family is there, a
-  GitHub release otherwise (Monogram); its `bundled` source removed; Vera unchanged)
+- Modify: `src/glitchygames/fonts/catalog.py` (`UrlSource(kind: Literal['url'], url: str)`, an
+  https URL with a host and a path, joined to `FontSource`; `download_url` gives the URL itself),
+  `scripts/font_catalog.py` (`--url URL`; the format from its suffix; a repository file's URL,
+  `raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, is searched for the license at that
+  commit), `scripts/check_font_sources.py` (docstring)
+- Modify: `src/glitchygames/fonts/catalog.toml` (each of the fifteen core faces re-added with
+  Task 14's tool from its full upstream TTF, a `github`/`github-zip` source or a commit-pinned
+  `url` source; its `bundled` source removed; Vera unchanged)
 - Move: the core faces' license texts and artifacts from `fonts/core/<slug>/` to
   `fonts/licenses/<family-slug>/` (Task 4's rule for a face with no bundled file; they stay
   committed and shipped: decision 5); delete the core font files from the package
 - Point the tests that read core faces at the font cache Task 18 fills (decision 14: no font file
-  is committed as a fixture), never at a path into the package; until Task 18 lands, order Task 18
-  before this task's move
+  is committed as a fixture), never at a path into the package
 - Modify: `tests/test_engine_wheel.py`, the Bitmappy packaging guard, `bitmappy.spec`,
   `MANIFEST.in`, `pyproject.toml` package data as needed
 
 **Interfaces:**
-- The engine catalog's core entries have remote sources only; `CORE_FACE_FOR_ROLE` ids resolve
-  when cached (Task 10); Vera is the only face with a `bundled` source.
+- Produces: `UrlSource` (frozen, `extra='forbid'`), verified by hash and size like every source
+  (the fetcher, the session, the fill and `nox -s font-sources` reach it through `download_url`).
+- The engine catalog's core entries have remote sources only (never `fontsource`) and declare the
+  scripts they declared when bundled; `CORE_FACE_FOR_ROLE` ids resolve when cached (Task 10); Vera
+  is the only face with a `bundled` source. The probe's two specimen files (`fonts/probe/`) stay
+  shipped: they are what the capability probe opens, not a face anything draws with.
 
-- [ ] **Step 1: Write the failing tests**: the built wheel carries exactly one font family, Vera
-  (an invariant over its file list: no `.ttf`, `.otf`, `.woff` or `.woff2` but Vera's), and so do
-  the Bitmappy binary's data entries; every engine entry other than Vera has a remote source and
-  no bundled one; with an empty cache a core face is listed by `missing_fonts` and resolves to
-  Vera through the chain; each filled file equals its catalog pin (hash and size); the tests that
-  drew with core faces pass from the filled cache.
+- [ ] **Step 1: Write the failing tests**: a `url` source's download URL is its URL, and one that
+  is not https with a host and a path is refused; a `url` file of another hash or size is refused
+  naming its URL; `--url` writes the source and finds the license at its commit; the built wheel
+  carries exactly one font family, Vera (an invariant over its file list: no `.ttf`, `.otf`,
+  `.woff` or `.woff2` but Vera's and the probe's), member wheels none, and so do the Bitmappy
+  binary's data entries; every engine entry other than Vera has a remote source and no bundled
+  one, and no core face has a Fontsource source; every core face declares the scripts it covered
+  when bundled; with an empty cache a core face is listed by `missing_fonts` and resolves to Vera
+  through the chain; each filled file equals its catalog pin (hash and size) and covers the
+  scripts its entry declares; the tests that drew with core faces pass from the filled cache.
 - [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement** (development network allowed for the catalog tool only; a
-  Fontsource file may differ in bytes from today's bundled TTF: pin what is downloaded, and if a
-  face's look changes say so in the report).
+- [ ] **Step 3: Implement** (development network allowed for the catalog tool only; an upstream
+  file may differ in bytes from today's bundled TTF: pin what is downloaded, and for each face
+  whose bytes differ render a sample before and after and say in the report whether its look
+  changed).
 - [ ] **Step 4: Run** tests/fonts, tests/ui, the engine wheel guard, the Bitmappy packaging guard,
   `tests/test_suite_collection.py`, the text-mode guard and `uv run glitchygames verify` (no game
   declares core fonts: goldens unchanged). Expected: PASS.
@@ -952,11 +979,11 @@ credits, the fill) runs in a real game.
   `FONTS` (7), the download session (8), the loader in the wrapper (9), the fallback chain (10),
   replay refusal and the header record (11), the cache API and tools (12, 13), the catalog tool
   and source check (14). Left out by decision: stored ink extents (sub-plan 5), per-run script
-  fallback (sub-plan 5), Unifont's real entry and the `url` kind (sub-plan 5), the loading
+  fallback (sub-plan 5), Unifont's real entry (sub-plan 5; its `url` kind is Task 16's), the loading
   screen's vignettes and polish (sub-plan 8, which reads `FetchProgress`). Added by the owner's
   decisions 11 and 12: the core faces downloaded on demand (16) and the browser's downloads (17).
-- Names across tasks: `GithubZipSource`, `download_url`, `download_bytes`, `LicenseArtifact`,
-  `LICENSE_REQUIREMENTS`, `font_credits`, `font_client`, `fetch_file`, `FetchedFile`,
+- Names across tasks: `GithubZipSource`, `UrlSource`, `download_url`, `download_bytes`,
+  `LicenseArtifact`, `LICENSE_REQUIREMENTS`, `font_credits`, `font_client`, `fetch_file`, `FetchedFile`,
   `FetchFailure`, `store_fetched`, `missing_fonts`, `FontRequest`, `declared_font_ids`,
   `FontDownloadSession`, `FetchProgress`, `FontLoader`, `LoaderResult`, `loading_screen_needed`,
   `reason_font_downloads_are_off`, `FONT_DOWNLOADS_VARIABLE`, `fallback_path`,

@@ -25,6 +25,7 @@ from glitchygames.fonts.catalog import (
     GithubSource,
     GithubZipSource,
     LicenseArtifact,
+    UrlSource,
     download_url,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
@@ -74,6 +75,11 @@ SECOND_GITHUB = GithubSource(
     kind='github', repository='example/test-sans', tag='v0.9', asset='TestSans-Regular.ttf'
 )
 BUNDLED = BundledSource(kind='bundled', path='test-sans/TestSans-Regular.ttf')
+# A commit-pinned repository file (the ``url`` kind, decision 12: a core face with no release)
+URL_SOURCE_URL = (
+    'https://raw.githubusercontent.com/example/test-sans/0123456789abcdef/ttf/TestSans-Regular.ttf'
+)
+URL_SOURCE = UrlSource(kind='url', url=URL_SOURCE_URL)
 
 
 def sha256_of(content: bytes) -> str:
@@ -203,6 +209,41 @@ def test_a_wrong_hash_is_a_reason_when_no_source_answers():
     assert len(result.reasons) == 1
     assert url_of(FONTSOURCE) in result.reasons[0]
     assert 'SHA-256' in result.reasons[0]
+
+
+def test_a_url_source_with_the_right_bytes_is_returned_from_its_url():
+    """A ``url`` source is asked for at exactly its URL and its pinned bytes are the result."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=URL_SOURCE_URL, content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(URL_SOURCE,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested == [URL_SOURCE_URL]
+
+
+@pytest.mark.parametrize(
+    ('served', 'reason'),
+    [
+        (FONT_CONTENT[:-1] + bytes([FONT_CONTENT[-1] ^ 1]), 'SHA-256'),
+        (FONT_CONTENT[:-1], 'bytes'),
+        (FONT_CONTENT + b'x', 'longer'),
+    ],
+    ids=['one-changed-byte', 'one-byte-short', 'one-byte-long'],
+)
+def test_a_url_source_is_verified_by_hash_and_size_like_the_others(served: bytes, reason: str):
+    """Planted defects: a ``url`` file of another hash or size is refused, naming its URL."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=URL_SOURCE_URL, content=served)
+    file = font_file(content=FONT_CONTENT, sources=(URL_SOURCE,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert len(result.reasons) == 1
+    assert URL_SOURCE_URL in result.reasons[0]
+    assert reason in result.reasons[0]
 
 
 def test_a_github_redirect_to_an_https_asset_is_followed():

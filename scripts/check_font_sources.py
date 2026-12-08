@@ -2,9 +2,10 @@
 
 A development check, run by hand (``nox -s font-sources``), never in the pre-push gate or CI:
 it uses the network, and a host's answer can change without any change here. Each remote source
-of each catalog file (Fontsource, a GitHub release asset, a release archive's member) is fetched
-on its own, as if it were the file's only source, through ``glitchygames.fonts.fetch`` (so a
-zip is checked against its ``asset_sha256`` before its member against the file's pin); each
+of each catalog file (Fontsource, a GitHub release asset, a release archive's member, a plain
+URL) is fetched on its own, as if it were the file's only source, through
+``glitchygames.fonts.fetch`` (so a zip is checked against its ``asset_sha256`` before its member
+against the file's pin); each
 license artifact whose origin is a URL is fetched and checked too. One line per source:
 
     ok   <font id> <url>

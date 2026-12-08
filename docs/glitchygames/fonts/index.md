@@ -262,7 +262,7 @@ path = "MyGameTitle-Regular.ttf"
 ```
 
 An entry need not ship its file: like the engine's, a game's entry may name only remote sources
-(a Fontsource file, a GitHub release asset), pinned by SHA-256. The engine then downloads it on
+(a Fontsource file, a GitHub release asset, a plain URL), pinned by SHA-256. The engine then downloads it on
 the game's first launch, on the loading screen, verifies it and keeps it in the font cache, and
 `font-cache-fill` and the tests' filled font cache include it (it is a declared font). Brave
 Adventurer's Tiny5 is such an entry ([Brave Adventurer](../../games/brave_adventurer.md#font)).
@@ -467,8 +467,11 @@ uv run python -m scripts.font_catalog add --fetch \
 The sources: `--bundled PATH`, `--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE`,
 `--github REPOSITORY:TAG:ASSET` and `--github-zip REPOSITORY:TAG:ASSET:MEMBER` (a release archive
 and the font's path inside it; its `asset_sha256` and `asset_bytes` are measured from the download,
-so it needs `--fetch`). `--format` names the downloaded file's format (default: a release asset's
-or member's suffix, else `ttf`).
+so it needs `--fetch`) and `--url URL` (an https URL that is the font file itself: for a face no
+release carries, a file of the family's repository at a commit,
+`https://raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, so the URL never changes what
+it serves). `--format` names the downloaded file's format (default: a release asset's, member's or
+URL's suffix, else `ttf`).
 
 **License artifacts.** `add` gathers what the license requires (`LICENSE_REQUIREMENTS`) and refuses
 an entry that lacks one, naming the kind and the option that supplies it:
@@ -478,7 +481,8 @@ an entry that lacks one, naming the kind and the option that supplies it:
 - with `--fetch`, the font's repository is searched for the license text, NOTICE, AUTHORS and
   FONTLOG files: a Fontsource source's npm package on jsDelivr
   (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
-  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`);
+  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`), a `--url` repository file's repository at
+  its commit;
 - the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
   else the license text when it carries a copyright line.
 

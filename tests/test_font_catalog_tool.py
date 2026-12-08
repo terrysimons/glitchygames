@@ -47,6 +47,7 @@ from glitchygames.fonts.catalog import (
     GithubSource,
     GithubZipSource,
     LicenseArtifact,
+    UrlSource,
     load_catalog,
 )
 from glitchygames.fonts.fetch import font_client
@@ -2141,3 +2142,67 @@ def test_a_committed_designer_names_the_people_never_the_copyright_holder(
         assert entry.designer == record
     else:
         assert entry.designer not in (copyright_notice(font_bytes=font_bytes) or '')
+
+
+# Task 16: the ``url`` source kind (a commit-pinned repository file, for a face with no release)
+
+HEBREW_PINNED_URL = (
+    'https://raw.githubusercontent.com/notofonts/hebrew/0123456789abcdef0123456789abcdef01234567/'
+    'fonts/ttf/NotoSansHebrew-Regular.ttf'
+)
+HEBREW_PINNED_REPOSITORY_URL = (
+    'https://raw.githubusercontent.com/notofonts/hebrew/0123456789abcdef0123456789abcdef01234567/'
+)
+
+
+def test_add_fetch_with_a_url_source_writes_it_and_finds_the_license_at_its_commit(
+    catalog_path: Path,
+) -> None:
+    """``--url``: measured from its URL, the format its suffix, the license found at its commit."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=HEBREW_PINNED_URL, content=HEBREW_FONT)
+    hosts.serve_github_raw(url=f'{HEBREW_PINNED_REPOSITORY_URL}OFL.txt', content=HEBREW_LICENSE)
+
+    status = main(
+        _hebrew_add_arguments(catalog_path=catalog_path, extra=['--url', HEBREW_PINNED_URL]),
+        transport=hosts.transport(),
+    )
+
+    assert status == ExitCode.SUCCESS
+    catalog = load_catalog(path=catalog_path)
+    entry = required(catalog.entry(font_id='noto-sans-hebrew-regular'), what='entry')
+    assert entry.files[0].sources == (UrlSource(kind='url', url=HEBREW_PINNED_URL),)
+    assert entry.files[0].format == 'ttf'
+    assert entry.files[0].sha256 == hashlib.sha256(HEBREW_FONT).hexdigest()
+    assert entry.files[0].bytes == len(HEBREW_FONT)
+    assert entry.license.text == 'licenses/noto-sans-hebrew/OFL.txt'
+    assert license_problems(entry=entry, catalog=catalog) == []
+
+
+@pytest.mark.parametrize(
+    'bad_url', ['http://example.com/A.ttf', 'example.com/A.ttf', 'https://example.com']
+)
+def test_main_refuses_a_url_source_that_is_not_an_https_file_url(
+    catalog_path: Path, bad_url: str
+) -> None:
+    """A ``--url`` that is not https with a path is a usage error, and nothing is written."""
+    with pytest.raises(SystemExit) as raised:
+        main(
+            _hebrew_add_arguments(catalog_path=catalog_path, extra=['--url', bad_url]),
+            transport=FontHosts().transport(),
+        )
+
+    assert raised.value.code == ExitCode.ARGUMENT_PARSER_ERROR
+    assert catalog_path.read_text(encoding='utf-8') == STARTING_CATALOG
+
+
+def test_repository_urls_of_a_url_source_are_its_repository_at_its_commit() -> None:
+    """A repository file's URL gives the repository at that commit; another host gives none."""
+    urls = repository_urls(
+        sources=[
+            UrlSource(kind='url', url=HEBREW_PINNED_URL),
+            UrlSource(kind='url', url='https://www.example.com/fonts/Hebrew.ttf'),
+        ]
+    )
+
+    assert urls == [HEBREW_PINNED_REPOSITORY_URL]
