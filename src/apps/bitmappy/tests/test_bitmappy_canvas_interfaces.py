@@ -1662,7 +1662,9 @@ class TestCanvasGetPixelColorOutOfRange:
 class TestCanvasSetPixelControllerDragPath:
     """Test set_pixel_at controller drag active path (line 397)."""
 
-    def test_set_pixel_at_controller_drag_active_collects_pixel(self, bitmap_editor):
+    def test_set_pixel_at_during_a_controller_drag_writes_the_frame_and_collects_nothing(
+        self, bitmap_editor
+    ):
         """While a controller drags, the canvas interface writes the frame but records nothing.
 
         The drag records its own pixels for undo, so the interface leaves the editor's pixel
