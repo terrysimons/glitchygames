@@ -153,7 +153,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.undo_redo_manager.undo_stack = []
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
@@ -2167,15 +2166,18 @@ class TestSubmitPixelChangesIfReady:
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
 
-    def test_list_fallback_submits(self, mock_editor):
-        """List-based pixel changes are submitted as fallback."""
-        mock_editor.current_pixel_changes = [(1, 1, (0, 0, 0), (255, 0, 0))]
+    def test_the_submitted_changes_leave_the_collection(self, mock_editor):
+        """The submitted step holds the painted pixel, and the collection is emptied."""
+        change = (1, 1, (0, 0, 0), (255, 0, 0))
+        mock_editor.current_pixel_changes_dict = {(1, 1): change}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
-        mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
+        submitted_changes = mock_editor.canvas_operation_tracker.add_frame_pixel_changes.call_args
+        assert submitted_changes.args[2] == [change]
+        assert mock_editor.current_pixel_changes_dict == {}
 
     def test_empty_no_submission(self, mock_editor):
         """Empty pixel changes don't trigger submission."""
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_not_called()
         mock_editor.canvas_operation_tracker.add_pixel_changes.assert_not_called()

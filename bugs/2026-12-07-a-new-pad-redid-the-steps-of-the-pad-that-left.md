@@ -43,8 +43,10 @@ name frames. Sibling, real in code but unreachable (the replug review's probe: n
 absorbing a pending pixel) pops the editor's undo stack directly without its timeline entry,
 which would break the same one-entry-per-step invariant. Deleted at the owner's yes
 (2026-12-07); its tests now pin that a drag end leaves the earlier history unchanged,
-even with a stale pending list. `current_pixel_changes` stays: `frame_operations.py` still
-reads it as a fallback in `submit_pixel_changes_if_ready` and `check_single_click_timer`
-(equally never filled; the owner's call). The per-slot
+even with the mouse's paint pending. `current_pixel_changes` itself is removed too (the
+owner's yes, same defect): its fallback reads in `frame_operations.py`
+(`submit_pixel_changes_if_ready`, `check_single_click_timer`), its declarations (the editor,
+`EditorContext`) and its initializations; `current_pixel_changes_dict` is the one collection of
+unsubmitted paint, and the tests that pinned the list now drive the dict. The per-slot
 invariant in `test_bitmappy_controller_event_handler.py::TestUnplugReplugInvariants` includes the history's slot-naming steps;
 planting the old `forget_slot` (history kept) fails it in every sequence.

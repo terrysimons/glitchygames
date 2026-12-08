@@ -200,18 +200,22 @@ class TestCollectDragPixelChanges:
 
     The owner, 2026-12-07: the branch that merged a pending A-press pixel list into the drag and
     popped the editor's latest undo step is deleted (nothing filled that list; the pop removed
-    an unrelated step without its timeline entry).
+    an unrelated step without its timeline entry), and the list itself is gone. Paint waiting
+    for its debounce is the editor's pixel dict, the mouse's, which a drag end leaves alone.
     """
 
     @pytest.mark.parametrize(
-        'pending_pixel_list',
-        [[], [(0, 0, WHITE, RED)]],
-        ids=['nothing_pending', 'a_stale_pending_list'],
+        'pending_mouse_paint',
+        [{}, {(0, 0): (0, 0, WHITE, RED)}],
+        ids=['nothing_pending', 'a_mouse_click_pending'],
     )
     def test_a_drag_end_leaves_the_earlier_history_unchanged(
-        self, make_handler, pending_pixel_list
+        self, make_handler, pending_mouse_paint
     ):
-        """The editor's earlier step and its timeline entry stay; the paint is one new step."""
+        """The earlier step, its timeline entry and the mouse's pending paint stay.
+
+        The drag's paint is one new step.
+        """
         from bitmappy.history.undo_redo import EDITOR_STACK
 
         handler, editor = make_handler()
@@ -219,7 +223,7 @@ class TestCollectDragPixelChanges:
         earlier_step = _mode_command(editor, 'earlier')
         history.push_command(earlier_step)
         timeline_before = list(history.undo_timeline)
-        editor.current_pixel_changes = list(pending_pixel_list)
+        editor.current_pixel_changes_dict = dict(pending_mouse_paint)
         drag_info = _start_drag(handler)
         drag_info['pixels_drawn'].append({'position': (1, 1), 'color': RED, 'old_color': WHITE})
 
@@ -229,6 +233,7 @@ class TestCollectDragPixelChanges:
         assert history.undo_timeline[: len(timeline_before)] == timeline_before
         assert history.undo_timeline.count(EDITOR_STACK) == len(history.undo_stack)
         assert len(history.undo_timeline) == len(timeline_before) + 1
+        assert editor.current_pixel_changes_dict == pending_mouse_paint
 
     def test_the_pixels_come_in_the_order_they_were_drawn(self, make_handler):
         """Each drawn pixel is one change; a pixel without a recorded old color undoes to black."""

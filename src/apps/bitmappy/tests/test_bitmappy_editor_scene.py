@@ -149,7 +149,6 @@ def _setup_editor_state(editor, mocker):
     editor.canvas_operation_tracker = mocker.Mock()
     editor.film_strip_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
@@ -1004,7 +1003,7 @@ class TestSingleClickTimer:
 
         frame_operations = mock_editor._frame_operations
         submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes = [(0, 0, (255, 0, 0), (0, 0, 0))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
         mock_editor.pixel_change_timer = 0.0
 
         sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
@@ -1017,7 +1016,7 @@ class TestSingleClickTimer:
         """Within the debounce the single pixel waits (it may become a drag)."""
         frame_operations = mock_editor._frame_operations
         submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes = [(0, 0, (255, 0, 0), (0, 0, 0))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
         mock_editor.pixel_change_timer = 0.0
 
         frame_operations.check_single_click_timer()
@@ -1791,7 +1790,7 @@ class TestOnMouseButtonUpEvent:
     def test_mouse_up_resets_drag_state(self, mock_editor, mocker):
         """Mouse button up always resets the drag operation flag."""
         mock_editor._is_drag_operation = True
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         # all_sprites is iterated in on_mouse_button_up_event, make it iterable
         mock_editor.all_sprites = []
         event = _make_event(pos=(0, 0))

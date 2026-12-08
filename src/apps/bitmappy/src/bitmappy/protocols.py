@@ -107,7 +107,6 @@ class EditorContext(CanvasEditorServices, Protocol):
     controller_selections: dict[int, ControllerSelection]
     film_strips: dict[str, FilmStripWidget]
     film_strip_sprites: dict[str, FilmStripSprite]
-    current_pixel_changes: list[Any]
     current_pixel_changes_dict: dict[Any, Any]
 
     # ── Canvas & sprites ─────────────────────────────────────────────────

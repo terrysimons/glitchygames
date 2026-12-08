@@ -110,7 +110,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    current_pixel_changes: list[tuple[int, int, tuple[int, ...], tuple[int, ...]]]
     _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
@@ -171,7 +170,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Used by _refresh_all_film_strip_widgets and undo/redo methods
         self.film_strip_widget: FilmStripWidget | None = None
 
-        # Pixel change tracking dict for deduplication (used alongside _current_pixel_changes list):
+        # The pixel changes not yet submitted to the history, deduplicated by pixel:
         # (x, y) -> (x, y, old_color, new_color), as canvas_interfaces and the canvas's drag fill it
         self.current_pixel_changes_dict: dict[
             tuple[int, int],
@@ -1197,7 +1196,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         (BUGS.md #150).
         """
         self.undo_redo_manager.clear_history()
-        self.current_pixel_changes = []
         self.current_pixel_changes_dict.clear()
         self.pixel_change_timer = None
         self.log.debug('Started a new undo history')

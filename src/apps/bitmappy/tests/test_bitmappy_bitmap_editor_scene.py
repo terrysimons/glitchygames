@@ -98,7 +98,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.undo_redo_manager.undo_stack = []
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
+    editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
 
@@ -706,13 +706,13 @@ class TestCollectDragPixelChanges:
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
         assert result[0][2] == (0, 0, 0)
 
-    def test_a_pending_pixel_list_is_not_merged(self, mock_editor):
-        """A pending pixel list is neither merged into the drag nor cleared.
+    def test_pending_mouse_paint_is_not_merged(self, mock_editor):
+        """The mouse's pending paint is neither merged into the drag nor cleared.
 
-        The owner, 2026-12-07: the merge branch is deleted (nothing filled the list, and its
-        undo-stack pop removed an unrelated step).
+        The owner, 2026-12-07: the merge branch and the pixel list it read are deleted (nothing
+        filled the list, and its undo-stack pop removed an unrelated step).
         """
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (128, 128, 128))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (128, 128, 128))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (255, 0, 0), 'old_color': (0, 0, 0)},
@@ -720,14 +720,16 @@ class TestCollectDragPixelChanges:
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
         assert result == [(1, 1, (0, 0, 0), (255, 0, 0))]
-        assert mock_editor.current_pixel_changes == [(0, 0, (0, 0, 0), (128, 128, 128))]
+        assert mock_editor.current_pixel_changes_dict == {
+            (0, 0): (0, 0, (0, 0, 0), (128, 128, 128))
+        }
 
-    def test_the_undo_stack_is_kept_with_a_pending_list(self, mock_editor, mocker):
-        """No undo step is popped, whatever the pending pixel list holds."""
+    def test_the_undo_stack_is_kept_with_pending_mouse_paint(self, mock_editor, mocker):
+        """No undo step is popped, whatever paint the mouse has pending."""
         mock_operation = mocker.Mock()
         mock_operation.operation_type = 'pixel_change'
         mock_editor.undo_redo_manager.undo_stack = [mock_operation]
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (100, 100, 100))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (100, 100, 100))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (200, 200, 200), 'old_color': (0, 0, 0)},
@@ -737,10 +739,10 @@ class TestCollectDragPixelChanges:
         assert result == [(1, 1, (0, 0, 0), (200, 200, 200))]
         assert mock_editor.undo_redo_manager.undo_stack == [mock_operation]
 
-    def test_an_empty_undo_stack_stays_empty_with_a_pending_list(self, mock_editor):
-        """With an empty undo stack and a pending list, only the drag's pixels come back."""
+    def test_an_empty_undo_stack_stays_empty_with_pending_mouse_paint(self, mock_editor):
+        """With an empty undo stack and pending mouse paint, only the drag's pixels come back."""
         mock_editor.undo_redo_manager.undo_stack = []
-        mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (50, 50, 50))]
+        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (0, 0, 0), (50, 50, 50))}
         drag_info = {
             'pixels_drawn': [
                 {'position': (1, 1), 'color': (100, 100, 100), 'old_color': (0, 0, 0)},
@@ -752,7 +754,7 @@ class TestCollectDragPixelChanges:
 
     def test_no_pending_changes_no_merge(self, mock_editor):
         """Test that no merge happens when there are no pending changes."""
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         drag_info = {
             'pixels_drawn': [
                 {'position': (5, 5), 'color': (1, 2, 3), 'old_color': (4, 5, 6)},

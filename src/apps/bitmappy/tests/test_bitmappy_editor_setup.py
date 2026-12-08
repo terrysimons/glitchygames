@@ -84,7 +84,7 @@ class TestInitUndoRedoSystem:
 
         assert bitmap_editor.options['font_name'] == 'courier'
         assert bitmap_editor.undo_redo_manager.max_history == 50
-        assert bitmap_editor.current_pixel_changes == []
+        assert bitmap_editor.current_pixel_changes_dict == {}
         assert bitmap_editor.pixel_change_timer is None
 
 
