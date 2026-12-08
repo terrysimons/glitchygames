@@ -190,7 +190,11 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   listed file not on disk refuses the rebaseline too)
   ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
 - **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
-  downloads run on the page's loop.
+  downloads run on the page's loop. Until the browser's own download path exists (sub-plan 3,
+  Task 17) the browser has no download session: the loader decides that before it imports the
+  session module, which needs httpx2 (a desktop-only client the browser bundle does not install),
+  so a missing declared font there falls back as `--missing-fonts` says instead of crashing. A
+  test follows the loader's module-level imports and fails if any reaches httpx2.
 
 ## The fallback chain
 

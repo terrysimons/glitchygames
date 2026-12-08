@@ -856,6 +856,20 @@ async def _decided(
     return FontStartOutcome.REFUSED
 
 
+def _session_for(*, requests: Sequence[FontRequest]) -> FontDownloadSession | None:
+    """Make the session for requests ``_reason_there_is_no_session`` said get one (rule 3).
+
+    The session module imports httpx2, a desktop-only download client the browser does not have,
+    so it is imported here, only once a session will exist and never on a browser's path.
+
+    Returns:
+        The session, which has opened nothing yet.
+    """
+    from glitchygames.fonts.session import prepared_font_session
+
+    return prepared_font_session(requests=requests, root=font_cache_root())
+
+
 async def _prepared(
     *, start: FontStart, screens: FontScreens, drivers: _FrameDrivers
 ) -> FontStartOutcome:
@@ -864,9 +878,6 @@ async def _prepared(
     Returns:
         FontStartOutcome: How it ended.
     """
-    # Imported here: a game whose fonts are all on disk never loads the session's client
-    from glitchygames.fonts.session import prepared_font_session
-
     plan = start.plan
     if not plan.requests:
         return FontStartOutcome.START
@@ -879,7 +890,7 @@ async def _prepared(
         if request.entry.id not in consent.declined | consent.not_asked
     )
     no_session_reason = _reason_there_is_no_session(requests=to_fetch)
-    session = prepared_font_session(requests=to_fetch, root=font_cache_root())
+    session = _session_for(requests=to_fetch) if no_session_reason is None else None
     result: LoaderResult | None = None
     if session is not None:
         result = await drivers.load(drivers.loader(session=session, draw=screens.draw_progress))

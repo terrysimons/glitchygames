@@ -11,6 +11,7 @@ does not advance), and no frame sleeps (the sleep is a stand-in that only counts
 from __future__ import annotations
 
 import argparse
+import ast
 import asyncio
 import contextlib
 import hashlib
@@ -34,6 +35,7 @@ from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
+from glitchygames.feature_flags import font_downloads_availability
 from glitchygames.fonts import loader as loader_module
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
@@ -1183,6 +1185,35 @@ class ConnectionWatchingScreens(RecordedScreens):
         return super().consent_answer(request=request, events=events)
 
 
+def module_level_imports(*, tree: ast.Module) -> list[str]:
+    """List the modules a module imports as it loads (not in functions or ``TYPE_CHECKING``).
+
+    ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may be a module).
+
+    Returns:
+        list[str]: The dotted names.
+    """
+    names: list[str] = []
+    pending: list[ast.stmt] = list(tree.body)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
+            names.append(node.module)
+            names.extend(f'{node.module}.{alias.name}' for alias in node.names)
+        elif isinstance(node, ast.If):
+            if not (isinstance(node.test, ast.Name) and node.test.id == 'TYPE_CHECKING'):
+                pending.extend(node.body)
+            pending.extend(node.orelse)
+        elif isinstance(node, ast.Try):
+            pending.extend(node.body)
+            pending.extend(
+                handler_node for handler in node.handlers for handler_node in handler.body
+            )
+    return names
+
+
 def start_for(
     *,
     package: str,
@@ -1551,6 +1582,82 @@ def test_an_altered_vera_declared_under_error_still_starts_and_errs_once_when_dr
     assert [record.levelname for record in caplog.records if record.levelno >= logging.ERROR] == [
         'ERROR'
     ]
+
+
+@pytest.mark.usefixtures('loading_game_package', 'cache_root')
+class TestTheBrowserHasNoDownloadClient:
+    """The browser has no httpx2: nothing it runs imports it unless a session will exist."""
+
+    def test_the_loaders_import_closure_holds_no_desktop_download_client(self):
+        """The class behind the browser crash: what a browser imports never needs httpx2.
+
+        Follows the module-level imports (not those inside a function or ``TYPE_CHECKING``) from
+        the font loader, its screens and the engine, through every ``glitchygames`` module they
+        reach; none of those may import httpx2, which the browser bundle does not install.
+        """
+        source_root = Path(loader_module.__file__).parents[2]
+        pending = [
+            'glitchygames.fonts.loader',
+            'glitchygames.fonts.loading_screen',
+            'glitchygames.engine.game_engine',
+        ]
+        seen: set[str] = set()
+        importers_of_the_client: list[str] = []
+        while pending:
+            module_name = pending.pop()
+            if module_name in seen:
+                continue
+            seen.add(module_name)
+            relative = Path(*module_name.split('.'))
+            file = next(
+                (
+                    candidate
+                    for candidate in (
+                        source_root / relative.with_suffix('.py'),
+                        source_root / relative / '__init__.py',
+                    )
+                    if candidate.is_file()
+                ),
+                None,
+            )
+            if file is None:
+                continue
+            for imported in module_level_imports(tree=ast.parse(file.read_text())):
+                if imported.split('.')[0] in {'httpx2', 'httpx'}:
+                    importers_of_the_client.append(module_name)
+                elif imported.startswith('glitchygames'):
+                    pending.append(imported)
+
+        assert importers_of_the_client == []
+
+    def test_the_browser_falls_back_without_importing_the_desktop_download_client(
+        self, loading_game_package, mocker, monkeypatch
+    ):
+        """In the browser no session exists, so httpx2 (desktop only) is never imported.
+
+        The page has no httpx2: its import is made to fail the way an absent module does (a None
+        entry in ``sys.modules``), and the session and fetch modules, which import it, are
+        dropped so a fresh import would hit that.
+        """
+        monkeypatch.setattr(sys, 'platform', 'emscripten')
+        browser_reason = font_downloads_availability()
+        assert browser_reason is not None
+        mocker.patch(
+            'glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=browser_reason
+        )
+        mocker.patch.dict(sys.modules, {'httpx2': None})
+        for desktop_only_module in ('glitchygames.fonts.session', 'glitchygames.fonts.fetch'):
+            monkeypatch.delitem(sys.modules, desktop_only_module, raising=False)
+        screens = RecordedScreens()
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), policy=MissingFontsPolicy.FALLBACK
+        )
+
+        outcome = blocking_start(start=start, screens=screens)
+
+        assert outcome is FontStartOutcome.START
+        assert screens.progress == screens.reports == []
+        assert 'glitchygames.fonts.session' not in sys.modules
 
 
 @pytest.mark.usefixtures('loading_game_package', 'cache_root')
