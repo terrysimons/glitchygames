@@ -454,6 +454,38 @@ class TestAddNewAnimation:
         assert bitmap_editor.selected_animation == 'strip_2'
 
 
+class TestTheStripsFollowTheSpritesOrder:
+    """The editor's strips and their sprites are kept in the sprite's animation order.
+
+    The conservation rule behind
+    bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md: every
+    reader takes the strips' dict order as the animations' order, so after each film strip action,
+    and its undo and redo, the three orders are one.
+    """
+
+    @staticmethod
+    def _assert_one_order(editor: BitmapEditorScene) -> None:
+        names = _animation_names(editor)
+        assert list(editor.film_strips) == names
+        assert list(editor.film_strip_sprites) == names
+
+    def test_each_action_and_its_undo_and_redo_keep_one_order(self, bitmap_editor, tmp_path):
+        """Add, rename and delete in the middle, each undone and redone, keep one order."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+        actions = [
+            lambda: coordinator.add_new_animation(insert_after_index=0),
+            lambda: coordinator.on_animation_rename('run', 'sprint'),
+            lambda: coordinator.delete_animation('sprint', confirmed=True),
+        ]
+        for action in actions:
+            action()
+            self._assert_one_order(bitmap_editor)
+            bitmap_editor.handle_undo()
+            self._assert_one_order(bitmap_editor)
+            bitmap_editor.handle_redo()
+            self._assert_one_order(bitmap_editor)
+
+
 # ---------------------------------------------------------------------------
 # Deleting animations
 # ---------------------------------------------------------------------------
@@ -904,6 +936,25 @@ class TestOnAnimationRename:
 
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
         assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
+
+    @pytest.mark.parametrize('renamed', ['walk', 'run', 'jump'])
+    def test_the_strips_keep_the_sprites_order_after_a_rename(
+        self, bitmap_editor, tmp_path, renamed
+    ):
+        """Renaming an animation anywhere keeps the strips and their sprites in the sprite's order.
+
+        The order of the editor's strips is the animations' order to every reader of it (controller
+        navigation and scrolling): renaming one must not move it
+        (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
+        """
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+
+        coordinator.on_animation_rename(renamed, 'renamed')
+
+        expected = ['renamed' if name == renamed else name for name in ('walk', 'run', 'jump')]
+        assert _animation_names(bitmap_editor) == expected
+        assert list(bitmap_editor.film_strips) == expected
+        assert list(bitmap_editor.film_strip_sprites) == expected
 
     @pytest.mark.expected_log(
         'WARNING',

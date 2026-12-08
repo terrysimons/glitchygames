@@ -35,6 +35,21 @@ FILM_STRIP_COORDINATOR_LOG = logging.getLogger('game.tools.bitmappy.film_strip_c
 FILM_STRIP_COORDINATOR_LOG.addHandler(logging.NullHandler())
 
 
+def _order_keys_in_place[Value](mapping: dict[str, Value], *, key_order: list[str]) -> None:
+    """Put a dict's keys in the given order, in place; keys not in the order go last, as they were.
+
+    Args:
+        mapping: The dict to reorder.
+        key_order: The keys in the order wanted.
+
+    """
+    position = {key: index for index, key in enumerate(key_order)}
+    past_the_order = len(position)
+    ordered = sorted(mapping.items(), key=lambda item: position.get(item[0], past_the_order))
+    mapping.clear()
+    mapping.update(ordered)
+
+
 class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
     """Coordinates film strip operations for the Bitmappy editor.
 
@@ -526,6 +541,19 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Select, scroll to, and activate the new animation
         self._activate_new_animation(new_animation_name)
 
+    def order_strips_as_the_sprite(self) -> None:
+        """Put the film strips and their sprites in the canvas sprite's animation order, in place.
+
+        Every reader takes the strips' dict order as the animations' order (controller
+        navigation and scrolling, the strip rects for the panels): a strip added or renamed by
+        setting a key went to the end of the dicts instead
+        (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
+        A strip of no animation the sprite has keeps its place after them.
+        """
+        animation_order = list(self.editor.canvas.animated_sprite.animation_data)
+        _order_keys_in_place(self.editor.film_strips, key_order=animation_order)
+        _order_keys_in_place(self.editor.film_strip_sprites, key_order=animation_order)
+
     def _add_single_film_strip(
         self,
         anim_name: str,
@@ -555,6 +583,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             strip_spacing=strip_spacing,
             groups=self.editor.all_sprites,
         )
+        # An animation inserted between others got its strip at the end of the dicts
+        self.order_strips_as_the_sprite()
 
         self.update_film_strip_visibility()
 
@@ -1242,6 +1272,9 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.film_strip_sprites[new_name] = self.editor.film_strip_sprites[old_name]
             del self.editor.film_strip_sprites[old_name]
             self.log.debug("Updated film_strip_sprites dict: '%s' -> '%s'", old_name, new_name)
+
+        # The new key went to the end of each dict: put it back in the animation's place
+        self.order_strips_as_the_sprite()
 
         self._update_film_strip_layout_after_rename(strip_widget, new_name)
 

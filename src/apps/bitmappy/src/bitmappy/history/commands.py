@@ -1113,6 +1113,8 @@ class AnimationDeleteCommand:
             frame_interval=self.animation_data.get('frame_interval'),
         )
         animated_sprite.restore_transitions(self.animation_data.get('transitions', []))
+        # The strips were rebuilt with the animation last: put them in its restored place too
+        self.editor.film_strip_coordinator.order_strips_as_the_sprite()
         return True
 
 

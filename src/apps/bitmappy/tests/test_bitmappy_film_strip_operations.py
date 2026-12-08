@@ -409,6 +409,35 @@ class TestMultiControllerAnimationNavigation:
 
         assert selection.get_selection() == ('jump', 4)
 
+    def test_next_animation_after_a_rename_goes_to_the_strip_shown_below(self, handler, editor):
+        """After the middle animation is renamed, next from the first goes to it, on screen.
+
+        bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md:
+        the renamed strip went to the end of the editor's strips, so the controller skipped it.
+        """
+        editor.film_strip_coordinator.on_animation_rename('run', 'sprint')
+        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
+
+        handler.film_strip.multi_controller_next_animation(controller_id=0)
+
+        assert selection.get_selection() == ('sprint', 0)
+        assert editor.film_strip_sprites['sprint'].visible
+
+    def test_next_animation_after_an_insert_goes_to_the_inserted_strip(self, handler, editor):
+        """An animation inserted after the first is where next from the first goes.
+
+        bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md:
+        the inserted strip went to the end of the editor's strips, so the controller skipped it.
+        """
+        editor.film_strip_coordinator.add_new_animation(insert_after_index=0)
+        inserted = list(editor.canvas.animated_sprite.animation_data)[1]
+        selection = add_selection(editor=editor, controller_id=0, animation='walk', frame=0)
+
+        handler.film_strip.multi_controller_next_animation(controller_id=0)
+
+        assert selection.get_selection() == (inserted, 0)
+        assert editor.film_strip_sprites[inserted].visible
+
 
 class TestUpdateControllerVisualIndicator:
     """Test _update_controller_visual_indicator."""
