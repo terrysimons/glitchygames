@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from glitchygames.events.base import HashableEvent
+    from glitchygames.scenes import Scene
 
 import pygame
 import pygame.freetype
@@ -33,7 +34,13 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.fonts.resolver import CorruptBundledFontError, resolve_font_file
+from glitchygames.fonts.fallback import fallback_for_name, pygame_default_font_path
+from glitchygames.fonts.resolver import (
+    CorruptBundledFontError,
+    catalog_faces,
+    game_font_package,
+    resolve_font,
+)
 from glitchygames.fonts.shaping import (
     SHAPING_SCRIPT_TEXT,
     ShapedLine,
@@ -169,6 +176,77 @@ def ink_extent(*, font: GameFont) -> InkExtent:
     raise TypeError(message)
 
 
+class InkExtentKey(BaseModel):
+    """What a measured ink extent depends on: the same key always measures the same.
+
+    Attributes:
+        font_system: Which renderer the font is.
+        font_file: The font's file (master decision 5: never a name another game could resolve
+            to another file).
+        size: The font's size: a pygame.font point size, or a freetype size (points, or a
+            (width, height) pair).
+        style: For freetype, (style flags, resolution, antialiased); for pygame.font, (bold,
+            italic, underline, strikethrough).
+        shapes_text: Whether the build shapes text (shaped lines widen a freetype extent).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    font_system: Literal['freetype', 'pygame.font']
+    font_file: Path
+    size: float | tuple[float, float]
+    style: tuple[int | bool, ...]
+    shapes_text: bool
+
+
+# The ink extents measured with room for shaped lines (ink_extent_with_shaped_lines), per engine
+# context, keyed on the font's file, size, style and font system: measuring renders every glyph
+# of INK_MEASURED_TEXT (about 20 to 50 ms for Noto Sans at 14 pt), so every text box and every
+# later scene in the same font reuses one measurement
+INK_EXTENTS_SLOT: ContextSlot[dict[InkExtentKey, InkExtent]] = ContextSlot(
+    name='glitchygames.fonts.font_manager.ink_extents', factory=dict
+)
+
+
+def ink_extent_key(*, font: GameFont) -> InkExtentKey | None:
+    """Identify a font's measurement for the per-context cache.
+
+    Args:
+        font: A pygame.font or pygame.freetype font.
+
+    Returns:
+        The key, or None for a font with no known file (a pygame.font font FontManager did not
+        make, pygame's default font, a system font found by name, a freetype font opened from a
+        file object): nothing names it unambiguously, so it is measured each time, uncached.
+    """
+    font_file = font_file_of(font=font)
+    if font_file is None:
+        return None
+    if isinstance(font, pygame.freetype.Font):
+        # Read as freetype's own type: narrowing GameFont keeps the protocol's size() method
+        freetype_font = cast('pygame.freetype.Font', font)
+        return InkExtentKey(
+            font_system='freetype',
+            font_file=font_file,
+            size=freetype_font.size,
+            style=(freetype_font.style, freetype_font.resolution, freetype_font.antialiased),
+            shapes_text=build_shapes_text(),
+        )
+    pygame_font = cast('pygame.font.Font', font)
+    return InkExtentKey(
+        font_system='pygame.font',
+        font_file=font_file,
+        size=pygame_font.point_size,
+        style=(
+            pygame_font.get_bold(),
+            pygame_font.get_italic(),
+            pygame_font.get_underline(),
+            pygame_font.get_strikethrough(),
+        ),
+        shapes_text=build_shapes_text(),
+    )
+
+
 def ink_extent_with_shaped_lines(*, font: GameFont) -> InkExtent:
     """Measure the ink of a site's lines when some of them may be drawn by the shaping helper.
 
@@ -186,8 +264,24 @@ def ink_extent_with_shaped_lines(*, font: GameFont) -> InkExtent:
         font: A pygame.font or pygame.freetype font.
 
     Returns:
-        The rise and drop (measure once per font, as ``ink_extent``).
+        The rise and drop, measured once per engine context for each ``ink_extent_key``
+        (``INK_EXTENTS_SLOT``); a font without a key is measured every call.
 
+    """
+    key = ink_extent_key(font=font)
+    if key is None:
+        return _measure_ink_with_shaped_lines(font=font)
+    measured = current_context().value(slot=INK_EXTENTS_SLOT)
+    if key not in measured:
+        measured[key] = _measure_ink_with_shaped_lines(font=font)
+    return measured[key]
+
+
+def _measure_ink_with_shaped_lines(*, font: GameFont) -> InkExtent:
+    """Measure the ink of a font's lines and its shaped lines (``ink_extent_with_shaped_lines``).
+
+    Returns:
+        The rise and drop.
     """
     extent = ink_extent(font=font)
     if not isinstance(font, pygame.freetype.Font) or not build_shapes_text():
@@ -281,6 +375,10 @@ class FontSettings:
         antialias: pygame.freetype's antialiased; pygame.font antialiases per render call,
             so its callers pass FontManager.antialias().
         dpi: The resolution sizes are scaled at.
+        game_package: The package whose font catalog the name is looked up in first, as the
+            caller names it (a game's own code: ``font_config['game_package']``); None is the
+            running game's (``current_game_package``). The font cache needs no part of it: a
+            font made from a file is keyed on that file.
 
     """
 
@@ -290,6 +388,7 @@ class FontSettings:
     italic: bool
     antialias: bool
     dpi: int
+    game_package: str | None = None
 
     @property
     def cache_key(self) -> str:
@@ -336,8 +435,6 @@ def _font_options() -> dict[str, Any]:
 # The catalog id of the font drawn when a named font cannot load
 FALLBACK_FONT_ID = 'vera'
 
-# The engine's own top-level package: a game in it (the engine's scenes) has no game catalog
-ENGINE_PACKAGE = __name__.partition('.')[0]
 
 # The font files names resolved to, per engine context: (name in lower case, game package) to the
 # verified path (or the file drawn in its place when it failed: bundled_font_path), or None for a
@@ -357,45 +454,75 @@ def current_game_package() -> str | None:
     engine's own scenes (pause, game over, dialogs) are in package ``glitchygames``. The imports
     are made here because the engine and replay packages import this module.
 
+    The package is ``resolver.game_font_package``'s: the class's ``FONT_CATALOG_PACKAGE`` when
+    it names one, else the class's own top-level package.
+
     Returns:
         The package name, or None when the context has no engine (or its engine no game), or
         the game is in the engine's own package (the engine's catalog is never a game's).
 
     """
+    game = current_game_class()
+    return None if game is None else game_font_package(game_class=game)
+
+
+def current_game_class() -> type[Scene] | None:
+    """Return the scene class the game engine of this engine context was given, if any.
+
+    Read at call time, as ``current_game_package`` reads it (its docstring: why not the active
+    scene). A built game (``GameEngine(game=<scene>)``) answers with its class.
+
+    Returns:
+        The class, or None when the context has no engine, or its engine no game.
+
+    """
     from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
-    from glitchygames.replay.tools.identity import game_package
 
     game_engine = current_context().value(slot=CURRENT_ENGINE_SLOT).engine
     if game_engine is None or game_engine.game is None:
         return None
-    package = game_package(game=game_engine.game)
-    return None if package == ENGINE_PACKAGE else package
+    game = game_engine.game
+    return game if isinstance(game, type) else type(game)
 
 
-def bundled_font_path(*, font_name: str) -> Path | None:
+def bundled_font_path(
+    *, font_name: str, missing_reason: str | None = None, game_package: str | None = None
+) -> Path | None:
     """Return the file of a font the engine knows, or None when the name is not in a catalog.
 
-    The running game's own font catalog answers first, then the engine's (``fonts/resolver.py``).
-    A name that resolves to a file that cannot be used (a bundled file whose SHA-256 differs from
+    The game's own font catalog answers first, then the engine's (``fonts/resolver.py``). The game
+    is the one the caller names (``game_package``: a game's own code knows its catalog, so a scene
+    it builds with no engine running still draws its face), else the running game
+    (``current_game_package``).
+    A catalog name whose face is not on disk (not downloaded, or refused for a license artifact)
+    is drawn by the face the fallback chain answers (``glitchygames/fonts/fallback.py``: by its
+    role and scripts, ending at Vera), logged once at WARNING; it is never a system font. A name
+    that resolves to a file that cannot be used (a bundled file whose SHA-256 differs from
     its catalog's, or one that cannot be read) never stops the game (the owner, 2026-12-05): one
     ERROR names the font and the reason, and the name means Vera's file from then on in this
     engine context and game, or pygame's own default font's when Vera is the one that failed.
 
     Args:
         font_name: A font name, in any case (e.g. 'Vera', 'VeraBd', 'noto-sans-regular').
+        missing_reason: Why the caller already knows the face is missing (the loader's failed
+            download): the one WARNING names it in place of the resolver's reason. Used only when
+            the name is first resolved in this context and game.
+        game_package: The package whose catalog is the game's, as the caller names it; None is
+            the running game's.
 
     Returns:
-        The font's verified file (or the file drawn in its place), or None for any other name
-        (a system font).
+        The font's verified file (or the file drawn in its place), or None for a name no catalog
+        of this game holds (a system font).
 
     """
-    game_package = current_game_package()
+    if game_package is None:
+        game_package = current_game_package()
     memo_key = (font_name.lower(), game_package)
     resolved_paths = current_context().value(slot=RESOLVED_FONT_PATHS_SLOT)
     if memo_key not in resolved_paths:
         try:
-            resolved_paths[memo_key] = resolve_font_file(
-                font_name=font_name, game_package=game_package
+            resolved_paths[memo_key] = _resolved_or_fallback_path(
+                font_name=font_name, game_package=game_package, missing_reason=missing_reason
             )
         except CorruptBundledFontError, OSError:
             # Remembered like any answer, so the broken file is not read again on every call
@@ -410,14 +537,25 @@ def bundled_font_path(*, font_name: str) -> Path | None:
     return resolved_paths[memo_key]
 
 
-def pygame_default_font_path() -> Path:
-    """Return the file of pygame's own default font, the last fallback when Vera cannot load.
+def _resolved_or_fallback_path(
+    *, font_name: str, game_package: str | None, missing_reason: str | None
+) -> Path | None:
+    """Resolve a name, or let the fallback chain answer for a catalog face not on disk.
 
     Returns:
-        The file ``pygame.font.Font(None, size)`` loads, inside the pygame package.
-
+        The resolved file, the chain's face's file, or None for a name in no catalog.
     """
-    return Path(pygame.__file__).parent / pygame.font.get_default_font()
+    resolution = resolve_font(
+        font_name=font_name, game_package=game_package, missing_reason=missing_reason
+    )
+    if resolution.path is not None:
+        return resolution.path
+    answer = fallback_for_name(
+        font_name=font_name,
+        game_package=game_package,
+        reason=missing_reason or '; '.join(resolution.reasons),
+    )
+    return None if answer is None else answer.path
 
 
 def _default_font_path() -> Path:
@@ -433,18 +571,50 @@ def _default_font_path() -> Path:
     )
 
 
+# The fonts whose system font could not load (SysFont raised), per engine context: the font
+# system's prefix and the settings' key (``'pygame_' + FontSettings.cache_key``). Such a font is
+# drawn from the ``vera`` file, which a game's catalog may override, so it is made and keyed as a
+# font of that file (font_source_file); remembered so SysFont is not asked again on every call.
+# A failed system font is remembered for the life of the context (SysFont is never asked again).
+SYSTEM_FONT_FALLBACKS_SLOT: ContextSlot[set[str]] = ContextSlot(
+    name='glitchygames.fonts.font_manager.system_font_fallbacks', factory=set
+)
+
+
+def font_source_file(*, prefix: str, settings: FontSettings) -> Path | None:
+    """Return the file a font of these settings is made from in this engine context and game.
+
+    Args:
+        prefix: The font system's prefix (``''`` or ``'pygame_'``).
+        settings: The font's settings.
+
+    Returns:
+        The file the name resolves to (``bundled_font_path``); for a system font whose load
+        failed here, the ``vera`` file drawn in its place; None for a system font (pygame finds
+        its file).
+
+    """
+    font_path = bundled_font_path(font_name=settings.name, game_package=settings.game_package)
+    if font_path is not None:
+        return font_path
+    fallbacks = current_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
+    return _default_font_path() if f'{prefix}{settings.cache_key}' in fallbacks else None
+
+
 def font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | None) -> str:
     """Return the key of a font in ``FontManager._font_cache``.
 
-    The cache is process-wide and a game's catalog can change which file a name means, so a font
-    resolved to a file is keyed on that file's path as well as its settings: two games (or two
-    engine contexts, each resolving a name afresh) never share a font of different files. A name
-    that resolved to no file (a system font) keeps its settings-only key.
+    The cache is process-wide and a game's catalog can change which file a name means, so every
+    font made from a file is keyed on that file's path as well as its settings, whichever way the
+    file was chosen (a catalog name, or the ``vera`` file drawn for a system font that could not
+    load: ``font_source_file``): two games (or two engine contexts, each resolving a name afresh)
+    never share a font of different files. Only a font pygame found by name (a system font, one
+    file for the whole process) keeps its settings-only key.
 
     Args:
         prefix: The font system's prefix (``''``, ``'pygame_'`` or ``'text_<system>_'``).
         settings: The font's settings.
-        font_path: The file the name resolved to, or None.
+        font_path: The file the font was made from, or None for a system font.
 
     Returns:
         The key.
@@ -796,6 +966,55 @@ def bundled_font(*, bold: bool, size: int, relative: bool = False) -> TextFont:
         font_config['font_bold'] = False
         font_config['font_italic'] = False
     return FontManager.text_font(font_config=font_config)
+
+
+def screen_font(*, bold: bool, size: int) -> TextFont:
+    """Return the font the engine's own screens draw the running game's text in.
+
+    The game names it once, ``Scene.SCREEN_FONT`` on the class it gives the engine (a catalog
+    id, declared like ``FONTS``). None, the default (or no engine, or no game), is the engine's
+    current font: ``bundled_font(bold=bold, size=size, relative=True)``, so a game naming none
+    draws exactly as before. A named face is drawn as it is (never emboldened for ``bold``; the
+    player's --font-bold still reaches it, as it reaches any catalog face), at ``size`` scaled by
+    --font-size; a pixel face's size is then rounded to the nearest multiple of its grid (ties
+    up), never under one cell, so its glyphs stay whole pixels at about the size the screen meant
+    (the owner, 2026-12-07: rounding down only shrank the text). Used by the pause screen's message
+    (``ui/message_screen.py``) and the game-over screen's lines (``CenteredLineSprite``).
+
+    Args:
+        bold: Whether the engine's font is asked for bold (the engine's own face only).
+        size: The size at the default --font-size.
+
+    Returns:
+        The font (the engine's cached one for its configuration).
+
+    """
+    game = current_game_class()
+    font_id = None if game is None else game.SCREEN_FONT
+    if font_id is None:
+        return bundled_font(bold=bold, size=size, relative=True)
+    font_size = relative_font_size(size=size)
+    grid = face_grid(font_id=font_id)
+    if grid is not None:
+        font_size = max(grid, (font_size + grid // 2) // grid * grid)
+    return FontManager.text_font(font_config={'font_name': font_id, 'font_size': font_size})
+
+
+def face_grid(*, font_id: str) -> int | None:
+    """Return a catalog face's pixel grid, looked up as the running game resolves its fonts.
+
+    Args:
+        font_id: The face's catalog id (any case).
+
+    Returns:
+        The grid of a pixel face, or None for a face without one or an id no catalog holds.
+
+    """
+    wanted = font_id.lower()
+    for _catalog, entry in catalog_faces(game_package=current_game_package()):
+        if entry.id == wanted:
+            return entry.grid
+    return None
 
 
 def relative_font_size(*, size: int) -> int:
@@ -1247,11 +1466,39 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         return parser
 
+    @classmethod
+    def font(cls, font_config: dict[str, Any] | None = None) -> GameFont:
+        """Return a font object (pygame.freetype; see ``_freetype_font_and_file``).
+
+        Args:
+            font_config (dict | None): The font configuration.
+
+        Returns:
+            GameFont
+
+        """
+        return cls._freetype_font_and_file(font_config=font_config)[0]
+
+    @classmethod
+    def pygame_font(cls, font_config: dict[str, Any] | None = None) -> GameFont:
+        """Return a regular pygame font object for compatibility with UI components.
+
+        Args:
+            font_config (dict | None): The font configuration.
+
+        Returns:
+            GameFont: A regular pygame font object.
+
+        """
+        return cls._pygame_font_and_file(font_config=font_config)[0]
+
     # PyInstaller-compiled games fall back to the bundled Vera.ttf font
     # since system font paths are not available in frozen environments.
     @classmethod
-    def font(cls, font_config: dict[str, Any] | None = None) -> GameFont:
-        """Return a font object.
+    def _freetype_font_and_file(
+        cls, *, font_config: dict[str, Any] | None
+    ) -> tuple[GameFont, Path | None]:
+        """Return a pygame.freetype font object, and the file it is keyed on.
 
         If the font requested can't be found then bitstream_vera will be loaded instead.
 
@@ -1265,32 +1512,23 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             font_config (dict | None): The font configuration.
 
         Returns:
-            GameFont
+            The font, and its file (``_cached_font_and_file``).
 
         """
         settings = cls.font_settings(font_config)
-        font_path = bundled_font_path(font_name=settings.name)
-        cache_key = font_cache_key(prefix='', settings=settings, font_path=font_path)
 
-        # Check cache first
-        if cache_key in FontManager._font_cache:
-            return FontManager._font_cache[cache_key]
+        def from_file(font_path: Path) -> GameFont:
+            return cast('GameFont', _styled_freetype_font(font_path=font_path, settings=settings))
 
-        log.info('Loading Font: %s', settings.name)
-        log.info('Font Size: %s', settings.size)
-
-        # A bundled font loads from its file: no system font scan (BUGS.md #156).
-        if font_path is not None:
-            loaded_font: GameFont = cast(
-                'GameFont', _styled_freetype_font(font_path=font_path, settings=settings)
-            )
-            FontManager._font_cache[cache_key] = loaded_font
-            return loaded_font
-
-        try:
+        def system_font() -> GameFont:
             # SysFont picks a bold or italic face when the system has one and asks the
-            # constructor to embolden or slant only when it has none
-            loaded_font = cast(
+            # constructor to embolden or slant only when it has none.
+            # BUG: pygame's documentation claims that passing None as the font name will load
+            # the default font, but this raises TypeError ("not a file object") in
+            # PyInstaller-packaged games, where SysFont does not work: _cached_font_and_file
+            # then draws the bundled Vera.ttf at the size asked (BUNDLED_FONT_DIRECTORY says
+            # where bitmappy.spec bundles it).
+            return cast(
                 'GameFont',
                 pygame.freetype.SysFont(
                     name=settings.name,
@@ -1300,61 +1538,39 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
                     constructor=_freetype_font_constructor(settings=settings),
                 ),
             )
-        except TypeError, FileNotFoundError:
-            # Note: Not sure why but pygame.freetype.SysFont doesn't
-            # seem to work with pyinstaller packaged games.
-            log.info('Loading Font: Built-In')
 
-            # BUG: pygame's documentation claims that passing None as the font name
-            # will load the default font, but this raises TypeError ("not a file object")
-            # in PyInstaller-packaged games. Load the bundled Vera.ttf instead.
-            # (BUNDLED_FONT_DIRECTORY says where bitmappy.spec bundles it.) The fallback keeps
-            # the requested size (it used to load at 12 whatever was asked for).
-            loaded_font = cast(
-                'GameFont',
-                _styled_freetype_font(
-                    font_path=_default_font_path(),
-                    settings=settings,
-                ),
-            )
-
-        # Cache the result
-        FontManager._font_cache[cache_key] = loaded_font
-        return loaded_font
+        return cls._cached_font_and_file(
+            prefix='', settings=settings, from_file=from_file, system_font=system_font
+        )
 
     @classmethod
-    def pygame_font(cls, font_config: dict[str, Any] | None = None) -> GameFont:
-        """Return a regular pygame font object for compatibility with UI components.
+    def _pygame_font_and_file(
+        cls, *, font_config: dict[str, Any] | None
+    ) -> tuple[GameFont, Path | None]:
+        """Return a pygame.font font object, and the file it is keyed on.
 
         Args:
             font_config (dict | None): The font configuration.
 
         Returns:
-            GameFont: A regular pygame font object.
+            The font, and its file (``_cached_font_and_file``).
 
         """
         settings = cls.font_settings(font_config)
-        font_path = bundled_font_path(font_name=settings.name)
-        cache_key = font_cache_key(prefix='pygame_', settings=settings, font_path=font_path)
 
-        # Check cache first
-        if cache_key in FontManager._font_cache:
-            return FontManager._font_cache[cache_key]
-
-        # A bundled font loads from its file: no system font scan (BUGS.md #156).
-        if font_path is not None:
+        def from_file(font_path: Path) -> GameFont:
             pygame_font = pygame.font.Font(font_path, settings.pygame_font_size)
             pygame_font.set_bold(settings.bold)
             pygame_font.set_italic(settings.italic)
             FontManager.PYGAME_FONT_FILES[pygame_font] = font_path
-            loaded_font: GameFont = cast('GameFont', pygame_font)
-            FontManager._font_cache[cache_key] = loaded_font
-            return loaded_font
+            return cast('GameFont', pygame_font)
 
-        try:
+        def system_font() -> GameFont:
             # SysFont picks a bold or italic face when the system has one, and emboldens or
-            # slants the font itself when it has none
-            loaded_font = cast(
+            # slants the font itself when it has none. When it fails, _cached_font_and_file
+            # draws the bundled Vera, as the freetype path does (pygame's own default font,
+            # freesansbold, would be a different face from every other text)
+            return cast(
                 'GameFont',
                 pygame.font.SysFont(
                     settings.name,
@@ -1363,19 +1579,62 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
                     italic=settings.italic,
                 ),
             )
-        except TypeError, FileNotFoundError:
-            # Fall back to the bundled Vera, as the freetype path does (pygame's own default font,
-            # freesansbold, would be a different face from every other text)
-            fallback_path = _default_font_path()
-            fallback_font = pygame.font.Font(fallback_path, settings.pygame_font_size)
-            fallback_font.set_bold(settings.bold)
-            fallback_font.set_italic(settings.italic)
-            FontManager.PYGAME_FONT_FILES[fallback_font] = fallback_path
-            loaded_font = cast('GameFont', fallback_font)
 
-        # Cache the result
-        FontManager._font_cache[cache_key] = loaded_font
-        return loaded_font
+        return cls._cached_font_and_file(
+            prefix='pygame_', settings=settings, from_file=from_file, system_font=system_font
+        )
+
+    @classmethod
+    def _cached_font_and_file(
+        cls,
+        *,
+        prefix: str,
+        settings: FontSettings,
+        from_file: Callable[[Path], GameFont],
+        system_font: Callable[[], GameFont],
+    ) -> tuple[GameFont, Path | None]:
+        """Return the cached font of a font system and settings, made on first use, and its file.
+
+        The one path of ``font`` and ``pygame_font``: the font is made from the file
+        ``font_source_file`` gives and cached under that file (``font_cache_key``). A system
+        font (no file) is asked of pygame; when that fails, this context remembers the failure
+        (``SYSTEM_FONT_FALLBACKS_SLOT``) and the font is made, and keyed, as one of the ``vera``
+        file this game resolves, never under the system font's settings-only key.
+
+        Args:
+            prefix: The font system's prefix (``''`` or ``'pygame_'``).
+            settings: The font's settings.
+            from_file: Makes the font from a file.
+            system_font: Asks pygame for the system font of the settings' name.
+
+        Returns:
+            The font, and the file it is keyed on (None for a system font pygame found).
+
+        """
+        font_path = font_source_file(prefix=prefix, settings=settings)
+        cache_key = font_cache_key(prefix=prefix, settings=settings, font_path=font_path)
+        if cache_key in cls._font_cache:
+            return cls._font_cache[cache_key], font_path
+
+        log.info('Loading Font: %s', settings.name)
+        log.info('Font Size: %s', settings.size)
+
+        # A bundled font loads from its file: no system font scan (BUGS.md #156).
+        if font_path is not None:
+            loaded_font = from_file(font_path)
+        else:
+            try:
+                loaded_font = system_font()
+            except TypeError, FileNotFoundError:
+                log.info('Loading Font: Built-In')
+                fallbacks = current_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
+                fallbacks.add(f'{prefix}{settings.cache_key}')
+                # font_source_file now gives the vera file: made and keyed as that file's font
+                return cls._cached_font_and_file(
+                    prefix=prefix, settings=settings, from_file=from_file, system_font=system_font
+                )
+        cls._font_cache[cache_key] = loaded_font
+        return loaded_font, font_path
 
     @classmethod
     def text_font(cls, *, font_config: dict[str, Any]) -> TextFont:
@@ -1383,34 +1642,49 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
 
         ``--font-system auto`` gives pygame.font (these sites' own renderer), ``pygame`` the same
         padded to a shared baseline, ``freetype`` pygame.freetype's render (see ``TextFont``).
+        The TextFont is keyed on the file of the font it draws with, as that font was made
+        (``_font_and_file``: a system font that failed drew this game's ``vera`` file, and a
+        freetype font that failed is drawn with pygame.font). A call looks up the key of the
+        file it expects first (``font_source_file`` of the font system: one resolution, the
+        per-frame path) and builds only on a miss, storing under the made font's key; a font
+        whose made file differs from the expected one is rebuilt from its cached fonts each call,
+        never served another file's TextFont.
 
         Args:
             font_config: The font configuration.
 
         Returns:
-            The font, one per configuration and font system.
+            The font, one per configuration, font system and file.
 
         """
         settings = cls.font_settings(font_config)
         font_system = _font_options().get('font_system', FONT_SYSTEM_AUTO)
-        cache_key = font_cache_key(
-            prefix=f'text_{font_system}_',
+        uses_freetype = font_system == FONT_SYSTEM_FREETYPE
+        prefix = f'text_{font_system}_'
+        expected_key = font_cache_key(
+            prefix=prefix,
             settings=settings,
-            font_path=bundled_font_path(font_name=settings.name),
+            font_path=font_source_file(
+                prefix='' if uses_freetype else 'pygame_', settings=settings
+            ),
         )
-        if cache_key not in cls._font_cache:
-            pygame_font = cast('pygame.font.Font', cls.pygame_font(font_config=font_config))
-            if font_system == FONT_SYSTEM_FREETYPE:
-                text_font = TextFont(
-                    font=cls.get_font(font_system='freetype', font_config=font_config),
-                    metrics_font=pygame_font,
-                )
-            else:
-                text_font = TextFont(
-                    font=cast('GameFont', pygame_font), padded=font_system == 'pygame'
-                )
-            cls._font_cache[cache_key] = cast('GameFont', text_font)
-        return cast('TextFont', cls._font_cache[cache_key])
+        if expected_key in cls._font_cache:
+            return cast('TextFont', cls._font_cache[expected_key])
+
+        pygame_font, pygame_file = cls._pygame_font_and_file(font_config=font_config)
+        if uses_freetype:
+            drawing_font, drawing_file = cls._font_and_file(
+                use_freetype=True, font_config=font_config
+            )
+            text_font = TextFont(
+                font=drawing_font, metrics_font=cast('pygame.font.Font', pygame_font)
+            )
+        else:
+            drawing_file = pygame_file
+            text_font = TextFont(font=pygame_font, padded=font_system == 'pygame')
+        made_key = font_cache_key(prefix=prefix, settings=settings, font_path=drawing_file)
+        # Another call may have made it under this key already (its expected file differed)
+        return cast('TextFont', cls._font_cache.setdefault(made_key, cast('GameFont', text_font)))
 
     @classmethod
     def antialias(cls) -> bool:
@@ -1434,6 +1708,8 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         context's font options). A name or size the configuration leaves out gets
         DEFAULT_FONT_NAME or DEFAULT_FONT_SIZE; a style option it leaves out gets the engine's
         option, then FONT_STYLE_DEFAULTS, so --font-bold and the rest reach every font.
+        ``game_package`` names the package whose font catalog the name is looked up in first (a
+        game's own code naming its catalog); left out, it is the running game's.
 
         Args:
             font_config: The font configuration.
@@ -1459,6 +1735,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             italic=bool(option('font_italic', default=FONT_STYLE_DEFAULTS['font_italic'])),
             antialias=bool(option('font_antialias', default=FONT_STYLE_DEFAULTS['font_antialias'])),
             dpi=int(option('font_dpi', default=FONT_STYLE_DEFAULTS['font_dpi'])),
+            game_package=source.get('game_package'),
         )
 
     @classmethod
@@ -1483,15 +1760,29 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         else:
             use_freetype = font_system != FONT_SYSTEM_PYGAME
 
+        return cls._font_and_file(use_freetype=use_freetype, font_config=font_config)[0]
+
+    @classmethod
+    def _font_and_file(
+        cls, *, use_freetype: bool, font_config: dict[str, Any] | None
+    ) -> tuple[GameFont, Path | None]:
+        """Return a font of a font system, pygame.font when freetype fails, and its file.
+
+        Args:
+            use_freetype: Try pygame.freetype first (else pygame.font only).
+            font_config: The font configuration.
+
+        Returns:
+            The font, and the file it is keyed on (``_cached_font_and_file``).
+
+        """
         # Try freetype first, fall back to pygame if it fails
         if use_freetype:
             try:
-                return cls.font(font_config)
+                return cls._freetype_font_and_file(font_config=font_config)
             except (TypeError, FileNotFoundError, OSError) as e:
                 log.info('Freetype font failed, falling back to pygame: %s', e)
-                return cls.pygame_font(font_config)
-        else:
-            return cls.pygame_font(font_config)
+        return cls._pygame_font_and_file(font_config=font_config)
 
     @classmethod
     def set_font_system(cls, font_system: Literal['auto', 'pygame', 'freetype']) -> None:

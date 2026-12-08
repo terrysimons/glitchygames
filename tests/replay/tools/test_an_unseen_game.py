@@ -46,7 +46,11 @@ from glitchygames.audio.disk_cache import (
     sounds_directory,
 )
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
+from glitchygames.fonts.catalog import engine_catalog
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path, ensure_cached
 from glitchygames.logical_names import LAYERS, MEMBER_LAYERS
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.recording_metrics import LedgerOrigin, LedgerRow, ledger_text, read_ledger_file
@@ -1155,6 +1159,88 @@ def check_listening_instruments(world: World, run: Run) -> None:
     assert all(str(path) in run.output for path in files), run.output
 
 
+# The font-cache-* tools' cache root: beside the project, as the sound cache's is. The stand-in
+# declares no fonts, so its faces are its --font-name's, Vera (a catalog id)
+FONT_CACHE_FOLDER = 'font-cache'
+
+
+def font_cache_root(world: World) -> Path:
+    """The cache root the font-cache-* tools' children use.
+
+    Returns:
+        The root.
+    """
+    return world.project.parent / FONT_CACHE_FOLDER
+
+
+def font_cache_environment(world: World) -> dict[str, str]:
+    """The children's font cache root (the harness empties it: no disk cache).
+
+    Returns:
+        The variable.
+    """
+    return {FONT_CACHE_ROOT_VARIABLE: str(font_cache_root(world))}
+
+
+def cached_vera(world: World) -> Path:
+    """Where Vera's file is cached in the children's font cache root.
+
+    Returns:
+        The path.
+    """
+    catalog = engine_catalog()
+    entry = required(catalog.entry(font_id='vera'), what='Vera')
+    return cached_font_path(root=font_cache_root(world), entry=entry, file=entry.files[0])
+
+
+def cache_vera(world: World) -> None:
+    """Copy Vera's bundled file into the children's font cache root, as a lookup would."""
+    catalog = engine_catalog()
+    entry = required(catalog.entry(font_id='vera'), what='Vera')
+    ensure_cached(catalog=catalog, entry=entry, file=entry.files[0], root=font_cache_root(world))
+
+
+def cache_a_damaged_vera(world: World) -> None:
+    """Vera is cached, then damaged."""
+    cache_vera(world)
+    cached_vera(world).write_bytes(b'not a font')
+
+
+def check_font_cache_list(world: World, run: Run) -> None:
+    """Vera's cached file is listed, then the total."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    assert f'vera ttf: {cached_vera(world)} (' in run.output, run.output
+    assert 'total: 1 font files and 0 license artifacts' in run.output, run.output
+
+
+def check_font_cache_verify(world: World, run: Run) -> None:
+    """The damaged file is named, kept, and the exit code says so (through a child too)."""
+    assert run.status == ExitCode.UNUSABLE_INPUT, run.output + run.errors
+    assert f'{cached_vera(world)}: ' in run.output, run.output
+    assert 'checked 1 font cache files: 1 damaged' in run.output, run.output
+    assert cached_vera(world).exists()
+
+
+def check_font_cache_clear(world: World, run: Run) -> None:
+    """Vera goes: the project's one game is the stand-in itself, never asked to keep its own."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    assert 'removed 1 font cache files' in run.output, run.output
+    assert not cached_vera(world).exists()
+
+
+def check_font_cache_fill(world: World, run: Run) -> None:
+    """The children inherit the harness's downloads ``never``: refused before anything starts."""
+    assert run.status == ExitCode.OPTIONS_REFUSED, run.output + run.errors
+    assert f'{FONT_DOWNLOADS_VARIABLE} is never' in run.output + run.errors
+    assert not font_cache_root(world).exists()
+
+
+def check_font_credits(world: World, run: Run) -> None:
+    """No face asked about wants a credit shown, and the tool says how many it asked."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    assert 'faces need a credit shown to players' in run.output, run.output
+
+
 SCENARIOS = (
     Scenario(
         name='record-trace',
@@ -1361,6 +1447,65 @@ SCENARIOS = (
         check=check_sound_cache_fill,
         unnamed_game_starts=True,
         environment=sound_cache_environment,
+    ),
+    Scenario(
+        name='font-cache-list',
+        tool='font-cache-list',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_font_cache_list,
+        prepare=cache_vera,
+        unnamed_game_starts=False,
+        environment=font_cache_environment,
+    ),
+    Scenario(
+        name='font-cache-verify',
+        tool='font-cache-verify',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_font_cache_verify,
+        prepare=cache_a_damaged_vera,
+        unnamed_game_starts=False,
+        environment=font_cache_environment,
+    ),
+    Scenario(
+        name='font-cache-clear',
+        tool='font-cache-clear',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_font_cache_clear,
+        prepare=cache_vera,
+        unnamed_game_starts=False,
+        environment=font_cache_environment,
+    ),
+    Scenario(
+        name='font-cache-fill',
+        tool='font-cache-fill',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_font_cache_fill,
+        # Refused before any game is looked up or started
+        command_starts=frozenset(),
+        unnamed_game_starts=False,
+        environment=font_cache_environment,
+    ),
+    Scenario(
+        name='font-credits',
+        tool='font-credits',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_font_credits,
+        unnamed_game_starts=False,
     ),
     Scenario(
         name='listening-pipes',

@@ -1,26 +1,48 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
+import hashlib
 import shutil
+from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 import pygame
 import pygame.freetype
 import pytest
+import tomlkit
 from pydantic import ValidationError
 
+from glitchygames.checks import required
 from glitchygames.fonts.catalog import (
+    CORE_FACE_IDS,
+    CORE_FAMILY_COUNT,
     ENGINE_CATALOG_PATH,
     FontCatalog,
     FontEntry,
+    FontFile,
+    GithubZipSource,
+    LicenseArtifact,
+    download_bytes,
+    download_url,
     engine_catalog,
     load_catalog,
 )
-from glitchygames.fonts.font_licenses import license_problems
+from glitchygames.fonts.fallback import CORE_FACE_FOR_ROLE
+from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
+from glitchygames.fonts.font_licenses import (
+    COPYRIGHT_LINE,
+    LICENSE_REQUIREMENTS,
+    fetched_artifact_path,
+    license_problems,
+    missing_artifacts,
+    store_artifact,
+)
 from glitchygames.fonts.scripts import covered_scripts
 from tests.fonts.catalog_checks import file_problems
+from tests.fonts.font_fixtures import fixture_catalog
 
 if TYPE_CHECKING:
-    from pathlib import Path
+    from pytest_mock import MockerFixture
 
 VALID_SHA256 = 'a' * 64
 
@@ -41,6 +63,8 @@ def _catalog_text(
 [[font]]
 id = "{font_id}"
 family = "Sample"
+designer = "Sample Designer"
+description = "A sample face for the catalog tests."
 weight = 400
 italic = false
 kinds = {kinds}
@@ -272,6 +296,174 @@ def test_a_duplicate_id_fails_to_load_naming_the_id(tmp_path: Path):
         load_catalog(path=path)
 
 
+ZIP_SOURCE_LINES = """kind = "github-zip"
+repository = "owner/name"
+tag = "v1.2"
+asset = "Fonts.zip"
+member = "fonts/Sample.ttf"
+asset_sha256 = "{asset_sha256}"
+asset_bytes = 5000"""
+
+
+def _zip_catalog_text(*, remove_line: str = '', asset_sha256: str = VALID_SHA256) -> str:
+    """Build a one-entry catalog whose only source is a github-zip source.
+
+    Returns:
+        str: The catalog text.
+    """
+    zip_lines = ZIP_SOURCE_LINES.format(asset_sha256=asset_sha256)
+    if remove_line:
+        zip_lines = '\n'.join(
+            line for line in zip_lines.splitlines() if not line.startswith(remove_line)
+        )
+    return _catalog_text().replace('kind = "bundled"\npath = "Sample.ttf"', zip_lines)
+
+
+def _only_file(*, catalog: FontCatalog) -> FontFile:
+    return catalog.fonts[0].files[0]
+
+
+def test_a_github_zip_source_loads(tmp_path: Path):
+    """A zip source loads with every one of its fields."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+
+    source = _only_file(catalog=catalog).sources[0]
+    assert isinstance(source, GithubZipSource)
+    assert (source.member, source.asset_bytes, source.asset_sha256) == (
+        'fonts/Sample.ttf',
+        5000,
+        VALID_SHA256,
+    )
+
+
+def test_a_github_zip_source_without_a_member_fails_to_load(tmp_path: Path):
+    """A zip source must say which member of the archive is the font."""
+    path = _write(directory=tmp_path, text=_zip_catalog_text(remove_line='member'))
+
+    with pytest.raises(ValidationError, match='member'):
+        load_catalog(path=path)
+
+
+def test_a_github_zip_source_with_a_short_asset_sha256_fails_to_load(tmp_path: Path):
+    """The archive's checksum is 64 lowercase hex characters like a file's."""
+    path = _write(directory=tmp_path, text=_zip_catalog_text(asset_sha256='abc123'))
+
+    with pytest.raises(ValidationError, match='asset_sha256'):
+        load_catalog(path=path)
+
+
+def _source_catalog(*, tmp_path: Path, source_lines: str) -> FontFile:
+    text = _catalog_text().replace('kind = "bundled"\npath = "Sample.ttf"', source_lines)
+    return _only_file(catalog=load_catalog(path=_write(directory=tmp_path, text=text)))
+
+
+def test_fontsource_download_url_is_the_versioned_jsdelivr_url(tmp_path: Path):
+    """A Fontsource file is fetched from the versioned jsDelivr path with the file's format."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines=(
+            'kind = "fontsource"\nfont_id = "noto-sans"\nversion = "5.0.1"\n'
+            'subset = "latin"\nweight = 400\nstyle = "normal"'
+        ),
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://cdn.jsdelivr.net/fontsource/fonts/noto-sans@5.0.1/latin-400-normal.ttf'
+    )
+
+
+def test_github_download_url_is_the_release_asset_url(tmp_path: Path):
+    """A GitHub release file is the release's asset."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines='kind = "github"\nrepository = "owner/name"\ntag = "v1"\nasset = "A.ttf"',
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://github.com/owner/name/releases/download/v1/A.ttf'
+    )
+
+
+def test_github_zip_download_url_is_the_archive_asset_url(tmp_path: Path):
+    """A zip source downloads the archive, not the member."""
+    file = _only_file(
+        catalog=load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+    )
+
+    assert download_url(source=file.sources[0], file_format=file.format) == (
+        'https://github.com/owner/name/releases/download/v1.2/Fonts.zip'
+    )
+
+
+def test_download_url_refuses_a_bundled_source(tmp_path: Path):
+    """A bundled file has nothing to download."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+    file = _only_file(catalog=catalog)
+
+    with pytest.raises(ValueError, match='bundled'):
+        download_url(source=file.sources[0], file_format=file.format)
+
+
+def test_every_download_url_is_https(tmp_path: Path):
+    """Invariant: no remote source kind yields a URL that is not https."""
+    remote_lines = (
+        (
+            'kind = "fontsource"\nfont_id = "x"\nversion = "1"\nsubset = "latin"\n'
+            'weight = 700\nstyle = "italic"'
+        ),
+        'kind = "github"\nrepository = "o/n"\ntag = "t"\nasset = "a.ttf"',
+        ZIP_SOURCE_LINES.format(asset_sha256=VALID_SHA256),
+    )
+    for source_lines in remote_lines:
+        file = _source_catalog(tmp_path=tmp_path, source_lines=source_lines)
+        assert download_url(source=file.sources[0], file_format=file.format).startswith('https://')
+
+
+def test_download_bytes_counts_the_archive_for_a_zip_source(tmp_path: Path):
+    """A zip source downloads the whole archive, so its size is the archive's."""
+    file = _only_file(
+        catalog=load_catalog(path=_write(directory=tmp_path, text=_zip_catalog_text()))
+    )
+
+    assert download_bytes(source=file.sources[0], file=file) == 5000
+
+
+def test_download_bytes_counts_the_file_for_a_direct_source(tmp_path: Path):
+    """Any other source downloads the font file itself."""
+    file = _source_catalog(
+        tmp_path=tmp_path,
+        source_lines='kind = "github"\nrepository = "o/n"\ntag = "t"\nasset = "a.ttf"',
+    )
+
+    assert download_bytes(source=file.sources[0], file=file) == file.bytes == 10
+
+
+def test_a_fetch_only_entry_with_only_remote_sources_loads(tmp_path: Path):
+    """A face we may not redistribute loads when every source is remote."""
+    text = _zip_catalog_text().replace(
+        'scripts = ["Latn"]', 'scripts = ["Latn"]\nfetch_only = true'
+    )
+
+    catalog = load_catalog(path=_write(directory=tmp_path, text=text))
+
+    assert catalog.fonts[0].fetch_only is True
+
+
+def test_an_entry_is_not_fetch_only_by_default(tmp_path: Path):
+    """Fetch-only is opt-in."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+
+    assert catalog.fonts[0].fetch_only is False
+
+
+def test_a_fetch_only_entry_with_a_bundled_source_is_refused(tmp_path: Path):
+    """A face our license forbids redistributing must not be bundled."""
+    text = _catalog_text(extra_font_line='fetch_only = true')
+
+    with pytest.raises(ValidationError, match='fetch_only'):
+        load_catalog(path=_write(directory=tmp_path, text=text))
+
+
 def _checked_file_count(*, catalog: FontCatalog) -> int:
     """Count the bundled files whose hash and size the checks above compare.
 
@@ -363,9 +555,14 @@ def test_bundled_files_match_their_catalog_rows(entry: FontEntry):
     assert file_problems(catalog=engine_catalog(), entry=entry) == []
 
 
-@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+@pytest.mark.parametrize(
+    'entry', _bundled_entries(catalog=engine_catalog()), ids=lambda entry: entry.id
+)
 def test_faces_cover_the_scripts_they_declare(entry: FontEntry):
-    """Each face has every character of every script its entry declares."""
+    """Each bundled face has every character of every script its entry declares.
+
+    A remote-only face is measured when the catalog tool adds it.
+    """
     assert _missing_scripts(catalog=engine_catalog(), entry=entry) == frozenset()
 
 
@@ -532,3 +729,587 @@ def test_an_entry_without_scripts_is_reported_as_vacuous(tmp_path: Path):
 
     assert len(problems) == 1
     assert 'declares no script' in problems[0]
+
+
+# License artifacts (decision 9): what a license requires beyond its text.
+
+SAMPLE_LICENSE_TEXT = 'Copyright 2020 The Sample Authors\nThe license body.\n'
+ARTIFACT_KINDS = ('license-text', 'copyright', 'attribution', 'notice', 'authors', 'fontlog')
+
+
+def _artifact_lines(*, kind: str, origin: str, content: str, shown: bool = False) -> str:
+    """Build one ``[[font.required_artifacts]]`` table for the given content.
+
+    Returns:
+        str: The TOML text.
+    """
+    data = content.encode('utf-8')
+    return (
+        '[[font.required_artifacts]]\n'
+        f'kind = "{kind}"\norigin = "{origin}"\n'
+        f'sha256 = "{hashlib.sha256(data).hexdigest()}"\nbytes = {len(data)}\n'
+        f'shown_to_players = {"true" if shown else "false"}\n\n'
+    )
+
+
+def _artifact_catalog(
+    *,
+    directory: Path,
+    spdx: str = 'OFL-1.1',
+    kinds: tuple[str, ...] = ('license-text', 'copyright'),
+    content: str = SAMPLE_LICENSE_TEXT,
+    shown: bool = False,
+) -> FontCatalog:
+    """Write LICENSE.txt and a one-entry catalog recording one committed artifact per kind.
+
+    Returns:
+        FontCatalog: The catalog, whose artifacts all name LICENSE.txt.
+    """
+    (directory / 'LICENSE.txt').write_text(content, encoding='utf-8')
+    artifacts = ''.join(
+        _artifact_lines(kind=kind, origin='LICENSE.txt', content=content, shown=shown)
+        for kind in kinds
+    )
+    text = _catalog_text().replace('spdx = "OFL-1.1"', f'spdx = "{spdx}"')
+    text = text.replace('[[font.files]]', artifacts + '[[font.files]]', 1)
+    return load_catalog(path=_write(directory=directory, text=text))
+
+
+def _artifact_data(**overrides: object) -> dict[str, object]:
+    data: dict[str, object] = {
+        'kind': 'license-text',
+        'origin': 'OFL.txt',
+        'sha256': VALID_SHA256,
+        'bytes': 10,
+    }
+    data.update(overrides)
+    return data
+
+
+def test_a_license_artifact_loads_with_shown_to_players_off_by_default():
+    """The credit is not shown to players unless the entry says so."""
+    artifact = LicenseArtifact.model_validate(_artifact_data())
+
+    assert artifact.shown_to_players is False
+
+
+@pytest.mark.parametrize(
+    'overrides',
+    [
+        {'kind': 'readme'},
+        {'sha256': 'ABC'},
+        {'bytes': 0},
+        {'origin': '/etc/passwd'},
+        {'origin': '../outside/OFL.txt'},
+        {'origin': 'http://example.test/OFL.txt'},
+        {'surprise': 1},
+    ],
+)
+def test_a_malformed_license_artifact_fails_to_load(overrides: dict[str, object]):
+    """Planted defect: an unknown kind, bad hash, empty size, unsafe origin or extra field."""
+    with pytest.raises(ValidationError):
+        LicenseArtifact.model_validate(_artifact_data(**overrides))
+
+
+def test_a_license_artifact_is_frozen():
+    """An artifact row cannot be changed after loading."""
+    artifact = LicenseArtifact.model_validate(_artifact_data())
+
+    assert hash(artifact) == hash(LicenseArtifact.model_validate(_artifact_data()))
+
+
+def test_an_entry_without_required_artifacts_loads_with_none(tmp_path: Path):
+    """The field is optional in the schema; the license check is what demands the text."""
+    catalog = load_catalog(path=_write(directory=tmp_path, text=_catalog_text()))
+
+    assert catalog.fonts[0].required_artifacts == ()
+
+
+def test_the_license_requirements_table_is_the_owners_minimum_and_read_only():
+    """OFL needs text and copyright, CC-BY text and attribution, CC0 the text; no writes."""
+    assert LICENSE_REQUIREMENTS['OFL-1.1'] == ('license-text', 'copyright')
+    assert LICENSE_REQUIREMENTS['CC-BY-4.0'] == ('license-text', 'attribution')
+    assert LICENSE_REQUIREMENTS['CC0-1.0'] == ('license-text',)
+    assert LICENSE_REQUIREMENTS['Apache-2.0'] == ('license-text',)
+    assert isinstance(LICENSE_REQUIREMENTS, MappingProxyType)
+
+
+def test_every_requirement_names_a_known_artifact_kind():
+    """Invariant: the table only ever asks for the six kinds."""
+    for spdx, kinds in LICENSE_REQUIREMENTS.items():
+        assert 'license-text' in kinds, spdx
+        assert set(kinds) <= set(ARTIFACT_KINDS), spdx
+
+
+def test_an_entry_with_all_its_artifacts_has_no_license_problems(tmp_path: Path):
+    """The helper's well-formed OFL entry passes (the control for the planted defects)."""
+    catalog = _artifact_catalog(directory=tmp_path)
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+
+
+def test_an_ofl_entry_without_a_copyright_artifact_fails(tmp_path: Path):
+    """Planted defect: OFL requires the copyright notice."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('copyright' in problem for problem in problems)
+
+
+def test_an_entry_without_its_license_text_artifact_fails(tmp_path: Path):
+    """Planted defect: every entry records its license text as an artifact."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('copyright',))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('license-text' in problem for problem in problems)
+
+
+def test_a_cc_by_entry_without_attribution_fails(tmp_path: Path):
+    """Planted defect: CC-BY-4.0 requires an attribution line."""
+    catalog = _artifact_catalog(directory=tmp_path, spdx='CC-BY-4.0', kinds=('license-text',))
+    reviewed = catalog.fonts[0].model_copy(
+        update={'license': catalog.fonts[0].license.model_copy(update={'review': 'accepted'})}
+    )
+
+    problems = license_problems(entry=reviewed, catalog=catalog)
+
+    assert any('attribution' in problem for problem in problems)
+
+
+def test_a_cc_by_entry_with_attribution_passes(tmp_path: Path):
+    """The attribution artifact satisfies CC-BY-4.0."""
+    catalog = _artifact_catalog(
+        directory=tmp_path, spdx='CC-BY-4.0', kinds=('license-text', 'attribution'), shown=True
+    )
+    reviewed = catalog.fonts[0].model_copy(
+        update={'license': catalog.fonts[0].license.model_copy(update={'review': 'accepted'})}
+    )
+
+    assert license_problems(entry=reviewed, catalog=catalog) == []
+
+
+def test_a_cc0_entry_needs_only_its_license_text(tmp_path: Path):
+    """CC0-1.0 requires nothing beyond the text."""
+    catalog = _artifact_catalog(directory=tmp_path, spdx='CC0-1.0', kinds=('license-text',))
+
+    assert license_problems(entry=catalog.fonts[0], catalog=catalog) == []
+
+
+def test_one_changed_byte_in_a_committed_artifact_fails_offline(tmp_path: Path):
+    """Planted defect: a committed artifact edited after pinning fails; no network is used."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    (tmp_path / 'LICENSE.txt').write_text(
+        SAMPLE_LICENSE_TEXT.replace('2020', '2021'), encoding='utf-8'
+    )
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('hash' in problem for problem in problems)
+
+
+def test_a_missing_committed_artifact_fails(tmp_path: Path):
+    """Planted defect: a committed artifact that is not in the package is reported."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    (tmp_path / 'LICENSE.txt').unlink()
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('absent' in problem for problem in problems)
+
+
+def test_a_shown_credit_that_is_only_whitespace_fails(tmp_path: Path):
+    """Planted defect: an artifact shown to players whose text is blank is an empty credit."""
+    catalog = _artifact_catalog(
+        directory=tmp_path, kinds=('license-text',), content='  \n', shown=True
+    )
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('credit is empty' in problem for problem in problems)
+
+
+def test_a_copyright_artifact_without_a_copyright_line_fails(tmp_path: Path):
+    """Planted defect: a copyright artifact that holds no notice is a finding, not accepted."""
+    catalog = _artifact_catalog(directory=tmp_path, content='Only the license body.\n')
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('copyright line' in problem for problem in problems)
+
+
+def test_a_fetched_artifact_is_not_checked_by_the_offline_license_check(tmp_path: Path):
+    """A URL-origin artifact needs the cache: the offline check leaves it to missing_artifacts."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    entry = catalog.fonts[0]
+    fetched = LicenseArtifact.model_validate(
+        _artifact_data(kind='copyright', origin='https://example.test/COPYRIGHT.txt')
+    )
+    entry = entry.model_copy(update={'required_artifacts': (*entry.required_artifacts, fetched)})
+
+    assert license_problems(entry=entry, catalog=catalog) == []
+
+
+def _fetched_entry(*, root: Path, content: str | None) -> FontEntry:
+    """Build an entry whose license text is committed nowhere but fetched into ``root``.
+
+    Returns:
+        FontEntry: The entry; when ``content`` is given the artifact file exists in the cache.
+    """
+    data = SAMPLE_LICENSE_TEXT.encode('utf-8')
+    artifact = LicenseArtifact.model_validate(
+        _artifact_data(
+            origin='https://example.test/OFL.txt',
+            sha256=hashlib.sha256(data).hexdigest(),
+            bytes=len(data),
+        )
+    )
+    entry = load_catalog(path=_write(directory=root, text=_catalog_text())).fonts[0]
+    entry = entry.model_copy(update={'required_artifacts': (artifact,)})
+    if content is not None:
+        path = fetched_artifact_path(root=root, entry=entry, artifact=artifact)
+        path.parent.mkdir(parents=True)
+        path.write_text(content, encoding='utf-8')
+    return entry
+
+
+def test_a_fetched_artifact_is_filed_under_the_font_cache_root(tmp_path: Path):
+    """A fetched artifact lives at <root>/fonts/<id>/artifacts/, named by its hash and file."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    path = fetched_artifact_path(root=tmp_path, entry=entry, artifact=entry.required_artifacts[0])
+
+    assert path.parent == tmp_path / 'fonts' / 'sample' / 'artifacts'
+    assert path.name == f'{entry.required_artifacts[0].sha256[:16]}-OFL.txt'
+
+
+def test_missing_artifacts_reports_an_absent_fetched_artifact(tmp_path: Path):
+    """Planted defect: a fetched artifact never fetched is reported absent."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+
+    reasons = missing_artifacts(entry=entry, root=tmp_path)
+
+    assert len(reasons) == 1
+    assert 'absent' in reasons[0]
+
+
+def test_missing_artifacts_accepts_a_verified_fetched_artifact(tmp_path: Path):
+    """A fetched artifact whose bytes match its pinned hash is not reported."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT)
+
+    assert missing_artifacts(entry=entry, root=tmp_path) == ()
+
+
+def test_missing_artifacts_reports_a_fetched_artifact_with_another_hash(tmp_path: Path):
+    """Planted defect: a fetched artifact with a changed byte fails its pin."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT.replace('2020', '2021'))
+
+    reasons = missing_artifacts(entry=entry, root=tmp_path)
+
+    assert len(reasons) == 1
+    assert 'hash' in reasons[0]
+
+
+def test_missing_artifacts_without_a_cache_root_reports_every_fetched_artifact(tmp_path: Path):
+    """No disk cache (an empty root) means a fetched artifact cannot be present."""
+    entry = _fetched_entry(root=tmp_path, content=SAMPLE_LICENSE_TEXT)
+
+    reasons = missing_artifacts(entry=entry, root=None)
+
+    assert len(reasons) == 1
+    assert 'absent' in reasons[0]
+
+
+def test_missing_artifacts_reads_committed_artifacts_from_the_catalog_folder(tmp_path: Path):
+    """A committed artifact is read from the catalog's folder, whatever the cache root is."""
+    catalog = _artifact_catalog(directory=tmp_path)
+    entry = catalog.fonts[0]
+
+    assert missing_artifacts(entry=entry, root=None, directory=catalog.directory) == ()
+    (tmp_path / 'LICENSE.txt').write_text('changed', encoding='utf-8')
+    reasons = missing_artifacts(entry=entry, root=None, directory=catalog.directory)
+    assert len(reasons) == 2
+    assert all('hash' in reason for reason in reasons)
+
+
+def test_missing_artifacts_defaults_to_the_engine_catalog_folder():
+    """Engine faces need no directory: every engine entry's artifacts are all present."""
+    for entry in engine_catalog().fonts:
+        assert missing_artifacts(entry=entry, root=None) == (), entry.id
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_entry_records_the_artifacts_its_license_requires(entry: FontEntry):
+    """Invariant (R7): each engine face records each kind its SPDX id requires, exists, matches."""
+    recorded = {artifact.kind for artifact in entry.required_artifacts}
+    required = set(LICENSE_REQUIREMENTS.get(entry.license.spdx, ('license-text',)))
+
+    assert required <= recorded
+    for artifact in entry.required_artifacts:
+        content = (ENGINE_CATALOG_PATH.parent / artifact.origin).read_bytes()
+        assert content
+        assert hashlib.sha256(content).hexdigest() == artifact.sha256
+        assert len(content) == artifact.bytes
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_copyright_artifact_holds_a_copyright_line(entry: FontEntry):
+    """The named file really carries a copyright notice line (R6), not just a name for one."""
+    for artifact in entry.required_artifacts:
+        if artifact.kind == 'copyright':
+            text = (ENGINE_CATALOG_PATH.parent / artifact.origin).read_text(encoding='utf-8')
+            assert COPYRIGHT_LINE.search(text), entry.id
+
+
+def test_every_engine_license_text_artifact_is_the_entrys_license_text_file():
+    """The recorded license-text artifact and the license's own text path name one file."""
+    for entry in engine_catalog().fonts:
+        texts = [a.origin for a in entry.required_artifacts if a.kind == 'license-text']
+        assert texts == [entry.license.text], entry.id
+
+
+def test_a_committed_artifact_with_the_pinned_hash_but_another_size_fails(tmp_path: Path):
+    """Planted defect: a catalog row whose pinned size is wrong is reported, hash aside."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    entry = catalog.fonts[0]
+    wrong_size = entry.required_artifacts[0].model_copy(
+        update={'bytes': entry.required_artifacts[0].bytes + 1}
+    )
+    entry = entry.model_copy(update={'required_artifacts': (wrong_size,)})
+
+    problems = license_problems(entry=entry, catalog=catalog)
+
+    assert any('size' in problem for problem in problems)
+
+
+def test_an_artifact_whose_file_cannot_be_read_is_a_problem_not_an_error(tmp_path: Path):
+    """Planted defect: a path that is a folder (unreadable as a file) is reported, not raised."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    (tmp_path / 'LICENSE.txt').unlink()
+    (tmp_path / 'LICENSE.txt').mkdir()
+
+    assert any('absent' in p for p in license_problems(entry=catalog.fonts[0], catalog=catalog))
+
+
+def test_an_artifact_that_vanishes_while_being_read_is_a_problem_not_an_error(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """Planted defect: a file that exists but fails to open (locked) is reported, not raised."""
+    catalog = _artifact_catalog(directory=tmp_path, kinds=('license-text',))
+    mocker.patch.object(Path, 'read_bytes', side_effect=PermissionError('locked'))
+
+    problems = license_problems(entry=catalog.fonts[0], catalog=catalog)
+
+    assert any('unreadable' in problem for problem in problems)
+
+
+def test_a_stored_fetched_artifact_makes_the_face_complete(tmp_path: Path):
+    """store_artifact writes where missing_artifacts looks: the face is then verified."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    assert missing_artifacts(entry=entry, root=tmp_path) != ()
+
+    stored = store_artifact(
+        root=tmp_path,
+        entry=entry,
+        artifact=entry.required_artifacts[0],
+        content=SAMPLE_LICENSE_TEXT.encode('utf-8'),
+    )
+
+    assert stored == fetched_artifact_path(
+        root=tmp_path, entry=entry, artifact=entry.required_artifacts[0]
+    )
+    assert missing_artifacts(entry=entry, root=tmp_path) == ()
+
+
+def test_store_artifact_refuses_bytes_of_another_hash(tmp_path: Path):
+    """An altered artifact is refused before anything is written."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    with pytest.raises(FetchedContentMismatchError):
+        store_artifact(
+            root=tmp_path, entry=entry, artifact=entry.required_artifacts[0], content=b'altered'
+        )
+    assert missing_artifacts(entry=entry, root=tmp_path) != ()
+
+
+def test_store_artifact_with_the_cache_disabled_refuses_clearly(tmp_path: Path):
+    """No cache root, nowhere to store."""
+    entry = _fetched_entry(root=tmp_path, content=None)
+    with pytest.raises(FontCacheDisabledError):
+        store_artifact(
+            root=None,
+            entry=entry,
+            artifact=entry.required_artifacts[0],
+            content=SAMPLE_LICENSE_TEXT.encode('utf-8'),
+        )
+
+
+# The owner's core (2026-12-06, decision 12): the twelve core families, each face of them
+CORE_FAMILIES = (
+    'Noto Sans',
+    'Atkinson Hyperlegible Next',
+    'Lexend',
+    'JetBrains Mono',
+    'Noto Sans Mono',
+    'Press Start 2P',
+    'Monogram',
+    'Pixelify Sans',
+    'Silkscreen',
+    'Bungee',
+    'Russo One',
+    'Orbitron',
+)
+
+
+def test_the_core_faces_are_every_face_of_the_twelve_core_families():
+    """15 faces, each an engine entry, and together every engine face of the twelve families."""
+    catalog = engine_catalog()
+    entries = [catalog.entry(font_id=font_id) for font_id in CORE_FACE_IDS]
+
+    assert len(CORE_FACE_IDS) == len(set(CORE_FACE_IDS)) == 15
+    assert all(entry is not None for entry in entries), CORE_FACE_IDS
+    assert len(CORE_FAMILIES) == CORE_FAMILY_COUNT
+    assert {entry.family for entry in entries if entry is not None} == set(CORE_FAMILIES)
+    assert {entry.id for entry in catalog.fonts if entry.family in CORE_FAMILIES} == set(
+        CORE_FACE_IDS
+    )
+
+
+def test_every_face_the_fallback_chain_draws_with_is_a_core_face():
+    """The role table's faces are among the core faces a fill makes ready and a clear keeps."""
+    named = {
+        face_id
+        for face_ids in CORE_FACE_FOR_ROLE.values()
+        for face_id in face_ids
+        if face_id is not None
+    }
+
+    assert named <= set(CORE_FACE_IDS)
+
+
+# Task 14: designer and description (decision 16), remote-only faces, the Noto script faces
+
+
+@pytest.mark.parametrize(
+    ('designer', 'description', 'expected'),
+    [
+        pytest.param(None, 'A face.', 'designer', id='no_designer'),
+        pytest.param('Someone', None, 'description', id='no_description'),
+        pytest.param('Someone', 'Two\nlines.', 'one line', id='two_line_description'),
+        pytest.param('Some\none', 'A face.', 'one line', id='two_line_designer'),
+        pytest.param('Someone', '   ', 'blank', id='blank_description'),
+        pytest.param('', 'A face.', 'blank', id='blank_designer'),
+        pytest.param('Someone', 'A\tface.', 'one line', id='control_character'),
+    ],
+)
+def test_an_entrys_designer_and_description_are_one_line_of_text(
+    tmp_path: Path, designer: str | None, description: str | None, expected: str
+):
+    """Both are required, and each is one line of plain text: no break, control or blank."""
+    lines = _catalog_text().splitlines()
+    lines = [line for line in lines if not line.startswith(('designer = ', 'description = '))]
+    extra = [
+        f'{key} = {tomlkit_string(value)}'
+        for key, value in (('designer', designer), ('description', description))
+        if value is not None
+    ]
+    index = lines.index('family = "Sample"') + 1
+    text = '\n'.join([*lines[:index], *extra, *lines[index:]])
+
+    with pytest.raises(ValidationError, match=expected):
+        load_catalog(path=_write(directory=tmp_path, text=text))
+
+
+def tomlkit_string(value: str) -> str:
+    """Write a string as a TOML basic string, escapes and all."""
+    return tomlkit.string(value).as_string()
+
+
+def test_every_engine_entry_has_a_designer_and_a_description():
+    """Decision 16: each face says who made it and what it looks like, for the download prompt."""
+    for entry in engine_catalog().fonts:
+        assert entry.designer.strip(), entry.id
+        assert len(entry.description) >= MINIMUM_DESCRIPTION_LENGTH, entry.id
+
+
+@pytest.mark.parametrize(
+    'entry',
+    [
+        entry
+        for entry in engine_catalog().fonts
+        if all(engine_catalog().bundled_path(file=font_file) is None for font_file in entry.files)
+    ],
+    ids=lambda entry: entry.id,
+)
+def test_every_engine_entry_without_a_bundled_file_can_be_fetched_and_credited(entry: FontEntry):
+    """Invariant: a remote source per file, a committed license text, every artifact required."""
+    catalog = engine_catalog()
+    for font_file in entry.files:
+        assert [source for source in font_file.sources if source.kind != 'bundled'], entry.id
+    assert not entry.license.text.startswith('https://'), entry.id
+    assert (catalog.directory / entry.license.text).is_file(), entry.id
+    recorded = {artifact.kind for artifact in entry.required_artifacts if not artifact.is_fetched}
+    assert set(LICENSE_REQUIREMENTS.get(entry.license.spdx, ('license-text',))) <= recorded
+    assert missing_artifacts(entry=entry, root=None) == (), entry.id
+    assert license_problems(entry=entry, catalog=catalog) == [], entry.id
+
+
+@pytest.mark.parametrize('entry', engine_catalog().fonts, ids=lambda entry: entry.id)
+def test_every_engine_family_pins_its_copyright_line(entry: FontEntry):
+    """Players are shown each face's copyright holder beside its designer (the owner, 2026-12-07).
+
+    The holder is read from the family's pinned ``copyright`` artifact, never a second copy in the
+    catalog, so every engine entry, whatever its license requires, has a committed, verified
+    ``copyright`` artifact holding a copyright line.
+    """
+    catalog = engine_catalog()
+    copyright_artifacts = [
+        artifact
+        for artifact in entry.required_artifacts
+        if artifact.kind == 'copyright' and not artifact.is_fetched
+    ]
+
+    assert copyright_artifacts, f'{entry.family} has no pinned copyright artifact'
+    for artifact in copyright_artifacts:
+        text = (catalog.directory / artifact.origin).read_text(encoding='utf-8')
+        assert COPYRIGHT_LINE.search(text), artifact.origin
+    assert license_problems(entry=entry, catalog=catalog) == [], entry.id
+
+
+def test_the_engine_has_entries_without_a_bundled_file():
+    """The invariant above is not vacuous: the four Noto script faces have no bundled file."""
+    catalog = engine_catalog()
+    remote_only = {
+        entry.id
+        for entry in catalog.fonts
+        if all(catalog.bundled_path(file=font_file) is None for font_file in entry.files)
+    }
+
+    assert remote_only >= NOTO_SCRIPT_FACE_IDS
+
+
+NOTO_SCRIPT_FACE_IDS = frozenset({
+    'noto-sans-arabic-regular',
+    'noto-sans-hebrew-regular',
+    'noto-sans-devanagari-regular',
+    'noto-sans-thai-regular',
+})
+MINIMUM_DESCRIPTION_LENGTH = 30
+
+
+@pytest.mark.parametrize('font_id', sorted(NOTO_SCRIPT_FACE_IDS))
+def test_each_noto_script_face_is_a_fontsource_entry_pinned_as_the_fixture(font_id: str):
+    """Decision 6: Fontsource sources only, the same file the test fixture holds (hash, size)."""
+    engine_entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+    fixture_entry = required(fixture_catalog().entry(font_id=font_id), what=font_id)
+
+    (engine_file,) = engine_entry.files
+    assert {source.kind for source in engine_file.sources} == {'fontsource'}
+    fixture_file = fixture_entry.files[0]
+    assert (engine_file.format, engine_file.sha256, engine_file.bytes) == (
+        fixture_file.format,
+        fixture_file.sha256,
+        fixture_file.bytes,
+    )
+    assert engine_entry.scripts == fixture_entry.scripts
+    assert engine_entry.license.spdx == 'OFL-1.1'
+    assert engine_entry.license.text.startswith('licenses/')

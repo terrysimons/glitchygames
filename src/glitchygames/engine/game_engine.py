@@ -37,7 +37,7 @@ import pygame
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock, events
-from glitchygames.ai_link import REPLAY_OFF_REASON, AiLink, create_link, log_lucid_circuit_off
+from glitchygames.ai_link import AiLink, create_link, log_lucid_circuit_off
 from glitchygames.argument_types import non_negative_int, unit_interval
 from glitchygames.backgrounds import (
     DEFAULT_BACKGROUND_PATTERN,
@@ -76,6 +76,7 @@ from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_GROUP_TITLE,
     FLAG_OPTIONS_SLOT,
+    REPLAY_OFF_REASON,
     add_flag_arguments,
     flag_state_lines,
     take_flag_options,
@@ -85,6 +86,7 @@ from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
     FONT_SYSTEM_THREE_VALUE_MEANING,
 )
+from glitchygames.fonts.resolver import declared_font_ids, game_font_package
 from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import LiveDeviceRegistry, ReplayController
@@ -105,6 +107,7 @@ from glitchygames.recording import (
     CUSTOM_EVENT_TYPES_HEADER_FIELD,
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,
+    FONTS_HEADER_FIELD,
     MIDI_PORTS_HEADER_FIELD,
     RECORDED_AT_HEADER_FIELD,
     SAVES_HEADER_FIELD,
@@ -115,6 +118,7 @@ from glitchygames.recording import (
     custom_event_types_header,
     discard_custom_events_queued_before_the_run,
     discard_events_left_at_the_runs_end,
+    fonts_header,
     forget_pending_posts,
     json_safe_value,
     pending_internal_posts,
@@ -216,6 +220,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
+    from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
 
@@ -2587,14 +2592,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         Returns:
             The game and scene class names, engine, pygame and Python versions, the screen
-            size, every command-line option (JSON-safe), the start time and the random seed.
+            size, every command-line option (JSON-safe), the start time, the random seed and the
+            declared fonts as they resolved (``fonts_header``).
 
         """
         active_scene = self.scene_manager.active_scene
         engine_version = installed_engine_version()
-        # The running game's scene (_build_game built it before any recording starts)
-        game: Scene = self.running_game.instance
-        game_class = type(game)
+        # The game's class, known from construction: a recording may start before the scene is
+        # built (a constructed engine's header named NoneType when this read the instance)
+        game_class: type[Scene] = self.running_game.game_class
         return {
             'game_class': game_class.__name__,
             # With the class name, tells apart two games whose classes share a name
@@ -2623,6 +2629,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             # The engine's custom event ids this run allocated: a replay in a process that
             # allocated them otherwise moves the recorded events to its own (BUGS.md #211.1)
             CUSTOM_EVENT_TYPES_HEADER_FIELD: custom_event_types_header(),
+            # Each declared font as it resolved at the game's start: a replay pins them or
+            # refuses (rule 1 of glitchygames/replay/driver.py)
+            FONTS_HEADER_FIELD: fonts_header(
+                font_ids=declared_font_ids(
+                    game_class=game_class, font_name_option=self.options.get('font_name')
+                ),
+                game_package=game_font_package(game_class=game_class),
+            ),
             # Each run's provenance, newest first (glitchygames/recording_history.py): this one
             # paces its frames when it has a target FPS (0 is uncapped)
             MEASUREMENT_RUNS_HEADER_FIELD: [
@@ -4013,6 +4027,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         profiler = self._begin_start()
         with self._crash_boundary(profiler=profiler):
             if self._begin_run():
+                font_start = self._font_start()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
                     startup_sounds = self._prepared_startup_sounds()
@@ -4028,6 +4043,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                         ),
                         sound_cues=sound_cues,
                     )
+                if self.host is not None and not self._fonts_let_the_game_start(
+                    outcome=await self.host.prepare_fonts_async(
+                        start=font_start, screen=self.screen, wait_for_tick=wait_for_tick
+                    )
+                ):
+                    return
                 self._build_game(paced_by_timer=False)
                 await run_frames()
 
@@ -4176,6 +4197,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """Construct the game and run its scenes: the whole run inside start()'s crash boundary."""
         if not self._begin_run():
             return
+        font_start = self._font_start()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
             startup_sounds = self._prepared_startup_sounds()
@@ -4188,6 +4210,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 ),
                 sound_cues=sound_cues,
             )
+        if self.host is not None and not self._fonts_let_the_game_start(
+            outcome=self.host.prepare_fonts(start=font_start, screen=self.screen)
+        ):
+            return
         self._build_game(paced_by_timer=True)
         if self.host is not None:
             self.host.run(scene_manager=self.scene_manager)
@@ -4354,6 +4380,58 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.scene_manager.switch_to_scene(scene)
         self._configure_timer_and_performance(paced_by_timer=paced_by_timer)
         self._start_requested_trace_recording()
+
+    def _font_start(self: Self) -> FontStart:
+        """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
+
+        The plan (glitchygames/fonts/loader.py ``plan_declared_fonts``) is what the host's loader
+        fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
+        inside the crash boundary, before the power-on plays (a programmer's error, refused at
+        start as an undeclarable sound is).
+
+        Returns:
+            The plan with ``--missing-fonts``, the command the report's fixes name, and whether a
+            player can answer the window (not ``--headless``, not the dummy driver).
+        """
+        from glitchygames.fonts.loader import (
+            FontStart,
+            MissingFontsPolicy,
+            plan_declared_fonts,
+            player_can_answer,
+        )
+
+        return FontStart(
+            plan=plan_declared_fonts(
+                game_class=self.game, font_name_option=self.options.get('font_name')
+            ),
+            policy=MissingFontsPolicy(
+                self.options.get('missing_fonts', MissingFontsPolicy.ERROR.value)
+            ),
+            command_name=Path(sys.argv[0]).name,
+            player_can_answer=player_can_answer(
+                headless=bool(self.options.get('headless')),
+                video_driver=pygame.display.get_driver(),
+            ),
+        )
+
+    def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
+        """Act on how the host's font step ended (glitchygames/fonts/loader.py, rules 3 and 5).
+
+        Args:
+            outcome: The host's answer.
+
+        Returns:
+            True to build the game; False when the window was closed during loading, so the run
+            ends normally with nothing built.
+
+        """
+        from glitchygames.fonts.loader import FontStartOutcome
+
+        if outcome is FontStartOutcome.REFUSED:
+            # A declared font is missing under --missing-fonts error (decision 15); the loader
+            # logged and showed (or wrote) the report
+            exit_with(exit_code=ExitCode.SERVICE_UNAVAILABLE)
+        return outcome is FontStartOutcome.START
 
     def _prepared_startup_sounds(self: Self) -> StartupSounds | None:
         """Make, once, the compile of the game's declared sounds (``Scene.SOUNDS``).

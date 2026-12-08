@@ -1420,8 +1420,11 @@ def test_the_frame_stream_option_is_hidden_on_both_front_ends():
     assert '--replay-frame-stream' not in command.format_help()
     assert '--replay-frame-stream' not in tool_summary(tool=replay_trace)
     assert '--compare-trace' in tool_summary(tool=replay_trace)
+    # The only other hidden option is font-cache-list's --declared-fonts, checked in
+    # test_font_cache_tools.py
     assert {tool.name for tool in TOOLS if any(option.hidden for option in tool.options)} == {
-        'replay-trace'
+        'replay-trace',
+        'font-cache-list',
     }
 
 

@@ -404,6 +404,22 @@ def has_scoped_sources() -> bool:
     return bool(_registry().scoped)
 
 
+def is_replaying(*, replay_sources: object | None) -> bool:
+    """Return whether a run is playing a recording: its replay sources, or a playback scope.
+
+    In-game playback (a recording played inside a live run) counts as a replay: its scene is
+    rebuilt, and a feature that never runs in a replay must stay off.
+
+    Args:
+        replay_sources: The run's engine's ``replay_sources`` (None for a live run).
+
+    Returns:
+        True for a replay.
+
+    """
+    return replay_sources is not None or has_scoped_sources()
+
+
 def redeliver_events(*, events: list[RedeliveredEvent]) -> None:
     """Deliver ``events`` before the next pump's batch (``take_redelivered_events``).
 

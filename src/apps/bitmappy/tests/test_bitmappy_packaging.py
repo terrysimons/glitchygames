@@ -9,9 +9,6 @@ import pytest
 
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR
-from glitchygames.fonts.capabilities import PROBE_CATALOG_PATH
-from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, load_catalog
-from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 
 # src/apps/bitmappy/tests/ -> the repository root, which holds bitmappy.spec and the paths it names
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -159,33 +156,6 @@ def test_spec_names_only_hook_directories_that_exist():
     assert all((PROJECT_ROOT / hook_path).is_dir() for hook_path in hook_paths)
 
 
-def _engine_font_data_files() -> list[Path]:
-    """Return every engine font data file read at run time.
-
-    The probe catalog and its files (every font resolution runs the probe), the engine catalog
-    and each bundled core face, each catalog's license texts, and the bundled Vera folder.
-
-    Returns:
-        list[Path]: The files, resolved.
-
-    """
-    files: list[Path] = [
-        BUNDLED_FONT_DIRECTORY / name.name for name in BUNDLED_FONT_DIRECTORY.iterdir()
-    ]
-    for catalog_path in (PROBE_CATALOG_PATH, ENGINE_CATALOG_PATH):
-        catalog = load_catalog(path=catalog_path)
-        files.append(catalog_path)
-        for entry in catalog.fonts:
-            if not entry.license.text.startswith('https://'):
-                files.append(catalog.directory / entry.license.text)
-            files.extend(
-                bundled_path
-                for font_file in entry.files
-                if (bundled_path := catalog.bundled_path(file=font_file)) is not None
-            )
-    return [path.resolve() for path in files]
-
-
 def _bundled_files(*, datas: list[tuple[str, str]]) -> dict[PurePosixPath, Path]:
     """Expand datas pairs into the files the bundle holds, as PyInstaller copies them.
 
@@ -211,46 +181,130 @@ def _bundled_files(*, datas: list[tuple[str, str]]) -> dict[PurePosixPath, Path]
     return bundled
 
 
-def _unpackaged_files(*, files: list[Path], datas: list[tuple[str, str]]) -> list[str]:
-    """Return the engine files the bundle does not hold where the frozen engine reads them.
+# Engine data files the frozen Bitmappy does not bundle, each with why (read 2026-12-06 by
+# grepping src/glitchygames, src/apps and src/games for readers). A name ending in '/' is a
+# folder, any other is one file: matched exactly. A new non-Python file under src/glitchygames
+# fails the sweep until it is bundled in bitmappy.spec or named here with its reason; an entry
+# matching no file fails it too.
+NO_READER = 'no run-time reader found (2026-12-06); cleanup candidate for the owner'
+UNBUNDLED_ENGINE_DATA = {
+    'py.typed': 'PEP 561 typing marker for installed wheels; not run-time data',
+    '_git_archival.txt': (
+        'read by build_info.archive_revision, but a checkout holds unexpanded placeholders, so it '
+        'says nothing; the frozen app has no revision source (plans/future-work.md)'
+    ),
+    'ai/INTEGRATION.md': 'documentation; not run-time data',
+    'ai/README.md': 'documentation; not run-time data',
+    'color/resources/README.md': 'documentation beside the palettes; not run-time data',
+    'templates/': (
+        'read by templates/game.py (get_templates, build): a library API with no Bitmappy '
+        'caller, needing the cookiecutter extra'
+    ),
+    'resources/sounds/sfx_sounds_impact5.wav': NO_READER,
+    'resources/sounds/sfx_sounds_impact8.wav': NO_READER,
+}
+
+
+def _engine_data_files() -> list[Path]:
+    """Return every non-Python file in the engine package, resolved.
+
+    Returns:
+        list[Path]: The files, sorted.
+
+    """
+    engine_root = (PROJECT_ROOT / 'src' / 'glitchygames').resolve()
+    return sorted(
+        file.resolve()
+        for file in engine_root.rglob('*')
+        if file.is_file()
+        and file.suffix not in {'.py', '.pyc'}
+        and '__pycache__' not in file.parts
+        and file.name != '.DS_Store'
+        and not _is_generated_build_stamp(file=file)
+    )
+
+
+def _is_generated_build_stamp(*, file: Path) -> bool:
+    """Return whether a file is the gitignored build stamp (written only around a build).
+
+    Returns:
+        bool: True for glitchygames/_build_info.json.
+
+    """
+    return file.name == '_build_info.json'
+
+
+def _is_named_unbundled(*, relative: str, name: str) -> bool:
+    """Return whether an UNBUNDLED_ENGINE_DATA name covers a path (a folder or exactly one file).
+
+    Returns:
+        bool: True when it does.
+
+    """
+    return relative.startswith(name) if name.endswith('/') else relative == name
+
+
+def _unaccounted_engine_data(
+    *, datas: list[tuple[str, str]], unbundled: dict[str, str]
+) -> list[str]:
+    """Return the engine data files neither bundled where the frozen engine reads them nor named.
 
     A bundled glitchygames module's __file__ is under _MEIPASS at glitchygames/, so a file at
     src/glitchygames/<rest> is read from <_MEIPASS>/glitchygames/<rest>.
 
     Returns:
-        list[str]: The missing files, as paths in the bundle.
+        list[str]: The files, as paths under glitchygames/.
 
     """
     source_root = (PROJECT_ROOT / 'src').resolve()
+    engine_root = source_root / 'glitchygames'
     bundled = _bundled_files(datas=datas)
-    return [
-        bundle_path.as_posix()
-        for file in files
-        if bundled.get(bundle_path := PurePosixPath(file.relative_to(source_root).as_posix()))
-        != file
-    ]
+    unaccounted: list[str] = []
+    for file in _engine_data_files():
+        bundle_path = PurePosixPath(file.relative_to(source_root).as_posix())
+        relative = file.relative_to(engine_root).as_posix()
+        if bundled.get(bundle_path) == file:
+            continue
+        if any(_is_named_unbundled(relative=relative, name=name) for name in unbundled):
+            continue
+        unaccounted.append(bundle_path.as_posix())
+    return unaccounted
 
 
-def test_an_unpackaged_engine_file_is_reported():
-    """The check names an unbundled file, and accepts one a folder or a file pair bundles."""
-    probe_folder = BUNDLED_FONT_DIRECTORY.parent / 'probe'
-    files = [(probe_folder / 'catalog.toml').resolve(), ENGINE_CATALOG_PATH.resolve()]
-    file_pair = ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts')
-    folder_pair = ('src/glitchygames/fonts/probe', 'glitchygames/fonts/probe')
+def test_an_unbundled_engine_data_file_is_reported():
+    """The sweep names a data folder the spec leaves out, and accepts it once bundled."""
+    tunes = ('src/glitchygames/audio/listening/tunes', 'glitchygames/audio/listening/tunes')
+    other_datas = [pair for pair in _spec_datas() if pair[0] != tunes[0]]
 
-    assert _unpackaged_files(files=files, datas=[file_pair]) == [
-        'glitchygames/fonts/probe/catalog.toml'
-    ]
-    assert _unpackaged_files(files=files, datas=[file_pair, folder_pair]) == []
+    missing = _unaccounted_engine_data(datas=other_datas, unbundled=UNBUNDLED_ENGINE_DATA)
+
+    assert 'glitchygames/audio/listening/tunes/index.json' in missing
+    assert (
+        _unaccounted_engine_data(datas=[*other_datas, tunes], unbundled=UNBUNDLED_ENGINE_DATA) == []
+    )
 
 
-def test_the_spec_bundles_every_engine_font_file_read_at_run_time():
-    """The frozen app holds the probe, the catalogs, every core face and license, and Vera.
+def test_every_engine_data_file_is_bundled_or_named_as_unread():
+    """Every engine data file the frozen app can read is in bitmappy.spec's datas.
 
-    Every font resolution runs the capability probe, which reads probe/catalog.toml and its
-    files: without them the frozen app's bundled fonts fail and shaped lines crash.
+    One comparison covers the fonts (probe, catalogs, core faces, licenses, Vera), palettes,
+    assets and the listening tunes (pipe_tunes.TUNES_DIRECTORY, read by --listening-pipes, a flag
+    on every game including Bitmappy): the tunes were missing because only fonts were checked.
     """
-    files = _engine_font_data_files()
+    assert _unaccounted_engine_data(datas=_spec_datas(), unbundled=UNBUNDLED_ENGINE_DATA) == []
 
-    assert PROBE_CATALOG_PATH.resolve() in files
-    assert _unpackaged_files(files=files, datas=_spec_datas()) == []
+
+def test_the_unbundled_list_names_only_files_that_exist():
+    """An entry matching no file is stale (the file moved or went) and must be removed."""
+    relatives = [
+        file.relative_to((PROJECT_ROOT / 'src' / 'glitchygames').resolve()).as_posix()
+        for file in _engine_data_files()
+    ]
+
+    stale = [
+        name
+        for name in UNBUNDLED_ENGINE_DATA
+        if not any(_is_named_unbundled(relative=relative, name=name) for relative in relatives)
+    ]
+
+    assert stale == []

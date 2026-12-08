@@ -1,6 +1,7 @@
 ---
 paths:
   - "src/glitchygames/fonts/**"
+  - "src/glitchygames/replay/tools/font_cache_tools.py"
   - "scripts/font_catalog.py"
   - "plans/2026-12-05-font-library*.md"
 ---
@@ -8,19 +9,37 @@ paths:
 # Fonts (the engine's font library)
 
 Fonts come from the catalog (`src/glitchygames/fonts/catalog.toml`), written only by
-`uv run python -m scripts.font_catalog add`; every face needs its license text and SHA-256; a
-Reserved Font Name face is never subset.
+`uv run python -m scripts.font_catalog add` (`--fetch` measures a download); every face needs its
+license text, required artifacts, SHA-256, designer and description; a Reserved Font Name face is
+never subset. `nox -s font-sources` checks remote pins by hand (network; never in CI).
 
 `GLITCHYGAMES_FONT_CACHE_ROOT` names the font cache folder: unset is the platform cache folder,
-a path is that folder, empty is no disk cache (bundled files read in place; the test harness sets
-it empty).
+a path is that folder, empty is no disk cache (bundled files read in place).
+`GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` names a folder nothing is written under (`font_cache`
+rule 11). The tests read the folder `GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER` names (default
+`.cache/font-cache`; the Pi jobs' is on the host), filled first by `glitchygames font-cache-fill`
+(`nox -s font-cache`; the test sessions and CircleCI do it), with both variables naming it and
+downloads `never`: a test never downloads or writes it; one that stores a font uses its own
+`tmp_path` root (`tests/filled_font_cache.py`).
 
 License rule: accept a license that allows free redistribution (commercial preferred); flag
-restricted ones for the owner; reject a face with no license text or a fee.
+restricted ones for the owner; reject a face with no license text or a fee. A restricted face the
+owner approves (Aonchló, 2026-12-06) is fetch-only: downloaded from its own site on the player's
+machine after the player says yes, never bundled, mirrored, subset or converted.
 
 Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is drawn through
 `fonts/shaping.py` (`font_manager.shaped_line`) by the engine's text sites (TextFont,
 render_label, the text box), never by their own render. Lines are cut into direction runs
 (`shaping.line_runs`; its docstring states the rule); full bidi is sub-plan 6.
+
+A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the loading screen
+(`fonts/loader.py`, its docstring is the contract) before the game is built; one still missing
+then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
+recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
+engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
+
+Cache operations are one API, `fonts/font_cache.py` (`inventory`, `verify`, `clear`, `fill`); the
+`font-cache-{list,verify,clear,fill}` and `font-credits` tools
+(`replay/tools/font_cache_tools.py`) only call it.
 
 See `docs/glitchygames/fonts/index.md` and the master plan `plans/2026-12-05-font-library.md`.

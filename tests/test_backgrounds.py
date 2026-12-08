@@ -192,6 +192,8 @@ def write_game_overriding_vera_bold(*, folder):
         f"""[[font]]
 id = "verabd"
 family = "Stand-in Game Sans"
+designer = "Stand-in Designer"
+description = "A stand-in face for the tests."
 weight = 700
 italic = false
 kinds = ["readable"]

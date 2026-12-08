@@ -315,8 +315,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   expectations (`tests/workspace_expectations.py`, edited when a game, golden, demo or console
   script is added). A test of the repository itself goes in its own file, never beside engine
   tests.
-- `tests/harness.py` defaults SDL to the dummy drivers; macOS joystick drivers are off, so tests
-  see only stand-in devices (`tests/input/stand_in_devices.py`).
+- `tests/harness.py` defaults SDL to dummy; macOS joystick drivers are off (stand-in devices only:
+  `tests/input/stand_in_devices.py`); fonts come read-only from what `nox -s font-cache` fills.
 - Driver comparison: outside CI, `pytest` also runs the drawing tests on the native driver and
   fails on any differing frame. A test that draws carries `@pytest.mark.draws_frames` (the plugin
   fails it otherwise); one whose frames vary also `frames_vary(reason=...)`.

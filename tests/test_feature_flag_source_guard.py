@@ -29,6 +29,7 @@ FLAG_READERS = frozenset({
     'ai_off_reason',
     'flag_state',
     'flag_state_lines',
+    'reason_font_downloads_are_off',
     'reason_lucid_circuit_is_off',
 })
 

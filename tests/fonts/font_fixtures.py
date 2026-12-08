@@ -1,19 +1,28 @@
-"""Support module: the test fixture fonts for the shaping scripts.
+"""Support module: the test fixture fonts for the shaping scripts, and an altered engine Vera.
 
 Four Noto script faces (Fontsource script subsets, SIL OFL 1.1) live beside their catalog in
-``tests/fonts/fixtures/``. This module is not a test file: pytest collects only ``test_*.py``.
+``tests/fonts/fixtures/``. ``engine_catalog_with_only_an_altered_vera`` builds an engine catalog
+whose Vera fails its hash, for the tests of a damaged font file. This module is not a test file:
+pytest collects only ``test_*.py``.
 """
 
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.capabilities import FrontEndCapabilities
-from glitchygames.fonts.catalog import FontCatalog, load_catalog
+from glitchygames.fonts.catalog import (
+    ENGINE_CATALOG_PATH,
+    FontCatalog,
+    engine_catalog,
+    load_catalog,
+)
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
@@ -53,6 +62,21 @@ def fixture_font_path(*, font_id: str) -> Path:
             return path
     message = f'fixture font {font_id!r} has no bundled file'
     raise ValueError(message)
+
+
+def engine_catalog_with_only_an_altered_vera(*, folder: Path) -> FontCatalog:
+    """Make an engine catalog of Vera alone, its file's first byte flipped.
+
+    Returns:
+        FontCatalog: The catalog, beside a copy of Vera's folder.
+    """
+    shutil.copytree(ENGINE_CATALOG_PATH.parent / 'bitstream_vera', folder / 'bitstream_vera')
+    vera_file = folder / 'bitstream_vera' / 'Vera.ttf'
+    content = bytearray(vera_file.read_bytes())
+    content[0] ^= 0xFF
+    vera_file.write_bytes(bytes(content))
+    vera = required(engine_catalog().entry(font_id='vera'), what='Vera')
+    return FontCatalog(directory=folder, fonts=(vera,))
 
 
 def patch_shaping_capabilities(*, mocker: MockerFixture, shapes_text: bool) -> None:

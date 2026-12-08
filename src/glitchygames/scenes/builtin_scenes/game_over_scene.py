@@ -8,11 +8,12 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 
 from glitchygames.color import BLACK
-from glitchygames.fonts.font_manager import bundled_font, render_line
+from glitchygames.fonts.font_manager import render_line, screen_font
 from glitchygames.scenes import Scene
 
 if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
+    from glitchygames.fonts.font_manager import TextFont
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.sprites import Sprite
 
@@ -239,7 +240,10 @@ class GameOverScene(Scene):
 
 
 class CenteredLineSprite(Sprite):
-    """A sprite showing one line of text, centered on a position, in the engine's bold Vera.
+    """A sprite showing one line of text, centered on a position, in the game's screen font.
+
+    That is the engine's bold Vera unless the running game names its own (``Scene.SCREEN_FONT``,
+    ``font_manager.screen_font``). A caller drawing another face gives that font instead.
 
     Not ``glitchygames.ui.text_widgets.TextSprite`` (the label widget): this one is the plain
     line the Game Over scene and the games' title and result screens draw.
@@ -251,6 +255,8 @@ class CenteredLineSprite(Sprite):
         position: tuple[int, int],
         color: tuple[int, int, int] = (255, 255, 255),
         font_size: int = 14,
+        *,
+        font: TextFont | None = None,
         **kwargs: Any,
     ) -> None:
         """Initialize the text sprite.
@@ -259,13 +265,17 @@ class CenteredLineSprite(Sprite):
             text: The text to display.
             position: The position of the text (x, y).
             color: The color of the text.
-            font_size: The point size of the bold font at the default --font-size; --font-size and
-                --font-dpi scale it.
+            font_size: The point size of the screen font at the default --font-size; --font-size
+                and --font-dpi scale it (a pixel face rounds it to its grid's nearest multiple).
+                Unused when ``font`` is given.
+            font: The font to draw in, at its own size (None: the game's screen font at
+                ``font_size``).
             **kwargs: Additional keyword arguments.
 
         """
-        # The engine's cached bold Vera (the shared path), not a font made on every call
-        font = bundled_font(bold=True, size=font_size, relative=True)
+        # The game's screen font, cached (the shared path), not a font made on every call
+        if font is None:
+            font = screen_font(bold=True, size=font_size)
 
         # Render the text
         text_surface = render_line(font=font, text=text, color=color)
