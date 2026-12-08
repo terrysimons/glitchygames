@@ -48,6 +48,8 @@ class VisualIndicators:
 
         """
         self.handler = handler
+        # The controller markers the canvas would draw, by pixel, as of the last frame's update
+        self.canvas_markers_last_frame: dict[int, tuple[int, int, int]] = {}
 
     # ------------------------------------------------------------------
     # Canvas visual indicator update
@@ -575,15 +577,19 @@ class VisualIndicators:
     # ------------------------------------------------------------------
 
     def _update_canvas_indicators(self) -> None:
-        """Redraw the canvas while any controller is in canvas mode.
+        """Redraw the canvas while any controller is in canvas mode, or when its markers change.
 
-        The canvas draws controller "+" markers from live controller state on every
-        redraw (CanvasRenderer._draw_controller_indicators_only), so all this needs to do
-        is trigger the redraw. Markers left behind when a controller leaves canvas mode
-        are cleared by the redraw forced on every mode change.
+        The canvas draws controller markers from live controller state on every redraw
+        (CanvasRenderer.controller_indicator_colors_by_pixel), so all this needs to do is
+        trigger the redraw. The markers it would draw are compared with the last frame's, so a
+        marker that goes for any reason (a mode change, or a pad unplugged in canvas mode, which
+        left its marker on the screen until something else redrew the canvas) is cleared in
+        that frame.
         """
-        if self._has_controller_in_canvas_mode():
+        markers = self.handler.editor.canvas.canvas_renderer.controller_indicator_colors_by_pixel()
+        if markers != self.canvas_markers_last_frame or self._has_controller_in_canvas_mode():
             self.handler.editor.canvas.request_redraw()
+        self.canvas_markers_last_frame = markers
 
     def _has_controller_in_canvas_mode(self) -> bool:
         """Return True if an active, known controller is in canvas mode at a valid position.
@@ -628,7 +634,9 @@ class VisualIndicators:
 
         The slider indicators and film strip markers need nothing: each render clears them and
         rebuilds them from the active selections, which no longer hold the slot, and nothing
-        reads them between the scan that frees a slot and that render.
+        reads them between the scan that frees a slot and that render. The canvas marker needs
+        nothing either: the render redraws the canvas when its markers change
+        (``_update_canvas_indicators``).
 
         Args:
             controller_id: The freed slot.

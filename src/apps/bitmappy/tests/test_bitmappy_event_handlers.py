@@ -2254,11 +2254,10 @@ class TestUpdateCanvasIndicators:
     @pytest.mark.parametrize(
         'controller_state',
         [
-            {'active': False},
             {'mode': ControllerMode.FILM_STRIP},
             {'position_valid': False},
         ],
-        ids=['inactive', 'other_mode', 'invalid_position'],
+        ids=['other_mode', 'invalid_position'],
     )
     def test_no_canvas_controller_means_no_redraw(self, controller_state):
         """No controller in canvas mode at a valid position: the canvas image is left alone."""
@@ -2270,3 +2269,23 @@ class TestUpdateCanvasIndicators:
         canvas.repaint_if_requested()
 
         assert canvas.image is image_before
+
+    def test_an_inactive_controllers_marker_is_drawn_once_then_left_alone(self):
+        """The canvas draws an inactive controller's marker too, so its first update redraws.
+
+        The canvas redraws when the markers it would draw change (an unplugged pad's marker
+        used to stay on screen); a later update with the same markers leaves the image alone,
+        as nothing keeps an inactive controller's canvas redrawing.
+        """
+        indicators, canvas = self._make_indicators(active=False)
+        image_before = canvas.image
+
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+        image_with_the_marker = canvas.image
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+
+        assert image_with_the_marker is not image_before
+        assert tuple(image_with_the_marker.get_at((31, 41)))[:3] == (255, 0, 0)
+        assert canvas.image is image_with_the_marker

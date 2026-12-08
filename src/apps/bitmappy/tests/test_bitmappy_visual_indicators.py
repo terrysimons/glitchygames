@@ -68,12 +68,30 @@ class FakeFilmStrip:
         self.dirty_mark_count += 1
 
 
+class FakeCanvasRenderer:
+    """The canvas renderer stand-in: it answers the controller markers it would draw."""
+
+    def __init__(self) -> None:
+        """Start with no markers."""
+        self.markers: dict[int, tuple[int, int, int]] = {}
+
+    def controller_indicator_colors_by_pixel(self) -> dict[int, tuple[int, int, int]]:
+        """Return the markers, by pixel index, as CanvasRenderer's method of that name does.
+
+        Returns:
+            dict[int, tuple[int, int, int]]: A copy of the markers.
+
+        """
+        return dict(self.markers)
+
+
 class FakeCanvas:
     """A canvas stand-in that counts forced redraws."""
 
     def __init__(self) -> None:
         """Start with no redraws."""
         self.redraw_count = 0
+        self.canvas_renderer = FakeCanvasRenderer()
 
     def request_redraw(self) -> None:
         """Count repaint requests (the canvas repaints them once in its frame)."""
@@ -625,6 +643,20 @@ class TestCanvasIndicators:
         handler.indicators._update_canvas_indicators()
 
         assert editor.canvas.redraw_count == 0
+
+    def test_redraws_once_when_the_markers_change_and_not_again(self, handler, editor):
+        """A marker that goes (no controller left in canvas mode) redraws the canvas once."""
+        renderer = editor.canvas.canvas_renderer
+        renderer.markers = {5: (255, 0, 0)}
+        handler.indicators._update_canvas_indicators()
+        redraws_with_the_marker = editor.canvas.redraw_count
+
+        renderer.markers = {}
+        handler.indicators._update_canvas_indicators()
+        handler.indicators._update_canvas_indicators()
+
+        assert redraws_with_the_marker == 1
+        assert editor.canvas.redraw_count == redraws_with_the_marker + 1
 
 
 class TestRegisterNewControllers:

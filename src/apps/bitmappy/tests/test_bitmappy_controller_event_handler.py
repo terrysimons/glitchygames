@@ -1494,6 +1494,103 @@ class TestAFreedSlotStartsFresh:
 
 
 @runs_the_editor_on_devices
+class TestUnplugAndReplugOnTheScreen:
+    """What the player sees when a pad is unplugged and plugged back in (the owner, 2026-12-07).
+
+    The owner, on a real DualSense: unplugged while painting in Canvas mode, "the gamepad icon
+    stays on the screen"; plugged back in (SDL gives it a new instance id), nothing changes; its
+    first Start makes the old icon go, and the pad comes back Green, though no pad holds Red.
+    These read the display after idle frames, as the player sees it.
+    """
+
+    @staticmethod
+    def _enter_canvas_mode(editor: DeviceDrivenEditor, *, instance_id: int) -> None:
+        """Pull L2 fully and release it: Film Strip to Canvas."""
+        for position in (TRIGGER_FULLY_PULLED, 0):
+            editor.controller_axis(
+                instance_id=instance_id, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT, value=position
+            )
+        advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+
+    def test_a_pad_unplugged_in_canvas_mode_leaves_no_marker_on_the_canvas(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            editor.controller_press(
+                instance_id=pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+            editor.settle()
+            canvas_without_a_marker = editor.canvas_screen_digest()
+            self._enter_canvas_mode(editor, instance_id=pad.instance_id)
+            editor.settle()
+            assert editor.scene.mode_switcher.get_controller_mode(0) is ControllerMode.CANVAS
+            # The pad's marker shows on the canvas (else the check below proves nothing)
+            assert editor.canvas_screen_digest() != canvas_without_a_marker
+
+            editor.unplug(instance_id=pad.instance_id)
+            editor.settle()
+
+            assert editor.canvas_screen_digest() == canvas_without_a_marker
+
+    def test_a_pad_unplugged_in_film_strip_mode_leaves_no_triangle_on_the_strip(self):
+        pad = HOT_PLUG_PADS[0]
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            colors = scene.multi_controller_manager.CONTROLLER_COLORS
+            editor.controller_press(
+                instance_id=pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+            editor.settle()
+            first_animation = next(iter(scene.film_strips))
+            assert colors[0] in editor.film_strip_indicator_row_colors(
+                animation=first_animation, frame=0
+            )
+
+            editor.unplug(instance_id=pad.instance_id)
+            editor.settle()
+
+            assert colors[0] not in editor.film_strip_indicator_row_colors(
+                animation=first_animation, frame=0
+            )
+
+    def test_the_owners_unplug_replug_start_sequence_on_the_screen(self):
+        """Unplug in Canvas: the marker goes; replug: nothing of the pad shows; Start: Red."""
+        pad = HOT_PLUG_PADS[0]
+        pad_again = dataclasses.replace(pad, device_index=1, instance_id=55)
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            manager = scene.multi_controller_manager
+            colors = manager.CONTROLLER_COLORS
+            first_animation = next(iter(scene.film_strips))
+            editor.controller_press(
+                instance_id=pad.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+            assert manager.controllers[pad.instance_id].color == colors[0]
+            editor.settle()
+            canvas_without_a_marker = editor.canvas_screen_digest()
+            self._enter_canvas_mode(editor, instance_id=pad.instance_id)
+            editor.settle()
+            assert editor.canvas_screen_digest() != canvas_without_a_marker
+
+            editor.unplug(instance_id=pad.instance_id)
+            editor.settle()
+            assert editor.canvas_screen_digest() == canvas_without_a_marker, 'unplugged'
+
+            editor.plug_in_new_device(descriptor=pad_again)
+            editor.settle()
+            assert editor.canvas_screen_digest() == canvas_without_a_marker, 'plugged back in'
+
+            editor.controller_press(
+                instance_id=pad_again.instance_id, button=pygame.CONTROLLER_BUTTON_START
+            )
+            editor.settle()
+            assert editor.canvas_screen_digest() == canvas_without_a_marker, 'after Start'
+            assert manager.controllers[pad_again.instance_id].color == colors[0]
+            row = editor.film_strip_indicator_row_colors(animation=first_animation, frame=0)
+            assert colors[0] in row
+            assert colors[1] not in row
+
+
+@runs_the_editor_on_devices
 class TestTriggersOnTheControllerLayer:
     """Triggers are read from the controller layer's own values (0..32767 as 0.0..1.0)."""
 
