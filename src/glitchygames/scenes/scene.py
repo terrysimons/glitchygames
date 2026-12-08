@@ -2808,14 +2808,24 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.log.info('POSTING QUIT EVENT')
         post_event(pygame.event.Event(pygame.QUIT, {}))
 
-    def on_quit_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
-        """Handle quit events.
+    def on_quit_event(self: Self, event: events.HashableEvent) -> None:
+        """End the run after this frame, unless the active scene says no.
+
+        Every QUIT comes here: the window's close button, Cmd+Q on macOS (SDL sends both as
+        QUIT), and the QUIT a scene posts when Q or Esc is released (``Scene.on_key_up_event``)
+        or a game calls ``quit()``. The active scene is asked first
+        (``Scene.agrees_to_quit``, yes by default), so an editor can keep unsaved work and ask
+        instead. Signals never come here (the engine's own handlers), nor does a supervisor or
+        harness that sets ``quit_requested`` itself, so nothing automated can be held up.
 
         Args:
             event (pygame.event.Event): The quit event.
 
         """
         # QUIT             none
+        if self.active_scene is not None and not self.active_scene.agrees_to_quit(event):
+            self.log.info('Quit declined by the active scene %s', self.active_scene)
+            return
         self.quit_requested = True
 
     def on_fps_event(self: Self, event: events.FpsEvent) -> None:
@@ -4617,6 +4627,25 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # QUIT             none
         self.log.debug('%s: %s', type(self), event)
+
+    def agrees_to_quit(self: Self, event: events.HashableEvent) -> bool:
+        """Say whether the game may end now, for a QUIT (``SceneManager.on_quit_event`` asks).
+
+        The default says yes, so every game quits as it always has. A scene with something to
+        lose (an editor's unsaved work) says no and asks the player instead, for example with
+        ``glitchygames.ui.dialogs.ConfirmationDialogScene``; it ends the run later by posting
+        QUIT again (``scene_manager.quit()``) once its answer is yes. A dialog scene shown over
+        another scene passes the question on to that scene.
+
+        Args:
+            event: The QUIT event.
+
+        Returns:
+            bool: True to end the run after this frame, False to keep it running.
+
+        """
+        self.log.debug('%s: agrees to quit for %s', type(self), event)
+        return True
 
     @override
     def on_fps_event(self: Self, event: events.FpsEvent) -> None:

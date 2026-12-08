@@ -721,6 +721,91 @@ class TestSceneManagerEngineAndQuit:
         assert self.scene_manager.quit_requested is True
 
 
+class _SceneThatKeepsRunning(Scene):
+    """A stand-in game whose scene answers no to every quit, and notes each one it was asked."""
+
+    NAME = 'KeepsRunning'
+    VERSION = '1.0'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.quit_requests_asked: list[int] = []
+
+    def agrees_to_quit(self, event: events.HashableEvent) -> bool:
+        """Note the request and refuse it.
+
+        Returns:
+            bool: Always False.
+
+        """
+        self.quit_requests_asked.append(event.type)
+        return False
+
+
+def _quit_key_press_and_release(key: int) -> list[pygame.event.Event]:
+    """A key's press and release, as SDL reports them, with no modifier held.
+
+    Returns:
+        list[pygame.event.Event]: The KEYDOWN, then the KEYUP.
+
+    """
+    return [
+        pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+        for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+    ]
+
+
+class TestTheActiveSceneAgreesToQuit:
+    """Every QUIT asks the active scene first (Scene.agrees_to_quit); the default agrees."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', ['window close', 'escape', 'q'])
+    def test_a_scene_that_keeps_the_default_quits_as_before(self, route):
+        """A window close (QUIT), and Esc's or Q's release, end a game that keeps the default."""
+        quit_events = {
+            'window close': [pygame.event.Event(pygame.QUIT)],
+            'escape': _quit_key_press_and_release(pygame.K_ESCAPE),
+            'q': _quit_key_press_and_release(pygame.K_q),
+        }[route]
+        with golden_game(scene_class=_QuietScene, random_seed=1) as manager:
+            for event in quit_events:
+                pygame.event.post(event)
+            # The key's release posts QUIT, which the next frame's pump takes
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            assert manager.quit_requested is True
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', ['window close', 'escape', 'q'])
+    def test_a_scene_that_disagrees_keeps_the_game_running(self, route):
+        """The scene is asked once per QUIT, with the QUIT event, and its no keeps it running."""
+        quit_events = {
+            'window close': [pygame.event.Event(pygame.QUIT)],
+            'escape': _quit_key_press_and_release(pygame.K_ESCAPE),
+            'q': _quit_key_press_and_release(pygame.K_q),
+        }[route]
+        with golden_game(scene_class=_SceneThatKeepsRunning, random_seed=1) as manager:
+            for event in quit_events:
+                pygame.event.post(event)
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneThatKeepsRunning)
+            assert scene.quit_requests_asked == [pygame.QUIT]
+            assert manager.quit_requested is False
+            assert manager.should_run_frames() is True
+
+    def test_the_base_scene_agrees_to_every_quit(self):
+        """Scene.agrees_to_quit, the default every game keeps, says yes."""
+        scene = _QuietScene()
+
+        assert scene.agrees_to_quit(events.HashableEvent(pygame.QUIT)) is True
+
+
 class TestSceneShake:
     """Test Scene.shake targeting."""
 
