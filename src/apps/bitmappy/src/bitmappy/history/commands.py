@@ -996,8 +996,16 @@ class AnimationAddCommand:
                 _frame_rebuilt_from(frame_data)
                 for frame_data in self.animation_data.get('frames', [])
             ]
-        animations = self.editor.canvas.animated_sprite.animation_data
-        animations.setdefault(self.animation_name, []).extend(self._frames)
+        animated_sprite = self.editor.canvas.animated_sprite
+        animated_sprite.animation_data.setdefault(self.animation_name, []).extend(self._frames)
+        # Back in its place in the order when the place was recorded (an insert's, a delete's);
+        # appended it would come back last, in the sprite and the saved file
+        # (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md)
+        position = self.animation_data.get('position')
+        if position is not None:
+            animated_sprite.restore_animation_settings(
+                self.animation_name, position=position, loop_flag=None, frame_interval=None
+            )
 
         _refresh_film_strip_widgets(self.editor)
 
@@ -1113,8 +1121,6 @@ class AnimationDeleteCommand:
             frame_interval=self.animation_data.get('frame_interval'),
         )
         animated_sprite.restore_transitions(self.animation_data.get('transitions', []))
-        # The strips were rebuilt with the animation last: put them in its restored place too
-        self.editor.film_strip_coordinator.order_strips_as_the_sprite()
         return True
 
 

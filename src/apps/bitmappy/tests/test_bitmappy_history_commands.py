@@ -104,10 +104,6 @@ class _FilmStripCoordinator:
         """Record a sprite reload."""
         self.notifications.append(('sprite_loaded', animated_sprite))
 
-    def order_strips_as_the_sprite(self):
-        """Record a reordering of the strips."""
-        self.notifications.append(('strips_ordered',))
-
     def on_animation_rename(self, old_name, new_name):
         """Rename the animation in the sprite, as the real coordinator does."""
         self.animated_sprite.rename_animation(old_name=old_name, new_name=new_name)
@@ -965,8 +961,6 @@ class TestAnimationDeleteCommand:
         assert animated_sprite._loop_flags['idle'] is False
         assert animated_sprite._animation_frame_intervals['idle'] == pytest.approx(0.3)
         assert animated_sprite.transition_data == [transition]
-        # The strips, rebuilt with the animation last, are put in its restored place
-        assert editor.film_strip_coordinator.notifications[-1] == ('strips_ordered',)
 
     def test_undo_of_old_capture_restores_only_frames(self, editor, animated_sprite):
         """A capture without a position restores the frames at the end of the order."""

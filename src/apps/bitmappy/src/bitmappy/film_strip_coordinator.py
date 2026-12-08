@@ -529,6 +529,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 },
             ],
             'frame_count': 1,
+            # Where it went, so a redo puts it back there, as a delete's undo does
+            # (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md)
+            'position': list(self.editor.canvas.animated_sprite.animation_data).index(
+                new_animation_name
+            ),
         }
         self.editor.film_strip_operation_tracker.add_animation_added(
             new_animation_name,

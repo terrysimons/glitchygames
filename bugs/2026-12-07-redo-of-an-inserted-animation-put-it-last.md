@@ -1,7 +1,7 @@
 # Redo of an Inserted Animation Put It Last
 
-- **Status**: Open (found 2026-12-07, the Bitmappy real-sprite tests item, batch 1). Not fixed:
-  waiting for the owner's call.
+- **Status**: Resolved (2026-12-07, the Bitmappy real-sprite tests item; found in batch 1, fixed
+  after the coordinator's ruling: saved files keep their content).
 - **Found by**: the conservation test `TestTheStripsFollowTheSpritesOrder`
   (src/apps/bitmappy/tests/test_bitmappy_film_strip_coordinator.py), while triaging
   bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md.
@@ -36,10 +36,26 @@ place only because `AnimationDeleteCommand` records `position` and calls
 
 The add tests check the order after the add, never after an undo and redo of an insert.
 
-## Options (for the owner)
+## Fix and tests
 
-- Recommended: record the insert's position with the add (as the delete does), and have
-  `AnimationAddCommand` put the frames back there. Then add and delete restore order the same
-  way, and the conservation test can also check the sprite's order across undo and redo.
-- Alternative: leave the order to the user and document it. Not recommended: a redo should give
-  back exactly what was undone.
+- `_add_and_select_new_animation` records the animation's `position` with the add, as the
+  delete's capture does.
+- `AnimationAddCommand._insert_animation` puts the frames back at a recorded position
+  (`restore_animation_settings`) before it rebuilds the film strips. One path serves the insert's
+  redo and the delete's undo; the delete's undo still restores the loop flag, frame interval and
+  transitions itself. A command with no recorded position (older captures) appends, as before.
+- Regression test, shown failing first: `test_redo_of_an_insert_puts_the_animation_back_in_its_place`
+  (test_bitmappy_film_strip_coordinator.py). It inserts after walk, undoes and redoes, then checks
+  the sprite's order and the order the saved file lists the animations in.
+- Conservation invariant, extended: `TestTheStripsFollowTheSpritesOrder` saves the sprite after
+  every step and checks that the strips, their sprites, the sprite and the saved file are in one
+  order. It also checks that an undo gives back the order from before the action, and a redo the
+  order after it. It failed on the insert's redo before the fix. With the position check planted
+  out, both tests fail again.
+
+## Defect class and sweep
+
+- **Class**: a history step that puts an animation back without its place in the order.
+- **Sweep** (the commands that put an animation back): `AnimationAddCommand` (the add's redo and
+  the delete's undo): fixed. `AnimationRenameCommand` renames in place through the coordinator:
+  covered (the invariant renames in the middle). Frame-level commands do not reorder animations.

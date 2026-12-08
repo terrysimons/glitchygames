@@ -9,6 +9,7 @@ marked to redraw), the undo history, and, where the behavior is visual, the scre
 """
 
 import logging
+import tomllib
 from typing import TYPE_CHECKING
 
 import pygame
@@ -138,6 +139,18 @@ def _top_undo_command(editor: BitmapEditorScene, command_type):
     assert isinstance(top, SelectionRestoringCommand)
     assert isinstance(top.action, command_type)
     return top.action
+
+
+def _saved_animation_order(editor: BitmapEditorScene, path) -> list[str]:
+    """Save the editor's sprite as File > Save does and return the file's animation names, in order.
+
+    Returns:
+        list[str]: The animations as the saved file lists them.
+
+    """
+    editor.canvas.on_save_file_event(str(path))
+    document = tomllib.loads(path.read_text(encoding='utf-8'))
+    return [animation['namespace'] for animation in document['animation']]
 
 
 def _screen_digest(*, area: pygame.Rect | pygame.FRect) -> bytes:
@@ -455,19 +468,29 @@ class TestAddNewAnimation:
 
 
 class TestTheStripsFollowTheSpritesOrder:
-    """The editor's strips and their sprites are kept in the sprite's animation order.
+    """The strips, the sprite and the saved file keep one animation order, and history keeps it.
 
-    The conservation rule behind
-    bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md: every
-    reader takes the strips' dict order as the animations' order, so after each film strip action,
-    and its undo and redo, the three orders are one.
+    The conservation rules behind
+    bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md and
+    bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md: every reader takes the strips'
+    dict order as the animations' order, so after each film strip action, and its undo and redo,
+    the strips, their sprites, the sprite and the saved file are in one order; an undo gives back
+    the order before the action and a redo the order after it.
     """
 
     @staticmethod
-    def _assert_one_order(editor: BitmapEditorScene) -> None:
+    def _assert_one_order(editor: BitmapEditorScene, tmp_path) -> list[str]:
+        """Check the strips, their sprites and the saved file follow the sprite's order.
+
+        Returns:
+            list[str]: That order.
+
+        """
         names = _animation_names(editor)
         assert list(editor.film_strips) == names
         assert list(editor.film_strip_sprites) == names
+        assert _saved_animation_order(editor, tmp_path / 'saved.toml') == names
+        return names
 
     def test_each_action_and_its_undo_and_redo_keep_one_order(self, bitmap_editor, tmp_path):
         """Add, rename and delete in the middle, each undone and redone, keep one order."""
@@ -478,12 +501,29 @@ class TestTheStripsFollowTheSpritesOrder:
             lambda: coordinator.delete_animation('sprint', confirmed=True),
         ]
         for action in actions:
+            before = self._assert_one_order(bitmap_editor, tmp_path)
             action()
-            self._assert_one_order(bitmap_editor)
+            after = self._assert_one_order(bitmap_editor, tmp_path)
             bitmap_editor.handle_undo()
-            self._assert_one_order(bitmap_editor)
+            assert self._assert_one_order(bitmap_editor, tmp_path) == before
             bitmap_editor.handle_redo()
-            self._assert_one_order(bitmap_editor)
+            assert self._assert_one_order(bitmap_editor, tmp_path) == after
+
+    def test_redo_of_an_insert_puts_the_animation_back_in_its_place(self, bitmap_editor, tmp_path):
+        """Insert after the first, undo, redo: the animation is second again, saved second too.
+
+        bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md: the redo appended it.
+        """
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'run': 1, 'jump': 1})
+        coordinator.add_new_animation(insert_after_index=0)
+        inserted = _animation_names(bitmap_editor)[1]
+
+        bitmap_editor.handle_undo()
+        bitmap_editor.handle_redo()
+
+        expected = ['walk', inserted, 'run', 'jump']
+        assert _animation_names(bitmap_editor) == expected
+        assert _saved_animation_order(bitmap_editor, tmp_path / 'saved.toml') == expected
 
 
 # ---------------------------------------------------------------------------

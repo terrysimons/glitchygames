@@ -43,8 +43,11 @@ sprite's order after an action.
 ## Fix and tests
 
 - `FilmStripCoordinator.order_strips_as_the_sprite()` puts both dicts in the sprite's animation
-  order, in place (`_order_keys_in_place`). The rename, the incremental strip add and
-  `AnimationDeleteCommand.undo` call it.
+  order, in place (`_order_keys_in_place`). The rename and the incremental strip add call it.
+- The delete's undo: `AnimationAddCommand` (which the undo runs) now puts the frames back at the
+  recorded position before it rebuilds the strips, so they are built in order
+  (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). A first fix that reordered the
+  strips after `restore_animation_settings` was replaced by this one shared path.
 - Regression tests, each shown failing before the fix:
   - `TestOnAnimationRename.test_the_strips_keep_the_sprites_order_after_a_rename[walk|run|jump]`
     (test_bitmappy_film_strip_coordinator.py): the first and middle cases failed.
@@ -69,7 +72,6 @@ sprite's order after an action.
     clear the dicts and rebuild from the sprite.
   - `AnimationDeleteCommand.undo`: fixed (3). `AnimationAddCommand` and `AnimationRenameCommand`
     go through `on_sprite_loaded` and the coordinator's rename.
-- **Not fixed (separate class, recorded in
-  bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md)**: the redo of an inserted
-  animation puts it at the end of the sprite itself. The strips follow the sprite, so the
-  invariant above holds, but the sprite's order changes.
+- **Related (separate class, fixed in its own file)**:
+  bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md. The redo of an inserted
+  animation put it at the end of the sprite itself, and so of the saved file.
