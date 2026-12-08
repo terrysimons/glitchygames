@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import ast
 
-from tests.ast_scanning import PROJECT_ROOT, swallowing_handlers
+from tests.ast_scanning import PROJECT_ROOT, called_name, swallowing_handlers
 
 SCANNED_DIRECTORIES = ('src', 'scripts', 'tests', 'browser')
 # Directories under those that hold no code of ours
@@ -121,9 +121,7 @@ def drops_the_helpers_result(statement: ast.Expr) -> bool:
     call = statement.value
     if not isinstance(call, ast.Call):
         return False
-    function = call.func
-    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', None)
-    return name == IN_PROCESS_REPLAY_FUNCTION
+    return called_name(function=call.func) == IN_PROCESS_REPLAY_FUNCTION
 
 
 def statements_expected_to_raise(*, tree: ast.Module) -> set[ast.stmt]:

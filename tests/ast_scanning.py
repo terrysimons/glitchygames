@@ -357,6 +357,20 @@ IN_PLACE_WRITE_METHODS = frozenset({'write_text', 'write_bytes'})
 WRITING_MODE_CHARACTERS = frozenset('wax+')
 
 
+def called_name(*, function: ast.expr) -> str:
+    """Return the name a call is made by: ``open`` for ``open(...)``, ``load`` for ``x.load()``.
+
+    Returns:
+        The name or attribute called, or ``''`` for anything else (a call of a call, a subscript).
+
+    """
+    if isinstance(function, ast.Attribute):
+        return function.attr
+    if isinstance(function, ast.Name):
+        return function.id
+    return ''
+
+
 def opens_for_writing(*, call: ast.Call) -> bool:
     """Return whether a call writes a file: ``write_text``, ``write_bytes`` or a writing ``open``.
 
@@ -367,7 +381,7 @@ def opens_for_writing(*, call: ast.Call) -> bool:
 
     """
     function = call.func
-    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', '')
+    name = called_name(function=function)
     if name in IN_PLACE_WRITE_METHODS:
         return True
     if name != 'open':
@@ -422,8 +436,12 @@ def _skips_line_end_translation(*, call: ast.Call) -> bool:
 
     """
     function = call.func
-    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', '')
-    owner = getattr(function.value, 'id', '') if isinstance(function, ast.Attribute) else ''
+    name = called_name(function=function)
+    owner = (
+        function.value.id
+        if isinstance(function, ast.Attribute) and isinstance(function.value, ast.Name)
+        else ''
+    )
     if (owner, name) in BINARY_TOML_CALLS or name in BYTE_METHODS:
         return True
     for keyword in call.keywords:

@@ -442,6 +442,19 @@ Found while fixing that review (2026-10-27):
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
+- [ ] **In-process replays: review leftovers** (fix/shared-in-process-replay-helper, 2026-12-07;
+  bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md):
+  - A mirror measurement child cut short (`ReplayCutShortError`) exits Python's 1, whatever the
+    replay's code was (MISSING_INPUT reads as `failed (1)`; the name is only in the traceback
+    tail). Catch it at each `--child`/`--once` entry (`churn`, `clone_loop`, `clone_speed`,
+    `state_size`) and exit with `error.exit_code` after printing the message.
+  - `tests/replay/tools/test_children.py::test_in_process_replays_one_after_another_each_end_with_their_own_exit_code`
+    proves the third replay still matches, but asserts nothing direct about the child's state
+    after the runs (no current engine context left, signal handlers restored): add those checks
+    so a future leak is named where it happens.
+  - Not yet run by anyone: `scripts/ai_behaviour/capture.py` on a real diverging recording end
+    to end (its tests patch the entry point), and `scripts/frame_phase_probe.py` on a desktop
+    run that ends with an exit code other than SUCCESS.
 - [ ] **Every format's version number is a member of a string enumeration** (the owner, 2026-11-25: "Any
   formats we create need to have their integer based version #s in a string enumeration for
   ease-of-refactor"). Members named for what changed; files keep the same integers, so nothing committed
