@@ -19,8 +19,18 @@ never subset or renamed.
 
 ### The core faces
 
-Every face is bundled under `src/glitchygames/fonts/core/<family>/` with its license text. Vera
-lives in `src/glitchygames/fonts/bitstream_vera/`.
+Only Vera ships with the engine (`src/glitchygames/fonts/bitstream_vera/`): the engine package,
+the binaries and the browser bundles carry no other font (decision 12 of the fetcher sub-plan,
+"we don't want to be in the business of distributing a bunch of fonts"). Every other face below
+downloads on demand into the font cache, like any cataloged face, and until it is downloaded its
+text draws with Vera through the fallback chain. Each is the family's full, uncut TTF, pinned by
+SHA-256 (the owner, 2026-12-08: never a Fontsource subset, which would drop scripts and modify a
+Reserved Font Name face): Bungee from its GitHub release, every other family from a
+commit-pinned `url` source, a file of the family's own repository at a commit (JetBrains Mono at
+its v2.304 tag; Noto Sans and Noto Sans Mono from the Noto project's built fonts,
+notofonts.github.io; Monogram from its author's GitLab repository), or of google/fonts at a commit
+for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face.
+Their license texts and notices stay committed under `src/glitchygames/fonts/licenses/<family>/`.
 
 | Kind | Face (ids) | Scripts | License |
 | --- | --- | --- | --- |
@@ -417,13 +427,16 @@ each engine context keeps one measurement per font file, size, style and font sy
 reuses it. A font with no known file (pygame's default font, a system font found by name) is
 measured each time, uncached.
 
-The bundled Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
+Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
 (the owner accepted this, 2026-12-05):
 
 | Noto Sans size | Rise / drop before | Rise / drop now |
 | --- | --- | --- |
-| 14 pt | 17 / 5 | 17 / 7 |
+| 14 pt | 17 / 5 | 16 / 7 |
 | 24 pt | 26 / 6 | 26 / 10 |
+
+The 14 pt rise was 17 with the Google Fonts copy the engine once bundled; the full upstream
+build it downloads now (Noto Sans v2.015) rises 16.
 
 Faces with none of the shaping scripts (Vera, a Latin pixel face) keep their extents.
 
@@ -448,8 +461,8 @@ uv run python -m scripts.font_catalog add --help
 uv run python -m scripts.font_catalog add \
     --font-path NotoSans-Regular.ttf --id noto-sans-regular --family "Noto Sans" \
     --description "A plain, even sans-serif ..." \
-    --kind readable --spdx OFL-1.1 --license-text core/noto-sans/OFL.txt \
-    --bundled core/noto-sans/NotoSans-Regular.ttf
+    --kind readable --spdx OFL-1.1 --license-text licenses/noto-sans/OFL.txt \
+    --bundled NotoSans-Regular.ttf
 ```
 
 With `--fetch` the tool downloads the file instead, from every remote source given (through
@@ -481,8 +494,8 @@ an entry that lacks one, naming the kind and the option that supplies it:
 - with `--fetch`, the font's repository is searched for the license text, NOTICE, AUTHORS and
   FONTLOG files: a Fontsource source's npm package on jsDelivr
   (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
-  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`), a `--url` repository file's repository at
-  its commit;
+  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`), a `--url` repository file's own folder at
+  its commit (never the repository's root, which in google/fonts holds that project's AUTHORS);
 - the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
   else the license text when it carries a copyright line.
 

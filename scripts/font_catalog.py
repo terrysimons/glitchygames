@@ -20,8 +20,9 @@ license requires (``LICENSE_REQUIREMENTS``), naming it:
 - ``--license-text PATH`` names a license text already beside the catalog;
 - with ``--fetch``, the font's repository is searched for what is still missing (the license
   text, NOTICE, AUTHORS and FONTLOG files): a Fontsource source's npm package on jsDelivr, a
-  GitHub source's repository at its tag, a ``--url`` repository file's repository at its commit
-  (``raw.githubusercontent.com``);
+  GitHub source's repository at its tag, a ``--url`` repository file's own folder at its commit
+  (``raw.githubusercontent.com``; never that repository's root, whose files may be another
+  project's);
 - the copyright notice is the font's own name-table copyright line (written as
   ``COPYRIGHT.txt``), else the license text when it carries a copyright line.
 
@@ -122,7 +123,7 @@ PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 CHECKOUT_ENGINE_CATALOG_PATH: Final[Path] = (
     PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml'
 )
-# A repository file's URL: owner, name, commit, then the file's path
+# A repository file's URL (owner, name, commit, then the file's path), whose folder is searched
 GITHUB_RAW_PREFIX: Final[str] = 'https://raw.githubusercontent.com/'
 # The file the font's own name-table copyright line is written to
 COPYRIGHT_FILE_NAME: Final[str] = 'COPYRIGHT.txt'
@@ -542,9 +543,10 @@ def repository_urls(*, sources: Sequence[SourceRequest]) -> list[str]:
 
     A Fontsource source's npm package on jsDelivr (Fontsource publishes each font as the package
     ``@fontsource/<id>``, which carries its license), a GitHub source's repository at the
-    release tag, and a ``url`` source's repository at its commit when the URL is a repository
-    file (``raw.githubusercontent.com/<owner>/<name>/<commit>/...``). Bundled sources, and a
-    ``url`` source on any other host, have none.
+    release tag, and a ``url`` source's own folder at its commit when the URL is a repository
+    file (``raw.githubusercontent.com/<owner>/<name>/<commit>/...``): never the repository's
+    root, which in a repository of many families (google/fonts) holds the repository's own
+    AUTHORS, not the font's. Bundled sources, and a ``url`` source on any other host, have none.
 
     Args:
         sources: The entry's sources.
@@ -559,8 +561,7 @@ def repository_urls(*, sources: Sequence[SourceRequest]) -> list[str]:
         elif isinstance(source, GithubSource | GithubZipSource | GithubZipRequest):
             url = f'https://raw.githubusercontent.com/{source.repository}/{source.tag}/'
         elif isinstance(source, UrlSource) and source.url.startswith(GITHUB_RAW_PREFIX):
-            owner, name, commit = source.url.removeprefix(GITHUB_RAW_PREFIX).split('/')[:3]
-            url = f'{GITHUB_RAW_PREFIX}{owner}/{name}/{commit}/'
+            url = source.url.rsplit('/', maxsplit=1)[0] + '/'
         else:
             continue
         if url not in urls:

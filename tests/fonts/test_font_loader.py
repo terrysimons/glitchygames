@@ -134,8 +134,9 @@ FETCH_ONLY_LICENSE_PAGE = 'https://example.com/standin-only/terms'
 SUBSTITUTED_FETCHED_WORDS = f"Font '{FETCHED_ID}' is unavailable ("
 
 
-# A pixel face of the engine (not a core face) the game's catalog reuses the id of
-ENGINE_ID_REUSED = 'silkscreen-regular'
+# An engine face on disk without a download (Vera's bold: decision 12, only Vera ships) whose id
+# the game's catalog reuses
+ENGINE_ID_REUSED = 'verabd'
 
 
 def warning_messages_naming(*, caplog: pytest.LogCaptureFixture, font_id: str) -> list[str]:

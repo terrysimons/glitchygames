@@ -9,6 +9,7 @@ import pytest
 
 import bitmappy
 from bitmappy import SPRITE_CONFIG_DIR
+from tests.fonts.catalog_checks import SHIPPED_ENGINE_FONT_FILES, font_files
 
 # src/apps/bitmappy/tests/ -> the repository root, which holds bitmappy.spec and the paths it names
 PROJECT_ROOT = Path(__file__).resolve().parents[4]
@@ -287,11 +288,21 @@ def test_an_unbundled_engine_data_file_is_reported():
 def test_every_engine_data_file_is_bundled_or_named_as_unread():
     """Every engine data file the frozen app can read is in bitmappy.spec's datas.
 
-    One comparison covers the fonts (probe, catalogs, core faces, licenses, Vera), palettes,
+    One comparison covers the fonts (probe, catalogs, licenses, Vera), palettes,
     assets and the listening tunes (pipe_tunes.TUNES_DIRECTORY, read by --listening-pipes, a flag
     on every game including Bitmappy): the tunes were missing because only fonts were checked.
     """
     assert _unaccounted_engine_data(datas=_spec_datas(), unbundled=UNBUNDLED_ENGINE_DATA) == []
+
+
+def test_the_binary_bundles_vera_as_its_only_font_family():
+    """Decision 12: the frozen app's font files are Vera's and the capability probe's alone.
+
+    Every other face, the engine's core faces included, downloads on demand into the font cache.
+    """
+    bundled = [path.as_posix() for path in _bundled_files(datas=_spec_datas())]
+
+    assert font_files(paths=bundled) == sorted(SHIPPED_ENGINE_FONT_FILES)
 
 
 def test_the_unbundled_list_names_only_files_that_exist():

@@ -37,14 +37,13 @@ a = Analysis(
     datas=[
         # Fonts — font_manager.py resolves via Path(__file__).parent / 'bitstream_vera'
         ('src/glitchygames/fonts/bitstream_vera', 'glitchygames/fonts/bitstream_vera'),
-        # The font catalog and the bundled core faces — catalog.py reads catalog.toml beside
-        # itself, and each entry's bundled path (core/<family>/<file>) is relative to it;
-        # PyInstaller collects no data files by itself
+        # The font catalog — catalog.py reads catalog.toml beside itself (PyInstaller collects
+        # no data files by itself). Vera is the only face it bundles: every other face, the core
+        # faces included, downloads on demand into the font cache
         ('src/glitchygames/fonts/catalog.toml', 'glitchygames/fonts'),
-        ('src/glitchygames/fonts/core', 'glitchygames/fonts/core'),
-        # The committed license texts and notices of the faces without a bundled file
-        # (licenses/<family>/) — font_licenses.py checks each entry's artifacts beside the
-        # catalog, so a downloaded face is drawn only when its license can be shown, offline too
+        # The committed license texts and notices of the downloaded faces (licenses/<family>/)
+        # — font_licenses.py checks each entry's artifacts beside the catalog, so a downloaded
+        # face is drawn only when its license can be shown, offline too
         ('src/glitchygames/fonts/licenses', 'glitchygames/fonts/licenses'),
         # The capability probe — capabilities.py reads probe/catalog.toml beside itself and the
         # probe faces it lists; every font resolution runs the probe

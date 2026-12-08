@@ -38,7 +38,7 @@ from glitchygames.fonts.font_licenses import (
     store_artifact,
 )
 from glitchygames.fonts.scripts import covered_scripts
-from tests.fonts.catalog_checks import file_problems
+from tests.fonts.catalog_checks import file_problems, filled_engine_face_path
 from tests.fonts.font_fixtures import fixture_catalog
 
 if TYPE_CHECKING:
@@ -129,7 +129,7 @@ CORE_FACE_GRIDS = {
 
 @pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
 def test_core_face_is_cataloged_with_its_kinds(font_id: str):
-    """Each bundled core face is in the engine catalog with the kinds the design names."""
+    """Each core face is in the engine catalog with the kinds the design names."""
     entry = engine_catalog().entry(font_id=font_id)
 
     assert entry is not None
@@ -147,17 +147,13 @@ def test_core_pixel_face_states_its_grid(font_id: str):
 
 @pytest.mark.parametrize('font_id', sorted(CORE_FACE_KINDS))
 def test_core_face_loads_and_renders_in_both_renderers(font_id: str):
-    """Each core face loads in pygame.font and pygame.freetype and draws a non-empty line."""
-    catalog = engine_catalog()
-    entry = catalog.entry(font_id=font_id)
-    assert entry is not None
-    bundled_path = catalog.bundled_path(file=entry.files[0])
-    assert bundled_path is not None
+    """Each core face, read from the filled font cache, loads in both renderers and draws."""
+    cached_path = filled_engine_face_path(font_id=font_id)
 
     pygame.font.init()
     pygame.freetype.init()
-    font = pygame.font.Font(str(bundled_path), CORE_FONT_POINT_SIZE)
-    freetype_font = pygame.freetype.Font(str(bundled_path), CORE_FONT_POINT_SIZE)
+    font = pygame.font.Font(str(cached_path), CORE_FONT_POINT_SIZE)
+    freetype_font = pygame.freetype.Font(str(cached_path), CORE_FONT_POINT_SIZE)
     white = (255, 255, 255)
 
     def render_with_font(text: str) -> pygame.Surface:
@@ -174,6 +170,137 @@ def test_core_face_loads_and_renders_in_both_renderers(font_id: str):
         assert pygame.mask.from_surface(letters).count() > 0
         assert pygame.mask.from_surface(digits).count() > 0
         assert pygame.image.tobytes(letters, 'RGBA') != pygame.image.tobytes(digits, 'RGBA')
+
+
+# Task 16 (decision 12, the owner's ruling of 2026-12-08): only Vera ships; each core face is the
+# full, uncut upstream TTF, so it declares every script it covered when it was bundled
+VERA_FACE_IDS = frozenset({'vera', 'verabd', 'verait', 'verabi'})
+CORE_FACE_SCRIPTS = {
+    'noto-sans-regular': {'Cyrl', 'Deva', 'Grek', 'Latn'},
+    'noto-sans-bold': {'Cyrl', 'Deva', 'Grek', 'Latn'},
+    'atkinson-hyperlegible-next-regular': {'Latn'},
+    'atkinson-hyperlegible-next-bold': {'Latn'},
+    'lexend-regular': {'Latn'},
+    'jetbrains-mono-regular': {'Cyrl', 'Grek', 'Latn'},
+    'jetbrains-mono-bold': {'Cyrl', 'Grek', 'Latn'},
+    'noto-sans-mono-regular': {'Cyrl', 'Grek', 'Latn'},
+    'press-start-2p-regular': {'Cyrl', 'Grek', 'Latn'},
+    'monogram-regular': {'Grek', 'Latn'},
+    'pixelify-sans-regular': {'Latn'},
+    'silkscreen-regular': {'Latn'},
+    'bungee-regular': {'Latn'},
+    'russo-one-regular': {'Cyrl', 'Latn'},
+    'orbitron-regular': {'Latn'},
+}
+# What pygame.freetype names each style (the font's subfamily); Vera calls its italics Oblique
+ITALIC_STYLE_WORDS = ('Italic', 'Oblique')
+BOLD_WEIGHT = 700
+
+
+def test_only_vera_has_a_bundled_source_and_every_other_face_downloads():
+    """Decision 12: Vera is the one bundled face; every other file has a remote source only."""
+    catalog = engine_catalog()
+    bundled = {
+        entry.id
+        for entry in catalog.fonts
+        if any(catalog.bundled_path(file=font_file) is not None for font_file in entry.files)
+    }
+
+    assert bundled == VERA_FACE_IDS
+    for entry in catalog.fonts:
+        if entry.id in VERA_FACE_IDS:
+            continue
+        for font_file in entry.files:
+            kinds = [source.kind for source in font_file.sources]
+            assert kinds, entry.id
+            assert 'bundled' not in kinds, entry.id
+
+
+@pytest.mark.parametrize('font_id', CORE_FACE_IDS)
+def test_each_core_face_is_a_full_upstream_ttf_never_a_fontsource_subset(font_id: str):
+    """The owner, 2026-12-08: a release or a commit-pinned URL; TTF only until Task 17."""
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+
+    assert [font_file.format for font_file in entry.files] == ['ttf']
+    for font_file in entry.files:
+        assert {source.kind for source in font_file.sources} <= {'github', 'github-zip', 'url'}
+
+
+@pytest.mark.parametrize('font_id', CORE_FACE_IDS)
+def test_each_core_face_declares_the_scripts_it_covered_when_bundled(font_id: str):
+    """No core face lost a script in the move to downloads (an uncut file covers them all)."""
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+
+    assert set(entry.scripts) == CORE_FACE_SCRIPTS[font_id]
+
+
+def test_the_core_script_table_names_every_core_face():
+    """The table above is the core list, not a stale subset of it."""
+    assert set(CORE_FACE_SCRIPTS) == set(CORE_FACE_IDS)
+
+
+@pytest.mark.parametrize('font_id', CORE_FACE_IDS)
+def test_each_filled_core_face_equals_its_pin_and_covers_its_scripts(font_id: str):
+    """Decision 14: the filled file is the catalog's (hash and size) and draws its scripts."""
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+    cached_path = filled_engine_face_path(font_id=font_id)
+    content = cached_path.read_bytes()
+
+    assert hashlib.sha256(content).hexdigest() == entry.files[0].sha256
+    assert len(content) == entry.files[0].bytes
+    assert covered_scripts(font_path=cached_path) == entry.scripts
+
+
+def style_problem(*, entry: FontEntry, font_path: Path) -> str | None:
+    """Compare a font file's own style (its subfamily, as pygame.freetype reads it) with its row.
+
+    Returns:
+        str | None: What disagrees, or None when italic and bold both match.
+    """
+    pygame.freetype.init()
+    style = str(pygame.freetype.Font(str(font_path)).style_name)
+    italic = any(word in style for word in ITALIC_STYLE_WORDS)
+    bold = 'Bold' in style
+    if italic != entry.italic or bold != (entry.weight >= BOLD_WEIGHT):
+        return (
+            f'{entry.id}: the file is {style!r}, the catalog says weight {entry.weight}, '
+            f'italic {entry.italic}'
+        )
+    return None
+
+
+@pytest.mark.parametrize('font_id', CORE_FACE_IDS)
+def test_each_filled_core_face_is_the_style_its_entry_says(font_id: str):
+    """The file's own subfamily agrees with the row's weight and italic flag.
+
+    The bundled Monogram was its Italic style under a regular row until Task 16 replaced it.
+    """
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+
+    assert style_problem(entry=entry, font_path=filled_engine_face_path(font_id=font_id)) is None
+
+
+@pytest.mark.parametrize('font_id', sorted(VERA_FACE_IDS))
+def test_each_vera_face_is_the_style_its_entry_says(font_id: str):
+    """The same check over the bundled faces."""
+    catalog = engine_catalog()
+    entry = required(catalog.entry(font_id=font_id), what=font_id)
+    path = required(catalog.bundled_path(file=entry.files[0]), what=font_id)
+
+    assert style_problem(entry=entry, font_path=path) is None
+
+
+def test_an_oblique_file_under_an_upright_row_is_a_style_problem():
+    """Planted defect: Vera's oblique file read as the upright face is reported."""
+    catalog = engine_catalog()
+    upright = required(catalog.entry(font_id='vera'), what='vera')
+    oblique = required(catalog.entry(font_id='verait'), what='verait')
+    oblique_path = required(catalog.bundled_path(file=oblique.files[0]), what='verait')
+
+    problem = style_problem(entry=upright, font_path=oblique_path)
+
+    assert problem is not None
+    assert 'Oblique' in problem
 
 
 def test_entry_lookup_ignores_case():

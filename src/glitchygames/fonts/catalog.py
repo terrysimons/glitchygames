@@ -51,8 +51,8 @@ HTTPS_PREFIX: Final[str] = 'https://'
 # What a font cache fill makes ready beside a game's declared fonts, and what a game's cache
 # clear never removes (glitchygames/replay/tools/font_cache_tools.py). Named here, not derived
 # from the catalog's entries: being core is the owner's decision about the engine, not something
-# a face's files say, and Task 16 removes their bundled ``core/`` files (they then download on
-# demand like any face), so a set read off bundled sources would empty. A face added to or
+# a face's files say, and since Task 16 they ship no file (they download on demand like any
+# face), so a set read off bundled sources would be empty. A face added to or
 # taken from the core changes this tuple, and tests/fonts/test_font_catalog.py checks every id
 # is an engine entry, the twelve families, and that the fallback chain's faces are among them.
 CORE_FACE_IDS: Final[tuple[str, ...]] = (

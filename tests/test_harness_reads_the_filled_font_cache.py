@@ -13,11 +13,8 @@ from typing import TYPE_CHECKING
 import pytest
 
 from glitchygames.checks import required
-from glitchygames.fonts import resolver as resolver_module
 from glitchygames.fonts.catalog import (
     CORE_FACE_IDS,
-    FontCatalog,
-    FontsourceSource,
     engine_catalog,
 )
 from glitchygames.fonts.downloads import (
@@ -30,46 +27,43 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
     FontCacheReadOnlyError,
-    fill,
     font_cache_root,
     inventory,
     store_fetched,
     verify,
 )
-from glitchygames.fonts.resolver import face_request, missing_fonts, resolve_font_file
+from glitchygames.fonts.resolver import missing_fonts, resolve_font_file
 from tests import filled_font_cache
 from tests.filled_font_cache import (
     FILLED_FONT_CACHE_FOLDER,
     font_cache_environment,
     require_filled_font_cache,
 )
+from tests.fonts.catalog_checks import filled_engine_face_path
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-# A core face with a bundled file today, so a fill copies it without the network
+# A core face: it downloads on demand (Task 16), so the tests take it from the filled cache
 CORE_FACE = 'noto-sans-regular'
 
 
-def filled_folder(*, folder: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def filled_folder(*, folder: Path) -> Path:
     """Fill a folder of the test's own as the nox step fills the real one: the core faces.
 
-    The fill copies them from their bundled files, so nothing is downloaded (the harness's
-    ``never`` is lifted for the fill alone, then put back).
+    Each face's bytes come from the filled cache (the core faces ship no file to copy, decision
+    12), stored as a download would be; nothing is downloaded.
 
     Returns:
         The filled folder.
     """
-    monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE)
-    requests = tuple(
-        required(face_request(font_id=font_id, game_package=None), what=font_id)
-        for font_id in CORE_FACE_IDS
-    )
-    report = fill(root=folder, requests=requests, client_factory=font_client)
-    monkeypatch.setenv(FONT_DOWNLOADS_VARIABLE, NEVER)
-    assert report.failures == ()
+    engine = engine_catalog()
+    for font_id in CORE_FACE_IDS:
+        entry = required(engine.entry(font_id=font_id), what=font_id)
+        content = filled_engine_face_path(font_id=font_id).read_bytes()
+        store_fetched(root=folder, entry=entry, file=entry.files[0], content=content)
     return folder
 
 
@@ -113,44 +107,20 @@ def test_the_harness_applied_the_filled_folders_environment():
     assert downloads == NEVER
 
 
-def downloaded_core_face() -> FontCatalog:
-    """The engine catalog's Noto Sans as a downloaded face: its file's sources Fontsource only.
-
-    A core face downloads on demand once only Vera ships (Task 16); until then this stands in
-    for one, with the real bytes and pins.
-
-    Returns:
-        A catalog of that one face, beside the engine's (its committed license artifacts).
-    """
-    engine = engine_catalog()
-    entry = required(engine.entry(font_id=CORE_FACE), what=CORE_FACE)
-    remote = FontsourceSource(
-        kind='fontsource', font_id='noto-sans', version='5.0.0', subset='latin', weight=400,
-        style='normal',
-    )  # fmt: skip
-    files = tuple(file.model_copy(update={'sources': (remote,)}) for file in entry.files)
-    return FontCatalog(
-        directory=engine.directory, fonts=(entry.model_copy(update={'files': files}),)
-    )
-
-
 def test_a_downloaded_face_resolves_from_the_filled_folder_with_no_connection(
-    tmp_path, monkeypatch, mocker
+    tmp_path, monkeypatch
 ):
-    """Under the harness's environment a face with no bundled file comes from the folder.
+    """Under the harness's environment a core face (no bundled file: Task 16) comes from the folder.
 
-    Downloads are ``never``: no client can connect.
+    Downloads are ``never``: no client can connect. The folder here is the test's own, holding
+    the face's bytes from the filled cache.
     """
-    catalog = downloaded_core_face()
-    entry = catalog.fonts[0]
+    entry = required(engine_catalog().entry(font_id=CORE_FACE), what=CORE_FACE)
     folder = tmp_path / 'font-cache'
-    engine = engine_catalog()
-    shipped = required(engine.entry(font_id=CORE_FACE), what=CORE_FACE).files[0]
-    bundled = required(engine.bundled_path(file=shipped), what=CORE_FACE)
-    store_fetched(root=folder, entry=entry, file=entry.files[0], content=bundled.read_bytes())
+    content = filled_engine_face_path(font_id=CORE_FACE).read_bytes()
+    store_fetched(root=folder, entry=entry, file=entry.files[0], content=content)
     for name, value in font_cache_environment(folder=folder).items():
         monkeypatch.setenv(name, value)
-    mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
 
     path = required(resolve_font_file(font_name=CORE_FACE, game_package=None), what=CORE_FACE)
 
@@ -162,7 +132,7 @@ def test_a_downloaded_face_resolves_from_the_filled_folder_with_no_connection(
 
 def test_a_test_writing_to_the_filled_folder_is_refused(tmp_path, monkeypatch):
     """Storing a font there fails and leaves the folder as the fill left it."""
-    folder = filled_folder(folder=tmp_path / 'font-cache', monkeypatch=monkeypatch)
+    folder = filled_folder(folder=tmp_path / 'font-cache')
     for name, value in font_cache_environment(folder=folder).items():
         monkeypatch.setenv(name, value)
     before = sorted(path for path in folder.rglob('*') if path.is_file())

@@ -286,9 +286,10 @@ def test_press_start_2p_credits_codeman38_and_its_project_authors():
     [notice] = font_notices(font_ids=['press-start-2p-regular'], catalogs=[engine_catalog()])
 
     assert (notice.family, notice.designer) == ('Press Start 2P', 'CodeMan38')
+    # The font's own name-table copyright line, as the catalog tool pinned it (COPYRIGHT.txt)
     assert notice.copyright == (
         'Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with Reserved Font'
-        ' Name "Press Start 2P".'
+        ' Name "Press Start 2P"'
     )
 
 

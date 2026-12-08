@@ -8,7 +8,16 @@ from __future__ import annotations
 import hashlib
 from typing import TYPE_CHECKING
 
+import pytest
+
+from glitchygames.fonts.catalog import engine_catalog
+from glitchygames.fonts.font_cache import cached_font_path
+from tests.filled_font_cache import require_filled_font_cache
+
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+    from pathlib import Path
+
     from glitchygames.fonts.catalog import FontCatalog, FontEntry
 
 
@@ -32,3 +41,50 @@ def file_problems(*, catalog: FontCatalog, entry: FontEntry) -> list[str]:
         if len(content) != font_file.bytes:
             problems.append(f'{entry.id}: size of {path.name} differs from the catalog')
     return problems
+
+
+# Decision 12 of plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md (Task 16): the
+# engine ships one font family, Bitstream Vera (the default face, what the loading screen draws
+# with before anything is downloaded); every other face downloads on demand. The only other font
+# files shipped are the capability probe's two specimens (fonts/probe/: a few letters of Noto
+# Sans Arabic, which the probe opens to learn whether the front end loads WOFF2 and shapes text;
+# no text is drawn with them). Paths are as the engine wheel and Bitmappy's bundle hold them.
+FONT_FILE_SUFFIXES = ('.ttf', '.otf', '.woff', '.woff2')
+SHIPPED_ENGINE_FONT_FILES = (
+    'glitchygames/fonts/bitstream_vera/Vera.ttf',
+    'glitchygames/fonts/bitstream_vera/VeraBI.ttf',
+    'glitchygames/fonts/bitstream_vera/VeraBd.ttf',
+    'glitchygames/fonts/bitstream_vera/VeraIt.ttf',
+    'glitchygames/fonts/probe/probe.ttf',
+    'glitchygames/fonts/probe/probe.woff2',
+)
+
+
+def font_files(*, paths: Iterable[str]) -> list[str]:
+    """Pick the font files out of a package's paths, by suffix (any case).
+
+    Returns:
+        list[str]: The font files, sorted.
+    """
+    return sorted(path for path in paths if path.lower().endswith(FONT_FILE_SUFFIXES))
+
+
+def filled_engine_face_path(*, font_id: str) -> Path:
+    """Find an engine face's file in the font cache the tests read (decision 14).
+
+    The engine ships Vera alone (decision 12): a test that draws with another engine face reads
+    it from the folder ``font-cache-fill`` filled, never from a path into the package.
+
+    Returns:
+        Path: The cached file (its first catalog file).
+    """
+    entry = engine_catalog().entry(font_id=font_id)
+    if entry is None:
+        pytest.fail(f'{font_id} is not an engine catalog entry')
+    path = cached_font_path(root=require_filled_font_cache(), entry=entry, file=entry.files[0])
+    if not path.is_file():
+        pytest.fail(
+            f'{font_id} is not in the filled font cache ({path}): run `nox -s font-cache` '
+            '(glitchygames font-cache-fill), the only step that downloads'
+        )
+    return path

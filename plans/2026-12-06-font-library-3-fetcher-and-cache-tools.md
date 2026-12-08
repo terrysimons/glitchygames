@@ -769,8 +769,9 @@ only here; WOFF2 waits for Task 17.
 - Modify: `src/glitchygames/fonts/catalog.py` (`UrlSource(kind: Literal['url'], url: str)`, an
   https URL with a host and a path, joined to `FontSource`; `download_url` gives the URL itself),
   `scripts/font_catalog.py` (`--url URL`; the format from its suffix; a repository file's URL,
-  `raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, is searched for the license at that
-  commit), `scripts/check_font_sources.py` (docstring)
+  `raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, has its own folder at that commit
+  searched for the license and notices, never the repository's root, which in google/fonts holds
+  that project's AUTHORS), `scripts/check_font_sources.py` (docstring)
 - Modify: `src/glitchygames/fonts/catalog.toml` (each of the fifteen core faces re-added with
   Task 14's tool from its full upstream TTF, a `github`/`github-zip` source or a commit-pinned
   `url` source; its `bundled` source removed; Vera unchanged)
@@ -792,7 +793,8 @@ only here; WOFF2 waits for Task 17.
 
 - [ ] **Step 1: Write the failing tests**: a `url` source's download URL is its URL, and one that
   is not https with a host and a path is refused; a `url` file of another hash or size is refused
-  naming its URL; `--url` writes the source and finds the license at its commit; the built wheel
+  naming its URL; `--url` writes the source and finds the license beside its file, never the
+  repository root's files; the built wheel
   carries exactly one font family, Vera (an invariant over its file list: no `.ttf`, `.otf`,
   `.woff` or `.woff2` but Vera's and the probe's), member wheels none, and so do the Bitmappy
   binary's data entries; every engine entry other than Vera has a remote source and no bundled
