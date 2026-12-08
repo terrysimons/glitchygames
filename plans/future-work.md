@@ -2961,11 +2961,11 @@ and the AI panel is not placed again after a load that keeps the canvas size (me
 strips open, the panel stays at y 414, where its rule says 304). Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
-Kept on a stand-in frame, for the owner: test_bitmappy_film_strip.py's
-`test_render_preview_with_no_frame_image`. Its placeholder branch in
-`FilmStripRenderer.render_preview` (`if frame_img: ... else`) cannot run with a real frame:
+The one kept on a stand-in frame, test_bitmappy_film_strip.py's
+`test_render_preview_with_no_frame_image`, covered only the gray placeholder branch in
+`FilmStripRenderer.render_preview` (`if frame_img: ... else`), which no real frame reaches:
 `get_frame_image` always returns the frame's Surface, and every pygame Surface is truthy, a 0x0 one
-too. Either remove the branch and the test, or keep both: the owner's call. Outside this count: the
+too. The branch and the test were removed (the owner, 2026-12-08). Outside this count: the
 other Mock-built tests in these files, the `mock_editor` fixtures' other users, and
 test_bitmappy_history_commands.py's coordinator stand-in.
 

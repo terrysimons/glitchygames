@@ -463,28 +463,18 @@ class FilmStripRendering:
                 # Get the frame image for the current animation frame
                 from bitmappy.film_strip_animation import FilmStripAnimation
 
+                # Always a Surface (a SpriteFrame always has an image, and every Surface is
+                # truthy, a 0x0 one too): no placeholder is needed
                 frame_img = FilmStripAnimation.get_frame_image(frame)
-
-                if frame_img:
-                    self._draw_fitted_image(
-                        surface,
-                        frame_img,
-                        area=pygame.Rect(
-                            preview_rect.topleft,
-                            (self.widget.preview_width, self.widget.preview_height),
-                        ),
-                        padding=self.widget.preview_padding,
-                    )
-                else:
-                    # Draw placeholder if no frame data
-                    placeholder_rect = pygame.Rect(
-                        preview_rect.x + self.widget.preview_padding,
-                        preview_rect.y + self.widget.preview_padding,
-                        self.widget.preview_width - (self.widget.preview_padding * 2),
-                        self.widget.preview_height - (self.widget.preview_padding * 2),
-                    )
-                    pygame.draw.rect(surface, (128, 128, 128), placeholder_rect)
-                    pygame.draw.rect(surface, (200, 200, 200), placeholder_rect, 1)
+                self._draw_fitted_image(
+                    surface,
+                    frame_img,
+                    area=pygame.Rect(
+                        preview_rect.topleft,
+                        (self.widget.preview_width, self.widget.preview_height),
+                    ),
+                    padding=self.widget.preview_padding,
+                )
 
             # Draw triangle underneath the animation preview
             self.draw_preview_triangle(surface, preview_rect)

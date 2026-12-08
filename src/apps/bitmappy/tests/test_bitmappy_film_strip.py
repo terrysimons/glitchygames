@@ -3602,32 +3602,6 @@ class TestFilmStripDrawPreviewTriangle:
 class TestFilmStripRenderPreviewEdgeCases:
     """Test render_preview edge cases (lines 1810-1822, 1833-1840)."""
 
-    def test_render_preview_with_no_frame_image(self, mocker):
-        """Test render_preview draws placeholder when frame has no image (lines 1833-1840)."""
-        widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
-        sprite = AnimatedSprite()
-        surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE), pygame.SRCALPHA)
-        frame = SpriteFrame(surface, duration=0.5)
-        sprite.add_animation('idle', [frame])
-        widget.set_animated_sprite(sprite)
-
-        # Create a mock frame with no image to trigger placeholder
-        mock_frame = mocker.Mock(spec=[])
-        mock_frame.image = None
-        mock_frame.duration = 0.5
-        sprite.animation_data['idle'] = [mock_frame]
-
-        render_surface = opaque_surface((WIDGET_WIDTH, WIDGET_HEIGHT))
-        widget.render_preview(render_surface)
-
-        # A grey placeholder fills the preview inside its padding
-        preview_rect = widget.preview_rects['idle']
-        inside_placeholder = (
-            preview_rect.x + widget.preview_padding + 2,
-            preview_rect.y + widget.preview_padding + 2,
-        )
-        assert rgb_at(render_surface, inside_placeholder) == (128, 128, 128)
-
     def test_render_preview_hovered(self):
         """Test render_preview draws hover effect on preview (line 1795)."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
