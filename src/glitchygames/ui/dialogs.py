@@ -36,6 +36,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.color import BLACK
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import relative_font, render_label
+from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
 from glitchygames.sprites import BitmappySprite
 from glitchygames.ui import InputDialog
@@ -971,6 +972,9 @@ class ConfirmationDialogPanel(BitmappySprite):
             pygame.draw.rect(self.image, fill_color, button_rect)
             pygame.draw.rect(self.image, CONFIRMATION_BUTTON_BORDER_COLOR, button_rect, 1)
             self.image.blit(label_surface, label_surface.get_rect(center=button_rect.center))
+        # On a display with per-pixel alpha (macOS) the image takes its format, and the labels'
+        # transparent edges leave alpha 0, shown black (BUGS.md #142): the panel is opaque
+        make_opaque(surface=self.image)
         mark_dirty_for_redraw(self)
 
 

@@ -18,6 +18,7 @@ import shutil
 import sys
 from pathlib import Path, PureWindowsPath
 
+import numpy as np
 import pygame
 import pytest
 from pydantic import ValidationError
@@ -31,6 +32,7 @@ from glitchygames.events import (
     TextInputEvent,
 )
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.opacity import shown_rgb_bytes
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputDialog
 from glitchygames.ui.dialogs import (
@@ -200,13 +202,20 @@ def _rgb_at(surface, position):
 
 
 def _text_pixel_count(surface, area):
-    """Count the near-white (text) pixels inside an area of a surface.
+    """Count the near-white (text) pixels inside an area of a surface, as the window shows them.
+
+    A pixel with alpha 0 on a display with per-pixel alpha (macOS's) shows black whatever its
+    red, green and blue (``opacity.shown_rgb_bytes``), so text that is white but transparent is
+    not counted: on the dummy driver this reads the colors.
 
     Returns:
         int: The number of text pixels.
     """
-    rgb_pixels = pygame.surfarray.array3d(surface.subsurface(area))
-    return int((rgb_pixels > TEXT_CHANNEL_THRESHOLD).all(axis=2).sum())
+    region = surface.subsurface(area)
+    shown_pixels = np.frombuffer(shown_rgb_bytes(surface=region), dtype=np.uint8).reshape(
+        region.get_height(), region.get_width(), 3
+    )
+    return int((shown_pixels > TEXT_CHANNEL_THRESHOLD).all(axis=2).sum())
 
 
 # ============================================================================
