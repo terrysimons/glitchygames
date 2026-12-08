@@ -380,7 +380,7 @@ def unhandled_event(
     if no_unhandled_events:
         raise UnhandledEventError(
             UNHANDLED_EVENT_MSG.format(
-                event_name=pygame.event.event_name(event.type),
+                event_name=event_type_name(event.type),
                 event=event,
             ),
         )
@@ -400,7 +400,7 @@ def unhandled_event(
             logged_event_types.add(event.type)
             LOG.warning(
                 'Unhandled Event: %s %s',
-                pygame.event.event_name(event.type),
+                event_type_name(event.type),
                 event,
             )
     elif debug_events is None:
@@ -640,7 +640,7 @@ def _refused_class(cls: type[HashableEvent], event_type: int) -> NoReturn:
     raise ValueError(
         WRONG_EVENT_CLASS_MSG.format(
             cls=cls.__name__,
-            event_name=pygame.event.event_name(event_type),
+            event_name=event_type_name(event_type),
             event_type=event_type,
             expected='HashableEvent',
         )
@@ -670,7 +670,7 @@ def _event_class_for(
     raise ValueError(
         WRONG_EVENT_CLASS_MSG.format(
             cls=cls.__name__,
-            event_name=pygame.event.event_name(event_type),
+            event_name=event_type_name(event_type),
             event_type=event_type,
             expected=type_class.__name__,
         )

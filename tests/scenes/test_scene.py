@@ -17,7 +17,7 @@ from glitchygames.backgrounds import (
 from glitchygames.checks import MissingValueError
 from glitchygames.color import BLUE, RED
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import ALL_EVENTS, FPSEVENT
+from glitchygames.events import ALL_EVENTS, FPSEVENT, JOYBATTERYUPDATED, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.interfaces import SceneInterface
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
@@ -60,7 +60,8 @@ def _only_these_event_types_blocked(blocked_types: set[int]) -> Generator[None]:
 
     """
     previously_blocked = {
-        event_type: pygame.event.get_blocked(event_type) for event_type in ALL_EVENTS
+        event_type: pygame.event.get_blocked(event_type)
+        for event_type in (*ALL_EVENTS, *SDL_ONLY_EVENT_TYPE_NAMES)
     }
     pygame.event.set_allowed(None)
     for event_type in blocked_types:
@@ -3049,6 +3050,19 @@ class TestSceneManagerLogBlockedEvents:
         (blocked_events_call,) = info.call_args_list
         assert logged_message(blocked_events_call) == (
             f'Scene TestScene blocked events: {", ".join(expected_names)}'
+        )
+
+    def test_a_blocked_sdl_only_type_is_logged_by_the_engines_name(self, mocker):
+        """A replay blocks JOYBATTERYUPDATED; the line names it, not 'Unknown'."""
+        manager = SceneManager()
+        scene = mocker.Mock()
+        scene.name = 'TestScene'
+        info = mocker.patch.object(manager.log, 'info')
+        with _only_these_event_types_blocked({JOYBATTERYUPDATED}):
+            manager._log_blocked_events(scene)
+        (blocked_events_call,) = info.call_args_list
+        assert logged_message(blocked_events_call) == (
+            'Scene TestScene blocked events: JOYBATTERYUPDATED'
         )
 
     def test_no_blocked_events_are_logged_as_none(self, mocker):

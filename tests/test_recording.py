@@ -451,6 +451,15 @@ class TestEventRecords:
         assert record['type'] == JOYBATTERYUPDATED
         assert event_from_record(record).type == JOYBATTERYUPDATED
 
+    def test_a_battery_record_made_before_the_name_still_replays(self):
+        """Recordings made before the engine named 1543 hold name 'Unknown': the type decides."""
+        record = {'type': 1543, 'name': 'Unknown', 'origin': 'external', 'attributes': {}}
+
+        event = event_from_record(record)
+
+        assert event.type == JOYBATTERYUPDATED
+        assert event.dict == {}
+
     def test_key_event_record_holds_type_name_origin_and_attributes(self):
         """A KEYDOWN keeps its number, pygame's name, its origin and every attribute."""
         event = pygame.event.Event(

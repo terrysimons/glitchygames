@@ -26,11 +26,14 @@
   test, and the two tests that existed asserted the debug logging of the unhandled path itself.
 - **Invariant**: `TestSdlOnlyEvents` in `tests/engine/test_game_engine.py`: the battery event is
   handled through the real dispatch and leaves no unhandled record (failed before the fix:
-  `process_events()` returned False); every SDL type pygame-ce names is routed in the engine's
-  table, and the ones whose handler declines them are listed with a reason
-  (`DELIBERATELY_IGNORED_EVENT_TYPES`); every engine-named type is one pygame still does not name.
-  Also `tests/test_recording.py` (the record's name) and `tests/world/test_gameplay_replay.py`
-  (blocked during a replay, held during a scope).
+  `process_events()` returned False); every SDL type pygame-ce names is dispatched through its
+  handler and is declined exactly when listed in `DELIBERATELY_IGNORED_EVENT_TYPES` (a planted,
+  newly named type and a handler taking a listed type both fail it); every engine-named type is
+  one pygame still does not name; the unnamed types found in the sweep are pinned by
+  `KNOWN_UNNAMED_SDL_EVENT_TYPES`. Also `tests/test_recording.py` (the record's name; an old
+  "Unknown" 1543 record still replays), `tests/world/test_gameplay_replay.py` (blocked during a
+  replay, held during a scope), `tests/world/test_golden_traces.py`, `tests/scenes/test_scene.py`
+  and `tests/events/test_events_core.py` (the engine's name in logs and errors).
 - **Files**: `src/glitchygames/events/base.py`, `events/__init__.py`, `engine/game_engine.py`,
   `engine/__init__.py`, `recording.py`, `replay/input_blocking.py`, `replay/playback.py`,
   `docs/architecture/event_system.md`, `plans/future-work.md`.
