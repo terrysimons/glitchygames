@@ -197,6 +197,10 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
   dialog, or a save that fails, goes back to the drawing with nothing lost.
 - Another quit while the prompt or a Save dialog is open (the close button again, Cmd+Q, Q) is
   ignored: the dialog stays until it is answered.
+- A sprite the AI made counts as unsaved until you save it (it is in no file of yours).
+- Back, and the prompt's D-pad, A and B, are read from controllers SDL knows as game
+  controllers, as the rest of Bitmappy's controller support is; a pad it sees only as a joystick
+  can't open or answer the prompt (use the keyboard or the mouse).
 
 ## 🔄 **Undo/Redo System**
 

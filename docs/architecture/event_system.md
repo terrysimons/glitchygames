@@ -2803,9 +2803,13 @@ A `next_scene` of `None` means no switch is pending; it never ends the game. A s
 names itself is treated the same way and reset to `None` (a scene referring to itself is a
 reference cycle, which only the cycle collector frees). A scene ends the run with `self.scene_manager.quit()`, which posts a QUIT event.
 
-A scene whose class sets `PAUSES_PREVIOUS_SCENE = True` (the shared pause screen,
-`ConfirmationDialogScene`) is shown over the scene before it instead: that scene is paused, not
-cleaned up, and coming back to it does not run its `setup()` again.
+A scene whose class sets `PAUSES_PREVIOUS_SCENE = True` (the shared pause screen, and every dialog
+scene in `ui/dialogs.py`) is shown over the scene before it instead: that scene is paused, not
+cleaned up, and coming back to it does not run its `setup()` again. A scene shown over another
+that it returns to must pause it: a `setup()` run again on the way back loses the scene's state
+(Bitmappy's reopened its `--file` over the drawing:
+`bugs/2026-12-07-dialogs-rerun-editor-setup.md`; `tests/ui/test_dialogs.py` checks every dialog
+kind).
 
 The following diagram shows what user actions trigger each scene transition
 in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the engine's:

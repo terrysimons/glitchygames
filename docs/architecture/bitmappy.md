@@ -335,9 +335,11 @@ quits are Esc's or Q's release with no text box active, the window's close butto
 
 - Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write
   (each animation's name, and each frame's size, duration and pixels). The editor keeps the
-  fingerprint from the last save that worked, load, or new canvas (`remember_content_as_saved`,
+  fingerprint from the last save that worked, the last load of a file of the user's (`--file`,
+  the Load dialog, a drop, the browser's opened file), or new canvas (`remember_content_as_saved`,
   called by the canvas's save and load and by `on_new_file_event`), and `has_unsaved_changes`
-  compares. Undoing back to the saved picture gives the saved fingerprint again, so it counts as
+  compares. An AI answer is loaded with `on_load_file_event(..., counts_as_saved=False)`: its temp
+  file is deleted, so the sprite is unsaved. Undoing back to the saved picture gives the saved fingerprint again, so it counts as
   saved; a failed save never updates it.
 - Nothing unsaved: `agrees_to_quit` says yes and the run ends.
 - Unsaved changes: it says no and shows the quit prompt, the engine's `ConfirmationDialogScene`
@@ -347,6 +349,8 @@ quits are Esc's or Q's release with no text box active, the window's close butto
   the changes up (`remember_content_as_saved`) and posts QUIT again, which then goes through.
 - While the prompt or a Save dialog is open, a quit is passed to the editor by the dialog, and the
   editor says no without opening another prompt: the dialog stays until it is answered.
+- Every dialog (the prompt, Save, Load, New, Delete) pauses the editor, so returning from one
+  never runs the editor's `setup()` again (which would reopen `--file` over the drawing).
 
 Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
 frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never

@@ -2986,14 +2986,24 @@ them (`tests/scenes/test_scene_manager.py::test_quit_is_handled_while_a_sprite_h
 engine's) exercise only the dead path. To do: confirm no caller (src, scripts, members), remove
 both with their tests, and check the docs that name them.
 
-Found 2026-12-07 with the above (not fixed: reported to the owner; shown with a probe: `--file` a
-blue PNG, paint a pixel red, open Save, Cancel: the pixel is blue again): returning to the editor from
-its New, Load or Save dialog runs the editor's `setup()` again, because those dialog scenes do not
-pause the scene below (`PAUSES_PREVIOUS_SCENE` is False), so leaving the editor cleans it up. With
-`--file`, that `setup()` opens the file again and the drawing since is replaced; the AI
-integration is also stopped and started each time. The quit prompt pauses the editor, but its
-Save... goes through `SaveDialogScene`, so the same happens there. A fix to weigh: make the
-input dialog scenes pause the scene below, as `ConfirmationDialogScene` does.
+**Done** 2026-12-07 (same branch; the review's Critical 1): leaving Bitmappy's New, Load, Save or
+Delete dialog no longer runs the editor's `setup()` again, which reopened `--file` over the
+drawing. Every dialog scene in `ui/dialogs.py` now pauses the scene below; the record, test gap
+and sweep are in `bugs/2026-12-07-dialogs-rerun-editor-setup.md`.
+
+The shared pause screen keeps saying yes to a quit, rather than asking the scene it paused (the
+review's Minor 3). A game with unsaved state that can be paused would lose its quit prompt while
+paused; Bitmappy cannot be paused, so nothing is affected today. To do: make `PauseScene`
+delegate `agrees_to_quit` to its paused scene. Then decide what Esc on the pause screen does
+when that scene says no; the editor's prompt guard only opens a prompt from the active scene.
+
+Two more to-dos from the review:
+- **Minor 4.** `content_fingerprint` digests a hand-picked set (animation names; each frame's
+  size, duration and pixels), not what Save writes. A metadata field that becomes editable later
+  would escape the prompt. Weigh hashing the serializer's text, or a conservation test: sprites
+  whose saved text differs have different fingerprints.
+- **Minor 10.** Load, New, a canvas drop and an AI result replace an unsaved drawing without
+  asking. `has_unsaved_changes` could guard them too.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:
