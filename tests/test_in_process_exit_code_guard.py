@@ -13,24 +13,34 @@ So this scans every Python file of the repository's own code (the engine and mem
 - an ``except`` handler catching ``SystemExit`` (alone or in a tuple) that neither ends by raising
   again nor binds the exception and reads its ``.code``;
 - a console script's entry point loaded and called in place (``entry_point.load()()``) anywhere
-  but ``replay_recording_in_this_process`` (glitchygames/replay/tools/children.py), the one
-  shared way to replay a recording in this process, which returns the replay's ``ExitCode``.
+  but the body of ``replay_recording_in_this_process`` (glitchygames/replay/tools/children.py),
+  the one shared way to replay a recording in this process, which returns the replay's
+  ``ExitCode``;
+- a call of that helper as a statement of its own, its ``ExitCode`` unused (but directly in a
+  ``with pytest.raises(...)`` block, a test that it raises);
+- ``except BaseException`` (alone or in a tuple), a bare ``except:`` or
+  ``suppress(BaseException)`` that does not end by raising again (the rule of
+  tests/test_base_exception_handler_source_guard.py, which scans only the engine and members,
+  extended here to ``scripts/``, ``tests/`` and ``browser/``).
 
-What an AST scan cannot see: a handler that reads ``.code`` and then drops it, SystemExit caught
-under another name, and an entry point loaded and called in two statements.
+What an AST scan cannot see: a handler that reads ``.code`` and then drops it
+(``_ = stop.code``), the helper's result kept in a name nobody reads, SystemExit or the helper
+reached under another name, and an entry point loaded and called in two statements
+(``game = entry_point.load(); game()``).
 """
 
 from __future__ import annotations
 
 import ast
 
-from tests.ast_scanning import PROJECT_ROOT
+from tests.ast_scanning import PROJECT_ROOT, swallowing_handlers
 
 SCANNED_DIRECTORIES = ('src', 'scripts', 'tests', 'browser')
 # Directories under those that hold no code of ours
 SKIPPED_DIRECTORY_NAMES = frozenset({'__pycache__', 'node_modules', '.venv', 'build', 'dist'})
-# The one place that loads and calls an entry point in this process
+# The one place that loads and calls an entry point in this process: this function, in this module
 IN_PROCESS_REPLAY_MODULE = 'src/glitchygames/replay/tools/children.py'
+IN_PROCESS_REPLAY_FUNCTION = 'replay_recording_in_this_process'
 SYSTEM_EXIT_NAMES = frozenset({'SystemExit', 'builtins.SystemExit'})
 
 
@@ -101,24 +111,87 @@ def calls_an_entry_point_in_place(call: ast.Call) -> bool:
     )
 
 
+def drops_the_helpers_result(statement: ast.Expr) -> bool:
+    """Tell whether a statement is a call of the shared helper alone, its ExitCode unused.
+
+    Returns:
+        True when it is.
+
+    """
+    call = statement.value
+    if not isinstance(call, ast.Call):
+        return False
+    function = call.func
+    name = function.attr if isinstance(function, ast.Attribute) else getattr(function, 'id', None)
+    return name == IN_PROCESS_REPLAY_FUNCTION
+
+
+def statements_expected_to_raise(*, tree: ast.Module) -> set[ast.stmt]:
+    """Return the statements directly inside a ``with pytest.raises(...)`` block.
+
+    A helper call there is a test that it raises: there is no result to keep.
+
+    Returns:
+        The statements.
+
+    """
+    return {
+        statement
+        for node in ast.walk(tree)
+        if isinstance(node, ast.With)
+        and any(
+            isinstance(item.context_expr, ast.Call)
+            and ast.unparse(item.context_expr.func) == 'pytest.raises'
+            for item in node.items
+        )
+        for statement in node.body
+    }
+
+
+def helper_lines(*, tree: ast.Module) -> set[int]:
+    """Return the lines of the shared helper's own body (its module's other code excluded).
+
+    Returns:
+        Every line ``replay_recording_in_this_process`` spans.
+
+    """
+    return {
+        line
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef) and node.name == IN_PROCESS_REPLAY_FUNCTION
+        for line in range(node.lineno, (node.end_lineno or node.lineno) + 1)
+    }
+
+
 def discarded_exit_codes(*, source: str, in_process_replay_module: bool = False) -> list[int]:
     """Return the lines that can discard an in-process run's exit code.
 
     Args:
         source: A module's source.
-        in_process_replay_module: Whether it is the module allowed to call an entry point in
-            place.
+        in_process_replay_module: Whether it is the module whose helper may call an entry point
+            in place.
 
     Returns:
         Each offending line, in order.
 
     """
-    lines = []
-    for node in ast.walk(ast.parse(source)):
+    tree = ast.parse(source)
+    allowed_lines = helper_lines(tree=tree) if in_process_replay_module else set()
+    expected_to_raise = statements_expected_to_raise(tree=tree)
+    # A BaseException or bare except that does not raise again swallows SystemExit with the rest
+    # (the engine's and members' are also held by tests/test_base_exception_handler_source_guard.py)
+    lines = swallowing_handlers(source=source)
+    for node in ast.walk(tree):
         if (
             isinstance(node, ast.ExceptHandler)
             and catches_system_exit(node)
             and not keeps_the_exit_code(node)
+        ):
+            lines.append(node.lineno)
+        if (
+            isinstance(node, ast.Expr)
+            and drops_the_helpers_result(node)
+            and node not in expected_to_raise
         ):
             lines.append(node.lineno)
         if not isinstance(node, ast.Call):
@@ -127,7 +200,7 @@ def discarded_exit_codes(*, source: str, in_process_replay_module: bool = False)
             ast.unparse(argument) in SYSTEM_EXIT_NAMES for argument in node.args
         ):
             lines.append(node.lineno)
-        if calls_an_entry_point_in_place(node) and not in_process_replay_module:
+        if calls_an_entry_point_in_place(node) and node.lineno not in allowed_lines:
             lines.append(node.lineno)
     return sorted(lines)
 
@@ -163,7 +236,11 @@ def test_the_scan_reads_every_kind_of_code_that_runs_a_game_in_process():
 
 
 def test_every_way_of_discarding_the_exit_code_is_found():
-    """suppress, a bare handler, an unread name, a tuple, and an entry point run in place."""
+    """Each way: suppress, unread handlers, entry points in place, dropped results, BaseException.
+
+    A bare handler, an unread name, a tuple, the helper's result dropped (outside a test that it
+    raises), and a BaseException or bare except that does not raise again.
+    """
     source = (
         'with contextlib.suppress(SystemExit):\n    run()\n'  # line 1
         'try:\n    run()\nexcept SystemExit:\n    pass\n'  # line 5
@@ -171,9 +248,14 @@ def test_every_way_of_discarding_the_exit_code_is_found():
         'try:\n    run()\nexcept (ValueError, SystemExit) as stop:\n    print(stop)\n'  # line 13
         'game_entry_point(console_script=name).load()()\n'  # line 15
         'with suppress(OSError, SystemExit):\n    run()\n'  # line 16
+        'replay_recording_in_this_process(console_script=name, path=path)\n'  # line 18
+        'children.replay_recording_in_this_process(console_script=name, path=path)\n'  # line 19
+        'try:\n    main()\nexcept BaseException:\n    pass\n'  # line 22
+        'try:\n    main()\nexcept:\n    log()\n'  # line 26
+        'with contextlib.suppress(BaseException):\n    main()\n'  # line 28
     )
 
-    assert discarded_exit_codes(source=source) == [1, 5, 9, 13, 15, 16]
+    assert discarded_exit_codes(source=source) == [1, 5, 9, 13, 15, 16, 18, 19, 22, 26, 28]
 
 
 def test_raising_again_or_reading_the_code_keeps_it():
@@ -184,14 +266,21 @@ def test_raising_again_or_reading_the_code_keeps_it():
         'try:\n    run()\nexcept (OSError, SystemExit) as stop:\n    report(stop.code)\n'
         'with contextlib.suppress(OSError):\n    run()\n'
         'entry_point.load()\n'
+        'exit_code = replay_recording_in_this_process(console_script=name, path=path)\n'
+        'if replay_recording_in_this_process(console_script=name, path=path):\n    fail()\n'
+        'try:\n    main()\nexcept BaseException:\n    clean()\n    raise\n'
+        'with pytest.raises(UnknownExitStatusError):\n'
+        '    replay_recording_in_this_process(console_script=name, path=path)\n'
     )
 
     assert discarded_exit_codes(source=source) == []
 
 
-def test_the_shared_helper_may_run_an_entry_point_in_place():
-    """Only the module holding replay_recording_in_this_process loads and calls one."""
-    source = 'status = entry_point.load()()\n'
+def test_only_the_shared_helper_runs_an_entry_point_in_place():
+    """In its module, only replay_recording_in_this_process's own body loads and calls one."""
+    in_the_helper = 'def replay_recording_in_this_process():\n    return entry_point.load()()\n'
+    in_another_function = 'def another():\n    return entry_point.load()()\n'
 
-    assert discarded_exit_codes(source=source, in_process_replay_module=True) == []
-    assert discarded_exit_codes(source=source) == [1]
+    assert discarded_exit_codes(source=in_the_helper, in_process_replay_module=True) == []
+    assert discarded_exit_codes(source=in_another_function, in_process_replay_module=True) == [2]
+    assert discarded_exit_codes(source=in_the_helper) == [2]
