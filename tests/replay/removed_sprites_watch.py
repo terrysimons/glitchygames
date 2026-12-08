@@ -1,22 +1,27 @@
 """Watch one replay for sprites removed from every group yet still in memory.
 
 Run as a child, ``python -m tests.replay.removed_sprites_watch CONSOLE_SCRIPT RECORDING``: a replay
-needs a process of its own. It prints a JSON report as its last line. The sprites it watches are
-those the replay samples, so every sprite the engine compares is covered, with no opt-in.
+needs a process of its own. It prints a JSON report as its last line (with the replay's exit
+code by name) and exits with the replay's exit code: a replay a divergence cut short watched only
+the frames before it, so it is never a pass. The sprites it watches are those the replay samples,
+so every sprite the engine compares is covered, with no opt-in.
 """
 
 from __future__ import annotations
 
 import collections
-import contextlib
 import gc
 import json
 import sys
 import weakref
-from typing import Any
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from glitchygames import tracing
-from glitchygames.replay.tools.children import game_entry_point
+from glitchygames.replay.tools.children import replay_recording_in_this_process
+
+if TYPE_CHECKING:
+    from glitchygames.exit_codes import ExitCode
 
 # How many sprite samples pass between checks: each runs the garbage collector
 SPRITE_SAMPLES_BETWEEN_CHECKS = 1000
@@ -74,8 +79,13 @@ class RemovedSpriteWatch:
         }
 
 
-def main() -> None:
-    """Replay a recording under the watch, and print the report."""
+def main() -> ExitCode:
+    """Replay a recording under the watch, and print the report.
+
+    Returns:
+        The replay's exit code.
+
+    """
     console_script, recording = sys.argv[1:3]
     watch = RemovedSpriteWatch()
     real_id_for = tracing.StableSpriteIds.id_for
@@ -89,11 +99,12 @@ def main() -> None:
         return real_id_for(self, sprite)
 
     tracing.StableSpriteIds.id_for = watching_id_for  # ty: ignore[invalid-assignment]
-    sys.argv = [console_script, '--replay-trace', recording, '--headless', '--log-level', 'error']
-    with contextlib.suppress(SystemExit):
-        game_entry_point(console_script=console_script).load()()
-    sys.stdout.write(json.dumps(watch.report()) + '\n')
+    exit_code = replay_recording_in_this_process(
+        console_script=console_script, path=Path(recording)
+    )
+    sys.stdout.write(json.dumps({**watch.report(), 'replay_exit_code': exit_code.name}) + '\n')
+    return exit_code
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())

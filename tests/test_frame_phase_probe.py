@@ -17,6 +17,8 @@ from scripts.frame_phase_probe import (
     surface_format,
 )
 
+from glitchygames.exit_codes import ExitCode
+
 FRAME_SECONDS = 1 / 60
 
 
@@ -257,3 +259,41 @@ def test_the_report_marker_is_one_console_line_prefix():
     """measure_browser_frames finds the report by this prefix on a console line."""
     assert frame_phase_probe.REPORT_MARKER.endswith(' ')
     assert '\n' not in frame_phase_probe.REPORT_MARKER
+
+
+@pytest.mark.parametrize(
+    'exit_code',
+    [code for code in ExitCode if code is not ExitCode.SUCCESS],
+    ids=lambda code: code.name,
+)
+def test_a_desktop_run_that_ends_unsuccessfully_exits_with_the_engines_exit_code(
+    mocker, monkeypatch, exit_code
+):
+    """A crash, a refusal or a signal before the report is that exit code, never discarded.
+
+    The game runs in this process and the engine ends it with SystemExit; the probe's own
+    wrappers and the game are stand-ins, as a desktop run can't happen in a test.
+    """
+    mocker.patch.object(frame_phase_probe.FrameProbe, 'install')
+    engine = mocker.patch('glitchygames.engine.GameEngine')
+    # After the patch above, which imports its target with import_module
+    mocker.patch.object(frame_phase_probe.importlib, 'import_module')
+    engine.return_value.start.side_effect = SystemExit(exit_code)
+    monkeypatch.setattr(frame_phase_probe.sys, 'argv', list(frame_phase_probe.sys.argv))
+
+    with pytest.raises(SystemExit) as raised:
+        frame_phase_probe.main(['zombies-aint-my-neighbors'])
+
+    assert raised.value.code is exit_code
+
+
+def test_a_desktop_run_that_ends_successfully_before_the_report_returns_one(mocker, monkeypatch):
+    """The engine's SUCCESS is not a report: the probe still says it never reported."""
+    mocker.patch.object(frame_phase_probe.FrameProbe, 'install')
+    engine = mocker.patch('glitchygames.engine.GameEngine')
+    # After the patch above, which imports its target with import_module
+    mocker.patch.object(frame_phase_probe.importlib, 'import_module')
+    engine.return_value.start.side_effect = SystemExit(ExitCode.SUCCESS)
+    monkeypatch.setattr(frame_phase_probe.sys, 'argv', list(frame_phase_probe.sys.argv))
+
+    assert frame_phase_probe.main(['zombies-aint-my-neighbors']) == 1
