@@ -30,6 +30,7 @@ from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts import resolver as resolver_module
+from glitchygames.fonts.capabilities import front_end_capabilities
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     FontCatalog,
@@ -354,6 +355,14 @@ class TestNamedSystemFont:
 
 class TestFontCache:
     """Each font is loaded once per name and size."""
+
+    def test_a_font_test_starts_with_the_front_end_probe_already_run(self):
+        """The fonts conftest warms the probe, so no test counts its font loads as loads.
+
+        Regression: the same-name test failed alone (2 + 3 constructor calls instead of 1)
+        because the first lookup in the process ran the probe, which opens fonts itself.
+        """
+        assert front_end_capabilities.cache_info().currsize == 1
 
     @pytest.mark.parametrize('font_system', ['freetype', 'pygame'])
     def test_the_same_name_and_size_returns_the_cached_font(self, font_system, mocker):
