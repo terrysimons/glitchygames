@@ -41,7 +41,11 @@ engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`,
 In the browser the player chooses first (`loader.py` rule 7: Download / Play without, a failed
 download offers substitute fonts); the font cache root is kept in IndexedDB
 (`browser/browser_storage.py` `mount_engine_caches`), the session runs only on the running loop
-with no thread, and a host that refuses cross-site reads is skipped (`fetch.py` rule 12).
+with no thread, and a host that refuses cross-site reads is skipped (`fetch.py` rule 12,
+`fonts/browser_hosts.py`: a new catalog host must be measured in a real browser first). The page
+installs httpx2 from the bundle's own wheels only after Download (`fonts/download_client.py`):
+never add the client to pyscript.toml's packages. Check the browser with
+`browser_platform.in_browser()`, never a copy of `'emscripten'`.
 
 Cache operations are one API, `fonts/font_cache.py` (`inventory`, `verify`, `clear`, `fill`); the
 `font-cache-{list,verify,clear,fill}` and `font-credits` tools

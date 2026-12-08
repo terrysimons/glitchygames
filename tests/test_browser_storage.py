@@ -300,8 +300,14 @@ def test_the_shared_cache_folder_is_mounted_once(
     split the folder's files between two stores).
     """
     shared = tmp_path / 'cache'
-    for font_root in (shared, shared / 'inner'):
-        monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(shared))
+    # The same folder, the font cache inside the sound cache, and the sound cache inside the
+    # font cache (review M6: a later root that holds an earlier one replaces it)
+    for sound_root, font_root in (
+        (shared, shared),
+        (shared, shared / 'inner'),
+        (shared / 'inner', shared),
+    ):
+        monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(sound_root))
         monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(font_root))
         storage, file_system = load_browser_storage(mocker=mocker)
         cache_observers.append(storage)
@@ -352,11 +358,15 @@ def test_a_stored_font_is_flushed(
         bytes=len(content),
         sources=(
             FontsourceSource(
-                kind='fontsource', font_id='standin', version='5.0.0', subset='latin',
-                weight=400, style='normal',
+                kind='fontsource',
+                font_id='standin',
+                version='5.0.0',
+                subset='latin',
+                weight=400,
+                style='normal',
             ),
         ),
-    )  # fmt: skip
+    )
     entry = FontEntry(
         id='standin-regular',
         family='Stand-in',
@@ -379,4 +389,62 @@ def test_a_stored_font_is_flushed(
     stored = asyncio.run(mount_then_store())
 
     assert stored.is_file()
+    assert file_system.write_backs == 1
+
+
+def test_the_folders_to_mount_hold_every_root_once_whichever_holds_which(
+    mocker: MockerFixture, tmp_path: Path
+):
+    """Review M6: each root is held by exactly one mount, and no mount is inside another."""
+    storage, _file_system = load_browser_storage(mocker=mocker)
+    outer, inner, other = tmp_path / 'cache', tmp_path / 'cache' / 'fonts', tmp_path / 'other'
+    for roots in (
+        [outer, inner],
+        [inner, outer],
+        [inner, None, outer, other],
+        [other, inner, inner, outer],
+    ):
+        folders = storage.cache_folders_to_mount(roots=roots)
+
+        for root in roots:
+            if root is not None:
+                assert sum(root.is_relative_to(folder) for folder in folders) == 1
+        assert not any(
+            first != second and first.is_relative_to(second)
+            for first in folders
+            for second in folders
+        )
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_a_written_sound_is_flushed(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """Review I3: the sound cache's flush, moved from boot.py, still follows each written sound."""
+    import numpy as np
+
+    from glitchygames.audio.disk_cache import DiskSoundCache
+
+    root = tmp_path / 'sounds'
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(root))
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+    cache = DiskSoundCache(directory=root / 'engine', limit_bytes=1024 * 1024)
+
+    async def mount_then_write() -> None:
+        await storage.mount_engine_caches()
+        cache.write(
+            identity_key='ab' + '0' * 30,
+            samples_int16=np.linspace(-32768, 32767, num=100).astype(np.int16),
+            peak=0.5,
+            sample_rate=44100,
+        )
+        await settle(storage=storage, file_system=file_system)
+
+    asyncio.run(mount_then_write())
+
     assert file_system.write_backs == 1

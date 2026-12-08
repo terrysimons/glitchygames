@@ -10,12 +10,15 @@ import asyncio
 import hashlib
 import io
 import struct
+import sys
 import zipfile
 from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
+from glitchygames.fonts.browser_hosts import BROWSER_UNREADABLE_HOSTS
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontEntry,
@@ -30,7 +33,6 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
 from glitchygames.fonts.fetch import (
-    BROWSER_UNREADABLE_HOSTS,
     CONNECT_TIMEOUT_SECONDS,
     MAX_REDIRECTS,
     NO_REMOTE_SOURCE,
@@ -977,7 +979,7 @@ def test_an_unpinned_download_of_another_status_is_refused():
 
 # --- the browser: a host must let the page read its answer (Task 17's cross-site rule)
 
-BROWSER = 'emscripten'
+BROWSER = BROWSER_PLATFORM
 GITLAB_URL_SOURCE = UrlSource(
     kind='url',
     url='https://gitlab.com/example/test-sans/-/raw/0123456789abcdef0123456789abcdef01234567/'
@@ -1008,7 +1010,7 @@ def test_in_the_browser_a_source_whose_host_refuses_cross_site_reads_is_skipped(
     monkeypatch: pytest.MonkeyPatch, source: FontSource
 ):
     """Measured 2026-12-08: the page cannot read it, so it is skipped with why, never asked."""
-    monkeypatch.setattr('glitchygames.fonts.fetch.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
     hosts = FontHosts()
     serve_unreadable(hosts=hosts, source=source)
     hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
@@ -1025,7 +1027,7 @@ def test_in_the_browser_an_unreadable_only_source_fails_naming_it_and_the_browse
     monkeypatch: pytest.MonkeyPatch, source: FontSource
 ):
     """The reason names the URL and that the browser cannot read that host."""
-    monkeypatch.setattr('glitchygames.fonts.fetch.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
     hosts = FontHosts()
     serve_unreadable(hosts=hosts, source=source)
     file = font_file(content=FONT_CONTENT, sources=(source,))
@@ -1058,7 +1060,7 @@ def test_in_the_browser_a_host_that_allows_cross_site_reads_is_asked(
     monkeypatch: pytest.MonkeyPatch, source: FontSource
 ):
     """Hosts that answer with ``Access-Control-Allow-Origin: *`` (jsDelivr, GitHub raw files)."""
-    monkeypatch.setattr('glitchygames.fonts.fetch.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
     hosts = FontHosts()
     hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
     hosts.serve_github_raw(url=URL_SOURCE_URL, content=FONT_CONTENT)
@@ -1074,7 +1076,7 @@ def test_in_the_browser_an_artifact_on_an_unreadable_host_is_a_failure_never_ask
     monkeypatch: pytest.MonkeyPatch,
 ):
     """A fetched license artifact follows the same rule as a font file."""
-    monkeypatch.setattr('glitchygames.fonts.fetch.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
     notice = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'
     artifact = license_artifact(content=notice)
     hosts = FontHosts()

@@ -888,14 +888,31 @@ headers):
 | `github` / `github-zip` release download (Bungee) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
 
 So in the browser the two unreadable hosts are skipped with their reason
-(`fetch.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Bungee and Monogram cannot be downloaded
-in the browser today (each has only that source); a game declaring one gets the error screen
-with **Play with substitute fonts**. A second, readable source for those two (a commit-pinned
+(`browser_hosts.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Bungee and Monogram cannot be
+downloaded in the browser today (each has only that source); the prompt says so for such a face,
+with the reason, and leaves it out of the total, and a download still gets the error screen with
+**Play with substitute fonts**. Every catalog host must be one of the measured ones
+(`tests/test_font_catalog_browser_hosts.py`). A second, readable source for those two (a commit-pinned
 `url` on raw.githubusercontent.com, Bungee's release member byte for byte, as the named
 exception above does for three families) would fix it; that is the owner's call. The real
 browser run (Brave Adventurer, declaring Tiny5): the prompt drew each line of decision 16, D
 downloaded Tiny5 from jsDelivr with the progress line showing, the title drew in Tiny5, and a
 reload drew it again with no request to any font host (read from IndexedDB).
+
+**Fix round 1 (review of 2026-12-08; the Ledger's ruling on I1):**
+- No third-party request when the page loads: the bundle carries httpx2's, httpx2-jsfetch's and
+  idna's own `uv.lock` wheels in `wheels/` (fetched when the bundle is built, checked against
+  `uv.lock`'s hashes), and the page installs them with micropip only after Download
+  (`browser/browser_font_client.py` behind `fonts/download_client.py`'s installer seam). Play
+  without, stored fonts, no fonts and `--no-font-downloads` install nothing; a failed install is
+  each font's reason. The bundle test fails if the three are back in pyscript.toml's packages.
+- Both browser screens fit any window: title at the top, note just above the buttons, the list
+  between in full, else one summary line per font, else as many as fit and "and N more"; a long
+  report ends by pointing at the log. Summarize, not scroll: the screens have no scrolling input
+  and every font stays named. Tests read the screen at 320x240, 640x480 and 800x480.
+- On the error screen only its button (or S) answers; other presses do nothing; closing the
+  window refuses.
+- One browser check, `glitchygames.browser_platform.in_browser()`.
 
 - [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; under Emscripten
   a missing font shows the prompt with each font's description lines (pixels and text), Download

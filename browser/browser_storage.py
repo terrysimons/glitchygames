@@ -146,18 +146,21 @@ def cache_folders_to_mount(*, roots: list[Path | None]) -> list[Path]:
 
     In the page both caches default to one folder (``~/.cache/glitchygames``): IDBFS cannot be
     mounted twice over one path, and a mount inside a mounted folder would split that folder's
-    files between two stores, so a root at or inside an earlier one is held by its mount.
+    files between two stores, so a root at or inside an earlier one is held by its mount, and a
+    root that holds earlier ones takes their place.
 
     Args:
         roots: The cache roots, in mount order; None (a disabled cache) is passed over.
 
     Returns:
-        The folders to mount, in order.
+        The folders to mount, in order: each root is at or inside exactly one, and none is inside
+            another.
     """
     folders: list[Path] = []
     for root in roots:
         if root is None or any(root.is_relative_to(folder) for folder in folders):
             continue
+        folders = [folder for folder in folders if not folder.is_relative_to(root)]
         folders.append(root)
     return folders
 

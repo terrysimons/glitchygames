@@ -212,7 +212,12 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   opens no connection and starts the game with substitute fonts. That answer is not remembered:
   the next visit asks again, and once the fonts are stored nothing is missing and nothing is
   asked. If a download fails, the error screen names each font and why and offers **Play with
-  substitute fonts**. This one prompt is also the player's yes for a fetch-only face.
+  substitute fonts**: only that button (or S) answers it, so a missed click never ends the
+  game. This one prompt is also the player's yes for a fetch-only face. Both screens fit any
+  window: the title is at the top and the note just above the buttons, and the list between
+  shows each font in full, else one line per font, else as many as fit and how many more; a
+  report too long for its space ends by saying the whole report is in the log (the browser's
+  console).
   - **Storage.** The page mounts the font cache root on IndexedDB before the game starts
     (`browser/browser_storage.py` `mount_engine_caches`; it is the sound cache's folder,
     `~/.cache/glitchygames`, so one mount holds both), loads what earlier visits stored and
@@ -220,16 +225,26 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     font is downloaded once, not per visit.
   - **No thread.** httpx2 sends through the page's fetch (`httpx2-jsfetch`, which httpx2 picks
     under Emscripten), which looks hosts up itself; the session makes no executor there and
-    runs only on the running loop. The bundle installs httpx2, httpx2-jsfetch and idna at
-    `uv.lock`'s versions (`scripts/build_browser_bundle.py`), and httpx2 is imported only once a
-    session is made: a start that needs no download never loads it (a test follows the imports
-    that run as the loader, its screens and the engine load).
+    runs only on the running loop.
+  - **Nothing fetched when the page loads.** The page installs no part of the download client
+    when it loads. The bundle carries httpx2's, httpx2-jsfetch's and idna's wheels in `wheels/`
+    (`uv.lock`'s own wheels, fetched once when the bundle is built and checked against
+    `uv.lock`'s hashes: `scripts/build_browser_bundle.py`), and the page installs them with
+    micropip, from its own origin, only after the player presses Download
+    (`browser/browser_font_client.py`, `src/glitchygames/fonts/download_client.py`). Play
+    without, a game whose fonts are all stored, a game declaring none and `--no-font-downloads`
+    install nothing, and httpx2 is imported only once a session is made (a test follows the imports that
+    run as the loader, its screens and the engine load). If the client cannot be installed,
+    that is the reason each font is missing, and the error screen offers substitute fonts.
   - **Cross-site reads.** A host must let the page read its answer
     (`Access-Control-Allow-Origin`). Measured 2026-12-08: jsDelivr (Fontsource) and
     raw.githubusercontent.com allow it; GitHub's release downloads (github.com) and GitLab's raw
     files do not, so in the browser those sources are skipped with that reason
-    (`fetch.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Bungee (a GitHub release
-    zip) and Monogram (GitLab) cannot be downloaded in the browser today.
+    (`browser_hosts.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Bungee (a GitHub
+    release zip) and Monogram (GitLab) cannot be downloaded in the browser today: the prompt
+    says so for such a face, with the reason, and leaves it out of the total size. Every host a
+    committed catalog downloads from must be one measured readable or unreadable
+    (`tests/test_font_catalog_browser_hosts.py`); measure a new host in a real browser first.
   - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
     probe says so, `resolver.preferred_formats`).
 

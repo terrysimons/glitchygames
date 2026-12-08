@@ -62,11 +62,11 @@ The only code in the engine that opens a network connection for fonts. The rules
     game's downloads are pinned files and artifacts only (rules 3 and 5).
 12. In the browser a host must also let the page read its answer (cross-origin resource
     sharing: the answer, and each redirect's, carries ``Access-Control-Allow-Origin``). A host
-    that does not (``BROWSER_UNREADABLE_HOSTS``, measured in Chrome 2026-12-08: GitHub's release
-    downloads on github.com, GitLab's raw files) fails that source there at once, its reason
-    naming the URL and why, never asking it, and the next source is tried; the desktop has no
-    such rule and asks it. jsDelivr (Fontsource) and raw.githubusercontent.com allow any page.
-    The platform is read at each use (``sys.platform == 'emscripten'``).
+    that does not (``browser_hosts.BROWSER_UNREADABLE_HOSTS``, measured in Chrome 2026-12-08:
+    GitHub's release downloads on github.com, GitLab's raw files) fails that source there at
+    once, its reason naming the URL and why, never asking it, and the next source is tried; the
+    desktop has no such rule and asks it. jsDelivr (Fontsource) and raw.githubusercontent.com
+    allow any page. The platform is read at each use (``browser_platform.in_browser``).
 """
 
 from __future__ import annotations
@@ -74,16 +74,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
-import sys
-import urllib.parse
 import zipfile
 import zlib
 from http import HTTPStatus
-from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
 import httpx2
 
+from glitchygames import browser_platform
+from glitchygames.fonts.browser_hosts import unreadable_host_reason
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontFile,
@@ -99,7 +98,7 @@ from glitchygames.fonts.fetch_results import FetchedFile, FetchFailure
 from glitchygames.fonts.font_cache import content_matches
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Coroutine, Mapping
+    from collections.abc import Awaitable, Callable, Coroutine
 
     from glitchygames.fonts.catalog import FontEntry, FontSource
 
@@ -121,19 +120,6 @@ UNREADABLE_ZIP_ERRORS: Final[tuple[type[Exception], ...]] = (
 )
 # Rule 3: the one reason of a file that has nothing but bundled sources
 NO_REMOTE_SOURCE: Final[str] = 'no remote source'
-# Rule 12: the hosts a browser page cannot read, and why (measured in Chrome, 2026-12-08)
-BROWSER_PLATFORM: Final[str] = 'emscripten'
-BROWSER_UNREADABLE_HOSTS: Final[Mapping[str, str]] = MappingProxyType({
-    'github.com': (
-        "GitHub's release downloads allow no cross-site reads (their redirect carries no "
-        'Access-Control-Allow-Origin), so a browser page cannot read them'
-    ),
-    'gitlab.com': (
-        "GitLab's raw files allow no cross-site reads (no Access-Control-Allow-Origin), so a "
-        'browser page cannot read them'
-    ),
-})
-
 type ProgressCallback = Callable[[int], None]
 # Rule 10: given the URL and one source attempt's coroutine, returns the attempt's bytes
 type SourceAttempt = Callable[[str, Coroutine[object, object, bytes]], Awaitable[bytes]]
@@ -168,11 +154,11 @@ def _refuse_what_the_browser_cannot_read(*, url: str) -> None:
     """Fail a source the page cannot read, in the browser only, before asking it (rule 12).
 
     Raises:
-        _SourceFailedError: In the browser, for a host in ``BROWSER_UNREADABLE_HOSTS``.
+        _SourceFailedError: In the browser, for a host ``browser_hosts`` lists as unreadable.
     """
-    if sys.platform != BROWSER_PLATFORM:
+    if not browser_platform.in_browser():
         return
-    reason = BROWSER_UNREADABLE_HOSTS.get(urllib.parse.urlsplit(url).hostname or '')
+    reason = unreadable_host_reason(url=url)
     if reason is not None:
         raise _SourceFailedError(reason=f'{url}: skipped in the browser: {reason}')
 

@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.feature_flags import (
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
-BROWSER = 'emscripten'
+BROWSER = BROWSER_PLATFORM
 
 
 def run_engine_with(*, options: Mapping[str, Any], replaying: bool = False) -> None:

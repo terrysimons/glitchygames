@@ -50,6 +50,7 @@ from scripts.build_browser_bundle import (
     WHEEL_OUTPUT_DIRECTORY_NAME,
     bind_server,
     build_wheel,
+    fetched_download_client_wheels,
     report,
     reusable_wheel,
     submodule_commit,
@@ -463,6 +464,7 @@ def write_measurement_bundle(
         game=game,
         output_directory=output_directory,
         wheel_path=resolve_wheel(),
+        download_client_wheel_paths=fetched_download_client_wheels(),
         arguments=game_arguments,
     )
     shutil.copy2(Path(frame_phase_probe.__file__), output_directory / 'frame_phase_probe.py')

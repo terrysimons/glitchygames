@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING
 import httpx2
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
@@ -1063,7 +1064,7 @@ def test_stepping_inside_a_running_loop_before_starting_there_is_refused_at_once
 
 
 # The browser's platform (decision 13: no thread there; the page's fetch looks hosts up)
-BROWSER = 'emscripten'
+BROWSER = BROWSER_PLATFORM
 
 
 def host_lookup_threads() -> list[str]:

@@ -80,13 +80,12 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
-import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import clock
+from glitchygames import browser_platform, clock
 from glitchygames.checks import required
 from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
 from glitchygames.fonts.downloads import reason_there_is_no_session
@@ -127,7 +126,6 @@ SOURCE_DEADLINE_SECONDS: Final[float] = 60.0
 HOST_LOOKUP_THREAD_PREFIX: Final[str] = 'glitchygames-font-host-lookup'
 HOST_LOOKUP_THREADS: Final[int] = 4
 # Rule 3: the browser's platform, where no thread exists (the page's fetch looks hosts up)
-BROWSER_PLATFORM: Final[str] = 'emscripten'
 
 type DownloadKey = tuple[str, ...]
 
@@ -302,7 +300,7 @@ class FontDownloadSession:
                     'step it each tick'
                 )
             )
-            if sys.platform == BROWSER_PLATFORM:
+            if browser_platform.in_browser():
                 message = (
                     'in the browser a font download session runs only on the running loop (no '
                     'thread there for a private loop): call start_on_running_loop() first'

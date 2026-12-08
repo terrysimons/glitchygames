@@ -65,17 +65,19 @@ Rules:
    which the engine sets from ``asks_before_downloading()``: a page has no command line). When a
    session would be made (rule 3) and a player can answer, the screen first asks, describing
    each font (decision 16: ``loading_screen.download_prompt_lines``), with two choices:
-   **Download** runs the session as rule 3 does and then rule 5 with the run's
-   ``--missing-fonts`` (``error`` unless the page's build passed another); **Play without**
+   **Download** makes the download client importable (the page installs httpx2 from its bundle
+   only now: ``download_client``; one that cannot be installed is every face's reason), runs
+   the session as rule 3 does and then rule 5 with the run's ``--missing-fonts`` (``error``
+   unless the page's build passed another); **Play without**
    opens no connection and starts the game as under ``fallback``, each font's reason
    ``PLAYED_WITHOUT_REASON``. That answer is not remembered: the next visit asks again, and once
    the fonts are in the browser's storage nothing is missing and nothing is asked. This one
    prompt is also the player's yes for a fetch-only face (rule 2's per-face prompt is not shown;
    a face the player said never to ask about stays declined). Where rule 5 refuses, the
    browser's report names the fixes a page has (reload, or substitute fonts) and offers **Play
-   with substitute fonts**: pressing it starts the game as under ``fallback``; any other press
-   dismisses the report and the run is refused. Desktop, headless and CI never ask (rule 2's
-   consent prompt aside).
+   with substitute fonts**: pressing it starts the game as under ``fallback``; nothing else
+   answers it (a missed click must not leave a dead page), and closing the page's window
+   refuses the run. Desktop, headless and CI never ask (rule 2's consent prompt aside).
 """
 
 from __future__ import annotations
@@ -91,8 +93,9 @@ import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from glitchygames import clock
+from glitchygames import browser_platform, clock
 from glitchygames.fonts.catalog import BundledSource, download_bytes, download_url
+from glitchygames.fonts.download_client import download_client_ready
 from glitchygames.fonts.downloads import reason_there_is_no_session
 from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
@@ -133,7 +136,6 @@ CANCELLED_REASON: Final[str] = 'loading was cancelled (Esc) before it arrived'
 # Rule 7: the player chose Play without at the browser's prompt
 PLAYED_WITHOUT_REASON: Final[str] = 'the player chose to play without downloading it'
 # Rule 7: the platform where the player is asked before any download (a browser page)
-BROWSER_PLATFORM: Final[str] = 'emscripten'
 CONSENT_NOT_ASKED_REASON: Final[str] = (
     "its license lets it be downloaded only with the player's yes, which this run cannot ask "
     '(no window to answer in)'
@@ -143,7 +145,7 @@ NOT_DOWNLOADED_REASON: Final[str] = 'it was not downloaded'
 type ConsentChoice = Literal['download', 'plain', 'never_ask']
 # Rule 7: the browser's prompt, and its error screen's choices
 type DownloadChoice = Literal['download', 'play_without']
-type SubstituteChoice = Literal['substitute', 'dismissed']
+type SubstituteChoice = Literal['substitute']
 type EventPump = Callable[[], Sequence[pygame.event.Event]]
 
 
@@ -288,7 +290,7 @@ class FontScreens(Protocol):
         """Draw the browser's report with its substitute-fonts button and read the events (rule 7).
 
         Returns:
-            ``substitute`` for the button, ``dismissed`` for any other press, or None.
+            ``substitute`` for the button (or S), else None: no other press answers it.
         """
         ...
 
@@ -316,7 +318,7 @@ def asks_before_downloading() -> bool:
         True in the browser (a page has no command line to choose ``--missing-fonts`` with),
             else False.
     """
-    return sys.platform == BROWSER_PLATFORM
+    return browser_platform.in_browser()
 
 
 def planned_download_bytes(*, request: FontRequest) -> int:
@@ -923,7 +925,7 @@ async def _decided(
 
     Returns:
         START, or REFUSED once the report was dismissed or written; in the browser, START when
-            the player chose substitute fonts on it.
+            the player chose substitute fonts on it, REFUSED when the window closed first.
     """
     in_browser = start.asks_before_downloading and start.player_can_answer
     outcome = missing_fonts_outcome(
@@ -944,12 +946,12 @@ async def _decided(
             events: Sequence[pygame.event.Event],
         ) -> SubstituteChoice | _FrameEnd | None:
             if _ends_in_a_quit(events):
-                return _FrameEnd.DISMISSED
+                return _FrameEnd.QUIT
             return screens.substitute_answer(report=outcome.report, events=events)
 
-        if await drivers.frames(substitute_frame) == 'substitute':
-            return _started_with_the_fallback(unavailable=unavailable)
-        return FontStartOutcome.REFUSED
+        if await drivers.frames(substitute_frame) is _FrameEnd.QUIT:
+            return FontStartOutcome.REFUSED
+        return _started_with_the_fallback(unavailable=unavailable)
 
     def report_frame(events: Sequence[pygame.event.Event]) -> _FrameEnd | None:
         if _ends_in_a_quit(events) or screens.report_dismissed(
@@ -985,8 +987,9 @@ def _session_for(
 ) -> FontDownloadSession | None:
     """Make the session when ``reason_there_is_no_session`` said there is one (rule 3).
 
-    The session module imports httpx2, a desktop-only download client the browser does not have,
-    so it is imported here, only once a session will exist and never on a browser's path.
+    The session module imports httpx2, so it is imported here, only once a session will exist: in
+    the browser after the player pressed Download and the page installed the client
+    (``download_client.download_client_ready``), never for Play without.
 
     Returns:
         The session, which has opened nothing yet, or None for a reason (or a disabled cache).
@@ -1028,6 +1031,10 @@ async def _prepared(
             # Rule 7: no connection; the game starts as under fallback, and nothing is kept
             no_session_reason = PLAYED_WITHOUT_REASON
             policy = MissingFontsPolicy.FALLBACK
+    if no_session_reason is None:
+        # Rule 3: a session will be made, so the client is made importable now (the page installs
+        # it from its bundle; the desktop has it and does not suspend here)
+        no_session_reason = await download_client_ready()
     session = _session_for(requests=to_fetch, root=root, no_session_reason=no_session_reason)
     result: LoaderResult | None = None
     if session is not None:

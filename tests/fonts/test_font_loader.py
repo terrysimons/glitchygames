@@ -30,6 +30,7 @@ import pygame
 import pytest
 from pydantic import ValidationError
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import EngineContext, current_context
@@ -47,8 +48,10 @@ from glitchygames.fonts.catalog import (
     FontsourceSource,
     GithubSource,
     LicenseArtifact,
+    UrlSource,
     download_url,
 )
+from glitchygames.fonts.download_client import install_download_client_installer
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, reason_font_downloads_are_off
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.fetch_results import FetchFailure
@@ -91,11 +94,22 @@ from glitchygames.fonts.loader import (
 )
 from glitchygames.fonts.loading_screen import (
     BACKGROUND_COLOR,
+    DETAIL_SIZE,
+    DOWNLOAD_CHOICE_LABELS,
+    MARGIN,
+    REPORT_CUT_NOTE,
+    SUBSTITUTE_LABEL,
     SUBSTITUTE_NOTE,
     LoadingScreen,
     core_font,
+    download_list_lines,
     download_prompt_lines,
+    fitted_report,
     font_description_lines,
+    font_summary_line,
+    kilobytes,
+    line_height,
+    prompt_list_lines,
     wrapped,
 )
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
@@ -1732,6 +1746,39 @@ class TestTheDownloadClientLoadsOnlyForASession:
         assert screens.progress == screens.reports == screens.download_prompts == []
         assert 'glitchygames.fonts.session' not in sys.modules
 
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
+    def test_play_without_in_the_browser_never_imports_the_download_client(
+        self, loading_game_package, mocker, monkeypatch
+    ):
+        """Review M6: downloads on, the player presses Play without: still no httpx2 import."""
+        monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
+        monkeypatch.setattr(sys, 'platform', BROWSER)
+        mocker.patch.dict(sys.modules, {'httpx2': None})
+        for client_module in ('glitchygames.fonts.session', 'glitchygames.fonts.fetch'):
+            monkeypatch.delitem(sys.modules, client_module, raising=False)
+        screens = RecordedScreens(download_choices=('play_without',))
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+        )
+
+        with EngineContext(name='browser-font-start').active():
+            current_context().value(slot=CURRENT_ENGINE_SLOT).engine = cast(
+                'GameEngine',
+                types.SimpleNamespace(
+                    game=loading_game(package=loading_game_package),
+                    options={'headless': False},
+                    replay_sources=None,
+                ),
+            )
+            take_flag_options(options={'font_downloads': True})
+            assert reason_font_downloads_are_off() is None
+            outcome = awaited_start(start=start, screens=screens)
+
+        assert outcome is FontStartOutcome.START
+        assert screens.download_prompts == [(FETCHED_ID,)]
+        assert screens.progress == screens.substitute_reports == []
+        assert 'glitchygames.fonts.session' not in sys.modules
+
 
 @pytest.mark.usefixtures('loading_game_package', 'cache_root')
 class TestPrepareFontsUnderFallback:
@@ -2109,7 +2156,7 @@ def test_the_engine_refuses_an_undeclared_catalog_font_at_start(
 
 # --- the browser asks first (decisions 15 and 16, Task 17)
 
-BROWSER = 'emscripten'
+BROWSER = BROWSER_PLATFORM
 # Vera's copyright file, the stand-in face's pinned copyright artifact in the prompt's tests
 VERA_COPYRIGHT_PATH = ENGINE_CATALOG_PATH.parent / 'bitstream_vera' / 'COPYRIGHT.TXT'
 VERA_COPYRIGHT_LINE_START = 'Copyright (c) 2003 by Bitstream, Inc.'
@@ -2138,6 +2185,65 @@ def awaited_start(
     )
 
 
+def browser_start_closed_at_the_report(
+    *, start: FontStart, screens: RecordedScreens
+) -> FontStartOutcome:
+    """Run the browser's start, closing the page's window once its report is drawn.
+
+    Returns:
+        How the start ended.
+    """
+
+    def close_once_the_report_shows() -> list[pygame.event.Event]:
+        return [pygame.event.Event(pygame.QUIT)] if screens.substitute_reports else []
+
+    async def wait_for_tick() -> float:
+        await asyncio.sleep(0)
+        return 0.0
+
+    return asyncio.run(
+        prepare_fonts_async(
+            start=start,
+            screens=screens,
+            pump_events=close_once_the_report_shows,
+            wait_for_tick=wait_for_tick,
+        )
+    )
+
+
+class RecordedInstaller:
+    """The page's download client installer, as the loader awaits it (download_client rule 2)."""
+
+    def __init__(self, *, hosts: FontHosts, reason: str | None = None) -> None:
+        """Answer ``reason`` (None: installed), noting what the hosts were asked at each call."""
+        self.hosts = hosts
+        self.reason = reason
+        self.requested_at_each_call: list[list[str]] = []
+
+    async def __call__(self) -> str | None:
+        """Install (a turn of the loop, as micropip's install takes), then answer.
+
+        Returns:
+            The scripted reason, or None.
+        """
+        self.requested_at_each_call.append(list(self.hosts.requested))
+        await asyncio.sleep(0)
+        return self.reason
+
+
+@pytest.fixture
+def installed_client_installer(hosts: FontHosts) -> Iterator[RecordedInstaller]:
+    """Install a recording installer, as the page does, and remove it after the test.
+
+    Yields:
+        RecordedInstaller: The installer.
+    """
+    installer = RecordedInstaller(hosts=hosts)
+    install_download_client_installer(installer=installer)
+    yield installer
+    install_download_client_installer(installer=None)
+
+
 def entry_with_a_copyright(*, entry: FontEntry, folder: Path) -> FontEntry:
     """Give a face a committed copyright artifact (Vera's text) in its catalog's folder.
 
@@ -2155,10 +2261,10 @@ def entry_with_a_copyright(*, entry: FontEntry, folder: Path) -> FontEntry:
 
 def test_only_the_browser_asks_before_downloading(monkeypatch):
     """The engine's start asks it: a page has no command line, so its player chooses."""
-    monkeypatch.setattr('glitchygames.fonts.loader.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
     assert asks_before_downloading() is True
 
-    monkeypatch.setattr('glitchygames.fonts.loader.sys.platform', 'linux')
+    monkeypatch.setattr(sys, 'platform', 'linux')
     assert asks_before_downloading() is False
 
 
@@ -2242,27 +2348,40 @@ class TestTheBrowserAsksFirst:
         assert any(FETCHED_ID in line and '404' in line for line in rest)
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
-    def test_a_failed_download_dismissed_refuses(self, loading_game_package, hosts):
-        """Dismissing the error without substitutes ends the run, as decision 15's error does."""
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
+    def test_the_browsers_report_waits_for_its_button_whatever_else_is_pressed(
+        self, loading_game_package, hosts
+    ):
+        """Review I4: only the button answers; frames without it keep the report up."""
         hosts.jsdelivr_files.clear()
-        screens = RecordedScreens(download_choices=('download',), substitute_choices=('dismissed',))
+        screens = RecordedScreens(
+            download_choices=('download',), substitute_choices=(None, None, None, 'substitute')
+        )
         start = start_for(
             package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
         )
+        presses = (
+            [key_down(pygame.K_a)],
+            [pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(1, 1))],
+        )
+        events = ScriptedEvents(batches=([], *([],) * 3, *presses))
 
-        assert awaited_start(start=start, screens=screens) is FontStartOutcome.REFUSED
-        assert len(screens.substitute_reports) == 1
+        with running_game(game=loading_game(package=loading_game_package)):
+            outcome = awaited_start(start=start, screens=screens, events=events)
+
+        assert outcome is FontStartOutcome.START
+        assert len(screens.substitute_reports) == 4
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
     def test_the_browsers_report_names_the_fixes_a_page_has(self, loading_game_package, hosts):
         """A page has no command line: reload, or substitute fonts, never a flag to type."""
         hosts.jsdelivr_files.clear()
-        screens = RecordedScreens(download_choices=('download',), substitute_choices=('dismissed',))
+        screens = RecordedScreens(download_choices=('download',), substitute_choices=(None,))
         start = start_for(
             package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
         )
 
-        awaited_start(start=start, screens=screens)
+        browser_start_closed_at_the_report(start=start, screens=screens)
 
         text = '\n'.join(screens.substitute_reports[0])
         assert 'reload' in text.lower()
@@ -2279,21 +2398,7 @@ class TestTheBrowserAsksFirst:
             package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
         )
 
-        def close_once_the_report_shows() -> list[pygame.event.Event]:
-            return [pygame.event.Event(pygame.QUIT)] if screens.substitute_reports else []
-
-        async def wait_for_tick() -> float:
-            await asyncio.sleep(0)
-            return 0.0
-
-        outcome = asyncio.run(
-            prepare_fonts_async(
-                start=start,
-                screens=screens,
-                pump_events=close_once_the_report_shows,
-                wait_for_tick=wait_for_tick,
-            )
-        )
+        outcome = browser_start_closed_at_the_report(start=start, screens=screens)
 
         assert outcome is FontStartOutcome.REFUSED
         assert len(screens.substitute_reports) == 1
@@ -2357,6 +2462,108 @@ class TestTheBrowserAsksFirst:
         assert hosts.requested == [FETCHED_URL]
 
 
+@pytest.mark.usefixtures('loading_game_package', 'cache_root', 'gate_open')
+class TestTheClientIsInstalledOnlyForADownload:
+    """Review I1: the page installs httpx2 only after Download (download_client rule 3)."""
+
+    def test_download_installs_the_client_before_any_host_is_asked(
+        self, loading_game_package, hosts, installed_client_installer
+    ):
+        screens = RecordedScreens(download_choices=('download',))
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+        )
+
+        assert awaited_start(start=start, screens=screens) is FontStartOutcome.START
+        assert installed_client_installer.requested_at_each_call == [[]]
+        assert hosts.requested == [FETCHED_URL]
+
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
+    def test_play_without_installs_nothing(
+        self, loading_game_package, hosts, installed_client_installer
+    ):
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+        )
+
+        with running_game(game=loading_game(package=loading_game_package)):
+            awaited_start(start=start, screens=RecordedScreens(download_choices=('play_without',)))
+
+        assert installed_client_installer.requested_at_each_call == []
+        assert hosts.requested == []
+
+    def test_a_game_with_every_font_stored_installs_nothing(
+        self, loading_game_package, hosts, installed_client_installer
+    ):
+        def start() -> FontStart:
+            return start_for(
+                package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+            )
+
+        awaited_start(start=start(), screens=RecordedScreens(download_choices=('download',)))
+
+        awaited_start(start=start(), screens=RecordedScreens())
+
+        assert len(installed_client_installer.requested_at_each_call) == 1
+
+    def test_a_game_declaring_no_font_installs_nothing(
+        self, loading_game_package, installed_client_installer
+    ):
+        start = start_for(package=loading_game_package, fonts=(), asks_before_downloading=True)
+
+        assert awaited_start(start=start, screens=RecordedScreens()) is FontStartOutcome.START
+        assert installed_client_installer.requested_at_each_call == []
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
+    def test_with_downloads_off_nothing_is_installed(
+        self, loading_game_package, installed_client_installer, mocker
+    ):
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off',
+            return_value='font-downloads is off',
+        )
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+        )
+
+        browser_start_closed_at_the_report(
+            start=start, screens=RecordedScreens(substitute_choices=(None,))
+        )
+
+        assert installed_client_installer.requested_at_each_call == []
+
+    @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
+    def test_a_client_that_cannot_be_installed_is_why_the_fonts_are_missing(
+        self, loading_game_package, hosts, installed_client_installer
+    ):
+        """No session, no request; the report names the reason and offers substitutes."""
+        installed_client_installer.reason = (
+            'the bundle has no wheels/httpx2-2.16.2-py3-none-any.whl'
+        )
+        screens = RecordedScreens(download_choices=('download',), substitute_choices=(None,))
+        start = start_for(
+            package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
+        )
+
+        outcome = browser_start_closed_at_the_report(start=start, screens=screens)
+
+        assert outcome is FontStartOutcome.REFUSED
+        assert hosts.requested == screens.progress == []
+        assert any(
+            FETCHED_ID in line and 'httpx2-2.16.2' in line for line in screens.substitute_reports[0]
+        )
+
+    def test_the_desktop_installs_nothing_and_its_start_never_suspends(
+        self, loading_game_package, hosts
+    ):
+        """The other branch: no installer (the desktop's), so the blocking start completes."""
+        screens = RecordedScreens()
+        start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
+
+        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert hosts.requested == [FETCHED_URL]
+
+
 @pytest.mark.usefixtures('loading_game_package', 'cache_root')
 @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
 def test_with_downloads_off_the_browser_does_not_ask_and_offers_substitutes(
@@ -2367,12 +2574,14 @@ def test_with_downloads_off_the_browser_does_not_ask_and_offers_substitutes(
         'glitchygames.fonts.downloads.reason_font_downloads_are_off',
         return_value='font-downloads is off',
     )
-    screens = RecordedScreens(substitute_choices=('dismissed',))
+    screens = RecordedScreens(substitute_choices=(None,))
     start = start_for(
         package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
     )
 
-    assert awaited_start(start=start, screens=screens) is FontStartOutcome.REFUSED
+    assert browser_start_closed_at_the_report(start=start, screens=screens) is (
+        FontStartOutcome.REFUSED
+    )
     assert screens.download_prompts == []
     assert len(screens.substitute_reports) == 1
 
@@ -2407,16 +2616,35 @@ def test_a_face_without_a_readable_copyright_line_is_described_without_one(tmp_p
     assert 'Copyright' not in text
 
 
+def readable_fetch_only_entry() -> FontEntry:
+    """Make the stand-in fetch-only face downloadable in a page (its file on GitHub's raw host).
+
+    The stand-in's own source is a GitHub release, which a page cannot read: its prompt lines
+    would say so instead of describing it (review M2).
+
+    Returns:
+        The face.
+    """
+    entry = fetch_only_entry()
+    source = UrlSource(
+        kind='url',
+        url='https://raw.githubusercontent.com/example/standin-only/v1.0/StandinOnly-Regular.ttf',
+    )
+    return entry.model_copy(
+        update={'files': (entry.files[0].model_copy(update={'sources': (source,)}),)}
+    )
+
+
 def test_a_fetch_only_faces_license_says_it_comes_only_with_a_yes(tmp_path):
     """Task 9's consent, in the browser's one prompt: the license line says the yes is needed."""
-    request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
+    request = request_for(entry=readable_fetch_only_entry(), tmp_path=tmp_path)
 
     text = '\n'.join(font_description_lines(request=request))
 
     assert 'Free license' not in text
     assert 'LicenseRef-Standin-Only' in text
     assert 'only if you say yes' in text
-    assert 'from github.com' in text
+    assert 'from raw.githubusercontent.com' in text
 
 
 def test_a_reviewed_license_the_engine_does_not_accept_is_named_without_free(tmp_path):
@@ -2448,7 +2676,7 @@ def test_the_prompt_lists_every_font_then_the_substitute_note_with_the_total(tmp
     """Under the list: without them the game uses a substitute font, with the total size."""
     requests = (
         request_for(entry=fetched_entry(), tmp_path=tmp_path),
-        request_for(entry=fetch_only_entry(), tmp_path=tmp_path),
+        request_for(entry=readable_fetch_only_entry(), tmp_path=tmp_path),
     )
 
     lines = download_prompt_lines(requests=requests)
@@ -2476,9 +2704,13 @@ class TestTheBrowserScreens:
 
     @pytest.mark.parametrize(
         ('key', 'choice'),
-        [(pygame.K_d, 'download'), (pygame.K_1, 'download'), (pygame.K_p, 'play_without'),
-         (pygame.K_2, 'play_without')],
-    )  # fmt: skip
+        [
+            (pygame.K_d, 'download'),
+            (pygame.K_1, 'download'),
+            (pygame.K_p, 'play_without'),
+            (pygame.K_2, 'play_without'),
+        ],
+    )
     def test_the_download_prompt_is_drawn_and_answered_by_keys(self, screen, tmp_path, key, choice):
         loading_screen = LoadingScreen(screen=screen)
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
@@ -2518,10 +2750,250 @@ class TestTheBrowserScreens:
         )
         click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=area.center)
         assert loading_screen.substitute_answer(report=report, events=(click,)) == 'substitute'
-        assert loading_screen.substitute_answer(report=report, events=(key_down(pygame.K_a),)) == (
-            'dismissed'
+
+    def test_on_the_error_screen_only_its_button_answers(self, screen):
+        """Review I4: a missed click or another key leaves the screen up, never a dead page."""
+        loading_screen = LoadingScreen(screen=screen)
+        report = ('The game cannot start: a font it needs is missing.', '  standin-fetched: gone')
+        loading_screen.substitute_answer(report=report, events=())
+        area = loading_screen.substitute_area
+        just_above = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN, button=1, pos=(area.centerx, area.top - 1)
         )
-        outside = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(1, 1))
-        assert loading_screen.substitute_answer(report=report, events=(outside,)) == 'dismissed'
+        presses = (
+            key_down(pygame.K_a),
+            key_down(pygame.K_ESCAPE),
+            key_down(pygame.K_RETURN),
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(1, 1)),
+            just_above,
+            pygame.event.Event(pygame.JOYBUTTONDOWN, joy=0, instance_id=0, button=0),
+        )
+
+        for press in presses:
+            assert loading_screen.substitute_answer(report=report, events=(press,)) is None
         motion = pygame.event.Event(pygame.MOUSEMOTION, pos=(1, 1), rel=(0, 0), buttons=(0, 0, 0))
         assert loading_screen.substitute_answer(report=report, events=(motion,)) is None
+
+
+# --- Review I2 and M2: the browser's screens fit their window; an unreadable face is named so
+
+
+def many_requests(*, count: int, tmp_path: Path) -> tuple[FontRequest, ...]:
+    """Make ``count`` distinct stand-in faces' requests, each described in full.
+
+    Returns:
+        The requests.
+    """
+    base = fetched_entry()
+    return tuple(
+        request_for(
+            entry=base.model_copy(
+                update={
+                    'id': f'standin-{index}',
+                    'family': f'Stand-in Family Number {index}',
+                    'description': (
+                        'A stand-in face whose description runs long enough to wrap at a small '
+                        'window, as the catalog descriptions do.'
+                    ),
+                }
+            ),
+            tmp_path=tmp_path,
+        )
+        for index in range(count)
+    )
+
+
+def unreadable_entry() -> FontEntry:
+    """Make a face whose only source is on a host a page cannot read (GitLab's raw files).
+
+    Returns:
+        The face.
+    """
+    return fetched_entry().model_copy(
+        update={
+            'id': 'standin-gitlab',
+            'family': 'Stand-in GitLab Mono',
+            'files': (
+                fetched_entry()
+                .files[0]
+                .model_copy(
+                    update={
+                        'sources': (
+                            UrlSource(
+                                kind='url',
+                                url='https://gitlab.com/example/standin/-/raw/v1/Standin.ttf',
+                            ),
+                        )
+                    }
+                ),
+            ),
+        }
+    )
+
+
+WINDOW_SIZES = [(320, 240), (640, 480), (800, 480)]
+
+
+def rows_from(surface: pygame.Surface, *, top: int) -> bytes:
+    """Read a surface's pixel rows from ``top`` to its bottom.
+
+    Returns:
+        Their RGB bytes.
+    """
+    height = surface.get_height() - top
+    return pygame.image.tobytes(surface.subsurface((0, top, surface.get_width(), height)), 'RGB')
+
+
+def buttons_alone[Choice: str](
+    *, size: tuple[int, int], labels: dict[Choice, str]
+) -> pygame.Surface:
+    """Draw only a screen's buttons on its background (what the bottom rows must show).
+
+    Returns:
+        The surface.
+    """
+    surface = pygame.Surface(size)
+    surface.fill(BACKGROUND_COLOR)
+    LoadingScreen(screen=surface).draw_buttons(labels=labels)
+    return surface
+
+
+@pytest.mark.draws_frames
+class TestTheBrowserScreensFit:
+    """Review I2: no text runs into the buttons, and the note under the list is always shown."""
+
+    @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
+    @pytest.mark.parametrize('count', [1, 4, 12])
+    def test_the_prompt_keeps_its_text_above_its_buttons_and_shows_the_note(
+        self, tmp_path, size, count
+    ):
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+
+        loading_screen.download_answer(
+            requests=many_requests(count=count, tmp_path=tmp_path), events=()
+        )
+
+        areas = list(loading_screen.download_choice_areas.values())
+        buttons_top = min(area.top for area in areas)
+        assert all(surface.get_rect().contains(area) for area in areas)
+        assert not areas[0].colliderect(areas[1])
+        # Below the gap over the buttons the screen is exactly the buttons on the background
+        expected = buttons_alone(size=size, labels=DOWNLOAD_CHOICE_LABELS)
+        assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
+            expected, top=buttons_top - MARGIN
+        )
+        # The note is the text just over that gap, and the title is at the top
+        line_step = line_height(font=core_font(size=DETAIL_SIZE))
+        over_the_gap = pygame.Rect(0, buttons_top - MARGIN - line_step, size[0], line_step)
+        assert screen_pixels(surface, over_the_gap) - {BACKGROUND_COLOR}
+        assert screen_pixels(surface, pygame.Rect(0, 0, size[0], MARGIN + line_step)) - {
+            BACKGROUND_COLOR
+        }
+
+    def test_a_window_too_short_for_the_title_still_keeps_the_buttons_clear(self, tmp_path):
+        """Even the title is cut where it would reach the buttons; the buttons still answer."""
+        size = (320, 60)
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        requests = many_requests(count=1, tmp_path=tmp_path)
+
+        loading_screen.download_answer(requests=requests, events=())
+
+        buttons_top = min(area.top for area in loading_screen.download_choice_areas.values())
+        expected = buttons_alone(size=size, labels=DOWNLOAD_CHOICE_LABELS)
+        assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
+            expected, top=buttons_top - MARGIN
+        )
+        click = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN,
+            button=1,
+            pos=loading_screen.download_choice_areas['play_without'].center,
+        )
+        assert loading_screen.download_answer(requests=requests, events=(click,)) == (
+            'play_without'
+        )
+
+    @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
+    def test_the_error_screen_keeps_a_long_report_above_its_button(self, size):
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        report = (
+            'The game cannot start: fonts it needs are missing.',
+            *(
+                f'  standin-{index}: https://gitlab.com/example/standin/-/raw/v1/Standin.ttf: '
+                "skipped in the browser: GitLab's raw files allow no cross-site reads"
+                for index in range(30)
+            ),
+            'To fix it:',
+            '  reload the page to try the download again, or',
+            '  play with substitute fonts (S, or the button below)',
+        )
+
+        loading_screen.substitute_answer(report=report, events=())
+
+        area = loading_screen.substitute_area
+        assert surface.get_rect().contains(area)
+        expected = buttons_alone(size=size, labels={'substitute': SUBSTITUTE_LABEL})
+        assert rows_from(surface, top=area.top - MARGIN) == rows_from(
+            expected, top=area.top - MARGIN
+        )
+
+
+def test_nothing_is_listed_or_reported_where_not_one_line_fits(tmp_path):
+    """Review I2: a space smaller than a line holds nothing, never a line cut through."""
+    font = core_font(size=DETAIL_SIZE)
+    requests = many_requests(count=2, tmp_path=tmp_path)
+
+    assert prompt_list_lines(requests=requests, font=font, width=10_000, height=3) == ()
+    assert fitted_report(report=('a line',), font=font, width=10_000, height=3) == ()
+
+
+def test_a_report_cut_short_says_where_the_rest_is():
+    """Review I2: a report taller than its space ends with where the whole report is."""
+    font = core_font(size=DETAIL_SIZE)
+    report = tuple(f'line {index}' for index in range(40))
+
+    drawn = fitted_report(report=report, font=font, width=304, height=120)
+
+    assert drawn[-1] == REPORT_CUT_NOTE
+    assert len(drawn) * line_height(font=font) <= 120
+    assert drawn[:-1] == report[: len(drawn) - 1]
+
+
+def test_the_prompts_list_is_whole_when_it_fits_then_one_line_a_font_then_counted(tmp_path):
+    """Review I2: all lines if they fit, else one line a font, else as many as fit and the rest."""
+    font = core_font(size=DETAIL_SIZE)
+    requests = many_requests(count=6, tmp_path=tmp_path)
+    full = download_list_lines(requests=requests)
+    line_step = line_height(font=font)
+
+    assert prompt_list_lines(requests=requests, font=font, width=10_000, height=10_000) == full
+    one_each = prompt_list_lines(requests=requests, font=font, width=10_000, height=6 * line_step)
+    assert one_each == tuple(font_summary_line(request=request) for request in requests)
+    counted = prompt_list_lines(requests=requests, font=font, width=10_000, height=3 * line_step)
+    assert counted == (*one_each[:2], 'and 4 more fonts')
+
+
+def test_a_face_the_browser_cannot_download_is_named_so_and_left_out_of_the_total(tmp_path):
+    """Review M2: its reason is shown, and its bytes are neither promised nor counted."""
+    readable = many_requests(count=2, tmp_path=tmp_path)
+    unreadable = request_for(entry=unreadable_entry(), tmp_path=tmp_path)
+
+    described = font_description_lines(request=unreadable)
+    lines = download_prompt_lines(requests=(*readable, unreadable))
+
+    assert described == (
+        'Stand-in GitLab Mono',
+        (
+            'This font cannot be downloaded in a browser, so a substitute font draws its text: '
+            "GitLab's raw files allow no cross-site reads (no Access-Control-Allow-Origin), so a "
+            'browser page cannot read them'
+        ),
+    )
+    assert lines[-1] == f'{SUBSTITUTE_NOTE} ({kilobytes(2 * len(FONT_CONTENT))} KB in all)'
+    assert font_summary_line(request=unreadable) == (
+        'Stand-in GitLab Mono: cannot be downloaded in a browser'
+    )
+    # One downloadable face beside it: no total to state
+    assert download_prompt_lines(requests=(readable[0], unreadable))[-1] == SUBSTITUTE_NOTE

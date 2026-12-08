@@ -15,8 +15,9 @@ directory. This bootstrap then:
    save (``observe_disk_save_changes``), after each burst of written sounds and stored fonts
    (``observe_sound_writes``, ``observe_font_writes``) and when the page is hidden;
    installs the page's clipboard
-   (browser_clipboard.py) and the player's own files (browser_user_files.py: a file picker to
-   open, downloads to save);
+   (browser_clipboard.py), the player's own files (browser_user_files.py: a file picker to
+   open, downloads to save) and the font download client's installer (browser_font_client.py:
+   the client's wheels, in the bundle, are installed only after the player presses Download);
    In a measurement build (``frame_probe`` in boot_config.json) it also installs the
    frame-phase probe (``install_frame_probe``);
 3. waits for a click on the page (browsers start audio only after a user gesture);
@@ -37,6 +38,7 @@ import sys
 from pathlib import Path
 
 import browser_clipboard
+import browser_font_client
 import browser_storage
 import browser_user_files
 import js
@@ -193,6 +195,7 @@ async def main() -> None:
     install_user_files(
         user_files=browser_user_files.BrowserUserFiles(directory=OPENED_FILES_DIRECTORY)
     )
+    browser_font_client.install_from_boot_config(config=config)
     install_masterhub_bridge()  # bitmappy's hub mirror (skipped in bundles without the bridge)
     install_frame_probe(config=config)  # a measurement build's probe (nothing otherwise)
 
