@@ -196,49 +196,55 @@ class TestHandleControllerDragEnd:
 
 
 class TestCollectDragPixelChanges:
-    """Collecting a drag's pixels merges the pending A-press pixel into one undo step."""
+    """A drag end adds its own paint step and leaves every earlier step where it was.
 
-    def test_pending_pixels_come_first_and_their_undo_entry_is_removed(self, make_handler):
-        """The A-press pixel is absorbed, cleared, and its separate undo entry popped."""
+    The owner, 2026-12-07: the branch that merged a pending A-press pixel list into the drag and
+    popped the editor's latest undo step is deleted (nothing filled that list; the pop removed
+    an unrelated step without its timeline entry).
+    """
+
+    @pytest.mark.parametrize(
+        'pending_pixel_list',
+        [[], [(0, 0, WHITE, RED)]],
+        ids=['nothing_pending', 'a_stale_pending_list'],
+    )
+    def test_a_drag_end_leaves_the_earlier_history_unchanged(
+        self, make_handler, pending_pixel_list
+    ):
+        """The editor's earlier step and its timeline entry stay; the paint is one new step."""
+        from bitmappy.history.undo_redo import EDITOR_STACK
+
         handler, editor = make_handler()
-        earlier_operation = _mode_command(editor, 'earlier')
-        single_pixel_operation = _mode_command(editor, 'A press')
-        editor.undo_redo_manager.undo_stack = [earlier_operation, single_pixel_operation]
-        editor.current_pixel_changes = [(0, 0, WHITE, RED)]
-        drag_info = {'pixels_drawn': [{'position': (1, 0), 'color': RED, 'old_color': WHITE}]}
+        history = editor.undo_redo_manager
+        earlier_step = _mode_command(editor, 'earlier')
+        history.push_command(earlier_step)
+        timeline_before = list(history.undo_timeline)
+        editor.current_pixel_changes = list(pending_pixel_list)
+        drag_info = _start_drag(handler)
+        drag_info['pixels_drawn'].append({'position': (1, 1), 'color': RED, 'old_color': WHITE})
 
-        pixel_changes = handler.canvas._collect_drag_pixel_changes(CONTROLLER_ID, drag_info)
+        handler.canvas.handle_controller_drag_end(CONTROLLER_ID)
 
-        assert pixel_changes == [(0, 0, WHITE, RED), (1, 0, WHITE, RED)]
-        assert editor.current_pixel_changes == []
-        assert editor.undo_redo_manager.undo_stack == [earlier_operation]
+        assert history.undo_stack == [earlier_step]
+        assert history.undo_timeline[: len(timeline_before)] == timeline_before
+        assert history.undo_timeline.count(EDITOR_STACK) == len(history.undo_stack)
+        assert len(history.undo_timeline) == len(timeline_before) + 1
 
-    def test_pending_pixels_with_an_empty_undo_stack(self, make_handler):
-        """Pending pixels are absorbed even when there is no undo entry to remove."""
-        handler, editor = make_handler()
-        editor.current_pixel_changes = [(0, 0, WHITE, RED)]
+    def test_the_pixels_come_in_the_order_they_were_drawn(self, make_handler):
+        """Each drawn pixel is one change; a pixel without a recorded old color undoes to black."""
+        handler, _editor = make_handler()
 
         pixel_changes = handler.canvas._collect_drag_pixel_changes(
             CONTROLLER_ID,
-            {'pixels_drawn': []},
+            {
+                'pixels_drawn': [
+                    {'position': (1, 1), 'color': RED, 'old_color': WHITE},
+                    {'position': (2, 1), 'color': RED},
+                ]
+            },
         )
 
-        assert pixel_changes == [(0, 0, WHITE, RED)]
-        assert editor.undo_redo_manager.undo_stack == []
-
-    def test_without_pending_pixels_the_undo_stack_is_kept(self, make_handler):
-        """With no pending pixel nothing is popped from the undo stack."""
-        handler, editor = make_handler()
-        operation = _mode_command(editor, 'kept')
-        editor.undo_redo_manager.undo_stack = [operation]
-
-        pixel_changes = handler.canvas._collect_drag_pixel_changes(
-            CONTROLLER_ID,
-            {'pixels_drawn': [{'position': (1, 1), 'color': RED, 'old_color': WHITE}]},
-        )
-
-        assert pixel_changes == [(1, 1, WHITE, RED)]
-        assert editor.undo_redo_manager.undo_stack == [operation]
+        assert pixel_changes == [(1, 1, WHITE, RED), (2, 1, BLACK, RED)]
 
 
 class TestSubmitDragPixelChanges:

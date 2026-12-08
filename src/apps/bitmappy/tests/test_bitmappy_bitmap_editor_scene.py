@@ -706,8 +706,12 @@ class TestCollectDragPixelChanges:
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
         assert result[0][2] == (0, 0, 0)
 
-    def test_merges_pending_pixel_changes(self, mock_editor):
-        """Test that pending single pixel changes are merged with drag changes."""
+    def test_a_pending_pixel_list_is_not_merged(self, mock_editor):
+        """A pending pixel list is neither merged into the drag nor cleared.
+
+        The owner, 2026-12-07: the merge branch is deleted (nothing filled the list, and its
+        undo-stack pop removed an unrelated step).
+        """
         mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (128, 128, 128))]
         drag_info = {
             'pixels_drawn': [
@@ -715,15 +719,11 @@ class TestCollectDragPixelChanges:
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(result) == 2
-        # Pending pixels are prepended
-        assert result[0] == (0, 0, (0, 0, 0), (128, 128, 128))
-        assert result[1] == (1, 1, (0, 0, 0), (255, 0, 0))
-        # Pending pixels should be cleared
-        assert mock_editor.current_pixel_changes == []
+        assert result == [(1, 1, (0, 0, 0), (255, 0, 0))]
+        assert mock_editor.current_pixel_changes == [(0, 0, (0, 0, 0), (128, 128, 128))]
 
-    def test_pops_undo_stack_when_merging(self, mock_editor, mocker):
-        """Test that old single-pixel operation is removed from undo stack on merge."""
+    def test_the_undo_stack_is_kept_with_a_pending_list(self, mock_editor, mocker):
+        """No undo step is popped, whatever the pending pixel list holds."""
         mock_operation = mocker.Mock()
         mock_operation.operation_type = 'pixel_change'
         mock_editor.undo_redo_manager.undo_stack = [mock_operation]
@@ -734,10 +734,11 @@ class TestCollectDragPixelChanges:
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(mock_editor.undo_redo_manager.undo_stack) == 0
+        assert result == [(1, 1, (0, 0, 0), (200, 200, 200))]
+        assert mock_editor.undo_redo_manager.undo_stack == [mock_operation]
 
-    def test_empty_undo_stack_during_merge(self, mock_editor):
-        """Test safe handling when undo stack is empty during merge attempt."""
+    def test_an_empty_undo_stack_stays_empty_with_a_pending_list(self, mock_editor):
+        """With an empty undo stack and a pending list, only the drag's pixels come back."""
         mock_editor.undo_redo_manager.undo_stack = []
         mock_editor.current_pixel_changes = [(0, 0, (0, 0, 0), (50, 50, 50))]
         drag_info = {
@@ -746,7 +747,8 @@ class TestCollectDragPixelChanges:
             ],
         }
         result = mock_editor.controller_handler.canvas._collect_drag_pixel_changes(0, drag_info)
-        assert len(result) == 2  # Still merges even without undo stack pop
+        assert result == [(1, 1, (0, 0, 0), (100, 100, 100))]
+        assert mock_editor.undo_redo_manager.undo_stack == []
 
     def test_no_pending_changes_no_merge(self, mock_editor):
         """Test that no merge happens when there are no pending changes."""

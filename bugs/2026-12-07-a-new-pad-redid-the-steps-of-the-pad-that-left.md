@@ -41,6 +41,10 @@ History sweep: the editor's stacks hold the only slot-naming steps (mode, positi
 name frames. Sibling, real in code but unreachable (the replug review's probe: nothing fills
 `current_pixel_changes`): the controller drag's end (`controllers/canvas_operations.py`,
 absorbing a pending pixel) pops the editor's undo stack directly without its timeline entry,
-which would break the same one-entry-per-step invariant; left for the owner. The per-slot
+which would break the same one-entry-per-step invariant. Deleted at the owner's yes
+(2026-12-07); its tests now pin that a drag end leaves the earlier history unchanged,
+even with a stale pending list. `current_pixel_changes` stays: `frame_operations.py` still
+reads it as a fallback in `submit_pixel_changes_if_ready` and `check_single_click_timer`
+(equally never filled; the owner's call). The per-slot
 invariant in `test_bitmappy_controller_event_handler.py::TestUnplugReplugInvariants` includes the history's slot-naming steps;
 planting the old `forget_slot` (history kept) fails it in every sequence.
