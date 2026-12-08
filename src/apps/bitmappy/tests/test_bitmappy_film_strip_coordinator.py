@@ -682,6 +682,53 @@ class TestTheStripsFollowTheSpritesOrder:
         assert _saved_animation_order(bitmap_editor, tmp_path / 'saved.toml') == expected
 
 
+class TestANewAnimationIsShown:
+    """A new animation is selected and scrolled into view, wherever it goes in the order.
+
+    bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md: the add
+    always scrolled to the last strip, so an animation inserted between others was selected but
+    not shown. The tests run the real editor over a, b, c and d, each its own color, and read
+    which animation each slot shows off the screen.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('scroll_offset', 'insert_after_index', 'shown_after'),
+        [
+            pytest.param(0, 0, ['a', 'new'], id='after-a-at-the-top'),
+            pytest.param(2, 0, ['new', 'b'], id='after-a-scrolled-to-the-bottom'),
+            pytest.param(0, 2, ['c', 'new'], id='after-c-at-the-top'),
+            pytest.param(0, None, ['d', 'new'], id='at-the-end'),
+        ],
+    )
+    def test_the_new_animation_is_drawn_in_a_slot(
+        self, tmp_path, scroll_offset, insert_after_index, shown_after
+    ):
+        """Insert (or append) a strip: the screen shows it, and it is the selected animation."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            editor.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+                )
+            )
+            running_editor.settle()
+            slot_points = strip_slot_points(editor)
+            editor.film_strip_scroll_offset = scroll_offset
+            editor.update_film_strip_visibility()
+            running_editor.settle()
+
+            editor.film_strip_coordinator.add_new_animation(insert_after_index=insert_after_index)
+            running_editor.settle()
+
+            new_animation = editor.selected_animation
+            assert new_animation not in {'a', 'b', 'c', 'd'}
+            assert editor.canvas.current_animation == new_animation
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == [new_animation if name == 'new' else name for name in shown_after]
+
+
 # ---------------------------------------------------------------------------
 # Deleting animations
 # ---------------------------------------------------------------------------

@@ -2966,11 +2966,12 @@ their animation's index at another pitch (161, the slots' is 126) until the visi
 the shown ones, and a 100-pixel drag scrolls one strip.
 The film strip order tests read the screen: a sprite whose animations each have their own color,
 and `real_editor_support.animations_shown_in_slots`, which reads each slot off the display.
-Found, not fixed (the owner's call): an inserted animation is selected but scrolled out of view.
-`_activate_new_animation` scrolls to the last strip ("the new animation (last one)"), so with
-a, b, c and d open, inserting after a scrolls to c and d, and the new second strip is not
-shown (measured in the running editor). Same class as the strip order bug: a reader assuming a
-new animation is last. Batch 3 rebuilt the last 12 that
+An inserted animation was selected but scrolled out of view (`_activate_new_animation` scrolled to
+the last strip); fixed with the owner's yes, 2026-12-08: it scrolls the new animation into view by
+its index (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md). To do,
+the owner's call: after a history step that brings an animation back (an insert's redo, a delete's
+undo) the view does not follow the selection (measured: a, b, c, d; insert after a, undo, scroll
+to the bottom, redo: the re-added animation is selected, the slots show b and c). Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
 The one kept on a stand-in frame, test_bitmappy_film_strip.py's

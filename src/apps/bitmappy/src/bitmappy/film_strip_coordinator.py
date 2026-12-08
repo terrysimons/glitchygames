@@ -633,14 +633,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             f" '{new_animation_name}'",
         )
 
-        # Scroll to the new animation (last one)
-        total_animations = len(self.editor.canvas.animated_sprite.animation_data)
-        max_scroll = max(0, total_animations - self.editor.max_visible_strips)
-        self.editor.film_strip_scroll_offset = max_scroll
-
-        # Update visibility and scroll arrows with the new offset
-        self.update_film_strip_visibility()
-        self.update_scroll_arrows()
+        # Scroll the new animation (now the canvas's current one) into view, where it is in the
+        # order: an insert puts it between others, not last
+        # (bugs/2026-12-08-an-inserted-animation-was-selected-but-scrolled-out-of-view.md)
+        self.scroll_to_current_animation()
 
         # Select the new frame and notify the canvas
         self.editor.selected_animation = new_animation_name
