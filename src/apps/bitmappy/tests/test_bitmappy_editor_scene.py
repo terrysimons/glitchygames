@@ -3160,7 +3160,8 @@ class TestUndoRedoFallbacks:
         _open_in_editor(bitmap_editor, tmp_path, {'default': 2})
         bitmap_editor.canvas.show_frame('default', 1)
         bitmap_editor.canvas.force_redraw()
-        picture_before = pygame.image.tobytes(bitmap_editor.canvas.image, 'RGBA')
+        # Drawn and clean: a repaint asked for now would mark it again (request_redraw)
+        bitmap_editor.canvas.dirty = 0
         bitmap_editor.canvas.animated_sprite.remove_animation('default')
 
         bitmap_editor._synchronize_canvas_state_after_undo()
@@ -3168,8 +3169,7 @@ class TestUndoRedoFallbacks:
         # The canvas keeps the name and frame it had, and no repaint is asked for
         assert bitmap_editor.canvas.current_animation == 'default'
         assert bitmap_editor.canvas.current_frame == 1
-        bitmap_editor.canvas.repaint_if_requested()
-        assert pygame.image.tobytes(bitmap_editor.canvas.image, 'RGBA') == picture_before
+        assert bitmap_editor.canvas.dirty == 0
 
 
 # ===========================================================================

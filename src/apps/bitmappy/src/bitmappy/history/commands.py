@@ -1114,6 +1114,8 @@ class AnimationDeleteCommand:
         if position is None:
             return True
         animated_sprite = self.editor.canvas.animated_sprite
+        # The inverse already put the frames at `position` (so its strips are built in order);
+        # this call is for the loop flag and frame interval, and leaves the order as it is
         animated_sprite.restore_animation_settings(
             self.animation_name,
             position=position,
