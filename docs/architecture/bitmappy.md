@@ -348,10 +348,10 @@ quits are Esc's or Q's release with no text box active, the window's close butto
 - While the prompt or a Save dialog is open, a quit is passed to the editor by the dialog, and the
   editor says no without opening another prompt: the dialog stays until it is answered.
 
-Replays: the bundled demo (`demos/drawing.jsonl.gz`) ends by frame count, the supervisor setting
-`quit_requested` with no QUIT event, so the prompt never appears in it; Bitmappy has no golden
-replay. A viewer's window close ends a replay whatever the game answers
-(`replay/driver.py`).
+Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
+frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never
+appears in it; Bitmappy has no golden replay. A viewer's window close ends a replay whatever the
+game answers (`src/glitchygames/replay/driver.py`).
 
 ## UI Layout & Component Wiring
 
