@@ -2920,6 +2920,22 @@ through it still land), and their 78 `reportPrivateUsage` suppressions are gone 
 playing or drawing frame; the drag's frame cache reads once per stroke. The tests' stand-in sprites
 set `animation_data` instead of `_animations`. The record below is the to-do as it stood.
 
+Rebuilding Bitmappy's Mock-built tests on the real editor and real sprites (the owner said yes,
+2026-12-07): about 65 tests that build Mock sprites, frames or editors around `animation_data`
+(recounted from the `_animations` pass's changes). Batch 1, test_bitmappy_editor_scene.py: its 28
+are rebuilt on `bitmap_editor` with sprites opened through the engine. It found a bug: renaming or
+inserting an animation, or undoing a delete, put its film strip at the end of the editor's strips,
+so controller navigation skipped it
+(bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md, fixed). It
+also found one left open for the owner: the redo of an inserted animation puts it last in the
+sprite (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). To do: the rest of the
+list, by file: test_bitmappy_event_handlers.py (9), test_bitmappy.py (9),
+test_bitmappy_pure_functions.py (8), test_bitmappy_film_strip_scrolling.py (4),
+test_bitmappy_frame_copy_paste.py (3), test_bitmappy_canvas_interfaces.py (2),
+test_bitmappy_ai_strip_integration.py (1) and test_bitmappy_film_strip.py (1). The other Mock-built
+tests in those files and the `mock_editor` fixture's other users are outside this count, and so is
+test_bitmappy_history_commands.py's coordinator stand-in.
+
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
 `scene.handle_event`, so its WINDOWLEAVE branch and the dialog routing never run (their tests drive

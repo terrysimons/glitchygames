@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     running_editor_manager,
@@ -309,6 +310,30 @@ def mock_editor(mocker):
     return editor
 
 
+def _open_in_editor(
+    editor: BitmapEditorScene, tmp_path: Path, frame_counts: dict[str, int]
+) -> FilmStripCoordinator:
+    """Open a sprite with the given animations in the real editor, as File > Load does.
+
+    The editor builds a real film strip per animation and selects frame 0 of the first.
+
+    Returns:
+        FilmStripCoordinator: The editor's own coordinator.
+
+    """
+    open_sprite(editor=editor, directory=tmp_path, frame_counts=frame_counts)
+    return editor.film_strip_coordinator
+
+
+def _visible_strip_names(editor: BitmapEditorScene) -> list[str]:
+    """Return the animations whose film strip sprite is shown, in the sprite's order."""
+    return [
+        name
+        for name in editor.canvas.animated_sprite.animation_data
+        if editor.film_strip_sprites[name].visible
+    ]
+
+
 # ===========================================================================
 # 1. Slider Event Handling (on_slider_event)
 # ===========================================================================
@@ -453,21 +478,19 @@ class TestHandleFilmStripDragScroll:
         mock_editor.film_strip_coordinator.handle_film_strip_drag_scroll(200)
         # Should return early without updating
 
-    def test_drag_scrolls_down(self, mock_editor, mocker):
-        """Dragging downward increases scroll offset."""
-        mock_editor.is_dragging_film_strips = True
-        mock_editor.film_strip_drag_start_y = 100
-        mock_editor.film_strip_drag_start_offset = 0
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'anim1': [mocker.Mock()],
-            'anim2': [mocker.Mock()],
-            'anim3': [mocker.Mock()],
-            'anim4': [mocker.Mock()],
-        }
-        mocker.patch.object(mock_editor, 'update_film_strip_visibility')
-        mocker.patch.object(mock_editor, 'update_scroll_arrows')
-        mock_editor.film_strip_coordinator.handle_film_strip_drag_scroll(300)
-        assert mock_editor.film_strip_scroll_offset == 2
+    def test_drag_scrolls_down(self, bitmap_editor, tmp_path):
+        """Dragging downward increases scroll offset, and the later strips are shown."""
+        coordinator = _open_in_editor(
+            bitmap_editor, tmp_path, {'anim1': 1, 'anim2': 1, 'anim3': 1, 'anim4': 1}
+        )
+        bitmap_editor.is_dragging_film_strips = True
+        bitmap_editor.film_strip_drag_start_y = 100
+        bitmap_editor.film_strip_drag_start_offset = 0
+
+        coordinator.handle_film_strip_drag_scroll(300)
+
+        assert bitmap_editor.film_strip_scroll_offset == 2
+        assert _visible_strip_names(bitmap_editor) == ['anim3', 'anim4']
 
 
 # ===========================================================================
@@ -484,27 +507,30 @@ class TestSelectInitialFilmStrip:
         mock_editor.film_strip_coordinator._select_initial_film_strip()
         # Should not raise
 
-    def test_selects_first_animation(self, mock_editor, mocker):
-        """Selects the first animation and frame 0."""
-        mock_strip = mocker.Mock()
-        mock_editor.film_strips = {'walk': mock_strip}
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'walk': [mocker.Mock()],
-        }
-        mock_editor.film_strip_coordinator._select_initial_film_strip()
-        assert mock_editor.selected_animation == 'walk'
-        assert mock_editor.selected_frame == 0
-        mock_editor.canvas.show_frame.assert_called_once_with('walk', 0)
+    def test_selects_first_animation(self, bitmap_editor, tmp_path):
+        """Selects the first animation and frame 0, and the canvas shows it."""
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'walk': 1, 'idle': 2})
+        # Move the selection away from the first animation first
+        bitmap_editor.canvas.show_frame('idle', 1)
+        bitmap_editor.selected_animation = 'idle'
+        bitmap_editor.selected_frame = 1
 
-    def test_marks_strips_dirty(self, mock_editor, mocker):
+        coordinator._select_initial_film_strip()
+
+        assert bitmap_editor.selected_animation == 'walk'
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_animation == 'walk'
+        assert bitmap_editor.canvas.current_frame == 0
+
+    def test_marks_strips_dirty(self, bitmap_editor, tmp_path):
         """Marks all film strip widgets as dirty after selection."""
-        mock_strip = mocker.Mock()
-        mock_editor.film_strips = {'idle': mock_strip}
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'idle': [mocker.Mock()],
-        }
-        mock_editor.film_strip_coordinator._select_initial_film_strip()
-        mock_strip.mark_dirty.assert_called_once()
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
+        for widget in bitmap_editor.film_strips.values():
+            widget.force_redraw = False
+
+        coordinator._select_initial_film_strip()
+
+        assert all(widget.force_redraw for widget in bitmap_editor.film_strips.values())
 
 
 # ===========================================================================
@@ -520,36 +546,17 @@ class TestUpdateFilmStripVisibility:
         mock_editor.film_strips = {}
         mock_editor.update_film_strip_visibility()
 
-    def test_hides_all_then_shows_visible(self, mock_editor, mocker):
+    def test_hides_all_then_shows_visible(self, bitmap_editor, tmp_path):
         """Hides all strips then shows only visible range."""
-        strip1 = mocker.Mock()
-        strip1.rect = pygame.Rect(400, 24, 400, 145)
-        strip2 = mocker.Mock()
-        strip2.rect = pygame.Rect(400, 150, 400, 145)
-        strip3 = mocker.Mock()
-        strip3.rect = pygame.Rect(400, 276, 400, 145)
+        _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
+        # Every strip shown, so the call has to hide the one past the visible range
+        for strip_sprite in bitmap_editor.film_strip_sprites.values():
+            strip_sprite.visible = True
 
-        sprite1 = mocker.Mock()
-        sprite1.rect = pygame.Rect(400, 24, 400, 145)
-        sprite2 = mocker.Mock()
-        sprite2.rect = pygame.Rect(400, 150, 400, 145)
-        sprite3 = mocker.Mock()
-        sprite3.rect = pygame.Rect(400, 276, 400, 145)
-
-        mock_editor.film_strips = {'a': strip1, 'b': strip2, 'c': strip3}
-        mock_editor.film_strip_sprites = {'a': sprite1, 'b': sprite2, 'c': sprite3}
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-            'c': [mocker.Mock()],
-        }
-        mocker.patch.object(mock_editor, 'update_scroll_arrows')
-        mock_editor.update_film_strip_visibility()
+        bitmap_editor.update_film_strip_visibility()
 
         # With scroll_offset=0 and max_visible=2, only 'a' and 'b' should be visible
-        assert sprite1.visible is True
-        assert sprite2.visible is True
-        assert sprite3.visible is False
+        assert _visible_strip_names(bitmap_editor) == ['a', 'b']
 
 
 # ===========================================================================
@@ -560,13 +567,18 @@ class TestUpdateFilmStripVisibility:
 class TestNavigateFrame:
     """Tests for _navigate_frame."""
 
-    def test_animation_with_no_frames_does_nothing(self, mock_editor):
+    def test_animation_with_no_frames_does_nothing(self, bitmap_editor, tmp_path):
         """An animation with no frames has nowhere to go."""
-        mock_editor.canvas.current_animation = 'empty'
-        mock_editor.canvas.animated_sprite.animation_data = {'empty': []}
-        mock_editor.selected_frame = 0
-        mock_editor.film_strip_coordinator._navigate_frame(1)
-        assert mock_editor.selected_frame == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'idle': 2})
+        # A sprite file cannot hold an animation of no frames: give the sprite one directly
+        bitmap_editor.canvas.animated_sprite.add_animation('empty', [])
+        bitmap_editor.canvas.current_animation = 'empty'
+        bitmap_editor.selected_frame = 0
+
+        coordinator._navigate_frame(1)
+
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_animation == 'empty'
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
@@ -631,30 +643,27 @@ class TestScrollFilmStrips:
         mock_editor.scroll_film_strips_up()
         assert mock_editor.film_strip_scroll_offset == 0
 
-    def test_scroll_down_increases_offset(self, mock_editor, mocker):
-        """Scrolling down increases offset."""
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-            'c': [mocker.Mock()],
-            'd': [mocker.Mock()],
-        }
-        mocker.patch.object(mock_editor, 'update_film_strip_visibility')
-        mock_editor.scroll_film_strips_down()
-        assert mock_editor.film_strip_scroll_offset == 1
+    def test_scroll_down_increases_offset(self, bitmap_editor, tmp_path):
+        """Scrolling down increases offset and shows the next strip."""
+        _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1, 'd': 1})
+        assert bitmap_editor.film_strip_scroll_offset == 0
 
-    def test_scroll_down_stops_at_max(self, mock_editor, mocker):
+        bitmap_editor.scroll_film_strips_down()
+
+        assert bitmap_editor.film_strip_scroll_offset == 1
+        assert _visible_strip_names(bitmap_editor) == ['b', 'c']
+
+    def test_scroll_down_stops_at_max(self, bitmap_editor, tmp_path):
         """Scrolling down does not exceed max scroll."""
-        mock_editor.film_strip_scroll_offset = 1
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-            'c': [mocker.Mock()],
-        }
+        _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
+        bitmap_editor.scroll_film_strips_down()
         # max_scroll = max(0, 3 - 2) = 1, already at 1
-        mock_editor.scroll_film_strips_down()
-        assert mock_editor.film_strip_scroll_offset == 1
+        assert bitmap_editor.film_strip_scroll_offset == 1
+
+        bitmap_editor.scroll_film_strips_down()
+
+        assert bitmap_editor.film_strip_scroll_offset == 1
+        assert _visible_strip_names(bitmap_editor) == ['b', 'c']
 
 
 # ===========================================================================
@@ -670,37 +679,34 @@ class TestSelectVisibleFilmStrips:
         mock_editor.film_strips = {}
         mock_editor.film_strip_coordinator._select_first_visible_film_strip()
 
-    def test_select_first_visible(self, mock_editor, mocker):
+    def test_select_first_visible(self, bitmap_editor, tmp_path):
         """Selects the first visible strip based on scroll offset."""
-        mock_strip = mocker.Mock()
-        mock_editor.film_strips = {'a': mocker.Mock(), 'b': mock_strip}
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-        }
-        mock_editor.film_strip_scroll_offset = 1
-        mock_editor.film_strip_coordinator._select_first_visible_film_strip()
-        assert mock_editor.selected_animation == 'b'
-        assert mock_editor.selected_frame == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 2, 'c': 1})
+        bitmap_editor.scroll_film_strips_down()
+        assert bitmap_editor.film_strip_scroll_offset == 1
+
+        coordinator._select_first_visible_film_strip()
+
+        assert bitmap_editor.selected_animation == 'b'
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_animation == 'b'
+        assert bitmap_editor.canvas.current_frame == 0
 
     def test_select_last_visible_no_strips(self, mock_editor):
         """Does nothing with no film strips."""
         mock_editor.film_strips = {}
         mock_editor.film_strip_coordinator._select_last_visible_film_strip()
 
-    def test_select_last_visible(self, mock_editor, mocker):
+    def test_select_last_visible(self, bitmap_editor, tmp_path):
         """Selects the last visible strip."""
-        mock_strip_a = mocker.Mock()
-        mock_strip_b = mocker.Mock()
-        mock_editor.film_strips = {'a': mock_strip_a, 'b': mock_strip_b}
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-        }
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.film_strip_coordinator._select_last_visible_film_strip()
-        assert mock_editor.selected_animation == 'b'
-        assert mock_editor.selected_frame == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
+        assert bitmap_editor.film_strip_scroll_offset == 0
+
+        coordinator._select_last_visible_film_strip()
+
+        assert bitmap_editor.selected_animation == 'b'
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_animation == 'b'
 
 
 # ===========================================================================
@@ -783,61 +789,56 @@ class TestSwitchToFilmStrip:
 class TestScrollToCurrentAnimation:
     """Tests for _scroll_to_current_animation."""
 
-    def test_animation_missing_from_the_sprite(self, mock_editor):
+    def test_animation_missing_from_the_sprite(self, bitmap_editor, tmp_path):
         """Does nothing when the canvas's animation is not one of the sprite's."""
-        mock_editor.canvas.current_animation = 'missing'
-        mock_editor.canvas.animated_sprite.animation_data = {'a': []}
-        mock_editor.film_strip_scroll_offset = 1
-        mock_editor.film_strip_coordinator.scroll_to_current_animation()
-        assert mock_editor.film_strip_scroll_offset == 1
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
+        bitmap_editor.scroll_film_strips_down()
+        # The canvas names an animation the sprite does not have (as after a removal)
+        bitmap_editor.canvas.current_animation = 'missing'
+
+        coordinator.scroll_to_current_animation()
+
+        assert bitmap_editor.film_strip_scroll_offset == 1
+        assert _visible_strip_names(bitmap_editor) == ['b', 'c']
 
     def test_no_current_animation(self, mock_editor):
         """Does nothing when no animation is selected."""
         mock_editor.canvas.current_animation = ''
         mock_editor.film_strip_coordinator.scroll_to_current_animation()
 
-    def test_scrolls_up_when_above_visible(self, mock_editor, mocker):
+    def test_scrolls_up_when_above_visible(self, bitmap_editor, tmp_path):
         """Scrolls up when animation is above visible area."""
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-            'c': [mocker.Mock()],
-            'd': [mocker.Mock()],
-        }
-        mock_editor.canvas.current_animation = 'a'
-        mock_editor.film_strip_scroll_offset = 2
-        mocker.patch.object(mock_editor, 'update_film_strip_visibility')
-        mocker.patch.object(mock_editor, 'update_scroll_arrows')
-        mocker.patch.object(mock_editor.film_strip_coordinator, '_update_film_strip_selection')
-        mock_editor.film_strip_coordinator.scroll_to_current_animation()
-        assert mock_editor.film_strip_scroll_offset == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1, 'd': 1})
+        bitmap_editor.scroll_film_strips_down()
+        bitmap_editor.scroll_film_strips_down()
+        assert bitmap_editor.film_strip_scroll_offset == 2
+        assert bitmap_editor.canvas.current_animation == 'a'
 
-    def test_scrolls_down_when_below_visible(self, mock_editor, mocker):
+        coordinator.scroll_to_current_animation()
+
+        assert bitmap_editor.film_strip_scroll_offset == 0
+        assert _visible_strip_names(bitmap_editor) == ['a', 'b']
+
+    def test_scrolls_down_when_below_visible(self, bitmap_editor, tmp_path):
         """Scrolls down when animation is below visible area."""
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-            'c': [mocker.Mock()],
-            'd': [mocker.Mock()],
-        }
-        mock_editor.canvas.current_animation = 'd'
-        mock_editor.film_strip_scroll_offset = 0
-        mocker.patch.object(mock_editor, 'update_film_strip_visibility')
-        mocker.patch.object(mock_editor, 'update_scroll_arrows')
-        mocker.patch.object(mock_editor.film_strip_coordinator, '_update_film_strip_selection')
-        mock_editor.film_strip_coordinator.scroll_to_current_animation()
-        assert mock_editor.film_strip_scroll_offset == 2
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1, 'd': 1})
+        bitmap_editor.canvas.show_frame('d', 0)
+        assert bitmap_editor.film_strip_scroll_offset == 0
 
-    def test_no_scroll_when_visible(self, mock_editor, mocker):
+        coordinator.scroll_to_current_animation()
+
+        assert bitmap_editor.film_strip_scroll_offset == 2
+        assert _visible_strip_names(bitmap_editor) == ['c', 'd']
+
+    def test_no_scroll_when_visible(self, bitmap_editor, tmp_path):
         """Does not scroll when animation is already visible."""
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'a': [mocker.Mock()],
-            'b': [mocker.Mock()],
-        }
-        mock_editor.canvas.current_animation = 'a'
-        mock_editor.film_strip_scroll_offset = 0
-        mock_editor.film_strip_coordinator.scroll_to_current_animation()
-        assert mock_editor.film_strip_scroll_offset == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'a': 1, 'b': 1, 'c': 1})
+        assert bitmap_editor.canvas.current_animation == 'a'
+
+        coordinator.scroll_to_current_animation()
+
+        assert bitmap_editor.film_strip_scroll_offset == 0
+        assert _visible_strip_names(bitmap_editor) == ['a', 'b']
 
 
 # ===========================================================================
@@ -953,45 +954,55 @@ class TestSynchronizeCanvasState:
         'game.tools.bitmappy',
         "Current animation 'deleted_anim' no longer exists, switching to first",
     )
-    def test_current_animation_missing_switches_to_first(self, mock_editor, mocker):
+    def test_current_animation_missing_switches_to_first(self, bitmap_editor, tmp_path):
         """Switches to first animation when current one is missing."""
-        mock_editor.canvas.current_animation = 'deleted_anim'
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'walk': [mocker.Mock()],
-        }
-        mock_editor._synchronize_canvas_state_after_undo()
-        mock_editor.canvas.show_frame.assert_called_with('walk', 0)
+        _open_in_editor(bitmap_editor, tmp_path, {'walk': 1, 'deleted_anim': 2})
+        bitmap_editor.canvas.show_frame('deleted_anim', 1)
+        # The animation goes, as undoing its addition takes it away
+        bitmap_editor.canvas.animated_sprite.remove_animation('deleted_anim')
+
+        bitmap_editor._synchronize_canvas_state_after_undo()
+
+        assert bitmap_editor.canvas.current_animation == 'walk'
+        assert bitmap_editor.canvas.current_frame == 0
 
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy',
         "Current frame 5 is invalid for animation 'default' with 2 frames",
     )
-    def test_frame_index_out_of_bounds(self, mock_editor, mocker):
+    def test_frame_index_out_of_bounds(self, bitmap_editor, tmp_path):
         """Adjusts frame index when it's out of bounds."""
-        mock_editor.canvas.current_animation = 'default'
-        mock_editor.canvas.current_frame = 5
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mocker.Mock(), mocker.Mock()],
-        }
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'update_film_strips_for_frame')
-        mock_editor._synchronize_canvas_state_after_undo()
-        mock_editor.canvas.show_frame.assert_called_with('default', 1)
+        _open_in_editor(bitmap_editor, tmp_path, {'default': 6})
+        bitmap_editor.canvas.show_frame('default', 5)
+        # Frames 2 to 5 go, as undoing their additions takes them away
+        for frame_index in (5, 4, 3, 2):
+            bitmap_editor.canvas.animated_sprite.remove_frame('default', frame_index)
 
-    def test_valid_state_forces_redraw(self, mock_editor, mocker):
-        """Forces redraw when canvas state is valid."""
-        mock_editor.canvas.current_animation = 'default'
-        mock_editor.canvas.current_frame = 0
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mocker.Mock(), mocker.Mock()],
-        }
-        update_film_strips = mocker.patch.object(
-            mock_editor.film_strip_coordinator, 'update_film_strips_for_frame'
-        )
-        mock_editor._synchronize_canvas_state_after_undo()
-        mock_editor.canvas.request_redraw.assert_called()
+        bitmap_editor._synchronize_canvas_state_after_undo()
+
+        assert bitmap_editor.canvas.current_animation == 'default'
+        assert bitmap_editor.canvas.current_frame == 1
+
+    def test_valid_state_forces_redraw(self, bitmap_editor):
+        """Forces redraw when canvas state is valid, and the film strip follows the frame."""
+        _paint_pixel(bitmap_editor, x=3, y=4, color=(*PAINT_RGB, 255))
+        bitmap_editor.canvas.force_redraw()
+        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
+        animation = bitmap_editor.canvas.current_animation
+        widget = bitmap_editor.film_strips[animation]
+        widget.force_redraw = False
+        # The undo alone puts the pixel back but leaves the old picture on the canvas
+        assert bitmap_editor.undo_redo_manager.undo_latest_step()
+        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
+
+        bitmap_editor._synchronize_canvas_state_after_undo()
+
+        assert _cell_rgb_colors(bitmap_editor, x=3, y=4) == CHECKERBOARD_COLORS
         # BUGS.md #98: the refresh was guarded by a hasattr on the editor, always False
-        update_film_strips.assert_called_once_with('default', 0)
+        assert widget.current_animation == animation
+        assert widget.current_frame == 0
+        assert widget.force_redraw is True
 
 
 class TestSingleClickTimer:
@@ -1034,20 +1045,23 @@ class TestSingleClickTimer:
 class TestHandleCopyPasteFrame:
     """Tests for FrameOperationManager.handle_copy_frame and handle_paste_frame."""
 
-    def test_copy_frame_stores_clipboard(self, mock_editor, mocker):
-        """Copies frame data to clipboard."""
-        mock_frame = mocker.Mock()
-        mock_frame.get_pixel_data.return_value = [(100, 50, 25)] * 1024
-        mock_frame.get_size.return_value = (32, 32)
-        mock_frame.duration = 0.5
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mock_frame],
-        }
-        mock_editor.selected_frame = 0
-        mock_editor._frame_operations.handle_copy_frame()
-        assert mock_editor._frame_operations._frame_clipboard is not None
-        assert mock_editor._frame_operations._frame_clipboard['width'] == 32
-        assert mock_editor._frame_operations._frame_clipboard['height'] == 32
+    def test_copy_frame_stores_clipboard(self, bitmap_editor, tmp_path):
+        """Copies frame data to clipboard: the selected frame's pixels, size and duration."""
+        _open_in_editor(bitmap_editor, tmp_path, {'default': 2})
+        bitmap_editor.canvas.show_frame('default', 1)
+        bitmap_editor.selected_animation = 'default'
+        bitmap_editor.selected_frame = 1
+        frame = bitmap_editor.canvas.animated_sprite.animation_data['default'][1]
+
+        bitmap_editor._frame_operations.handle_copy_frame()
+
+        clipboard = required(
+            bitmap_editor._frame_operations._frame_clipboard, what='the frame clipboard'
+        )
+        assert clipboard['width'] == 4
+        assert clipboard['height'] == 4
+        assert clipboard['pixels'] == frame.get_pixel_data()
+        assert clipboard['duration'] == frame.duration
 
     def test_paste_frame_no_clipboard(self, mock_editor):
         """Does nothing when clipboard is empty."""
@@ -1059,9 +1073,9 @@ class TestHandleCopyPasteFrame:
         'game.tools.bitmappy.frame_operations',
         'Cannot paste frame: dimension mismatch (clipboard: 16x16, target',
     )
-    def test_paste_frame_dimension_mismatch(self, mock_editor, mocker):
+    def test_paste_frame_dimension_mismatch(self, bitmap_editor):
         """Does nothing when clipboard dimensions do not match target."""
-        mock_editor._frame_operations._frame_clipboard = {
+        bitmap_editor._frame_operations._frame_clipboard = {
             'pixels': [(100, 50, 25)] * 256,
             'width': 16,
             'height': 16,
@@ -1069,13 +1083,17 @@ class TestHandleCopyPasteFrame:
             'animation': 'default',
             'frame': 0,
         }
-        mock_frame = mocker.Mock()
-        mock_frame.get_size.return_value = (32, 32)
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mock_frame],
-        }
-        mock_editor._frame_operations.handle_paste_frame()
-        # Should not call set_pixel_data due to dimension mismatch
+        frame = bitmap_editor.canvas.animated_sprite.animation_data[
+            bitmap_editor.selected_animation
+        ][0]
+        pixels_before = frame.get_pixel_data()
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
+
+        bitmap_editor._frame_operations.handle_paste_frame()
+
+        # The 32x32 frame keeps its pixels, and no paste is recorded
+        assert frame.get_pixel_data() == pixels_before
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before
 
 
 # ===========================================================================
@@ -1344,63 +1362,53 @@ class TestUpdateFilmStrips:
 class TestAnimationRename:
     """Tests for on_animation_rename and helper methods."""
 
-    def test_rename_animation(self, mock_editor, mocker):
-        """Renames animation in sprite and film strips."""
-        mock_strip = mocker.Mock()
-        mock_strip.current_animation = 'old_name'
-        mock_strip.animated_sprite = mocker.Mock()
-        mock_strip.animated_sprite.animation_data = {'old_name': [mocker.Mock()]}
-        mock_strip.animated_sprite._animation_order = ['old_name']
-        mock_strip.animated_sprite.frame_manager = mocker.Mock()
-        mock_strip.animated_sprite.frame_manager.current_animation = 'old_name'
+    def test_rename_animation(self, bitmap_editor, tmp_path):
+        """Renames animation in sprite and film strips; the selection and canvas follow it."""
+        _open_in_editor(bitmap_editor, tmp_path, {'old_name': 2, 'other': 1})
+        bitmap_editor.canvas.show_frame('old_name', 1)
+        bitmap_editor.selected_animation = 'old_name'
+        frames = list(bitmap_editor.canvas.animated_sprite.animation_data['old_name'])
+        widget = bitmap_editor.film_strips['old_name']
 
-        mock_editor.film_strips = {'old_name': mock_strip}
-        mock_editor.film_strip_sprites = {'old_name': mocker.Mock()}
-        mock_editor.canvas.animated_sprite.animation_data = {'old_name': [mocker.Mock()]}
-        mock_editor.canvas.animated_sprite._animation_order = ['old_name']
-        mock_editor.selected_animation = 'old_name'
+        bitmap_editor.on_animation_rename('old_name', 'new_name')
 
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'update_film_strips_for_animated_sprite_update',
-        )
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            '_update_film_strip_layout_after_rename',
-        )
-        mock_editor.on_animation_rename('old_name', 'new_name')
-
-        # The sprite moves its own per-animation data (real-sprite tests:
-        # TestFilmStripAnimationTransitions in test_bitmappy_film_strips.py)
-        mock_editor.canvas.animated_sprite.rename_animation.assert_called_once_with(
-            old_name='old_name', new_name='new_name'
-        )
-        assert 'new_name' in mock_editor.film_strips
-        assert mock_editor.selected_animation == 'new_name'
+        animations = bitmap_editor.canvas.animated_sprite.animation_data
+        assert list(animations) == ['new_name', 'other']
+        # The same frames, in order: the rename moves them, it copies or drops none
+        assert animations['new_name'] == frames
+        assert list(bitmap_editor.film_strips) == ['new_name', 'other']
+        assert bitmap_editor.film_strips['new_name'] is widget
+        assert set(bitmap_editor.film_strip_sprites) == {'new_name', 'other'}
+        assert bitmap_editor.selected_animation == 'new_name'
+        assert bitmap_editor.canvas.current_animation == 'new_name'
+        assert bitmap_editor.canvas.current_frame == 1
 
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.film_strip_coordinator',
         "BitmapEditorScene: Animation 'nonexistent' not found for renaming",
     )
-    def test_rename_nonexistent_animation(self, mock_editor, mocker):
-        """Warns when trying to rename nonexistent animation."""
-        mock_editor.canvas.animated_sprite.animation_data = {'default': [mocker.Mock()]}
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'update_film_strips_for_animated_sprite_update',
-        )
-        mock_editor.on_animation_rename('nonexistent', 'new_name')
-        # Should not raise
+    def test_rename_nonexistent_animation(self, bitmap_editor, tmp_path):
+        """Warns when trying to rename nonexistent animation, and changes nothing."""
+        _open_in_editor(bitmap_editor, tmp_path, {'default': 1})
+        undo_steps_before = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-    def test_rename_renames_the_canvas_sprite(self, mock_editor):
-        """The rename goes to the canvas's own animated sprite."""
-        mock_editor.canvas.animated_sprite.animation_data = {'old': []}
-        mock_editor.canvas.current_animation = 'other'
-        mock_editor.film_strip_coordinator.on_animation_rename('old', 'new')
-        mock_editor.canvas.animated_sprite.rename_animation.assert_called_once_with(
-            old_name='old', new_name='new'
-        )
+        bitmap_editor.on_animation_rename('nonexistent', 'new_name')
+
+        assert list(bitmap_editor.canvas.animated_sprite.animation_data) == ['default']
+        assert list(bitmap_editor.film_strips) == ['default']
+        assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before
+
+    def test_rename_renames_the_canvas_sprite(self, bitmap_editor, tmp_path):
+        """The rename goes to the canvas's own animated sprite, the canvas staying where it is."""
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'other': 1, 'old': 2})
+        assert bitmap_editor.canvas.current_animation == 'other'
+
+        coordinator.on_animation_rename('old', 'new')
+
+        assert list(bitmap_editor.canvas.animated_sprite.animation_data) == ['other', 'new']
+        assert len(bitmap_editor.canvas.animated_sprite.animation_data['new']) == 2
+        assert bitmap_editor.canvas.current_animation == 'other'
 
 
 # ===========================================================================
@@ -2198,24 +2206,18 @@ class TestDetectClickedSlider:
 class TestRenameFilmStripDict:
     """Tests for _rename_in_film_strips_dict."""
 
-    def test_renames_entry(self, mock_editor, mocker):
-        """Renames film strip dict entry."""
-        mock_strip = mocker.Mock()
-        mock_strip.current_animation = 'old'
-        mock_strip.animated_sprite = mocker.Mock()
-        mock_strip.animated_sprite.animation_data = {'old': [mocker.Mock()]}
-        mock_strip.animated_sprite._animation_order = ['old']
-        mock_strip.animated_sprite.frame_manager = mocker.Mock()
-        mock_strip.animated_sprite.frame_manager.current_animation = 'old'
-        mock_editor.film_strips = {'old': mock_strip}
-        mock_editor.film_strip_sprites = {'old': mocker.Mock()}
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            '_update_film_strip_layout_after_rename',
-        )
-        mock_editor.film_strip_coordinator._rename_in_film_strips_dict('old', 'new')
-        assert 'new' in mock_editor.film_strips
-        assert 'old' not in mock_editor.film_strips
+    def test_renames_entry(self, bitmap_editor, tmp_path):
+        """Renames film strip dict entry: the same widget and sprite under the new name."""
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'old': 1})
+        widget = bitmap_editor.film_strips['old']
+        strip_sprite = bitmap_editor.film_strip_sprites['old']
+
+        coordinator._rename_in_film_strips_dict('old', 'new')
+
+        assert list(bitmap_editor.film_strips) == ['new']
+        assert bitmap_editor.film_strips['new'] is widget
+        assert bitmap_editor.film_strip_sprites == {'new': strip_sprite}
+        assert widget.current_animation == 'new'
 
     def test_rename_nonexistent(self, mock_editor):
         """Does nothing when old name does not exist."""
@@ -2403,32 +2405,44 @@ class TestFinalizeCanvasSetup:
 class TestAdjustSelectedFrameAfterRemoval:
     """Tests for _adjust_selected_frame_after_removal."""
 
-    def test_decrements_frame_index(self, mock_editor, mocker):
-        """Decrements selected frame when frame before it is removed."""
-        mock_editor.selected_frame = 2
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mocker.Mock(), mocker.Mock(), mocker.Mock()],
-        }
-        mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 1)
-        assert mock_editor.selected_frame == 1
+    def test_decrements_frame_index(self, bitmap_editor, tmp_path):
+        """Decrements selected frame when frame before it is removed; the canvas follows."""
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'default': 4})
+        frames = bitmap_editor.canvas.animated_sprite.animation_data['default']
+        selected = frames[2]
+        bitmap_editor.canvas.show_frame('default', 2)
+        bitmap_editor.selected_frame = 2
+        bitmap_editor.canvas.animated_sprite.remove_frame('default', 1)
 
-    def test_stays_at_zero(self, mock_editor, mocker):
+        coordinator._adjust_selected_frame_after_removal('default', 1)
+
+        assert bitmap_editor.selected_frame == 1
+        assert bitmap_editor.canvas.current_frame == 1
+        # Still the frame the user had selected, now one place earlier
+        assert frames[bitmap_editor.selected_frame] is selected
+
+    def test_stays_at_zero(self, bitmap_editor, tmp_path):
         """Stays at frame 0 when frame 0 is removed."""
-        mock_editor.selected_frame = 0
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mocker.Mock()],
-        }
-        mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 0)
-        assert mock_editor.selected_frame == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'default': 2})
+        bitmap_editor.selected_frame = 0
+        bitmap_editor.canvas.animated_sprite.remove_frame('default', 0)
 
-    def test_clamps_to_max_frame(self, mock_editor, mocker):
+        coordinator._adjust_selected_frame_after_removal('default', 0)
+
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_frame == 0
+
+    def test_clamps_to_max_frame(self, bitmap_editor, tmp_path):
         """Clamps to max frame when out of bounds."""
-        mock_editor.selected_frame = 5
-        mock_editor.canvas.animated_sprite.animation_data = {
-            'default': [mocker.Mock()],
-        }
-        mock_editor.film_strip_coordinator._adjust_selected_frame_after_removal('default', 0)
-        assert mock_editor.selected_frame == 0
+        coordinator = _open_in_editor(bitmap_editor, tmp_path, {'default': 2})
+        # A selection past the frames left (as one kept while frames were removed)
+        bitmap_editor.selected_frame = 5
+        bitmap_editor.canvas.animated_sprite.remove_frame('default', 0)
+
+        coordinator._adjust_selected_frame_after_removal('default', 0)
+
+        assert bitmap_editor.selected_frame == 0
+        assert bitmap_editor.canvas.current_frame == 0
 
 
 # ===========================================================================
@@ -2489,36 +2503,41 @@ class TestUpdateAiSpritePositionDuringTransition:
 class TestNewCanvasCreation:
     """Tests for _reset_canvas_for_new_file, _create_fresh_animated_sprite and on_new_file_event."""
 
-    def test_fresh_animated_sprite_is_one_magenta_frame(self, mock_editor):
+    def test_fresh_animated_sprite_is_one_magenta_frame(self, bitmap_editor):
         """The fresh sprite has a single magenta 'default' frame and a matching canvas image."""
-        mock_editor._create_fresh_animated_sprite(3, 2, 10)
+        bitmap_editor.canvas.pixels_across = 3
+        bitmap_editor.canvas.pixels_tall = 2
 
-        fresh_sprite = mock_editor.canvas.animated_sprite
+        bitmap_editor._create_fresh_animated_sprite(3, 2, 10)
+
+        fresh_sprite = bitmap_editor.canvas.animated_sprite
         assert fresh_sprite.name == 'new_canvas'
         assert list(fresh_sprite.animation_data) == ['default']
         frames = fresh_sprite.animation_data['default']
         assert len(frames) == 1
         assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
         assert fresh_sprite.frame_manager.current_animation == 'default'
-        assert mock_editor.canvas.image.get_size() == (30, 20)
-        assert mock_editor.canvas.rect.topleft == (0, 24)
-        mock_editor.canvas.request_redraw.assert_called_once()
+        assert bitmap_editor.canvas.image.get_size() == (30, 20)
+        assert bitmap_editor.canvas.rect.topleft == (0, 24)
+        # The redraw it asks for shows every pixel as transparent (the checkerboard)
+        assert _cell_rgb_colors(bitmap_editor, x=2, y=1) <= CHECKERBOARD_COLORS
 
-    def test_new_file_forgets_the_pending_ai_requests(self, mock_editor, mocker):
+    def test_new_file_forgets_the_pending_ai_requests(self, bitmap_editor):
         """A new file resets the canvas and forgets the AI requests of the old one."""
-        mock_editor._ai_integration.pending_ai_requests['earlier'] = object()
-        mock_editor.debug_text.text = EARLIER_TEXT
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'clear_film_strips_for_new_canvas')
-        mocker.patch.object(mock_editor, 'update_ai_sprite_position')
+        bitmap_editor._ai_integration.pending_ai_requests['earlier'] = AIRequestState(
+            original_prompt='earlier'
+        )
+        bitmap_editor.debug_text.text = EARLIER_TEXT
+        bitmap_editor.dirty = 0
 
-        mock_editor.on_new_file_event('8x4')
+        bitmap_editor.on_new_file_event('8x4')
 
-        assert mock_editor.canvas.pixels_across == 8
-        assert mock_editor.canvas.pixels_tall == 4
-        assert len(mock_editor.canvas.animated_sprite.animation_data['default']) == 1
-        assert not mock_editor.debug_text.text
-        assert mock_editor.dirty == 1
-        assert mock_editor._ai_integration.pending_ai_requests == {}
+        assert bitmap_editor.canvas.pixels_across == 8
+        assert bitmap_editor.canvas.pixels_tall == 4
+        assert len(bitmap_editor.canvas.animated_sprite.animation_data['default']) == 1
+        assert not bitmap_editor.debug_text.text
+        assert bitmap_editor.dirty == 1
+        assert bitmap_editor._ai_integration.pending_ai_requests == {}
 
 
 # ===========================================================================
@@ -3136,14 +3155,21 @@ class TestUndoRedoFallbacks:
         'game.tools.bitmappy',
         "Current animation 'default' no longer exists, switching to first",
     )
-    def test_synchronize_with_no_animations_shows_nothing(self, mock_editor):
+    def test_synchronize_with_no_animations_shows_nothing(self, bitmap_editor, tmp_path):
         """A sprite left with no animations is not switched to any frame."""
-        mock_editor.canvas.animated_sprite.animation_data = {}
+        _open_in_editor(bitmap_editor, tmp_path, {'default': 2})
+        bitmap_editor.canvas.show_frame('default', 1)
+        bitmap_editor.canvas.force_redraw()
+        picture_before = pygame.image.tobytes(bitmap_editor.canvas.image, 'RGBA')
+        bitmap_editor.canvas.animated_sprite.remove_animation('default')
 
-        mock_editor._synchronize_canvas_state_after_undo()
+        bitmap_editor._synchronize_canvas_state_after_undo()
 
-        mock_editor.canvas.show_frame.assert_not_called()
-        mock_editor.canvas.request_redraw.assert_not_called()
+        # The canvas keeps the name and frame it had, and no repaint is asked for
+        assert bitmap_editor.canvas.current_animation == 'default'
+        assert bitmap_editor.canvas.current_frame == 1
+        bitmap_editor.canvas.repaint_if_requested()
+        assert pygame.image.tobytes(bitmap_editor.canvas.image, 'RGBA') == picture_before
 
 
 # ===========================================================================
