@@ -13,6 +13,7 @@ The real editor runs in the engine's frame harness; what the prompt shows is rea
 from __future__ import annotations
 
 import contextlib
+import tempfile
 from typing import TYPE_CHECKING
 
 import pygame
@@ -24,6 +25,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
     running_editor_manager,
     running_editor_with_devices,
 )
+from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 from glitchygames.checks import required
 from glitchygames.ui.dialogs import (
@@ -33,6 +35,7 @@ from glitchygames.ui.dialogs import (
     ConfirmationDialogScene,
     DeleteFrameDialogScene,
     InputConfirmationDialogScene,
+    LoadDialogScene,
     SaveDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD
@@ -529,6 +532,62 @@ class TestWithAFileOpenedFromTheCommandLine:
             editor.settle(SETTLE_FRAMES)
 
             _the_drawing_is_kept_and_a_quit_still_asks(editor)
+
+
+# A small sprite as the AI answers one, and as a file the Load dialog opens
+SMALL_SPRITE_TOML = (
+    '[sprite]\nname = "ball"\npixels = """\n#.\n.#\n"""\n\n'
+    '[colors."#"]\nred = 255\ngreen = 0\nblue = 0\n\n'
+    '[colors."."]\nred = 0\ngreen = 0\nblue = 255\n'
+)
+# The color of the sprite's "#" pixels
+SMALL_SPRITE_COLOR = (255, 0, 0)
+
+
+class TestWhereALoadedSpriteCameFrom:
+    """A load counts as saved only when it is a file the user opened, not an AI answer."""
+
+    @pytest.mark.draws_frames
+    def test_an_ai_sprite_asks_before_quitting(self, mocker, tmp_path):
+        """The AI's sprite exists only in a temp file that is deleted: a quit asks first."""
+        use_training_library(mocker, examples=[])
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            # The AI's temp file lands here (the harness's own temp folders are made before)
+            mocker.patch.object(tempfile, 'tempdir', str(tmp_path))
+
+            editor.scene._ai_integration._load_ai_sprite('request-1', SMALL_SPRITE_TOML)
+            editor.settle()
+
+            assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR
+            # The answer's temp file is deleted once loaded: the sprite is nowhere on disk
+            assert list(tmp_path.glob('*.toml')) == []
+            _request_quit(editor, 'escape')
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+    @pytest.mark.draws_frames
+    def test_a_sprite_opened_with_the_load_dialog_quits_at_once(self, tmp_path):
+        """Paint, then Load a file from the menu: the file is what is open, nothing to save."""
+        sprite_path = tmp_path / 'ball.toml'
+        sprite_path.write_text(SMALL_SPRITE_TOML, encoding='utf-8')
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+            load_dialog = editor.manager.active_scene
+            assert isinstance(load_dialog, LoadDialogScene)
+            load_dialog.dialog.input_box.text = str(sprite_path)
+
+            _click(editor, load_dialog.dialog.confirm_button.rect.center)
+            editor.settle(SETTLE_FRAMES)
+
+            assert editor.manager.active_scene is editor.scene
+            assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR
+            _request_quit(editor, 'escape')
+            assert _quit_prompt(editor) is None
+            assert editor.manager.quit_requested is True
 
 
 class TestAControllerQuits:

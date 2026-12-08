@@ -1347,14 +1347,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return self.canvas_renderer
 
     def on_load_file_event(
-        self, event: events.HashableEvent | str, _trigger: object = None
+        self,
+        event: events.HashableEvent | str,
+        _trigger: object = None,
+        *,
+        counts_as_saved: bool = True,
     ) -> None:
-        """Handle load file event for animated sprites (its ``text`` is the file, or the file)."""
+        """Handle load file event for animated sprites (its ``text`` is the file, or the file).
+
+        Args:
+            event: The load event (its ``text`` is the filename), or the filename itself.
+            _trigger: The event's trigger (unused).
+            counts_as_saved: Whether the loaded sprite is what a file of the user's holds (a
+                file opened, dropped or named with --file), so quitting needs no prompt. An AI
+                answer passes False: its temp file is deleted, so the sprite is unsaved.
+
+        """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
         # A load is a file boundary: any failure is shown to the user instead of crashing
         try:
-            self._load_file_into_canvas(event)
+            self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
         except FileNotFoundError as e:
             self.log.exception('File not found')
             # Show user-friendly error message instead of crashing
@@ -1365,11 +1378,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # Show user-friendly error message instead of crashing
             self._show_load_message(f'Error loading sprite: {e}')
 
-    def _load_file_into_canvas(self, event: events.HashableEvent | str) -> None:
+    def _load_file_into_canvas(
+        self, event: events.HashableEvent | str, *, counts_as_saved: bool
+    ) -> None:
         """Load a sprite file and make it the canvas's animated sprite.
 
         Args:
             event: The load event (its ``text`` is the filename), or the filename itself.
+            counts_as_saved: Whether the editor notes the loaded sprite as saved.
 
         """
         filename = event if isinstance(event, str) else event.text
@@ -1404,8 +1420,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
-                # The loaded sprite is what its file holds: nothing to save yet
-                self.parent_scene.remember_content_as_saved()
+                # A file of the user's: the loaded sprite is what it holds, nothing to save yet
+                if counts_as_saved:
+                    self.parent_scene.remember_content_as_saved()
 
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.

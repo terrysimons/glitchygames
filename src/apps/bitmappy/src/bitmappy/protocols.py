@@ -298,8 +298,13 @@ class AICanvas(Protocol):
         """The animation the canvas shows ('' when none)."""
         ...
 
-    def on_load_file_event(self, event: HashableEvent | str) -> None:
-        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+    def on_load_file_event(
+        self, event: HashableEvent | str, *, counts_as_saved: bool = True
+    ) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas.
+
+        ``counts_as_saved`` is False for a sprite that is no file of the user's (an AI answer).
+        """
         ...
 
     def request_redraw(self) -> None:
