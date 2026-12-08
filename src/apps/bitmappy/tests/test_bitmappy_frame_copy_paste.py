@@ -116,11 +116,9 @@ class TestFrameCopyPaste:
     )
     def test_copy_frame_no_selection(self):
         """Test copy frame when no frame is selected."""
-        scene = self.create_mock_scene()
-        scene.canvas = self._mocker.Mock()
-        scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.canvas.animated_sprite.animation_data = {}
-        # No selected_animation or selected_frame set
+        scene = BitmapEditorScene(options={'size': '8x8'})
+        # The selection names no animation the sprite has
+        scene.selected_animation = ''
 
         # Should not raise exception, just log warning
         scene._frame_operations.handle_copy_frame()
@@ -177,19 +175,10 @@ class TestFrameCopyPaste:
     )
     def test_paste_frame_dimension_mismatch(self):
         """Test paste frame with dimension mismatch."""
-        scene = self.create_mock_scene()
-
-        # Set up scene state
-        scene.canvas = self._mocker.Mock()
-        scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.selected_animation = 'test_anim'
-        scene.selected_frame = 0
-
-        # Mock target frame with different dimensions
-        target_frame = self._mocker.Mock(spec=SpriteFrame)
-        target_frame.get_size.return_value = (16, 16)  # Different from clipboard
-
-        scene.canvas.animated_sprite.animation_data = {'test_anim': [target_frame]}
+        # The real editor on a 16x16 canvas: its one frame is the paste target
+        scene = BitmapEditorScene(options={'size': '16x16'})
+        target_frame = scene.canvas.animated_sprite.animation_data[scene.selected_animation][0]
+        pixels_before = target_frame.get_pixel_data()
 
         # Set up clipboard with different dimensions
         scene._frame_operations._frame_clipboard = {
@@ -205,7 +194,7 @@ class TestFrameCopyPaste:
         scene._frame_operations.handle_paste_frame()
 
         # Frame should not be modified
-        target_frame.set_pixel_data.assert_not_called()
+        assert target_frame.get_pixel_data() == pixels_before
 
     def test_paste_frame_no_clipboard(self):
         """Test paste frame when no clipboard data is available."""
@@ -220,64 +209,21 @@ class TestFrameCopyPaste:
         scene._frame_operations.handle_paste_frame()
 
     def test_keyboard_shortcuts_copy(self):
-        """Test Ctrl+C keyboard shortcut for copying."""
-        scene = self.create_mock_scene()
+        """Test Ctrl+C keyboard shortcut for copying: the selected frame goes to the clipboard."""
+        from glitchygames import events
 
-        # Set up scene state
-        scene.canvas = self._mocker.Mock()
-        scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.selected_animation = 'test_anim'
-        scene.selected_frame = 0
+        scene = BitmapEditorScene(options={'size': '8x8'})
+        frame = scene.canvas.animated_sprite.animation_data[scene.selected_animation][0]
+        frame.set_pixel_data([(255, 0, 0, 255)] * 64)
 
-        # Mock frame
-        mock_frame = self._mocker.Mock(spec=SpriteFrame)
-        mock_frame.get_pixel_data.return_value = [(255, 0, 0)] * 64
-        mock_frame.get_size.return_value = (8, 8)
-        mock_frame.duration = 0.5
-
-        scene.canvas.animated_sprite.animation_data = {'test_anim': [mock_frame]}
-
-        # Ensure no early returns by mocking attributes that might cause them
-        scene.debug_text = self._mocker.Mock()
-        scene.debug_text.is_active = False
-
-        # Bind the intermediate methods from BitmapEditorScene so that
-        # on_key_down_event can route through to _handle_ctrl_key_shortcuts.
-        # Without these, the mock object's auto-generated methods return truthy
-        # Mock objects instead of False, causing early returns.
-        scene._slider_manager = self._mocker.Mock()
-        scene._slider_manager.handle_slider_text_input = self._mocker.Mock(return_value=False)
-        scene._slider_manager.is_any_controller_in_slider_mode = self._mocker.Mock(
-            return_value=False,
-        )
-        scene._handle_film_strip_text_input = (
-            BitmapEditorScene._handle_film_strip_text_input.__get__(scene, BitmapEditorScene)
-        )
-        scene._handle_key_down_actions = BitmapEditorScene._handle_key_down_actions.__get__(
-            scene,
-            BitmapEditorScene,
-        )
-        scene._handle_ctrl_key_shortcuts = BitmapEditorScene._handle_ctrl_key_shortcuts.__get__(
-            scene,
-            BitmapEditorScene,
+        scene.on_key_down_event(
+            events.KeyEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL)
         )
 
-        # Mock the copy method on the frame operations manager
-        scene._frame_operations.handle_copy_frame = self._mocker.Mock()
-
-        # Create Ctrl+C event
-        event = self._mocker.Mock()
-        event.key = pygame.K_c
-        event.mod = pygame.KMOD_CTRL
-
-        # Mock film_strips to prevent early return from film strip editing check
-        scene.film_strips = {}
-
-        # Test keyboard event handling
-        scene.on_key_down_event(event)
-
-        # Verify copy was called
-        scene._frame_operations.handle_copy_frame.assert_called_once()
+        clipboard = scene._frame_operations._frame_clipboard
+        assert clipboard is not None
+        assert clipboard['pixels'] == [(255, 0, 0, 255)] * 64
+        assert (clipboard['width'], clipboard['height']) == (8, 8)
 
     def test_keyboard_shortcuts_paste(self):
         """Test Ctrl+V keyboard shortcut for pasting."""

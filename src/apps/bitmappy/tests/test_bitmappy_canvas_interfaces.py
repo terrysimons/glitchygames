@@ -524,14 +524,16 @@ class TestAnimatedCanvasInterfacePixelOps:
         assert all(len(p) == 4 for p in result)
         assert result[0] == (255, 0, 0, 255)
 
-    def test_set_pixel_data_on_animated_sprite(self, animated_interface):
-        """Test set_pixel_data updates animated sprite frame."""
-        new_pixels = [RED] * PIXEL_COUNT
-        animated_interface.set_pixel_data(new_pixels)
+    def test_set_pixel_data_on_animated_sprite(self):
+        """Test set_pixel_data updates animated sprite frame: every pixel, on a real canvas."""
+        canvas = make_real_canvas(pixels=[MAGENTA] * PIXEL_COUNT)
+        new_pixels = [RED] * (PIXEL_COUNT - 1) + [GREEN]
+
+        canvas.canvas_interface.set_pixel_data(new_pixels)
+
         # Verify the frame was updated
-        frame = animated_interface.canvas_sprite.animated_sprite.animation_data['idle'][0]
-        stored_pixels = frame.get_pixel_data()
-        assert stored_pixels[0] == RED
+        frame = canvas.animated_sprite.animation_data['idle'][0]
+        assert frame.get_pixel_data() == new_pixels
 
     def test_set_pixel_data_writes_the_frame_not_the_canvas_pixels(self):
         """set_pixel_data writes the interface's frame; the canvas shows it on its next sync."""
@@ -1660,53 +1662,23 @@ class TestCanvasGetPixelColorOutOfRange:
 class TestCanvasSetPixelControllerDragPath:
     """Test set_pixel_at controller drag active path (line 397)."""
 
-    def test_set_pixel_at_controller_drag_active_collects_pixel(self, mocker):
-        """Test that controller drag active path skips pixel collection (line 397).
+    def test_set_pixel_at_controller_drag_active_collects_pixel(self, bitmap_editor):
+        """While a controller drags, the canvas interface writes the frame but records nothing.
 
-        When _is_controller_drag_active returns True and _should_track_color_change
-        returns False, the code enters the elif branch at line 397-398.
+        The drag records its own pixels for undo, so the interface leaves the editor's pixel
+        changes alone (the elif branch of set_pixel_at) and still writes the frame data.
         """
-        canvas_sprite = mocker.Mock()
-        canvas_sprite.pixels_across = 4
-        canvas_sprite.pixels_tall = 4
-        canvas_sprite.pixel_width = 8
-        canvas_sprite.pixel_height = 8
-        canvas_sprite.border_thickness = 1
-        canvas_sprite.pixels = [(0, 0, 0)] * 16
-
-        # Configure animated_sprite so AnimatedCanvasInterface.__init__ can access
-        # .animations and .animation_order properties without TypeError.
-        # Also set .frames as a dict so _get_old_pixel_color can use 'in' operator on it.
-        mock_frame = mocker.Mock()
-        mock_frame.get_pixel_data.return_value = [(0, 0, 0)] * 16
-        animations_data = {'idle': [mock_frame]}
-        canvas_sprite.animated_sprite.animation_data = animations_data
-        canvas_sprite.animated_sprite.animations = animations_data
-        canvas_sprite.animated_sprite._animation_order = ['idle']
-        canvas_sprite.animated_sprite.animation_order = ['idle']
-        canvas_sprite.animated_sprite.frames = {'idle': [mock_frame]}
-
-        # Mock parent_scene for the interface
-        parent_scene = mocker.Mock()
-        parent_scene.undo_redo_manager = mocker.Mock()
-        parent_scene.undo_redo_manager.is_undoing = False
-        parent_scene.undo_redo_manager.is_redoing = False
-        parent_scene.canvas_operation_tracker = mocker.Mock()
-        canvas_sprite.parent_scene = parent_scene
-
-        interface = AnimatedCanvasInterface(canvas_sprite)
-
-        # Mock to return controller drag is active
-        mocker.patch.object(interface, '_is_controller_drag_active', return_value=True)
-        # Mock to return should NOT track (triggers the elif at line 397)
-        mocker.patch.object(interface, '_should_track_color_change', return_value=False)
-        collect = mocker.patch.object(interface, '_collect_pixel_change')
+        editor = bitmap_editor
+        editor.controller_handler.controller_drags[0] = {'active': True}
+        frame = editor.canvas.animated_sprite.animation_data[editor.canvas.current_animation][0]
+        assert frame.get_pixel_data()[0] != RED
 
         # The pixel should still be set on the frame data
-        interface.set_pixel_at(0, 0, (255, 0, 0))
+        editor.canvas.canvas_interface.set_pixel_at(0, 0, RED)
 
-        # _collect_pixel_change should NOT be called since _should_track returns False
-        collect.assert_not_called()
+        assert frame.get_pixel_data()[0] == RED
+        # Nothing collected for the canvas's own undo step
+        assert editor.current_pixel_changes_dict == {}
 
 
 class TestAnimatedCanvasInterfaceGetPixelAtAnimated:
