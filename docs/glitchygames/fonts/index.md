@@ -283,7 +283,13 @@ apart as long as each names its own.
 
 The game is the one the running engine was given (`GameEngine(game=...)`), so a font made in a
 scene's `setup()`, or drawn while the engine's pause or game-over screen is up, still comes from
-the game's catalog. A name is looked up in the game's catalog first, then in the engine's. If a
+the game's catalog. A game's own code may name its catalog's package itself, and should when it
+asks for a face only its catalog holds: `FontManager.text_font(font_config={'font_name': ...,
+'font_size': ..., 'game_package': 'my_game_core'})` (and `bundled_font_path(font_name=...,
+game_package=...)`). Then a scene built with no engine running (a test, a thumbnail or
+screenshot tool) draws the game's face too; without it such a scene finds no game catalog, and
+a name only that catalog holds is looked up as a system font (pygame's default draws it, with a
+warning). A name is looked up in the game's catalog first, then in the engine's. If a
 game's entry fails (a hash mismatch, no usable file, a license file missing), one warning names
 the game package, the font id and the reason, and the engine's face of that id answers (or the
 fallback chain's face, when the engine has none). A game catalog that cannot be read (not valid

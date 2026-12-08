@@ -375,6 +375,10 @@ class FontSettings:
         antialias: pygame.freetype's antialiased; pygame.font antialiases per render call,
             so its callers pass FontManager.antialias().
         dpi: The resolution sizes are scaled at.
+        game_package: The package whose font catalog the name is looked up in first, as the
+            caller names it (a game's own code: ``font_config['game_package']``); None is the
+            running game's (``current_game_package``). The font cache needs no part of it: a
+            font made from a file is keyed on that file.
 
     """
 
@@ -384,6 +388,7 @@ class FontSettings:
     italic: bool
     antialias: bool
     dpi: int
+    game_package: str | None = None
 
     @property
     def cache_key(self) -> str:
@@ -480,10 +485,15 @@ def current_game_class() -> type[Scene] | None:
     return game if isinstance(game, type) else type(game)
 
 
-def bundled_font_path(*, font_name: str, missing_reason: str | None = None) -> Path | None:
+def bundled_font_path(
+    *, font_name: str, missing_reason: str | None = None, game_package: str | None = None
+) -> Path | None:
     """Return the file of a font the engine knows, or None when the name is not in a catalog.
 
-    The running game's own font catalog answers first, then the engine's (``fonts/resolver.py``).
+    The game's own font catalog answers first, then the engine's (``fonts/resolver.py``). The game
+    is the one the caller names (``game_package``: a game's own code knows its catalog, so a scene
+    it builds with no engine running still draws its face), else the running game
+    (``current_game_package``).
     A catalog name whose face is not on disk (not downloaded, or refused for a license artifact)
     is drawn by the face the fallback chain answers (``glitchygames/fonts/fallback.py``: by its
     role and scripts, ending at Vera), logged once at WARNING; it is never a system font. A name
@@ -497,13 +507,16 @@ def bundled_font_path(*, font_name: str, missing_reason: str | None = None) -> P
         missing_reason: Why the caller already knows the face is missing (the loader's failed
             download): the one WARNING names it in place of the resolver's reason. Used only when
             the name is first resolved in this context and game.
+        game_package: The package whose catalog is the game's, as the caller names it; None is
+            the running game's.
 
     Returns:
         The font's verified file (or the file drawn in its place), or None for a name no catalog
         of this game holds (a system font).
 
     """
-    game_package = current_game_package()
+    if game_package is None:
+        game_package = current_game_package()
     memo_key = (font_name.lower(), game_package)
     resolved_paths = current_context().value(slot=RESOLVED_FONT_PATHS_SLOT)
     if memo_key not in resolved_paths:
@@ -581,7 +594,7 @@ def font_source_file(*, prefix: str, settings: FontSettings) -> Path | None:
         its file).
 
     """
-    font_path = bundled_font_path(font_name=settings.name)
+    font_path = bundled_font_path(font_name=settings.name, game_package=settings.game_package)
     if font_path is not None:
         return font_path
     fallbacks = current_context().value(slot=SYSTEM_FONT_FALLBACKS_SLOT)
@@ -1695,6 +1708,8 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
         context's font options). A name or size the configuration leaves out gets
         DEFAULT_FONT_NAME or DEFAULT_FONT_SIZE; a style option it leaves out gets the engine's
         option, then FONT_STYLE_DEFAULTS, so --font-bold and the rest reach every font.
+        ``game_package`` names the package whose font catalog the name is looked up in first (a
+        game's own code naming its catalog); left out, it is the running game's.
 
         Args:
             font_config: The font configuration.
@@ -1720,6 +1735,7 @@ class FontManager(ResourceManager, metaclass=ReadOnlyViews):
             italic=bool(option('font_italic', default=FONT_STYLE_DEFAULTS['font_italic'])),
             antialias=bool(option('font_antialias', default=FONT_STYLE_DEFAULTS['font_antialias'])),
             dpi=int(option('font_dpi', default=FONT_STYLE_DEFAULTS['font_dpi'])),
+            game_package=source.get('game_package'),
         )
 
     @classmethod

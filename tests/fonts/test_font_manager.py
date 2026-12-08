@@ -1786,6 +1786,61 @@ class TestGamePackageScope:
         assert font_path.name == 'VeraBd.ttf'
         assert font_path.parent.parent.name == STAND_IN_GAME_PACKAGE
 
+    def test_a_caller_naming_its_catalog_package_reads_it_with_no_engine(
+        self, tmp_path, monkeypatch
+    ):
+        """A game's own code names its catalog: a scene built with no engine running draws its face.
+
+        Without ``game_package`` the name means the engine's Vera (no running game); with it, the
+        stand-in game's catalog answers (its ``vera`` is the bold file), through both the path
+        lookup and the font made from it.
+        """
+        write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='caller-named-package').active():
+                engine_file = bundled_font_path(font_name='Vera')
+                game_file = required(
+                    bundled_font_path(font_name='Vera', game_package=STAND_IN_GAME_PACKAGE),
+                    what='the game file',
+                )
+                font = FontManager.text_font(
+                    font_config={
+                        'font_name': 'Vera',
+                        'font_size': 16,
+                        'game_package': STAND_IN_GAME_PACKAGE,
+                    }
+                )
+                engine_font = FontManager.text_font(
+                    font_config={'font_name': 'Vera', 'font_size': 16}
+                )
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
+
+        assert engine_file == DEFAULT_FONT_FILE
+        assert game_file.name == 'VeraBd.ttf'
+        assert game_file.parent.parent.name == STAND_IN_GAME_PACKAGE
+        assert font_file_of(font=font) == game_file
+        # Two fonts of two files: never one cached font for both
+        assert font is not engine_font
+        assert font_file_of(font=engine_font) == DEFAULT_FONT_FILE
+
+    def test_a_caller_naming_its_catalog_package_wins_over_the_running_game(
+        self, tmp_path, monkeypatch
+    ):
+        """The package the caller names is the one read, whatever game the engine runs."""
+        write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='caller-over-engine').active():
+                run_engine_of(game=PauseScene)
+                game_file = bundled_font_path(font_name='Vera', game_package=STAND_IN_GAME_PACKAGE)
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
+
+        assert game_file is not None
+        assert game_file.parent.parent.name == STAND_IN_GAME_PACKAGE
+
     def test_a_game_naming_its_catalog_package_is_scoped_to_that_package(self):
         """``Scene.FONT_CATALOG_PACKAGE``: lookups use the named package, not the class's own."""
         game_class = game_naming_screen_font(None)
