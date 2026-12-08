@@ -1261,6 +1261,17 @@ def test_a_disabled_cache_makes_no_session_and_names_each_missing_font(
     assert records_naming(caplog=caplog, font_id='test-sans-bold') == [logging.INFO]
 
 
+def test_a_decision_with_no_reason_for_a_disabled_cache_is_refused(
+    mocker: MockerFixture, tmp_path: Path
+):
+    """No reason yet no root: a contradiction raises, it never logs a reason of None."""
+    mocker.patch('glitchygames.fonts.session.reason_there_is_no_session', return_value=None)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+
+    with pytest.raises(ValueError, match='no reason for a disabled font cache'):
+        prepared_font_session(requests=(font_request(entry=entry, tmp_path=tmp_path),), root=None)
+
+
 def test_downloads_allowed_with_a_cache_makes_a_session_that_has_opened_nothing(
     mocker: MockerFixture, tmp_path: Path
 ):

@@ -482,8 +482,8 @@ The engine of the loader, with no screen: one session drives the fetches on a pr
   `start_on_running_loop()` (the async path), `done`, `progress`, `unavailable: tuple[FetchFailure,
   ...]` and `close()`. Requests cover the font files and their fetched license artifacts.
   `prepared_font_session(*, requests, root)` returns None (no session, no loop) when nothing is
-  missing, when `reason_font_downloads_are_off()` gives a reason (logged once at INFO), or when
-  the cache is disabled (each missing font logged unavailable once).
+  missing, when `downloads.reason_there_is_no_session` gives a reason (downloads off or the cache
+  cannot store), each missing font logged unavailable once at INFO with that reason.
 - After `done`, every failure is logged once at WARNING (font id, each source's reason), the loop
   is closed and the session dropped; the resolver then sees the stored files.
 

@@ -1204,9 +1204,9 @@ def module_level_imports(*, node: ast.AST) -> list[str]:
     Everything runs but function bodies and ``if TYPE_CHECKING:`` blocks (class bodies, ``with``,
     ``try``, ``match`` and loops are walked).
 
-    ``import a.b.c`` and ``from a.b import c`` list the module, ``a.b.c`` and its parent
-    packages (importing runs each parent's ``__init__``); ``from a.b import c`` also lists
-    ``a.b.c`` (``c`` may be a module).
+    ``import a.b.c`` lists ``a.b.c``; ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may
+    be a module). Parent packages are not listed: the caller adds each prefix, since importing
+    ``a.b.c`` runs every parent's ``__init__``.
 
     Returns:
         list[str]: The dotted names.

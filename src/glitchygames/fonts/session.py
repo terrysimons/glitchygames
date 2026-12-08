@@ -557,11 +557,14 @@ def prepared_font_session(
     Returns:
         FontDownloadSession | None: A session that has opened nothing yet, or None (also for a
             root that cannot store: disabled or read-only).
+
+    Raises:
+        ValueError: If the decision gives no reason although the cache is disabled.
     """
     if not requests:
         return None
     reason = reason_there_is_no_session(requests=requests, root=root)
-    if reason is not None or root is None:
+    if reason is not None:
         for request in requests:
             log.info(
                 'Font %r is unavailable: %s, so it cannot be downloaded',
@@ -569,6 +572,9 @@ def prepared_font_session(
                 reason,
             )
         return None
+    if root is None:
+        message = 'reason_there_is_no_session gave no reason for a disabled font cache'
+        raise ValueError(message)
     return font_download_session(requests=requests, root=root)
 
 
