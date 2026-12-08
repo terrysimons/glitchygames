@@ -12,8 +12,8 @@ SCREEN_HEIGHT = 600
 EARLIER_TEXT: str = 'previous text'
 
 
-def panel(*, color_well_rect=None, film_strip_rects=()) -> pygame.Rect:
-    """The AI panel's rect on an 800x600 screen for this colour well and these film strips.
+def panel(*, color_well_rect=None, strip_slot_rects=()) -> pygame.Rect:
+    """The AI panel's rect on an 800x600 screen for this colour well and these film strip slots.
 
     Returns:
         pygame.Rect: The text box's rect.
@@ -21,7 +21,7 @@ def panel(*, color_well_rect=None, film_strip_rects=()) -> pygame.Rect:
     """
     return editor_setup.ai_panel_rect(
         color_well_rect=color_well_rect,
-        film_strip_rects=list(film_strip_rects),
+        strip_slot_rects=list(strip_slot_rects),
         screen_width=SCREEN_WIDTH,
         screen_height=SCREEN_HEIGHT,
     )
@@ -37,20 +37,20 @@ class TestAIPanelRect:
         assert (rect.x, rect.width) == (SCREEN_WIDTH - 200, 200)
         assert rect.y == SCREEN_HEIGHT - editor_setup.AI_PANEL_HEIGHT
 
-    def test_panel_sits_30_pixels_below_the_second_film_strip(self):
-        """From the color well's right edge, 30 pixels below the second of two strips."""
+    def test_panel_sits_30_pixels_below_the_second_film_strip_slot(self):
+        """From the color well's right edge, 30 pixels below the second of two slots."""
         rect = panel(
             color_well_rect=pygame.Rect(0, 0, 500, 50),
-            film_strip_rects=[pygame.Rect(501, 0, 299, 100), pygame.Rect(501, 100, 299, 100)],
+            strip_slot_rects=[pygame.Rect(501, 0, 299, 100), pygame.Rect(501, 100, 299, 100)],
         )
 
         assert (rect.x, rect.width) == (501, SCREEN_WIDTH - 501)
         assert rect.y == 200 + 30
 
-    def test_panel_below_a_low_second_strip_is_clamped_to_the_screen(self):
-        """A second strip near the bottom cannot push the panel off the screen."""
+    def test_panel_below_a_low_second_slot_is_clamped_to_the_screen(self):
+        """A second slot near the bottom cannot push the panel off the screen."""
         rect = panel(
-            film_strip_rects=[pygame.Rect(600, 0, 200, 100), pygame.Rect(600, 500, 200, 90)],
+            strip_slot_rects=[pygame.Rect(600, 0, 200, 100), pygame.Rect(600, 500, 200, 90)],
         )
 
         assert rect.bottom == SCREEN_HEIGHT

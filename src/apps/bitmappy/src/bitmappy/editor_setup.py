@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 
     from bitmappy.editor import BitmapEditorScene
 
-# The AI panel: its text box's fixed height, the label above it, and its gap below the 2nd strip
+# The AI panel: its text box's fixed height, the label above it, and its gap below the 2nd slot
 AI_PANEL_HEIGHT = 186
 AI_LABEL_HEIGHT = 20
 AI_PANEL_GAP_BELOW_STRIPS = 30
@@ -55,7 +55,7 @@ AI_PANEL_FALLBACK_WIDTH = 200
 def ai_panel_rect(
     *,
     color_well_rect: pygame.Rect | pygame.FRect | None,
-    film_strip_rects: Sequence[pygame.Rect | pygame.FRect],
+    strip_slot_rects: Sequence[pygame.Rect | pygame.FRect],
     screen_width: int,
     screen_height: int,
 ) -> pygame.Rect:
@@ -64,7 +64,8 @@ def ai_panel_rect(
     The one placement rule, for the editor's setup and for every later re-placement: from the
     colour well's right edge (+1) to the screen's right edge (the rightmost
     AI_PANEL_FALLBACK_WIDTH without a colour well), AI_PANEL_GAP_BELOW_STRIPS below the second
-    film strip when there are at least two, and never lower than the screen's bottom allows.
+    film strip slot when two are in use, and never lower than the screen's bottom allows. The
+    slots, not the strips in them: a strip moves between slots as the view scrolls.
 
     Returns:
         pygame.Rect: The text box's rect.
@@ -76,30 +77,26 @@ def ai_panel_rect(
         else screen_width - AI_PANEL_FALLBACK_WIDTH
     )
     lowest_top = screen_height - AI_PANEL_HEIGHT
-    if len(film_strip_rects) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING:
-        top = min(int(film_strip_rects[1].bottom) + AI_PANEL_GAP_BELOW_STRIPS, lowest_top)
+    if len(strip_slot_rects) >= MIN_FILM_STRIPS_FOR_PANEL_POSITIONING:
+        top = min(int(strip_slot_rects[1].bottom) + AI_PANEL_GAP_BELOW_STRIPS, lowest_top)
     else:
         top = lowest_top
     return pygame.Rect(left, top, screen_width - left, AI_PANEL_HEIGHT)
 
 
 def editor_ai_panel_rect(editor: BitmapEditorScene) -> pygame.Rect:
-    """The editor's AI panel rect now: from its colour well, film strips and screen.
+    """The editor's AI panel rect now: from its colour well, film strip slots and screen.
 
     Returns:
         pygame.Rect: The text box's rect.
 
     """
-    # The strips in the sprite's animation order (the dicts' order means nothing). A canvas
-    # resized during a load runs before the new strips exist: the panel is placed again once
-    # they are built (FilmStripCoordinator.on_sprite_loaded)
+    # The slots, wherever the view is scrolled. A canvas resized during a load runs before the
+    # new strips exist: the coordinator's on_sprite_loaded places the panel again once they are
+    # built
     return ai_panel_rect(
         color_well_rect=editor.color_well.rect,
-        film_strip_rects=[
-            editor.film_strips[name].rect
-            for name in editor.film_strip_coordinator.animation_names_in_order()
-            if name in editor.film_strips
-        ],
+        strip_slot_rects=editor.film_strip_coordinator.film_strip_slot_rects(),
         screen_width=editor.screen_width,
         screen_height=editor.screen_height,
     )

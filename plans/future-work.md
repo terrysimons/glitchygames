@@ -2957,7 +2957,13 @@ kept the strip dicts in step, is gone. Found on the way and fixed (review fix ro
 a hidden strip took a PNG dropped on the slot of the strip shown there, and counted as the strip
 area for dragging (bugs/2026-12-08-a-png-dropped-on-a-film-strip-slot-went-to-the-hidden-strip.md);
 the AI panel was not placed again after a load that kept the canvas size (it stayed at y 414, its
-rule says 304): the coordinator now places it once the strips are built, and when a strip is added.
+rule says 304): the coordinator now places it once the strips are built, and when a strip is added,
+from the strip slots rather than the second animation's strip, which with the view scrolled put it
+over the strips shown (fix round 2,
+bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md; a load while scrolled now
+clamps the offset, as the delete did). Listed there for the owner: new strips are first placed by
+their animation's index at another pitch (161, the slots' is 126) until the visibility pass moves
+the shown ones, and a 100-pixel drag scrolls one strip.
 The film strip order tests read the screen: a sprite whose animations each have their own color,
 and `real_editor_support.animations_shown_in_slots`, which reads each slot off the display.
 Found, not fixed (the owner's call): an inserted animation is selected but scrolled out of view.

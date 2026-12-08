@@ -2489,12 +2489,15 @@ class TestUpdateAiSpritePositionDuringTransition:
 
     @staticmethod
     def _expected_panel_top(editor: BitmapEditorScene) -> int:
-        """The rule: the gap below the second strip, in the sprite's order.
+        """The rule: the gap below the second slot, where the second strip is at the top.
+
+        Each test here calls it with the view at the top.
 
         Returns:
             int: The panel's top.
 
         """
+        assert editor.film_strip_scroll_offset == 0
         second_animation = list(editor.canvas.animated_sprite.animation_data)[1]
         second_strip = editor.film_strips[second_animation]
         return int(second_strip.rect.bottom) + bitmappy_setup.AI_PANEL_GAP_BELOW_STRIPS
@@ -2530,6 +2533,40 @@ class TestUpdateAiSpritePositionDuringTransition:
 
         assert (bitmap_editor.canvas.pixels_across, bitmap_editor.canvas.pixels_tall) == (8, 6)
         assert bitmap_editor.debug_text.rect.y == self._expected_panel_top(bitmap_editor)
+
+    @pytest.mark.parametrize('scroll_offset', [0, 1, 2])
+    @pytest.mark.parametrize('action', ['add', 'delete', 'load'])
+    def test_the_box_stays_below_the_second_slot_whatever_the_scroll(
+        self, bitmap_editor, tmp_path, action, scroll_offset
+    ):
+        """Add, delete or load with the strips scrolled: the box stays where it is at the top.
+
+        The panel's place comes from the strip slots, not from the second animation's strip,
+        which is in the second slot only with the view at the top: placed by that strip, the
+        box landed over the strips shown (y 178 or 17, where 304 is right) and took their clicks
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md).
+        """
+        (tmp_path / 'first').mkdir()
+        _open_in_editor(bitmap_editor, tmp_path / 'first', {'a': 1, 'b': 1, 'c': 1, 'd': 1})
+        panel_with_the_view_at_the_top = bitmap_editor.debug_text.rect.copy()
+        bitmap_editor.film_strip_scroll_offset = scroll_offset
+        bitmap_editor.update_film_strip_visibility()
+
+        if action == 'add':
+            bitmap_editor.film_strip_coordinator.add_new_animation()
+        elif action == 'delete':
+            bitmap_editor.film_strip_coordinator.delete_animation('a', confirmed=True)
+        else:
+            (tmp_path / 'second').mkdir()
+            _open_in_editor(bitmap_editor, tmp_path / 'second', {'p': 1, 'q': 1, 'r': 1})
+
+        panel = bitmap_editor.debug_text.rect
+        assert panel == panel_with_the_view_at_the_top
+        shown_strips = [
+            sprite.rect for sprite in bitmap_editor.film_strip_sprites.values() if sprite.visible
+        ]
+        assert shown_strips
+        assert not any(panel.colliderect(strip) for strip in shown_strips)
 
     def test_adding_a_second_animation_moves_the_box_below_it(self, bitmap_editor):
         """The editor's one blank strip leaves the box at the bottom; a second moves it up."""

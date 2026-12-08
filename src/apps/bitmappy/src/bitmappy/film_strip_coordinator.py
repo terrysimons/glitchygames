@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 FILM_STRIP_COORDINATOR_LOG = logging.getLogger('game.tools.bitmappy.film_strip_coordinator')
 FILM_STRIP_COORDINATOR_LOG.addHandler(logging.NullHandler())
 
+# The film strip slots: the first is level with the canvas, each next one this far below the last
+# (a slot's height less the strips' overlap)
+FILM_STRIP_SLOT_PITCH = 145 - 19
+
 
 class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
     """Coordinates film strip operations for the Bitmappy editor.
@@ -364,11 +368,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         start_index = self.editor.film_strip_scroll_offset
         end_index = min(start_index + self.editor.max_visible_strips, len(animation_names))
 
-        # Get canvas position for reference
-        film_strip_y_start = self.editor.canvas.rect.y
-        strip_height = 145
-        strip_spacing = -19
-
         # Hide all strips first
         for anim_name in self.editor.film_strips:
             if anim_name in self.editor.film_strip_sprites:
@@ -381,9 +380,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                 film_strip = self.editor.film_strips[anim_name]
                 film_strip_sprite = self.editor.film_strip_sprites[anim_name]
 
-                # Position in fixed slot (0 or 1)
-                slot_index = i - start_index
-                fixed_y = film_strip_y_start + (slot_index * (strip_height + strip_spacing))
+                # Position in its fixed slot
+                fixed_y = self._film_strip_slot_top(i - start_index)
 
                 # Update positions
                 film_strip.rect.y = fixed_y
@@ -395,6 +393,39 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Update scroll arrows
         self.update_scroll_arrows()
+
+    def _film_strip_slot_top(self, slot_index: int) -> int:
+        """The screen y of a film strip slot's top: the slots stay put as the view scrolls.
+
+        Returns:
+            int: The slot's top.
+
+        """
+        return int(self.editor.canvas.rect.y) + slot_index * FILM_STRIP_SLOT_PITCH
+
+    def film_strip_slot_rects(self) -> list[pygame.Rect]:
+        """The rects of the film strip slots in use, top slot first.
+
+        As many slots as strips can be shown at once (up to ``max_visible_strips``). A slot's
+        place depends on neither the scroll nor which animation is in it, so layout read from
+        here stays put while the strips scroll
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md).
+
+        Returns:
+            list[pygame.Rect]: The slots' rects (none without film strips).
+
+        """
+        if not self.editor.film_strips:
+            return []
+        film_strip_x, film_strip_width = self._calculate_film_strip_dimensions()
+        strip_height = max(int(strip.rect.height) for strip in self.editor.film_strips.values())
+        slots_in_use = min(self.editor.max_visible_strips, len(self.editor.film_strips))
+        return [
+            pygame.Rect(
+                film_strip_x, self._film_strip_slot_top(slot_index), film_strip_width, strip_height
+            )
+            for slot_index in range(slots_in_use)
+        ]
 
     def _create_scroll_arrows(self) -> None:
         """Create scroll arrow sprites."""
@@ -789,13 +820,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         self.editor.selected_animation = new_animation
         self.editor.selected_frame = target_frame
 
-        # The film strips were rebuilt with the scroll offset from before the delete, which can
-        # now pass the last strip: clamp it, then scroll the selected strip into view
-        # (BUGS.md #170)
-        max_scroll_offset = max(0, len(remaining_animations) - self.editor.max_visible_strips)
-        self.editor.film_strip_scroll_offset = min(
-            self.editor.film_strip_scroll_offset, max_scroll_offset
-        )
+        # on_sprite_loaded clamped the scroll offset to the remaining strips (BUGS.md #170):
+        # scroll the selected strip into view
         self.scroll_to_current_animation()
         self.update_film_strip_visibility()
         self.update_scroll_arrows()
@@ -1061,6 +1087,15 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
             # Note: The loaded sprite will be configured to play by the film strip widgets
             # The canvas should remain static for editing
+
+            # The view keeps its scroll only as far as the loaded sprite's strips fill the slots
+            # (a delete rebuilds through here too, BUGS.md #170)
+            last_full_offset = max(
+                0, len(loaded_sprite.animation_data) - self.editor.max_visible_strips
+            )
+            self.editor.film_strip_scroll_offset = min(
+                self.editor.film_strip_scroll_offset, last_full_offset
+            )
 
             LOG.debug('DEBUG: About to call _create_film_strips (second call)')
             self._create_film_strips(self.editor.all_sprites)  # type: ignore[arg-type]

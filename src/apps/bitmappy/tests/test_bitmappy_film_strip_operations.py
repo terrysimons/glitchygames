@@ -739,6 +739,29 @@ class TestScrollToControllerAnimation:
 
             assert pygame.image.tobytes(screen.subsurface(arrow_area), 'RGB') != arrow_before
 
+    @pytest.mark.draws_frames
+    def test_a_load_while_scrolled_keeps_the_slots_filled(self, tmp_path):
+        """Scrolled to run and jump, a load of three animations shows its last two, not one.
+
+        The load kept the offset (2): with three animations only one strip was shown. It is
+        clamped to the last offset that fills the slots, as the delete does.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            self._show_from(running_editor, 2)
+            (tmp_path / 'second').mkdir()
+
+            running_editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path / 'second', animation_names=['p', 'q', 'r']
+                )
+            )
+            running_editor.settle()
+
+            assert running_editor.scene.film_strip_scroll_offset == 1
+            shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
+            assert shown == ['q', 'r']
+
     def test_no_film_strips_does_nothing(self, handler, editor):
         """With no film strips (none built yet), nothing scrolls."""
         editor.film_strip_scroll_offset = 1
