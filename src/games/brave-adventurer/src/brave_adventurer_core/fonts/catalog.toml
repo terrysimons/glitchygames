@@ -2,3 +2,45 @@
 # Every Brave entry (the launcher, both editions, their replays) reads it: their scene classes
 # name this package (Scene.FONT_CATALOG_PACKAGE, brave_adventurer_core/fonts.py).
 # scripts/font_catalog.py --catalog writes this file; edit through that tool.
+
+[[font]]
+id = "tiny5-regular"
+family = "Tiny5"
+designer = "Stefan Schmidt"
+description = "A small proportional pixel face, capitals five pixels tall on an 8-pixel grid; for compact HUDs, menus and retro titles that need more words per line than a monospace face fits."
+weight = 400
+italic = false
+kinds = ["pixel"]
+grid = 8
+scripts = ["Latn"]
+
+[font.license]
+spdx = "OFL-1.1"
+text = "licenses/tiny5/LICENSE"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "licenses/tiny5/LICENSE"
+sha256 = "c27639361da042dc5495be5a10d560b0c5adc06fa2c6b9932432ff6fb6052e06"
+bytes = 4506
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "licenses/tiny5/COPYRIGHT.txt"
+sha256 = "99413ea6c630c2372a2ed7c6bf8ce599d9e372a39cbe92e0bc14886fa0ba05ef"
+bytes = 80
+shown_to_players = false
+
+[[font.files]]
+format = "ttf"
+sha256 = "2081e3d33e0979f72c06ca0261e5dffc19b02cf5186522c72c8a45a762cfa526"
+bytes = 23972
+
+[[font.files.sources]]
+kind = "fontsource"
+font_id = "tiny5"
+version = "5.3.2"
+subset = "latin"
+weight = 400
+style = "normal"

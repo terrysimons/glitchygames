@@ -2,9 +2,9 @@
 
 The screen draws the desert from the shared primitives (brave_adventurer_core's sky and
 pyramids), the title, a card for each game (``GAME_CHOICES``) and a line of help. One card is
-chosen at a time. Every line is drawn in the game's face, Press Start 2P (declared in ``FONTS``;
-brave_adventurer_core/fonts.py), at a multiple of its 8-pixel grid: the face advances exactly its
-size per character, so each line's width is its length times its size.
+chosen at a time. Every line is drawn in the game's face, Tiny5 (declared in ``FONTS``;
+brave_adventurer_core/fonts.py), at a multiple of its 8-pixel grid, so every glyph lies on whole
+pixels.
 
 Controls, all through the scene's ActionMap (as the games read theirs), keyboard by key position:
 
@@ -32,7 +32,12 @@ import pygame
 from brave_adventurer.game import BraveAdventurerScene
 from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR, SKY_COLOR
 from brave_adventurer_core.drawing import draw_pyramids, draw_sky
-from brave_adventurer_core.fonts import GAME_FONT_CATALOG_PACKAGE, GAME_FONT_ID, game_font
+from brave_adventurer_core.fonts import (
+    GAME_FONT_CATALOG_PACKAGE,
+    GAME_FONT_ID,
+    GAME_FONTS,
+    game_font,
+)
 from brave_adventurer_core.sounds import EFFECTS
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.fonts.font_manager import render_line
@@ -50,18 +55,17 @@ if TYPE_CHECKING:
 log = logging.getLogger('game')
 
 # The title, and the line of help under the cards. The sizes are multiples of 8 (the face's
-# grid) chosen to fit 800 pixels: the title's 16 characters at 40 are 640 wide, the help's 71 at
-# 8 are 568
+# grid) chosen to fit 800 pixels (measured: the title at 48 is 462 wide, the help at 16 is 470)
 TITLE_TEXT = 'BRAVE ADVENTURER'
-TITLE_FONT_SIZE = 40
+TITLE_FONT_SIZE = 48
 TITLE_CENTER_Y = 70
 # Drawn this far down and right of the title, in HUD_SHADOW_COLOR, so it reads over the sky
 TITLE_SHADOW_OFFSET = 3
 SUBTITLE_TEXT = 'Choose your adventure'
-SUBTITLE_FONT_SIZE = 16
+SUBTITLE_FONT_SIZE = 24
 SUBTITLE_CENTER_Y = 120
 HELP_TEXT = 'Arrows or D-pad: choose    Return, Space or A: start    Q or Back: quit'
-HELP_FONT_SIZE = 8
+HELP_FONT_SIZE = 16
 HELP_BOTTOM_MARGIN = 28
 
 # The cards: one per game, stacked, centred
@@ -69,9 +73,9 @@ CARD_SIZE = (620, 96)
 CARD_TOP_Y = 160
 CARD_GAP = 20
 CARD_PADDING = 16
-# The longer description (54 characters) at 8 is 432 wide, inside the card's 588 between paddings
-CARD_NAME_FONT_SIZE = 24
-CARD_DESCRIPTION_FONT_SIZE = 8
+# The longer description at 16 is 374 wide (measured), inside the card's 588 between paddings
+CARD_NAME_FONT_SIZE = 32
+CARD_DESCRIPTION_FONT_SIZE = 16
 CARD_BORDER_RADIUS = 10
 # The chosen card: a darker panel with a gold border and a gold name; the other is fainter
 CHOSEN_PANEL_COLOR = (20, 16, 8, 190)
@@ -246,8 +250,11 @@ class TitleScene(Scene):
     # The sounds of the game chosen here, compiled when the launcher starts (Scene.SOUNDS), so
     # choosing a game compiles none
     SOUNDS = tuple(EFFECTS.values())
-    # The face every line here is drawn in, made ready before the launcher starts (Scene.FONTS)
-    FONTS = (GAME_FONT_ID,)
+    # The faces the game draws with (brave_adventurer_core/fonts.py): made ready before the game
+    # is built, and pinned in its recordings (Scene.FONTS)
+    FONTS = GAME_FONTS
+    # The engine's pause and game-over screens draw in the game's face too (Scene.SCREEN_FONT)
+    SCREEN_FONT = GAME_FONT_ID
     FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE
 
     def __init__(

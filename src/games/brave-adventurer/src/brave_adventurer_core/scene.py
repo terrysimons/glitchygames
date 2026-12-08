@@ -55,7 +55,12 @@ from brave_adventurer_core.drawing import (
     draw_pyramids,
     draw_sky,
 )
-from brave_adventurer_core.fonts import GAME_FONT_CATALOG_PACKAGE, GAME_FONT_ID, game_font
+from brave_adventurer_core.fonts import (
+    GAME_FONT_CATALOG_PACKAGE,
+    GAME_FONT_ID,
+    GAME_FONTS,
+    game_font,
+)
 from brave_adventurer_core.levels import LEVEL_1
 from brave_adventurer_core.sounds import EFFECTS, BraveAdventurerSounds, request_sounds
 from glitchygames.camera import Camera2D, FollowAxes
@@ -105,9 +110,11 @@ class BraveAdventurerSceneBase(Scene):
     VERSION = '1.0'
     # Every sound the game plays, compiled when it starts (Scene.SOUNDS)
     SOUNDS = tuple(EFFECTS.values())
-    # The face the HUD is drawn in (brave_adventurer_core/fonts.py): made ready before the game
+    # The faces the game draws with (brave_adventurer_core/fonts.py): made ready before the game
     # is built, and pinned in its recordings (Scene.FONTS)
-    FONTS = (GAME_FONT_ID,)
+    FONTS = GAME_FONTS
+    # The engine's pause and game-over screens draw in the game's face too (Scene.SCREEN_FONT)
+    SCREEN_FONT = GAME_FONT_ID
     FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE
     # Each game's own: its level manager (its enemies and gold scarabs), its player and where
     # it starts (standing on the ground), and the name its high scores are saved under

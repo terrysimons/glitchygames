@@ -4,7 +4,7 @@
 
 **Status: in progress 2026-12-06; the owner's decisions are written in below.** Task 1 was done on
 branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; Tasks 2 to 8 are done
-there. Execution order from here: 9, 10, 11, 12, 13, 14, 18, 19, 16, 17, 15 (Task 19, the owner, 2026-12-07: Brave Adventurer declares Press Start 2P for its title screen and both editions' HUDs, so a shipped game exercises the download path once Task 16 stops bundling the core faces; its goldens and demos are re-recorded as a reviewed step). Written to the owner's plan
+there. Execution order from here: 9, 10, 11, 12, 13, 14, 18, 19, 16, 17, 15 (Task 19, the owner, 2026-12-07: Brave Adventurer draws its text, the engine's pause and game-over screens included, in Tiny5, a face only its own catalog holds, downloaded through the engine, so a shipped game exercises the download path; its goldens and demos are rebaselined as a reviewed step). Written to the owner's plan
 rules: decisions, reasoning, files, interfaces and tests named as behaviors, no complete code.
 
 **Goal:** A live game gets the catalog fonts it declares (`FONTS`) that are not on disk yet,
@@ -863,36 +863,59 @@ sessions, `tests/harness.py` (it sets `GLITCHYGAMES_FONT_CACHE_ROOT` empty today
   then a local `uv run nox -s test-3.15` from an empty folder (fills, then passes offline).
 - [ ] **Step 5: Commit.**
 
-### Task 19: Brave Adventurer draws its text in its own font, the engine's screens included
+### Task 19: Brave Adventurer draws its text in its own downloaded font, the engine's screens included
 
-Decisions (the owner, 2026-12-07): Brave declares Press Start 2P for its title screen and both
-editions' HUDs; the engine's pause and game-over screens use the game's font too ("Use the game's
-font"), named once by the game.
+Decisions (the owner, 2026-12-07): Brave draws its title screen, both editions' HUDs and the
+engine's pause and game-over screens ("Use the game's font") in a downloadable pixel face from
+its own catalog, downloaded through the engine ("to test that layer"). Jersey 10 was tried and
+dropped (its pixel is 3/56 em, so whole pixels only at multiples of 56); the owner picked Tiny5
+from a survey of faces whose pixel lands on whole screen pixels at 8 and 16. Press Start 2P stays
+the fallback. A game names its catalog's package and its screen font once.
 
-Why: a shipped game declares a font, so the font path (declaration, cache, loader, pins in
-recordings, credits) runs in a real game.
+Why: a shipped game declares a face only its own catalog holds, so the whole font path
+(declaration, game catalog, the loader's download, the verified cache write, pins in recordings,
+credits, the fill) runs in a real game.
 
-- Brave declares `press-start-2p-regular` in `FONTS` (`brave_adventurer_core/fonts.py`,
-  `GAME_FONT_ID`) and draws the title screen and both HUDs in it, at multiples of its 8-px grid,
-  at real size through the font call. Layout fits (measured; the lives label is held by its right
-  edge). Committed as bddbdd446.
-- `font-credits` lists each face's designer and copyright line (`credits.font_notices`).
-- A game names the font of the engine's own screens once: `Scene.SCREEN_FONT` (a catalog id on
-  the class given to the engine, declared like `FONTS`; None, the default, keeps the engine's
-  current font, so a game naming none draws exactly as before). `font_manager.screen_font` gives
-  it to the pause screen's message (`ui/message_screen.py`) and the game-over screen's lines
-  (`CenteredLineSprite`); a pixel face's size is rounded down to its grid. Brave names its face
-  with the switch to its own downloaded face (below), so its recordings are rebaselined once.
-- A game names the package holding its font catalog once: `Scene.FONT_CATALOG_PACKAGE` (None,
-  the default, is the handed class's top-level package, so every other game is unchanged; a named
-  package that cannot be imported, has no catalog or is the engine's is refused at start). Brave
-  names `brave_adventurer_core`, so its launcher, both editions and their replays read one
-  catalog (the owner, 2026-12-07).
-- Recordings: Brave's goldens, demos and AI-behaviour capture are rebaselined from their
-  committed paths as a reviewed step (inputs and frame times kept), staged for the owner.
-- Tests: Brave's title, HUD, pause and game-over text read from the screen in its face; a game
-  naming no screen font still draws Vera; the member tests at 100%, the replay tests, tests/fonts
-  and the guards; then the full `uv run nox -s test-3.15`.
+- Engine: `Scene.SCREEN_FONT` (a catalog id on the class given to the engine, declared like
+  `FONTS`; None keeps the engine's current font, so a game naming none draws exactly as before).
+  `font_manager.screen_font` gives it to the pause screen's message (`ui/message_screen.py`) and
+  the game-over screen's lines (`CenteredLineSprite`); a pixel face's size is rounded to its grid's
+  nearest multiple, ties up, never under one cell (the owner's ruling, 2026-12-07: rounding down
+  made Brave's game-over lines 8 px, capitals 5 px tall). Committed separately (engine).
+- Engine: `Scene.FONT_CATALOG_PACKAGE` (None, the default, is the handed class's top-level
+  package; a name that is not one identifier (a dotted module name), a package that cannot be
+  imported, has no catalog or is the engine's is refused at start, `GameFontCatalogError`). The
+  resolver, the font manager and the loader share one rule (`resolver.game_font_package`).
+  Committed separately (engine).
+- Engine: a game's own code names its catalog package to the font lookup
+  (`FontManager.text_font`'s `font_config['game_package']`, `bundled_font_path(game_package=)`),
+  so a scene built with no engine running draws the game's face, not pygame's default for an
+  unknown system font. Committed separately (engine).
+- Brave: `brave_adventurer_core/fonts/catalog.toml` holds `tiny5-regular` (Stefan Schmidt,
+  OFL-1.1, Fontsource `tiny5@5.3.2` latin, pinned by SHA-256; license text and copyright line
+  committed under `licenses/tiny5/`), written by `scripts/font_catalog.py --catalog`. Every entry
+  class declares `FONTS = (tiny5, vera)`, `SCREEN_FONT = tiny5` and
+  `FONT_CATALOG_PACKAGE = brave_adventurer_core`; `game_font` passes the package to the lookup.
+  Press Start 2P is not declared (the owner's ruling, 2026-12-07): the pixel role's chain draws
+  it as the fallback, and a declared face would become required once Task 16 unbundles it. Sizes on the 8-px grid: title 48, subtitle 24,
+  card names 32, card lines, HUD and help 16; layout measured to fit. `font-credits` lists each
+  face's designer and copyright line (`credits.font_notices`, bddbdd446).
+- The filled font cache (`nox -s font-cache`) includes Tiny5 (it is declared); CI's cache key
+  follows the manifest, which gains its file.
+- Recordings: Brave's two goldens, two demos and AI-behaviour capture are rebaselined once, from
+  their committed paths (inputs and frame times kept), staged for the owner's review.
+- Tests: a real engine start from an empty font cache downloads Tiny5 through the engine's
+  loader and session (a test transport serving the pinned bytes), stores and verifies it, then
+  draws the title in it (read from the screen); with the download failing or refused,
+  `--missing-fonts fallback` draws Press Start 2P and the default refuses to start;
+  `font-cache-fill` on each entry fetches it; `font-credits` lists it; the title, HUD, pause and
+  game-over text in Tiny5 on the screen (pause 48, game over 32 and 16); a game naming no screen
+  font still draws Vera; the three entry classes read one catalog; a Brave scene built with no
+  engine draws Tiny5; the license check runs on every game catalog (and fails a planted
+  restricted license or a changed license byte). Member tests at 100% line and branch, the
+  replay tests, tests/fonts, the guards; then the full `uv run nox -s test-3.15`.
+- Browser: Brave's browser bundle is built and opened before merging (a remote-only face with no
+  browser download path until Task 17); the result is put to the owner.
 
 ### Task 15: Docs, rules and the master plan
 

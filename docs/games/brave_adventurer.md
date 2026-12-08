@@ -539,32 +539,55 @@ still compiles them and a play is a silent no-op. The game has no live voices.
 
 ## Font
 
-The title screen and both games draw every line of their own text in Press Start 2P
-(`press-start-2p-regular`, by CodeMan38, OFL-1.1 with the Reserved Font Name "Press Start 2P"),
-a pixel face on an 8-pixel grid from the engine's catalog. `brave_adventurer_core/fonts.py`
-names it (`GAME_FONT_ID`) and gives it at a size (`game_font`, scaled by `--font-size` and
-`--font-dpi` as the engine's own text is); `TitleScene` and `BraveAdventurerSceneBase` declare it
-in `FONTS`. Every size is a multiple of 8: the HUD at 16, the title at 40, the subtitle at 16,
-the card names at 24, and the card lines and the help line at 8. The face advances exactly its
-size per character, so a line's width is its length times its size; the sizes were chosen so
-everything fits the 800-pixel screen. Text is drawn at its real size through the font call,
-never scaled as an image. The engine's pause and game-over screens keep the engine's Vera.
+The title screen and both games draw every line of their own text in Tiny5 (`tiny5-regular`, by
+Stefan Schmidt, OFL-1.1), a small proportional pixel face on an 8-pixel grid (eight font pixels
+per em, capitals five tall), chosen by the owner on 2026-12-07 because its pixels land on whole
+screen pixels at every multiple of 8. It is not bundled and not in the engine's catalog: the
+game's own catalog, `brave_adventurer_core/fonts/catalog.toml`, pins its Fontsource file
+(`tiny5@5.3.2`, latin) by SHA-256 and its license text and copyright line (committed under
+`brave_adventurer_core/fonts/licenses/tiny5/`, written by `scripts/font_catalog.py --catalog`).
 
-Declaring the face runs the engine's font path for it
-([Fonts](../glitchygames/fonts/index.md)): the face is made ready before the game is built,
-fetched on the loading screen when it is not cached (Press Start 2P is still bundled with the
-engine today, so nothing is fetched; once the engine stops bundling its core faces it is
-downloaded once, on the first launch, and read from the font cache after that); a recording's
-header pins it by its file's SHA-256, so a replay draws exactly the recorded face; and
-`uv run brave-adventurer --font-credits` lists it with its designer and copyright line.
-`--font-name` does not change it: that option picks the engine's default face, which only the
-pause and game-over screens draw with.
+`brave_adventurer_core/fonts.py` names it (`GAME_FONT_ID`) and gives it at a size (`game_font`,
+scaled by `--font-size` and `--font-dpi` as the engine's own text is). `game_font` names the
+game's catalog package to the font lookup (`font_config['game_package']`), so a scene built with
+no engine running (a test, a screenshot tool) still draws Tiny5. Every size is a multiple of
+8: the title at 48, the subtitle at 24, the card names at 32, and the card lines, the HUD and the
+help line at 16; measured to fit the 800-pixel screen (the title is 462 wide, the help line 470).
+Text is drawn at its real size through the font call, never scaled as an image.
 
-The game's own font catalog is `brave_adventurer_core/fonts/catalog.toml` (no faces in it yet).
-The launcher, the classic edition and Papyrus are each in a package of their own, so each class
-an entry hands the engine (`TitleScene`, `BraveAdventurerSceneBase`) names that package in
-`FONT_CATALOG_PACKAGE` (`GAME_FONT_CATALOG_PACKAGE` in `brave_adventurer_core/fonts.py`): every
-entry and every replay reads the one catalog.
+Each class an entry hands the engine (`TitleScene`, `BraveAdventurerSceneBase`) sets three things:
+
+- `FONTS = GAME_FONTS`: Tiny5 and Vera. Press Start 2P, the pixel role's core face that the
+  fallback chain draws Tiny5's text in when Tiny5 cannot be had, is not declared: the chain finds
+  it anyway, and a declared face is required (once the engine stops bundling it, a failed
+  download of a face the game does not draw would refuse the start).
+- `SCREEN_FONT = GAME_FONT_ID`: the engine's pause and game-over screens draw in Tiny5 too, at
+  their sizes rounded to the 8-pixel grid's nearest multiple, ties up (`PAUSED` at 48 and its
+  hint at 16; `GAME OVER` at 32, the score, `HIGH SCORES`, the entries and the restart line at
+  16).
+- `FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE` (`brave_adventurer_core`): the launcher, the
+  classic edition and Papyrus are each in a package of their own, so each names the one catalog;
+  every entry and every replay reads it.
+
+On the first launch the engine downloads Tiny5 before the game is built, on the loading screen
+([Fonts](../glitchygames/fonts/index.md)), verifies it against the pinned SHA-256 and keeps it in
+the font cache; later launches read it from there. Tiny5 is redistributable, so no prompt asks
+first. If it cannot be had (no connection, a failed download, `--no-font-downloads`,
+`--headless`), the default `--missing-fonts error` stops the start and names the font and the
+fixes; with `--missing-fonts fallback` the game starts and draws its text in Press Start 2P. A
+recording's header pins Tiny5 by its file's SHA-256, so a replay draws exactly the recorded face;
+`uv run brave-adventurer --font-credits` lists it with its designer and copyright line, and
+`--font-cache-fill` fetches it. `--font-name` does not change Brave's text.
+
+Trying the download by hand, with a throwaway font cache:
+
+```bash
+export GLITCHYGAMES_FONT_CACHE_ROOT="$(mktemp -d)"   # an empty cache, only for this shell
+uv run brave-adventurer --no-font-downloads --missing-fonts fallback   # Tiny5 absent: Press Start 2P
+uv run brave-adventurer                               # downloads Tiny5 (no prompt), title in Tiny5
+uv run brave-adventurer --font-cache-list             # what the cache now holds
+rm -rf "$GLITCHYGAMES_FONT_CACHE_ROOT"; unset GLITCHYGAMES_FONT_CACHE_ROOT
+```
 
 ## State, score and saves
 

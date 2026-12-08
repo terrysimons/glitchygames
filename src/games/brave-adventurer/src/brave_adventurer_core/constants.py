@@ -86,13 +86,13 @@ OASIS_TRUNK = (100, 70, 30)
 OASIS_WATER = (70, 130, 170)
 HUD_TEXT_COLOR = (255, 255, 255)
 HUD_SHADOW_COLOR = (0, 0, 0)
-# The HUD's font is the game's Press Start 2P (brave_adventurer_core/fonts.py) at this size, a
-# multiple of its 8-pixel grid: at such a size every glyph's outline lies on whole pixels and
-# advances exactly the size, so the labels' widths (16 px a character), and with them the HUD
-# rects the recordings compare, should not depend on the platform's rasterizer. Being a font file
+# The HUD's font is the game's Tiny5 (brave_adventurer_core/fonts.py) at this size, a multiple of
+# its 8-pixel grid: at such a size every glyph's outline and advance lies on whole pixels, so the
+# labels' widths, and with them the HUD rects the recordings compare, should not depend on the
+# platform's rasterizer. Being a font file
 # is not enough: pygame's default font, a file too, laid out a pixel narrower on Windows (PR
 # #328). Measured on macOS and in CircleCI's Linux image; Windows is checked only by CI.
-# TestHud.test_the_screen_shows_the_hud_in_press_start_2p asserts the 16-px cells, so a platform
+# TestHud.test_the_screen_shows_the_hud_in_tiny5 asserts each label's measured size, so a platform
 # that differs fails there naming the label, not only in the recordings
 HUD_FONT_SIZE = 16
 # The labels' distance from the screen's top edge, the score's from its left and the lives' from

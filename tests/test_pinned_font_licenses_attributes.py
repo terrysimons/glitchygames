@@ -8,18 +8,26 @@ committed font catalog's pinned paths, and the paths the catalog tool writes new
 (``licenses/<family>/`` beside a catalog), with ``git check-attr``, and that the bytes git
 holds for each pinned file (the index, what a commit and so a fresh clone get) are the pinned
 bytes: a working tree can match its pins while git stores other line ends (eleven core OFL.txt
-files did until this check, 2026-12-07).
+files did until this check, 2026-12-07). And the license policy runs on every game's catalog,
+not only the engine's (``tests/fonts/test_font_catalog.py`` checks the engine's entry by entry).
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+import shutil
 from pathlib import Path
 
 import pytest
 
-from glitchygames.fonts.catalog import HTTPS_PREFIX, BundledSource, load_catalog
+from glitchygames.fonts.catalog import (
+    ENGINE_CATALOG_PATH,
+    HTTPS_PREFIX,
+    BundledSource,
+    load_catalog,
+)
+from glitchygames.fonts.font_licenses import license_problems
 from glitchygames.process import OutputCapture, run_command
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -36,19 +44,27 @@ TOOL_WRITTEN_PATHS = (
 )
 
 
+def source_catalogs(*, project_root: Path) -> list[Path]:
+    """Every font catalog under a project's src/: each ``catalog.toml`` in a ``fonts`` folder.
+
+    Returns:
+        list[Path]: The catalogs, sorted.
+    """
+    source_root = project_root / 'src'
+    return sorted(
+        path
+        for path in source_root.rglob('catalog.toml')
+        if 'fonts' in path.relative_to(source_root).parts
+    )
+
+
 def font_catalogs() -> list[Path]:
     """Every committed font catalog: each ``catalog.toml`` in a ``fonts`` folder, and the fixtures'.
 
     Returns:
         list[Path]: The catalogs.
     """
-    source_root = PROJECT_ROOT / 'src'
-    found = [
-        path
-        for path in source_root.rglob('catalog.toml')
-        if 'fonts' in path.relative_to(source_root).parts
-    ]
-    return sorted([*found, FIXTURE_CATALOG])
+    return sorted([*source_catalogs(project_root=PROJECT_ROOT), FIXTURE_CATALOG])
 
 
 def pinned_license_paths() -> list[str]:
@@ -201,3 +217,93 @@ def test_git_holds_every_pinned_file_with_its_pinned_bytes() -> None:
     assert len(pinned) > 50
     assert not_as_pinned == []
     assert held_otherwise == []
+
+
+# --- the license policy on every game's catalog (Task 19 review, Important 4)
+
+BRAVE_FONTS_FOLDER = (
+    PROJECT_ROOT / 'src' / 'games' / 'brave-adventurer' / 'src' / 'brave_adventurer_core' / 'fonts'
+)
+
+
+def license_problems_of_every_catalog_but_the_engines(*, project_root: Path) -> list[str]:
+    """Run the license check on each catalog under a project's src/ other than the engine's.
+
+    The rest are the games' own catalogs (and the probe's): a game's face must meet the same
+    policy, its license accepted and its license text and committed artifacts present and hashing
+    to their pins (the global constraint: the catalog test fails a face with neither license text
+    nor an allowed license).
+
+    Returns:
+        list[str]: Every problem, each naming its entry; empty when all are fine.
+    """
+    problems: list[str] = []
+    for catalog_path in source_catalogs(project_root=project_root):
+        if catalog_path == ENGINE_CATALOG_PATH:
+            continue
+        catalog = load_catalog(path=catalog_path)
+        for entry in catalog.fonts:
+            problems.extend(license_problems(entry=entry, catalog=catalog))
+    return problems
+
+
+def test_every_game_catalogs_licenses_have_no_problems() -> None:
+    """Each game catalog's entries (Brave's Tiny5 among them) pass the license check."""
+    game_entries = {
+        (catalog_path.parent.parent.name, entry.id)
+        for catalog_path in source_catalogs(project_root=PROJECT_ROOT)
+        if catalog_path != ENGINE_CATALOG_PATH
+        for entry in load_catalog(path=catalog_path).fonts
+    }
+    # The check has real work: a game's own entry is found
+    assert ('brave_adventurer_core', 'tiny5-regular') in game_entries
+
+    assert license_problems_of_every_catalog_but_the_engines(project_root=PROJECT_ROOT) == []
+
+
+def planted_game_project(*, root: Path) -> Path:
+    """Copy Brave's catalog folder (catalog and license artifacts) into a planted game.
+
+    Returns:
+        Path: The planted game's fonts folder.
+    """
+    fonts_folder = root / 'src' / 'games' / 'planted' / 'src' / 'planted_game' / 'fonts'
+    shutil.copytree(BRAVE_FONTS_FOLDER, fonts_folder)
+    return fonts_folder
+
+
+def test_the_game_catalog_check_passes_a_planted_copy_of_braves_catalog(tmp_path: Path) -> None:
+    """The planted copy is found and is clean, so each failure below is its one change."""
+    planted_game_project(root=tmp_path)
+
+    assert len(source_catalogs(project_root=tmp_path)) == 1
+    assert license_problems_of_every_catalog_but_the_engines(project_root=tmp_path) == []
+
+
+def test_the_game_catalog_check_fails_a_restricted_license(tmp_path: Path) -> None:
+    """Planted defect: a game entry whose license is not accepted and has no review note."""
+    catalog_path = planted_game_project(root=tmp_path) / 'catalog.toml'
+    text = catalog_path.read_text(encoding='utf-8')
+    catalog_path.write_text(
+        text.replace('spdx = "OFL-1.1"', 'spdx = "LicenseRef-Proprietary"'), encoding='utf-8'
+    )
+
+    problems = license_problems_of_every_catalog_but_the_engines(project_root=tmp_path)
+
+    assert problems == [
+        "tiny5-regular: license 'LicenseRef-Proprietary' is not accepted and has no review note"
+    ]
+
+
+def test_the_game_catalog_check_fails_one_changed_byte_of_a_license_text(tmp_path: Path) -> None:
+    """Planted defect: a game's committed LICENSE no longer hashes to its pin."""
+    license_path = planted_game_project(root=tmp_path) / 'licenses' / 'tiny5' / 'LICENSE'
+    content = bytearray(license_path.read_bytes())
+    content[0] ^= 0x01
+    license_path.write_bytes(bytes(content))
+
+    problems = license_problems_of_every_catalog_but_the_engines(project_root=tmp_path)
+
+    assert problems
+    assert all(problem.startswith('tiny5-regular:') for problem in problems)
+    assert any('LICENSE' in problem for problem in problems)

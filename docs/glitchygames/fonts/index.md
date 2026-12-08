@@ -255,6 +255,13 @@ kind = "bundled"
 path = "MyGameTitle-Regular.ttf"
 ```
 
+An entry need not ship its file: like the engine's, a game's entry may name only remote sources
+(a Fontsource file, a GitHub release asset), pinned by SHA-256. The engine then downloads it on
+the game's first launch, on the loading screen, verifies it and keeps it in the font cache, and
+`font-cache-fill` and the tests' filled font cache include it (it is a declared font). Brave
+Adventurer's Tiny5 is such an entry ([Brave Adventurer](../../games/brave_adventurer.md#font)).
+Its license artifacts are still committed beside the catalog, so the license check runs offline.
+
 Each entry records `required_artifacts`: what its license requires beyond the file (the license
 text, a copyright notice, an attribution line, a NOTICE, AUTHORS or FONTLOG file), each pinned by
 SHA-256. An `origin` is a path beside the catalog (committed, checked offline by the license check)
