@@ -308,8 +308,10 @@ loading screen makes it ready, a recording pins it and `font-credits` lists it; 
 holds is refused at start, naming the class. `None`, the default, keeps the engine's current font
 (bold Vera, or the face `--font-name` picks), so a game that names none draws exactly as before.
 `font_manager.screen_font` gives it to the screens: the named face as it is (never emboldened),
-at the screen's size scaled by `--font-size`, and for a pixel face rounded down to a multiple of
-its grid (never under one cell), so its glyphs stay whole pixels. The watched replay's start
+at the screen's size scaled by `--font-size`, and for a pixel face rounded to the nearest
+multiple of its grid (ties up, never under one cell), so its glyphs stay whole pixels at about the
+size the screen meant: Press Start 2P draws the pause screen's 45 at 48 and the game-over
+screen's 30, 19 and 14 at 32, 16 and 16. The watched replay's start
 screen, a `MessageScreen` too, follows it. A game whose launcher is a separate scene (Brave
 Adventurer's title screen) names it on that class, the one the engine is given.
 

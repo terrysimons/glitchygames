@@ -2546,10 +2546,39 @@ class TestTheGamesScreenFont:
             )
 
     @pytest.mark.parametrize(
-        ('size', 'drawn_size'), [(45, 40), (30, 24), (19, 16), (16, 16), (14, 8), (5, 8)]
+        ('size', 'drawn_size'),
+        [
+            # On the grid: kept
+            (8, 8),
+            (16, 16),
+            (40, 40),
+            # Below the half-way point: down to the multiple under it
+            (17, 16),
+            (19, 16),
+            (43, 40),
+            # Past half-way: up to the multiple over it
+            (14, 16),
+            (21, 24),
+            (30, 32),
+            (45, 48),
+            # Exactly half-way: up
+            (12, 16),
+            (20, 24),
+            (44, 48),
+            # Never under one cell
+            (1, 8),
+            (3, 8),
+            (4, 8),
+            (5, 8),
+        ],
     )
-    def test_a_pixel_face_is_drawn_at_a_multiple_of_its_grid(self, size, drawn_size):
-        """The size asked is rounded down to the face's grid (never under one cell), never bold."""
+    def test_a_pixel_face_is_drawn_at_the_nearest_multiple_of_its_grid(self, size, drawn_size):
+        """The size asked is rounded to the grid's nearest multiple, ties up, never under one cell.
+
+        The owner's ruling (2026-12-07): rounding down only ever shrinks the screens' text, and a
+        small-capped pixel face at 8 is unreadable; the nearest multiple keeps every glyph on whole
+        pixels at the size the screen meant. Never emboldened either.
+        """
         with EngineContext(name='screen-font-pixel').active():
             run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
 
@@ -2597,18 +2626,18 @@ class TestTheGamesScreenFont:
 
     @pytest.mark.usefixtures('display_for_sprites')
     def test_the_game_over_lines_of_a_game_naming_a_pixel_face_are_drawn_in_it(self):
-        """A game-over line at 30, for a game naming Press Start 2P: that face at 24."""
+        """A game-over line at 30, for a game naming Press Start 2P: that face at 32."""
         with EngineContext(name='screen-font-game-over').active():
             run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
 
             line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 0, 0), font_size=30)
 
             press_start = FontManager.text_font(
-                font_config={'font_name': 'press-start-2p-regular', 'font_size': 24}
+                font_config={'font_name': 'press-start-2p-regular', 'font_size': 32}
             )
             expected = render_line(font=press_start, text='GAME OVER', color=(255, 0, 0))
             assert rendered_bytes(line.image) == rendered_bytes(expected)
-            assert line.image.get_size() == (9 * 24, 24)
+            assert line.image.get_size() == (9 * 32, 32)
 
     @pytest.mark.parametrize(
         ('font_id', 'grid'),

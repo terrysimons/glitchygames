@@ -963,8 +963,9 @@ def screen_font(*, bold: bool, size: int) -> TextFont:
     current font: ``bundled_font(bold=bold, size=size, relative=True)``, so a game naming none
     draws exactly as before. A named face is drawn as it is (never emboldened for ``bold``; the
     player's --font-bold still reaches it, as it reaches any catalog face), at ``size`` scaled by
-    --font-size; a pixel face's size is then rounded down to a multiple of its grid, never under
-    one cell, so its glyphs stay whole pixels. Used by the pause screen's message
+    --font-size; a pixel face's size is then rounded to the nearest multiple of its grid (ties
+    up), never under one cell, so its glyphs stay whole pixels at about the size the screen meant
+    (the owner, 2026-12-07: rounding down only shrank the text). Used by the pause screen's message
     (``ui/message_screen.py``) and the game-over screen's lines (``CenteredLineSprite``).
 
     Args:
@@ -982,7 +983,7 @@ def screen_font(*, bold: bool, size: int) -> TextFont:
     font_size = relative_font_size(size=size)
     grid = face_grid(font_id=font_id)
     if grid is not None:
-        font_size = max(grid, font_size // grid * grid)
+        font_size = max(grid, (font_size + grid // 2) // grid * grid)
     return FontManager.text_font(font_config={'font_name': font_id, 'font_size': font_size})
 
 

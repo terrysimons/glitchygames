@@ -266,8 +266,8 @@ class CenteredLineSprite(Sprite):
             position: The position of the text (x, y).
             color: The color of the text.
             font_size: The point size of the screen font at the default --font-size; --font-size
-                and --font-dpi scale it (a pixel face rounds it down to its grid). Unused when
-                ``font`` is given.
+                and --font-dpi scale it (a pixel face rounds it to its grid's nearest multiple).
+                Unused when ``font`` is given.
             font: The font to draw in, at its own size (None: the game's screen font at
                 ``font_size``).
             **kwargs: Additional keyword arguments.
