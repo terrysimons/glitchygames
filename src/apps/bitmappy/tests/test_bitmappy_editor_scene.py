@@ -197,9 +197,8 @@ def _setup_editor_state(editor, mocker):
 
 
 def _setup_late_state(editor):
-    """Declare what the real __init__ sets to its empty value (voice, dialog, debug state)."""
+    """Declare what the real __init__ sets to its empty value (voice, debug state)."""
     editor.voice_manager = None
-    editor.confirmation_dialog = None
     editor._debug_animation_counter = 0
     editor._last_animation_log_time = None
     editor._last_animation_frame = None
@@ -3151,92 +3150,7 @@ class TestUndoRedoFallbacks:
 
 
 class TestEventHandlingAndDropFiles:
-    """Tests for handle_event's confirmation dialog and file drops."""
-
-    def test_confirmation_dialog_click_is_consumed(self, mock_editor, mocker):
-        """A click the confirmation dialog handles closes it and stops the event."""
-        confirmation_dialog = mocker.Mock()
-        confirmation_dialog.rect = pygame.Rect(100, 100, 200, 100)
-        confirmation_dialog.handle_mouse_down.return_value = True
-        mock_editor.confirmation_dialog = confirmation_dialog
-        mocker.patch.object(
-            bitmappy,
-            'current_input',
-            return_value=SimpleNamespace(mouse_position=(150, 130)),
-        )
-
-        mock_editor.handle_event(_make_event(type=pygame.MOUSEBUTTONDOWN))
-
-        confirmation_dialog.handle_mouse_down.assert_called_once_with((50, 30))
-        assert mock_editor.confirmation_dialog is None
-
-    def test_event_the_dialog_does_not_take_reaches_the_sprites(self, mock_editor, mocker):
-        """An event no confirmation dialog takes does not raise (BUGS.md #91).
-
-        handle_event called super().handle_event, which no parent class defines.
-        """
-        mock_editor.confirmation_dialog = None
-        event = _make_event(type=pygame.WINDOWLEAVE)
-
-        mock_editor.handle_event(event)
-
-        mock_editor.canvas.on_mouse_leave_window_event.assert_called_once_with(event)
-
-    def test_click_outside_the_confirmation_dialog_is_not_consumed(self, mock_editor, mocker):
-        """A click outside the dialog leaves it open and falls through without raising."""
-        confirmation_dialog = mocker.Mock()
-        confirmation_dialog.rect = pygame.Rect(100, 100, 200, 100)
-        mock_editor.confirmation_dialog = confirmation_dialog
-        mock_editor.all_sprites = []
-        mocker.patch.object(
-            bitmappy,
-            'current_input',
-            return_value=SimpleNamespace(mouse_position=(5, 5)),
-        )
-
-        mock_editor.handle_event(_make_event(type=pygame.MOUSEBUTTONDOWN))
-
-        confirmation_dialog.handle_mouse_down.assert_not_called()
-        assert mock_editor.confirmation_dialog is confirmation_dialog
-
-    def test_click_the_dialog_does_not_handle_keeps_it_open(self, mock_editor, mocker):
-        """A click inside the dialog that it does not handle leaves the dialog open."""
-        confirmation_dialog = mocker.Mock()
-        confirmation_dialog.rect = pygame.Rect(100, 100, 200, 100)
-        confirmation_dialog.handle_mouse_down.return_value = False
-        mock_editor.confirmation_dialog = confirmation_dialog
-        mock_editor.all_sprites = []
-        mocker.patch.object(
-            bitmappy,
-            'current_input',
-            return_value=SimpleNamespace(mouse_position=(150, 130)),
-        )
-
-        mock_editor.handle_event(_make_event(type=pygame.MOUSEBUTTONDOWN))
-
-        confirmation_dialog.handle_mouse_down.assert_called_once_with((50, 30))
-        assert mock_editor.confirmation_dialog is confirmation_dialog
-
-    def test_key_down_is_logged(self, mock_editor, caplog):
-        """A KEYDOWN reaching handle_event is logged with its key."""
-        mock_editor.confirmation_dialog = None
-
-        with caplog.at_level(logging.DEBUG, logger=mock_editor.log.name):
-            mock_editor.handle_event(_make_event(type=pygame.KEYDOWN, key=pygame.K_a))
-
-        assert f'KEYDOWN event received in handle_event: key={pygame.K_a}' in caplog.messages
-
-    def test_window_leave_reaches_the_canvas_only(self, mock_editor, mocker):
-        """The canvas, the only sprite with a leave-window handler, hears the mouse left."""
-        mock_editor.confirmation_dialog = None
-        other_sprite = mocker.Mock()
-        mock_editor.all_sprites = [other_sprite]
-        event = _make_event(type=pygame.WINDOWLEAVE)
-
-        mock_editor.handle_event(event)
-
-        mock_editor.canvas.on_mouse_leave_window_event.assert_called_once_with(event)
-        other_sprite.on_mouse_leave_window_event.assert_not_called()
+    """Tests for file drops."""
 
     def test_drop_file_goes_to_file_io(self, mock_editor, mocker):
         """A dropped file is handed to the file I/O manager."""

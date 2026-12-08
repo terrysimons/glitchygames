@@ -25,6 +25,8 @@ from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.ui.checkerboard import show_transparency_as_magenta
 from glitchygames.ui.dialogs import (
+    ConfirmationChoice,
+    ConfirmationDialogScene,
     LoadDialogScene,
     NewCanvasDialogScene,
     SaveDialogScene,
@@ -221,9 +223,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # Voice recognition is off (see EditorSetup.setup_voice_recognition, which sets it)
         self.voice_manager = None
-        # A dialog that takes clicks before anything else (handle_event). Nothing in Bitmappy
-        # opens one today; EditorContext types it Any
-        self.confirmation_dialog: Any = None
 
         # The animation update's debug state (_update_animated_canvas): frames counted, when
         # it last logged, and the frame it last saw (None before the first update)
@@ -252,6 +251,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Set up callback for when sprites are loaded (setup_canvas always made the canvas)
         self.canvas.on_sprite_loaded = self.film_strip_coordinator.on_sprite_loaded
         self.log.debug('Set up on_sprite_loaded callback for canvas')
+
+        # The quit prompt (agrees_to_quit): what Save would write when the sprite was last saved,
+        # loaded or made new (the canvas's content_fingerprint)
+        self._saved_content_fingerprint = self.canvas.content_fingerprint()
 
         # Controller selection will be initialized when START button is pressed
 
@@ -412,6 +415,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.canvas.dirty = 1
             # The previous sprite's undo steps must not apply to the new canvas (BUGS.md #150)
             self.start_new_undo_history()
+            # A new, blank sprite: nothing to save yet
+            self.remember_content_as_saved()
             self.log.info(
                 'Canvas resized to %sx%s with pixel size %s',
                 width,
@@ -1187,6 +1192,94 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             return True
         return False
 
+    def remember_content_as_saved(self) -> None:
+        """Note the sprite as it is now as saved: quitting with it unchanged asks nothing.
+
+        The canvas calls it after a save that worked and after a load; a new canvas calls it
+        too. A failed save never does, so its changes stay unsaved.
+        """
+        self._saved_content_fingerprint = self.canvas.content_fingerprint()
+
+    def has_unsaved_changes(self) -> bool:
+        """Say whether Save would write something other than what was last saved or loaded.
+
+        Undoing back to the saved picture counts as no change.
+
+        Returns:
+            bool: True when quitting now would lose work.
+
+        """
+        return self.canvas.content_fingerprint() != self._saved_content_fingerprint
+
+    @override
+    def agrees_to_quit(self, event: events.HashableEvent) -> bool:
+        """Quit at once with nothing to lose; with unsaved changes, ask instead.
+
+        Every quit comes here (``SceneManager.on_quit_event``): Esc's or Q's release, the
+        window's close button, Cmd+Q, a controller's Back. With unsaved changes the editor shows
+        the quit prompt and says no. While a dialog is over the editor (the prompt itself, or a
+        Save dialog), the dialog passes the request here: the answer is no and the dialog stays.
+
+        Returns:
+            bool: True to end the run now.
+
+        """
+        if not self.has_unsaved_changes():
+            return True
+        if self.scene_manager.active_scene is self and self.next_scene is None:
+            self.log.info('Unsaved changes: asking before quitting (%s)', event)
+            self.next_scene = self._quit_prompt()
+        return False
+
+    def _quit_prompt(self) -> ConfirmationDialogScene:
+        """Build the quit prompt: Save... (focused), Quit without saving, Cancel (Esc, B).
+
+        Returns:
+            ConfirmationDialogScene: The prompt, shown over the editor.
+
+        """
+        prompt = ConfirmationDialogScene(
+            previous_scene=self,
+            title='Quit Bitmappy?',
+            message='This sprite has changes that are not saved.',
+            choices=[
+                ConfirmationChoice(label='Save...', on_choose=self._save_then_quit_dialog),
+                ConfirmationChoice(
+                    label='Quit without saving', on_choose=self._quit_without_saving
+                ),
+                ConfirmationChoice(label='Cancel', on_choose=lambda: None),
+            ],
+            default_choice=0,
+            cancel_choice=2,
+            options=self.options,
+        )
+        prompt.background = self.screenshot
+        return prompt
+
+    def _save_then_quit_dialog(self) -> SaveDialogScene:
+        """Return the Save dialog for the prompt's Save...: once the save worked, quit.
+
+        A cancelled or failed save goes back to the editor, the changes kept.
+
+        Returns:
+            SaveDialogScene: The dialog.
+
+        """
+        save_dialog_scene = SaveDialogScene(
+            options=self.options, previous_scene=self, on_saved=self.scene_manager.quit
+        )
+        save_dialog_scene.background = self.screenshot
+        return save_dialog_scene
+
+    def _quit_without_saving(self) -> None:
+        """The prompt's Quit without saving: give the changes up, then post QUIT again.
+
+        With the changes given up there is nothing left to ask about, so the QUIT goes through.
+        """
+        self.log.info('Quitting without saving')
+        self.remember_content_as_saved()
+        self.scene_manager.quit()
+
     def start_new_undo_history(self) -> None:
         """Forget the undo/redo history and any paint not yet recorded in it.
 
@@ -1434,33 +1527,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         return self._file_io.convert_png_to_bitmappy(file_path)
 
-    def handle_event(self, event: events.HashableEvent) -> None:
-        """Handle pygame events."""
-        # Debug logging for keyboard events
-        if event.type == pygame.KEYDOWN:
-            self.log.debug('KEYDOWN event received in handle_event: key=%s', event.key)
-
-        # Handle confirmation dialog clicks first (highest priority)
-        if event.type == pygame.MOUSEBUTTONDOWN and self.confirmation_dialog is not None:
-            mouse_position = current_input().mouse_position
-            if self.confirmation_dialog.rect.collidepoint(mouse_position):
-                # Convert to dialog-relative coordinates
-                dialog_relative_pos = (
-                    mouse_position[0] - self.confirmation_dialog.rect.x,
-                    mouse_position[1] - self.confirmation_dialog.rect.y,
-                )
-                if self.confirmation_dialog.handle_mouse_down(dialog_relative_pos):
-                    self.confirmation_dialog = None  # Clear reference after handling
-                    return  # Event handled, don't pass to other handlers
-
-        # No parent class defines handle_event (Scene receives events through its on_*_event
-        # methods), so the old super().handle_event(event) fallback raised AttributeError for
-        # every event the dialog did not take (BUGS.md #91). Nothing more to pass on here.
-
-        if event.type == pygame.WINDOWLEAVE:
-            # Notify the canvas that the mouse left the window (the only sprite with the handler)
-            self.canvas.on_mouse_leave_window_event(event)
-
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)
     # These satisfy the EditorContext protocol so other subsystems can call them.
@@ -1582,7 +1648,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_controller_button_down_event(self, event: events.ControllerButtonEvent) -> None:
-        """Handle controller button down events by delegating to ControllerEventHandler."""
+        """Back asks to quit, as Esc does; every other button goes to ControllerEventHandler."""
+        if event.button == pygame.CONTROLLER_BUTTON_BACK:
+            self.log.info('Controller %s: Back pressed - quit requested', event.instance_id)
+            self.scene_manager.quit()
+            return
         self.controller_handler.on_controller_button_down_event(event)
 
     @override

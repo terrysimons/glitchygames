@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from typing import TYPE_CHECKING, Self, override
 
 import pygame
@@ -1195,9 +1196,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # Update the animated sprite's frame data
         self._update_animated_sprite_frame()
 
-    def on_mouse_leave_window_event(self, event: events.HashableEvent) -> None:
-        """Handle mouse leaving window event."""
-
     def on_mouse_enter_sprite_event(self, event: events.HashableEvent) -> None:
         """Handle mouse entering canvas."""
 
@@ -1268,6 +1266,30 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         except OSError, ValueError, KeyError:
             self.log.exception('Error saving file')
             raise
+        # Saved: quitting now loses nothing (the editor's quit prompt asks only when it would)
+        if self.parent_scene is not None:
+            self.parent_scene.remember_content_as_saved()
+
+    def content_fingerprint(self) -> str:
+        """Return a digest of what Save would write: every animation's frames, in order.
+
+        Each animation's name, and each frame's size, duration and pixels, go into it, so two
+        sprites that would save the same have the same fingerprint: undoing back to the saved
+        picture gives the saved fingerprint again. The editor compares it with the one taken at
+        the last save, load or new canvas to tell whether there are unsaved changes.
+
+        Returns:
+            str: The SHA-256 hex digest.
+
+        """
+        digest = hashlib.sha256()
+        for animation_name, frames in self.animated_sprite.animations.items():
+            digest.update(repr(animation_name).encode())
+            for frame in frames:
+                digest.update(
+                    repr((frame.get_size(), frame.duration, frame.get_pixel_data())).encode()
+                )
+        return digest.hexdigest()
 
     def _save_to_file(self, filename: str) -> None:
         """Save the animated sprite to a file, as a static sprite when it has one frame.
@@ -1382,6 +1404,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
+                # The loaded sprite is what its file holds: nothing to save yet
+                self.parent_scene.remember_content_as_saved()
 
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.

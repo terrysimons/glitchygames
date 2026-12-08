@@ -56,6 +56,10 @@ class CanvasEditorServices(Protocol):
         """Forget the undo/redo history (the canvas got another sprite)."""
         ...
 
+    def remember_content_as_saved(self) -> None:
+        """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
+        ...
+
     def convert_png_to_bitmappy(self, file_path: str) -> str | None:
         """Convert a PNG to our sprite format; the converted file's path, or None."""
         ...
@@ -167,7 +171,6 @@ class EditorContext(CanvasEditorServices, Protocol):
 
     options: dict[str, Any]
     name: Any  # Class attribute NAME on Scene, type varies
-    confirmation_dialog: Any  # Confirmation dialog or None
     next_scene: Any  # Scene to switch to at the end of the frame (Scene | None)
 
     @property
