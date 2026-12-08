@@ -577,6 +577,10 @@ def module_level_imports(*, node: ast.AST, package: str = '') -> list[str]:
     Everything runs but function bodies and ``if TYPE_CHECKING:`` blocks (class bodies, ``with``,
     ``try``, ``match`` and loops are walked), except a module-level ``def __getattr__`` (PEP 562),
     whose imports run the moment ``from module import Name`` asks it for a name, so they count.
+    Two limits of that rule: every module-level ``__getattr__`` is followed whether or not any
+    importer asks it for a lazy name (more is read than loads: the safe direction), and only its
+    ``import`` statements are, never a string import inside it (``importlib.import_module(...)``,
+    ``__import__``), which this reads nowhere.
 
     ``import a.b.c`` lists ``a.b.c``; ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may
     be a module). Parent packages are not listed: the caller adds each prefix, since importing
@@ -662,8 +666,10 @@ def import_closure(
 ) -> dict[str, ReachedModule]:
     """Follow what loads with each entry point, through every module of the followed packages.
 
-    A module outside ``followed_packages`` is listed among its importer's ``imports`` but not
-    followed (the standard library, third-party packages).
+    Each entry point's parent packages are read too, as Python runs every parent's
+    ``__init__`` before the module itself (their importer is the entry point). A module outside
+    ``followed_packages`` is listed among its importer's ``imports`` but not followed (the
+    standard library, third-party packages).
 
     Args:
         entry_points: The modules to start from.
@@ -674,7 +680,12 @@ def import_closure(
         Every reached module with a Python source, by name.
     """
     reached: dict[str, ReachedModule] = {}
-    pending: list[tuple[str, str | None]] = [(entry_point, None) for entry_point in entry_points]
+    pending: list[tuple[str, str | None]] = []
+    for entry_point in entry_points:
+        pending.append((entry_point, None))
+        pending.extend(
+            (parent, entry_point) for parent in sorted(parent_modules(module=entry_point))
+        )
     looked_up: set[str] = set()
     while pending:
         module_name, importer = pending.pop(0)

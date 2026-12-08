@@ -2587,11 +2587,21 @@ standard library's `tomllib`. In order:
   `TestBrowserCodePaths` reads every module that loads with what a page imports and fails on a
   desktop-only import (httpx2, an engine subpackage the bundle leaves out) and on any thread or
   process start not listed with its gate (`BROWSER_UNREACHED_STARTS`). Open:
-  - Imports inside functions are not followed, so lazily imported desktop paths (the AI console's
-    thread, the font download session's `ThreadPoolExecutor`, `saved_sprites.save_sprite`'s
-    `glitchygames.api.client`) rest on their run-time gates alone (Lucid Circuit and font
-    downloads unavailable on emscripten). A run-time check would start each browser game under
-    `sys.platform == 'emscripten'` for a few frames with thread and process starts made to fail.
+  - Imports inside functions are not followed, so lazily imported desktop paths rest on their
+    gates alone. Each, with its gate (followed to a fixed point by the 2026-12-08 review):
+    - The AI console (`ai_console.py`): its thread (1055), `glitchygames.ai.local_service`
+      (1060, httpx2), `glitchygames.services` (1061-1062, left out of the bundle), and through
+      `saved_sprites.save_sprite` `glitchygames.api.client` (left out). The console exists only
+      with an AI link (`game_engine.py` `_host_sources`, `self.ai_link is None`), and Lucid
+      Circuit is unavailable on emscripten.
+    - The font download session (`fonts/session.py` 249, its `ThreadPoolExecutor`): font
+      downloads are unavailable on emscripten (`loader._reason_there_is_no_session`).
+    - `replay/tools/traces.py` 389 -> `replay/tools/golden_traces` -> `glitchygames.testing.keys`
+      (left out): `--record-golden-trace` only, a tool option no page passes.
+    - `replay/tools/font_cache_tools.py` 396 -> `glitchygames.fonts.fetch` (httpx2): the
+      font-cache fill tools only.
+    A run-time check would start each browser game under `sys.platform == 'emscripten'` for a
+    few frames with thread and process starts made to fail, and cover all of these.
   - Three gates are only the environment's (`build_info._git_output`, `machine_state._tool_output`:
     `shutil.which` finds nothing on a page; ControllerAudio: no miniaudio). An explicit
     `sys.platform` check would not depend on what Pyodide happens to lack.

@@ -23,6 +23,7 @@ from typing import Final
 
 import pytest
 from packaging.requirements import Requirement
+from pydantic import BaseModel, ConfigDict
 from scripts import build_browser_bundle
 from scripts.build_browser_bundle import (
     DOCS_COLOR_SCHEMES,
@@ -66,6 +67,7 @@ from tests.ast_scanning import (
     StartSite,
     import_chain,
     import_closure,
+    parent_modules,
     resolved_module,
     thread_and_process_starts,
 )
@@ -1093,67 +1095,127 @@ DESKTOP_ONLY_MODULES: Final[frozenset[str]] = frozenset({'httpx2', 'httpx'})
 # name from boot_config.json, so each game's module is an entry point too)
 BROWSER_BOOT_SCRIPT = 'boot.py'
 
-# Every thread or process start in a module that loads on a page, by ``module:function``, with
-# why it never runs there. A page cannot start a process, and a thread there never runs (Pyodide
-# runs one thread). A new start site loading on a page fails the guard until it is listed here
-# with the gate that keeps it off the page; a listed site the scan no longer finds fails too
-BROWSER_UNREACHED_STARTS: Final[dict[str, str]] = {
-    'bitmappy.ai_manager:AIManager.setup': (
-        'ai_off_reason() first: Lucid Circuit is unavailable in the browser '
-        '(feature_flags.lucid_circuit_availability)'
+
+class UnreachedStart(BaseModel):
+    """The thread or process starts one function makes, and why none runs on a page."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    # Each start the function makes, as written, in source order
+    calls: tuple[str, ...]
+    # What keeps the function from running on a page
+    gate: str
+
+
+# Every thread or process start in a module that loads on a page, by ``module:function``: the
+# starts it makes and why none runs there. A page cannot start a process, and a thread there never
+# runs (Pyodide runs one thread). A new start fails the guard until it is listed here with the gate
+# that keeps it off the page, a second start in a listed function too; a listed start the scan no
+# longer finds fails as well
+BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
+    'bitmappy.ai_manager:AIManager.setup': UnreachedStart(
+        calls=('multiprocessing.Process',),
+        gate=(
+            'ai_off_reason() first: Lucid Circuit is unavailable in the browser '
+            '(feature_flags.lucid_circuit_availability)'
+        ),
     ),
-    'glitchygames.ai_link:AiLink.start': (
-        'create_link makes no link while Lucid Circuit is off, and it is unavailable in the browser'
+    'glitchygames.ai_link:AiLink.start': UnreachedStart(
+        calls=('threading.Thread',),
+        gate=(
+            'create_link makes no link while Lucid Circuit is off, and it is unavailable in '
+            'the browser'
+        ),
     ),
-    'glitchygames.ai_link:AiLink._start_service': 'the link starts the service: no link on a page',
-    'glitchygames.audio.controller_audio:ControllerAudio.play_file': (
-        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    'glitchygames.ai_link:AiLink._start_service': UnreachedStart(
+        calls=('process.run_command',), gate='the link starts the service: no link on a page'
     ),
-    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic': (
-        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    'glitchygames.audio.controller_audio:ControllerAudio.play_file': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
     ),
-    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic_custom': (
-        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
     ),
-    'glitchygames.audio.tts:MacOSTTS.speak_to_file': (
-        "MacOSTTS.available: macOS's say program only (sys.platform 'darwin')"
+    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic_custom': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='needs miniaudio and a controller speaker; no page installs miniaudio',
     ),
-    'glitchygames.audio.voice_assistant:VoiceAssistant.stop_listening_and_respond': (
-        'a VoiceAssistant needs ControllerAudio.discover, which needs miniaudio: none on a page'
+    'glitchygames.audio.tts:MacOSTTS.speak_to_file': UnreachedStart(
+        calls=('run_command',),
+        gate="MacOSTTS.available: macOS's say program only (sys.platform 'darwin')",
     ),
-    'glitchygames.build_info:_git_output': (
-        'shutil.which finds no git program on a page (only an environment gate)'
+    'glitchygames.audio.voice_assistant:VoiceAssistant.stop_listening_and_respond': UnreachedStart(
+        calls=('threading.Thread',),
+        gate=(
+            'a VoiceAssistant needs ControllerAudio.discover, which needs miniaudio: none on a page'
+        ),
     ),
-    'glitchygames.code_tree:_completed_git': 'the measure and performance tools only',
-    'glitchygames.events.voice:VoiceEventManager.start_listening': (
-        'SPEECH_RECOGNITION_AVAILABLE: no page installs speech_recognition'
+    'glitchygames.build_info:_git_output': UnreachedStart(
+        calls=('run_command',),
+        gate='shutil.which finds no git program on a page (only an environment gate)',
     ),
-    'glitchygames.machine_state:_tool_output': (
-        'a recording measurement only (--record-trace), and shutil.which finds no program on a page'
+    'glitchygames.code_tree:_completed_git': UnreachedStart(
+        calls=('run_command',), gate='the measure and performance tools only'
     ),
-    'glitchygames.process:_run_owned_child': 'the launcher itself: its callers are listed here',
-    'glitchygames.process:start_command': 'the launcher itself: its callers are listed here',
-    'glitchygames.process:_list_group': 'stopping a started child: nothing is started on a page',
-    'glitchygames.recording_metrics:published_ledger_text': 'the measure tools only',
-    'glitchygames.replay.audit:_run_replay_subprocess': (
-        '--audit only: the page passes no tool option'
+    'glitchygames.events.voice:VoiceEventManager.start_listening': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='SPEECH_RECOGNITION_AVAILABLE: no page installs speech_recognition',
     ),
-    'glitchygames.replay.rebuild:_supervise': (
-        'a replay restart: RESTARTS_AVAILABLE is False on emscripten (replay/controls.py)'
+    'glitchygames.machine_state:_tool_output': UnreachedStart(
+        calls=('run_command',),
+        gate=(
+            'a recording measurement only (--record-trace), and shutil.which finds no '
+            'program on a page'
+        ),
     ),
-    'glitchygames.replay.tools.cache_tools:run_each_game': 'a cache tool only',
-    'glitchygames.replay.tools.children:replay_recording_headless': 'the replay tools only',
-    'glitchygames.replay.tools.children:rebaseline_recording_headless': 'the replay tools only',
-    'glitchygames.replay.tools.children:launch_game': 'the tools only',
-    'glitchygames.replay.tools.compare:OnionSkin._start_child': (
-        '--compare-trace only: the page passes no tool option'
+    'glitchygames.process:_run_owned_child': UnreachedStart(
+        calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
-    'glitchygames.replay.tools.font_cache_tools:other_games_declared_fonts': (
-        'the font-cache tools only'
+    'glitchygames.process:start_command': UnreachedStart(
+        calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
-    'glitchygames.replay.tools.measure:git_listed_files': 'the measure tools only',
-    'glitchygames.replay.tools.measure:child_unmeasured': 'the measure tools only',
-    'glitchygames.replay.tools.verify:verify_one': 'the verify tool only',
+    'glitchygames.process:_list_group': UnreachedStart(
+        calls=('subprocess.run',), gate='stopping a started child: nothing is started on a page'
+    ),
+    'glitchygames.recording_metrics:published_ledger_text': UnreachedStart(
+        calls=('run_command',), gate='the measure tools only'
+    ),
+    'glitchygames.replay.audit:_run_replay_subprocess': UnreachedStart(
+        calls=('run_command',), gate='--audit only: the page passes no tool option'
+    ),
+    'glitchygames.replay.rebuild:_supervise': UnreachedStart(
+        calls=('run_command',),
+        gate='a replay restart: RESTARTS_AVAILABLE is False on emscripten (replay/controls.py)',
+    ),
+    'glitchygames.replay.tools.cache_tools:run_each_game': UnreachedStart(
+        calls=('run_command',), gate='a cache tool only'
+    ),
+    'glitchygames.replay.tools.children:replay_recording_headless': UnreachedStart(
+        calls=('run_command',), gate='the replay tools only'
+    ),
+    'glitchygames.replay.tools.children:rebaseline_recording_headless': UnreachedStart(
+        calls=('run_command',), gate='the replay tools only'
+    ),
+    'glitchygames.replay.tools.children:launch_game': UnreachedStart(
+        calls=('run_command',), gate='the tools only'
+    ),
+    'glitchygames.replay.tools.compare:OnionSkin._start_child': UnreachedStart(
+        calls=('start_command',), gate='--compare-trace only: the page passes no tool option'
+    ),
+    'glitchygames.replay.tools.font_cache_tools:other_games_declared_fonts': UnreachedStart(
+        calls=('run_command',), gate='the font-cache tools only'
+    ),
+    'glitchygames.replay.tools.measure:git_listed_files': UnreachedStart(
+        calls=('run_command',), gate='the measure tools only'
+    ),
+    'glitchygames.replay.tools.measure:child_unmeasured': UnreachedStart(
+        calls=('run_command',), gate='the measure tools only'
+    ),
+    'glitchygames.replay.tools.verify:verify_one': UnreachedStart(
+        calls=('run_command',), gate='the verify tool only'
+    ),
 }
 
 
@@ -1240,6 +1302,24 @@ def browser_start_sites(*, closure: dict[str, ReachedModule]) -> dict[str, list[
     return sites
 
 
+def start_audit_differences(
+    *, sites: dict[str, list[StartSite]], audit: dict[str, UnreachedStart]
+) -> list[str]:
+    """Compare the starts found, function by function, with an audit's.
+
+    Returns:
+        One line per function whose starts differ from its row (unlisted, stale, or another
+        list of calls), sorted.
+    """
+    found = {key: tuple(site.call for site in key_sites) for key, key_sites in sites.items()}
+    listed = {key: row.calls for key, row in audit.items()}
+    return sorted(
+        f'{key}: listed {listed.get(key, ())}, found {found.get(key, ())}'
+        for key in set(found) | set(listed)
+        if found.get(key, ()) != listed.get(key, ())
+    )
+
+
 @functools.cache
 def browser_closure() -> dict[str, ReachedModule]:
     """Return what loads on a page, from every browser entry point (computed once).
@@ -1271,8 +1351,21 @@ class TestBrowserCodePaths:
         """
         closure = browser_closure()
 
-        assert len(closure) > len(browser_entry_points())
         assert desktop_only_reasons(closure=closure) == []
+
+    def test_every_entry_point_and_its_parent_packages_are_read(self):
+        """An entry point the scan cannot find fails here, never silently drops out of it.
+
+        Its parent packages are read too: Python runs every parent's ``__init__`` first.
+        """
+        entry_points = browser_entry_points()
+        loaded_first = {
+            name
+            for entry_point in entry_points
+            for name in parent_modules(module=entry_point) | {entry_point}
+        }
+
+        assert sorted(loaded_first - set(browser_closure())) == []
 
     def test_every_thread_or_process_start_on_a_browser_code_path_is_audited(self):
         """Each start in a module that loads on a page names the gate that keeps it off the page.
@@ -1282,14 +1375,35 @@ class TestBrowserCodePaths:
         """
         sites = browser_start_sites(closure=browser_closure())
 
-        unlisted = {
-            key: [f'{site.call} at line {site.line}' for site in found]
-            for key, found in sites.items()
-            if key not in BROWSER_UNREACHED_STARTS
+        assert start_audit_differences(sites=sites, audit=BROWSER_UNREACHED_STARTS) == []
+
+    def test_a_second_start_in_a_listed_function_and_a_removed_one_both_fail(self):
+        """The audit holds each function's starts, not only its name."""
+        audit = {
+            'game:Game.setup': UnreachedStart(calls=('threading.Thread',), gate='never on a page'),
+            'game:Game.save': UnreachedStart(
+                calls=('run_command', 'run_command'), gate='never on a page'
+            ),
         }
-        stale = sorted(set(BROWSER_UNREACHED_STARTS) - set(sites))
-        assert unlisted == {}
-        assert stale == []
+        source = (
+            'class Game:\n'
+            '    def setup(self):\n'
+            '        threading.Thread(target=print).start()\n'
+            '        subprocess.Popen(["true"])\n'
+            '    def save(self):\n'
+            '        run_command(command=[])\n'
+        )
+        sites: dict[str, list[StartSite]] = {}
+        for site in thread_and_process_starts(module_name='game', source=source):
+            sites.setdefault(site.key, []).append(site)
+
+        assert start_audit_differences(sites=sites, audit=audit) == [
+            "game:Game.save: listed ('run_command', 'run_command'), found ('run_command',)",
+            (
+                "game:Game.setup: listed ('threading.Thread',), found "
+                "('threading.Thread', 'subprocess.Popen')"
+            ),
+        ]
 
     def test_a_planted_desktop_import_is_found_with_its_chain(self, tmp_path):
         """A game reaching httpx2 through a relative import, two modules down, is found."""
@@ -1307,6 +1421,23 @@ class TestBrowserCodePaths:
 
         assert desktop_only_reasons(closure=closure) == [
             'planted_game.editor -> planted_game.worker -> httpx2'
+        ]
+
+    def test_an_entry_points_parent_package_is_read(self, tmp_path):
+        """A page importing ``pkg.title`` runs ``pkg/__init__.py`` first: its httpx2 is found."""
+        package = tmp_path / 'parent_game'
+        package.mkdir()
+        (package / '__init__.py').write_text('import httpx2\n')
+        (package / 'title.py').write_text('class Title: ...\n')
+
+        closure = import_closure(
+            entry_points=['parent_game.title'],
+            followed_packages=frozenset({'parent_game'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'parent_game.title -> parent_game -> httpx2'
         ]
 
     def test_an_import_that_does_not_run_as_the_module_loads_is_not_followed(self, tmp_path):
