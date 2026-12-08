@@ -42,6 +42,7 @@ from bitmappy.controllers.selection import (
 )
 from bitmappy.controllers.slider_operations import SliderOperations
 from bitmappy.controllers.visual_indicators import VisualIndicators
+from bitmappy.history.commands import ControllerModeCommand, ControllerPositionCommand
 from glitchygames import (
     clock,
     events,
@@ -298,8 +299,10 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
 
         A drag in progress ends as a release would (its pixels stay one undo step), and the
         continuous movements stop; then the slot's mode and trigger history, selection, drag
-        record and indicators go. Slots are the lowest free one, so the next occupant is often
-        another pad, which must not inherit a mode, a held trigger or a drag.
+        record, indicators and its controller steps in the undo and redo history go. Slots are
+        the lowest free one, so the next occupant is often another pad, which must not inherit
+        a mode, a held trigger, a drag or the departed pad's undo and redo (a redo of its mode
+        change switched the new pad's mode).
 
         Args:
             controller_id: The freed slot.
@@ -312,6 +315,12 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         self.editor.mode_switcher.unregister_controller(controller_id)
         self.editor.controller_selections.pop(controller_id, None)
         self.indicators.forget_slot(controller_id)
+        self.editor.undo_redo_manager.forget_editor_steps(
+            matching=lambda step: (
+                isinstance(step, (ControllerModeCommand, ControllerPositionCommand))
+                and step.controller_id == controller_id
+            )
+        )
         self.log.debug('Controller slot %s freed: its state is dropped', controller_id)
 
     # ──────────────────────────────────────────────────────────────────────

@@ -21,9 +21,11 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 - **Up to four**: mapped controllers take slots 0 to 3 in the order they appear, each the lowest
   free slot; a fifth takes none, and the log says so.
 - **A freed slot starts fresh**: when a controller is unplugged, its slot forgets everything:
-  mode, trigger positions, selection and indicators. A drag in progress ends as if A were
-  released. The next controller to take the slot, often a different one, starts in Film Strip
-  Mode.
+  mode, trigger positions, selection, indicators (its canvas marker goes from the screen in
+  that frame) and its own steps in the undo and redo history (mode changes and canvas moves),
+  so the next controller never undoes or redoes them. A drag in progress ends as if A were
+  released (its paint stays one undo step). The next controller to take the slot, often a
+  different one, starts in Film Strip Mode.
 
 ### **Controller Assignment Strategy**
 - **Assignment**: A controller holds a slot from the moment it is found, ready in Film Strip Mode

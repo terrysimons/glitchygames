@@ -1414,7 +1414,9 @@ class TestAFreedSlotStartsFresh:
                 )
             )
             assert scene.controller_handler.controller_drags[slot]['active'] is True
+            history = scene.undo_redo_manager
             undo_steps_while_dragging = editor.undo_steps()
+            editor_steps_while_dragging = len(history.undo_stack)
 
             # Both leave; the second pad comes back alone and takes the freed slot 0
             editor.unplug(instance_id=first_pad.instance_id)
@@ -1426,8 +1428,11 @@ class TestAFreedSlotStartsFresh:
             assert 0 not in scene.mode_switcher.trigger_detector.last_trigger_states
             assert 0 not in scene.controller_handler.controller_drags
             assert 0 not in scene.visual_collision_manager.indicators
-            # The drag ended as a release would: its paint is one undo step
-            assert editor.undo_steps() == undo_steps_while_dragging + 1
+            # The drag ended as a release would: its paint is one undo step; the slot's own
+            # controller steps (its mode change) left the history with it
+            editor_steps_dropped = editor_steps_while_dragging - len(history.undo_stack)
+            assert editor_steps_dropped == 1
+            assert editor.undo_steps() == undo_steps_while_dragging + 1 - editor_steps_dropped
             editor.plug_in(device_index=second_pad.device_index)
             editor.run_frame()
 
@@ -1460,6 +1465,85 @@ class TestAFreedSlotStartsFresh:
             )
 
             assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.CANVAS
+
+    def test_a_new_pad_never_redoes_the_steps_of_the_pad_that_left(self):
+        """A step the departed pad undid is not redone onto the pad that takes its slot.
+
+        The replug triage's probe: pad A enters Canvas, Ctrl+Z puts it back in Film Strip, A is
+        unplugged and pad B takes slot 0; Ctrl+Y switched B to Canvas. The owner, 2026-12-07: a
+        freed slot's undo and redo steps go with it.
+        """
+        pad = HOT_PLUG_PADS[0]
+        other_pad = dataclasses.replace(pad, device_index=1, instance_id=55)
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            scene = editor.scene
+            _assign_pad(editor, instance_id=pad.instance_id)
+            for position in (TRIGGER_FULLY_PULLED, 0):
+                editor.controller_axis(
+                    instance_id=pad.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                    value=position,
+                )
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.CANVAS
+            scene.handle_undo()
+            editor.run_frame()
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+            editor.unplug(instance_id=pad.instance_id)
+            editor.run_frame()
+            editor.plug_in_new_device(descriptor=other_pad)
+            editor.run_frame()
+            assert scene.controller_selections[0].instance_id == other_pad.instance_id
+
+            scene.handle_redo()
+            editor.run_frame()
+
+            assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
+
+    def test_a_freed_slots_steps_leave_the_history_and_its_order(self):
+        """No undo or redo step names a freed slot, and the history's order still matches it.
+
+        Each step on the editor's stack has one entry in its timeline, so dropping a step drops
+        its entry: the timeline counts as many editor entries as the stack holds steps.
+        """
+        from bitmappy.history.commands import ControllerModeCommand, ControllerPositionCommand
+        from bitmappy.history.undo_redo import EDITOR_STACK
+
+        pads = HOT_PLUG_PADS[:2]
+        with running_editor_with_devices(descriptors=list(pads)) as editor:
+            scene = editor.scene
+            history = scene.undo_redo_manager
+            for pad in pads:
+                _assign_pad(editor, instance_id=pad.instance_id)
+                for position in (TRIGGER_FULLY_PULLED, 0):
+                    editor.controller_axis(
+                        instance_id=pad.instance_id,
+                        axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
+                        value=position,
+                    )
+                advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+            editor.controller_press(
+                instance_id=pads[0].instance_id, button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT
+            )
+            scene.handle_undo()
+            editor.run_frame()
+
+            def slots_named(stack):
+                return [
+                    command.controller_id
+                    for command in stack
+                    if isinstance(command, (ControllerModeCommand, ControllerPositionCommand))
+                ]
+
+            assert 0 in slots_named(history.undo_stack) + slots_named(history.redo_stack)
+
+            editor.unplug(instance_id=pads[0].instance_id)
+            editor.run_frame()
+
+            assert 0 not in slots_named(history.undo_stack) + slots_named(history.redo_stack)
+            # The other pad's steps stay
+            assert 1 in slots_named(history.undo_stack)
+            assert history.undo_timeline.count(EDITOR_STACK) == len(history.undo_stack)
+            assert history.redo_timeline.count(EDITOR_STACK) == len(history.redo_stack)
 
     def test_a_freed_slot_loses_its_slider_indicator(self):
         """A pad that leaves in a slider mode takes its slider indicator with it."""
