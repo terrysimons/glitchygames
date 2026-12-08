@@ -1,10 +1,12 @@
 """Tests for glitchygames/fonts/catalog.py: the font catalog schema and loader."""
 
 import hashlib
+import re
 import shutil
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 import pygame
 import pygame.freetype
@@ -22,6 +24,7 @@ from glitchygames.fonts.catalog import (
     FontFile,
     GithubZipSource,
     LicenseArtifact,
+    UrlSource,
     download_bytes,
     download_url,
     engine_catalog,
@@ -192,9 +195,30 @@ CORE_FACE_SCRIPTS = {
     'russo-one-regular': {'Cyrl', 'Latn'},
     'orbitron-regular': {'Latn'},
 }
-# What pygame.freetype names each style (the font's subfamily); Vera calls its italics Oblique
-ITALIC_STYLE_WORDS = ('Italic', 'Oblique')
-BOLD_WEIGHT = 700
+# What pygame.freetype names each style (the font's subfamily): its slant words (Vera calls its
+# italics Oblique) and its weight words, each the OpenType weight class it names (the OS/2
+# usWeightClass table's names). Matched exactly: a SemiBold file under a 700 row is a problem.
+ITALIC_STYLE_WORDS = frozenset({'Italic', 'Oblique'})
+STYLE_WORD_WEIGHTS = MappingProxyType({
+    'Thin': 100,
+    'Hairline': 100,
+    'ExtraLight': 200,
+    'UltraLight': 200,
+    'Light': 300,
+    'Regular': 400,
+    'Roman': 400,
+    'Normal': 400,
+    'Book': 400,
+    'Medium': 500,
+    'SemiBold': 600,
+    'DemiBold': 600,
+    'Bold': 700,
+    'ExtraBold': 800,
+    'UltraBold': 800,
+    'Black': 900,
+    'Heavy': 900,
+})
+REGULAR_WEIGHT = 400
 
 
 def test_only_vera_has_a_bundled_source_and_every_other_face_downloads():
@@ -226,6 +250,90 @@ def test_each_core_face_is_a_full_upstream_ttf_never_a_fontsource_subset(font_id
         assert {source.kind for source in font_file.sources} <= {'github', 'github-zip', 'url'}
 
 
+# A commit, as a repository host's raw-file URL names it: the full 40-hex SHA-1, never a branch,
+# a tag or a short SHA, so the URL never changes what it serves (decision 12)
+COMMIT_PATTERN = re.compile(r'[0-9a-f]{40}')
+GITHUB_RAW_HOST = 'raw.githubusercontent.com'
+GITLAB_HOST = 'gitlab.com'
+GITLAB_RAW_MARKER = ('-', 'raw')
+
+
+def url_commit_problem(*, url: str) -> str | None:
+    """Say why a ``url`` source's URL is not a repository file pinned to a commit, if it is not.
+
+    GitHub's raw form is ``raw.githubusercontent.com/<owner>/<name>/<commit>/<path>``, GitLab's
+    ``gitlab.com/<owner>/<name>/-/raw/<commit>/<path>``.
+
+    Returns:
+        str | None: The problem, or None when the URL names a full commit SHA.
+    """
+    parts = urlsplit(url)
+    segments = parts.path.strip('/').split('/')
+    if parts.hostname == GITHUB_RAW_HOST:
+        reference = segments[2] if len(segments) > 3 else None
+    elif parts.hostname == GITLAB_HOST:
+        markers = [
+            index
+            for index in range(len(segments) - 2)
+            if tuple(segments[index : index + 2]) == GITLAB_RAW_MARKER
+        ]
+        reference = segments[markers[0] + 2] if markers and len(segments) > markers[0] + 3 else None
+    else:
+        return f'{url}: not a GitHub or GitLab raw file URL'
+    if reference is None or COMMIT_PATTERN.fullmatch(reference) is None:
+        return f'{url}: names {reference!r}, not a full commit SHA'
+    return None
+
+
+@pytest.mark.parametrize('font_id', CORE_FACE_IDS)
+def test_each_core_url_source_is_pinned_to_a_commit(font_id: str):
+    """Decision 12: a ``url`` source is a repository file at a commit, never a branch or a tag."""
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+    urls = [
+        source.url
+        for font_file in entry.files
+        for source in font_file.sources
+        if isinstance(source, UrlSource)
+    ]
+
+    assert [problem for url in urls if (problem := url_commit_problem(url=url))] == []
+
+
+PINNED_COMMIT = '1179807583d55291a13604e30b6affd988d08bb4'
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        f'https://raw.githubusercontent.com/google/fonts/{PINNED_COMMIT}/ofl/a/A.ttf',
+        f'https://gitlab.com/owner/name/-/raw/{PINNED_COMMIT}/source/A.ttf',
+    ],
+)
+def test_a_url_at_a_full_commit_has_no_commit_problem(url: str):
+    """GitHub's and GitLab's raw forms at a full commit pass."""
+    assert url_commit_problem(url=url) is None
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        # A branch, a tag, a short SHA, an upper-case SHA: each may serve other bytes tomorrow
+        'https://raw.githubusercontent.com/google/fonts/main/ofl/a/A.ttf',
+        'https://raw.githubusercontent.com/JetBrains/JetBrainsMono/v2.304/fonts/ttf/A.ttf',
+        'https://raw.githubusercontent.com/google/fonts/1179807/ofl/a/A.ttf',
+        f'https://raw.githubusercontent.com/google/fonts/{PINNED_COMMIT.upper()}/ofl/a/A.ttf',
+        'https://gitlab.com/owner/name/-/raw/main/source/A.ttf',
+        # No reference at all, and a host that is not a repository's raw files
+        f'https://raw.githubusercontent.com/google/fonts/{PINNED_COMMIT}',
+        f'https://gitlab.com/owner/name/blob/{PINNED_COMMIT}/A.ttf',
+        f'https://example.com/{PINNED_COMMIT}/A.ttf',
+    ],
+)
+def test_a_url_at_a_branch_a_tag_or_an_unknown_host_is_a_commit_problem(url: str):
+    """Planted defects: the invariant above fails on each."""
+    assert url_commit_problem(url=url) is not None
+
+
 @pytest.mark.parametrize('font_id', CORE_FACE_IDS)
 def test_each_core_face_declares_the_scripts_it_covered_when_bundled(font_id: str):
     """No core face lost a script in the move to downloads (an uncut file covers them all)."""
@@ -251,22 +359,43 @@ def test_each_filled_core_face_equals_its_pin_and_covers_its_scripts(font_id: st
     assert covered_scripts(font_path=cached_path) == entry.scripts
 
 
-def style_problem(*, entry: FontEntry, font_path: Path) -> str | None:
-    """Compare a font file's own style (its subfamily, as pygame.freetype reads it) with its row.
+def style_name_problem(*, entry: FontEntry, style: str) -> str | None:
+    """Compare a style name (a font's subfamily) with its row's weight and italic flag, exactly.
+
+    Each word is a slant word or a weight word (``STYLE_WORD_WEIGHTS``); no weight word means
+    Regular (``Italic`` alone is the regular italic). A word of neither kind is a problem too:
+    never a guess.
 
     Returns:
-        str | None: What disagrees, or None when italic and bold both match.
+        str | None: What disagrees, or None when the weight and the slant both match.
     """
-    pygame.freetype.init()
-    style = str(pygame.freetype.Font(str(font_path)).style_name)
-    italic = any(word in style for word in ITALIC_STYLE_WORDS)
-    bold = 'Bold' in style
-    if italic != entry.italic or bold != (entry.weight >= BOLD_WEIGHT):
+    words = style.split()
+    unknown = [
+        word for word in words if word not in ITALIC_STYLE_WORDS and word not in STYLE_WORD_WEIGHTS
+    ]
+    if unknown:
+        return f'{entry.id}: the file is {style!r}, with words naming no weight or slant {unknown}'
+    weights = {STYLE_WORD_WEIGHTS[word] for word in words if word in STYLE_WORD_WEIGHTS}
+    weight = weights.pop() if len(weights) == 1 else REGULAR_WEIGHT if not weights else None
+    italic = any(word in ITALIC_STYLE_WORDS for word in words)
+    if weight != entry.weight or italic != entry.italic:
         return (
             f'{entry.id}: the file is {style!r}, the catalog says weight {entry.weight}, '
             f'italic {entry.italic}'
         )
     return None
+
+
+def style_problem(*, entry: FontEntry, font_path: Path) -> str | None:
+    """Compare a font file's own style (its subfamily, as pygame.freetype reads it) with its row.
+
+    Returns:
+        str | None: What disagrees, or None when the weight and the slant both match.
+    """
+    pygame.freetype.init()
+    return style_name_problem(
+        entry=entry, style=str(pygame.freetype.Font(str(font_path)).style_name)
+    )
 
 
 @pytest.mark.parametrize('font_id', CORE_FACE_IDS)
@@ -301,6 +430,54 @@ def test_an_oblique_file_under_an_upright_row_is_a_style_problem():
 
     assert problem is not None
     assert 'Oblique' in problem
+
+
+# A row's slant, as the parametrized style tests name it
+ITALIC = 'italic'
+UPRIGHT = 'upright'
+
+
+@pytest.mark.parametrize(
+    ('style', 'weight', 'slant'),
+    [
+        # A near weight is not the weight: SemiBold and ExtraBold are not Bold
+        ('SemiBold', 700, UPRIGHT),
+        ('ExtraBold', 700, UPRIGHT),
+        ('Bold', 600, UPRIGHT),
+        ('Medium', 400, UPRIGHT),
+        # The slant must match both ways
+        ('Bold Italic', 700, UPRIGHT),
+        ('Regular', 400, ITALIC),
+        # Two weights, or a word naming neither weight nor slant, is never guessed
+        ('Bold Light', 700, UPRIGHT),
+        ('Condensed Bold', 700, UPRIGHT),
+    ],
+)
+def test_a_style_name_off_its_row_is_a_style_problem(style: str, weight: int, slant: str):
+    """Planted defects: exact matching, never 'Bold' somewhere in the name."""
+    entry = required(engine_catalog().entry(font_id='vera'), what='vera')
+    row = entry.model_copy(update={'weight': weight, 'italic': slant == ITALIC})
+
+    assert style_name_problem(entry=row, style=style) is not None
+
+
+@pytest.mark.parametrize(
+    ('style', 'weight', 'slant'),
+    [
+        ('Regular', 400, UPRIGHT),
+        ('Roman', 400, UPRIGHT),
+        ('Italic', 400, ITALIC),
+        ('Bold Oblique', 700, ITALIC),
+        ('SemiBold', 600, UPRIGHT),
+        ('Black Italic', 900, ITALIC),
+    ],
+)
+def test_a_style_name_on_its_row_is_no_problem(style: str, weight: int, slant: str):
+    """Each weight word names its weight exactly, with or without a slant."""
+    entry = required(engine_catalog().entry(font_id='vera'), what='vera')
+    row = entry.model_copy(update={'weight': weight, 'italic': slant == ITALIC})
+
+    assert style_name_problem(entry=row, style=style) is None
 
 
 def test_entry_lookup_ignores_case():
@@ -534,12 +711,49 @@ def test_url_download_url_is_the_source_url_itself(tmp_path: Path):
 
 @pytest.mark.parametrize(
     'url',
-    ['http://example.com/A.ttf', 'ftp://example.com/A.ttf', 'fonts/A.ttf', 'https://'],
+    [
+        'http://example.com/A.ttf',
+        'ftp://example.com/A.ttf',
+        'fonts/A.ttf',
+        'https://',
+        'https://example.com',
+        'https://example.com/',
+        'https:///fonts/A.ttf',
+        'https://exa mple.com/fonts/A.ttf',
+        'https://example.com/fonts/A B.ttf',
+    ],
 )
 def test_a_url_source_that_is_not_an_https_url_is_refused(tmp_path: Path, url: str):
     """Planted defects: a ``url`` source must name an https URL with a host and a path."""
-    with pytest.raises(ValidationError, match='not an https URL'):
+    with pytest.raises(ValidationError, match='not an https URL with a host and a path'):
         _source_catalog(tmp_path=tmp_path, source_lines=f'kind = "url"\nurl = "{url}"')
+
+
+@pytest.mark.parametrize(
+    ('url', 'part'),
+    [
+        ('https://user@example.com/fonts/A.ttf', 'user info'),
+        ('https://user:secret@example.com/fonts/A.ttf', 'user info'),
+        ('https://example.com/fonts/A.ttf?raw=true', 'a query'),
+        ('https://example.com/fonts/A.ttf?', 'a query'),
+        ('https://example.com/fonts/A.ttf#top', 'a fragment'),
+        ('https://example.com/fonts/A.ttf#', 'a fragment'),
+    ],
+)
+def test_a_url_source_with_user_info_a_query_or_a_fragment_is_refused(
+    tmp_path: Path, url: str, part: str
+):
+    """A pinned file's URL is a host and a path only: no secret to log, nothing to vary."""
+    with pytest.raises(ValidationError, match=f'has {part}'):
+        _source_catalog(tmp_path=tmp_path, source_lines=f'kind = "url"\nurl = "{url}"')
+
+
+def test_a_url_source_with_a_percent_encoded_path_is_accepted(tmp_path: Path):
+    """Orbitron's file name is percent-encoded (``Orbitron%5Bwght%5D.ttf``): kept as written."""
+    url = 'https://raw.githubusercontent.com/owner/name/0123456789abcdef/A%5Bwght%5D.ttf'
+    file = _source_catalog(tmp_path=tmp_path, source_lines=f'kind = "url"\nurl = "{url}"')
+
+    assert download_url(source=file.sources[0], file_format=file.format) == url
 
 
 def test_download_url_refuses_a_bundled_source(tmp_path: Path):
@@ -1442,6 +1656,26 @@ NOTO_SCRIPT_FACE_IDS = frozenset({
     'noto-sans-thai-regular',
 })
 MINIMUM_DESCRIPTION_LENGTH = 30
+
+
+# The Noto script faces (NOTO_SCRIPT_FACE_IDS) are no core face (the fill does not make
+# them ready), but the tests keep their pinned files as fixtures (tests/fonts/fixtures/<family>/),
+# so their styles are checked too
+FONT_FIXTURES_FOLDER = Path(__file__).parent / 'fixtures'
+
+
+@pytest.mark.parametrize('font_id', sorted(NOTO_SCRIPT_FACE_IDS))
+def test_each_noto_script_face_is_the_style_its_entry_says(font_id: str):
+    """Its fixture is its pinned file, byte for byte, and that file is the style its row says."""
+    entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
+    pinned = entry.files[0].sha256
+    (fixture,) = [
+        path
+        for path in sorted(FONT_FIXTURES_FOLDER.glob('*/*.ttf'))
+        if hashlib.sha256(path.read_bytes()).hexdigest() == pinned
+    ]
+
+    assert style_problem(entry=entry, font_path=fixture) is None
 
 
 @pytest.mark.parametrize('font_id', sorted(NOTO_SCRIPT_FACE_IDS))

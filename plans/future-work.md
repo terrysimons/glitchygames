@@ -2915,6 +2915,22 @@ host-lookup threads go without waiting (session rule 8), but a thread still bloc
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
 
+**To do (found in sub-plan 3's Task 16 review, M3): prune the font cache of superseded pins.**
+A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
+Task 16 (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves
+what the folder holds, so every re-pin adds files nothing removes, and players' platform caches do
+the same. Lookups go by hash and `font-cache-verify` lists them as "in no catalog", so nothing
+breaks; it is only growth. Not built in Task 16, because the safe rule needs decisions:
+
+- A prune by "no catalog pins it" would delete files a recording pins (a golden recorded with an
+  older pin of a game's face, which the fill makes ready on purpose: rule 3); the files to keep
+  are what the whole-project fill was asked for (catalog pins plus recorded pins).
+- The no-game fill runs each project game as its own process (`--font-cache-fill`), so the
+  parent does not know the games' requests; it would need each game to report them (as
+  `--declared-fonts` reports ids) before anything is removed.
+- The platform cache is shared by every game on a machine, so a prune must be an explicit flag
+  (`font-cache-fill --prune`, say), passed by `nox -s font-cache` and never the default.
+
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 

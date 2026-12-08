@@ -30,6 +30,10 @@ commit-pinned `url` source, a file of the family's own repository at a commit (J
 its v2.304 tag; Noto Sans and Noto Sans Mono from the Noto project's built fonts,
 notofonts.github.io; Monogram from its author's GitLab repository), or of google/fonts at a commit
 for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face.
+Noto Sans, Noto Sans Mono and JetBrains Mono do have releases, but each is one zip far larger
+than the face (117 MB, 32 MB and 5.6 MB for faces of 0.8 MB, 0.6 MB and 0.3 MB), so their
+faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
+(JetBrains Mono's at its release tag's commit, the Noto faces' from notofonts.github.io).
 Their license texts and notices stay committed under `src/glitchygames/fonts/licenses/<family>/`.
 
 | Kind | Face (ids) | Scripts | License |
@@ -483,7 +487,8 @@ and the font's path inside it; its `asset_sha256` and `asset_bytes` are measured
 so it needs `--fetch`) and `--url URL` (an https URL that is the font file itself: for a face no
 release carries, a file of the family's repository at a commit,
 `https://raw.githubusercontent.com/<owner>/<name>/<commit>/<path>`, so the URL never changes what
-it serves). `--format` names the downloaded file's format (default: a release asset's, member's or
+it serves; the catalog refuses a URL with user info, a query or a fragment, and a test holds every
+core face's URL to a full 40-character commit SHA, never a branch or a tag). `--format` names the downloaded file's format (default: a release asset's, member's or
 URL's suffix, else `ttf`).
 
 **License artifacts.** `add` gathers what the license requires (`LICENSE_REQUIREMENTS`) and refuses
@@ -505,8 +510,8 @@ already there with other bytes is refused, never overwritten. `--shown-to-player
 artifacts (copyright, attribution) as shown to players.
 
 Git keeps every pinned license text and notice byte for byte: `.gitattributes` marks them `-text`
-(the engine's `core/`, `bitstream_vera/` and `probe/` texts, the test fixtures', and any
-`fonts/licenses/` folder), so no checkout rewrites their line ends and changes their hashes.
+(the engine's `bitstream_vera/` and `probe/` texts, the test fixtures', and any
+`fonts/licenses/` folder, where the core faces' texts are), so no checkout rewrites their line ends and changes their hashes.
 `tests/test_pinned_font_licenses_attributes.py` fails on a pinned path left unmarked, and on a
 pinned file whose bytes in git are not the pinned ones. A license beside a catalog in a new place
 needs its pattern there.
@@ -516,8 +521,9 @@ plain text, which the download prompt shows. The designer is the people the font
 record names (name table ID 9), never the copyright holder; a file without one (Vera, Fontsource's
 subsets) needs `--designer`, the people its README names, which also overrides the record. The
 copyright holder, shown to players beside the designer, is read from the family's pinned
-`copyright` artifact, never copied into the catalog; every engine family has one (Monogram's,
-CC0 needing none, is its name-table line, `core/monogram/COPYRIGHT.txt`).
+`copyright` artifact, never copied into the catalog; every engine family has one (each core
+family's is its font's name-table line, `licenses/<family>/COPYRIGHT.txt`, Monogram's too, CC0
+needing none).
 `--description` is required, written for a player deciding whether to
 download the face: its look, its character and what it suits. `describe` sets both on existing
 entries from a TOML file of `[faces.<id>]` tables (each a `description` and, optionally, a

@@ -53,7 +53,6 @@ from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
-    store_fetched,
 )
 from glitchygames.fonts.font_manager import font_file_of, render_line
 from glitchygames.fonts.resolver import (
@@ -83,7 +82,7 @@ from glitchygames.scenes import SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
-from tests.fonts.catalog_checks import filled_engine_face_path
+from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
@@ -853,17 +852,6 @@ def empty_font_cache(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mocker) ->
     return root
 
 
-def _keep_engine_faces(*, root: Path, font_ids: tuple[str, ...]) -> None:
-    """Store engine faces in the cache, as an earlier launch's downloads would have.
-
-    The core faces ship no file (only Vera ships): their bytes come from the filled font cache.
-    """
-    for font_id in font_ids:
-        entry = required(engine_catalog().entry(font_id=font_id), what=font_id)
-        content = filled_engine_face_path(font_id=font_id).read_bytes()
-        store_fetched(root=root, entry=entry, file=entry.files[0], content=content)
-
-
 def _hosts_serving(*, content: bytes | None, mocker) -> FontHosts:
     """Every download session's client talks to doubles serving Tiny5's file (None: nothing).
 
@@ -984,7 +972,7 @@ class TestTheEngineDownloadsTheGamesFace:
         Press Start 2P downloads on demand like Tiny5 (only Vera ships): here an earlier launch
         left it in the cache.
         """
-        _keep_engine_faces(root=empty_font_cache, font_ids=(PRESS_START_ID,))
+        store_filled_engine_faces(root=empty_font_cache, font_ids=(PRESS_START_ID,))
         hosts = _hosts_serving(content=pinned_tiny5 if case.served else None, mocker=mocker)
 
         supervisor = _start_the_title_screen(
@@ -1041,7 +1029,7 @@ class TestTheFontCacheFill:
         self, empty_font_cache, pinned_tiny5, game, capsys
     ):
         # The core faces an earlier fill downloaded (their hosts are not these doubles)
-        _keep_engine_faces(root=empty_font_cache, font_ids=CORE_FACE_IDS)
+        store_filled_engine_faces(root=empty_font_cache, font_ids=CORE_FACE_IDS)
         hosts = FontHosts()
         hosts.serve_jsdelivr(url=_tiny5_url(), content=pinned_tiny5)
 

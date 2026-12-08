@@ -47,7 +47,7 @@ from glitchygames.fonts.font_cache import (
 )
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.fonts.resolver import PYGAME_DEFAULT_FACE_ID, FontRecord, missing_fonts
-from tests.fonts.catalog_checks import filled_engine_face_path
+from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera, fixture_catalog
 
 if TYPE_CHECKING:
@@ -205,15 +205,13 @@ class Catalogs:
         Returns:
             Path: The cached file.
         """
+        if self.real_engine.entry(font_id=font_id) is not None:
+            (stored,) = store_filled_engine_faces(root=self.cache_root, font_ids=(font_id,))
+            return stored
         entry = self.engine.entry(font_id=font_id)
         assert entry is not None
-        content = (
-            VERA_FILE.read_bytes()
-            if self.real_engine.entry(font_id=font_id) is None
-            else filled_engine_face_path(font_id=font_id).read_bytes()
-        )
         return store_fetched(
-            root=self.cache_root, entry=entry, file=entry.files[0], content=content
+            root=self.cache_root, entry=entry, file=entry.files[0], content=VERA_FILE.read_bytes()
         )
 
     def cache_game_face(self, *, font_id: str) -> Path:

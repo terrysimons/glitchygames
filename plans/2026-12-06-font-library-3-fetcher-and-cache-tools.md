@@ -87,8 +87,12 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    like any other (Task 16); the tests read them from the font cache CI fills (decision 14).
    Offline before a first download, text falls back to Vera (master decision 10). Each core face
    is the full, uncut upstream file, pinned by hash: a GitHub release where the family has one,
-   otherwise a commit-pinned `url` source; never a Fontsource subset, so no core face loses a
-   script and a Reserved Font Name face stays unmodified (the owner, 2026-12-08).
+   otherwise a commit-pinned `url` source (a full commit SHA in its path, never a branch or a
+   tag); never a Fontsource subset, so no core face loses a script and a Reserved Font Name face
+   stays unmodified (the owner, 2026-12-08). Named exception, proposed 2026-12-08 and waiting
+   for the owner: a family whose release is one zip far larger than its faces takes the same
+   file, byte for byte the release's member, from a commit-pinned `url` (Task 16 names the three
+   families and their sizes).
 13. **A thread is allowed on the desktop, never in the browser** ("We can't use threads *in* the
    browser, but if it's for something not in the browser, it's ok"): on the desktop the host-name
    lookup runs on asyncio's executor thread (the system lookup blocks); it touches no game state
@@ -765,6 +769,35 @@ one, otherwise a commit-pinned `url` source (the kind is pulled forward from sub
 task); no Fontsource subsets; license texts are each family's own, with its copyright lines. TTF
 only here; WOFF2 waits for Task 17.
 
+Sources as built, and two records the owner's rule did not settle:
+
+- **Named exception (proposed 2026-12-08, waiting for the owner): a release far larger than the
+  face.** Three families have a GitHub release, but each release's only asset is one zip, which
+  a `github-zip` source downloads in full for each face on every fill and every player's first
+  launch. Measured (GitHub's releases API, 2026-12-08):
+
+  | Family (faces) | Release asset | Face files |
+  | --- | --- | --- |
+  | Noto Sans (Regular, Bold), notofonts/latin-greek-cyrillic `NotoSans-v2.015` | `NotoSans-v2.015.zip`, 117,491,253 B | 825,628 and 838,072 B |
+  | Noto Sans Mono (Regular), `NotoSansMono-v2.014` | `NotoSansMono-v2.014.zip`, 31,592,998 B | 596,428 B |
+  | JetBrains Mono (Regular, Bold), JetBrains/JetBrainsMono `v2.304` | `JetBrainsMono-2.304.zip`, 5,622,857 B | 273,900 and 277,828 B |
+
+  Each face instead has a `url` source at a commit serving the same file, byte for byte the
+  release zip's member (checked by hashing the members): JetBrains Mono's at the `v2.304` tag's
+  commit (`cd5227bd…`), the Noto faces' from the Noto project's built fonts
+  (notofonts/notofonts.github.io at `265bd139…`; Noto Sans from `full/`, the build with
+  Devanagari, which the hinted one lacks). If the owner declines, the five faces move to
+  `github-zip` sources of those releases.
+- **Orbitron from google/fonts.** Its own repository (theleagueof/orbitron) has no release and no
+  static Regular of the current version, so Orbitron is google/fonts' file at the commit Press
+  Start 2P and Russo One use (`1179807583…`, `ofl/orbitron/Orbitron[wght].ttf`, the variable
+  font, whose default instance is Regular and draws exactly as the old bundled file did). The
+  Ledger's ruling named google/fonts for Press Start 2P and Russo One only; Orbitron's is the
+  implementer's choice, for the same reason.
+- Bungee is its own release (`djrrb/Bungee` `v2.001`, a 1.16 MB zip); the four families with no
+  release (Atkinson Hyperlegible Next, Lexend, Pixelify Sans, Silkscreen) and Monogram (its
+  author's GitLab repository) are `url` sources at commits.
+
 **Files:**
 - Modify: `src/glitchygames/fonts/catalog.py` (`UrlSource(kind: Literal['url'], url: str)`, an
   https URL with a host and a path, joined to `FontSource`; `download_url` gives the URL itself),
@@ -785,7 +818,11 @@ only here; WOFF2 waits for Task 17.
 
 **Interfaces:**
 - Produces: `UrlSource` (frozen, `extra='forbid'`), verified by hash and size like every source
-  (the fetcher, the session, the fill and `nox -s font-sources` reach it through `download_url`).
+  (the fetcher, the session, the fill and `nox -s font-sources` reach it through `download_url`);
+  its URL is parsed by `urllib.parse.urlsplit` and refused unless https with a host and a path,
+  and refused with user info, a query or a fragment. Every core face's `url` source names a full
+  40-hex commit (GitHub's `raw.githubusercontent.com/<owner>/<name>/<commit>/` or GitLab's
+  `-/raw/<commit>/`), never a branch or a tag (a test invariant).
 - The engine catalog's core entries have remote sources only (never `fontsource`) and declare the
   scripts they declared when bundled; `CORE_FACE_FOR_ROLE` ids resolve when cached (Task 10); Vera
   is the only face with a `bundled` source. The probe's two specimen files (`fonts/probe/`) stay

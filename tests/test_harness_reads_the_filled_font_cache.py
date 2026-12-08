@@ -39,7 +39,7 @@ from tests.filled_font_cache import (
     font_cache_environment,
     require_filled_font_cache,
 )
-from tests.fonts.catalog_checks import filled_engine_face_path
+from tests.fonts.catalog_checks import store_filled_engine_faces
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -59,11 +59,7 @@ def filled_folder(*, folder: Path) -> Path:
     Returns:
         The filled folder.
     """
-    engine = engine_catalog()
-    for font_id in CORE_FACE_IDS:
-        entry = required(engine.entry(font_id=font_id), what=font_id)
-        content = filled_engine_face_path(font_id=font_id).read_bytes()
-        store_fetched(root=folder, entry=entry, file=entry.files[0], content=content)
+    store_filled_engine_faces(root=folder, font_ids=CORE_FACE_IDS)
     return folder
 
 
@@ -115,10 +111,8 @@ def test_a_downloaded_face_resolves_from_the_filled_folder_with_no_connection(
     Downloads are ``never``: no client can connect. The folder here is the test's own, holding
     the face's bytes from the filled cache.
     """
-    entry = required(engine_catalog().entry(font_id=CORE_FACE), what=CORE_FACE)
     folder = tmp_path / 'font-cache'
-    content = filled_engine_face_path(font_id=CORE_FACE).read_bytes()
-    store_fetched(root=folder, entry=entry, file=entry.files[0], content=content)
+    store_filled_engine_faces(root=folder, font_ids=(CORE_FACE,))
     for name, value in font_cache_environment(folder=folder).items():
         monkeypatch.setenv(name, value)
 

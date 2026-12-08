@@ -39,6 +39,7 @@ import tomllib
 import unicodedata
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Final, Literal
+from urllib.parse import urlsplit
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
@@ -205,18 +206,37 @@ class UrlSource(BaseModel):
 
     @model_validator(mode='after')
     def _url_is_https(self) -> UrlSource:
-        """Reject a URL that is not https or names no host and path.
+        """Reject a URL that is not https with a host and a path, or carries anything more.
+
+        Parsed by ``urllib.parse.urlsplit``. A pinned file's URL is a host and a path only: user
+        info would put a secret in the catalog (and in every log line naming the URL), and a
+        query or fragment is something a server may vary. White space anywhere is refused (a
+        URL percent-encodes it, as Orbitron's ``%5Bwght%5D`` is).
 
         Returns:
             UrlSource: The source, unchanged.
 
         Raises:
-            ValueError: If the URL is not an https URL with a host and a path.
+            ValueError: If the URL is not an https URL with a host and a path, or has user info,
+                a query or a fragment.
         """
-        host, _separator, path = self.url.removeprefix(HTTPS_PREFIX).partition('/')
-        if not self.url.startswith(HTTPS_PREFIX) or not host or not path:
+        parts = urlsplit(self.url)
+        if (
+            parts.scheme != 'https'
+            or not parts.hostname
+            or not parts.path.strip('/')
+            or any(character.isspace() for character in self.url)
+        ):
             message = f'url source {self.url!r} is not an https URL with a host and a path'
             raise ValueError(message)
+        for part, present in (
+            ('user info', '@' in parts.netloc),
+            ('a query', '?' in self.url),
+            ('a fragment', '#' in self.url),
+        ):
+            if present:
+                message = f'url source {self.url!r} has {part}: give the host and path only'
+                raise ValueError(message)
         return self
 
 
