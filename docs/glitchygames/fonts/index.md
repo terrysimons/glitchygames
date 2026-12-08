@@ -274,8 +274,9 @@ class MyGameScene(Scene):
 ```
 
 `None`, the default, keeps the class's own top-level package, so a game in one package needs
-nothing. The named package is checked at start (`resolver.declared_font_ids`): one that cannot be
-imported, that holds no `fonts/catalog.toml`, or that is the engine's own (its catalog is never a
+nothing. The named package is checked at start (`resolver.declared_font_ids`): a name that is not
+one identifier (a dotted module name such as `my_game_core.fonts`), a package that cannot be
+imported, one that holds no `fonts/catalog.toml`, or the engine's own (its catalog is never a
 game's) stops the start with `GameFontCatalogError`, naming the class and the package. The
 package is also what scopes the game's resolved fonts and font cache keys, so two games keep
 apart as long as each names its own.

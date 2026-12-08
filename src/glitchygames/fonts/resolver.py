@@ -129,8 +129,9 @@ SHORT_SHA256_DIGITS: Final[int] = 16
 class GameFontCatalogError(ValueError):
     """A game's ``FONT_CATALOG_PACKAGE`` names a package whose font catalog cannot be read.
 
-    Raised at start (``declared_font_ids``): the package cannot be imported, holds no
-    ``fonts/catalog.toml``, or is the engine's own (whose catalog is never a game's).
+    Raised at start (``declared_font_ids``): the name is not one identifier (a dotted module
+    name, say), or the package cannot be imported, holds no ``fonts/catalog.toml``, or is the
+    engine's own (whose catalog is never a game's).
     """
 
 
@@ -913,13 +914,19 @@ def _check_named_catalog_package(*, game_class: type[Scene]) -> None:
     """Refuse a ``FONT_CATALOG_PACKAGE`` whose catalog cannot be read, naming the class.
 
     Raises:
-        GameFontCatalogError: The package is the engine's, cannot be imported, or has no
-            ``fonts/catalog.toml``.
+        GameFontCatalogError: The name is not a top-level package name (not one identifier),
+            or the package is the engine's, cannot be imported, or has no ``fonts/catalog.toml``.
     """
     named = game_class.FONT_CATALOG_PACKAGE
     if named is None:
         return
     where = f'{game_class.__name__}.FONT_CATALOG_PACKAGE names {named!r}'
+    if not named.isidentifier():
+        message = (
+            f'{where}: not a top-level package name (one identifier, no dots: the package '
+            f"whose {GAME_FONT_CATALOG} is the game's)"
+        )
+        raise GameFontCatalogError(message)
     if named == ENGINE_PACKAGE:
         message = f"{where}: the engine's own package, whose catalog is never a game's"
         raise GameFontCatalogError(message)

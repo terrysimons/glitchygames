@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import itertools
 import logging
+import re
 import shutil
 import sys
 import types
@@ -1105,6 +1106,32 @@ def test_a_named_package_without_a_catalog_is_refused(game_package: str, tmp_pat
     game_class.FONT_CATALOG_PACKAGE = game_package
 
     with pytest.raises(GameFontCatalogError, match=rf'{game_package}.*no fonts/catalog\.toml'):
+        declared_font_ids(game_class=game_class, font_name_option=None)
+
+
+@pytest.mark.parametrize(
+    'named',
+    [
+        # A module of a package: its folder is not a game's top-level package
+        'glitchygames.fonts',
+        # A dotted name whose first part does not exist (find_spec would raise on its own)
+        'nope.sub',
+        '',
+        'not a name',
+    ],
+)
+def test_a_catalog_package_that_is_not_a_top_level_package_name_is_refused(named: str):
+    """Only a dot-free identifier names a top-level package; anything else is refused clearly."""
+    game_class = _scene_class(module='some_launcher_package.title')
+    game_class.FONT_CATALOG_PACKAGE = named
+
+    with pytest.raises(
+        GameFontCatalogError,
+        match=(
+            rf'StandInScene\.FONT_CATALOG_PACKAGE names {re.escape(repr(named))}: '
+            r'not a top-level'
+        ),
+    ):
         declared_font_ids(game_class=game_class, font_name_option=None)
 
 
