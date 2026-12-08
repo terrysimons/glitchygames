@@ -31,6 +31,7 @@ from glitchygames.events import (
     MouseButtonEvent,
     TextInputEvent,
 )
+from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.opacity import shown_rgb_bytes
 from glitchygames.scenes import Scene
@@ -1479,6 +1480,19 @@ class TestConfirmationDialogScene:
         )
         assert _text_pixel_count(screen, text_area) > 0
 
+    def test_the_texts_follow_font_size(self, previous_scene, mocker):
+        """The title, message and labels are sized from --font-size, as every engine font is."""
+        small = _confirmation_dialog(previous_scene)[0].panel
+        mocker.patch.dict(FontManager.OPTIONS, {'font_size': 28})
+
+        large = _confirmation_dialog(previous_scene)[0].panel
+
+        assert large.rect.width > small.rect.width
+        assert large.rect.height > small.rect.height
+        assert _text_pixel_count(large.image, large.image.get_rect()) > _text_pixel_count(
+            small.image, small.image.get_rect()
+        )
+
     def test_the_buttons_sit_in_one_row_without_overlapping(self, previous_scene):
         """Each button is wide enough for its label and they do not overlap."""
         dialog, _ = _confirmation_dialog(previous_scene)
@@ -1725,6 +1739,120 @@ class TestConfirmationDialogInTheFrameLoop:
             assert game.setups == 1
             assert game.cleanups == 0
             assert manager.quit_requested is False
+
+
+# Every dialog scene shown over another, built over a scene, with how it is cancelled
+DIALOG_KINDS_AND_THEIR_CANCEL = {
+    'input': (
+        lambda previous: InputConfirmationDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'save': (
+        lambda previous: SaveDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'load': (
+        lambda previous: LoadDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'new canvas': (
+        lambda previous: NewCanvasDialogScene(previous_scene=previous),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0)), None),
+    ),
+    'delete animation': (
+        lambda previous: DeleteAnimationDialogScene(
+            previous_scene=previous, animation_name='idle', on_confirm_callback=lambda: None
+        ),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0))),
+    ),
+    'delete frame': (
+        lambda previous: DeleteFrameDialogScene(
+            previous_scene=previous,
+            animation_name='idle',
+            frame_index=0,
+            on_confirm_callback=lambda: None,
+        ),
+        lambda dialog: dialog.on_cancel_event(_mouse_up((0, 0))),
+    ),
+    'confirmation': (
+        lambda previous: ConfirmationDialogScene(
+            previous_scene=previous,
+            title='Sure?',
+            message='',
+            choices=[
+                ConfirmationChoice(label='Yes', on_choose=lambda: None),
+                ConfirmationChoice(label='No', on_choose=lambda: None),
+            ],
+            cancel_choice=1,
+        ),
+        lambda dialog: dialog.choose(index=dialog.cancel_choice),
+    ),
+}
+
+
+class TestADialogLeavesTheSceneBelowAsItWas:
+    """Opening and cancelling any dialog leaves the scene below as it was (bugs/2026-12-07).
+
+    A dialog that did not pause the scene below cleaned it up and ran its setup() again on the
+    way back: Bitmappy's setup() reopens its --file, so the drawing was replaced.
+    """
+
+    @pytest.mark.parametrize('kind', DIALOG_KINDS_AND_THEIR_CANCEL)
+    def test_every_dialog_scene_pauses_the_scene_below(self, kind, previous_scene):
+        """Every dialog scene class in ui/dialogs.py pauses the scene it is shown over."""
+        make_dialog, _ = DIALOG_KINDS_AND_THEIR_CANCEL[kind]
+
+        assert make_dialog(previous_scene).PAUSES_PREVIOUS_SCENE is True
+
+    def test_every_dialog_scene_class_is_in_the_table(self):
+        """A new dialog scene class joins the table above, so the checks reach it."""
+        import inspect
+
+        import glitchygames.ui.dialogs as dialogs_module
+
+        dialog_scene_classes = {
+            name
+            for name, value in inspect.getmembers(dialogs_module, inspect.isclass)
+            if issubclass(value, Scene) and value.__module__ == dialogs_module.__name__
+        }
+
+        assert dialog_scene_classes == {
+            'InputConfirmationDialogScene',
+            'SaveDialogScene',
+            'LoadDialogScene',
+            'NewCanvasDialogScene',
+            'DeleteAnimationDialogScene',
+            'DeleteFrameDialogScene',
+            'ConfirmationDialogScene',
+        }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', DIALOG_KINDS_AND_THEIR_CANCEL)
+    def test_cancelling_returns_without_cleaning_up_or_setting_up_again(self, kind):
+        """In a running game: open the dialog, cancel it; one setup, no cleanup, game shown."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+
+        make_dialog, cancel = DIALOG_KINDS_AND_THEIR_CANCEL[kind]
+        with golden_game(scene_class=_CountingScene, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _CountingScene)
+            dialog = make_dialog(game)
+            game.next_scene = dialog
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert manager.active_scene is dialog
+
+            cancel(dialog)
+            for _ in range(2):
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+
+            assert manager.active_scene is game
+            assert game.setups == 1
+            assert game.cleanups == 0
+            screen = required(pygame.display.get_surface(), what='the display')
+            assert _rgb_at(screen, screen.get_rect().center) == GAME_BACKGROUND_COLOR
 
 
 class TestDialogScenesPassQuitRequestsOn:

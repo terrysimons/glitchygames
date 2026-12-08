@@ -12,6 +12,7 @@ The real editor runs in the engine's frame harness; what the prompt shows is rea
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 
 import pygame
@@ -30,11 +31,14 @@ from glitchygames.ui.dialogs import (
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
     CONFIRMATION_PANEL_COLOR,
     ConfirmationDialogScene,
+    DeleteFrameDialogScene,
+    InputConfirmationDialogScene,
     SaveDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
 
 # The prompt's choices, left to right
@@ -347,6 +351,7 @@ class TestThePromptWithUnsavedChanges:
             assert editor.manager.active_scene is editor.scene
             assert editor.manager.quit_requested is False
             assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+            assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == PAINT_COLOR
             _request_quit(editor, 'escape')
             assert _quit_prompt(editor) is not None
 
@@ -365,6 +370,7 @@ class TestThePromptWithUnsavedChanges:
 
             assert editor.manager.quit_requested is False
             assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+            assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == PAINT_COLOR
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('route', QUIT_ROUTES)
@@ -385,6 +391,21 @@ class TestThePromptWithUnsavedChanges:
                 assert _quit_prompt(editor) is prompt
 
     @pytest.mark.draws_frames
+    def test_two_quits_in_one_frame_open_one_prompt(self, mocker):
+        """Two window closes handled in one frame, before the switch: one prompt, no quit."""
+        with running_editor_manager() as manager:
+            editor = _painted(UndoingEditor(manager))
+            prompts_built = mocker.spy(ConfirmationDialogScene, '__init__')
+
+            editor.run_frame(pygame.event.Event(pygame.QUIT), pygame.event.Event(pygame.QUIT))
+            editor.settle(SETTLE_FRAMES)
+
+            prompt = required(_quit_prompt(editor), what='the quit prompt')
+            assert prompts_built.call_count == 1
+            assert editor.manager.quit_requested is False
+            assert prompt.previous_scene is editor.scene
+
+    @pytest.mark.draws_frames
     def test_a_quit_while_the_save_dialog_is_open_keeps_it_open(self):
         """A window close while the Save dialog is open neither quits nor leaves the dialog."""
         with running_editor_manager() as manager:
@@ -398,6 +419,116 @@ class TestThePromptWithUnsavedChanges:
 
             assert editor.manager.quit_requested is False
             assert editor.manager.active_scene is save_dialog
+
+
+# The color of the sprite opened with --file
+FILE_COLOR = (0, 0, 200)
+# The canvas's size at start (the picture opened with --file has it)
+STARTING_CANVAS_SIZE = 32
+
+
+@contextlib.contextmanager
+def _editor_with_a_file_opened(tmp_path: Path) -> Generator[UndoingEditor]:
+    """Run the editor on a picture opened with --file, painted once (so unsaved).
+
+    Yields:
+        UndoingEditor: The running editor.
+
+    """
+    picture_path = tmp_path / 'blue.png'
+    picture = pygame.Surface((STARTING_CANVAS_SIZE, STARTING_CANVAS_SIZE))
+    picture.fill(FILE_COLOR)
+    pygame.image.save(picture, str(picture_path))
+    with running_editor_manager(extra_arguments=['--file', str(picture_path)]) as manager:
+        editor = UndoingEditor(manager)
+        editor.settle()
+        assert _pixel_at(editor, x=1, y=1) == FILE_COLOR
+        yield _painted(editor)
+
+
+def _the_drawing_is_kept_and_a_quit_still_asks(editor: RunningEditor) -> None:
+    """Back in the editor: the stroke on screen and in the sprite, and a quit still asks."""
+    assert editor.manager.active_scene is editor.scene
+    assert editor.manager.quit_requested is False
+    assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == PAINT_COLOR
+    assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+    _request_quit(editor, 'escape')
+    assert _quit_prompt(editor) is not None
+    assert editor.manager.quit_requested is False
+
+
+def _cancel_the_input_dialog(editor: RunningEditor) -> None:
+    """Click the Cancel button of the open Save, Load or New dialog, then settle."""
+    dialog = editor.manager.active_scene
+    assert isinstance(dialog, InputConfirmationDialogScene)
+    _click(editor, dialog.dialog.cancel_button.rect.center)
+    editor.settle(SETTLE_FRAMES)
+
+
+class TestWithAFileOpenedFromTheCommandLine:
+    """--file: leaving a dialog never opens the file again over the drawing (bugs/2026-12-07)."""
+
+    @pytest.mark.draws_frames
+    def test_save_then_cancel_from_the_prompt_keeps_the_drawing(self, tmp_path):
+        """Esc, Save..., Cancel: the stroke is still there, and the next Esc still asks."""
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            _request_quit(editor, 'escape')
+            _choose(editor, keys=[pygame.K_RETURN])
+
+            _cancel_the_input_dialog(editor)
+
+            _the_drawing_is_kept_and_a_quit_still_asks(editor)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
+    def test_a_failed_save_from_the_prompt_keeps_the_drawing(self, tmp_path):
+        """Esc, Save... to a file that cannot be written: the stroke stays, a quit still asks."""
+        blocking_file = tmp_path / 'not-a-folder'
+        blocking_file.write_text('', encoding='utf-8')
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            _request_quit(editor, 'escape')
+            _choose(editor, keys=[pygame.K_RETURN])
+
+            _confirm_the_save_dialog(editor, path=blocking_file / 'face.toml')
+
+            _the_drawing_is_kept_and_a_quit_still_asks(editor)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('dialog', ['save', 'load', 'new'])
+    def test_a_file_dialog_cancelled_from_the_menu_keeps_the_drawing(self, tmp_path, dialog):
+        """The menu's Save, Load or New dialog, cancelled: the stroke stays, a quit still asks."""
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            open_dialog = {
+                'save': editor.scene.on_save_dialog_event,
+                'load': editor.scene.on_load_dialog_event,
+                'new': editor.scene.on_new_canvas_dialog_event,
+            }[dialog]
+            open_dialog(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+
+            _cancel_the_input_dialog(editor)
+
+            _the_drawing_is_kept_and_a_quit_still_asks(editor)
+
+    @pytest.mark.draws_frames
+    def test_the_delete_frame_dialog_cancelled_keeps_the_drawing(self, tmp_path):
+        """The film strip's delete-frame dialog, cancelled: the stroke stays, a quit still asks.
+
+        The delete-animation dialog needs a second animation; the engine's dialog checks
+        (tests/ui/test_dialogs.py) cover it with every other dialog kind.
+        """
+        with _editor_with_a_file_opened(tmp_path) as editor:
+            editor.scene.film_strip_coordinator.show_delete_frame_confirmation(
+                editor.scene.canvas.current_animation, 0
+            )
+            editor.settle()
+            delete_dialog = editor.manager.active_scene
+            assert isinstance(delete_dialog, DeleteFrameDialogScene)
+
+            _click(editor, delete_dialog.dialog.cancel_button.rect.center)
+            editor.settle(SETTLE_FRAMES)
+
+            _the_drawing_is_kept_and_a_quit_still_asks(editor)
 
 
 class TestAControllerQuits:
@@ -428,6 +559,7 @@ class TestAControllerQuits:
             assert editor.manager.active_scene is editor.scene
             assert editor.manager.quit_requested is False
             assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+            assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == PAINT_COLOR
 
     @pytest.mark.draws_frames
     def test_the_d_pad_and_a_choose_quit_without_saving(self):

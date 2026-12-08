@@ -189,6 +189,10 @@ class InputConfirmationDialogScene(Scene):
     CONFIRMATION_TEXT = 'Confirm'
     CANCEL_TEXT = 'Cancel'
     VERSION = ''
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self: Self,
@@ -546,6 +550,10 @@ class DeleteAnimationDialogScene(Scene):
 
     log = LOG
     NAME = 'DeleteAnimationDialog'
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self,
@@ -678,6 +686,10 @@ class DeleteFrameDialogScene(Scene):
 
     log = LOG
     NAME = 'DeleteFrameDialog'
+    # The scene below is paused, not cleaned up: coming back runs no setup() of it again,
+    # which reopened Bitmappy's --file over the drawing
+    # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
+    PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
 
     def __init__(
         self,

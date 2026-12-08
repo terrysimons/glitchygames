@@ -330,6 +330,7 @@ def running_editor_manager(
     *,
     input_mode: InputMode = InputMode.JOYSTICK,
     stand_in_devices: Sequence[DeviceDescriptor] | None = None,
+    extra_arguments: Sequence[str] = (),
 ) -> Generator[object]:
     """Run the real editor in the engine's frame harness, and stop it afterwards.
 
@@ -339,6 +340,7 @@ def running_editor_manager(
         input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
         stand_in_devices: Stand-in devices plugged in from the start, or None for none
             (``running_editor_with_devices`` drives them).
+        extra_arguments: More command-line arguments for the editor (``--file PATH``).
 
     Yields:
         The frame manager (its ``active_scene`` is the editor).
@@ -350,7 +352,7 @@ def running_editor_manager(
     with golden_game(
         scene_class=BitmapEditorScene,
         random_seed=1,
-        extra_arguments=['--no-lucid-circuit'],
+        extra_arguments=['--no-lucid-circuit', *extra_arguments],
         input_mode=input_mode,
         stand_in_devices=stand_in_devices,
     ) as manager:
