@@ -2930,10 +2930,16 @@ test_bitmappy_ai_strip_integration.py 1. Two bugs were found and fixed: a rename
 restored animation's film strip went to the end of the editor's strips, so controller navigation
 skipped it (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md);
 and the redo of an inserted animation put it last in the sprite and the saved file
-(bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). To do: the last 13, by file:
-test_bitmappy_pure_functions.py (8), test_bitmappy_film_strip_scrolling.py (4) and
-test_bitmappy_film_strip.py (1). Outside this count: the other Mock-built tests in those files, the
-`mock_editor` fixtures' other users, and test_bitmappy_history_commands.py's coordinator stand-in.
+(bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). Batch 3 rebuilt the last 12 that
+can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
+`ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
+Kept on a stand-in frame, for the owner: test_bitmappy_film_strip.py's
+`test_render_preview_with_no_frame_image`. Its placeholder branch in
+`FilmStripRenderer.render_preview` (`if frame_img: ... else`) cannot run with a real frame:
+`get_frame_image` always returns the frame's Surface, and every pygame Surface is truthy, a 0x0 one
+too. Either remove the branch and the test, or keep both: the owner's call. Outside this count: the
+other Mock-built tests in these files, the `mock_editor` fixtures' other users, and
+test_bitmappy_history_commands.py's coordinator stand-in.
 
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
