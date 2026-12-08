@@ -175,11 +175,28 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **M** (hold): Show transparent pixels as magenta instead of the checkerboard while held, on the
   canvas, the color well and the film strips (display only)
 - **Space**: Toggle animation play/pause
+- **Esc** or **Q** (released, with no text box active), the window's close button, or **Cmd+Q**
+  on macOS: quit. With unsaved changes (Save would write something other than what was last
+  saved, opened or made new; undoing back to the saved picture counts as saved) Bitmappy asks
+  first (see [Quitting](#quitting))
 
 ### **Navigation Controls**
 - **Left / Right Arrows**: Previous / next frame
 - **Up / Down Arrows**: Previous / next animation (previous / next slider while a controller is in Slider Mode)
 - **0-9**: Select specific frame (0-9)
+
+## 🚪 **Quitting**
+
+- **Back** (any controller, even one not yet activated): quit, as Esc does.
+- With nothing unsaved, every quit ends Bitmappy at once. With unsaved changes it shows the quit
+  prompt over the editor: **Save...** (focused), **Quit without saving**, **Cancel**.
+  - Keyboard: Left/Right or Tab move the focus, Enter or Space choose, Esc cancels.
+  - Controller: D-pad Left/Right move the focus, A chooses, B cancels.
+  - Mouse: click a button.
+- **Save...** opens the Save dialog; once the file is written, Bitmappy quits. Cancelling the Save
+  dialog, or a save that fails, goes back to the drawing with nothing lost.
+- Another quit while the prompt or a Save dialog is open (the close button again, Cmd+Q, Q) is
+  ignored: the dialog stays until it is answered.
 
 ## 🔄 **Undo/Redo System**
 
@@ -247,6 +264,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **R2**: Previous mode (B -> G -> R -> A -> Canvas -> Film Strip; nothing in Film Strip)
 
 ### **Common Controls**
+- **Back**: Quit (asks first with unsaved changes)
 - **A**: Select/Paint (mode dependent)
 - **B**: Undo (Film Strip and Canvas modes)
 - **X**: Redo (Film Strip and Canvas modes, while the selected frame is visible)

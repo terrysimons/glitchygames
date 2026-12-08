@@ -2949,6 +2949,22 @@ rests (#184.5); `MultiControllerManager` is still a process-wide singleton. The 
 in Bitmappy's source each carry a `reportPrivateUsage` suppression already; they are listed for the
 owner, unchanged. The record below is the to-do as it stood.
 
+**Done** 2026-12-07 (branch feature/bitmappy-esc-confirms-quit; the owner's design): Bitmappy asks
+before quitting with unsaved changes. Every QUIT now asks the active scene first
+(`Scene.agrees_to_quit`, yes by default, so every other game quits as before); the editor says yes
+with nothing unsaved and otherwise shows the engine's new `ConfirmationDialogScene` (Save...,
+focused, quits once the save worked; Quit without saving; Cancel: Esc or a controller's B; D-pad
+and A, Left/Right/Tab and Enter/Space, or the mouse). Esc, Q, the window's close button, Cmd+Q
+and a controller's Back all go through it. "Unsaved" compares the canvas's `content_fingerprint`
+(what Save would write) with the one at the last save, load or new canvas, so undoing back to the
+saved picture counts as saved. The editor's dead `handle_event`, `confirmation_dialog`,
+`EditorContext.confirmation_dialog`, the canvas's empty `on_mouse_leave_window_event` and the
+unused `ui.inputs.ConfirmDialog` sprite are gone; the dialog scenes in `ui/dialogs.py` pass a quit
+request to the scene below. Bitmappy has no golden replay (the to-do's premise), and its bundled
+demo ends by frame count with no QUIT, so no recording changed. Triage and design:
+`.ledger/briefs/item-bitmappy-esc-confirms-quit-report.md` (local). The record below is the to-do
+as it stood.
+
 To investigate (the owner, 2026-12-07): the editor's `handle_event` and `confirmation_dialog` look
 dead. Nothing sets the dialog (only None is assigned), and nothing in `src` calls
 `scene.handle_event`, so its WINDOWLEAVE branch and the dialog routing never run (their tests drive
@@ -2961,6 +2977,23 @@ on Esc. Check first:
 - Bitmappy's golden replay, which ends with the controls tail including Bitmappy's own quit. A
   gate on quitting changes that recording, so it needs a deliberate re-record.
 Not implemented. `EditorContext.confirmation_dialog` goes or stays with the outcome.
+
+The engine's `GameEngine.handle_event` and `SceneManager.handle_event` are dead too (found
+2026-12-07 with the above; the owner: a to-do): nothing in `src` calls either (events reach scenes
+through `process_events` and the `on_*_event` managers). `GameEngine.handle_event` also hard-codes
+Q as a quit key and treats QUIT itself, past the scene's `agrees_to_quit`; the tests that drive
+them (`tests/scenes/test_scene_manager.py::test_quit_is_handled_while_a_sprite_has_focus` and the
+engine's) exercise only the dead path. To do: confirm no caller (src, scripts, members), remove
+both with their tests, and check the docs that name them.
+
+Found 2026-12-07 with the above (not fixed: reported to the owner; shown with a probe: `--file` a
+blue PNG, paint a pixel red, open Save, Cancel: the pixel is blue again): returning to the editor from
+its New, Load or Save dialog runs the editor's `setup()` again, because those dialog scenes do not
+pause the scene below (`PAUSES_PREVIOUS_SCENE` is False), so leaving the editor cleans it up. With
+`--file`, that `setup()` opens the file again and the drawing since is replaced; the AI
+integration is also stopped and started each time. The quit prompt pauses the editor, but its
+Save... goes through `SaveDialogScene`, so the same happens there. A fix to weigh: make the
+input dialog scenes pause the scene below, as `ConfirmationDialogScene` does.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

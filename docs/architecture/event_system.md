@@ -2745,7 +2745,17 @@ suppresses it (`src/glitchygames/scenes/scene.py`). Four it defines itself:
 - `on_fps_event` forwards to the active scene.
 - `on_game_event` is not forwarded: it calls the callback registered for the event's subtype
   (see [Extending GAMEEVENT](#extending-gameevent-in-your-game)).
-- `on_quit_event` sets `quit_requested` and does not forward.
+- `on_quit_event` asks the active scene first (`Scene.agrees_to_quit(event)`), then sets
+  `quit_requested` unless the scene said no; it does not forward. Every QUIT comes here: the
+  window's close button and Cmd+Q on macOS (SDL sends both as QUIT), the QUIT a scene posts when
+  Q or Esc is released with nothing focused, and `scene_manager.quit()`. The default
+  `agrees_to_quit` says yes, so a game quits as it always has; a scene with something to lose (an
+  editor's unsaved work) says no, asks the player (for example with
+  `glitchygames.ui.dialogs.ConfirmationDialogScene`), and quits later by calling
+  `scene_manager.quit()` once the answer is yes. The dialog scenes in `ui/dialogs.py` pass the
+  question on to the scene they were shown over. Signals (the engine's own handlers) and a
+  supervisor or harness that sets `quit_requested` itself never come here, so nothing automated
+  can be held up.
 
 ```mermaid
 flowchart LR
@@ -2793,6 +2803,10 @@ A `next_scene` of `None` means no switch is pending; it never ends the game. A s
 names itself is treated the same way and reset to `None` (a scene referring to itself is a
 reference cycle, which only the cycle collector frees). A scene ends the run with `self.scene_manager.quit()`, which posts a QUIT event.
 
+A scene whose class sets `PAUSES_PREVIOUS_SCENE = True` (the shared pause screen,
+`ConfirmationDialogScene`) is shown over the scene before it instead: that scene is paused, not
+cleaned up, and coming back to it does not run its `setup()` again.
+
 The following diagram shows what user actions trigger each scene transition
 in the Bitmappy pixel art editor. The editor is Bitmappy's; the dialogs are the engine's:
 
@@ -2807,6 +2821,7 @@ stateDiagram-v2
         state "NewCanvasDialogScene" as NewCanvasDialogScene
         state "DeleteFrameDialogScene" as DeleteFrameDialogScene
         state "DeleteAnimationDialogScene" as DeleteAnimationDialogScene
+        state "ConfirmationDialogScene (the quit prompt)" as ConfirmationDialogScene
     }
 
     [*] --> BitmapEditorScene : GameEngine.start()
@@ -2823,7 +2838,12 @@ stateDiagram-v2
     DeleteFrameDialogScene --> BitmapEditorScene : User confirms or cancels
     DeleteAnimationDialogScene --> BitmapEditorScene : User confirms or cancels
 
-    BitmapEditorScene --> [*] : User closes window (QUIT), or releases Q/Escape with nothing focused
+    BitmapEditorScene --> [*] : Any quit (window close, Cmd+Q, Q/Escape released, controller Back) with nothing unsaved
+    BitmapEditorScene --> ConfirmationDialogScene : Any quit with unsaved changes (the editor is paused)
+    ConfirmationDialogScene --> BitmapEditorScene : Cancel (Esc, controller B)
+    ConfirmationDialogScene --> SaveDialogScene : Save...
+    ConfirmationDialogScene --> [*] : Quit without saving
+    SaveDialogScene --> [*] : Saved, from the quit prompt
 ```
 
 Every transition goes through `SceneManager.switch_to_scene()`. Dialog scenes
