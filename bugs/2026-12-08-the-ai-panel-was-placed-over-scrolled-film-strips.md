@@ -53,6 +53,11 @@ or loaded.
     Before the fix, 5 of the 9 failed: add at 1, delete at 1 and 2, load at 1 and 2.
   - `test_a_load_while_scrolled_keeps_the_slots_filled` in test_bitmappy_film_strip_operations.py
     (running editor, read off the screen). Before the fix, the offset stayed 2.
+  - `test_history_at_the_deepest_scroll_keeps_the_slots_filled[undo of an add|redo of a delete]`
+    (same file, read off the screen; tidy round). Both history steps take a strip away and
+    rebuild through `on_sprite_loaded`, so its clamp keeps both slots full at the deepest scroll.
+    With the clamp planted out (a scratch plugin restoring the offset after the rebuild), both
+    fail, as does the load test.
 
 ## Defect class and sweep
 

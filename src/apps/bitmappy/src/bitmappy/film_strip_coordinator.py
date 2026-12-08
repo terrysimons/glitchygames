@@ -608,7 +608,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         )
 
         self.update_film_strip_visibility()
-        # A second strip moves the AI panel up below it
+        # A second strip puts a second slot in use: the AI panel moves up below that slot
         self.editor.update_ai_sprite_position()
 
     def _activate_new_animation(self, new_animation_name: str) -> None:
@@ -1108,8 +1108,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.selected_frame = 0
             self.selected_strip = None  # Will be set when first frame is selected
 
-            # The AI panel sits below the second strip: place it on the new strips (a canvas
-            # resized during the load placed it before they were built)
+            # The AI panel sits below the second slot in use: place it on the new strips' slots
+            # (a canvas resized during the load placed it before they were built)
             self.editor.update_ai_sprite_position()
         else:
             self.log.debug('No animations found in loaded sprite')

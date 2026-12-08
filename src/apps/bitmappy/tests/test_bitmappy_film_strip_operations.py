@@ -762,6 +762,36 @@ class TestScrollToControllerAnimation:
             shown = animations_shown_in_slots(running_editor.scene, slot_points=slot_points)
             assert shown == ['q', 'r']
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('history_step', ['undo of an add', 'redo of a delete'])
+    def test_history_at_the_deepest_scroll_keeps_the_slots_filled(self, tmp_path, history_step):
+        """An undo or redo that takes a strip away, at the deepest scroll, keeps both slots full.
+
+        Both rebuild the strips through on_sprite_loaded, which clamps the scroll offset to the
+        strips left (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md);
+        without the clamp the last slot shows nothing.
+        """
+        with running_editor_manager() as manager:
+            running_editor, slot_points = self._open_on_screen(manager, tmp_path)
+            editor = running_editor.scene
+            coordinator = editor.film_strip_coordinator
+            if history_step == 'undo of an add':
+                coordinator.add_new_animation()
+                self._show_from(running_editor, 3)
+                editor.handle_undo()
+            else:
+                coordinator.delete_animation('idle', confirmed=True)
+                editor.handle_undo()
+                self._show_from(running_editor, 2)
+                editor.handle_redo()
+            running_editor.settle()
+
+            names = list(editor.canvas.animated_sprite.animation_data)
+            offset = editor.film_strip_scroll_offset
+            assert offset == len(names) - 2
+            shown = animations_shown_in_slots(editor, slot_points=slot_points)
+            assert shown == names[offset : offset + 2]
+
     def test_no_film_strips_does_nothing(self, handler, editor):
         """With no film strips (none built yet), nothing scrolls."""
         editor.film_strip_scroll_offset = 1
