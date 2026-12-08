@@ -1668,6 +1668,27 @@ class TestIsMouseInFilmStripArea:
         mock_editor.film_strip_sprites = {'default': sprite}
         assert mock_editor.film_strip_coordinator.is_mouse_in_film_strip_area((50, 50)) is False
 
+    def test_a_hidden_strip_is_not_the_film_strip_area(self, bitmap_editor, tmp_path):
+        """A strip scrolled out of view is not there to drag: its rect does not count.
+
+        With four animations the fourth strip is hidden at the place it was made, below the two
+        slots, where no strip is shown.
+        """
+        open_sprite(
+            editor=bitmap_editor,
+            directory=tmp_path,
+            frame_counts={'idle': 1, 'walk': 1, 'run': 1, 'jump': 1},
+        )
+        hidden_strip = bitmap_editor.film_strip_sprites['jump']
+        assert not hidden_strip.visible
+        point = hidden_strip.rect.center
+        shown_rects = [
+            sprite.rect for sprite in bitmap_editor.film_strip_sprites.values() if sprite.visible
+        ]
+        assert not any(rect.collidepoint(point) for rect in shown_rects)
+
+        assert bitmap_editor.film_strip_coordinator.is_mouse_in_film_strip_area(point) is False
+
 
 class TestFilmStripDragScroll:
     """Tests for _handle_film_strip_drag_scroll."""

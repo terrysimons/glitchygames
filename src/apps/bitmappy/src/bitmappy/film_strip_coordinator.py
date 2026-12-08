@@ -533,9 +533,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         """The animations in the canvas sprite's order: the one order source for the film strips.
 
         The strip dicts (`film_strips`, `film_strip_sprites`) are looked up by name only; their
-        insertion order means nothing. Every reader of the animations' order (the strips shown,
-        controller navigation and scrolling, the panels' strip rects) takes it from here, so an
-        action that adds or renames a strip key cannot move a strip
+        insertion order means nothing. Every reader of the animations' order reads the sprite's:
+        the strips shown, controller navigation and scrolling and the panels' strip rects through
+        this helper; the insert and delete (their positions, recorded for undo) and the strip
+        tabs' index by reading `animation_data` directly, the same dict. So an action that adds
+        or renames a strip key cannot move a strip
         (bugs/2026-12-07-renaming-an-animation-moved-its-film-strip-to-the-end-of-the-order.md).
 
         Returns:
@@ -575,6 +577,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         )
 
         self.update_film_strip_visibility()
+        # A second strip moves the AI panel up below it
+        self.editor.update_ai_sprite_position()
 
     def _activate_new_animation(self, new_animation_name: str) -> None:
         """Select, scroll to, and activate a newly created animation.
@@ -918,9 +922,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.log.debug('No film strip sprites available for mouse pos %s', mouse_pos)
             return False
 
-        # Check if mouse is within any film strip sprite bounds
+        # Check if mouse is within any shown film strip's bounds (a hidden strip keeps its last
+        # rect, which may be where no strip is shown, or where another is)
         for anim_name, film_strip_sprite in self.editor.film_strip_sprites.items():
-            if film_strip_sprite.rect.collidepoint(mouse_pos):
+            if film_strip_sprite.visible and film_strip_sprite.rect.collidepoint(mouse_pos):
                 self.log.debug(
                     "Mouse %s is in film strip '%s' at %s",
                     mouse_pos,
@@ -1067,6 +1072,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             self.editor.selected_animation = first_animation
             self.editor.selected_frame = 0
             self.selected_strip = None  # Will be set when first frame is selected
+
+            # The AI panel sits below the second strip: place it on the new strips (a canvas
+            # resized during the load placed it before they were built)
+            self.editor.update_ai_sprite_position()
         else:
             self.log.debug('No animations found in loaded sprite')
 

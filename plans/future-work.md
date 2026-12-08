@@ -2953,12 +2953,18 @@ and the redo of an inserted animation put it last in the sprite and the saved fi
 (bugs/2026-12-07-redo-of-an-inserted-animation-put-it-last.md). The first bug's fix now has one
 order source (the owner, 2026-12-08, review item I2): every reader takes the animations' order from
 the sprite (`FilmStripCoordinator.animation_names_in_order`), and `order_strips_as_the_sprite`, which
-kept the strip dicts in step, is gone. Found on the way, not fixed (the owner's call): after a scroll
-a hidden strip keeps its last rect, the one the strip shown there now has, and the hit tests take the
-first strip whose rect holds the point, so a PNG dropped on the top strip goes to the hidden one
-(measured: with a, b, c open and scrolled down one, a is hidden at b's rect, and a comes first);
-and the AI panel is not placed again after a load that keeps the canvas size (measured: three
-strips open, the panel stays at y 414, where its rule says 304). Batch 3 rebuilt the last 12 that
+kept the strip dicts in step, is gone. Found on the way and fixed (review fix round 1, 2026-12-08):
+a hidden strip took a PNG dropped on the slot of the strip shown there, and counted as the strip
+area for dragging (bugs/2026-12-08-a-png-dropped-on-a-film-strip-slot-went-to-the-hidden-strip.md);
+the AI panel was not placed again after a load that kept the canvas size (it stayed at y 414, its
+rule says 304): the coordinator now places it once the strips are built, and when a strip is added.
+The film strip order tests read the screen: a sprite whose animations each have their own color,
+and `real_editor_support.animations_shown_in_slots`, which reads each slot off the display.
+Found, not fixed (the owner's call): an inserted animation is selected but scrolled out of view.
+`_activate_new_animation` scrolls to the last strip ("the new animation (last one)"), so with
+a, b, c and d open, inserting after a scrolls to c and d, and the new second strip is not
+shown (measured in the running editor). Same class as the strip order bug: a reader assuming a
+new animation is last. Batch 3 rebuilt the last 12 that
 can run on real objects: test_bitmappy_pure_functions.py 8 (the ASCII renderers, with the real
 `ASCIIRenderer`; a renderer failure is still injected) and test_bitmappy_film_strip_scrolling.py 4.
 The one kept on a stand-in frame, test_bitmappy_film_strip.py's

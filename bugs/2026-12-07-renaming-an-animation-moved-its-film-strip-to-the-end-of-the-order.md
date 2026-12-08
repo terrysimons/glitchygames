@@ -74,14 +74,18 @@ sprite's order after an action.
 - **Class**: a second copy of the animations' order (the strip dicts' insertion order) read as
   the order, so any write that adds a key puts the copy out of step with the sprite.
 - **Sweep of the readers** (2026-12-08, every iteration of `film_strips` / `film_strip_sprites`
-  in Bitmappy's source): the five that read an order (controller previous / next animation, the
-  controller's scroll, the first animation a controller starts on, twice) and the panels' strip
-  rects now take the sprite's order; the coordinator's own readers already walked
-  `animation_data` and now share the helper. Every other iteration marks or finds by name, where
-  the order does not matter (debug logs list the keys). The hit tests (a file dropped on a strip,
-  the mouse-in-strips check) take the first strip whose rect holds the point; a hidden strip keeps
-  its last rect, so after a scroll it can win over the strip shown there. That is a separate
-  defect (hidden strips take input), recorded in plans/future-work.md.
+  and every read of `animation_data` / `animations` in Bitmappy's source): every reader of the
+  animations' order reads the sprite's, one source. Through `animation_names_in_order()`: the five
+  controller readers (previous / next animation, the controller's scroll, the first animation a
+  controller starts on, twice), the panels' strip rects, and the coordinator's strips-shown,
+  initial-selection and navigation readers. Directly from `animation_data` (the same dict): the
+  insert and the delete with their positions recorded for undo (film_strip_coordinator.py), and
+  the add and delete tabs' index (film_strip_events.py). Every other strip-dict iteration marks
+  or finds by name, where the order does not matter (debug logs list the keys). The hit tests (a
+  file dropped on a strip, the mouse-in-strips check) took the first strip whose rect held the
+  point, and a hidden strip keeps its last rect: a separate defect, fixed in
+  bugs/2026-12-08-a-png-dropped-on-a-film-strip-slot-went-to-the-hidden-strip.md (hidden strips
+  now take no input, so the order of the dicts does not decide a hit).
 - **Sweep of the writers** (the first fix, kept for the record):
   - `_create_single_film_strip`: its callers either rebuild every strip in the sprite's order
     (`_create_film_strips`) or add one (`_add_single_film_strip`); the order no longer matters.

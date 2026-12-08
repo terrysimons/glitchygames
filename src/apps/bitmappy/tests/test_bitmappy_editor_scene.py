@@ -20,6 +20,7 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
@@ -1376,10 +1377,6 @@ class TestAnimationRename:
         assert list(animations) == ['new_name', 'other']
         # The same frames, in order: the rename moves them, it copies or drops none
         assert animations['new_name'] == frames
-        assert bitmap_editor.film_strip_coordinator.animation_names_in_order() == [
-            'new_name',
-            'other',
-        ]
         assert set(bitmap_editor.film_strips) == {'new_name', 'other'}
         assert bitmap_editor.film_strips['new_name'] is widget
         assert set(bitmap_editor.film_strip_sprites) == {'new_name', 'other'}
@@ -2483,20 +2480,65 @@ class TestGetGlyphForColor:
 
 
 class TestUpdateAiSpritePositionDuringTransition:
-    """Tests for update_ai_sprite_position while film strips are being rebuilt."""
+    """The AI panel is placed on the film strips once they are built: after a load or an add.
 
-    def test_box_below_second_strip_spans_from_color_well_to_screen_edge(self, mock_editor):
-        """The box starts right of the color well and sits 30 pixels below the second strip."""
-        mock_editor.film_strips = {
-            'idle': SimpleNamespace(rect=pygame.Rect(400, 24, 400, 100)),
-            'walk': SimpleNamespace(rect=pygame.Rect(400, 124, 400, 100)),
-        }
+    A load may resize the canvas, which places the panel, before the new strips exist; the
+    coordinator places it again on the new strips (FilmStripCoordinator.on_sprite_loaded), and
+    an added strip places it too (a second strip moves the panel up below it).
+    """
 
-        mock_editor.update_ai_sprite_position()
+    @staticmethod
+    def _expected_panel_top(editor: BitmapEditorScene) -> int:
+        """The rule: the gap below the second strip, in the sprite's order.
 
-        assert mock_editor.debug_text.rect.x == mock_editor.color_well.rect.right + 1
-        assert mock_editor.debug_text.rect.width == 800 - (mock_editor.color_well.rect.right + 1)
-        assert mock_editor.debug_text.rect.y == 224 + 30
+        Returns:
+            int: The panel's top.
+
+        """
+        second_animation = list(editor.canvas.animated_sprite.animation_data)[1]
+        second_strip = editor.film_strips[second_animation]
+        return int(second_strip.rect.bottom) + bitmappy_setup.AI_PANEL_GAP_BELOW_STRIPS
+
+    def test_box_below_second_strip_spans_from_color_well_to_screen_edge(
+        self, bitmap_editor, tmp_path
+    ):
+        """After a load of two animations the box sits below the second strip, right of the well.
+
+        The load keeps the canvas size, so nothing resizes: before the fix the panel stayed at
+        the bottom, where the editor's one blank strip had put it.
+        """
+        _open_in_editor(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
+
+        panel = bitmap_editor.debug_text.rect
+        assert panel.x == bitmap_editor.color_well.rect.right + 1
+        assert panel.width == bitmap_editor.screen_width - (bitmap_editor.color_well.rect.right + 1)
+        assert panel.y == self._expected_panel_top(bitmap_editor)
+        assert bitmap_editor.ai_label.rect.bottom == panel.y
+
+    def test_a_load_that_resizes_the_canvas_places_the_box_below_the_new_strips(
+        self, bitmap_editor, tmp_path
+    ):
+        """A load of another size resizes the canvas before the strips exist: placed after."""
+        (tmp_path / 'small').mkdir()
+        _open_in_editor(bitmap_editor, tmp_path / 'small', {'idle': 1, 'walk': 1, 'run': 1})
+        bigger = make_real_animated_sprite(frame_counts={'stroll': 1, 'leap': 1}, frame_size=(8, 6))
+        bigger.name = 'stroll'
+        bigger_file = tmp_path / 'bigger.toml'
+        bigger.save(str(bigger_file))
+
+        bitmap_editor.load_opened_file(bigger_file)
+
+        assert (bitmap_editor.canvas.pixels_across, bitmap_editor.canvas.pixels_tall) == (8, 6)
+        assert bitmap_editor.debug_text.rect.y == self._expected_panel_top(bitmap_editor)
+
+    def test_adding_a_second_animation_moves_the_box_below_it(self, bitmap_editor):
+        """The editor's one blank strip leaves the box at the bottom; a second moves it up."""
+        bottom_before = bitmap_editor.debug_text.rect.y
+
+        bitmap_editor.film_strip_coordinator.add_new_animation()
+
+        assert bitmap_editor.debug_text.rect.y == self._expected_panel_top(bitmap_editor)
+        assert bitmap_editor.debug_text.rect.y < bottom_before
 
 
 # ===========================================================================

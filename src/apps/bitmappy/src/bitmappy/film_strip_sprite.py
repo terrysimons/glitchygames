@@ -460,8 +460,9 @@ class FilmStripSprite(BitmappySprite):
         # Get current mouse position since drop events don't include position
         mouse_position = current_input().mouse_position
 
-        # Check if the drop is within the film strip bounds
-        if not self.rect.collidepoint(mouse_position):
+        # Check if the drop is within the film strip bounds. A hidden strip (scrolled out of
+        # view) keeps its last rect, the one the strip shown there now has: it takes no drop
+        if not self.visible or not self.rect.collidepoint(mouse_position):
             return False
 
         # Get the file path from the event

@@ -1660,7 +1660,7 @@ class TestCanvasGetPixelColorOutOfRange:
 
 
 class TestCanvasSetPixelControllerDragPath:
-    """Test set_pixel_at controller drag active path (line 397)."""
+    """Test set_pixel_at while a controller drags (the drag records its own pixels)."""
 
     def test_set_pixel_at_during_a_controller_drag_writes_the_frame_and_collects_nothing(
         self, bitmap_editor

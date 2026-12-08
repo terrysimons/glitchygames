@@ -3600,10 +3600,10 @@ class TestFilmStripDrawPreviewTriangle:
 
 
 class TestFilmStripRenderPreviewEdgeCases:
-    """Test render_preview edge cases (lines 1810-1822, 1833-1840)."""
+    """Test render_preview edge cases: the hovered preview."""
 
     def test_render_preview_hovered(self):
-        """Test render_preview draws hover effect on preview (line 1795)."""
+        """Test render_preview draws the hover effect on the hovered preview."""
         widget = FilmStripWidget(WIDGET_X, WIDGET_Y, WIDGET_WIDTH, WIDGET_HEIGHT)
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE), pygame.SRCALPHA)

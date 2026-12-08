@@ -4,6 +4,11 @@
 import pygame
 import pytest
 from src.apps.bitmappy.tests.film_strip_support import FRAME_SIZE, make_real_animated_sprite
+from src.apps.bitmappy.tests.real_editor_support import (
+    animations_shown_in_slots,
+    strip_slot_points,
+    write_sprite_of_colored_animations,
+)
 from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
 
 from bitmappy.film_strip import FilmStripWidget
@@ -131,6 +136,44 @@ class TestFilmStripDropPNG:
             assert frame_rgba_pixels(frames[0]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
             assert frames[0].pixels == [(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)] * (size[0] * size[1])
             assert frames[1].get_pixel_data() == untouched_pixels
+
+    @pytest.mark.draws_frames
+    def test_a_png_dropped_on_a_slot_goes_to_the_strip_shown_there(self, tmp_path):
+        """Scrolled down one, a PNG dropped on the top slot replaces the frame shown there.
+
+        A hidden strip keeps its last rect, the top slot's: the drop went to it (the first strip
+        whose rect held the point), not to the strip shown in the slot.
+        """
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['first', 'second', 'third']
+                )
+            )
+            editor.settle()
+            slot_points = strip_slot_points(editor.scene)
+            editor.scene.film_strip_scroll_offset = 1
+            editor.scene.update_film_strip_visibility()
+            editor.settle()
+            assert animations_shown_in_slots(editor.scene, slot_points=slot_points) == [
+                'second',
+                'third',
+            ]
+            animations = editor.scene.canvas.animated_sprite.animations
+            first_pixels = animations['first'][0].get_pixel_data()
+            picture = editor.write_picture(tmp_path / 'dropped.png', color=DROPPED_IMAGE_COLOR)
+
+            editor.drop_file_at(picture, position=slot_points[0])
+
+            animations = editor.scene.canvas.animated_sprite.animations
+            assert frame_rgba_pixels(animations['second'][0]) == {
+                (*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)
+            }
+            assert animations['first'][0].get_pixel_data() == first_pixels
+            screen = pygame.display.get_surface()
+            assert screen is not None
+            assert tuple(screen.get_at(slot_points[0]))[:3] == DROPPED_IMAGE_COLOR
 
     @pytest.mark.draws_frames
     def test_drop_png_on_strip_area(self):
