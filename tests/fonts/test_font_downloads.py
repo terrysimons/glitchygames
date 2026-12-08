@@ -82,6 +82,17 @@ def test_the_flag_is_unavailable_in_the_browser_whatever_was_asked(monkeypatch, 
         assert state.reason == BROWSER_REASON
 
 
+def test_the_browser_turns_the_download_gate_off_in_a_running_engine(
+    monkeypatch, downloads_allowed
+):
+    """The gate itself, not only the flag: a browser run is told its fonts are in its bundle."""
+    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
+
+    reason = reason_font_downloads_are_off()
+
+    assert reason == BROWSER_REASON
+
+
 def test_with_no_reason_downloads_are_on(downloads_allowed):
     """Nothing says no: None."""
     assert reason_font_downloads_are_off() is None

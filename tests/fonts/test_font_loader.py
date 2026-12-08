@@ -48,7 +48,7 @@ from glitchygames.fonts.catalog import (
     GithubSource,
     download_url,
 )
-from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, reason_font_downloads_are_off
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
@@ -333,8 +333,7 @@ def gate_open(mocker: MockerFixture) -> None:
 
     Both modules that ask it read it by name, so both are given the same answer.
     """
-    for module in ('glitchygames.fonts.session', 'glitchygames.fonts.loader'):
-        mocker.patch(f'{module}.reason_font_downloads_are_off', return_value=None)
+    mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None)
 
 
 @pytest.fixture
@@ -961,8 +960,9 @@ class TestLoadingScreenNeeded:
 
     def test_a_disabled_cache_needs_none(self, tmp_path, mocker):
         """The harness's empty GLITCHYGAMES_FONT_CACHE_ROOT; downloads allowed."""
-        mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
-        mocker.patch('glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=None)
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None
+        )
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen_needed(requests=requests) is False
@@ -970,8 +970,9 @@ class TestLoadingScreenNeeded:
 
     def test_a_read_only_cache_needs_none(self, tmp_path, cache_root, monkeypatch, mocker):
         """The tests' filled cache (tests/filled_font_cache.py): nothing fetched could be stored."""
-        mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
-        mocker.patch('glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=None)
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None
+        )
         monkeypatch.setenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, str(cache_root))
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
@@ -981,8 +982,9 @@ class TestLoadingScreenNeeded:
     def test_a_missing_font_with_downloads_allowed_and_a_cache_needs_one(
         self, tmp_path, cache_root, mocker
     ):
-        mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
-        mocker.patch('glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=None)
+        mocker.patch(
+            'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None
+        )
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen_needed(requests=requests) is True
@@ -1185,32 +1187,47 @@ class ConnectionWatchingScreens(RecordedScreens):
         return super().consent_answer(request=request, events=events)
 
 
-def module_level_imports(*, tree: ast.Module) -> list[str]:
-    """List the modules a module imports as it loads (not in functions or ``TYPE_CHECKING``).
+def is_type_checking_test(*, test: ast.expr) -> bool:
+    """Say whether an ``if`` test is ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``.
 
-    ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may be a module).
+    Returns:
+        bool: True when the block under it never runs.
+    """
+    return (isinstance(test, ast.Name) and test.id == 'TYPE_CHECKING') or (
+        isinstance(test, ast.Attribute) and test.attr == 'TYPE_CHECKING'
+    )
+
+
+def module_level_imports(*, node: ast.AST) -> list[str]:
+    """List the modules a module imports as it loads.
+
+    Everything runs but function bodies and ``if TYPE_CHECKING:`` blocks (class bodies, ``with``,
+    ``try``, ``match`` and loops are walked).
+
+    ``import a.b.c`` and ``from a.b import c`` list the module, ``a.b.c`` and its parent
+    packages (importing runs each parent's ``__init__``); ``from a.b import c`` also lists
+    ``a.b.c`` (``c`` may be a module).
 
     Returns:
         list[str]: The dotted names.
     """
     names: list[str] = []
-    pending: list[ast.stmt] = list(tree.body)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, ast.Import):
-            names.extend(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
-            names.append(node.module)
-            names.extend(f'{node.module}.{alias.name}' for alias in node.names)
-        elif isinstance(node, ast.If):
-            if not (isinstance(node.test, ast.Name) and node.test.id == 'TYPE_CHECKING'):
-                pending.extend(node.body)
-            pending.extend(node.orelse)
-        elif isinstance(node, ast.Try):
-            pending.extend(node.body)
-            pending.extend(
-                handler_node for handler in node.handlers for handler_node in handler.body
-            )
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
+            continue
+        if isinstance(child, ast.If) and is_type_checking_test(test=child.test):
+            for orelse_node in child.orelse:
+                names.extend(
+                    module_level_imports(node=ast.Module(body=[orelse_node], type_ignores=[]))
+                )
+            continue
+        if isinstance(child, ast.Import):
+            names.extend(alias.name for alias in child.names)
+        elif isinstance(child, ast.ImportFrom) and child.module is not None and child.level == 0:
+            names.append(child.module)
+            names.extend(f'{child.module}.{alias.name}' for alias in child.names)
+        else:
+            names.extend(module_level_imports(node=child))
     return names
 
 
@@ -1479,8 +1496,9 @@ class TestPrepareFonts:
     ):
         """The flag and the variable (a replay has no host, so no loader at all)."""
         if reason == '--no-font-downloads':
-            for module in ('glitchygames.fonts.session', 'glitchygames.fonts.loader'):
-                mocker.patch(f'{module}.reason_font_downloads_are_off', return_value=reason)
+            mocker.patch(
+                'glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=reason
+            )
         screens = RecordedScreens(consent_choices=('download',))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
 
@@ -1591,9 +1609,10 @@ class TestTheBrowserHasNoDownloadClient:
     def test_the_loaders_import_closure_holds_no_desktop_download_client(self):
         """The class behind the browser crash: what a browser imports never needs httpx2.
 
-        Follows the module-level imports (not those inside a function or ``TYPE_CHECKING``) from
-        the font loader, its screens and the engine, through every ``glitchygames`` module they
-        reach; none of those may import httpx2, which the browser bundle does not install.
+        Follows the imports that run as a module loads (see ``module_level_imports``, parent
+        packages included) from three entry points only: the font loader, its screens and the
+        engine, through every ``glitchygames`` module they reach. None may import httpx2, which
+        the browser bundle does not install. Other entry points are not checked.
         """
         source_root = Path(loader_module.__file__).parents[2]
         pending = [
@@ -1622,29 +1641,28 @@ class TestTheBrowserHasNoDownloadClient:
             )
             if file is None:
                 continue
-            for imported in module_level_imports(tree=ast.parse(file.read_text())):
-                if imported.split('.')[0] in {'httpx2', 'httpx'}:
+            for imported in module_level_imports(node=ast.parse(file.read_text())):
+                parts = imported.split('.')
+                if parts[0] in {'httpx2', 'httpx'}:
                     importers_of_the_client.append(module_name)
-                elif imported.startswith('glitchygames'):
-                    pending.append(imported)
+                elif parts[0] == 'glitchygames':
+                    pending.extend('.'.join(parts[:length]) for length in range(1, len(parts) + 1))
 
         assert importers_of_the_client == []
 
+    @pytest.mark.expected_log('WARNING', 'game.fonts', 'unavailable', count=1)
     def test_the_browser_falls_back_without_importing_the_desktop_download_client(
         self, loading_game_package, mocker, monkeypatch
     ):
         """In the browser no session exists, so httpx2 (desktop only) is never imported.
 
-        The page has no httpx2: its import is made to fail the way an absent module does (a None
-        entry in ``sys.modules``), and the session and fetch modules, which import it, are
-        dropped so a fresh import would hit that.
+        The gate is the real one, in a running engine on the browser's platform. The page has no
+        httpx2: its import is made to fail the way an absent module does (a None entry in
+        ``sys.modules``), and the session and fetch modules, which import it, are dropped so a
+        fresh import would hit that.
         """
+        monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
         monkeypatch.setattr(sys, 'platform', 'emscripten')
-        browser_reason = font_downloads_availability()
-        assert browser_reason is not None
-        mocker.patch(
-            'glitchygames.fonts.loader.reason_font_downloads_are_off', return_value=browser_reason
-        )
         mocker.patch.dict(sys.modules, {'httpx2': None})
         for desktop_only_module in ('glitchygames.fonts.session', 'glitchygames.fonts.fetch'):
             monkeypatch.delitem(sys.modules, desktop_only_module, raising=False)
@@ -1653,7 +1671,17 @@ class TestTheBrowserHasNoDownloadClient:
             package=loading_game_package, fonts=(FETCHED_ID,), policy=MissingFontsPolicy.FALLBACK
         )
 
-        outcome = blocking_start(start=start, screens=screens)
+        with EngineContext(name='browser-font-start').active():
+            current_context().value(slot=CURRENT_ENGINE_SLOT).engine = cast(
+                'GameEngine',
+                types.SimpleNamespace(
+                    game=loading_game(package=loading_game_package),
+                    options={'headless': False},
+                    replay_sources=None,
+                ),
+            )
+            assert reason_font_downloads_are_off() == font_downloads_availability()
+            outcome = blocking_start(start=start, screens=screens)
 
         assert outcome is FontStartOutcome.START
         assert screens.progress == screens.reports == []

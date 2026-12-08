@@ -78,12 +78,11 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames import clock
 from glitchygames.fonts.catalog import BundledSource, download_url
-from glitchygames.fonts.downloads import reason_font_downloads_are_off
+from glitchygames.fonts.downloads import reason_there_is_no_session
 from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
     FONTS_FOLDER,
     font_cache_root,
-    reason_the_cache_cannot_store,
     write_text_atomically,
 )
 from glitchygames.fonts.font_manager import bundled_font_path
@@ -298,20 +297,6 @@ def plan_declared_fonts(*, game_class: type[Scene], font_name_option: str | None
     )
 
 
-def _reason_there_is_no_session(*, requests: Sequence[FontRequest]) -> str | None:
-    """Say why these requests get no session, as ``prepared_font_session`` decides (rule 3).
-
-    Returns:
-        The reason, or None when a session is made.
-    """
-    if not requests:
-        return 'no declared font is missing'
-    off_reason = reason_font_downloads_are_off()
-    if off_reason is not None:
-        return f'font downloads are off ({off_reason})'
-    return reason_the_cache_cannot_store(root=font_cache_root())
-
-
 def loading_screen_needed(*, requests: Sequence[FontRequest]) -> bool:
     """Say whether the plan gets a loading screen (rule 3).
 
@@ -321,7 +306,7 @@ def loading_screen_needed(*, requests: Sequence[FontRequest]) -> bool:
     Returns:
         False for an empty plan, downloads off, or a disabled or read-only cache; else True.
     """
-    return _reason_there_is_no_session(requests=requests) is None
+    return reason_there_is_no_session(requests=requests, root=font_cache_root()) is None
 
 
 class _ConsentRecord(BaseModel):
@@ -856,18 +841,22 @@ async def _decided(
     return FontStartOutcome.REFUSED
 
 
-def _session_for(*, requests: Sequence[FontRequest]) -> FontDownloadSession | None:
-    """Make the session for requests ``_reason_there_is_no_session`` said get one (rule 3).
+def _session_for(
+    *, requests: Sequence[FontRequest], root: Path | None, no_session_reason: str | None
+) -> FontDownloadSession | None:
+    """Make the session when ``reason_there_is_no_session`` said there is one (rule 3).
 
     The session module imports httpx2, a desktop-only download client the browser does not have,
     so it is imported here, only once a session will exist and never on a browser's path.
 
     Returns:
-        The session, which has opened nothing yet.
+        The session, which has opened nothing yet, or None for a reason (or a disabled cache).
     """
-    from glitchygames.fonts.session import prepared_font_session
+    if no_session_reason is not None or root is None:
+        return None
+    from glitchygames.fonts.session import font_download_session
 
-    return prepared_font_session(requests=requests, root=font_cache_root())
+    return font_download_session(requests=requests, root=root)
 
 
 async def _prepared(
@@ -889,8 +878,9 @@ async def _prepared(
         for request in plan.requests
         if request.entry.id not in consent.declined | consent.not_asked
     )
-    no_session_reason = _reason_there_is_no_session(requests=to_fetch)
-    session = _session_for(requests=to_fetch) if no_session_reason is None else None
+    root = font_cache_root()
+    no_session_reason = reason_there_is_no_session(requests=to_fetch, root=root)
+    session = _session_for(requests=to_fetch, root=root, no_session_reason=no_session_reason)
     result: LoaderResult | None = None
     if session is not None:
         result = await drivers.load(drivers.loader(session=session, draw=screens.draw_progress))

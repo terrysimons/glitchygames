@@ -1208,7 +1208,7 @@ def test_a_hung_lookup_is_left_behind_at_the_deadline_and_the_session_moves_on(
 
 def test_nothing_missing_makes_no_session(mocker: MockerFixture, tmp_path: Path):
     """No requests: no session, no gate asked, no loop."""
-    gate = mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off')
+    gate = mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off')
     new_event_loop = mocker.spy(asyncio, 'new_event_loop')
 
     assert prepared_font_session(requests=(), root=tmp_path) is None
@@ -1241,7 +1241,7 @@ def test_a_disabled_cache_makes_no_session_and_names_each_missing_font(
     mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ):
     """Nowhere to store: no session, and each missing font is logged unavailable once (INFO)."""
-    mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
+    mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None)
     regular = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
     bold = font_entry(
         font_id='test-sans-bold', file=font_file(content=OTHER_FONT_CONTENT, sources=(GITHUB,))
@@ -1265,7 +1265,7 @@ def test_downloads_allowed_with_a_cache_makes_a_session_that_has_opened_nothing(
     mocker: MockerFixture, tmp_path: Path
 ):
     """The gate open and a root: a session, its client made only when it first steps."""
-    mocker.patch('glitchygames.fonts.session.reason_font_downloads_are_off', return_value=None)
+    mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None)
     make_client = mocker.patch('glitchygames.fonts.session.font_client')
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
 
