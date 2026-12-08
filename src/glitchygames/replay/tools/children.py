@@ -99,8 +99,9 @@ class UnknownGameError(LookupError):
 class UnknownExitStatusError(ValueError):
     """A game run in this process ended with a status no ``ExitCode`` names.
 
-    A game's own ``sys.exit('message')`` or ``sys.exit(99)``: Python would exit 1 or 99, which
-    would read as ``REPLAY_DIVERGED`` or as nothing, so it is raised instead of being guessed at.
+    A game's own ``sys.exit('message')``, ``sys.exit(True)`` or ``sys.exit(99)``: Python would
+    exit 1 or 99, which would read as ``REPLAY_DIVERGED`` or as nothing, so it is raised instead
+    of being guessed at.
 
     Attributes:
         status: The status the run ended with.
@@ -532,7 +533,8 @@ def replay_recording_in_this_process(
         sys.argv = saved_argv
     if status is None:
         return ExitCode.SUCCESS
-    if isinstance(status, int) and status in ExitCode:
+    # A bool is an int to Python, but sys.exit(True) names no ExitCode
+    if isinstance(status, int) and not isinstance(status, bool) and status in ExitCode:
         return ExitCode(status)
     raise UnknownExitStatusError(console_script=console_script, status=status)
 

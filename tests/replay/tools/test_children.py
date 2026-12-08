@@ -220,7 +220,9 @@ def test_an_in_process_replay_whose_callable_returns_a_status_returns_it(mocker,
 
 
 @pytest.mark.parametrize(
-    'status', ['the game gave up', 99, 2.5], ids=['a-message', 'an-unnamed-number', 'a-float']
+    'status',
+    ['the game gave up', 99, 2.5, True],
+    ids=['a-message', 'an-unnamed-number', 'a-float', 'a-bool'],
 )
 def test_an_in_process_replay_ending_with_a_status_no_exit_code_names_raises(
     mocker, tmp_path, status
@@ -245,11 +247,13 @@ def test_an_in_process_replay_runs_under_the_headless_replay_command_line(mocker
     )
     argv_before = list(sys.argv)
 
-    replay_recording_in_this_process(
+    returned = replay_recording_in_this_process(
         console_script='stand-in-rally',
         path=recording,
         game_arguments=('--sound-cache', 'none'),
     )
+
+    assert returned is ExitCode.SUCCESS
 
     assert seen_arguments == [
         [
