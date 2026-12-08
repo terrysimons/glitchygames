@@ -8,6 +8,7 @@ from glitchygames.audio.engine import (
 )
 from glitchygames.audio.route import AUDIO_ROUTE_SLOT, is_audible, set_audible
 from glitchygames.engine_context import EngineContext, current_context, default_context
+from tests import harness
 from tests.audio.library_support import stop_mixer
 from tests.audio.voice_support import RecordingChannel, start_reserved_mixer
 
@@ -86,3 +87,12 @@ def test_going_silent_without_an_audio_engine_makes_none():
         engine_after = existing_audio_engine()
 
     assert engine_after is None
+
+
+def test_a_silenced_default_context_is_audible_again_in_the_next_test():
+    """The harness starts each test audible: one test's silence never reaches the next."""
+    set_audible(audible=False)
+
+    harness._reset_all_singleton_instances()
+
+    assert is_audible()

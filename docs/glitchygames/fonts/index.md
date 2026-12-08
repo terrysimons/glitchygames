@@ -41,6 +41,11 @@ lives in `src/glitchygames/fonts/bitstream_vera/`.
 The scripts column is what the catalog tool measured in each file's character map, not what a
 font's marketing says. Read the exact ids from `catalog.toml`.
 
+The engine's core faces are every face in this table but Vera's: twelve families, 15 faces
+(`catalog.CORE_FACE_IDS`, the owner's list): a font cache fill makes them ready beside a game's
+declared fonts, and a game's cache clear never removes them. They stay core when they stop being
+bundled and download on demand.
+
 ## The font cache
 
 A font file is read through a disk cache, `<root>/fonts/<id>/<first 16 hex of SHA-256>.<format>`.
@@ -60,7 +65,153 @@ read again in that engine context.
 | --- | --- |
 | unset | The platform cache folder, beside the sound cache |
 | a path | That folder |
-| empty | No disk cache: the bundled file is read in place (the test harness sets this) |
+| empty | No disk cache: the bundled file is read in place (the test harness sets this when the tests' font cache was not filled) |
+
+`GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` names a folder nothing is written under or removed from,
+read at call time (unset or empty: none). A root that is that folder, or inside it, is read-only:
+a face with a bundled file is read from the package in place, and a face without one from the
+root; every store, fill and clear there is refused (`FontCacheReadOnlyError`; the fill and clear
+tools exit `OPTIONS_REFUSED`), and the loading screen fetches nothing into it. A root beside it is
+written as usual. The test harness sets it to the tests' filled font cache (below).
+
+`GLITCHYGAMES_FONT_DOWNLOADS` is the switch for fetching fonts over the network, read at call time
+by `reason_font_downloads_are_off()` (`src/glitchygames/fonts/downloads.py`), the one gate every
+download asks:
+
+| Value | Meaning |
+| --- | --- |
+| unset | The gate goes on: a replay, `--headless` and `--no-font-downloads` each turn downloads off |
+| `never` | No download in this process or its children, whatever was asked (the test harness sets this) |
+| anything else | Refused with `FontDownloadsVariableError` (a typo never leaves downloads on) |
+
+`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
+it is unavailable in the browser, where a game carries its fonts in its bundle.
+
+### The cache tools
+
+Cache operations are one API, `src/glitchygames/fonts/font_cache.py` (`inventory`, `verify`,
+`clear`, `fill`; its docstring is the contract), and the tools only call it
+(`src/glitchygames/replay/tools/font_cache_tools.py`). Each is a game flag working on that game's
+own faces (its declared fonts and its own catalog's; a fill takes its declared fonts and the core
+faces) and a `glitchygames` subcommand that runs each `--game` as a child, or with no game works
+on the whole cache:
+
+| Tool | What it does |
+| --- | --- |
+| `font-cache-list` | One line per cache file (face, format, path, size, whether a catalog pins it; license artifacts apart), then the total |
+| `font-cache-verify` | Reads each pinned file whole and names each damaged one and why, removing nothing; exits `UNUSABLE_INPUT` when one is damaged |
+| `font-cache-clear` | Removes cache files, never the remembered consent; a game's clear keeps the faces another project game declares and the core faces (it asks each other game, waiting at most the project's `game-timeout-seconds`) |
+| `font-cache-fill` | Makes a game's declared fonts and the core faces ready ahead of time, even with `--no-font-downloads`; with no game, the project's games and then every font its goldens and bundled demos record, fallback faces included |
+| `font-credits` | Lists each face with its designer and copyright line, and the credit text its license asks to show players |
+
+With `GLITCHYGAMES_FONT_CACHE_ROOT` empty each cache tool exits `OPTIONS_REFUSED`, and so does
+`font-cache-fill` with `GLITCHYGAMES_FONT_DOWNLOADS=never` (or a value it refuses), before any game
+starts. A fetch-only face is filled only when `--accept-terms FACE_ID` (given once per face) names
+it; a face already cached counts as kept. Each font fill could not make ready is named on its own
+line, and the fill exits `SERVICE_UNAVAILABLE`.
+
+### The font cache in the tests and CI
+
+Games never use the network in tests. Before the tests, `glitchygames font-cache-fill` fills
+the tests' font folder: the project's games' declared fonts, the core faces and every font the
+goldens and bundled demos record. It is the only step that uses the network, and it is
+idempotent, so a filled folder downloads only what changed.
+
+`GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER` names that folder, for the fill and the test harness
+alike. Unset or empty, it is `.cache/font-cache` in the repository (ignored by git); `~` is the
+home folder, and a relative path is from the repository. Set it to a folder outside the checkout
+that survives runs on a machine that keeps no CircleCI cache, as the Raspberry Pi jobs do
+(`~/.cache/glitchygames-filled-font-cache`).
+
+- `nox -s font-cache` runs the fill alone: run it once before a plain `pytest`.
+- `nox -s test`, the pre-push gate's `test-random` and `compare-drivers`, `test-markdown` and
+  `performance-test` run it first, and so does `test-linux-x11`'s container. A failed fill
+  (offline) still runs the tests, then fails the session naming it.
+- `replay-metrics`, `measure-staged` (and so `measure-on-raspberry-pi`) and a measuring
+  `docs-deploy` run it before measuring, into the root the measurement reads (a replay never
+  downloads).
+- CircleCI restores the folder, the newest saved one, in every job that runs a session reading
+  it (the test jobs and the Markdown checks), fills it as a step of its own (`nox -s
+  font-cache`) and saves it right after, before the tests (`restore-font-cache-*`,
+  `fill-font-cache-*`, `save-font-cache-*` in `.circleci/continue_config.yml`), so the save
+  depends on the fill alone. The save's key is `nox -s font-cache-manifest`'s list of the fill
+  tool's version and every file the folder holds, so anything that changes what the fill
+  downloads saves a new cache; a failed fill skips the save, so its partial folder is never
+  kept. The Raspberry Pi jobs keep no CircleCI cache: their folder is on the host.
+
+The test harness then points `GLITCHYGAMES_FONT_CACHE_ROOT` and
+`GLITCHYGAMES_FONT_CACHE_READ_ONLY_ROOT` at the folder, with `GLITCHYGAMES_FONT_DOWNLOADS=never`:
+a cached face resolves from it, no test can write it (a test that stores a font uses a root in
+its own `tmp_path`), and no test can download. Without the folder the root is empty, and a test
+needing a downloaded face (the `filled_font_cache` fixture) fails naming `font-cache-fill`. The
+rules are `tests/filled_font_cache.py`'s docstring. The sound cache's disk layer is the
+counterpart: the harness turns it off, and a test wanting it uses `disk_sound_cache`
+([Sound](../../architecture/sound.md)).
+
+## The loading screen
+
+Before a game is built, the wrapper (`GameHost.prepare_fonts`, `src/glitchygames/host.py`) makes
+the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog id. The loader is
+`src/glitchygames/fonts/loader.py`, whose docstring is the contract; the screen is
+`src/glitchygames/fonts/loading_screen.py`.
+
+- **Nothing missing, nothing shown.** A game whose declared fonts are all cached or bundled starts
+  at once: no screen, no event pumped. Every game declaring none is such a game (Vera is bundled).
+- **Missing fonts are fetched on a loading screen.** One line, "Loading fonts: 2 of 5, 41 KB of
+  120 KB", on a plain background drawn with Vera, with a note while the server has sent nothing.
+  Each loader frame pumps the events, gives the downloads a few milliseconds and draws; it ends when
+  every download is stored or failed. Esc cancels the downloads (nothing unfinished is stored);
+  closing the window ends the run, as it always does.
+- **A fetch-only face asks first.** A face whose license forbids our redistributing it is
+  downloaded only after the player says yes, on a prompt naming the face, the site it comes from,
+  its license and the page stating it: "Download it", "Use the plain font", or the plain font and
+  don't ask again. That last answer is kept in `fonts/font-consent.toml` under the font cache
+  root, never in the package; a damaged or unwritable file only means the player is asked again
+  (with a warning in the log), never a failed start. A
+  declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
+  and nothing fetch-only fetched, with `--headless`, on the dummy driver, with downloads off or in
+  a replay.
+- **A font still missing is an error unless the player overrides it.** `--missing-fonts error`
+  (the default) stops the game before its first frame: the screen names each font, why, and the
+  fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
+  fallback`) until a press dismisses it, or, where no one can answer, the log and standard error
+  say it; the game exits with `ExitCode.SERVICE_UNAVAILABLE`, so CI fails.
+  `--missing-fonts fallback` starts the game, and the fallback chain (below) draws each missing
+  font, with one warning per font naming it, why it is missing and the face drawn in its place.
+  The next launch tries again.
+- **It is presentation.** It runs before the game is built and before a requested recording
+  starts, never in a replay, so a recording made after a loading screen is the same as one made
+  with every font cached.
+- **A replay never downloads.** A recording names each declared font as it resolved at the
+  game's start (its file's SHA-256, or the fallback face that drew it), and its replay draws
+  exactly that, whatever the font cache holds now; a recorded file not on disk refuses the replay
+  (`ExitCode.UNUSABLE_INPUT`), naming the font and the fix: `font-cache-fill`, or a rebaseline
+  when no catalog lists the recorded file any more (a rebaseline draws it with today's file; a
+  listed file not on disk refuses the rebaseline too)
+  ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
+- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`); its
+  downloads run on the page's loop.
+
+## The fallback chain
+
+A catalog font whose face is not on disk (not downloaded yet, or missing a license file it
+requires) is drawn by another face, chosen by `src/glitchygames/fonts/fallback.py` (its docstring
+is the contract) from the missing face's role and scripts. The role is the face's first kind in
+the order pixel, monospace, display, readable. The first answer wins:
+
+1. The role's core face, when it is on disk and covers every script the face declares: Noto
+   Sans (Noto Sans Bold for a face of weight 700), Noto Sans Mono, Press Start 2P, or Russo One.
+   A display face falls to Noto Sans for a script Russo One lacks.
+2. A readable face of the game's catalog or the engine's that is on disk and covers those
+   scripts, the one covering the most scripts first.
+3. Unifont, when it is on disk (it arrives with the script fonts; until then this step passes).
+4. Vera, the one font every build carries; pygame's own font if Vera's file is damaged, as a
+   broken font file never stops a game.
+
+A face of another game's catalog never answers. A game font that reuses an engine font's id and
+cannot be used is drawn with the engine's face of that id instead. Each answer is kept for the
+life of the game, and logged once at WARNING, saying why the face is missing (an ERROR when Vera
+is damaged too).
 
 ## A game's own fonts
 
@@ -80,6 +231,20 @@ scripts = ["Latn"]
 spdx = "OFL-1.1"
 text = "OFL.txt"
 
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "<64 hex characters>"
+bytes = 4400
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "<64 hex characters>"
+bytes = 4400
+shown_to_players = false
+
 [[font.files]]
 format = "ttf"
 sha256 = "<64 hex characters>"
@@ -90,13 +255,79 @@ kind = "bundled"
 path = "MyGameTitle-Regular.ttf"
 ```
 
+An entry need not ship its file: like the engine's, a game's entry may name only remote sources
+(a Fontsource file, a GitHub release asset), pinned by SHA-256. The engine then downloads it on
+the game's first launch, on the loading screen, verifies it and keeps it in the font cache, and
+`font-cache-fill` and the tests' filled font cache include it (it is a declared font). Brave
+Adventurer's Tiny5 is such an entry ([Brave Adventurer](../../games/brave_adventurer.md#font)).
+Its license artifacts are still committed beside the catalog, so the license check runs offline.
+
+Each entry records `required_artifacts`: what its license requires beyond the file (the license
+text, a copyright notice, an attribution line, a NOTICE, AUTHORS or FONTLOG file), each pinned by
+SHA-256. An `origin` is a path beside the catalog (committed, checked offline by the license check)
+or an `https` URL (fetched into `<font cache>/fonts/<id>/artifacts/` and verified like the font).
+`LICENSE_REQUIREMENTS` in `fonts/font_licenses.py` lists the kinds each license needs (OFL-1.1:
+license text and copyright; CC-BY-4.0: license text and attribution; CC0-1.0: the text); an
+artifact with `shown_to_players` is reachable through `font_credits` in `fonts/credits.py`.
+
+The catalog is read from the top-level package of the scene class the engine is given. A game
+spread over several packages (Brave Adventurer: a launcher, two editions and a shared core, each
+its own package) names the package holding its catalog once, on each class an entry hands the
+engine, so every entry and every replay reads the same file:
+
+```python
+class MyGameScene(Scene):
+    FONT_CATALOG_PACKAGE = 'my_game_core'
+```
+
+`None`, the default, keeps the class's own top-level package, so a game in one package needs
+nothing. The named package is checked at start (`resolver.declared_font_ids`): a name that is not
+one identifier (a dotted module name such as `my_game_core.fonts`), a package that cannot be
+imported, one that holds no `fonts/catalog.toml`, or the engine's own (its catalog is never a
+game's) stops the start with `GameFontCatalogError`, naming the class and the package. The
+package is also what scopes the game's resolved fonts and font cache keys, so two games keep
+apart as long as each names its own.
+
 The game is the one the running engine was given (`GameEngine(game=...)`), so a font made in a
 scene's `setup()`, or drawn while the engine's pause or game-over screen is up, still comes from
-the game's catalog. A name is looked up in the game's catalog first, then in the engine's. If a game's entry fails
-(an unreadable catalog, a hash mismatch, no usable file), one warning names the game package,
-the font id and the reason, and the engine's face of that id answers. Most games ship no fonts
-and have no such file. Use the catalog tool below to write the entries instead of editing the
+the game's catalog. A game's own code may name its catalog's package itself, and should when it
+asks for a face only its catalog holds: `FontManager.text_font(font_config={'font_name': ...,
+'font_size': ..., 'game_package': 'my_game_core'})` (and `bundled_font_path(font_name=...,
+game_package=...)`). Then a scene built with no engine running (a test, a thumbnail or
+screenshot tool) draws the game's face too; without it such a scene finds no game catalog, and
+a name only that catalog holds is looked up as a system font (pygame's default draws it, with a
+warning). A name is looked up in the game's catalog first, then in the engine's. If a
+game's entry fails (a hash mismatch, no usable file, a license file missing), one warning names
+the game package, the font id and the reason, and the engine's face of that id answers (or the
+fallback chain's face, when the engine has none). A game catalog that cannot be read (not valid
+TOML, or not readable) gets one warning of its own per run, naming `<package>/fonts/catalog.toml`
+and why; every name is then looked up in the engine's catalog alone, noted only at INFO, and a
+name only the game's catalog held is drawn as a system font. Most games ship no fonts and have no
+such file. Use the catalog tool below to write the entries instead of editing the
 file by hand.
+
+## The engine screens' font
+
+The engine's own screens draw a game's text too: the pause screen's `PAUSED` and the game-over
+screen's lines. A game names the font they use once, on the scene class it gives the engine:
+
+```python
+class MyGameScene(Scene):
+    FONTS = ('press-start-2p-regular',)
+    SCREEN_FONT = 'press-start-2p-regular'
+```
+
+`SCREEN_FONT` is a catalog id (the game's catalog, then the engine's), declared like `FONTS`: the
+loading screen makes it ready, a recording pins it and `font-credits` lists it; an id no catalog
+holds is refused at start, naming the class. `None`, the default, keeps the engine's current font
+(bold Vera, or the face `--font-name` picks), so a game that names none draws exactly as before.
+`font_manager.screen_font` gives it to the screens: the named face as it is (never emboldened),
+at the screen's size scaled by `--font-size`, and for a pixel face rounded to the nearest
+multiple of its grid (ties up, never under one cell), so its glyphs stay whole pixels at about the
+size the screen meant: Press Start 2P draws the pause screen's 45 at 48 and the game-over
+screen's 30, 19 and 14 at 32, 16 and 16. The watched replay's start
+screen, a `MessageScreen` too, follows it. A game whose launcher is a separate scene (Brave
+Adventurer's title screen) names it on that class, the one the engine is given.
 
 ## Asking for a font
 
@@ -171,6 +402,14 @@ A multi-line text box spaces its lines so no glyph reaches into the next line. I
 extent now covers the Arabic, Hebrew, Devanagari and Thai ranges as well. A face holding glyphs
 of a shaping script gets the larger of its own extent and the extent of the `pygame.font` font that
 draws its shaped lines, decided once per face so the line height never changes while text is typed.
+The Arabic and Hebrew presentation forms are detected as their scripts but not measured: shaping
+draws the font's own glyphs, and the forms' ink equals the base letters' on every shipped face.
+
+Measuring renders every measured glyph (about 34 ms for Noto Sans at 14 pt in `pygame.freetype`), so
+each engine context keeps one measurement per font file, size, style and font system
+(`INK_EXTENTS_SLOT`, keyed by `ink_extent_key`): every text box and later scene in the same font
+reuses it. A font with no known file (pygame's default font, a system font found by name) is
+measured each time, uncached.
 
 The bundled Noto Sans holds the Devanagari block, so its text-box lines grow even for Latin text
 (the owner accepted this, 2026-12-05):
@@ -196,21 +435,80 @@ a combining-mark cluster a Latin face lacks can reach the next line. The full li
 `scripts/font_catalog.py` is a development tool that writes catalog entries (through tomlkit, so
 comments survive). It hashes the file, measures its size and the scripts its character map covers,
 validates the entry through the catalog models, refuses an id that already exists and reloads the
-catalog to prove it still parses:
+catalog to prove it still parses. A local file is measured with `--font-path`:
 
 ```sh
 uv run python -m scripts.font_catalog add --help
 uv run python -m scripts.font_catalog add \
     --font-path NotoSans-Regular.ttf --id noto-sans-regular --family "Noto Sans" \
+    --description "A plain, even sans-serif ..." \
     --kind readable --spdx OFL-1.1 --license-text core/noto-sans/OFL.txt \
     --bundled core/noto-sans/NotoSans-Regular.ttf
+```
+
+With `--fetch` the tool downloads the file instead, from every remote source given (through
+`glitchygames.fonts.fetch`, into a new empty temporary folder), refuses sources that give
+different bytes, and measures the download; a remote-only entry needs no `--bundled`. The four Noto
+script faces were added this way:
+
+```sh
+uv run python -m scripts.font_catalog add --fetch \
+    --id noto-sans-hebrew-regular --family "Noto Sans Hebrew" \
+    --description "A plain, unmodulated Hebrew sans-serif ..." \
+    --kind readable --spdx OFL-1.1 --fontsource noto-sans-hebrew:5.3.0:hebrew:400:normal
+```
+
+The sources: `--bundled PATH`, `--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE`,
+`--github REPOSITORY:TAG:ASSET` and `--github-zip REPOSITORY:TAG:ASSET:MEMBER` (a release archive
+and the font's path inside it; its `asset_sha256` and `asset_bytes` are measured from the download,
+so it needs `--fetch`). `--format` names the downloaded file's format (default: a release asset's
+or member's suffix, else `ttf`).
+
+**License artifacts.** `add` gathers what the license requires (`LICENSE_REQUIREMENTS`) and refuses
+an entry that lacks one, naming the kind and the option that supplies it:
+
+- `--artifact KIND=URL` (repeatable, with `--fetch`) downloads that artifact;
+- `--license-text PATH` names a license text already beside the catalog;
+- with `--fetch`, the font's repository is searched for the license text, NOTICE, AUTHORS and
+  FONTLOG files: a Fontsource source's npm package on jsDelivr
+  (`cdn.jsdelivr.net/npm/@fontsource/<id>@<version>/`), a GitHub source's repository at its tag
+  (`raw.githubusercontent.com/<owner>/<name>/<tag>/`);
+- the copyright notice is the font's own name-table copyright line, written as `COPYRIGHT.txt`,
+  else the license text when it carries a copyright line.
+
+Downloaded artifacts are pinned (SHA-256 and size) and committed under
+`licenses/<family-slug>/` beside the catalog, so a face's license can be shown offline; a file
+already there with other bytes is refused, never overwritten. `--shown-to-players` marks the credit
+artifacts (copyright, attribution) as shown to players.
+
+Git keeps every pinned license text and notice byte for byte: `.gitattributes` marks them `-text`
+(the engine's `core/`, `bitstream_vera/` and `probe/` texts, the test fixtures', and any
+`fonts/licenses/` folder), so no checkout rewrites their line ends and changes their hashes.
+`tests/test_pinned_font_licenses_attributes.py` fails on a pinned path left unmarked, and on a
+pinned file whose bytes in git are not the pinned ones. A license beside a catalog in a new place
+needs its pattern there.
+
+**Designer and description.** Every entry has a `designer` and a `description`, each one line of
+plain text, which the download prompt shows. The designer is the people the font's own designer
+record names (name table ID 9), never the copyright holder; a file without one (Vera, Fontsource's
+subsets) needs `--designer`, the people its README names, which also overrides the record. The
+copyright holder, shown to players beside the designer, is read from the family's pinned
+`copyright` artifact, never copied into the catalog; every engine family has one (Monogram's,
+CC0 needing none, is its name-table line, `core/monogram/COPYRIGHT.txt`).
+`--description` is required, written for a player deciding whether to
+download the face: its look, its character and what it suits. `describe` sets both on existing
+entries from a TOML file of `[faces.<id>]` tables (each a `description` and, optionally, a
+`designer`, which a face without a bundled file or a designer record needs):
+
+```sh
+uv run python -m scripts.font_catalog describe --descriptions FILE [--catalog PATH]
 ```
 
 `--catalog` points it at a game's catalog instead of the engine's. `--review TEXT` records the
 owner's review of a restricted license (stored as the entry's `[font.license] review`), since a
 restricted license is flagged for the owner and the catalog is written only by this tool. The tool
-exits with `ExitCode.SUCCESS`, or `ExitCode.UNUSABLE_INPUT` with a one-line message when it
-refuses the entry.
+exits with `ExitCode.SUCCESS`; `ExitCode.UNUSABLE_INPUT` with a one-line message when it refuses
+the entry; `ExitCode.SERVICE_UNAVAILABLE` when a download cannot happen or fails.
 
 `refresh-scripts` sets existing entries' `scripts` to what their bundled files cover now, for
 example after a new script joins the coverage check (`SCRIPT_CHARACTERS`) and a face turns out to
@@ -223,9 +521,14 @@ equal what its files cover.
 uv run python -m scripts.font_catalog refresh-scripts [--catalog PATH] [--id ID]
 ```
 
-Tests and CI never use the
-network. The accepted-license check (`ACCEPTED_FONT_LICENSES`, `license_problems`) runs in the
-catalog tests, not in the tool.
+### Checking the remote sources
+
+`nox -s font-sources` (`scripts/check_font_sources.py`) fetches every remote source of every font
+catalog under `src/`, each on its own, and every license artifact with a URL origin, and compares
+the bytes with the catalog's pin: one line per source, then a count; it fails when any differs. It
+is a development check, run by hand after a catalog's sources change, and is in neither the
+pre-push gate nor CI, which never use the network. The accepted-license check
+(`ACCEPTED_FONT_LICENSES`, `license_problems`) runs in the catalog tests, not in the tool.
 
 ## API reference
 

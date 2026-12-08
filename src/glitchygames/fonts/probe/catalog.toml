@@ -4,6 +4,8 @@
 [[font]]
 id = "probe-ttf"
 family = "GlitchyGames Probe"
+designer = "Monotype Design Team"
+description = "A tiny TrueType probe the engine loads to learn what this build's font renderer supports; never shown to players."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -12,6 +14,20 @@ scripts = []
 [font.license]
 spdx = "OFL-1.1"
 text = "OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -25,6 +41,8 @@ path = "probe.ttf"
 [[font]]
 id = "probe-woff2"
 family = "GlitchyGames Probe"
+designer = "Monotype Design Team"
+description = "A tiny WOFF2 probe the engine loads to learn whether this build reads WOFF2 files; never shown to players."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -33,6 +51,20 @@ scripts = []
 [font.license]
 spdx = "OFL-1.1"
 text = "OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "OFL.txt"
+sha256 = "7b99c5b15b00ef74a9eb042d8ee1a373093ccd7070e5d798864e4fb5584afd93"
+bytes = 5560
+shown_to_players = false
 
 [[font.files]]
 format = "woff2"

@@ -17,6 +17,7 @@ from glitchygames.events import (
     ResourceManager,
     VideoResizeEvent,
 )
+from glitchygames.fonts.resolver import MissingFontsPolicy
 from glitchygames.state.high_scores import InvalidEntries
 
 LOG = logging.getLogger(__name__)
@@ -310,6 +311,19 @@ class GameEventManager(ResourceManager, GameEvents):
             ),
             choices=[policy.value for policy in InvalidEntries],
             default=InvalidEntries.REFUSE.value,
+        )
+        # The owner, 2026-12-06 (font library decision 15): a missing font is an error unless
+        # the player overrides it, so by default the player knows and CI fails
+        group.add_argument(
+            '--missing-fonts',
+            help=(
+                'what the game does when a font it declares is still missing after the loading '
+                'screen (no connection, a failed download, Esc, downloads off): error stops it '
+                'before its first frame, naming each font, why, and the fixes; fallback starts '
+                'it with a fallback font (default: error)'
+            ),
+            choices=[policy.value for policy in MissingFontsPolicy],
+            default=MissingFontsPolicy.ERROR.value,
         )
 
         return parser

@@ -480,7 +480,9 @@ def test_the_hooks_command_lines_are_the_engines_own(tmp_path):
 def test_the_nox_session_runs_this_script_with_the_lock_checked(mocker):
     """``nox -s measure-staged``, the hook's and a person's way in, runs the script.
 
-    ``--locked``: a stale uv.lock fails it, where a plain uv run would rewrite the lock.
+    ``--locked``: a stale uv.lock fails it, where a plain uv run would rewrite the lock. The
+    font cache fill comes first (a replay never downloads: tests/test_ci_config.py holds where
+    it fills), and the script is the last command.
     """
     import noxfile
 
@@ -488,6 +490,8 @@ def test_the_nox_session_runs_this_script_with_the_lock_checked(mocker):
 
     noxfile.measure_staged(session)
 
-    session.run.assert_called_once_with(
+    assert session.run.call_args == mocker.call(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays', external=True
     )
+    assert session.run.call_args_list[0].args[-1] == 'font-cache-fill'
+    assert session.run.call_count == 2

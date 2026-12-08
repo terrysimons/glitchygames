@@ -24,6 +24,7 @@ from scripts.workspace_packages import workspace_members
 
 from glitchygames.process import OutputCapture, run_command
 from tests.ansible_inventory import raspberry_pi_hosts
+from tests.filled_font_cache_folder import FILLED_FONT_CACHE_FOLDER_VARIABLE
 from tests.ledger_repositories import environment_without_git_variables, git
 
 if TYPE_CHECKING:
@@ -633,7 +634,7 @@ def test_replay_metrics_runs_on_the_editable_install_of_every_package():
     session = RecordingSession(posargs=['--only', 'rally'])
     noxfile.replay_metrics(session)
 
-    (command,) = session.commands
+    _fill, command = session.commands
     # The engine's command (glitchygames/replay/tools/measure.py), not the deleted script
     assert command == (*GLITCHYGAMES_IN_THE_PROJECT, 'measure', '--only', 'rally')
     assert '--no-editable' not in command
@@ -2329,7 +2330,7 @@ def test_the_shuffled_pre_push_run_times_the_wall_clock_tests_alone_too():
 
     session = RecordingSession(posargs=['12345'])
     noxfile.test_random(session)
-    parallel, serial = session.commands
+    parallel, serial = [command for command in session.commands if 'pytest' in command]
 
     assert option_value(parallel, '-m') == f'not {WALL_CLOCK_MARKER}'
     assert option_value(parallel, '-n') == 'auto'
@@ -2557,7 +2558,7 @@ def test_the_shuffled_run_reorders_only_on_the_dummy_drivers():
     session = RecordingSession(posargs=['12345'])
     noxfile.test_random(session)
 
-    for command in session.commands:
+    for command in [command for command in session.commands if 'pytest' in command]:
         python_at = len(SHUFFLED_RUN_ENVIRONMENT)
         assert command[:python_at] == SHUFFLED_RUN_ENVIRONMENT
         assert command[python_at + 1 : python_at + 5] == (
@@ -2586,11 +2587,13 @@ def test_the_shuffled_run_tests_only_the_development_python():
     noxfile.test_random(session)
 
     python_at = len(SHUFFLED_RUN_ENVIRONMENT)
-    pythons = [command[python_at] for command in session.commands]
-    # The parallel run and the wall_clock tests' serial run, both on 3.15
-    assert pythons == ['3.15', '3.15']
+    runs = [command for command in session.commands if 'pytest' in command]
+    # The parallel run and the wall_clock tests' serial run, both on 3.15, as is the font cache
+    # fill before them
+    assert [command[python_at] for command in runs] == ['3.15', '3.15']
+    assert {command[python_at] for command in session.commands} == {'3.15'}
     assert noxfile.TEST_PYTHONS[-1] == noxfile.SHUFFLED_RUN_PYTHON
-    assert '--randomly-seed=12345' in session.commands[0]
+    assert '--randomly-seed=12345' in runs[0]
 
 
 def test_a_shuffled_run_picks_a_new_seed_each_time():
@@ -4333,3 +4336,731 @@ def test_the_site_deploy_publishes_mains_latest_commit():
     assert 'git fetch --quiet origin main' in definition[:move]
     publish = definition.index('            nox -s site-publish\n')
     assert definition.index('- checkout') < move < publish
+
+
+# --- the font cache the tests read (decision 14 of plans/2026-12-06-font-library-3-fetcher-and-
+# cache-tools.md, Task 18): filled before the tests, kept by CircleCI, read-only to the suite
+
+FONT_CACHE_FILL = ('glitchygames', 'font-cache-fill')
+# What the save's key is the checksum of: what the folder holds after a fill that succeeded
+FONT_CACHE_MANIFEST = '.cache/font-cache-manifest.txt'
+# The jobs on the owner's self-hosted runners keep no CircleCI cache (storage and network use
+# credits: the Raspberry Pi job's comment); their folder is on the host, outside the checkout
+SELF_HOSTED_RUNNER_MARKER = 'resource_class: terrysimons/'
+# The nox sessions that run pytest but read no engine font, each with why: every other session
+# that runs pytest must fill the font cache first (noxfile.FONT_CACHE_FILLING_SESSIONS)
+PYTEST_SESSIONS_READING_NO_ENGINE_FONTS = {
+    'infra-test': "tests the website's AWS infrastructure (infra/tests): no engine, no font",
+}
+# A nox session's Python suffix (test-3.15 is the test session on 3.15)
+NOX_PYTHON_SUFFIX = re.compile(r'-\d+\.\d+$')
+
+
+def job_steps(*, text: str) -> list[str]:
+    """Return a job's steps (commands and built-in steps), in order.
+
+    Returns:
+        Their names.
+
+    """
+    return re.findall(r'^      - ([a-z0-9_-]+):?$', text, flags=re.MULTILINE)
+
+
+def font_cache_commands() -> dict[str, list[dict[str, Any]]]:
+    """Return the restore-font-cache-* and save-font-cache-* commands' steps, by command name.
+
+    Returns:
+        Each command's steps.
+
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    return {
+        name: command['steps']
+        for name, command in configuration['commands'].items()
+        if 'font-cache' in name
+    }
+
+
+def nox_sessions_a_step_runs(*, step: object, commands: dict[str, Any]) -> set[str]:
+    """Return the nox sessions a CircleCI step runs, by name without their Python.
+
+    A ``run`` step's command, or a reusable command's ``run`` steps with the step's ``session``
+    parameter put in (``nox -s << parameters.session >>``).
+
+    Returns:
+        The sessions' names.
+
+    """
+    if not isinstance(step, dict):
+        return set()
+    ((name, parameters),) = step.items()
+    if name == 'run':
+        texts = [parameters if isinstance(parameters, str) else parameters['command']]
+    elif name in commands:
+        session = (parameters or {}).get('session', '') if isinstance(parameters, dict) else ''
+        texts = [
+            inner['run']['command'].replace('<< parameters.session >>', session)
+            for inner in commands[name]['steps']
+            if isinstance(inner, dict) and 'run' in inner and isinstance(inner['run'], dict)
+        ]
+    else:
+        return set()
+    return {
+        NOX_PYTHON_SUFFIX.sub('', found)
+        for text in texts
+        for found in re.findall(r'nox -s (\S+)', text)
+    }
+
+
+def font_reading_jobs() -> dict[str, list[tuple[str, set[str]]]]:
+    """Return each CircleCI job that runs a font-reading nox session, with its steps.
+
+    Found by what its steps run (``noxfile.FONT_CACHE_FILLING_SESSIONS``), not by step names.
+
+    Returns:
+        Each such job's steps: the step's name and the font-reading sessions it runs.
+
+    """
+    import noxfile
+
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    commands = configuration['commands']
+    jobs: dict[str, list[tuple[str, set[str]]]] = {}
+    for job_name, job in configuration['jobs'].items():
+        steps = [
+            (
+                step if isinstance(step, str) else next(iter(step)),
+                nox_sessions_a_step_runs(step=step, commands=commands)
+                & set(noxfile.FONT_CACHE_FILLING_SESSIONS),
+            )
+            for step in job['steps']
+        ]
+        if any(sessions for _name, sessions in steps):
+            jobs[job_name] = steps
+    return jobs
+
+
+def test_the_font_reading_jobs_are_found_by_what_they_run():
+    """The three test jobs, the Markdown checks and the Raspberry Pi jobs all run one."""
+    jobs = font_reading_jobs()
+
+    assert set(jobs) >= {
+        'test-python-3-15-macos',
+        'test-python-3-15-linux',
+        'test-python-3-15-windows',
+        'markdown-checks',
+        'build-and-test-raspberry-pi-4-4gb-ubuntu',
+    }
+
+
+def test_every_job_reading_fonts_restores_the_font_cache_first_and_saves_it_after():
+    """Every CircleCI job running a font-reading session starts from the kept folder.
+
+    Restored, then filled (``nox -s font-cache``) and saved right after, before the tests, so the
+    save depends on the fill, never on the tests. Found by what its steps run, so a new job, or a
+    session moved to another step, is held too.
+    A self-hosted runner's job (the Raspberry Pis) keeps no CircleCI cache, by the owner's rule
+    for those jobs: its folder is on the host (the next test).
+    """
+    texts = circleci_job_texts()
+    for name, steps in font_reading_jobs().items():
+        names = [step for step, _sessions in steps]
+        if SELF_HOSTED_RUNNER_MARKER in texts[name]:
+            assert not [step for step in names if 'font-cache' in step], name
+            continue
+        first_reading = next(index for index, (_step, found) in enumerate(steps) if found)
+        (restore,) = [index for index, step in enumerate(names) if step.startswith('restore-font')]
+        (fill,) = [index for index, step in enumerate(names) if step.startswith('fill-font')]
+        (save,) = [index for index, step in enumerate(names) if step.startswith('save-font')]
+        # The save follows the fill directly, before the tests: it depends on the fill alone
+        assert restore < fill < save < first_reading, (name, names)
+        assert save == fill + 1, (name, names)
+        system = names[restore].removeprefix('restore-')
+        assert names[fill].removeprefix('fill-') == names[save].removeprefix('save-') == system
+
+
+def test_the_raspberry_pi_jobs_keep_their_font_cache_on_the_host():
+    """No CircleCI cache there: the folder is outside the checkout, so it survives every run."""
+    import noxfile
+
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    texts = circleci_job_texts()
+    pi_jobs = [name for name in font_reading_jobs() if SELF_HOSTED_RUNNER_MARKER in texts[name]]
+
+    assert pi_jobs
+    for name in pi_jobs:
+        folder = configuration['jobs'][name]['environment'][FILLED_FONT_CACHE_FOLDER_VARIABLE]
+        assert folder.startswith('~/'), name
+        resolved = noxfile.filled_font_cache_folder(
+            environment={FILLED_FONT_CACHE_FOLDER_VARIABLE: folder}
+        )
+        assert not resolved.is_relative_to(PROJECT_ROOT), name
+
+
+def test_the_font_cache_is_saved_under_what_the_fill_left_and_restored_from_the_newest():
+    """The save's key is the manifest's checksum, written just before; the restore takes a prefix.
+
+    The manifest (``nox -s font-cache-manifest``) names the fill tool's version and every file the
+    folder holds, so anything that changes what the fill downloads saves a new cache; the restore
+    takes the newest under the prefix. The save runs only when every step before it succeeded
+    (no ``when: always``): a failed fill fails the test session, so a partial folder is never
+    saved under a key.
+    """
+    import noxfile
+
+    commands = font_cache_commands()
+
+    assert set(commands) == {
+        f'{action}-font-cache-{system}'
+        for action in ('restore', 'fill', 'save')
+        for system in ('posix', 'windows')
+    }
+    assert noxfile.FILLED_FONT_CACHE_MANIFEST.as_posix() == FONT_CACHE_MANIFEST
+    for system in ('posix', 'windows'):
+        (fill,) = commands[f'fill-font-cache-{system}']
+        assert re.search(r'^\s*nox -s font-cache$', fill['run']['command'], re.MULTILINE), system
+        assert 'when' not in fill['run'], system
+        (restore,) = commands[f'restore-font-cache-{system}']
+        manifest, save = commands[f'save-font-cache-{system}']
+        (prefix,) = restore['restore_cache']['keys']
+
+        assert prefix.endswith('-'), system
+        assert 'nox -s font-cache-manifest' in manifest['run']['command'], system
+        assert 'when' not in manifest['run'], system
+        assert save['save_cache']['key'] == f'{prefix}{{{{ checksum "{FONT_CACHE_MANIFEST}" }}}}'
+        assert 'when' not in save['save_cache'], system
+
+
+def test_the_kept_folder_is_the_one_the_test_sessions_fill_and_the_harness_reads():
+    """One folder everywhere: noxfile's, the harness's and CircleCI's saved path; git ignores it."""
+    import noxfile
+
+    from tests.filled_font_cache_folder import DEFAULT_FILLED_FONT_CACHE_FOLDER
+
+    commands = font_cache_commands()
+    saved = {
+        path
+        for system in ('posix', 'windows')
+        for step in commands[f'save-font-cache-{system}']
+        if 'save_cache' in step
+        for path in step['save_cache']['paths']
+    }
+
+    assert Path('.cache', 'font-cache') == noxfile.DEFAULT_FILLED_FONT_CACHE_FOLDER
+    assert noxfile.DEFAULT_FILLED_FONT_CACHE_FOLDER == DEFAULT_FILLED_FONT_CACHE_FOLDER
+    assert saved == {noxfile.DEFAULT_FILLED_FONT_CACHE_FOLDER.as_posix()}
+    ignored = git(
+        repository=PROJECT_ROOT,
+        arguments=[
+            'check-ignore',
+            f'{noxfile.DEFAULT_FILLED_FONT_CACHE_FOLDER.as_posix()}/fonts/a',
+            FONT_CACHE_MANIFEST,
+        ],
+    )
+    assert len(ignored.split()) == 2
+
+
+@pytest.mark.parametrize(
+    ('value', 'expected'),
+    [
+        ('', PROJECT_ROOT / '.cache' / 'font-cache'),
+        ('.cache/elsewhere', PROJECT_ROOT / '.cache' / 'elsewhere'),
+        (
+            '~/.cache/glitchygames-filled-font-cache',
+            Path.home() / '.cache' / 'glitchygames-filled-font-cache',
+        ),
+        ('/srv/font-cache', Path('/srv/font-cache')),
+    ],
+    ids=['unset', 'relative', 'home', 'absolute'],
+)
+def test_the_folder_variable_has_one_reader(value, expected):
+    """One reader: unset is the repository's folder; ``~`` is home; a relative path, the root's."""
+    from tests.filled_font_cache_folder import (
+        FILLED_FONT_CACHE_FOLDER_VARIABLE,
+        filled_font_cache_folder,
+    )
+
+    environment = {FILLED_FONT_CACHE_FOLDER_VARIABLE: value} if value else {}
+
+    assert filled_font_cache_folder(environment=environment) == expected
+
+
+def test_the_noxfile_and_the_harness_share_the_folders_reader():
+    """One reader, no copy to drift: the noxfile loads its file, and the harness imports it.
+
+    The noxfile loads it from its file because nox puts no repository folder on sys.path.
+    """
+    import noxfile
+
+    import tests.filled_font_cache
+    import tests.filled_font_cache_folder
+
+    reader_file = Path(tests.filled_font_cache_folder.__file__).resolve()
+
+    reader = noxfile._FILLED_FONT_CACHE_FOLDER_READER
+    assert reader.__file__ is not None
+    assert Path(reader.__file__).resolve() == reader_file
+    assert noxfile.filled_font_cache_folder is reader.filled_font_cache_folder
+    assert (
+        tests.filled_font_cache.filled_font_cache_folder
+        is tests.filled_font_cache_folder.filled_font_cache_folder
+    )
+    assert 'def filled_font_cache_folder' not in Path(noxfile.__file__).read_text(encoding='utf-8')
+
+
+def test_the_fill_goes_into_the_folder_the_variable_names(monkeypatch, tmp_path):
+    """A session's fill and the root it gives the fill follow the variable (the Pi jobs')."""
+    import noxfile
+
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'fonts-here'))
+    session = RecordingSession(posargs=[])
+
+    noxfile.font_cache(session)
+
+    environment = session.environments[*GLITCHYGAMES_IN_THE_PROJECT, 'font-cache-fill']
+    assert isinstance(environment, dict)
+    assert environment['GLITCHYGAMES_FONT_CACHE_ROOT'] == str(tmp_path / 'fonts-here')
+
+
+def write_fill_tool(*, project_root: Path, text: str) -> None:
+    """Write a stand-in fill tool's sources under a project root."""
+    import noxfile
+
+    for source in noxfile.FONT_CACHE_FILL_TOOL_SOURCES:
+        path = project_root / source
+        target = path if path.suffix else path / 'font_cache.py'
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding='utf-8')
+
+
+def add_files(*, folder: Path, names: tuple[str, ...]) -> None:
+    """Add the named files to a folder."""
+    for name in names:
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name, encoding='utf-8')
+
+
+def test_the_manifest_names_the_fill_tool_then_every_file_the_folder_holds(tmp_path):
+    """``fill-tool <digest>``, then each file in the folder, sorted, ``/``-separated."""
+    import noxfile
+
+    write_fill_tool(project_root=tmp_path, text='FILL = 1\n')
+    folder = tmp_path / 'font-cache'
+    add_files(folder=folder, names=('fonts/b/2.ttf', 'fonts/a/1.ttf', 'artifacts/x/NOTICE'))
+
+    lines = noxfile.font_cache_manifest_lines(folder=folder, project_root=tmp_path)
+
+    assert lines[0].startswith('fill-tool ')
+    assert lines[1:] == ['artifacts/x/NOTICE', 'fonts/a/1.ttf', 'fonts/b/2.ttf']
+
+
+def test_what_the_fill_downloads_or_a_new_fill_tool_changes_the_manifest(tmp_path):
+    """A face the fill added, or a changed fill tool, makes a new key.
+
+    A new declaration, a new recording or a new pin adds a file: the cache is never stuck on a
+    folder that lacks what the fill now downloads.
+    """
+    import noxfile
+
+    write_fill_tool(project_root=tmp_path, text='FILL = 1\n')
+    folder = tmp_path / 'font-cache'
+    add_files(folder=folder, names=('fonts/a/1.ttf',))
+    first = noxfile.font_cache_manifest_lines(folder=folder, project_root=tmp_path)
+    add_files(folder=folder, names=('fonts/c/3-new.ttf',))
+    with_a_new_face = noxfile.font_cache_manifest_lines(folder=folder, project_root=tmp_path)
+    write_fill_tool(project_root=tmp_path, text='FILL = 2\n')
+    with_a_new_tool = noxfile.font_cache_manifest_lines(folder=folder, project_root=tmp_path)
+
+    assert with_a_new_face != first
+    assert with_a_new_tool[0] != with_a_new_face[0]
+    assert with_a_new_tool[1:] == with_a_new_face[1:]
+
+
+def test_the_fill_tools_sources_are_the_repositorys():
+    """Each named source exists and holds code: a moved module would drop out of the key."""
+    import noxfile
+
+    for source in noxfile.FONT_CACHE_FILL_TOOL_SOURCES:
+        path = PROJECT_ROOT / source
+        assert path.is_file() or list(path.glob('*.py')), source
+
+
+def test_the_manifest_session_writes_the_manifest_of_the_filled_folder(
+    monkeypatch, mocker, tmp_path
+):
+    """``nox -s font-cache-manifest``: CircleCI's step before the save."""
+    import noxfile
+
+    folder = tmp_path / 'font-cache'
+    add_files(folder=folder, names=('fonts/a/1.ttf',))
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(folder))
+    manifest = tmp_path / 'repository' / '.cache' / 'font-cache-manifest.txt'
+    mocker.patch.object(noxfile, 'FILLED_FONT_CACHE_MANIFEST', manifest)
+
+    noxfile.font_cache_manifest(RecordingSession(posargs=[]))
+
+    assert manifest.read_text(encoding='utf-8').splitlines() == noxfile.font_cache_manifest_lines(
+        folder=folder, project_root=PROJECT_ROOT
+    )
+
+
+def test_the_manifest_session_fails_with_no_filled_folder(monkeypatch, mocker, tmp_path):
+    """No folder, no manifest: the step fails, and CircleCI saves nothing after it."""
+    import noxfile
+
+    monkeypatch.setenv(FILLED_FONT_CACHE_FOLDER_VARIABLE, str(tmp_path / 'absent'))
+    manifest = tmp_path / 'font-cache-manifest.txt'
+    mocker.patch.object(noxfile, 'FILLED_FONT_CACHE_MANIFEST', manifest)
+
+    with pytest.raises(RuntimeError, match='No filled font cache'):
+        noxfile.font_cache_manifest(RecordingSession(posargs=[]))
+
+    assert not manifest.exists()
+
+
+def nox_function_names_reached(*, function_name: str) -> set[str]:
+    """Return the noxfile's functions a function names, and theirs, transitively (itself too).
+
+    Returns:
+        Their names.
+
+    """
+    import noxfile
+
+    module = ast.parse(Path(noxfile.__file__).read_text(encoding='utf-8'))
+    functions = {node.name: node for node in module.body if isinstance(node, ast.FunctionDef)}
+    reached: set[str] = set()
+    pending = [function_name]
+    while pending:
+        name = pending.pop()
+        if name in reached or name not in functions:
+            continue
+        reached.add(name)
+        pending.extend(node.id for node in ast.walk(functions[name]) if isinstance(node, ast.Name))
+    return reached
+
+
+def runs_pytest(*, function_name: str) -> bool:
+    """Tell whether a noxfile function, or one it reaches, names the ``pytest`` command.
+
+    Returns:
+        True when one holds a string that is ``pytest`` or a shell line running it.
+
+    """
+    import noxfile
+
+    module = ast.parse(Path(noxfile.__file__).read_text(encoding='utf-8'))
+    functions = {node.name: node for node in module.body if isinstance(node, ast.FunctionDef)}
+    return any(
+        isinstance(node, ast.Constant)
+        and isinstance(node.value, str)
+        and re.search(r'(^|\s)pytest(\s|$)', node.value)
+        for name in nox_function_names_reached(function_name=function_name)
+        for node in ast.walk(functions[name])
+    )
+
+
+def nox_session_function_names() -> dict[str, str]:
+    """Return each nox session's function name, by the session's name, from the noxfile's source.
+
+    Returns:
+        The function names (a session is its decorator's ``name``, else its function's name).
+
+    """
+    import noxfile
+
+    module = ast.parse(Path(noxfile.__file__).read_text(encoding='utf-8'))
+    sessions: dict[str, str] = {}
+    for node in module.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        for decorator in node.decorator_list:
+            call = decorator if isinstance(decorator, ast.Call) else None
+            target = call.func if call is not None else decorator
+            if ast.unparse(target) != 'nox.session':
+                continue
+            names = [
+                keyword.value.value
+                for keyword in (call.keywords if call is not None else [])
+                if keyword.arg == 'name' and isinstance(keyword.value, ast.Constant)
+            ]
+            sessions[str(names[0]) if names else node.name] = node.name
+    return sessions
+
+
+def test_every_nox_session_that_runs_pytest_fills_the_font_cache():
+    """Found by what each session runs: one running pytest fills first, or reads no engine font."""
+    import nox.registry
+    import noxfile
+
+    sessions = nox_session_function_names()
+    running_pytest = {
+        name for name, function_name in sessions.items() if runs_pytest(function_name=function_name)
+    }
+
+    assert set(sessions) == set(nox.registry.get())
+
+    assert running_pytest >= {'test', 'test-random', 'test-markdown', 'performance-test'}
+    assert running_pytest == set(noxfile.FONT_CACHE_FILLING_SESSIONS) | set(
+        PYTEST_SESSIONS_READING_NO_ENGINE_FONTS
+    )
+
+
+def test_the_markdown_tests_fill_the_font_cache_first():
+    """test-markdown, a docs-only change's tests, reads the fonts as the test session does."""
+    import noxfile
+
+    installed = '.nox/test-markdown/lib/python3.15/site-packages/glitchygames'
+    session = RecordingSession(posargs=[], outputs={'python': f'{installed}\n'})
+    noxfile.test_markdown(session)
+    first_test = next(
+        index for index, command in enumerate(session.commands) if command[0] == 'pytest'
+    )
+
+    assert_filled_before(session=session, fill=FONT_CACHE_FILL, first_test=first_test)
+
+
+def test_the_linux_x11_container_fills_the_font_cache_before_its_tests(mocker):
+    """The container's default command fills the mounted checkout's folder, then runs pytest."""
+    import noxfile
+
+    mocker.patch.object(noxfile, '_start_pulseaudio', return_value=False)
+    container = mocker.patch.object(noxfile, '_run_in_linux_x11_container')
+
+    noxfile.test_linux_x11(RecordingSession(posargs=[]))
+
+    (shell_line,) = container.call_args.kwargs['command'][2:]
+    fill = shell_line.index('glitchygames font-cache-fill')
+    assert 'GLITCHYGAMES_FONT_CACHE_ROOT="$PWD/.cache/font-cache"' in shell_line[:fill]
+    assert fill < shell_line.index('uv run pytest')
+
+
+def filled_font_cache_environment() -> dict[str, str]:
+    """The fill's environment in a test session: the root is the kept folder, absolute.
+
+    Returns:
+        The variables the fill command is given.
+
+    """
+    import noxfile
+
+    return {
+        'GLITCHYGAMES_FONT_CACHE_ROOT': str(
+            noxfile.filled_font_cache_folder(environment=os.environ)
+        )
+    }
+
+
+def assert_filled_before(*, session: RecordingSession, fill: tuple[str, ...], first_test: int):
+    """Assert the fill ran once, into the kept folder, before the command at ``first_test``."""
+    fills = [index for index, command in enumerate(session.commands) if command == fill]
+
+    assert len(fills) == 1, session.commands
+    assert fills[0] < first_test
+    environment = session.environments[fill]
+    assert isinstance(environment, dict)
+    assert {
+        name: value for name, value in environment.items() if name.startswith('GLITCHYGAMES_')
+    } == filled_font_cache_environment()
+
+
+def test_the_test_session_fills_the_font_cache_first():
+    """In its own environment (the installed engine), before either pytest run."""
+    import noxfile
+
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    session = RecordingSession(posargs=[], outputs={'python': f'{installed}\n'})
+    noxfile.test(session)
+    first_test = next(
+        index for index, command in enumerate(session.commands) if command[0] == 'pytest'
+    )
+
+    assert_filled_before(session=session, fill=FONT_CACHE_FILL, first_test=first_test)
+
+
+class FailingFillSession(RecordingSession):
+    """A session whose font cache fill fails, as offline with a face to download."""
+
+    def run(self, *command: str, **options: object) -> str | None:
+        """Record the command; fail the fill as nox does a command that exits non-zero.
+
+        Returns:
+            What ``RecordingSession.run`` returns.
+
+        Raises:
+            CommandFailed: For the fill.
+
+        """
+        from nox.command import CommandFailed
+
+        output = super().run(*command, **options)
+        if command[-2:] == FONT_CACHE_FILL:
+            raise CommandFailed
+        return output
+
+
+def test_a_failed_fill_still_runs_the_tests_then_fails_the_session_naming_it():
+    """A failed fill fails the session, never a pass on a cache that was not filled.
+
+    The tests still run (those needing a downloaded face fail naming the fill), then the session
+    fails, saying the fill failed.
+    """
+    import noxfile
+
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    session = FailingFillSession(posargs=[], outputs={'python': f'{installed}\n'})
+
+    with pytest.raises(RuntimeError, match='font-cache-fill'):
+        noxfile.test(session)
+
+    assert len([command for command in session.commands if command[0] == 'pytest']) == 2
+
+
+def test_the_shuffled_pre_push_run_fills_the_font_cache_first():
+    """test-random fills in its own throwaway environment, as it runs the suite."""
+    import noxfile
+
+    session = RecordingSession(posargs=['12345'])
+    noxfile.test_random(session)
+    fill = (*noxfile.SHUFFLED_RUN_ENVIRONMENT, noxfile.SHUFFLED_RUN_PYTHON, *FONT_CACHE_FILL)
+    first_test = next(
+        index for index, command in enumerate(session.commands) if 'pytest' in command
+    )
+
+    assert_filled_before(session=session, fill=fill, first_test=first_test)
+
+
+def test_the_benchmarks_fill_the_font_cache_first():
+    """performance-test runs tests under the harness too."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile.performance_test(session)
+    first_test = next(
+        index for index, command in enumerate(session.commands) if command[0] == 'pytest'
+    )
+
+    assert_filled_before(session=session, fill=FONT_CACHE_FILL, first_test=first_test)
+
+
+def test_compare_drivers_fills_the_font_cache_before_its_runs(mocker, tmp_path):
+    """Its runs use the project's environment (``uv run``), so the fill does too."""
+    import noxfile
+
+    for name in ('_COMPARE_DRIVERS_OUTPUT', '_COMPARE_DRIVERS_PREVIOUS', '_COMPARE_DRIVERS_FAILED'):
+        mocker.patch.object(noxfile, name, tmp_path / name.lower())
+    mocker.patch.object(noxfile, '_COMPARE_DRIVERS_LOCK', tmp_path / 'compare-drivers.lock')
+    mocker.patch.object(noxfile, '_set_aside_previous_comparison')
+    session = RecordingSession(posargs=[])
+
+    def compare(*_arguments: object, **_options: object) -> object:
+        session.commands.append(('the comparison',))
+        return noxfile._DifferingTests(frames=[], audio=[])
+
+    mocker.patch.object(noxfile, '_compare_driver_configurations', side_effect=compare)
+    noxfile.compare_drivers(session)
+    fill = (*GLITCHYGAMES_IN_THE_PROJECT, 'font-cache-fill')
+
+    assert_filled_before(
+        session=session, fill=fill, first_test=session.commands.index(('the comparison',))
+    )
+
+
+@pytest.mark.parametrize(
+    ('session_name', 'posargs', 'measuring'),
+    [
+        ('replay_metrics', [], (*GLITCHYGAMES_IN_THE_PROJECT, 'measure')),
+        (
+            'docs_deploy',
+            ['--build-only'],
+            (*GLITCHYGAMES_IN_THE_PROJECT, 'measure', '--skip-dirty'),
+        ),
+        (
+            'measure_staged',
+            [],
+            ('uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays'),
+        ),
+    ],
+)
+def test_the_sessions_that_measure_goldens_fill_the_font_cache_first(
+    session_name, posargs, measuring
+):
+    """A replay never downloads: the fonts its recordings name are filled before measuring.
+
+    Into the root the measurement reads (the variable as the caller has it), in the project's
+    environment, as the measurement runs.
+    """
+    import noxfile
+
+    sessions = {
+        'replay_metrics': noxfile.replay_metrics,
+        'docs_deploy': noxfile.docs_deploy,
+        'measure_staged': noxfile.measure_staged,
+    }
+    session = RecordingSession(posargs=posargs)
+    sessions[session_name](session)
+    fill = (*GLITCHYGAMES_IN_THE_PROJECT, 'font-cache-fill')
+
+    assert session.commands.index(fill) < session.commands.index(measuring)
+    environment = session.environments[fill]
+    assert isinstance(environment, dict)
+    assert 'GLITCHYGAMES_FONT_CACHE_ROOT' not in environment
+
+
+def test_a_docs_deploy_that_measures_nothing_fills_nothing(mocker, tmp_path):
+    """CircleCI's deploy (``--no-measure``) replays nothing."""
+    pending_ledger(mocker=mocker, tmp_path=tmp_path, text=None)
+    mocker.patch('noxfile._require_head_on_origin_main')
+
+    commands = docs_deploy_commands(posargs=['--no-measure'])
+
+    assert (*GLITCHYGAMES_IN_THE_PROJECT, 'font-cache-fill') not in commands
+
+
+def test_the_font_cache_session_fills_the_kept_folder():
+    """``nox -s font-cache``: a developer's fill before a plain ``pytest``."""
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile.font_cache(session)
+    fill = (*GLITCHYGAMES_IN_THE_PROJECT, 'font-cache-fill')
+
+    assert session.commands == [fill]
+    environment = session.environments[fill]
+    assert isinstance(environment, dict)
+    folder = noxfile.filled_font_cache_folder(environment=os.environ)
+    assert environment['GLITCHYGAMES_FONT_CACHE_ROOT'] == str(folder)
+
+
+# The pre-push hooks' nox sessions that run no test and replay no golden, each with why: every
+# other hook session must fill the font cache first (the gate's sessions, carry 1 of Task 18)
+PRE_PUSH_SESSIONS_READING_NO_FONTS = {
+    'format': 'formats code and TOML files',
+    'lint': 'lints code, docs, YAML, TOML, dependencies and dead code',
+    'lint-ci-config': "validates CircleCI's configuration",
+    'static-analysis': 'runs the type checkers',
+    'security-scan': 'scans for vulnerabilities and licenses',
+    'code-complexity': 'measures code complexity',
+}
+PRE_PUSH_FONT_CACHE_FILLING_SESSIONS = {
+    'test-random': 'test_random',
+    'compare-drivers': 'compare_drivers',
+}
+
+
+def test_every_pre_push_session_that_runs_tests_fills_the_font_cache():
+    """Each hook's session either reads no font or is one whose fill is tested above."""
+    configuration = yaml.safe_load(
+        (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    )
+    sessions = {
+        found[1]
+        for repository in configuration['repos']
+        for hook in repository['hooks']
+        if (found := re.search(r'nox -s (\S+)', hook['entry'])) is not None
+    }
+
+    assert sessions == set(PRE_PUSH_SESSIONS_READING_NO_FONTS) | set(
+        PRE_PUSH_FONT_CACHE_FILLING_SESSIONS
+    )

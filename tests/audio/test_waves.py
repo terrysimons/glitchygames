@@ -11,6 +11,7 @@ from glitchygames.audio.waves import (
     BUILT_IN_WAVE_NAMES,
     CYCLE,
     LEVEL,
+    WAVE_REGISTRY_SLOT,
     WAVE_TABLE_LENGTH,
     Harmonics,
     Wave,
@@ -18,15 +19,8 @@ from glitchygames.audio.waves import (
     WaveRegistry,
     current_wave_registry,
 )
-from glitchygames.engine_context import EngineContext
-
-
-@pytest.fixture(autouse=True)
-def own_engine_context():
-    """Run each test in a fresh engine context, so registered waves never leak."""
-    with EngineContext(name='waves').active():
-        yield
-
+from glitchygames.engine_context import EngineContext, default_context
+from tests import harness
 
 GHOST_POINTS = (
     WavePoint(at=CYCLE.START, level=LEVEL.CENTER),
@@ -499,3 +493,12 @@ def test_a_band_table_that_was_read_is_kept_and_served_again():
     first = wave.band_limited_table(highest_frequency=440.0, sample_rate=44100)
 
     assert wave.band_limited_table(highest_frequency=440.0, sample_rate=44100) is first
+
+
+def test_a_wave_one_test_registers_is_unknown_in_the_next_test():
+    """The harness starts each test with no registered wave: none reaches the next test."""
+    default_context().value(slot=WAVE_REGISTRY_SLOT).register('leftover', Wave('sine'))
+
+    harness._reset_all_singleton_instances()
+
+    assert 'leftover' not in default_context().value(slot=WAVE_REGISTRY_SLOT)

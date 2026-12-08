@@ -3321,6 +3321,26 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # Empty: a game that declares none makes no audio engine for them
     # (glitchygames/audio/startup.py; plans/2026-11-14-sound-migration.md decision 6)
     SOUNDS: ClassVar[Sequence[SoundSource]] = ()
+    # Every catalog font the game draws with, by id (the game's own fonts/catalog.toml, then the
+    # engine's), on the class it hands GameEngine: the wrapper's loader fetches the ones not yet
+    # cached before the game starts, so none downloads mid-frame. A --font-name that is a catalog
+    # id is added by the engine (the default, Vera, is one); a system font name is not. An id in
+    # neither catalog is refused at start. Whether a download session is made is decided by
+    # what is missing, never by this list being empty: Vera is bundled, so a game declaring none
+    # needs none (glitchygames/fonts/resolver.py declared_font_ids and missing_fonts)
+    FONTS: ClassVar[Sequence[str]] = ()
+    # The catalog font the engine's own screens draw this game's text in (the pause screen's
+    # message, the game-over screen's lines: font_manager.screen_font), on the class it hands
+    # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
+    # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
+    SCREEN_FONT: ClassVar[str | None] = None
+    # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
+    # hands GameEngine. None, the default, is that class's own top-level package (a game in one
+    # package needs nothing). A game spread over packages (a launcher, editions, shared core)
+    # names the one holding its catalog on each class an entry hands the engine, so every entry
+    # and replay reads the same catalog. A package that cannot be imported, has no catalog, or is
+    # the engine's is refused at start (glitchygames/fonts/resolver.py game_font_package)
+    FONT_CATALOG_PACKAGE: ClassVar[str | None] = None
 
     def __init__(
         self: Self,

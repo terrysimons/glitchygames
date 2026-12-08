@@ -124,6 +124,15 @@ ENGINE_TEST_ARGUMENTS = ('--resolution', '800x600', '--log-level', 'info')
 UNMAPPED_EVENT_TYPE = pygame.NUMEVENTS - 1
 # Another one, for tests that need two
 OTHER_UNMAPPED_EVENT_TYPE = pygame.NUMEVENTS - 2
+# What a mocked game class reads as a Scene subclass's class attributes, from Scene itself (a
+# Mock's own attributes are Mocks, which the sound compile and the font plan would read as set):
+# no sounds, no fonts, no screen font, the default catalog package
+SCENE_CLASS_ATTRIBUTES: dict[str, object] = {
+    'SOUNDS': (),
+    'FONTS': (),
+    'SCREEN_FONT': Scene.SCREEN_FONT,
+    'FONT_CATALOG_PACKAGE': Scene.FONT_CATALOG_PACKAGE,
+}
 GAME_NAME = 'TestGame'
 GAME_VERSION = '1.0'
 
@@ -3537,8 +3546,9 @@ class TestGameEngineTimerCalibration:
         # The methods start() calls on the current context's performance manager
         for method_name in ('set_trim_percent', 'set_histogram_mode'):
             mocker.patch.object(AdaptiveClamping, method_name, autospec=True)
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'auto',
@@ -3577,8 +3587,8 @@ class TestGameEngineTimerBackendError:
         )
 
         # Mock scene manager and game for start()
-        mock_game_class = mocker.Mock(SOUNDS=())
-        mock_game_instance = mocker.Mock()
+        mock_game_class = mocker.Mock(**SCENE_CLASS_ATTRIBUTES)
+        mock_game_instance = mocker.Mock(spec=Scene)
         mock_game_class.return_value = mock_game_instance
         engine.game = mock_game_class
         engine.options = {
@@ -3995,8 +4005,9 @@ class TestFpsHistogramArgument:
         set_histogram_mode = mocker.patch.object(
             AdaptiveClamping, 'set_histogram_mode', autospec=True
         )
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
@@ -4024,8 +4035,9 @@ class TestFpsHistogramArgument:
             performance_manager, '_histogram_mode', performance_manager._histogram_mode
         )
         histogram_mode_before = performance_manager._histogram_mode
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
@@ -4056,8 +4068,9 @@ class TestFpsHistogramArgument:
         set_histogram_mode = mocker.patch.object(
             AdaptiveClamping, 'set_histogram_mode', autospec=True
         )
-        # A Scene subclass's SOUNDS is empty by default (no start-up compile)
-        engine.game = mocker.Mock(SOUNDS=())
+        # A Scene subclass's defaults: no sounds to compile, no fonts to plan
+        # Its scene is a Scene, as RunningGame.instance requires
+        engine.game = mocker.Mock(**SCENE_CLASS_ATTRIBUTES, return_value=mocker.Mock(spec=Scene))
         engine.options = {
             'profile': False,
             'timer_backend': 'fast',
