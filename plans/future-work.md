@@ -123,6 +123,19 @@ local branches are deleted. The decisions made on the way, for the record:
   with `--axis-deadzone` as the fallback. Per-layer options (`--controller-deadzone`,
   `--joystick-deadzone`) were considered and rejected: the same stick would get two deadzones
   depending on the input mode.
+- **Name event 1543: SDL's joystick battery update** (the owner, 2026-12-07; engine only, found
+  by the Bitmappy replug triage on a real DualSense, macOS). 1543 is 0x607,
+  `SDL_JOYBATTERYUPDATED` (SDL 2.24+: a joystick's battery level changed; SDL's own fields are
+  `which` and `level`). pygame-ce 2.5.8 (SDL 2.32.10) has no constant for it and passes it with
+  no fields (`event_name` says "Unknown"), so it reaches `GameEngine.process_unimplemented_event`
+  and is counted as unhandled; it arrives once each time a pad is set up. To do: name it
+  (`JOY_BATTERY_UPDATED = 0x607`, citing SDL_events.h) in place of
+  `UNKNOWN_SDL2_EVENT_TYPE_1543` (`src/glitchygames/engine/game_engine.py`, exported from
+  `engine/__init__.py`), and handle it as a no-op, or as a re-read of the level through
+  `Joystick.get_power_level()` (which `JoystickEventProxy` already reads once at setup,
+  `src/glitchygames/events/joystick.py`); drop the "Unknown" debug block in
+  `process_unimplemented_event` and correct its test (`tests/engine/test_game_engine.py`,
+  `test_event_type_1543_debug_logging`). Check whether a later pygame-ce names it first.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
