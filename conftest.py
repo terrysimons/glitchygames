@@ -28,8 +28,6 @@ suite needs are declared here; the shared test harness (tests/harness.py) is one
 # glitchygames.testing.expected_logs registers the expected_log marker; a folder's conftest turns
 # on its guard (every WARNING-or-above record a test logs is one it declares); a file at the top of
 # tests/ turns it on for itself with tests.declared_warnings_only's fixture
-# tests.front_end_probe_warm runs the font front-end probe (a process-wide cache whose first call
-# opens fonts) before every test body, and fails a test that leaves a different answer in it
 pytest_plugins = [
     'tests.harness',
     'pytester',
@@ -43,5 +41,4 @@ pytest_plugins = [
     'tests.import_failure_threads',
     'glitchygames.testing.expected_logs',
     'tests.declared_warnings_only',
-    'tests.front_end_probe_warm',
 ]

@@ -96,6 +96,7 @@ from glitchygames.events.base import (
 )
 from glitchygames.feature_flags import FLAG_OPTIONS_SLOT
 from glitchygames.fonts import FontManager
+from glitchygames.fonts.capabilities import FrontEndCapabilities, front_end_capabilities
 from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT
 from glitchygames.fonts.font_manager import (
     FONT_OPTIONS_SLOT,
@@ -135,6 +136,7 @@ from tests.display_canvas import (
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.engine_written_state import engine_written_state_for_run, reset_engine_written_state
 from tests.faulthandler_guard import faulthandler_left_on
+from tests.front_end_probe_warm import settle_front_end_probe
 from tests.garbage_collection import (
     process_memory_release,
     release_raised_parameters,
@@ -601,6 +603,18 @@ def faulthandler_stays_on():
     """Fail a test that leaves faulthandler off (tests/faulthandler_guard.py)."""
     with faulthandler_left_on():
         yield
+
+
+FRONT_END_PROBE_WARMED_KEY = pytest.StashKey[FrontEndCapabilities]()
+
+
+@pytest.fixture(autouse=True)
+def front_end_probe_is_warm(request: pytest.FixtureRequest) -> None:
+    """Run the one-time font probe before the test body (tests/front_end_probe_warm.py).
+
+    The answer it gave is kept on the item; the teardown hook checks the test left it.
+    """
+    request.node.stash[FRONT_END_PROBE_WARMED_KEY] = front_end_capabilities()
 
 
 @pytest.fixture(autouse=True)
@@ -1070,14 +1084,35 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     try:
         result = yield
     except BaseException as error:
-        leaks = end_of_item_leaks(item=item)
-        if leaks:
-            error.add_note(leak_message(test=item.nodeid, leaks=leaks))
+        for problem in end_of_item_problems(item=item):
+            error.add_note(problem)
         raise
+    problems = end_of_item_problems(item=item)
+    if problems:
+        pytest.fail('\n'.join(problems), pytrace=False)
+    return result
+
+
+def end_of_item_problems(*, item: pytest.Item) -> list[str]:
+    """Check what a torn-down test left changed: engine and process state, the font probe.
+
+    Args:
+        item: The test that has been torn down.
+
+    Returns:
+        One message per problem; nothing when the test left everything as it found it.
+
+    """
+    problems: list[str] = []
     leaks = end_of_item_leaks(item=item)
     if leaks:
-        pytest.fail(leak_message(test=item.nodeid, leaks=leaks), pytrace=False)
-    return result
+        problems.append(leak_message(test=item.nodeid, leaks=leaks))
+    warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
+    if warmed is not None:
+        probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
+        if probe_problem is not None:
+            problems.append(probe_problem)
+    return problems
 
 
 def end_of_item_leaks(*, item: pytest.Item) -> list[str]:
