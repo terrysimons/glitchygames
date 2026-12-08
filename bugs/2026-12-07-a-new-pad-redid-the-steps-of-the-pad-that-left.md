@@ -38,6 +38,9 @@
 
 Per-pad state kept beyond the pad (as bugs/2026-12-07-a-pad-plugged-back-in-took-green-though-no-pad-held-red.md).
 History sweep: the editor's stacks hold the only slot-naming steps (mode, position); frame steps
-name frames. Suspected sibling, not probed: the controller drag's end
-(`controllers/canvas_operations.py`, absorbing a pending pixel) pops the editor's undo stack
-directly without its timeline entry, which would break the same one-entry-per-step invariant.
+name frames. Sibling, real in code but unreachable (the replug review's probe: nothing fills
+`current_pixel_changes`): the controller drag's end (`controllers/canvas_operations.py`,
+absorbing a pending pixel) pops the editor's undo stack directly without its timeline entry,
+which would break the same one-entry-per-step invariant; left for the owner. The per-slot
+invariant in `test_bitmappy_controller_event_handler.py::TestUnplugReplugInvariants` includes the history's slot-naming steps;
+planting the old `forget_slot` (history kept) fails it in every sequence.

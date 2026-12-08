@@ -48,4 +48,7 @@ idle frames the screen equals a fresh render of the current state). Sweep: film 
 (covered by the selection diff, BUGS.md #154), slider indicators (covered: a probe found the
 area restored after an unplug in a slider mode), re-color (covered, the collision indicator
 follows the color), canvas marker on a mode change (covered), canvas marker on an unplug (this
-bug). The markers-changed check is the invariant for the canvas.
+bug). The conservation invariant is `test_bitmappy_controller_event_handler.py::TestUnplugReplugInvariants`: after every step of
+unplug/replug sequences (one to three pads, several orders) the settled screen equals a freshly
+started editor brought to the same pads; planting the old redraw rule fails it at each unplug
+in Canvas.

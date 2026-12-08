@@ -38,18 +38,18 @@ The button and trigger bindings are listed in `CONTROLLER_CONTROLS_README.md` at
 
 ### Controller Color Scheme
 
-`MultiControllerManager.CONTROLLER_COLORS`, indexed by controller ID. In Bitmappy, a controller's first A or Start, whichever comes first, gives it the first free color (`assign_color_to_controller`): the first in palette order that no other controller holds, so a controller alone is red, and a new one takes a color a departed one left free; each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow); A never re-colors it:
+`MultiControllerManager.CONTROLLER_COLORS`, in palette order (not by controller ID: slot 1 can be red). In Bitmappy, a controller's first A or Start, whichever comes first, gives it the first free color (`assign_color_to_controller`): the first in palette order that no other controller holds, so a controller alone is red, and a new one takes a color a departed one left free; each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow); A never re-colors it:
 
-Controller 0
+First
 :   Red (255, 0, 0)
 
-Controller 1
-:   Green (0, 255, 0)  
+Second
+:   Green (0, 255, 0)
 
-Controller 2
+Third
 :   Blue (0, 0, 255)
 
-Controller 3
+Fourth
 :   Yellow (255, 255, 0)
 
 ## Usage Examples
@@ -69,7 +69,8 @@ controller_selections = {}
 # A joystick with no game-controller mapping takes no slot, nor does a fifth controller.
 # on_slot_freed is called with each slot a gone controller freed, before anyone can take it:
 # the editor passes ControllerEventHandler.forget_slot, which drops that slot's mode, trigger
-# history, selection, drag and indicators, so the next occupant (often another pad) starts fresh.
+# history, selection, drag, indicators and its controller steps in the undo and redo history, so
+# the next occupant (often another pad) starts fresh.
 # on_slot_taken is called with each newly found controller's info once it holds a slot, before
 # any of its events is handled: the editor passes ControllerEventHandler.set_up_slot (an active
 # selection and Film Strip mode), so even a press in the frame the pad arrived takes effect.

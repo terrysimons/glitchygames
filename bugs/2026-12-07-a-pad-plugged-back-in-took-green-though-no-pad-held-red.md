@@ -53,3 +53,6 @@ indicators, film strip selections (covered), `next_color_index` (this bug, remov
 redo history (uncovered: bugs/2026-12-07-a-new-pad-redid-the-steps-of-the-pad-that-left.md, fixed
 with this). Not probed: `film_strip_coordinator._preserved_controller_selections` across a strip
 rebuild that straddles an unplug; `slider_indicator_sprites` (declared, never written).
+The conservation invariants are `test_bitmappy_controller_event_handler.py::TestUnplugReplugInvariants`: after every step every
+per-slot container holds only held slots, and each newly colored pad holds the first free
+color; planting the old counter fails the color invariant in every sequence.

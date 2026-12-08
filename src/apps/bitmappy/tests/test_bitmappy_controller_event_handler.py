@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import pygame
 import pytest
@@ -1672,6 +1672,343 @@ class TestUnplugAndReplugOnTheScreen:
             row = editor.film_strip_indicator_row_colors(animation=first_animation, frame=0)
             assert colors[0] in row
             assert colors[1] not in row
+
+
+# Unplug/replug sequences for the conservation invariants. Each step names a pad by its place in
+# the sequence's pad list; 'replug' brings that pad back as a new device (SDL gives a replugged
+# pad a new instance id), 'undo' is the editor's Ctrl+Z.
+UNPLUG_REPLUG_SEQUENCES = {
+    'the_owners_run': (
+        1,
+        [('start', 0), ('canvas', 0), ('unplug', 0), ('replug', 0), ('start', 0)],
+    ),
+    'two_pads_the_first_leaves_and_returns': (
+        2,
+        [
+            ('start', 0),
+            ('start', 1),
+            ('canvas', 0),
+            ('unplug', 0),
+            ('replug', 0),
+            ('a', 0),
+            ('canvas', 0),
+        ],
+    ),
+    'two_pads_the_second_leaves_first': (
+        2,
+        [
+            ('a', 0),
+            ('start', 1),
+            ('canvas', 1),
+            ('unplug', 1),
+            ('start', 0),
+            ('replug', 1),
+            ('a', 1),
+        ],
+    ),
+    'three_pads_two_leave_and_return_in_the_other_order': (
+        3,
+        [
+            ('start', 0),
+            ('start', 1),
+            ('start', 2),
+            ('canvas', 1),
+            ('unplug', 1),
+            ('unplug', 0),
+            ('replug', 1),
+            ('start', 1),
+            ('replug', 0),
+            ('a', 0),
+        ],
+    ),
+    'a_pad_leaves_with_an_undone_step': (
+        2,
+        [
+            ('start', 0),
+            ('canvas', 0),
+            ('start', 1),
+            ('canvas', 1),
+            ('undo', 1),
+            ('unplug', 1),
+            ('replug', 1),
+            ('start', 1),
+        ],
+    ),
+}
+
+
+class _PadState(NamedTuple):
+    """What the screen shows of one pad: its slot, device, color and mode."""
+
+    slot: int
+    descriptor: DeviceDescriptor
+    color: tuple[int, int, int]
+    mode: ControllerMode | None
+
+
+def _pad_states(
+    editor: DeviceDrivenEditor, *, descriptors: dict[int, DeviceDescriptor]
+) -> list[_PadState]:
+    """Return every pad holding a slot, in slot order.
+
+    Args:
+        editor: The running editor.
+        descriptors: Every pad plugged in so far, by instance id.
+
+    Returns:
+        The pads' states.
+
+    """
+    scene = editor.scene
+    return sorted(
+        (
+            _PadState(
+                slot=info.controller_id,
+                descriptor=descriptors[instance_id],
+                color=info.color,
+                mode=scene.mode_switcher.get_controller_mode(info.controller_id),
+            )
+            for instance_id, info in scene.multi_controller_manager.controllers.items()
+        ),
+        key=lambda state: state.slot,
+    )
+
+
+def _slots_named_by_per_slot_state(editor: DeviceDrivenEditor) -> dict[str, set[int]]:
+    """Return the slots each per-slot container of the editor names.
+
+    Returns:
+        Container name to the slots it holds.
+
+    """
+    from bitmappy.history.commands import ControllerModeCommand, ControllerPositionCommand
+
+    scene = editor.scene
+    handler = scene.controller_handler
+    detector = scene.mode_switcher.trigger_detector
+    collisions = scene.visual_collision_manager
+    history = scene.undo_redo_manager
+    return {
+        'selections': set(scene.controller_selections),
+        'modes': set(scene.mode_switcher.controller_modes),
+        'trigger states': set(detector.last_trigger_states),
+        'trigger times': set(detector.last_trigger_times),
+        'drags': set(handler.controller_drags),
+        'canvas movements': set(handler.canvas_continuous_movements),
+        'slider adjustments': set(handler.slider_continuous_adjustments),
+        'slider indicators': set(handler.slider_indicators),
+        'slider indicator sprites': set(handler.slider_indicator_sprites),
+        'collision indicators': set(collisions.indicators),
+        'film strip collision indicators': set(collisions.film_strip_indicators),
+        'canvas collision indicators': set(collisions.canvas_indicators),
+        'slider collision indicators': set(collisions.slider_indicators),
+        'film strip selections': {
+            slot
+            for controllers in handler.film_strip_controller_selections.values()
+            for slot in controllers
+        },
+        'history steps': {
+            step.controller_id
+            for step in [*history.undo_stack, *history.redo_stack]
+            if isinstance(step, (ControllerModeCommand, ControllerPositionCommand))
+        },
+    }
+
+
+def _assert_each_first_color_is_the_first_free_one(
+    editor: DeviceDrivenEditor, *, colors_before: dict[int, tuple[int, int, int]], where: str
+) -> None:
+    """Each pad gray before the step and colored after it holds the first color no other holds."""
+    manager = editor.scene.multi_controller_manager
+    for instance_id, info in manager.controllers.items():
+        newly_colored = (
+            colors_before.get(instance_id, NO_COLOR_YET) == NO_COLOR_YET
+            and info.color != NO_COLOR_YET
+        )
+        if not newly_colored:
+            continue
+        held_by_others = {
+            other.color for other in manager.controllers.values() if other is not info
+        }
+        first_free = next(
+            color for color in manager.CONTROLLER_COLORS if color not in held_by_others
+        )
+        assert info.color == first_free, f'{where}: first color {info.color}, not {first_free}'
+
+
+def _pull_left_trigger(editor: DeviceDrivenEditor, *, instance_id: int) -> None:
+    """Pull L2 fully and release it (one mode step forward), past the debounce."""
+    for position in (TRIGGER_FULLY_PULLED, 0):
+        editor.controller_axis(
+            instance_id=instance_id, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT, value=position
+        )
+    advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
+
+
+def _screen_bytes() -> bytes:
+    """The whole display's RGB bytes: what the player sees."""
+    return pygame.image.tobytes(
+        required(pygame.display.get_surface(), what='the display surface'), 'RGB'
+    )
+
+
+def _placeholder_pad(slot: int) -> DeviceDescriptor:
+    """A stand-in pad that holds a slot no pad holds, until it leaves.
+
+    Returns:
+        Its descriptor.
+
+    """
+    return dataclasses.replace(STAND_IN_PAD, device_index=slot, instance_id=900 + slot)
+
+
+def _descriptors_filling_the_slots(states: list[_PadState]) -> list[DeviceDescriptor]:
+    """Each held pad at its slot's device index, a placeholder in each slot below left empty.
+
+    Returns:
+        The descriptors, in slot order.
+
+    """
+    held = {state.slot: state.descriptor for state in states}
+    return [
+        dataclasses.replace(held[slot], device_index=slot)
+        if slot in held
+        else _placeholder_pad(slot)
+        for slot in range(max(held, default=-1) + 1)
+    ]
+
+
+def _press_start_until_colored(editor: DeviceDrivenEditor, *, state: _PadState) -> None:
+    """Press the pad's Start until it shows the state's color (the palette's length at most)."""
+    manager = editor.scene.multi_controller_manager
+    controller = manager.controllers[state.descriptor.instance_id]
+    for _ in range(len(manager.CONTROLLER_COLORS) + 1):
+        if controller.color == state.color:
+            break
+        editor.controller_press(
+            instance_id=state.descriptor.instance_id, button=pygame.CONTROLLER_BUTTON_START
+        )
+    assert controller.color == state.color
+
+
+def _fresh_editor_screen(states: list[_PadState], *, mocker) -> bytes:
+    """Start a fresh editor, bring it to the pads' states, and return its settled screen.
+
+    Placeholder pads fill the slots below the highest held one that no pad holds, then leave, so
+    each pad takes its own slot; each colored pad's Start is pressed until it shows its color
+    (colors are distinct, so it gets there); each pad in Canvas pulls L2 once. The editor gets
+    its own MultiControllerManager singleton, as a fresh process would.
+
+    Returns:
+        The display's RGB bytes after idle frames.
+
+    """
+    mocker.patch.object(MultiControllerManager, '_instance', None)
+    descriptors = _descriptors_filling_the_slots(states)
+    held_slots = {state.slot for state in states}
+    with running_editor_with_devices(descriptors=descriptors) as editor:
+        editor.run_frame()
+        for slot in range(len(descriptors)):
+            if slot not in held_slots:
+                editor.unplug(instance_id=_placeholder_pad(slot).instance_id)
+        editor.run_frame()
+        for state in states:
+            if state.color != NO_COLOR_YET:
+                _press_start_until_colored(editor, state=state)
+        for state in states:
+            if state.mode is ControllerMode.CANVAS:
+                _pull_left_trigger(editor, instance_id=state.descriptor.instance_id)
+        editor.settle()
+        by_instance = {descriptor.instance_id: descriptor for descriptor in descriptors}
+        assert _pad_states(editor, descriptors=by_instance) == [
+            state._replace(descriptor=by_instance[state.descriptor.instance_id]) for state in states
+        ]
+        return _screen_bytes()
+
+
+class _SequenceRun:
+    """One unplug/replug sequence on the running editor: its pads and the steps it takes."""
+
+    def __init__(self, editor: DeviceDrivenEditor, *, pad_count: int) -> None:
+        """Hold the editor and the sequence's pads (the first ``pad_count`` hot-plug pads)."""
+        self.editor = editor
+        self.pads = list(HOT_PLUG_PADS[:pad_count])
+        self.descriptors = {pad.instance_id: pad for pad in self.pads}
+        self.next_device_index = len(HOT_PLUG_PADS)
+
+    def take(self, *, action: str, pad_index: int) -> None:
+        """Take one step on a pad, then settle."""
+        editor = self.editor
+        instance_id = self.pads[pad_index].instance_id
+        if action == 'a':
+            editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_A)
+        elif action == 'start':
+            editor.controller_press(instance_id=instance_id, button=pygame.CONTROLLER_BUTTON_START)
+        elif action == 'canvas':
+            _pull_left_trigger(editor, instance_id=instance_id)
+        elif action == 'undo':
+            editor.scene.handle_undo()
+        elif action == 'unplug':
+            editor.unplug(instance_id=instance_id)
+        else:
+            self.replug(pad_index=pad_index)
+        editor.settle()
+
+    def replug(self, *, pad_index: int) -> None:
+        """Plug the pad back in as a new device (SDL gives it a new instance id)."""
+        returning = dataclasses.replace(
+            self.pads[pad_index],
+            device_index=self.next_device_index,
+            instance_id=100 + self.next_device_index,
+        )
+        self.next_device_index += 1
+        self.pads[pad_index] = returning
+        self.descriptors[returning.instance_id] = returning
+        self.editor.plug_in_new_device(descriptor=returning)
+
+
+@pytest.mark.draws_frames
+class TestUnplugReplugInvariants:
+    """Conservation invariants over unplug and replug sequences (the replug review, 2026-12-07).
+
+    After every step of each sequence, with the real editor on stand-in pads:
+    - every per-slot container (selections, modes, trigger history, drags, movements, slider,
+      collision and film strip indicators, undo and redo steps naming a slot) holds only slots
+      a pad holds: a freed slot keeps nothing;
+    - a pad colored in that step for the first time holds the first palette color no other pad
+      holds;
+    - the settled screen equals that of a freshly started editor brought to the same pads
+      (slots, colors, modes): nothing a departed pad drew stays.
+    """
+
+    @pytest.mark.parametrize('sequence_name', sorted(UNPLUG_REPLUG_SEQUENCES))
+    def test_every_step_keeps_the_invariants(self, sequence_name, mocker):
+        pad_count, steps = UNPLUG_REPLUG_SEQUENCES[sequence_name]
+        screens: list[tuple[str, list[_PadState], bytes]] = []
+        with running_editor_with_devices(descriptors=list(HOT_PLUG_PADS[:pad_count])) as editor:
+            run = _SequenceRun(editor, pad_count=pad_count)
+            manager = editor.scene.multi_controller_manager
+            editor.run_frame()
+            for step_index, (action, pad_index) in enumerate(steps):
+                where = f'{sequence_name} step {step_index} ({action} pad {pad_index})'
+                colors_before = {
+                    instance_id: info.color for instance_id, info in manager.controllers.items()
+                }
+                run.take(action=action, pad_index=pad_index)
+
+                held_slots = {info.controller_id for info in manager.controllers.values()}
+                for container, slots in _slots_named_by_per_slot_state(editor).items():
+                    assert slots <= held_slots, f'{where}: {container} keeps {slots - held_slots}'
+                _assert_each_first_color_is_the_first_free_one(
+                    editor, colors_before=colors_before, where=where
+                )
+                states = _pad_states(editor, descriptors=run.descriptors)
+                screens.append((where, states, _screen_bytes()))
+
+        for where, states, screen in screens:
+            assert _fresh_editor_screen(states, mocker=mocker) == screen, (
+                f'{where}: the screen differs'
+            )
 
 
 @runs_the_editor_on_devices
