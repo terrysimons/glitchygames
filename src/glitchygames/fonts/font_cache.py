@@ -18,6 +18,9 @@ and app name. The rules:
    ``os.replace``, so a reader never sees half a file. A cache folder that cannot be written
    logs one warning per call and the verified bundled file is used instead. The cache's text
    records (the loader's consent file) share this write through ``write_text_atomically``.
+   Once a file is in place, each observer ``observe_font_writes`` registered is told its path:
+   the browser's page flushes its IndexedDB-backed cache folder there (browser/boot.py, Task 17),
+   as it does for the sound cache. Nothing else here knows about the browser's storage.
 5. A file with no bundled source and no valid cached copy has no path (None): fetching it is a
    later sub-plan's job.
 6. Fetched bytes are stored by ``store_fetched`` (a font file) and by
@@ -162,6 +165,10 @@ type ContentPin = tuple[str, int | None]
 FILL_STEP_SECONDS: Final[float] = 0.004
 FILL_PAUSE_SECONDS: Final[float] = 0.012
 
+# Rule 4: told the path of each cache file written, once it is in place (observe_font_writes):
+# the browser's page flushes its IndexedDB-backed cache folder there
+_FONT_WRITE_OBSERVERS: list[Callable[[Path], None]] = []
+
 
 class CorruptBundledFontError(ValueError):
     """A bundled font file does not match its catalog SHA-256 (rule 3)."""
@@ -177,6 +184,31 @@ class FontCacheReadOnlyError(PermissionError):
 
 class FetchedContentMismatchError(ValueError):
     """Bytes offered for storing do not match the SHA-256 (or size) the catalog pins (rule 6)."""
+
+
+def observe_font_writes(*, observer: Callable[[Path], None]) -> None:
+    """Call ``observer`` with each cache file's path once a write put it in place (rule 4).
+
+    Args:
+        observer: Called with the written file's path.
+    """
+    _FONT_WRITE_OBSERVERS.append(observer)
+
+
+def stop_observing_font_writes(*, observer: Callable[[Path], None]) -> None:
+    """Stop calling ``observer`` (nothing if it was not observing).
+
+    Args:
+        observer: An observer given to ``observe_font_writes``.
+    """
+    with contextlib.suppress(ValueError):
+        _FONT_WRITE_OBSERVERS.remove(observer)
+
+
+def _notify_font_written(*, path: Path) -> None:
+    # A copy: an observer may stop observing while it is told
+    for observer in _FONT_WRITE_OBSERVERS.copy():
+        observer(path)
 
 
 def font_cache_root() -> Path | None:
@@ -396,6 +428,7 @@ def _write_atomically(*, destination: Path, content: bytes | str) -> None:
         with contextlib.suppress(OSError):
             temporary_path.unlink()
         raise
+    _notify_font_written(path=destination)
 
 
 def _write_descriptor(*, descriptor: int, content: bytes | str) -> None:

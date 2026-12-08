@@ -876,6 +876,27 @@ build, and how httpx2 picks `httpx2-jsfetch` under Emscripten (uv.lock pins it t
   a real browser (jsDelivr for Fontsource; GitHub releases, which may not allow it): a kind the
   browser cannot read is skipped there with its reason, and the plan records the answers.
 
+**Measured 2026-12-08** (headed Chrome, a page on `http://127.0.0.1` running `fetch()` on one
+pinned file per source kind the catalogs use, then the same with `curl -H 'Origin: ...'` for the
+headers):
+
+| Source kind (who uses it) | Host | Page can read it? | Why |
+| --- | --- | --- | --- |
+| `fontsource` (Brave's Tiny5, the four Noto script faces) | cdn.jsdelivr.net | Yes (HTTP 200, 23,972 B read) | `Access-Control-Allow-Origin: *` |
+| `url` on GitHub raw (eleven core faces) | raw.githubusercontent.com | Yes (HTTP 200, 118,204 B read) | `Access-Control-Allow-Origin: *` |
+| `url` on GitLab raw (Monogram) | gitlab.com | No (`TypeError: Failed to fetch`) | no `Access-Control-Allow-Origin` |
+| `github` / `github-zip` release download (Bungee) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
+
+So in the browser the two unreadable hosts are skipped with their reason
+(`fetch.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Bungee and Monogram cannot be downloaded
+in the browser today (each has only that source); a game declaring one gets the error screen
+with **Play with substitute fonts**. A second, readable source for those two (a commit-pinned
+`url` on raw.githubusercontent.com, Bungee's release member byte for byte, as the named
+exception above does for three families) would fix it; that is the owner's call. The real
+browser run (Brave Adventurer, declaring Tiny5): the prompt drew each line of decision 16, D
+downloaded Tiny5 from jsDelivr with the progress line showing, the title drew in Tiny5, and a
+reload drew it again with no request to any font host (read from IndexedDB).
+
 - [ ] **Step 1: Write the failing tests**: the flag is available under Emscripten; under Emscripten
   a missing font shows the prompt with each font's description lines (pixels and text), Download
   starts the session and the game starts with `error` in force, Play without starts the game with

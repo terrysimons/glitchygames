@@ -22,7 +22,9 @@ It writes, into the output directory:
                       and Bitmappy unless the build is Bitmappy itself); unpacked by PyScript
                       into Python's working directory
   wheels/             the pygame-ce wheel
-  pyscript.toml       packages (our wheel, numpy, pydantic, tomlkit) and the engine archive
+  pyscript.toml       packages (our wheel, numpy, pydantic, tomlkit, and the font download
+                      client: httpx2, httpx2-jsfetch, idna at uv.lock's versions) and the
+                      engine archive
 
 The wheel is reused when ``dist-pyodide/build-info.json`` in the submodule says it was built
 from the submodule's current commit with no uncommitted changes; otherwise it is built with the
@@ -82,6 +84,11 @@ WHEEL_OUTPUT_DIRECTORY_NAME = 'dist-pyodide'
 PYSCRIPT_RELEASE = '2026.7.3'
 # Pyodide packages the engine imports (numpy for surfarray and the synth, pydantic, tomlkit)
 PYODIDE_PACKAGES = ('numpy', 'pydantic', 'tomlkit')
+# The font download client (Task 17 of plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md):
+# httpx2 and what it needs under Emscripten, httpx2-jsfetch (the page's fetch as its transport)
+# and idna, installed from PyPI at uv.lock's versions. Imported only when a session is made
+FONT_DOWNLOAD_PACKAGES = ('httpx2', 'httpx2-jsfetch', 'idna')
+LOCK_FILE = REPOSITORY_DIRECTORY / 'uv.lock'
 
 # The game argument that builds every game into one site
 ALL_GAMES = 'all'
@@ -666,6 +673,24 @@ def member_distribution(*, import_package: str) -> DistributionMetadata | None:
     return None
 
 
+def font_download_requirements() -> tuple[str, ...]:
+    """Pin the font download client's packages at the versions uv.lock holds.
+
+    Returns:
+        One ``name==version`` requirement per ``FONT_DOWNLOAD_PACKAGES`` entry, in order.
+
+    Raises:
+        KeyError: If uv.lock holds no version of one of them.
+    """
+    lock = tomllib.loads(LOCK_FILE.read_text(encoding='utf-8'))
+    versions = {package['name']: package['version'] for package in lock['package']}
+    missing = [name for name in FONT_DOWNLOAD_PACKAGES if name not in versions]
+    if missing:
+        message = f'uv.lock holds no version of {", ".join(missing)}'
+        raise KeyError(message)
+    return tuple(f'{name}=={versions[name]}' for name in FONT_DOWNLOAD_PACKAGES)
+
+
 def pyscript_config(
     *,
     wheel_name: str,
@@ -685,7 +710,7 @@ def pyscript_config(
         The TOML text.
 
     """
-    packages = [f'./wheels/{wheel_name}', *PYODIDE_PACKAGES]
+    packages = [f'./wheels/{wheel_name}', *PYODIDE_PACKAGES, *font_download_requirements()]
     package_lines = ''.join(f'  "{package}",\n' for package in packages)
     member_lines = ''.join(f'"./{package}.zip" = "./*"\n' for package in member_packages)
     module_lines = ''.join(

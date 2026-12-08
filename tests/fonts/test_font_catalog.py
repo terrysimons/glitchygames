@@ -33,9 +33,12 @@ from glitchygames.fonts.catalog import (
 from glitchygames.fonts.fallback import CORE_FACE_FOR_ROLE
 from glitchygames.fonts.font_cache import FetchedContentMismatchError, FontCacheDisabledError
 from glitchygames.fonts.font_licenses import (
+    ACCEPTED_FONT_LICENSES,
     COPYRIGHT_LINE,
+    LICENSE_NAMES,
     LICENSE_REQUIREMENTS,
     fetched_artifact_path,
+    license_name,
     license_problems,
     missing_artifacts,
     store_artifact,
@@ -1695,3 +1698,12 @@ def test_each_noto_script_face_is_a_fontsource_entry_pinned_as_the_fixture(font_
     assert engine_entry.scripts == fixture_entry.scripts
     assert engine_entry.license.spdx == 'OFL-1.1'
     assert engine_entry.license.text.startswith('licenses/')
+
+
+def test_every_accepted_license_but_a_custom_text_has_a_name_players_read():
+    """The download prompt names a license ("Free license: SIL Open Font License 1.1")."""
+    named = {spdx for spdx in ACCEPTED_FONT_LICENSES if not spdx.startswith('LicenseRef-')}
+
+    assert named <= set(LICENSE_NAMES)
+    assert license_name(spdx='OFL-1.1') == 'SIL Open Font License 1.1'
+    assert license_name(spdx='LicenseRef-Misaki') == 'LicenseRef-Misaki'

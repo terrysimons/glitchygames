@@ -1062,6 +1062,117 @@ def test_stepping_inside_a_running_loop_before_starting_there_is_refused_at_once
     assert clients.clients == []
 
 
+# The browser's platform (decision 13: no thread there; the page's fetch looks hosts up)
+BROWSER = 'emscripten'
+
+
+def host_lookup_threads() -> list[str]:
+    """Name the session's host-lookup threads now running.
+
+    Returns:
+        list[str]: Their names.
+    """
+    return [
+        thread.name
+        for thread in threading.enumerate()
+        if thread.name.startswith(HOST_LOOKUP_THREAD_PREFIX)
+    ]
+
+
+def test_in_the_browser_the_session_makes_no_executor_and_runs_on_the_running_loop(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+):
+    """Decision 13: under Emscripten no executor is made; awaited ticks advance the downloads."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    executors = mocker.patch(
+        'glitchygames.fonts.session.ThreadPoolExecutor',
+        side_effect=AssertionError('the browser session made an executor'),
+    )
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.pace_bodies()
+    hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(
+        clients=clients,
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+
+    async def run_ticks() -> tuple[asyncio.AbstractEventLoop, asyncio.AbstractEventLoop, int]:
+        started_on = asyncio.get_running_loop()
+        session.start_on_running_loop()
+        ticks = 0
+        while not session.done and ticks < STEP_LIMIT:
+            hosts.release_chunk()
+            session.step(budget_seconds=0.0)
+            await asyncio.sleep(0)
+            ticks += 1
+        return started_on, asyncio.get_running_loop(), ticks
+
+    started_on, ended_on, ticks = asyncio.run(run_ticks())
+    session.close()
+
+    assert session.done
+    assert started_on is ended_on
+    assert ticks > len(FONT_CONTENT) // CHUNK_SIZE
+    executors.assert_not_called()
+    # The ticks ran on asyncio.run's loop; the session made no loop of its own
+    new_event_loop.assert_not_called()
+    assert host_lookup_threads() == []
+    assert cached_font_path(root=tmp_path, entry=entry, file=entry.files[0]).is_file()
+
+
+def test_in_the_browser_a_session_never_runs_a_private_loop(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+):
+    """A private loop needs the lookup thread: the browser refuses it before making anything."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    executors = mocker.patch('glitchygames.fonts.session.ThreadPoolExecutor')
+    new_event_loop = mocker.spy(asyncio, 'new_event_loop')
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    clients = RecordedClients(hosts=hosts)
+    session = make_session(
+        clients=clients,
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+
+    with pytest.raises(RuntimeError, match='start_on_running_loop'):
+        session.step(budget_seconds=0.0)
+    session.close()
+
+    executors.assert_not_called()
+    new_event_loop.assert_not_called()
+    assert clients.clients == []
+
+
+def test_on_the_desktop_the_lookup_executor_is_made_only_with_the_private_loop(
+    tmp_path: Path, mocker: MockerFixture
+):
+    """The other branch: a desktop session makes its executor when it first steps, not before."""
+    executors = mocker.spy(sys.modules['glitchygames.fonts.session'], 'ThreadPoolExecutor')
+    hosts = FontHosts(chunk_size=CHUNK_SIZE)
+    hosts.serve_jsdelivr(url=url_of(fontsource()), content=FONT_CONTENT)
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    session = make_session(
+        clients=RecordedClients(hosts=hosts),
+        requests=(font_request(entry=entry, tmp_path=tmp_path),),
+        root=tmp_path,
+        counter=SetCounter(),
+    )
+
+    assert executors.call_count == 0
+    step_until_done(session=session)
+
+    assert executors.call_count == 1
+    assert session.done
+
+
 def test_closing_inside_a_running_loop_a_session_stepped_outside_is_refused(
     tmp_path: Path, mocker: MockerFixture
 ):

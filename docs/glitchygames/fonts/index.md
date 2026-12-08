@@ -98,8 +98,8 @@ download asks:
 | `never` | No download in this process or its children, whatever was asked (the test harness sets this) |
 | anything else | Refused with `FontDownloadsVariableError` (a typo never leaves downloads on) |
 
-`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game;
-it is unavailable in the browser, where a game carries its fonts in its bundle.
+`--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game,
+in the browser too (see "The browser" below).
 
 ### The cache tools
 
@@ -203,14 +203,35 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   when no catalog lists the recorded file any more (a rebaseline draws it with today's file; a
   listed file not on disk refuses the rebaseline too)
   ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
-- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`). It
-  downloads nothing yet (the gate says
-  "a browser game carries its fonts in its bundle"), so it has no download session. The loader
-  asks `downloads.reason_there_is_no_session` before it imports the session module, which needs
-  httpx2 (a desktop-only client the browser bundle does not install); a missing declared font
-  then falls back as `--missing-fonts` says (the bullet above), instead of crashing. A
-  test follows the imports that run as the loader, its screens and the engine load, and fails if
-  any reaches httpx2.
+- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`), and
+  downloads its fonts too (the loader's rule 7). A page has no command line, so when a declared
+  font is missing the player chooses first: the screen describes each font (its family, a
+  one-line description, the scripts it covers, its designer and copyright line, its license by
+  name, its size and the host it comes from) and offers **Download** and **Play without**.
+  Download runs the session and then decision 15 with `--missing-fonts error`; Play without
+  opens no connection and starts the game with substitute fonts. That answer is not remembered:
+  the next visit asks again, and once the fonts are stored nothing is missing and nothing is
+  asked. If a download fails, the error screen names each font and why and offers **Play with
+  substitute fonts**. This one prompt is also the player's yes for a fetch-only face.
+  - **Storage.** The page mounts the font cache root on IndexedDB before the game starts
+    (`browser/browser_storage.py` `mount_engine_caches`; it is the sound cache's folder,
+    `~/.cache/glitchygames`, so one mount holds both), loads what earlier visits stored and
+    writes each stored font back (`font_cache.observe_font_writes`, through `flush_soon`), so a
+    font is downloaded once, not per visit.
+  - **No thread.** httpx2 sends through the page's fetch (`httpx2-jsfetch`, which httpx2 picks
+    under Emscripten), which looks hosts up itself; the session makes no executor there and
+    runs only on the running loop. The bundle installs httpx2, httpx2-jsfetch and idna at
+    `uv.lock`'s versions (`scripts/build_browser_bundle.py`), and httpx2 is imported only once a
+    session is made: a start that needs no download never loads it (a test follows the imports
+    that run as the loader, its screens and the engine load).
+  - **Cross-site reads.** A host must let the page read its answer
+    (`Access-Control-Allow-Origin`). Measured 2026-12-08: jsDelivr (Fontsource) and
+    raw.githubusercontent.com allow it; GitHub's release downloads (github.com) and GitLab's raw
+    files do not, so in the browser those sources are skipped with that reason
+    (`fetch.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Bungee (a GitHub release
+    zip) and Monogram (GitLab) cannot be downloaded in the browser today.
+  - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
+    probe says so, `resolver.preferred_formats`).
 
 ## The fallback chain
 

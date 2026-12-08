@@ -19,23 +19,43 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    prompt cannot show them.
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it.
+5. The browser's prompt (the loader's rule 7, decisions 15 and 16) lists each font
+   (``font_description_lines``: its family; its description; the scripts it covers in plain
+   words; its designer and the copyright line of its pinned ``copyright`` artifact when that can
+   be read before the download (``credits.font_notices``); its license by name, "Free license"
+   for one the engine accepts, and for a fetch-only face that it comes only with the player's
+   yes; its size and the host it comes from), then ``SUBSTITUTE_NOTE`` with the total size when
+   several are listed (``download_prompt_lines``). No sample of a face is drawn: it cannot be
+   before the download. Two buttons at the bottom, **Download** and **Play without**, are
+   answered by a key (D or 1, P or 2) or a click inside a button (``download_choice_areas``).
+6. The browser's report is rule 4's with a **Play with substitute fonts** button at the bottom:
+   S or a click inside it (``substitute_area``) chooses substitutes; any other press dismisses.
 """
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Final
 
 import pygame
 
+from glitchygames.fonts.credits import font_notices
+from glitchygames.fonts.font_licenses import ACCEPTED_FONT_LICENSES, license_name
 from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, FontManager, render_line
-from glitchygames.fonts.loader import face_site, progress_line
+from glitchygames.fonts.loader import (
+    BYTES_PER_KILOBYTE,
+    face_site,
+    planned_download_bytes,
+    progress_line,
+)
+from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.opacity import make_opaque
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from glitchygames.fonts.font_manager import TextFont
-    from glitchygames.fonts.loader import ConsentChoice
+    from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
     from glitchygames.fonts.session import FetchProgress
 
@@ -71,6 +91,23 @@ CHOICE_KEYS: Final[dict[int, ConsentChoice]] = {
     pygame.K_n: 'never_ask',
     pygame.K_3: 'never_ask',
 }
+# Rule 5: the browser's prompt: its title, the note under the list, and its buttons and keys
+DOWNLOAD_PROMPT_TITLE: Final[str] = 'This game uses fonts your browser does not have yet:'
+SUBSTITUTE_NOTE: Final[str] = "Without these fonts, the game's text uses a substitute font."
+DOWNLOAD_CHOICE_LABELS: Final[dict[DownloadChoice, str]] = {
+    'download': 'D: Download',
+    'play_without': 'P: Play without',
+}
+DOWNLOAD_CHOICE_KEYS: Final[dict[int, DownloadChoice]] = {
+    pygame.K_d: 'download',
+    pygame.K_1: 'download',
+    pygame.K_p: 'play_without',
+    pygame.K_2: 'play_without',
+}
+FETCH_ONLY_LICENSE_NOTE: Final[str] = 'this font comes only if you say yes'
+# Rule 6: the browser's report's button
+SUBSTITUTE_LABEL: Final[str] = 'S: Play with substitute fonts'
+BUTTON_PADDING: Final[int] = 3
 # Rule 4: the presses that dismiss the report
 DISMISSING_EVENT_TYPES: Final[frozenset[int]] = frozenset({
     pygame.KEYDOWN,
@@ -117,6 +154,65 @@ def wrapped(*, font: TextFont, text: str, width: int) -> list[str]:
     return lines
 
 
+def kilobytes(byte_count: int) -> int:
+    """Round a size up to whole kilobytes, as the prompt states sizes.
+
+    Returns:
+        The kilobytes.
+    """
+    return math.ceil(byte_count / BYTES_PER_KILOBYTE)
+
+
+def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
+    """Describe one font for the browser's prompt (rule 5, decision 16).
+
+    Returns:
+        The lines: family, description, scripts, credit, license, size and host.
+    """
+    entry = request.entry
+    (notice,) = font_notices(font_ids=(entry.id,), catalogs=(request.catalog,))
+    credit = f'{entry.family}, by {entry.designer}'
+    name = license_name(spdx=entry.license.spdx)
+    if entry.fetch_only:
+        license_line = f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})'
+    elif entry.license.spdx in ACCEPTED_FONT_LICENSES:
+        license_line = f'Free license: {name}'
+    else:
+        license_line = f'License: {name}'
+    return (
+        entry.family,
+        entry.description,
+        scripts_in_plain_words(scripts=entry.scripts),
+        credit if notice.copyright is None else f'{credit}, {notice.copyright}',
+        license_line,
+        (
+            f'{kilobytes(planned_download_bytes(request=request))} KB from '
+            f'{face_site(request=request)}, kept so it downloads once'
+        ),
+    )
+
+
+def download_prompt_lines(*, requests: Sequence[FontRequest]) -> tuple[str, ...]:
+    """Describe every font the browser's prompt lists, then what playing without them means.
+
+    Returns:
+        Each font's lines (a blank line between fonts), then ``SUBSTITUTE_NOTE``, with the total
+            size when several are listed (rule 5).
+    """
+    lines: list[str] = []
+    for index, request in enumerate(requests):
+        if index:
+            lines.append('')
+        lines.extend(font_description_lines(request=request))
+    lines.append('')
+    if len(requests) > 1:
+        total = sum(planned_download_bytes(request=request) for request in requests)
+        lines.append(f'{SUBSTITUTE_NOTE} ({kilobytes(total)} KB in all)')
+    else:
+        lines.append(SUBSTITUTE_NOTE)
+    return tuple(lines)
+
+
 class LoadingScreen:
     """The loader's screens on one surface (rules in the module docstring)."""
 
@@ -128,6 +224,8 @@ class LoadingScreen:
         """
         self.screen = screen
         self.choice_areas: dict[ConsentChoice, pygame.Rect] = {}
+        self.download_choice_areas: dict[DownloadChoice, pygame.Rect] = {}
+        self.substitute_area = pygame.Rect(0, 0, 0, 0)
 
     def draw_progress(self, progress: FetchProgress) -> None:
         """Draw the progress line, and the note while waiting (rule 2)."""
@@ -210,6 +308,74 @@ class LoadingScreen:
         self._draw_lines(lines=report, color=TEXT_COLOR)
         self._present()
         return any(event.type in DISMISSING_EVENT_TYPES for event in events)
+
+    def download_answer(
+        self, *, requests: Sequence[FontRequest], events: Sequence[pygame.event.Event]
+    ) -> DownloadChoice | None:
+        """Draw the browser's prompt and read the frame's events (rule 5).
+
+        Returns:
+            The choice a key or a click inside a button made, or None.
+        """
+        self._draw_lines(
+            lines=(DOWNLOAD_PROMPT_TITLE, '', *download_prompt_lines(requests=requests)),
+            color=TEXT_COLOR,
+        )
+        self.download_choice_areas = self._draw_buttons(labels=DOWNLOAD_CHOICE_LABELS)
+        self._present()
+        for event in events:
+            if event.type == pygame.KEYDOWN and event.key in DOWNLOAD_CHOICE_KEYS:
+                return DOWNLOAD_CHOICE_KEYS[event.key]
+            if event.type == pygame.MOUSEBUTTONDOWN:
+                for choice, area in self.download_choice_areas.items():
+                    if area.collidepoint(event.pos):
+                        return choice
+        return None
+
+    def substitute_answer(
+        self, *, report: Sequence[str], events: Sequence[pygame.event.Event]
+    ) -> SubstituteChoice | None:
+        """Draw the browser's report with its substitute-fonts button and read the events (rule 6).
+
+        Returns:
+            ``substitute`` for S or a click inside the button, ``dismissed`` for any other press,
+                or None.
+        """
+        self._draw_lines(lines=report, color=TEXT_COLOR)
+        self.substitute_area = self._draw_buttons(labels={'substitute': SUBSTITUTE_LABEL})[
+            'substitute'
+        ]
+        self._present()
+        for event in events:
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_s:
+                return 'substitute'
+            if event.type == pygame.MOUSEBUTTONDOWN and self.substitute_area.collidepoint(
+                event.pos
+            ):
+                return 'substitute'
+            if event.type in DISMISSING_EVENT_TYPES:
+                return 'dismissed'
+        return None
+
+    def _draw_buttons[Choice: str](self, *, labels: dict[Choice, str]) -> dict[Choice, pygame.Rect]:
+        """Draw one outlined button per label in a row along the bottom (rules 5 and 6).
+
+        Returns:
+            Each choice's button area, where a click answers it.
+        """
+        font = core_font(size=LINE_SIZE)
+        height = font.get_linesize() + 2 * BUTTON_PADDING
+        top = self.screen.get_height() - MARGIN - height
+        left = MARGIN
+        areas: dict[Choice, pygame.Rect] = {}
+        for choice, label in labels.items():
+            rendered = render_line(font=font, text=label, color=CHOICE_COLOR)
+            area = pygame.Rect(left, top, rendered.get_width() + 2 * BUTTON_PADDING, height)
+            pygame.draw.rect(self.screen, CHOICE_COLOR, area, width=1)
+            self.screen.blit(rendered, (area.left + BUTTON_PADDING, area.top + BUTTON_PADDING))
+            areas[choice] = area
+            left = area.right + MARGIN
+        return areas
 
     def _draw_lines(self, *, lines: Sequence[str], color: tuple[int, int, int]) -> int:
         """Fill the background and draw lines from the top, each wrapped to the width.

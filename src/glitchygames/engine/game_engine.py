@@ -4390,12 +4390,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         start as an undeclarable sound is).
 
         Returns:
-            The plan with ``--missing-fonts``, the command the report's fixes name, and whether a
-            player can answer the window (not ``--headless``, not the dummy driver).
+            The plan with ``--missing-fonts``, the command the report's fixes name, whether a
+            player can answer the window (not ``--headless``, not the dummy driver), and whether
+            the player chooses before any download (the browser: the loader's rule 7).
         """
         from glitchygames.fonts.loader import (
             FontStart,
             MissingFontsPolicy,
+            asks_before_downloading,
             plan_declared_fonts,
             player_can_answer,
         )
@@ -4412,6 +4414,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 headless=bool(self.options.get('headless')),
                 video_driver=pygame.display.get_driver(),
             ),
+            asks_before_downloading=asks_before_downloading(),
         )
 
     def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:

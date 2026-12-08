@@ -18,7 +18,7 @@ import urllib.request
 import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import pytest
 from packaging.requirements import Requirement
@@ -262,13 +262,72 @@ class TestEngineArchive:
         assert first.read_bytes() == second.read_bytes()
 
 
+# Task 17: the page downloads fonts through httpx2 and its page-fetch transport
+FONT_DOWNLOAD_CLIENT = ('httpx2', 'httpx2-jsfetch', 'idna')
+
+
+def locked_package(*, name: str) -> dict[str, Any]:
+    """Read one package's record from uv.lock.
+
+    Returns:
+        Its table.
+    """
+    lock = tomllib.loads((REPOSITORY_DIRECTORY / 'uv.lock').read_text(encoding='utf-8'))
+    (package,) = (package for package in lock['package'] if package['name'] == name)
+    return package
+
+
+def locked_version(*, name: str) -> str:
+    """Read one package's version from uv.lock.
+
+    Returns:
+        The version.
+    """
+    return str(locked_package(name=name)['version'])
+
+
+def test_the_page_installs_httpx2s_whole_browser_closure_at_the_locked_versions():
+    """httpx2 under Emscripten needs exactly httpx2-jsfetch and idna (uv.lock's markers).
+
+    A new dependency of httpx2 for the browser fails here, before a page fails to import it.
+    """
+    httpx2 = locked_package(name='httpx2')
+    browser_dependencies = {
+        dependency['name']
+        for dependency in httpx2['dependencies']
+        if dependency.get('marker', "sys_platform == 'emscripten'")
+        == "sys_platform == 'emscripten'"
+    }
+
+    assert browser_dependencies == set(FONT_DOWNLOAD_CLIENT) - {'httpx2'}
+    assert build_browser_bundle.font_download_requirements() == tuple(
+        f'{name}=={locked_version(name=name)}' for name in FONT_DOWNLOAD_CLIENT
+    )
+
+
+def test_a_lock_file_without_the_download_client_stops_the_build(tmp_path, mocker):
+    """No unpinned install: a client package uv.lock lacks is named, never fetched at latest."""
+    lock = tmp_path / 'uv.lock'
+    lock.write_text('[[package]]\nname = "idna"\nversion = "3.20"\n', encoding='utf-8')
+    mocker.patch.object(build_browser_bundle, 'LOCK_FILE', lock)
+
+    with pytest.raises(KeyError, match='httpx2, httpx2-jsfetch'):
+        build_browser_bundle.font_download_requirements()
+
+
 class TestGeneratedFiles:
     """pyscript.toml, boot_config.json and index.html."""
 
     def test_pyscript_config_loads_our_wheel_and_the_engine(self):
         config = tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))
 
-        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomlkit']
+        assert config['packages'] == [
+            f'./wheels/{WHEEL_NAME}',
+            'numpy',
+            'pydantic',
+            'tomlkit',
+            *(f'{name}=={locked_version(name=name)}' for name in FONT_DOWNLOAD_CLIENT),
+        ]
         assert config['files']['./glitchygames.zip'] == './*'
         assert config['files']['./boot_config.json'] == './boot_config.json'
         for module in ('browser_storage.py', 'browser_clipboard.py', 'browser_user_files.py'):

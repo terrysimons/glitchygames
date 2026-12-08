@@ -6,8 +6,8 @@ Font downloads (sub-plan 3 of the font library) are network requests to third pa
    ``reason_font_downloads_are_off()``, asked at each use, never kept from import time. It returns
    None when a download may happen, else why it may not, in this order: the variable, a replay,
    ``--headless``, the ``font-downloads`` flag (``--font-downloads`` / ``--no-font-downloads``,
-   unavailable in the browser, whose game carries its fonts in its bundle). With no engine there
-   is no run to ask, so nothing downloads.
+   available in the browser too: a page downloads its fonts through its own fetch, after its
+   player says yes; Task 17). With no engine there is no run to ask, so nothing downloads.
 2. ``GLITCHYGAMES_FONT_DOWNLOADS`` is read at call time. Unset means the gate goes on to the rest.
    ``never`` means no download in this process or its children, whatever was asked. Any other value
    (empty included) is refused with ``FontDownloadsVariableError``, so a typo never leaves
@@ -21,7 +21,9 @@ Font downloads (sub-plan 3 of the font library) are network requests to third pa
    transport was injected.
 5. ``reason_there_is_no_session`` is the one decision whether a download session is made (nothing
    missing, the gate above, or a cache that cannot store); it imports no httpx2, so the loader
-   asks it before importing the session module, which needs the desktop-only client.
+   asks it before importing the session module, which imports the client. httpx2 is loaded only
+   once a session will exist: on the desktop with its own transport, in the browser through
+   ``httpx2-jsfetch`` (the page's fetch, which httpx2 picks under Emscripten).
 """
 
 from __future__ import annotations
@@ -115,8 +117,8 @@ def reason_there_is_no_session(*, requests: Sequence[FontRequest], root: Path | 
     """Say why these requests get no download session, or None when one is made (rule 5).
 
     The one decision: ``session.prepared_font_session`` and the font loader both ask it. It lives
-    here, which imports no httpx2 (the session module does, and the browser has none), so the
-    loader can decide before it imports the session.
+    here, which imports no httpx2 (the session module does), so the loader can decide before it
+    imports the session, and a start that needs no download never loads the client.
 
     Args:
         requests: What is missing (``resolver.missing_fonts``).

@@ -38,6 +38,11 @@ then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fa
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
 
+In the browser the player chooses first (`loader.py` rule 7: Download / Play without, a failed
+download offers substitute fonts); the font cache root is kept in IndexedDB
+(`browser/browser_storage.py` `mount_engine_caches`), the session runs only on the running loop
+with no thread, and a host that refuses cross-site reads is skipped (`fetch.py` rule 12).
+
 Cache operations are one API, `fonts/font_cache.py` (`inventory`, `verify`, `clear`, `fill`); the
 `font-cache-{list,verify,clear,fill}` and `font-credits` tools
 (`replay/tools/font_cache_tools.py`) only call it.

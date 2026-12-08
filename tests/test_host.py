@@ -962,6 +962,7 @@ def font_start(*, requests: tuple[FontRequest, ...] = ()) -> FontStart:
         policy=MissingFontsPolicy.ERROR,
         command_name='hosted-game',
         player_can_answer=False,
+        asks_before_downloading=False,
     )
 
 

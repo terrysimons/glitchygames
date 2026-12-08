@@ -12,6 +12,7 @@ scheduling is tested here; the storage itself was checked across reloads in Chro
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import importlib.util
 import types
 from typing import TYPE_CHECKING, Any
@@ -21,7 +22,8 @@ import pytest
 from tests.harness import PROJECT_ROOT
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
+    from pathlib import Path
 
     from pytest_mock import MockerFixture
 
@@ -40,16 +42,31 @@ class StandInFileSystem:
     """
 
     def __init__(self, *, jsnull: object) -> None:
-        """Start with no write-backs."""
+        """Start with nothing mounted, loaded or written back."""
         self._jsnull = jsnull
+        self.filesystems = types.SimpleNamespace(IDBFS=object())
+        self.mounted: list[str] = []
+        self.loads = 0
         self.write_backs = 0
         self.in_flight = 0
         self.most_in_flight = 0
         self.pending_callbacks: list[Callable[[object], None]] = []
 
+    def mount(self, filesystem: object, options: object, path: str) -> None:
+        """Mount IDBFS at a path (Emscripten's ``FS.mount(type, opts, mountpoint)``)."""
+        assert filesystem is self.filesystems.IDBFS
+        del options
+        self.mounted.append(path)
+
     def syncfs(self, populate: bool, callback: Callable[[object], None]) -> None:  # ruff: ignore[boolean-type-hint-positional-argument] - Emscripten's positional signature
-        """Start a write-back (populate False); it finishes when finish_one is called."""
-        assert populate is False
+        """Load (populate True: done on the loop's next turn) or start a write-back.
+
+        A write-back finishes when finish_one is called.
+        """
+        if populate:
+            self.loads += 1
+            asyncio.get_running_loop().call_soon(callback, self._jsnull)
+            return
         self.write_backs += 1
         self.in_flight += 1
         self.most_in_flight = max(self.most_in_flight, self.in_flight)
@@ -83,6 +100,23 @@ class StandInPyodideJs(types.ModuleType):
     FS: StandInFileSystem
 
 
+class StandInJs(types.ModuleType):
+    """``js`` as far as browser_storage uses it: ``js.Object.new()`` for a mount's options."""
+
+    Object: types.SimpleNamespace
+
+
+def stand_in_js() -> StandInJs:
+    """Return the ``js`` stand-in.
+
+    Returns:
+        The module.
+    """
+    module = StandInJs('js')
+    module.Object = types.SimpleNamespace(new=object)
+    return module
+
+
 def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, StandInFileSystem]:
     """Load browser/browser_storage.py with Pyodide's modules stood in for.
 
@@ -103,7 +137,7 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     mocker.patch.dict(
         'sys.modules',
         {
-            'js': types.ModuleType('js'),
+            'js': stand_in_js(),
             'pyodide': pyodide,
             'pyodide.ffi': pyodide_ffi,
             'pyodide_js': pyodide_js,
@@ -201,3 +235,148 @@ def test_after_everything_settles_a_new_request_flushes_again(mocker: MockerFixt
 
     assert file_system.write_backs == 2
     assert file_system.most_in_flight == 1
+
+
+# --- the engine's caches kept in IndexedDB (boot.py mounts them through mount_engine_caches)
+
+SOUND_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_SOUND_CACHE_ROOT'
+FONT_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_FONT_CACHE_ROOT'
+
+
+@pytest.fixture
+def cache_observers() -> Iterator[list[types.ModuleType]]:
+    """Stop each loaded storage module's cache observers after the test (process-wide lists).
+
+    Yields:
+        list[types.ModuleType]: Append each loaded storage module here.
+    """
+    from glitchygames.audio.disk_cache import stop_observing_sound_writes
+    from glitchygames.fonts.font_cache import stop_observing_font_writes
+
+    loaded: list[types.ModuleType] = []
+    yield loaded
+    for storage in loaded:
+        stop_observing_sound_writes(observer=storage.flush_after_cache_writes)
+        stop_observing_font_writes(observer=storage.flush_after_cache_writes)
+
+
+@pytest.fixture
+def writable_font_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the harness's read-only font cache: these tests name their own roots."""
+    from glitchygames.fonts.font_cache import FONT_CACHE_READ_ONLY_ROOT_VARIABLE
+
+    monkeypatch.delenv(FONT_CACHE_READ_ONLY_ROOT_VARIABLE, raising=False)
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_the_font_cache_is_mounted_and_loaded_when_it_is_its_own_folder(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """Task 17: the font cache root is mounted on IDBFS and loaded before the game starts."""
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path / 'sounds'))
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'fonts'))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    assert file_system.mounted == [str(tmp_path / 'sounds'), str(tmp_path / 'fonts')]
+    assert file_system.loads == 2
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_the_shared_cache_folder_is_mounted_once(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """In the page both caches default to one folder (~/.cache/glitchygames): one mount holds both.
+
+    IDBFS is not mounted twice over one path, nor inside a folder already mounted (that would
+    split the folder's files between two stores).
+    """
+    shared = tmp_path / 'cache'
+    for font_root in (shared, shared / 'inner'):
+        monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(shared))
+        monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(font_root))
+        storage, file_system = load_browser_storage(mocker=mocker)
+        cache_observers.append(storage)
+
+        asyncio.run(storage.mount_engine_caches())
+
+        assert file_system.mounted == [str(shared)]
+        assert file_system.loads == 1
+
+
+def test_a_disabled_font_cache_is_not_mounted(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """An empty root is no disk cache: nothing to mount for it."""
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path / 'sounds'))
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    assert file_system.mounted == [str(tmp_path / 'sounds')]
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_a_stored_font_is_flushed(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """Each font the cache stores asks for a write-back through flush_soon: one per burst."""
+    from glitchygames.fonts.catalog import FontEntry, FontFile, FontLicense, FontsourceSource
+    from glitchygames.fonts.font_cache import store_fetched
+
+    root = tmp_path / 'fonts'
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(root))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+    content = bytes(range(256)) * 4
+    file = FontFile(
+        format='ttf',
+        sha256=hashlib.sha256(content).hexdigest(),
+        bytes=len(content),
+        sources=(
+            FontsourceSource(
+                kind='fontsource', font_id='standin', version='5.0.0', subset='latin',
+                weight=400, style='normal',
+            ),
+        ),
+    )  # fmt: skip
+    entry = FontEntry(
+        id='standin-regular',
+        family='Stand-in',
+        designer='Stand-in Designer',
+        description='A stand-in face for the tests.',
+        weight=400,
+        italic=False,
+        kinds=frozenset({'readable'}),
+        scripts=frozenset({'Latn'}),
+        license=FontLicense(spdx='OFL-1.1', text='OFL.txt'),
+        files=(file,),
+    )
+
+    async def mount_then_store() -> Path:
+        await storage.mount_engine_caches()
+        stored = store_fetched(root=root, entry=entry, file=file, content=content)
+        await settle(storage=storage, file_system=file_system)
+        return stored
+
+    stored = asyncio.run(mount_then_store())
+
+    assert stored.is_file()
+    assert file_system.write_backs == 1

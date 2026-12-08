@@ -35,11 +35,14 @@ Rules:
    gives up, but the deadline still moves the session on (rule 6), and ``close`` lets the
    executor go without waiting for it (rule 8). The owner accepted this thread on 2026-12-06,
    on desktop only (memory: games are single-threaded; nothing else here runs off the main
-   thread). In the browser httpx2 goes through the page's fetch, which has no thread; the
-   browser path itself is being planned and is not built here.
+   thread). The executor is made with the private loop, never before, so a session that runs on
+   a running loop (rule 4) has none. In the browser (``sys.platform == 'emscripten'``) httpx2
+   goes through the page's fetch (``httpx2-jsfetch``), which looks hosts up itself, so no thread
+   exists there (decision 13): a browser session runs only on the running loop, and stepping
+   one that was not started there is refused before any loop or executor is made.
 4. For an engine already inside an asyncio loop, ``start_on_running_loop`` makes the session's
    task on that loop instead, and the awaited ticks advance it; no nested loop. This is how the
-   browser (``GameHost.run_async``) will run a session. ``step`` then only enforces rule 6's
+   browser (``GameHost.run_async``) runs a session. ``step`` then only enforces rule 6's
    deadlines. A session starts once, either way, and never after ``close``. ``step`` called
    inside a running loop on a session not started there is refused at once (``RuntimeError``),
    before any private loop is made.
@@ -77,12 +80,14 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
+from glitchygames.checks import required
 from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
 from glitchygames.fonts.downloads import reason_there_is_no_session
 from glitchygames.fonts.fetch import (
@@ -121,6 +126,8 @@ SOURCE_DEADLINE_SECONDS: Final[float] = 60.0
 # asks a few hosts: jsDelivr, github.com and its release-asset host)
 HOST_LOOKUP_THREAD_PREFIX: Final[str] = 'glitchygames-font-host-lookup'
 HOST_LOOKUP_THREADS: Final[int] = 4
+# Rule 3: the browser's platform, where no thread exists (the page's fetch looks hosts up)
+BROWSER_PLATFORM: Final[str] = 'emscripten'
 
 type DownloadKey = tuple[str, ...]
 
@@ -243,11 +250,9 @@ class FontDownloadSession:
         self._attempt_starts: dict[asyncio.Task[bytes], float] = {}
         self._artifact_downloads: dict[DownloadKey, asyncio.Task[FetchedFile | FetchFailure]] = {}
         self._private_loop: asyncio.AbstractEventLoop | None = None
-        # Rule 3: the private loop's executor, where asyncio runs host lookups; no thread starts
-        # until a lookup is asked
-        self._host_lookups = ThreadPoolExecutor(
-            max_workers=HOST_LOOKUP_THREADS, thread_name_prefix=HOST_LOOKUP_THREAD_PREFIX
-        )
+        # Rule 3: the private loop's executor, where asyncio runs host lookups; made with the
+        # private loop (never in the browser), and no thread starts until a lookup is asked
+        self._host_lookups: ThreadPoolExecutor | None = None
         self._task: asyncio.Task[None] | None = None
         self._on_running_loop = False
         self._finished = False
@@ -282,6 +287,10 @@ class FontDownloadSession:
 
         Args:
             budget_seconds: The time this step may use; anything not a positive number is none.
+
+        Raises:
+            RuntimeError: Inside a running loop before ``start_on_running_loop``, or in the
+                browser before it (rule 3: no private loop there).
         """
         if self._closed:
             return
@@ -293,6 +302,12 @@ class FontDownloadSession:
                     'step it each tick'
                 )
             )
+            if sys.platform == BROWSER_PLATFORM:
+                message = (
+                    'in the browser a font download session runs only on the running loop (no '
+                    'thread there for a private loop): call start_on_running_loop() first'
+                )
+                raise RuntimeError(message)
         try:
             self._advance(budget_seconds=budget_seconds)
         except BaseException:
@@ -343,7 +358,9 @@ class FontDownloadSession:
         loop.run_until_complete(loop.shutdown_asyncgens())
         # Rule 8: not loop.shutdown_default_executor(), which joins the threads and so would
         # wait on a hung lookup; the lookup's thread ends on its own when the system gives up
-        self._host_lookups.shutdown(wait=False, cancel_futures=True)
+        # Made with the private loop (rule 3), so a session with one always has it
+        host_lookups = required(self._host_lookups, what="the private loop's lookup executor")
+        host_lookups.shutdown(wait=False, cancel_futures=True)
         loop.close()
 
     def _advance(self, *, budget_seconds: float) -> None:
@@ -360,6 +377,9 @@ class FontDownloadSession:
         """Run the private loop an iteration at a time until the budget is used (rules 3, 6)."""
         loop = self._private_loop
         if loop is None:
+            self._host_lookups = ThreadPoolExecutor(
+                max_workers=HOST_LOOKUP_THREADS, thread_name_prefix=HOST_LOOKUP_THREAD_PREFIX
+            )
             loop = self._private_loop = asyncio.new_event_loop()
             loop.set_default_executor(self._host_lookups)
             self._task = loop.create_task(self._run(), context=self._context)

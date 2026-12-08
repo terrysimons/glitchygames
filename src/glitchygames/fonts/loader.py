@@ -61,6 +61,21 @@ Rules:
    everything cached. It keeps no state between runs but the cache and the consent file. Per
    engine context it writes only rule 5's answers under ``fallback`` (the game's own context's
    resolved fonts); a session writes shared cache files only (``session``'s rule 5).
+7. In the browser the player chooses (decision 15, Task 17; ``FontStart.asks_before_downloading``,
+   which the engine sets from ``asks_before_downloading()``: a page has no command line). When a
+   session would be made (rule 3) and a player can answer, the screen first asks, describing
+   each font (decision 16: ``loading_screen.download_prompt_lines``), with two choices:
+   **Download** runs the session as rule 3 does and then rule 5 with the run's
+   ``--missing-fonts`` (``error`` unless the page's build passed another); **Play without**
+   opens no connection and starts the game as under ``fallback``, each font's reason
+   ``PLAYED_WITHOUT_REASON``. That answer is not remembered: the next visit asks again, and once
+   the fonts are in the browser's storage nothing is missing and nothing is asked. This one
+   prompt is also the player's yes for a fetch-only face (rule 2's per-face prompt is not shown;
+   a face the player said never to ask about stays declined). Where rule 5 refuses, the
+   browser's report names the fixes a page has (reload, or substitute fonts) and offers **Play
+   with substitute fonts**: pressing it starts the game as under ``fallback``; any other press
+   dismisses the report and the run is refused. Desktop, headless and CI never ask (rule 2's
+   consent prompt aside).
 """
 
 from __future__ import annotations
@@ -77,7 +92,7 @@ import tomlkit
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames import clock
-from glitchygames.fonts.catalog import BundledSource, download_url
+from glitchygames.fonts.catalog import BundledSource, download_bytes, download_url
 from glitchygames.fonts.downloads import reason_there_is_no_session
 from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
@@ -115,6 +130,10 @@ NEVER_ASK_KEY: Final[str] = 'never_ask'
 
 # Rule 5: why a declared font is still missing, when no download said why
 CANCELLED_REASON: Final[str] = 'loading was cancelled (Esc) before it arrived'
+# Rule 7: the player chose Play without at the browser's prompt
+PLAYED_WITHOUT_REASON: Final[str] = 'the player chose to play without downloading it'
+# Rule 7: the platform where the player is asked before any download (a browser page)
+BROWSER_PLATFORM: Final[str] = 'emscripten'
 CONSENT_NOT_ASKED_REASON: Final[str] = (
     "its license lets it be downloaded only with the player's yes, which this run cannot ask "
     '(no window to answer in)'
@@ -122,6 +141,9 @@ CONSENT_NOT_ASKED_REASON: Final[str] = (
 NOT_DOWNLOADED_REASON: Final[str] = 'it was not downloaded'
 
 type ConsentChoice = Literal['download', 'plain', 'never_ask']
+# Rule 7: the browser's prompt, and its error screen's choices
+type DownloadChoice = Literal['download', 'play_without']
+type SubstituteChoice = Literal['substitute', 'dismissed']
 type EventPump = Callable[[], Sequence[pygame.event.Event]]
 
 
@@ -182,6 +204,8 @@ class FontStart(BaseModel):
         policy: ``--missing-fonts``.
         command_name: The game's command, as the report's fixes name it.
         player_can_answer: Whether a player can see the window and answer it (rule 2).
+        asks_before_downloading: Whether the player chooses before any download, and the
+            report offers substitute fonts (rule 7: the browser).
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -190,6 +214,7 @@ class FontStart(BaseModel):
     policy: MissingFontsPolicy
     command_name: str
     player_can_answer: bool
+    asks_before_downloading: bool
 
 
 class MissingFontsOutcome(BaseModel):
@@ -247,6 +272,26 @@ class FontScreens(Protocol):
         """
         ...
 
+    def download_answer(
+        self, *, requests: Sequence[FontRequest], events: Sequence[pygame.event.Event]
+    ) -> DownloadChoice | None:
+        """Draw the browser's prompt describing each font and read this frame's events (rule 7).
+
+        Returns:
+            The player's choice, or None while unanswered.
+        """
+        ...
+
+    def substitute_answer(
+        self, *, report: Sequence[str], events: Sequence[pygame.event.Event]
+    ) -> SubstituteChoice | None:
+        """Draw the browser's report with its substitute-fonts button and read the events (rule 7).
+
+        Returns:
+            ``substitute`` for the button, ``dismissed`` for any other press, or None.
+        """
+        ...
+
 
 def progress_line(*, progress: FetchProgress) -> str:
     """Say where the downloads stand: fonts done, then kilobytes (received down, needed up).
@@ -259,6 +304,39 @@ def progress_line(*, progress: FetchProgress) -> str:
     return (
         f'Loading fonts: {progress.fonts_done} of {progress.fonts_needed}, '
         f'{received} KB of {needed} KB'
+    )
+
+
+def asks_before_downloading() -> bool:
+    """Say whether this front end asks its player before any font download (rule 7).
+
+    Read at each call, never at import.
+
+    Returns:
+        True in the browser (a page has no command line to choose ``--missing-fonts`` with),
+            else False.
+    """
+    return sys.platform == BROWSER_PLATFORM
+
+
+def planned_download_bytes(*, request: FontRequest) -> int:
+    """Count what downloading one face transfers, as its prompt states it (decision 16).
+
+    Returns:
+        Its file's first remote source's bytes (a release zip's whole size) plus every license
+            artifact it fetches.
+    """
+    file = request.file
+    file_bytes = next(
+        (
+            download_bytes(source=source, file=file)
+            for source in file.sources
+            if not isinstance(source, BundledSource)
+        ),
+        0,
+    )
+    return file_bytes + sum(
+        artifact.bytes for artifact in request.entry.required_artifacts if artifact.is_fetched
     )
 
 
@@ -423,7 +501,11 @@ def face_site(*, request: FontRequest) -> str:
 
 
 def missing_fonts_outcome(
-    *, unavailable: Sequence[FetchFailure], policy: MissingFontsPolicy, command_name: str
+    *,
+    unavailable: Sequence[FetchFailure],
+    policy: MissingFontsPolicy,
+    command_name: str,
+    in_browser: bool = False,
 ) -> MissingFontsOutcome:
     """Apply decision 15 to the declared fonts still missing (rule 5).
 
@@ -431,6 +513,7 @@ def missing_fonts_outcome(
         unavailable: One failure per missing font, with its reasons.
         policy: ``--missing-fonts``.
         command_name: The game's command, as the fixes name it.
+        in_browser: Name the fixes a page has (reload, substitute fonts: rule 7), not commands.
 
     Returns:
         MissingFontsOutcome: Whether the game starts, and the report when it does not.
@@ -439,15 +522,25 @@ def missing_fonts_outcome(
         return MissingFontsOutcome(starts_game=True, report=())
     count = len(unavailable)
     fonts = 'a font it needs is' if count == 1 else f'{count} fonts it needs are'
+    fixes = (
+        (
+            '  reload the page to try the download again, or',
+            '  play with substitute fonts (S, or the button below)',
+        )
+        if in_browser
+        else (
+            '  connect to the internet and launch the game again, or',
+            f'  fill the font cache: {command_name} --font-cache-fill, or',
+            f'  play with a fallback font: {command_name} --missing-fonts fallback',
+        )
+    )
     return MissingFontsOutcome(
         starts_game=False,
         report=(
             f'The game cannot start: {fonts} missing.',
             *(f'  {failure.font_id}: {"; ".join(failure.reasons)}' for failure in unavailable),
             'To fix it:',
-            '  connect to the internet and launch the game again, or',
-            f'  fill the font cache: {command_name} --font-cache-fill, or',
-            f'  play with a fallback font: {command_name} --missing-fonts fallback',
+            *fixes,
         ),
     )
 
@@ -729,7 +822,8 @@ async def _asked_consent(
         if request.entry.fetch_only and request.entry.id in never_ask
     }
     to_ask = _needing_consent(requests=requests, never_ask=never_ask)
-    if not to_ask:
+    if not to_ask or (start.asks_before_downloading and start.player_can_answer):
+        # Rule 7: in the browser the one download prompt is the player's yes for these too
         return _Consent(declined=frozenset(declined), not_asked=frozenset())
     if not (loading_screen_needed(requests=requests) and start.player_can_answer):
         return _Consent(
@@ -798,36 +892,63 @@ def _still_missing(
     )
 
 
+def _started_with_the_fallback(*, unavailable: Sequence[FetchFailure]) -> FontStartOutcome:
+    """Start the game with the fallback chain drawing each missing font (rule 5's ``fallback``).
+
+    Returns:
+        START.
+    """
+    for missing in unavailable:
+        log.info(
+            'Font %r is missing (%s): the fallback chain draws it (--missing-fonts fallback)',
+            missing.font_id,
+            '; '.join(missing.reasons),
+        )
+        # Asked now, through the path that draws, in the game's engine context: its one
+        # WARNING (naming this reason) is logged before the game starts, and the game's own
+        # lookups find the answer remembered. A damaged file never raises here.
+        bundled_font_path(font_name=missing.font_id, missing_reason='; '.join(missing.reasons))
+    return FontStartOutcome.START
+
+
 async def _decided(
     *,
     start: FontStart,
     unavailable: Sequence[FetchFailure],
     screens: FontScreens,
     drivers: _FrameDrivers,
+    policy: MissingFontsPolicy,
 ) -> FontStartOutcome:
-    """Apply decision 15, then log, show or write the report (rule 5).
+    """Apply decision 15, then log, show or write the report (rules 5 and 7).
 
     Returns:
-        START, or REFUSED once the report was dismissed or written.
+        START, or REFUSED once the report was dismissed or written; in the browser, START when
+            the player chose substitute fonts on it.
     """
+    in_browser = start.asks_before_downloading and start.player_can_answer
     outcome = missing_fonts_outcome(
-        unavailable=unavailable, policy=start.policy, command_name=start.command_name
+        unavailable=unavailable,
+        policy=policy,
+        command_name=start.command_name,
+        in_browser=in_browser,
     )
     if outcome.starts_game:
-        for missing in unavailable:
-            log.info(
-                'Font %r is missing (%s): the fallback chain draws it (--missing-fonts fallback)',
-                missing.font_id,
-                '; '.join(missing.reasons),
-            )
-            # Asked now, through the path that draws, in the game's engine context: its one
-            # WARNING (naming this reason) is logged before the game starts, and the game's own
-            # lookups find the answer remembered. A damaged file never raises here.
-            bundled_font_path(font_name=missing.font_id, missing_reason='; '.join(missing.reasons))
-        return FontStartOutcome.START
+        return _started_with_the_fallback(unavailable=unavailable)
     log.error('%s', '\n'.join(outcome.report))
     if not start.player_can_answer:
         sys.stderr.write('\n'.join(outcome.report) + '\n')
+        return FontStartOutcome.REFUSED
+    if in_browser:
+
+        def substitute_frame(
+            events: Sequence[pygame.event.Event],
+        ) -> SubstituteChoice | _FrameEnd | None:
+            if _ends_in_a_quit(events):
+                return _FrameEnd.DISMISSED
+            return screens.substitute_answer(report=outcome.report, events=events)
+
+        if await drivers.frames(substitute_frame) == 'substitute':
+            return _started_with_the_fallback(unavailable=unavailable)
         return FontStartOutcome.REFUSED
 
     def report_frame(events: Sequence[pygame.event.Event]) -> _FrameEnd | None:
@@ -839,6 +960,24 @@ async def _decided(
 
     await drivers.frames(report_frame)
     return FontStartOutcome.REFUSED
+
+
+async def _download_answer(
+    *, requests: Sequence[FontRequest], screens: FontScreens, drivers: _FrameDrivers
+) -> DownloadChoice | None:
+    """Ask the browser's player whether to download these fonts (rule 7).
+
+    Returns:
+        The choice, or None when the window was closed at the prompt.
+    """
+
+    def prompt_frame(events: Sequence[pygame.event.Event]) -> DownloadChoice | _FrameEnd | None:
+        if _ends_in_a_quit(events):
+            return _FrameEnd.QUIT
+        return screens.download_answer(requests=requests, events=events)
+
+    choice = await drivers.frames(prompt_frame)
+    return None if isinstance(choice, _FrameEnd) else choice
 
 
 def _session_for(
@@ -880,6 +1019,15 @@ async def _prepared(
     )
     root = font_cache_root()
     no_session_reason = reason_there_is_no_session(requests=to_fetch, root=root)
+    policy = start.policy
+    if no_session_reason is None and start.asks_before_downloading and start.player_can_answer:
+        choice = await _download_answer(requests=to_fetch, screens=screens, drivers=drivers)
+        if choice is None:
+            return FontStartOutcome.QUIT
+        if choice == 'play_without':
+            # Rule 7: no connection; the game starts as under fallback, and nothing is kept
+            no_session_reason = PLAYED_WITHOUT_REASON
+            policy = MissingFontsPolicy.FALLBACK
     session = _session_for(requests=to_fetch, root=root, no_session_reason=no_session_reason)
     result: LoaderResult | None = None
     if session is not None:
@@ -891,7 +1039,9 @@ async def _prepared(
     unavailable = _still_missing(
         plan=plan, consent=consent, result=result, no_session_reason=no_session_reason
     )
-    return await _decided(start=start, unavailable=unavailable, screens=screens, drivers=drivers)
+    return await _decided(
+        start=start, unavailable=unavailable, screens=screens, drivers=drivers, policy=policy
+    )
 
 
 def completed_without_suspending[T](coroutine: Coroutine[Any, Any, T]) -> T:
@@ -967,8 +1117,10 @@ __all__ = [
     'CONSENT_NOT_ASKED_REASON',
     'LOADER_FRAME_SECONDS',
     'LOADER_STEP_SECONDS',
+    'PLAYED_WITHOUT_REASON',
     'ConsentAnswer',
     'ConsentChoice',
+    'DownloadChoice',
     'FontLoader',
     'FontPlan',
     'FontScreens',
@@ -977,6 +1129,8 @@ __all__ = [
     'LoaderResult',
     'MissingFontsOutcome',
     'MissingFontsPolicy',
+    'SubstituteChoice',
+    'asks_before_downloading',
     'completed_without_suspending',
     'consent_needed',
     'face_site',
@@ -984,6 +1138,7 @@ __all__ = [
     'loading_screen_needed',
     'missing_fonts_outcome',
     'plan_declared_fonts',
+    'planned_download_bytes',
     'player_can_answer',
     'prepare_fonts',
     'prepare_fonts_async',

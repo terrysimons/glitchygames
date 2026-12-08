@@ -33,7 +33,6 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 BROWSER = 'emscripten'
-BROWSER_REASON = 'a browser game carries its fonts in its bundle'
 
 
 def run_engine_with(*, options: Mapping[str, Any], replaying: bool = False) -> None:
@@ -69,28 +68,26 @@ def test_the_flag_is_declared_on_by_default_and_local_to_the_run():
     assert (declared.default, declared.parent, declared.recorded) == (True, None, False)
 
 
-def test_the_flag_is_unavailable_in_the_browser_whatever_was_asked(monkeypatch, downloads_allowed):
-    """Read at each call: the platform is never kept from import time."""
-    assert flag_state(name=FONT_DOWNLOADS).on
-
-    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
-
-    for asked in (True, False):
-        take_flag_options(options={'font_downloads': asked})
-        state = flag_state(name=FONT_DOWNLOADS)
-        assert not state.on
-        assert state.reason == BROWSER_REASON
-
-
-def test_the_browser_turns_the_download_gate_off_in_a_running_engine(
+def test_the_flag_is_available_in_the_browser_and_follows_what_was_asked(
     monkeypatch, downloads_allowed
 ):
-    """The gate itself, not only the flag: a browser run is told its fonts are in its bundle."""
+    """Task 17: the browser downloads its fonts too, so the flag is what the run asked there."""
     monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
 
-    reason = reason_font_downloads_are_off()
+    take_flag_options(options={'font_downloads': True})
+    assert flag_state(name=FONT_DOWNLOADS).on
+    take_flag_options(options={'font_downloads': False})
+    assert not flag_state(name=FONT_DOWNLOADS).on
+    assert 'browser' not in str(flag_state(name=FONT_DOWNLOADS).reason)
 
-    assert reason == BROWSER_REASON
+
+def test_the_browser_leaves_the_download_gate_open_in_a_running_engine(
+    monkeypatch, downloads_allowed
+):
+    """The gate itself, not only the flag: a browser run may download (decision 11)."""
+    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
+
+    assert reason_font_downloads_are_off() is None
 
 
 def test_with_no_reason_downloads_are_on(downloads_allowed):

@@ -4,10 +4,13 @@ Pyodide's filesystem is in memory: files written under ``Path.home()`` (where gl
 keeps saves on this platform: ~/.local/share/<app>) vanish when the page reloads. IDBFS keeps a
 directory in IndexedDB, but only when told: ``FS.syncfs(True)`` loads it into memory before use,
 ``FS.syncfs(False)`` writes changes back. browser/boot.py mounts it before the game starts (over
-the saves' folder and the sound cache's), flushes after every save (glitchygames.state
-``observe_disk_save_changes``) and every burst of written sounds (glitchygames.audio.disk_cache
-``observe_sound_writes``, through ``flush_soon``), and when the page is hidden. Verified across
-reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*).
+the saves' folder, then ``mount_engine_caches``: the sound cache's and the font cache's roots),
+flushes after every save (glitchygames.state ``observe_disk_save_changes``), after every burst
+of written sounds and stored fonts (glitchygames.audio.disk_cache ``observe_sound_writes`` and
+glitchygames.fonts.font_cache ``observe_font_writes``, through ``flush_soon``), and when the
+page is hidden. Verified across reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*);
+the font cache across reloads in Chrome (Task 17 of
+plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
 """
 
 import asyncio
@@ -131,3 +134,55 @@ def flush_on_page_hide() -> None:
     handler = create_proxy(on_hide)
     js.window.addEventListener('pagehide', handler)
     js.document.addEventListener('visibilitychange', handler)
+
+
+def flush_after_cache_writes(_path: Path) -> None:
+    """Flush the engine's caches once a burst of written sounds or stored fonts is over."""
+    flush_soon()
+
+
+def cache_folders_to_mount(*, roots: list[Path | None]) -> list[Path]:
+    """Name the folders that hold these cache roots, each mounted once.
+
+    In the page both caches default to one folder (``~/.cache/glitchygames``): IDBFS cannot be
+    mounted twice over one path, and a mount inside a mounted folder would split that folder's
+    files between two stores, so a root at or inside an earlier one is held by its mount.
+
+    Args:
+        roots: The cache roots, in mount order; None (a disabled cache) is passed over.
+
+    Returns:
+        The folders to mount, in order.
+    """
+    folders: list[Path] = []
+    for root in roots:
+        if root is None or any(root.is_relative_to(folder) for folder in folders):
+            continue
+        folders.append(root)
+    return folders
+
+
+async def mount_engine_caches() -> list[dict]:
+    """Mount the sound cache's and the font cache's roots on IDBFS, then observe their writes.
+
+    Each folder is loaded (what earlier visits stored, so a font is downloaded once, not per
+    visit: decision 11 of the font library's sub-plan 3), and each written sound and stored font
+    asks for a flush (``flush_soon``: one write-back per burst).
+
+    Returns:
+        Each mount's report, for the log.
+    """
+    from glitchygames.audio.disk_cache import observe_sound_writes, sound_cache_root
+    from glitchygames.fonts.font_cache import font_cache_root, observe_font_writes
+
+    sound_root = sound_cache_root()
+    font_root = font_cache_root()
+    reports = [
+        await mount_persistent_directory(str(folder))
+        for folder in cache_folders_to_mount(roots=[sound_root, font_root])
+    ]
+    if sound_root is not None:
+        observe_sound_writes(observer=flush_after_cache_writes)
+    if font_root is not None:
+        observe_font_writes(observer=flush_after_cache_writes)
+    return reports
