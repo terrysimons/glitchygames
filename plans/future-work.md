@@ -2582,6 +2582,23 @@ standard library's `tomllib`. In order:
 
 ## Code quality
 
+- **Browser code paths: what the static guard leaves to run-time gates** (2026-12-08, the
+  browser path sweep on feature/bitmappy-controller-layers). `tests/test_build_browser_bundle.py`
+  `TestBrowserCodePaths` reads every module that loads with what a page imports and fails on a
+  desktop-only import (httpx2, an engine subpackage the bundle leaves out) and on any thread or
+  process start not listed with its gate (`BROWSER_UNREACHED_STARTS`). Open:
+  - Imports inside functions are not followed, so lazily imported desktop paths (the AI console's
+    thread, the font download session's `ThreadPoolExecutor`, `saved_sprites.save_sprite`'s
+    `glitchygames.api.client`) rest on their run-time gates alone (Lucid Circuit and font
+    downloads unavailable on emscripten). A run-time check would start each browser game under
+    `sys.platform == 'emscripten'` for a few frames with thread and process starts made to fail.
+  - Three gates are only the environment's (`build_info._git_output`, `machine_state._tool_output`:
+    `shutil.which` finds nothing on a page; ControllerAudio: no miniaudio). An explicit
+    `sys.platform` check would not depend on what Pyodide happens to lack.
+  - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
+  - When feature/mascot-demo's font loader invariant (`module_level_imports` in
+    `tests/fonts/test_font_loader.py`) merges here, make it use `tests/ast_scanning.py`'s
+    `import_closure`, so one walker remains.
 - **Four scripts still start their children themselves** (2026-11-22, the launcher fix,
   bugs/2026-11-20-process-stop-tests-failed-under-load.md). `scripts/audio_glitch_probe.py`,
   `scripts/build_browser_bundle.py` (two) and `scripts/generate_sbom.py` call `subprocess.run`, so

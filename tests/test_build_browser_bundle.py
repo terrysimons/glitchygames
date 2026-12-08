@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import errno
 import functools
@@ -59,6 +60,15 @@ from scripts.workspace_packages import (
 
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
+from tests.ast_scanning import (
+    MODULE_LEVEL,
+    ReachedModule,
+    StartSite,
+    import_chain,
+    import_closure,
+    resolved_module,
+    thread_and_process_starts,
+)
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -1069,6 +1079,360 @@ def test_the_browser_start_path_imports_with_only_the_browser_packages(module: s
     )
 
     assert result.returncode == 0, result.stdout
+
+
+# The browser code path guards. The class: no desktop-only module (the HTTP client httpx2, an
+# engine subpackage the bundle leaves out) and no thread or process start is reached on a page.
+# Bitmappy's editor once imported httpx2 at load through ai_worker -> glitchygames.ai.local_service
+# for a type, and every Bitmappy page would have stopped. These read every module that loads
+# with what a page imports (tests/ast_scanning.py's import_closure), without importing it.
+
+# Modules no page has: the desktop's HTTP clients (only the AI service and font downloads use one)
+DESKTOP_ONLY_MODULES: Final[frozenset[str]] = frozenset({'httpx2', 'httpx'})
+# The page's own files that import the engine and the game (boot.py imports the game's module by
+# name from boot_config.json, so each game's module is an entry point too)
+BROWSER_BOOT_SCRIPT = 'boot.py'
+
+# Every thread or process start in a module that loads on a page, by ``module:function``, with
+# why it never runs there. A page cannot start a process, and a thread there never runs (Pyodide
+# runs one thread). A new start site loading on a page fails the guard until it is listed here
+# with the gate that keeps it off the page; a listed site the scan no longer finds fails too
+BROWSER_UNREACHED_STARTS: Final[dict[str, str]] = {
+    'bitmappy.ai_manager:AIManager.setup': (
+        'ai_off_reason() first: Lucid Circuit is unavailable in the browser '
+        '(feature_flags.lucid_circuit_availability)'
+    ),
+    'glitchygames.ai_link:AiLink.start': (
+        'create_link makes no link while Lucid Circuit is off, and it is unavailable in the browser'
+    ),
+    'glitchygames.ai_link:AiLink._start_service': 'the link starts the service: no link on a page',
+    'glitchygames.audio.controller_audio:ControllerAudio.play_file': (
+        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    ),
+    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic': (
+        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    ),
+    'glitchygames.audio.controller_audio:ControllerAudio.play_haptic_custom': (
+        'needs miniaudio and a controller speaker; no page installs miniaudio'
+    ),
+    'glitchygames.audio.tts:MacOSTTS.speak_to_file': (
+        "MacOSTTS.available: macOS's say program only (sys.platform 'darwin')"
+    ),
+    'glitchygames.audio.voice_assistant:VoiceAssistant.stop_listening_and_respond': (
+        'a VoiceAssistant needs ControllerAudio.discover, which needs miniaudio: none on a page'
+    ),
+    'glitchygames.build_info:_git_output': (
+        'shutil.which finds no git program on a page (only an environment gate)'
+    ),
+    'glitchygames.code_tree:_completed_git': 'the measure and performance tools only',
+    'glitchygames.events.voice:VoiceEventManager.start_listening': (
+        'SPEECH_RECOGNITION_AVAILABLE: no page installs speech_recognition'
+    ),
+    'glitchygames.machine_state:_tool_output': (
+        'a recording measurement only (--record-trace), and shutil.which finds no program on a page'
+    ),
+    'glitchygames.process:_run_owned_child': 'the launcher itself: its callers are listed here',
+    'glitchygames.process:start_command': 'the launcher itself: its callers are listed here',
+    'glitchygames.process:_list_group': 'stopping a started child: nothing is started on a page',
+    'glitchygames.recording_metrics:published_ledger_text': 'the measure tools only',
+    'glitchygames.replay.audit:_run_replay_subprocess': (
+        '--audit only: the page passes no tool option'
+    ),
+    'glitchygames.replay.rebuild:_supervise': (
+        'a replay restart: RESTARTS_AVAILABLE is False on emscripten (replay/controls.py)'
+    ),
+    'glitchygames.replay.tools.cache_tools:run_each_game': 'a cache tool only',
+    'glitchygames.replay.tools.children:replay_recording_headless': 'the replay tools only',
+    'glitchygames.replay.tools.children:rebaseline_recording_headless': 'the replay tools only',
+    'glitchygames.replay.tools.children:launch_game': 'the tools only',
+    'glitchygames.replay.tools.compare:OnionSkin._start_child': (
+        '--compare-trace only: the page passes no tool option'
+    ),
+    'glitchygames.replay.tools.font_cache_tools:other_games_declared_fonts': (
+        'the font-cache tools only'
+    ),
+    'glitchygames.replay.tools.measure:git_listed_files': 'the measure tools only',
+    'glitchygames.replay.tools.measure:child_unmeasured': 'the measure tools only',
+    'glitchygames.replay.tools.verify:verify_one': 'the verify tool only',
+}
+
+
+def bundled_packages() -> frozenset[str]:
+    """Return the top-level packages a page holds: the engine's and every bundled member's.
+
+    Returns:
+        The package names.
+    """
+    return frozenset({
+        'glitchygames',
+        *(package for game in GAMES.values() for package in game.member_packages),
+    })
+
+
+def browser_entry_points() -> list[str]:
+    """Return every module of the bundled packages a page imports itself.
+
+    The page's own files' imports (every one, function bodies included: boot.py's functions all
+    run there), each game's module (boot.py imports it by name), and what the engine's browser
+    start imports only once it starts (``BROWSER_START_PATH_MODULES``).
+
+    Returns:
+        The module names, sorted.
+    """
+    page_files = {
+        BROWSER_BOOT_SCRIPT,
+        *build_browser_bundle.BROWSER_MODULES,
+        *(module for game in GAMES.values() for module in game.browser_modules),
+    }
+    packages = bundled_packages()
+    entry_points = {game.module for game in GAMES.values()} | set(BROWSER_START_PATH_MODULES)
+    for page_file in page_files:
+        tree = ast.parse((build_browser_bundle.BROWSER_DIRECTORY / page_file).read_text())
+        for node in ast.walk(tree):
+            names: list[str] = []
+            if isinstance(node, ast.Import):
+                names = [alias.name for alias in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+                names = [node.module]
+            entry_points.update(name for name in names if name.partition('.')[0] in packages)
+    return sorted(entry_points)
+
+
+def desktop_only_reasons(*, closure: dict[str, ReachedModule]) -> list[str]:
+    """List each desktop-only module the closure reaches, with the chain of imports to it.
+
+    Desktop-only: one of ``DESKTOP_ONLY_MODULES``, or an engine subpackage the bundle leaves out
+    (``EXCLUDED_SUBPACKAGES``: the API server and client, test helpers, templates).
+
+    Returns:
+        One line per finding, ``entry -> ... -> module -> desktop module``, sorted.
+    """
+    excluded = tuple(
+        f'glitchygames.{subpackage}' for subpackage in build_browser_bundle.EXCLUDED_SUBPACKAGES
+    )
+    found: set[str] = set()
+    for module_name, reached in closure.items():
+        chain = ' -> '.join(import_chain(closure=closure, module_name=module_name))
+        if module_name in excluded or module_name.startswith(
+            tuple(f'{name}.' for name in excluded)
+        ):
+            found.add(f'{chain} (left out of the bundle)')
+        found.update(
+            f'{chain} -> {imported}'
+            for imported in reached.imports
+            if imported.partition('.')[0] in DESKTOP_ONLY_MODULES
+        )
+    return sorted(found)
+
+
+def browser_start_sites(*, closure: dict[str, ReachedModule]) -> dict[str, list[StartSite]]:
+    """Return every thread or process start in the closure's modules, by ``module:function``.
+
+    Returns:
+        The sites of each key.
+    """
+    sites: dict[str, list[StartSite]] = {}
+    for module_name, reached in closure.items():
+        for site in thread_and_process_starts(
+            module_name=module_name, source=reached.file.read_text(encoding='utf-8')
+        ):
+            sites.setdefault(site.key, []).append(site)
+    return sites
+
+
+@functools.cache
+def browser_closure() -> dict[str, ReachedModule]:
+    """Return what loads on a page, from every browser entry point (computed once).
+
+    Returns:
+        The closure (``import_closure``).
+    """
+    return import_closure(entry_points=browser_entry_points(), followed_packages=bundled_packages())
+
+
+class TestBrowserCodePaths:
+    """No desktop-only module and no thread or process start is reached on a page."""
+
+    def test_the_entry_points_are_every_games_module_and_what_the_page_imports(self):
+        """Every game's module, the page files' imports and the start path are entry points."""
+        entry_points = browser_entry_points()
+
+        assert {game.module for game in GAMES.values()} <= set(entry_points)
+        assert set(BROWSER_START_PATH_MODULES) <= set(entry_points)
+        # boot.py's and masterhub_bridge.py's own imports
+        assert {'glitchygames.engine', 'glitchygames.clipboard'} <= set(entry_points)
+        assert 'bitmappy.masterhub_push' in entry_points
+
+    def test_no_browser_code_path_imports_a_desktop_only_module(self):
+        """Nothing that loads on a page imports httpx2 or a module the bundle leaves out.
+
+        Each finding names its chain, from the entry point the page imports to the module that
+        imports the desktop-only one.
+        """
+        closure = browser_closure()
+
+        assert len(closure) > len(browser_entry_points())
+        assert desktop_only_reasons(closure=closure) == []
+
+    def test_every_thread_or_process_start_on_a_browser_code_path_is_audited(self):
+        """Each start in a module that loads on a page names the gate that keeps it off the page.
+
+        A start site missing from ``BROWSER_UNREACHED_STARTS`` fails, and so does a listed one the
+        scan no longer finds there.
+        """
+        sites = browser_start_sites(closure=browser_closure())
+
+        unlisted = {
+            key: [f'{site.call} at line {site.line}' for site in found]
+            for key, found in sites.items()
+            if key not in BROWSER_UNREACHED_STARTS
+        }
+        stale = sorted(set(BROWSER_UNREACHED_STARTS) - set(sites))
+        assert unlisted == {}
+        assert stale == []
+
+    def test_a_planted_desktop_import_is_found_with_its_chain(self, tmp_path):
+        """A game reaching httpx2 through a relative import, two modules down, is found."""
+        package = tmp_path / 'planted_game'
+        package.mkdir()
+        (package / '__init__.py').write_text('from .editor import Editor\n')
+        (package / 'editor.py').write_text('from .worker import Choice\n\nclass Editor: ...\n')
+        (package / 'worker.py').write_text('import httpx2\n\nclass Choice: ...\n')
+
+        closure = import_closure(
+            entry_points=['planted_game.editor'],
+            followed_packages=frozenset({'planted_game'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'planted_game.editor -> planted_game.worker -> httpx2'
+        ]
+
+    def test_an_import_that_does_not_run_as_the_module_loads_is_not_followed(self, tmp_path):
+        """A function body's import and a TYPE_CHECKING block's never run on loading."""
+        package = tmp_path / 'lazy_game'
+        package.mkdir()
+        (package / '__init__.py').write_text('')
+        (package / 'editor.py').write_text(
+            'from typing import TYPE_CHECKING\n'
+            'if TYPE_CHECKING:\n'
+            '    import httpx2\n'
+            'def request():\n'
+            '    import httpx2\n'
+        )
+
+        closure = import_closure(
+            entry_points=['lazy_game.editor'],
+            followed_packages=frozenset({'lazy_game'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == []
+
+    def test_a_modules_lazy_attribute_loads_with_it(self, tmp_path):
+        """A module ``__getattr__`` (PEP 562) runs as ``from package import Name`` loads."""
+        package = tmp_path / 'lazy_attribute_game'
+        package.mkdir()
+        (package / '__init__.py').write_text(
+            'def __getattr__(name):\n    from .client import Client\n    return Client\n'
+        )
+        (package / 'client.py').write_text('import httpx2\n\nclass Client: ...\n')
+        (tmp_path / 'lazy_attribute_entry.py').write_text(
+            'from lazy_attribute_game import Client\n'
+        )
+
+        closure = import_closure(
+            entry_points=['lazy_attribute_entry'],
+            followed_packages=frozenset({'lazy_attribute_game', 'lazy_attribute_entry'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'lazy_attribute_entry -> lazy_attribute_game -> lazy_attribute_game.client -> httpx2'
+        ]
+
+    def test_a_module_left_out_of_the_bundle_is_found(self, tmp_path):
+        """Reaching an engine subpackage the bundle leaves out is desktop-only too."""
+        engine = tmp_path / 'glitchygames'
+        (engine / 'api').mkdir(parents=True)
+        (engine / '__init__.py').write_text('')
+        (engine / 'api' / '__init__.py').write_text('')
+        (engine / 'scene.py').write_text('from glitchygames.api import client\n')
+        (engine / 'api' / 'client.py').write_text('')
+
+        closure = import_closure(
+            entry_points=['glitchygames.scene'],
+            followed_packages=frozenset({'glitchygames'}),
+            search_locations=[str(tmp_path)],
+        )
+
+        assert desktop_only_reasons(closure=closure) == [
+            'glitchygames.scene -> glitchygames.api (left out of the bundle)',
+            'glitchygames.scene -> glitchygames.api.client (left out of the bundle)',
+        ]
+
+    @pytest.mark.parametrize(
+        ('source', 'call'),
+        [
+            ('import threading\nthreading.Thread(target=print).start()\n', 'threading.Thread'),
+            ('from threading import Thread\nThread(target=print).start()\n', 'Thread'),
+            ('import subprocess\nsubprocess.run(["true"])\n', 'subprocess.run'),
+            (
+                'import multiprocessing\nmultiprocessing.Process().start()\n',
+                'multiprocessing.Process',
+            ),
+            ('import os\nos.execv("a", [])\n', 'os.execv'),
+            ('import asyncio\nasyncio.to_thread(print)\n', 'asyncio.to_thread'),
+            (
+                'from concurrent.futures import ThreadPoolExecutor\nThreadPoolExecutor()\n',
+                'ThreadPoolExecutor',
+            ),
+            (
+                'from glitchygames import process\nprocess.run_command(command=[])\n',
+                'process.run_command',
+            ),
+            ('loop = None\nloop.run_in_executor(None, print)\n', 'loop.run_in_executor'),
+        ],
+    )
+    def test_a_planted_start_is_found(self, source, call):
+        """Each kind of thread or process start is found, at module level as in a function."""
+        in_a_function = 'class Game:\n    def setup(self):\n' + ''.join(
+            f'        {line}\n' for line in source.splitlines()
+        )
+
+        at_module_level = thread_and_process_starts(module_name='planted', source=source)
+        in_a_method = thread_and_process_starts(module_name='planted', source=in_a_function)
+
+        assert [(site.key, site.call) for site in at_module_level] == [
+            (f'planted:{MODULE_LEVEL}', call)
+        ]
+        assert [(site.key, site.call) for site in in_a_method] == [('planted:Game.setup', call)]
+
+    def test_other_calls_named_like_a_start_are_not_starts(self):
+        """``run`` and ``Process`` on another receiver, and a bare ``run``, start nothing."""
+        source = 'asyncio.run(main())\nrun()\nmodels.Process()\nos.path.join("a")\n'
+
+        assert thread_and_process_starts(module_name='planted', source=source) == []
+
+    @pytest.mark.parametrize(
+        ('statement', 'package', 'resolved'),
+        [
+            ('from .worker import Choice', 'game', 'game.worker'),
+            ('from .. import shared', 'game.editor', 'game'),
+            ('from ..tools.worker import Choice', 'game.editor', 'game.tools.worker'),
+            ('from . import worker', 'game', 'game'),
+            ('from ..worker import Choice', 'game', None),
+            ('from .worker import Choice', '', None),
+            ('from game.worker import Choice', '', 'game.worker'),
+        ],
+    )
+    def test_a_relative_import_is_resolved_against_its_package(self, statement, package, resolved):
+        """Each dot past the first climbs one package; climbing above the top resolves nothing."""
+        node = ast.parse(statement).body[0]
+        assert isinstance(node, ast.ImportFrom)
+
+        assert resolved_module(node=node, package=package) == resolved
 
 
 def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocker):

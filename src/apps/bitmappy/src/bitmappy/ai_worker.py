@@ -17,7 +17,6 @@ from pydantic import ValidationError
 
 from glitchygames import clock
 from glitchygames.ai import get_sprite_size_hint
-from glitchygames.ai.local_service import ChatChoice
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
@@ -46,7 +45,7 @@ if TYPE_CHECKING:
     import tenacity
 
     from bitmappy.protocols import QueueReader, QueueWriter
-    from glitchygames.ai.local_service import ChatClient, ChatResponse
+    from glitchygames.ai.local_service import ChatChoice, ChatClient, ChatResponse
 
 
 def _setup_ai_worker_logging() -> logging.Logger:
@@ -555,6 +554,10 @@ def _extract_response_content(response: ChatResponse, log: logging.Logger) -> AI
         AIResponse: The result.
 
     """
+    # Imported here, in the worker process, not with the module: local_service imports httpx2,
+    # which no browser page has, and Bitmappy's editor imports this module on every page
+    from glitchygames.ai.local_service import ChatChoice
+
     if not response.choices:
         log.error('No choices in response or empty choices')
         return AIResponse(content=None, error='No choices in response')
