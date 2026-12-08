@@ -61,11 +61,23 @@
     (shows the code), `src/glitchygames/inner_game.py` (`CONTAINED_ERRORS`: the outcome names
     the SystemExit), `tests/replay/tools/test_compare_trace.py:2205` and
     `tests/world/test_gameplay_replay.py:362` (read the code).
+  - `scripts/mirror_measurements/live_stream_cost.py` (review round, a consumer one level up):
+    with `--clone-load`, its clone (`clone_loop`) returns at once with a failed replay's code,
+    which the live run never read (`stop_command` ignores it, the clone's output was never
+    shown), so a "with-clone" run on a diverging recording was a run with no clone. Fixed:
+    before stopping the clone, `fail_if_the_clone_ended` raises `CloneEndedError` naming the
+    recording and the clone's exit status, with its output (test:
+    `tests/test_mirror_measurements.py::test_a_live_run_whose_clone_ended_early_fails_naming_the_clone_and_its_exit`,
+    shown failing with the check disabled: `DID NOT RAISE`).
   - Not swept: the mirrored `ReplaySources.end_frame` wrappers in capture.py and common.py (a
     hook, not an exit code), left as they are.
 - **Invariant**: `tests/test_in_process_exit_code_guard.py` scans the repository's code: no
-  `suppress(SystemExit)`, every `except SystemExit` raises again or reads the caught `.code`, and
-  only the helper's module loads and calls an entry point in place. On 2ece73d7e it lists six
+  `suppress(SystemExit)`, every `except SystemExit` raises again or reads the caught `.code`,
+  only the helper's own body loads and calls an entry point in place, no call of the helper
+  drops its `ExitCode` (but in a `pytest.raises` block), and no `except BaseException` or bare
+  `except:` in `scripts/`, `tests/` or `browser/` ends without raising again (none existed; the
+  engine's and members' are held by tests/test_base_exception_handler_source_guard.py). A bool
+  status (`sys.exit(True)`) raises `UnknownExitStatusError` too. On 2ece73d7e it lists six
   findings (capture.py:273, common.py:236 and 237, frame_phase_probe.py:561,
   removed_sprites_watch.py:93 and 94).
 - **Files**: `src/glitchygames/replay/tools/children.py`, `scripts/ai_behaviour/capture.py`,
@@ -74,4 +86,5 @@
   `tests/replay/tools/test_children.py`, `tests/test_mirror_measurements.py`,
   `tests/test_frame_phase_probe.py`, `tests/test_ai_behaviour.py`,
   `tests/test_in_process_exit_code_guard.py`, `tests/test_suite_collection.py`,
+  `scripts/mirror_measurements/live_stream_cost.py`,
   `docs/architecture/gameplay_replay.md`.
