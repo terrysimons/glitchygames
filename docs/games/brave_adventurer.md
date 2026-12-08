@@ -61,6 +61,8 @@ as the games do:
 | start the chosen game | Space or Return | A or Start | release, after a press on this screen (as the pause and game-over screens go on), so the game never gets that release |
 | quit | Q | B or Back | press (Esc does nothing here, on press or release: the browser's touch Pause button sends it) |
 
+Its text, like the games' HUD, is drawn in the game's font (see [Font](#font)).
+
 Starting a game sets `next_scene` to a new scene of that game, built with the run's options, in
 the same engine: the game then runs as it does from its own `main()`. Its game-over screen
 restarts that game, not the title screen. A recording made from the title screen holds the
@@ -455,8 +457,8 @@ Two things follow from this order:
     render phase, reads it.
 
 `render()` replaces `Scene.render`: it fills the sky color, draws the `LayeredDirty` group,
-draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each with
-a 1 px shadow), and sets `self.rects = None` so the whole screen is presented.
+draws the pits, then any enemy that overlaps a pit and the player on top, then the HUD (score top left, lives top right, each 10 px from the edges and with a 1 px shadow,
+in the game's font at 16 px; the lives label is held by its right edge), and sets `self.rects = None` so the whole screen is presented.
 
 ## Input
 
@@ -534,6 +536,58 @@ plays them on the library's channels:
 Each plays at the volume it always had (0.35, 0.25, 0.3, 0.4, 0.4), and its 16-bit samples are
 byte-identical to the synth-toolkit functions they replaced. Without an audio device the library
 still compiles them and a play is a silent no-op. The game has no live voices.
+
+## Font
+
+The title screen and both games draw every line of their own text in Tiny5 (`tiny5-regular`, by
+Stefan Schmidt, OFL-1.1), a small proportional pixel face on an 8-pixel grid (eight font pixels
+per em, capitals five tall), chosen by the owner on 2026-12-07 because its pixels land on whole
+screen pixels at every multiple of 8. It is not bundled and not in the engine's catalog: the
+game's own catalog, `brave_adventurer_core/fonts/catalog.toml`, pins its Fontsource file
+(`tiny5@5.3.2`, latin) by SHA-256 and its license text and copyright line (committed under
+`brave_adventurer_core/fonts/licenses/tiny5/`, written by `scripts/font_catalog.py --catalog`).
+
+`brave_adventurer_core/fonts.py` names it (`GAME_FONT_ID`) and gives it at a size (`game_font`,
+scaled by `--font-size` and `--font-dpi` as the engine's own text is). `game_font` names the
+game's catalog package to the font lookup (`font_config['game_package']`), so a scene built with
+no engine running (a test, a screenshot tool) still draws Tiny5. Every size is a multiple of
+8: the title at 48, the subtitle at 24, the card names at 32, and the card lines, the HUD and the
+help line at 16; measured to fit the 800-pixel screen (the title is 462 wide, the help line 470).
+Text is drawn at its real size through the font call, never scaled as an image.
+
+Each class an entry hands the engine (`TitleScene`, `BraveAdventurerSceneBase`) sets three things:
+
+- `FONTS = GAME_FONTS`: Tiny5 and Vera. Press Start 2P, the pixel role's core face that the
+  fallback chain draws Tiny5's text in when Tiny5 cannot be had, is not declared: the chain finds
+  it anyway, and a declared face is required (once the engine stops bundling it, a failed
+  download of a face the game does not draw would refuse the start).
+- `SCREEN_FONT = GAME_FONT_ID`: the engine's pause and game-over screens draw in Tiny5 too, at
+  their sizes rounded to the 8-pixel grid's nearest multiple, ties up (`PAUSED` at 48 and its
+  hint at 16; `GAME OVER` at 32, the score, `HIGH SCORES`, the entries and the restart line at
+  16).
+- `FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE` (`brave_adventurer_core`): the launcher, the
+  classic edition and Papyrus are each in a package of their own, so each names the one catalog;
+  every entry and every replay reads it.
+
+On the first launch the engine downloads Tiny5 before the game is built, on the loading screen
+([Fonts](../glitchygames/fonts/index.md)), verifies it against the pinned SHA-256 and keeps it in
+the font cache; later launches read it from there. Tiny5 is redistributable, so no prompt asks
+first. If it cannot be had (no connection, a failed download, `--no-font-downloads`,
+`--headless`), the default `--missing-fonts error` stops the start and names the font and the
+fixes; with `--missing-fonts fallback` the game starts and draws its text in Press Start 2P. A
+recording's header pins Tiny5 by its file's SHA-256, so a replay draws exactly the recorded face;
+`uv run brave-adventurer --font-credits` lists it with its designer and copyright line, and
+`--font-cache-fill` fetches it. `--font-name` does not change Brave's text.
+
+Trying the download by hand, with a throwaway font cache:
+
+```bash
+export GLITCHYGAMES_FONT_CACHE_ROOT="$(mktemp -d)"   # an empty cache, only for this shell
+uv run brave-adventurer --no-font-downloads --missing-fonts fallback   # Tiny5 absent: Press Start 2P
+uv run brave-adventurer                               # downloads Tiny5 (no prompt), title in Tiny5
+uv run brave-adventurer --font-cache-list             # what the cache now holds
+rm -rf "$GLITCHYGAMES_FONT_CACHE_ROOT"; unset GLITCHYGAMES_FONT_CACHE_ROOT
+```
 
 ## State, score and saves
 

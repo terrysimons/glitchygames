@@ -2,6 +2,8 @@
 [[font]]
 id = "noto-sans-arabic-regular"
 family = "Noto Sans Arabic"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Arabic sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Arabic menus, dialogue and running text."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -10,6 +12,20 @@ scripts = ["Arab"]
 [font.license]
 spdx = "OFL-1.1"
 text = "noto-sans-arabic/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "noto-sans-arabic/OFL.txt"
+sha256 = "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
+bytes = 4382
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "noto-sans-arabic/OFL.txt"
+sha256 = "07fc70bfeb985cc1a87a8587d0a0c80bab11c86c9dc3fd95b6f0cb332f983e96"
+bytes = 4382
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -31,6 +47,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-hebrew-regular"
 family = "Noto Sans Hebrew"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Hebrew sans-serif from Google's Noto collection, made to sit beside Noto Sans; for Hebrew menus, dialogue and running text."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -39,6 +57,20 @@ scripts = ["Hebr"]
 [font.license]
 spdx = "OFL-1.1"
 text = "noto-sans-hebrew/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "noto-sans-hebrew/OFL.txt"
+sha256 = "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+bytes = 4382
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "noto-sans-hebrew/OFL.txt"
+sha256 = "9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47"
+bytes = 4382
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -60,6 +92,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-devanagari-regular"
 family = "Noto Sans Devanagari"
+designer = "Monotype Design Team"
+description = "A plain, unmodulated Devanagari sans-serif from Google's Noto collection, for Hindi, Marathi, Nepali and other languages written in Devanagari."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -68,6 +102,20 @@ scripts = ["Deva"]
 [font.license]
 spdx = "OFL-1.1"
 text = "noto-sans-devanagari/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "noto-sans-devanagari/OFL.txt"
+sha256 = "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331"
+bytes = 4386
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "noto-sans-devanagari/OFL.txt"
+sha256 = "a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331"
+bytes = 4386
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"
@@ -89,6 +137,8 @@ style = "normal"
 [[font]]
 id = "noto-sans-thai-regular"
 family = "Noto Sans Thai"
+designer = "Monotype Design Team"
+description = "A modern, loopless Thai sans-serif from Google's Noto collection, the clean style seen in headlines and signage; for Thai menus and dialogue."
 weight = 400
 italic = false
 kinds = ["readable"]
@@ -97,6 +147,20 @@ scripts = ["Thai"]
 [font.license]
 spdx = "OFL-1.1"
 text = "noto-sans-thai/OFL.txt"
+
+[[font.required_artifacts]]
+kind = "license-text"
+origin = "noto-sans-thai/OFL.txt"
+sha256 = "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
+bytes = 4380
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "copyright"
+origin = "noto-sans-thai/OFL.txt"
+sha256 = "2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0"
+bytes = 4380
+shown_to_players = false
 
 [[font.files]]
 format = "ttf"

@@ -32,8 +32,10 @@ Code  Member                       Meaning
                                    recording, an unsupported format version, a corrupt or
                                    unreadable file, a malformed response)
 66    ``MISSING_INPUT``            The input file does not exist
-69    ``SERVICE_UNAVAILABLE``      A required service (the local AI service) is not installed,
-                                   cannot be reached, or answered an error
+69    ``SERVICE_UNAVAILABLE``      Something the run requires is unavailable: a service (the local
+                                   AI service) is not installed, cannot be reached, or answered
+                                   an error, or a font the game declares is still missing after
+                                   its loading screen (``--missing-fonts error``)
 70    ``INTERNAL_ERROR``           An internal error: an uncaught exception during a run (or in
                                    its teardown), or an audit that could not run (a replay child
                                    crashed, timed out or wrote no digests)
@@ -139,8 +141,9 @@ class ExitCode(enum.IntEnum):
     # The input file does not exist. Same value as Python's os.EX_NOINPUT (sysexits.h EX_NOINPUT)
     MISSING_INPUT = 66
 
-    # A required service (the local AI service) is not installed, cannot be reached, or answered
-    # an error. Same value as Python's
+    # Something the run requires is unavailable: a service (the local AI service) is not
+    # installed, cannot be reached, or answered an error, or a declared font is still missing
+    # after the loading screen (--missing-fonts error). Same value as Python's
     # os.EX_UNAVAILABLE (sysexits.h EX_UNAVAILABLE)
     SERVICE_UNAVAILABLE = 69
 

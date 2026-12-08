@@ -348,11 +348,13 @@ says where the rest come from.
 
 #### Tool flags
 
-Every recording, replay, measurement and sound-cache tool is described once, in `TOOLS` in
-`src/glitchygames/replay/tools/registry.py`, and `add_game_flags()` adds each tool's flag and its
-options to this Diagnostics group (which is why the group holds 59 options: `--verify`,
-`--measure`, `--report`, `--compare-trace`, `--sound-render`, `--input-script`, `--only`,
-`--force` and the rest). The same table builds the `glitchygames` subcommands, so a tool is the
+Every recording, replay, measurement, sound tool, sound-cache and font-cache tool
+(`font-cache-list`, `font-cache-verify`, `font-cache-clear`, `font-cache-fill`, `font-credits`)
+is described once, in `TOOLS` in `src/glitchygames/replay/tools/registry.py`, and
+`add_game_flags()` adds each tool's flag and its options to this Diagnostics group: 60 tool
+options (`--verify`, `--measure`, `--report`, `--compare-trace`, `--sound-render`,
+`--input-script`, `--only`, `--force`, `--accept-terms` and the rest, the two hidden ones
+included), beside the engine's own diagnostics. The same table builds the `glitchygames` subcommands, so a tool is the
 same command either way; the tool table, the options and the exit codes are in
 [Gameplay Recording and Replay](gameplay_replay.md), and the project settings the subcommands
 read are `[tool.glitchygames]` in `pyproject.toml` (its `games`, `golden-globs`,
@@ -378,12 +380,15 @@ on in the current engine context and, when it is off, why. Each is local to the 
 never sets one.
 
 - `--lucid-circuit, --no-lucid-circuit` (`bool`, default on): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
+- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; unavailable in the browser, a browser game carries its fonts in its bundle
 
 !!! note "Wanted and possible, no more"
 
     Whether a run may use a feature is the feature's own gate. Lucid Circuit's is
     `reason_lucid_circuit_is_off()` in `src/glitchygames/ai_link.py`: the engine's AI link and
     Bitmappy's AI ask it, and each run it is off in logs why at INFO.
+    Font downloads' is `reason_font_downloads_are_off()` in `src/glitchygames/fonts/downloads.py`
+    (the variable, a replay, `--headless`, then the flag).
 
 A feature switch is never a constant, and a flag is never read as a module is imported:
 `tests/test_feature_flag_source_guard.py` scans the engine's and every member's source for both.
@@ -423,6 +428,18 @@ Added by `GameEventManager.args()` in `src/glitchygames/events/game.py`.
   (`glitchygames.state.high_scores`) does with a saved entry it cannot read: refuse it (keep the
   file as it is, save nothing; the game-over screen still shows the run's score) or drop it with
   a warning
+- `--missing-fonts {error,fallback}` (`choice`, default `error`): what the game does when a font
+  it declares (`Scene.FONTS`, and a `--font-name` that is a catalog id) is still missing after
+  the wrapper's loading screen: no connection, a failed download, Esc during loading, or
+  downloads off (`--no-font-downloads`, `--headless`, `GLITCHYGAMES_FONT_DOWNLOADS=never`).
+  `error` stops the game before its first frame: the loading screen names each font, why, and
+  the three fixes (connect and launch again, `<game> --font-cache-fill`, `<game> --missing-fonts
+  fallback`) until the player dismisses it, or, with no window anyone can answer (`--headless`,
+  the dummy driver), the log and standard error say it; the game then exits with
+  `ExitCode.SERVICE_UNAVAILABLE`, so CI fails. `fallback` starts the game, each missing font
+  logged once and drawn by the fallback font. The owner's decision 15 (2026-12-06); the loader is
+  `src/glitchygames/fonts/loader.py`, whose docstring is the contract. A replay never runs the
+  loader and never takes a recorded value of this option (`REPLAY_LOCAL_OPTIONS`)
 
 #### Midi Options
 

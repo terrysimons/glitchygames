@@ -8,6 +8,7 @@ table (the fake_system_fonts fixture), so they never depend on the fonts this ma
 
 import argparse
 import contextlib
+import logging
 import shutil
 import sys
 import types
@@ -29,7 +30,13 @@ from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.fonts import FontManager, GameFont
 from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts import resolver as resolver_module
-from glitchygames.fonts.catalog import ENGINE_CATALOG_PATH, FontCatalog, load_catalog
+from glitchygames.fonts.catalog import (
+    ENGINE_CATALOG_PATH,
+    FontCatalog,
+    FontsourceSource,
+    load_catalog,
+)
+from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
 from glitchygames.fonts.font_manager import (
     BASE_FONT_DPI,
     BUNDLED_FONT_DIRECTORY,
@@ -40,6 +47,7 @@ from glitchygames.fonts.font_manager import (
     bundled_font,
     bundled_font_path,
     current_game_package,
+    face_grid,
     fitted_font,
     font_cache_key,
     font_file_of,
@@ -50,14 +58,16 @@ from glitchygames.fonts.font_manager import (
     pad_to_line_height,
     render_label,
     render_line,
+    screen_font,
 )
-from glitchygames.fonts.resolver import resolve_font_file
+from glitchygames.fonts.resolver import missing_fonts, resolve_font_file
 from glitchygames.fonts.scripts import SCRIPT_RANGES
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
+from glitchygames.ui.message_screen import MessageScreen
 from tests.fonts.font_fixtures import (
     fixture_catalog,
     fixture_font_path,
@@ -901,7 +911,7 @@ class TestBundledTextHelpers:
     ):
         """Gap: under --font-bold a site asking bold=False got Vera emboldened by SDL_ttf."""
         mocker.patch.dict(FontManager.OPTIONS, font_options)
-        loader = mocker.spy(FontManager, 'pygame_font')
+        loader = mocker.spy(FontManager, 'text_font')
         font = bundled_font(bold=bold, size=20)
         wanted = bold or font_options.get('font_bold', False)
         face = (
@@ -920,7 +930,7 @@ class TestBundledTextHelpers:
 
     def test_a_system_font_name_is_asked_bold_through_the_style(self, mocker, fake_system_fonts):
         mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
-        spy = mocker.spy(FontManager, 'pygame_font')
+        spy = mocker.spy(FontManager, 'text_font')
 
         bundled_font(bold=True, size=20)
 
@@ -1148,6 +1158,19 @@ class TestEngineSitesFollowTheFontSystem:
         else:
             assert line.image.get_size() == (expected_width, expected_height)
 
+    def test_a_game_over_line_in_a_font_the_caller_gives(self, font_system, display_for_sprites):
+        """A game's own face (a declared catalog font) draws the line: that font's render."""
+        FontManager.set_font_system(font_system=font_system)
+        font = FontManager.text_font(
+            font_config={'font_name': 'press-start-2p-regular', 'font_size': 16}
+        )
+
+        line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 255, 255), font=font)
+
+        expected = render_line(font=font, text='GAME OVER', color=(255, 255, 255))
+        assert rendered_bytes(line.image) == rendered_bytes(expected)
+        assert line.rect.center == (160, 120)
+
     def test_the_debug_font(self, font_system):
         FontManager.set_font_system(font_system=font_system)
 
@@ -1207,7 +1230,7 @@ class TestTextFontCalls:
 
     def test_a_system_font_not_asked_bold_is_not_made_bold(self, mocker, fake_system_fonts):
         mocker.patch.dict(FontManager.OPTIONS, {'font_name': FAKE_SYSTEM_FONT_NAME})
-        loader = mocker.spy(FontManager, 'pygame_font')
+        loader = mocker.spy(FontManager, 'text_font')
 
         bundled_font(bold=False, size=20)
 
@@ -1763,6 +1786,70 @@ class TestGamePackageScope:
         assert font_path.name == 'VeraBd.ttf'
         assert font_path.parent.parent.name == STAND_IN_GAME_PACKAGE
 
+    def test_a_caller_naming_its_catalog_package_reads_it_with_no_engine(
+        self, tmp_path, monkeypatch
+    ):
+        """A game's own code names its catalog: a scene built with no engine running draws its face.
+
+        Without ``game_package`` the name means the engine's Vera (no running game); with it, the
+        stand-in game's catalog answers (its ``vera`` is the bold file), through both the path
+        lookup and the font made from it.
+        """
+        write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='caller-named-package').active():
+                engine_file = bundled_font_path(font_name='Vera')
+                game_file = required(
+                    bundled_font_path(font_name='Vera', game_package=STAND_IN_GAME_PACKAGE),
+                    what='the game file',
+                )
+                font = FontManager.text_font(
+                    font_config={
+                        'font_name': 'Vera',
+                        'font_size': 16,
+                        'game_package': STAND_IN_GAME_PACKAGE,
+                    }
+                )
+                engine_font = FontManager.text_font(
+                    font_config={'font_name': 'Vera', 'font_size': 16}
+                )
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
+
+        assert engine_file == DEFAULT_FONT_FILE
+        assert game_file.name == 'VeraBd.ttf'
+        assert game_file.parent.parent.name == STAND_IN_GAME_PACKAGE
+        assert font_file_of(font=font) == game_file
+        # Two fonts of two files: never one cached font for both
+        assert font is not engine_font
+        assert font_file_of(font=engine_font) == DEFAULT_FONT_FILE
+
+    def test_a_caller_naming_its_catalog_package_wins_over_the_running_game(
+        self, tmp_path, monkeypatch
+    ):
+        """The package the caller names is the one read, whatever game the engine runs."""
+        write_stand_in_game_package(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with EngineContext(name='caller-over-engine').active():
+                run_engine_of(game=PauseScene)
+                game_file = bundled_font_path(font_name='Vera', game_package=STAND_IN_GAME_PACKAGE)
+        finally:
+            sys.modules.pop(STAND_IN_GAME_PACKAGE, None)
+
+        assert game_file is not None
+        assert game_file.parent.parent.name == STAND_IN_GAME_PACKAGE
+
+    def test_a_game_naming_its_catalog_package_is_scoped_to_that_package(self):
+        """``Scene.FONT_CATALOG_PACKAGE``: lookups use the named package, not the class's own."""
+        game_class = game_naming_screen_font(None)
+        game_class.FONT_CATALOG_PACKAGE = 'some_catalog_package'
+        with EngineContext(name='named-catalog-package').active():
+            run_engine_of(game=game_class)
+
+            assert current_game_package() == 'some_catalog_package'
+
     def test_a_game_in_the_engines_own_package_has_no_game_catalog(self):
         """The engine's catalog is never loaded a second time as a game's."""
         with EngineContext(name='engine-game').active():
@@ -1773,7 +1860,7 @@ class TestGamePackageScope:
     @pytest.mark.usefixtures('game_scene')
     def test_a_games_lookup_is_memoized_apart_from_no_game(self, mocker):
         bundled_font_path(font_name='Vera')
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         bundled_font_path(font_name='Vera')
 
@@ -1831,6 +1918,115 @@ class TestGamePackageScope:
         assert outside == expected_outside
 
     @pytest.mark.usefixtures('game_scene')
+    @pytest.mark.parametrize('entry_point', ['font', 'pygame_font', 'text_font'])
+    @pytest.mark.parametrize('game_first', [True, False], ids=['game-first', 'no-game-first'])
+    def test_two_games_never_share_a_vera_fallback_through_any_entry_point(
+        self, mocker, entry_point, game_first
+    ):
+        """A system font that cannot load draws with each game's own ``vera`` file.
+
+        Gap: the two-games test above asks only names a catalog resolves, never one that takes
+        the fallback, whose font was cached under a settings-only key: the game that asked
+        first decided the file every other game was served.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=FileNotFoundError('no font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=FileNotFoundError('no font'))
+        game_vera = required(bundled_font_path(font_name='vera'), what='the game vera file')
+
+        def drawn_file() -> Path | None:
+            font_config = {'font_name': 'NoSuchFace', 'font_size': 16}
+            if entry_point == 'text_font':
+                return font_file_of(font=FontManager.text_font(font_config=font_config))
+            if entry_point == 'font':
+                return font_file_of(font=FontManager.font(font_config))
+            return font_file_of(font=FontManager.pygame_font(font_config))
+
+        def drawn_file_outside() -> Path | None:
+            with EngineContext(name='other-game').active():
+                return drawn_file()
+
+        if game_first:
+            inside, outside = drawn_file(), drawn_file_outside()
+        else:
+            outside = drawn_file_outside()
+            inside = drawn_file()
+
+        assert inside == game_vera
+        assert outside == DEFAULT_FONT_FILE
+
+    @pytest.mark.usefixtures('game_scene')
+    @pytest.mark.parametrize('game_first', [True, False], ids=['game-first', 'no-game-first'])
+    def test_a_freetype_failure_drawn_with_pygame_is_keyed_on_each_games_file(
+        self, mocker, game_first
+    ):
+        """Under --font-system freetype, a freetype font raising OSError is drawn by pygame.font.
+
+        get_font's fallback: the TextFont then draws with the pygame.font font, whose system
+        font also failed, so it is this game's ``vera``. Keyed on the file the freetype path
+        expected (none: a system name), every game would get the first game's TextFont.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=OSError('unreadable font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=FileNotFoundError('no font'))
+        game_vera = required(bundled_font_path(font_name='vera'), what='the game vera file')
+
+        def drawn_file() -> Path | None:
+            FontManager.set_font_system(font_system='freetype')
+            font_config = {'font_name': 'NoSuchFace', 'font_size': 16}
+            return font_file_of(font=FontManager.text_font(font_config=font_config))
+
+        def drawn_file_outside() -> Path | None:
+            with EngineContext(name='other-game').active():
+                return drawn_file()
+
+        if game_first:
+            inside, outside = drawn_file(), drawn_file_outside()
+        else:
+            outside = drawn_file_outside()
+            inside = drawn_file()
+
+        assert inside == game_vera
+        assert outside == DEFAULT_FONT_FILE
+
+    @pytest.mark.usefixtures('game_scene')
+    def test_every_cached_font_is_keyed_on_the_file_it_was_made_from(self, mocker):
+        """The class invariant: no process-wide font is reachable from a game of another file.
+
+        Two games whose catalogs give ``vera`` different files ask every entry point in every
+        font system, for a catalog name and for a system font that cannot load (the Vera
+        fallback). Every cache entry's key must end with the file its font draws from, so a
+        lookup (which builds the key from its own game's file) can only reach its own game's
+        fonts. Only a system font pygame found by name may go unkeyed; none loads here.
+        """
+        mocker.patch.object(pygame.freetype, 'SysFont', side_effect=FileNotFoundError('no font'))
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=TypeError('no font'))
+
+        def ask_every_entry_point() -> None:
+            for font_name in ('Vera', 'NoSuchFace'):
+                font_config = {'font_name': font_name, 'font_size': 15}
+                FontManager.font(font_config)
+                FontManager.pygame_font(font_config)
+                for font_system in ('auto', 'pygame', 'freetype'):
+                    FontManager.set_font_system(font_system=font_system)
+                    FontManager.text_font(font_config=font_config)
+
+        ask_every_entry_point()
+        with EngineContext(name='other-game').active():
+            ask_every_entry_point()
+
+        drawn_files = {
+            key: font_file_of(font=cast('GameFont | TextFont', font))
+            for key, font in FontManager._font_cache.items()
+        }
+        assert len(drawn_files) == 20
+        assert {path.name for path in drawn_files.values() if path is not None} == {
+            'Vera.ttf',
+            'VeraBd.ttf',
+        }
+        assert all(
+            path is not None and key.endswith(f'@{path}') for key, path in drawn_files.items()
+        )
+
+    @pytest.mark.usefixtures('game_scene')
     def test_every_key_from_a_resolved_file_contains_that_files_path(self):
         FontManager.font({'font_name': 'Vera', 'font_size': 16})
         FontManager.pygame_font({'font_name': 'Vera', 'font_size': 16})
@@ -1845,7 +2041,7 @@ class TestResolvedPathMemo:
     """A name resolves once per engine context and game package; later lookups read the memo."""
 
     def test_a_second_lookup_in_the_same_context_does_not_resolve_again(self, mocker):
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         first = bundled_font_path(font_name='Vera')
         second = bundled_font_path(font_name='vera')
@@ -1859,7 +2055,7 @@ class TestResolvedPathMemo:
 
     def test_another_context_resolves_on_its_own(self, mocker):
         bundled_font_path(font_name='Vera')
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         with EngineContext(name='memo-other').active():
             bundled_font_path(font_name='Vera')
@@ -1932,7 +2128,7 @@ class TestABrokenEngineFont:
             folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
         )
         mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
-        spy = mocker.spy(font_manager_module, 'resolve_font_file')
+        spy = mocker.spy(font_manager_module, 'resolve_font')
 
         with EngineContext(name='corrupt-noto-memo').active():
             for size in (14, 20):
@@ -1975,6 +2171,198 @@ class TestABrokenEngineFont:
 
             assert default_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
             assert noto_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
+
+
+def engine_catalog_without_press_start_2p_on_disk() -> FontCatalog:
+    """The engine catalog with Press Start 2P downloadable only (Task 16's shape), never cached.
+
+    Returns:
+        FontCatalog: The changed catalog (every other face as it is).
+    """
+    catalog = load_catalog(path=ENGINE_CATALOG_PATH)
+    press_start = required(catalog.entry(font_id='press-start-2p-regular'), what='Press Start 2P')
+    remote_file = press_start.files[0].model_copy(
+        update={
+            'sources': (
+                FontsourceSource(
+                    kind='fontsource',
+                    font_id='press-start-2p',
+                    version='5.2.5',
+                    subset='latin',
+                    weight=400,
+                    style='normal',
+                ),
+            )
+        }
+    )
+    downloadable = press_start.model_copy(update={'files': (remote_file,)})
+    return catalog.model_copy(
+        update={
+            'fonts': tuple(
+                downloadable if entry.id == downloadable.id else entry for entry in catalog.fonts
+            )
+        }
+    )
+
+
+UNREADABLE_CATALOG_GAME_PACKAGE = 'standin_unreadable_catalog_game'
+# A name only the game's catalog would hold, were it readable
+UNREADABLE_CATALOG_GAME_FACE_ID = 'standin-game-only'
+
+
+CORRUPT_GAME_PACKAGE = 'standin_corrupt_face_game'
+CORRUPT_GAME_FACE_ID = 'standin-corrupt'
+
+
+class TestACatalogNameWithNoFile:
+    """A catalog name whose face is not on disk is drawn by the fallback chain, never pygame's."""
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.fonts', "Font 'press-start-2p-regular' is unavailable", count=1
+    )
+    def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker, monkeypatch, caplog):
+        # Not on disk: no bundled file, and no disk cache to hold a copy (the tests' filled
+        # cache holds one: tests/filled_font_cache.py)
+        monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+        mocker.patch.object(
+            resolver_module,
+            'engine_catalog',
+            return_value=engine_catalog_without_press_start_2p_on_disk(),
+        )
+        mocker.patch.object(pygame.font, 'SysFont', side_effect=AssertionError('SysFont called'))
+        mocker.patch.object(
+            pygame.freetype, 'SysFont', side_effect=AssertionError('freetype SysFont called')
+        )
+        noto_file = ENGINE_FONTS_FOLDER / 'core' / 'noto-sans' / CORE_NOTO_SANS_REGULAR_FILE_NAME
+
+        with EngineContext(name='press-start-not-on-disk').active():
+            path = bundled_font_path(font_name='Press-Start-2P-Regular')
+            freetype_font = cast(
+                'pygame.freetype.Font',
+                FontManager.font({'font_name': 'press-start-2p-regular', 'font_size': 16}),
+            )
+            pygame_font = cast(
+                'pygame.font.Font',
+                FontManager.pygame_font({'font_name': 'press-start-2p-regular', 'font_size': 16}),
+            )
+
+        assert path == noto_file
+        assert Path(freetype_font.path) == noto_file
+        assert pygame_pixels(pygame_font) == pygame_pixels(pygame.font.Font(noto_file, 16))
+        # The one WARNING says why the face is missing (the resolver's reason, review M3)
+        (warning,) = [
+            record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING
+        ]
+        assert 'not on disk' in warning
+
+    def test_a_name_in_no_catalog_is_still_a_system_font(self):
+        with EngineContext(name='system-font-name').active():
+            assert bundled_font_path(font_name=FAKE_SYSTEM_FONT_NAME) is None
+
+    @pytest.mark.expected_log('WARNING', 'game.fonts', f"Font '{CORRUPT_GAME_FACE_ID}'", count=1)
+    def test_a_corrupt_game_face_with_no_engine_face_of_its_id_gets_one_true_warning(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """Planned by the loader, then drawn: one WARNING, naming the damage and the face drawn.
+
+        Nothing claims the engine's face of that id draws it: the engine has none.
+        """
+        game = write_game_with_a_corrupt_face(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with (
+                EngineContext(name='corrupt-game-face').active(),
+                caplog.at_level(logging.INFO, logger='game.fonts'),
+            ):
+                run_engine_of(game=game)
+                planned = missing_fonts(
+                    font_ids=(CORRUPT_GAME_FACE_ID,), game_package=CORRUPT_GAME_PACKAGE
+                )
+                drawn_with = bundled_font_path(font_name=CORRUPT_GAME_FACE_ID)
+        finally:
+            sys.modules.pop(CORRUPT_GAME_PACKAGE, None)
+
+        assert planned == ()
+        assert drawn_with is not None
+        assert drawn_with.read_bytes() != (tmp_path / 'Corrupt.ttf').read_bytes()
+        (warning,) = [
+            record.getMessage()
+            for record in caplog.records
+            if record.levelno >= logging.WARNING and CORRUPT_GAME_FACE_ID in record.getMessage()
+        ]
+        assert 'SHA-256' in warning
+        assert 'drawn with' in warning
+        assert 'engine font of that name' not in warning
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.fonts', f'{UNREADABLE_CATALOG_GAME_PACKAGE}/fonts/catalog.toml', count=1
+    )
+    def test_an_undeclared_game_only_name_with_an_unreadable_catalog_leads_to_its_one_warning(
+        self, tmp_path, monkeypatch, caplog
+    ):
+        """No silent path: the game's own name, never declared, is drawn after the catalog's line.
+
+        The catalog cannot be read, so no catalog holds the name and it is drawn as a system font;
+        the engine's names it draws are noted at INFO, never warned about one by one.
+        """
+        game = write_game_with_an_unreadable_catalog(folder=tmp_path)
+        monkeypatch.syspath_prepend(str(tmp_path))
+        try:
+            with (
+                EngineContext(name='unreadable-game-catalog').active(),
+                caplog.at_level(logging.INFO, logger='game.fonts'),
+            ):
+                run_engine_of(game=game)
+                game_only = bundled_font_path(font_name=UNREADABLE_CATALOG_GAME_FACE_ID)
+                vera = bundled_font_path(font_name='vera')
+        finally:
+            sys.modules.pop(UNREADABLE_CATALOG_GAME_PACKAGE, None)
+
+        assert game_only is None
+        assert vera == resolve_font_file(font_name='vera', game_package=None)
+        (warning,) = [record for record in caplog.records if record.levelno >= logging.WARNING]
+        assert 'cannot be read' in warning.getMessage()
+
+
+def write_game_with_a_corrupt_face(*, folder: Path) -> type[Scene]:
+    """Write a stand-in game whose catalog's one face (an id the engine lacks) is altered.
+
+    Returns:
+        The game's scene class (module ``<package>.game``).
+    """
+    fonts_folder = folder / CORRUPT_GAME_PACKAGE / 'fonts'
+    fonts_folder.mkdir(parents=True)
+    (fonts_folder.parent / '__init__.py').write_text('', encoding='utf-8')
+    catalog_text = GAME_CATALOG_TEXT.replace('id = "vera"', f'id = "{CORRUPT_GAME_FACE_ID}"')
+    (fonts_folder / 'catalog.toml').write_text(catalog_text, encoding='utf-8')
+    (fonts_folder / 'COPYRIGHT.TXT').write_bytes(
+        (BUNDLED_FONT_DIRECTORY / 'COPYRIGHT.TXT').read_bytes()
+    )
+    altered = bytearray((BUNDLED_FONT_DIRECTORY / 'VeraBd.ttf').read_bytes())
+    altered[0] ^= 0xFF
+    (fonts_folder / 'VeraBd.ttf').write_bytes(bytes(altered))
+    (folder / 'Corrupt.ttf').write_bytes(bytes(altered))
+    return type('CorruptFaceGame', (Scene,), {'__module__': f'{CORRUPT_GAME_PACKAGE}.game'})
+
+
+def write_game_with_an_unreadable_catalog(*, folder: Path) -> type[Scene]:
+    """Write a stand-in game whose font catalog is not valid TOML.
+
+    Returns:
+        The game's scene class (module ``<package>.game``).
+    """
+    fonts_folder = folder / UNREADABLE_CATALOG_GAME_PACKAGE / 'fonts'
+    fonts_folder.mkdir(parents=True)
+    (fonts_folder.parent / '__init__.py').write_text('', encoding='utf-8')
+    catalog_text = GAME_CATALOG_TEXT.replace(
+        'id = "vera"', f'id = "{UNREADABLE_CATALOG_GAME_FACE_ID}"'
+    )
+    (fonts_folder / 'catalog.toml').write_text(
+        catalog_text + '\nthis is = = not toml\n', encoding='utf-8'
+    )
+    return type(
+        'UnreadableCatalogGame', (Scene,), {'__module__': f'{UNREADABLE_CATALOG_GAME_PACKAGE}.game'}
+    )
 
 
 ARABIC_WORD = 'سلام'
@@ -2178,3 +2566,144 @@ class TestRenderLabelAsksTheShapingHelperFirst:
         assert ink_pixels(surface=label) != ink_pixels(
             surface=_shaped(font_path=font_path, text=ARABIC_WORD)
         )
+
+
+def game_naming_screen_font(screen_font: str | None) -> type[Scene]:
+    """Return a stand-in game class naming this ``SCREEN_FONT`` (None: naming none).
+
+    Returns:
+        The class.
+    """
+
+    class ScreenFontGame(Scene):
+        SCREEN_FONT = screen_font
+
+    return ScreenFontGame
+
+
+class TestTheGamesScreenFont:
+    """The engine's own screens draw in the font the running game names (``Scene.SCREEN_FONT``)."""
+
+    @pytest.mark.parametrize(('bold', 'size'), [(True, 45), (True, 14), (False, 30)])
+    def test_a_game_naming_none_gets_the_engines_font(self, bold, size):
+        """None, the default: exactly the engine's bundled font, so such a game draws as before."""
+        with EngineContext(name='screen-font-none').active():
+            run_engine_of(game=game_naming_screen_font(None))
+
+            assert screen_font(bold=bold, size=size) is bundled_font(
+                bold=bold, size=size, relative=True
+            )
+
+    def test_without_an_engine_the_engines_font_answers(self):
+        with EngineContext(name='screen-font-no-engine').active():
+            assert screen_font(bold=True, size=45) is bundled_font(
+                bold=True, size=45, relative=True
+            )
+
+    @pytest.mark.parametrize(
+        ('size', 'drawn_size'),
+        [
+            # On the grid: kept
+            (8, 8),
+            (16, 16),
+            (40, 40),
+            # Below the half-way point: down to the multiple under it
+            (17, 16),
+            (19, 16),
+            (43, 40),
+            # Past half-way: up to the multiple over it
+            (14, 16),
+            (21, 24),
+            (30, 32),
+            (45, 48),
+            # Exactly half-way: up
+            (12, 16),
+            (20, 24),
+            (44, 48),
+            # Never under one cell
+            (1, 8),
+            (3, 8),
+            (4, 8),
+            (5, 8),
+        ],
+    )
+    def test_a_pixel_face_is_drawn_at_the_nearest_multiple_of_its_grid(self, size, drawn_size):
+        """The size asked is rounded to the grid's nearest multiple, ties up, never under one cell.
+
+        The owner's ruling (2026-12-07): rounding down only ever shrinks the screens' text, and a
+        small-capped pixel face at 8 is unreadable; the nearest multiple keeps every glyph on whole
+        pixels at the size the screen meant. Never emboldened either.
+        """
+        with EngineContext(name='screen-font-pixel').active():
+            run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
+
+            font = screen_font(bold=True, size=size)
+
+            # The face's own configuration at that size, with no bold asked of it
+            assert font is FontManager.text_font(
+                font_config={'font_name': 'press-start-2p-regular', 'font_size': drawn_size}
+            )
+            assert font.point_size == drawn_size
+            drawn_file = font_file_of(font=font)
+            assert drawn_file is not None
+            assert drawn_file.name == 'PressStart2P-Regular.ttf'
+
+    def test_a_face_without_a_grid_keeps_the_size_asked(self):
+        with EngineContext(name='screen-font-readable').active():
+            run_engine_of(game=game_naming_screen_font('noto-sans-regular'))
+
+            font = screen_font(bold=True, size=45)
+
+            assert font is FontManager.text_font(
+                font_config={'font_name': 'noto-sans-regular', 'font_size': 45}
+            )
+            assert font.point_size == 45
+
+    @pytest.mark.usefixtures('display_for_sprites')
+    def test_the_pause_message_of_a_game_naming_none_is_vera_bold(self):
+        """The pause screen's PAUSED, for a game naming no screen font: bold Vera at 45."""
+        with EngineContext(name='screen-font-pause').active():
+            run_engine_of(game=game_naming_screen_font(None))
+            backdrop = pygame.Surface((320, 240))
+            backdrop.fill((0, 0, 0))
+
+            drawn = MessageScreen()._message()
+
+            expected = render_line(
+                font=bundled_font(bold=True, size=45, relative=True),
+                text='PAUSED',
+                color=(255, 255, 255),
+            )
+            assert rendered_bytes(drawn) == rendered_bytes(expected)
+            vera_bold = font_file_of(font=bundled_font(bold=True, size=45, relative=True))
+            assert vera_bold is not None
+            assert vera_bold.name == 'VeraBd.ttf'
+
+    @pytest.mark.usefixtures('display_for_sprites')
+    def test_the_game_over_lines_of_a_game_naming_a_pixel_face_are_drawn_in_it(self):
+        """A game-over line at 30, for a game naming Press Start 2P: that face at 32."""
+        with EngineContext(name='screen-font-game-over').active():
+            run_engine_of(game=game_naming_screen_font('press-start-2p-regular'))
+
+            line = CenteredLineSprite('GAME OVER', (160, 120), color=(255, 0, 0), font_size=30)
+
+            press_start = FontManager.text_font(
+                font_config={'font_name': 'press-start-2p-regular', 'font_size': 32}
+            )
+            expected = render_line(font=press_start, text='GAME OVER', color=(255, 0, 0))
+            assert rendered_bytes(line.image) == rendered_bytes(expected)
+            assert line.image.get_size() == (9 * 32, 32)
+
+    @pytest.mark.parametrize(
+        ('font_id', 'grid'),
+        [
+            ('press-start-2p-regular', 8),
+            ('PRESS-START-2P-REGULAR', 8),
+            ('vera', None),
+            ('nope', None),
+        ],
+    )
+    def test_a_faces_grid_is_the_catalogs(self, font_id, grid):
+        """A pixel face's grid, any case; None for a face without one or an id no catalog holds."""
+        with EngineContext(name='screen-font-grid').active():
+            assert face_grid(font_id=font_id) == grid

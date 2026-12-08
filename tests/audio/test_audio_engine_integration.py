@@ -521,7 +521,9 @@ def test_a_constructor_that_asks_for_audio_gets_the_games_sound_options(mocker):
     engine = build_engine(mocker, game=EarlyAskingGame, extra_arguments=('--sound-cache', 'none'))
     engine.start()
 
-    assert engine.running_game.instance.cache_mode_seen.value == 'none'
+    game = engine.running_game.instance
+    assert isinstance(game, EarlyAskingGame)
+    assert game.cache_mode_seen.value == 'none'
 
 
 def _declared_effect(name: str, frequency: float) -> Effect:
@@ -566,6 +568,7 @@ def test_a_games_declared_sounds_are_compiled_before_it_is_built(mocker):
     engine.start()
 
     game = engine.running_game.instance
+    assert isinstance(game, DeclaringGame)
     assert game.compiles_before_build == len(DECLARED)
     assert all(game.compiled_at_build)
 
@@ -592,6 +595,7 @@ def test_the_declared_sounds_compile_in_the_power_ons_idle_time(mocker):
     assert slices.call_count >= 1
     finish.assert_called_once()
     game = engine.running_game.instance
+    assert isinstance(game, DeclaringGame)
     assert game.compiles_before_build == len(DECLARED)
     assert all(game.compiled_at_build)
 

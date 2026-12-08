@@ -4,8 +4,9 @@ A change whose every path is Markdown (``MARKDOWN_PATTERN``, the pre-commit hook
 ``exclude``: a Markdown-only change runs no hook) leaves out the test jobs and checks-linux and
 runs the Markdown checks instead: the strict docs build and the tests that read Markdown (the
 owner, 2026-11-20, via the coordinator: a plan-only pull request waited hours for the single
-macOS queue). Main always
-runs everything, as does a pipeline with no branch (a tag) or a change this can't read.
+macOS queue). A font license artifact named ``.md`` is package data, never Markdown here
+(``PINNED_FONT_LICENSE_PATTERN``). Main always runs everything, as does a pipeline with no
+branch (a tag) or a change this can't read.
 
 CircleCI's setup configuration (.circleci/config.yml) runs this before anything is installed, so
 it uses Python's standard library only and runs nothing itself: the setup step lists the change
@@ -34,6 +35,12 @@ if TYPE_CHECKING:
 
 # A Markdown path: .pre-commit-config.yaml's exclude, the one definition (a test holds them equal)
 MARKDOWN_PATTERN: Final = r'\.md$'
+# A font license artifact committed beside its face (the licenses/ folder beside any catalog
+# under a fonts folder: fonts/licenses/, the probe's fonts/probe/licenses/, the fixtures'):
+# package data whose SHA-256 the catalog pins, so a change to one runs every test job even when it
+# is named .md. The hooks still skip it, as they skip all Markdown: a hook rewriting its bytes
+# would break its pin.
+PINNED_FONT_LICENSE_PATTERN: Final = r'(^|/)fonts/(.+/)?licenses/'
 TEST_SCOPE_ALL: Final = 'all'
 TEST_SCOPE_MARKDOWN: Final = 'markdown'
 # continue_config.yml's test-scope values, in its enum's order
@@ -49,10 +56,14 @@ def changes_only_markdown(*, paths: Sequence[str]) -> bool:
         paths: The changed paths, as git names them.
 
     Returns:
-        True when there is at least one path and every one is Markdown.
+        True when there is at least one path and every one is Markdown that is not a pinned font
+        license artifact (``PINNED_FONT_LICENSE_PATTERN``).
 
     """
-    return bool(paths) and all(re.search(MARKDOWN_PATTERN, path) for path in paths)
+    return bool(paths) and all(
+        re.search(MARKDOWN_PATTERN, path) and not re.search(PINNED_FONT_LICENSE_PATTERN, path)
+        for path in paths
+    )
 
 
 def choose_test_scope(*, branch: str | None, paths: Sequence[str] | None) -> str:

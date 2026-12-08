@@ -63,6 +63,10 @@ repos:
       pass_filenames: false
       stages: [pre-push]
 
+    # test-random and compare-drivers run the tests, so each first fills the font cache the tests
+    # read (glitchygames font-cache-fill into .cache/font-cache: noxfile._fill_font_cache, the
+    # only network use; tests/test_ci_config.py holds every other hook to sessions reading no font)
+    #
     # The suite in a shuffled order (pytest-randomly, a new seed each push), on Python 3.15, in
     # its own environment whatever the .venv's Python: order-dependent
     # tests surface here, where CI's fixed order would hide them. A failure prints its seed and

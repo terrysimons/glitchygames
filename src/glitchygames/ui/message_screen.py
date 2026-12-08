@@ -14,14 +14,15 @@ from typing import ClassVar, Self
 import pygame
 
 from glitchygames.color import BLACK, WHITE
-from glitchygames.fonts.font_manager import bundled_font, render_line
+from glitchygames.fonts.font_manager import render_line, screen_font
 
 
 class MessageScreen:
     """Draws a centered message (and an optional hint line under it) over a dimmed surface.
 
     The defaults are the pause screen's look: the whole surface dimmed with black at alpha 128,
-    then ``PAUSED`` in the engine's bold Vera at size 45, white, centered on the surface. Fonts and
+    then ``PAUSED`` in the engine's bold Vera at size 45, white, centered on the surface; in the
+    running game's screen font instead when it names one (``font_manager.screen_font``). Fonts and
     rendered text are made on the first draw and reused, so drawing every frame costs blits only.
 
     Attributes:
@@ -127,9 +128,7 @@ class MessageScreen:
 
     def _message(self: Self) -> pygame.Surface:
         if self._message_surface is None:
-            font = bundled_font(
-                bold=self.MESSAGE_FONT_BOLD, size=self.MESSAGE_FONT_SIZE, relative=True
-            )
+            font = screen_font(bold=self.MESSAGE_FONT_BOLD, size=self.MESSAGE_FONT_SIZE)
             self._message_surface = render_line(
                 font=font, text=self.MESSAGE, color=self.MESSAGE_COLOR
             )
@@ -140,7 +139,7 @@ class MessageScreen:
         if hint is None:
             return None
         if self._hint_surface is None or hint != self._rendered_hint:
-            font = bundled_font(bold=self.HINT_FONT_BOLD, size=self.HINT_FONT_SIZE, relative=True)
+            font = screen_font(bold=self.HINT_FONT_BOLD, size=self.HINT_FONT_SIZE)
             self._hint_surface = render_line(font=font, text=hint, color=self.HINT_COLOR)
             self._rendered_hint = hint
         return self._hint_surface

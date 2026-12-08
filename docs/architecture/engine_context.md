@@ -72,6 +72,12 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.performance.adaptive_clamping.managers'` | `src/glitchygames/performance/adaptive_clamping.py` | `AdaptiveClamping()` (the context's performance manager: its FPS statistics and shutdown report) |
     | `'glitchygames.events.base.shared_instances'` | `src/glitchygames/events/base.py` | `ResourceManager()` subclasses (the shared event managers and the `FontManager`: one per class per engine context), `ResourceManager.release_shared_instances`, `release_shared_instance` |
     | `'glitchygames.fonts.font_manager.options'` | `src/glitchygames/fonts/font_manager.py` | `FontManager.OPTIONS` (a view of it), `FontManager.set_font_system`, `get_font_system` |
+    | `'glitchygames.fonts.font_manager.resolved_paths'` | `src/glitchygames/fonts/font_manager.py` | `bundled_font_path` (each font name's resolved file per game package: the game's catalog first, then the engine's) |
+    | `'glitchygames.fonts.font_manager.system_font_fallbacks'` | `src/glitchygames/fonts/font_manager.py` | `font_source_file`, `FontManager.font`, `FontManager.pygame_font`, `FontManager.text_font` (the system fonts whose load failed, drawn from the game's `vera` file instead; remembered for the life of the context) |
+    | `'glitchygames.fonts.font_manager.ink_extents'` | `src/glitchygames/fonts/font_manager.py` | `ink_extent_with_shaped_lines`, `ink_extent_key` (measured ink extents per font file, size, style and font system) |
+    | `'glitchygames.fonts.shaping.fonts'` | `src/glitchygames/fonts/shaping.py` | `shaped_font`, `render_shaped_line` (the fonts the shaping helper opens per file, size, script and direction) |
+    | `'glitchygames.ui.checkerboard.transparency_backdrop'` | `src/glitchygames/ui/checkerboard.py` | `transparency_shows_as_magenta`, `show_transparency_as_magenta` (whether transparency shows as the checkerboard or as magenta) |
+    | `'glitchygames.audio.live.live_streams'` | `src/glitchygames/audio/live.py` | `live_streams_holding_chunks`, `take_unreleased_live_stream_reports` (the context's live sound streams and their unreleased reports) |
     | `'glitchygames.sprites.bitmappy_sprite.singletons'` | `src/glitchygames/sprites/bitmappy_sprite.py` | `Singleton()`, `SingletonBitmappySprite()`, `FocusableSingletonBitmappySprite()` (one per class per engine context) |
     | `'glitchygames.events.base.unhandled_event_types'` | `src/glitchygames/events/base.py` | `unhandled_event` (the event types already logged under `--debug-events`) |
     | `'glitchygames.sprites.sprite.counters'` | `src/glitchygames/sprites/sprite.py` | `sprite_counters()` (the sprite creation counters and breakpoints the teardown report logs), `Sprite.break_when` |
@@ -243,7 +249,11 @@ Read on an instance, a class view answers that object's own state (`engine.OPTIO
   member; module- or class-level mutable state that is neither a slot nor listed with its audit
   row and reason fails the suite.
 - `tests/test_shared_font_cache_guard.py`: nothing changes a cached font's style in place, so the
-  process-wide font caches (audit row R9) stay safe to share.
+  process-wide font caches (audit row R9) stay safe to share. Every entry of the font cache made
+  from a file is keyed on that file (`font_cache_key`, the file from `font_source_file`, Vera
+  fallback included), so a game whose catalog overrides a name never reaches another game's
+  font: `tests/fonts/test_font_manager.py`'s
+  `test_every_cached_font_is_keyed_on_the_file_it_was_made_from`.
 - `tests/test_suite_collection.py`: no living document writes a read-only view.
 
 Each game's performance report covers that game alone (its context's `AdaptiveClamping()`); an

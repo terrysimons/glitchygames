@@ -63,6 +63,26 @@ Carried from the Part 2 session (#109), to settle in the re-audit or the phase 0
   other documents may cite the numbers. **Done**: main has no duplicate numbers (checked
   2026-11-08).
 
+## Per-game binaries and CI builds (the owner, 2026-12-06: a to-do for now)
+
+Asked: fix `bitmappy.spec`, give every game a `.spec`, and build each game's per-platform binary in
+CI from its spec. Design approved by the owner (2026-12-06); held as a to-do, no branch yet (when
+started: `feature/game-binaries`, stacked on `fix/bitmappy-bundle-listening-tunes`, which changes
+the Bitmappy spec and its packaging guard).
+- The stamp: `bitmappy.spec` never bundles `src/glitchygames/_build_info.json`, so a frozen app reports
+  no source revision. The shared engine data includes it; it exists only during a build.
+- One thin spec per game beside its project (`src/games/<game>/<game>.spec`; Bitmappy's moves to
+  `src/apps/bitmappy/`), the engine data defined once in a shared build helper, each spec adding
+  its entry script (`freeze_support()` first) and its own sprites, sounds and demos. Demos
+  (`src/demos`) not included unless the owner asks.
+- `nox -s build-binary -- <game>...` (no names: all) inside one stamp; `build` follows.
+- CI: the existing build steps (Linux, Windows, macOS) build every spec, store each binary, and run
+  each headless to replay its golden and print its revision; split into one build job per platform
+  if the test jobs grow too long.
+- Guards: every game in `src/games` has a spec; the packaging sweep runs on every spec.
+- Run-time data stays in the engine's cache locations, never paths into the bundle.
+- Verify on macOS and Linux (`nox -s test-linux-ci`) locally; Windows only once pushed.
+
 ## Gameplay replay wrap-up (done)
 
 Merged 2026-10-22: `feature/engine-world-space` as PR #94 (`cd5e5f97`) and
@@ -2994,15 +3014,52 @@ script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled
 sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
 (Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
 
+**To do (found in sub-plan 3's Task 13):** a way for a player to reset the remembered "don't
+ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
+`font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
+
+**To do (found in sub-plan 3's Task 13, carry 8):** a host lookup that hangs can delay the exit of
+a CLI process that downloaded fonts (`font-cache-fill`): the download session lets its
+host-lookup threads go without waiting (session rule 8), but a thread still blocked in the
+system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
+doubles, so they never start such a thread and cannot show it.
+
 **To do (found in sub-plan 2; all known gaps, none clips on a shipped face), most impactful
 first:**
 
-- **Pre-existing bug, first on the next branch; needs a regression test proven to fail first,
-  then the fix:** the Vera-fallback branch of `pygame_font` / `get_font`
-  (`fonts/font_manager.py`, the Vera fallback near the `PYGAME_FONT_FILES` writes) is cached
-  under a settings-only key, while its file depends on the game's resolution of "vera": a game
-  whose catalog overrides `vera` could be served another game's Vera object (master decision 5's
-  class). Found in sub-plan 2's Task 6 review, not fixed there.
+- **Done (2026-12-06, fix/font-vera-fallback-cache-key):** the Vera fallback (a system font
+  SysFont cannot load) of `font`, `pygame_font` and `text_font` was cached under a settings-only
+  key while its file depends on the game's resolution of "vera", so a game whose catalog
+  overrides `vera` was served another game's Vera font (master decision 5's class; found in
+  sub-plan 2's Task 6 review). Now `font` and `pygame_font` share one loader
+  (`FontManager._cached_font`) that keys every font made from a file on that file
+  (`font_source_file`, which remembers a failed system font per context in
+  `SYSTEM_FONT_FALLBACKS_SLOT`), and `text_font` keys on its drawing font's file. Regression
+  tests and the class invariant: `tests/fonts/test_font_manager.py` (two games, every entry
+  point, both orders; every cache entry keyed on its font's file).
+- `FontManager.RENDER_CACHE` (`fonts/font_manager.py`, a class-level dict named in the R9 audit
+  row's guard docstring, `tests/test_shared_font_cache_guard.py`) is never read or written:
+  find why it exists (`git log -S RENDER_CACHE`), then remove it or give it its use. Found in
+  the Vera-fallback fix's sweep (2026-12-06); not removed there.
+- **Done (2026-12-06):** the seven engine slots the test harness did not reset. Four now
+  are (audio route, wave registry, game-frame clock, render target; each with a test that a
+  value one test leaves is gone in the next, proven to fail without the reset). Three stay
+  unreset, with their reasons in `HARNESS_RESET_EXEMPT_SLOTS`
+  (`tests/test_engine_context_source_guards.py`): live streams (the evidence the
+  end-of-test sound check reads and empties), inner channels and the private event queue
+  (never written in the default context).
+- Per-run font substitution (the owner, 2026-12-06): a line holding a script the chosen face lacks
+  draws those characters with another face, chosen by script (sub-plan 5, where the first faces
+  for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
+- Live games inside the Arcade (the owner, 2026-12-06: "as long as the arcade calls setup on all of
+  the games in its setup, that should be fine"): today only recordings run inner, and a tile's
+  replay refuses a missing font (sub-plan 3, Task 11). When live inner games arrive, the Arcade's
+  own start gathers every tile game's declared fonts (each game's `FONTS` and catalog, read from
+  the class without running it, as `font-cache-fill` does) into its one loading screen, so every
+  tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
+  its loader did not plan.
+- A credits or about screen in the wrapper that shows players the font credits their license
+  requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
@@ -3011,13 +3068,25 @@ first:**
 - Check the capability probe on the Raspberry Pis' pygame-ce wheels: run
   `tests/fonts/test_font_capabilities.py::test_this_desktop_build_loads_woff2_and_shapes_text`
   on each Pi (it asserts both answers True, which holds for a HarfBuzz and brotli build).
-- `ink_extent` measures every character of the shaping scripts' ranges once per font and size;
-  adding the Arabic and Hebrew presentation forms (2026-12-06) raised the Noto Sans Arabic
-  fixture's cost from 1 to 3 ms to 15 to 21 ms on a desktop. Stored extents (sub-plan 5) remove it.
-- The Bitmappy binary does not bundle `src/glitchygames/audio/listening/tunes/` (read by
-  `pipe_tunes.TUNES_DIRECTORY`): `--listening-pipes` in the frozen app would fail. Found by
-  sub-plan 2's packaging sweep (the guard covers the engine's font files only); bundle it or say
-  the listening tools are development-only.
+- Ink extents are measured at run time, once per engine context for each font file, size, style
+  and font system (`INK_EXTENTS_SLOT`; the presentation forms are not measured: the owner,
+  2026-12-06): about 34 ms for Noto Sans at 14 pt in `pygame.freetype`, 11 ms for the Arabic
+  fixture, on a desktop, more on a Pi. Next: store the extents on disk (the catalog tool or the
+  font cache), and measure what is missing at load in sub-plan 8's loading screen, never in a
+  frame.
+- Fixed (2026-12-06, `fix/bitmappy-bundle-listening-tunes`): `bitmappy.spec` now bundles
+  `src/glitchygames/audio/listening/tunes/` (`--listening-pipes` is a flag on every game, Bitmappy
+  included, so it is reachable frozen). The test gap was that the packaging guard covered only
+  font files; `test_every_engine_data_file_is_bundled_or_named_as_unread` now sweeps every
+  non-Python file in the engine package: bundled in the spec's datas or named, with a reason, in
+  `UNBUNDLED_ENGINE_DATA`.
+- The frozen Bitmappy has no revision source: `bitmappy.spec` bundles neither
+  `_build_info.json` (the build stamp `nox -s build-binary` writes into `src/glitchygames/` around
+  the build) nor a usable `_git_archival.txt`, and a frozen app is not a git checkout, so
+  `build_info.source_revision` should answer `RevisionSource.UNKNOWN` there (from reading the spec
+  and build_info.py; the binary was not built or run). Not a one-line fix: the stamp exists only
+  during a build, and the packaging test requires every datas source to exist, so it needs a
+  build-time datas entry. Decide with the owner.
 - Measuring is unshaped: `size()`, wrapping, cursor positions and fitted layouts use unshaped
   widths (a shaped line is never wider on a shipped face, so there is slack, never clipping).
   Measure shaped, with the pixel-width tests that prove it.
@@ -3047,6 +3116,30 @@ first:**
   module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
+- The loading screen's consent prompt (sub-plan 3, Task 9, `fonts/loading_screen.py`) names a
+  fetch-only face by its family, site, license id and license page only: the catalog has no
+  designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
+  not shown). Add them to the catalog schema if the prompt should say who made the face and what
+  its terms allow. (Sub-plan 3, Task 14: every entry now has `designer` and `description`; the
+  prompt showing them and a use-terms field remain.)
+- Catalog tool follow-ups (sub-plan 3, Task 14):
+  - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
+    hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
+    test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
+  - Every engine family must pin a `copyright` artifact (the owner, 2026-12-07; the prompt shows
+    the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
+    only `--fetch` derives it from the name table. Monogram's (`core/monogram/COPYRIGHT.txt`)
+    was added to the catalog by hand. Let a local add derive it the same way.
+  - The prompt showing the designer and the copyright holder (read from the `copyright`
+    artifact) is not built yet; `shown_to_players` stays false on the core copyright artifacts.
+  - Russo One's designer record (name ID 9) reads "Jovanny lemonad" (lowercase l; its copyright
+    line has "Lemonad"); the catalog takes the record as it is. An owner call whether to override.
+  - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
+    artifact whose origin stays a URL (fetched by the player). `nox -s font-sources` checks such
+    artifacts, but only a hand edit can make one.
+  - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
+    differs is refused, not given its own file.
+  - The core faces' license texts still live under `core/<family>/`; Task 16 moves them.
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 
