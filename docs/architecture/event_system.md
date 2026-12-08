@@ -80,7 +80,7 @@ flowchart TB
 |---|---|---|
 | `AUDIODEVICEADDED`, `AUDIODEVICEREMOVED` | `process_audio_event()` | `AudioEventManager` |
 | `CONTROLLER*` (axis, button, device, touchpad, sensor) | `process_controller_event()` | `ControllerEventManager` (see below) |
-| `JOY*` (axis, ball, hat, button, device) | `process_joystick_event()` | `JoystickEventManager` (see below) |
+| `JOY*` (axis, ball, hat, button, device) and `JOYBATTERYUPDATED` (a no-op; see SDL-only event types) | `process_joystick_event()` | `JoystickEventManager` (see below) |
 | `KEYDOWN`, `KEYUP` | `process_keyboard_event()` | `KeyboardEventManager` |
 | `MOUSEMOTION`, `MOUSEBUTTON*`, `MOUSEWHEEL` | `process_mouse_event()` | `MouseEventManager` |
 | `FINGERDOWN`, `FINGERMOTION`, `FINGERUP` (`MULTIGESTURE` is unhandled) | `process_touch_event()` | `TouchEventManager` |
@@ -1545,6 +1545,28 @@ signatures).
     ):
         ...
     ```
+
+### SDL-only event types
+
+pygame-ce 2.5.8 (SDL 2.32) names only the SDL events it wraps. Any other SDL event it passes
+through with its SDL number and no fields, and `pygame.event.event_name` answers `Unknown`. The
+engine names such a type itself, once, in `src/glitchygames/events/base.py`
+(`SDL_ONLY_EVENT_TYPE_NAMES`, with `event_type_name()` for logs, the unhandled-events table and
+recordings) and puts it in the group it belongs to.
+
+| Type | SDL number | Group | What the engine does |
+|---|---|---|---|
+| `JOYBATTERYUPDATED` (`SDL_JOYBATTERYUPDATED`: a joystick's battery changed) | `0x607` (1543) | `JOYSTICK_EVENTS` | Handled, a no-op: `process_joystick_event` returns before the device filter; no scene handler is called. The engine reads no battery level. |
+
+A real DualSense on macOS posts it twice as the pad is set up. It is recorded like any other
+device event (under its name), blocked at SDL during a replay (`REAL_INPUT_EVENT_TYPES`), and
+held for the live game while a playback scope runs (`PLAYBACK_HELD_EVENT_TYPES`). A newer
+pygame-ce that names it makes `test_every_type_the_engine_names_without_pygame_is_one_pygame_does_not_name`
+fail: delete the entry then. SDL types pygame-ce does name but the engine leaves unhandled are
+listed with their reasons in `tests/engine/test_game_engine.py`
+(`DELIBERATELY_IGNORED_EVENT_TYPES`), and
+`test_every_event_type_pygame_names_is_handled_or_deliberately_ignored` fails for any other
+named type without a route.
 
 ### JoystickEvents → JoystickEventStubs
 

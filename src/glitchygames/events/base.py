@@ -209,6 +209,37 @@ LEGACY_CUSTOM_EVENT_TYPES: Mapping[str, int] = MappingProxyType({
     'MENUEVENT': pygame.USEREVENT + 3,
 })
 
+# SDL event types pygame-ce 2.5.8 has no name for (``pygame.event.event_name`` answers 'Unknown'
+# and no ``pygame.<NAME>`` constant exists), named here by SDL's own numbers. pygame-ce passes
+# such a type through with its SDL number and no fields, so the engine must name it to route it:
+# without a name it was counted as unhandled and logged as "UNKNOWN (1543)". Add a type here
+# (and to the group it belongs to, below) once it is seen in a hand test; a newer pygame-ce that
+# names one makes ``test_every_type_the_engine_names_without_pygame_is_one_pygame_does_not_name``
+# fail, which is the signal to delete the entry. Numbers: SDL 2.32's SDL_events.h
+# (https://github.com/libsdl-org/SDL/blob/release-2.32.x/include/SDL2/SDL_events.h)
+#
+# SDL_JOYBATTERYUPDATED: a joystick's battery level or power state changed (``which``, ``level``
+# in SDL; pygame-ce passes neither). The engine reads no battery level, so it is a no-op that
+# counts as handled (``GameEngine.process_joystick_event``).
+JOYBATTERYUPDATED = 0x607
+SDL_ONLY_EVENT_TYPE_NAMES: Mapping[int, str] = MappingProxyType({
+    JOYBATTERYUPDATED: 'JOYBATTERYUPDATED',
+})
+
+
+def event_type_name(event_type: int) -> str:
+    """Name an event type: the engine's name for an SDL-only type, else pygame's.
+
+    Args:
+        event_type: The event type number.
+
+    Returns:
+        The name; pygame's own ('Unknown' for a type nothing names) otherwise.
+
+    """
+    return SDL_ONLY_EVENT_TYPE_NAMES.get(event_type) or pygame.event.event_name(event_type)
+
+
 AUDIO_EVENTS = supported_events(like='AUDIO.*?')
 APP_EVENTS = supported_events(like='APP.*?')
 CONTROLLER_EVENTS = supported_events(like='CONTROLLER.*?')
@@ -221,6 +252,9 @@ MOUSE_EVENTS = supported_events(like='MOUSE.*?')
 TEXT_EVENTS = supported_events(like='TEXT.*?')
 WINDOW_EVENTS = supported_events(like='WINDOW.*?')
 ALL_EVENTS = supported_events()
+# The SDL-only types join their groups after the groups are cut from pygame's names (they are in
+# no pygame name list, so ALL_EVENTS and GAME_EVENTS never held them)
+JOYSTICK_EVENTS.append(JOYBATTERYUPDATED)
 GAME_EVENTS = list(
     set(ALL_EVENTS)
     - set(AUDIO_EVENTS)
