@@ -560,6 +560,12 @@ header pins it by its file's SHA-256, so a replay draws exactly the recorded fac
 `--font-name` does not change it: that option picks the engine's default face, which only the
 pause and game-over screens draw with.
 
+The game's own font catalog is `brave_adventurer_core/fonts/catalog.toml` (no faces in it yet).
+The launcher, the classic edition and Papyrus are each in a package of their own, so each class
+an entry hands the engine (`TitleScene`, `BraveAdventurerSceneBase`) names that package in
+`FONT_CATALOG_PACKAGE` (`GAME_FONT_CATALOG_PACKAGE` in `brave_adventurer_core/fonts.py`): every
+entry and every replay reads the one catalog.
+
 ## State, score and saves
 
 | State | Where | Rule |

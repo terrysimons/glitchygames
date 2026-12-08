@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import enum
 import importlib.resources
+import importlib.util
 import logging
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
@@ -119,8 +120,18 @@ UNREADABLE_GAME_CATALOGS_SLOT: ContextSlot[set[str]] = ContextSlot(
 # The face id of pygame's own font, which draws when Vera, the fallback chain's last face, cannot
 # be used (glitchygames/fonts/fallback.py, rule 2d); a recording may name it as a fallback
 PYGAME_DEFAULT_FACE_ID: Final[str] = 'pygame-default'
+# The engine's own top-level package: a game in it (the engine's scenes) has no game catalog
+ENGINE_PACKAGE: Final[str] = __name__.partition('.')[0]
 # How many hex digits of a SHA-256 a message shows
 SHORT_SHA256_DIGITS: Final[int] = 16
+
+
+class GameFontCatalogError(ValueError):
+    """A game's ``FONT_CATALOG_PACKAGE`` names a package whose font catalog cannot be read.
+
+    Raised at start (``declared_font_ids``): the package cannot be imported, holds no
+    ``fonts/catalog.toml``, or is the engine's own (whose catalog is never a game's).
+    """
 
 
 class MissingFontsPolicy(enum.StrEnum):
@@ -893,8 +904,31 @@ def game_font_package(*, game_class: type[Scene]) -> str | None:
     # Imported here: the replay package imports the fonts package
     from glitchygames.replay.tools.identity import game_package
 
-    package = game_package(game=game_class)
-    return None if package == __name__.partition('.')[0] else package
+    named = game_class.FONT_CATALOG_PACKAGE
+    package = game_package(game=game_class) if named is None else named
+    return None if package == ENGINE_PACKAGE else package
+
+
+def _check_named_catalog_package(*, game_class: type[Scene]) -> None:
+    """Refuse a ``FONT_CATALOG_PACKAGE`` whose catalog cannot be read, naming the class.
+
+    Raises:
+        GameFontCatalogError: The package is the engine's, cannot be imported, or has no
+            ``fonts/catalog.toml``.
+    """
+    named = game_class.FONT_CATALOG_PACKAGE
+    if named is None:
+        return
+    where = f'{game_class.__name__}.FONT_CATALOG_PACKAGE names {named!r}'
+    if named == ENGINE_PACKAGE:
+        message = f"{where}: the engine's own package, whose catalog is never a game's"
+        raise GameFontCatalogError(message)
+    if importlib.util.find_spec(named) is None:
+        message = f'{where}: no such package can be imported, so no {GAME_FONT_CATALOG} is read'
+        raise GameFontCatalogError(message)
+    if game_catalog(game_package=named) is None:
+        message = f'{where}: that package has no {GAME_FONT_CATALOG}'
+        raise GameFontCatalogError(message)
 
 
 def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) -> tuple[str, ...]:
@@ -914,7 +948,11 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
     Raises:
         UnknownFontError: An id in ``FONTS`` or ``SCREEN_FONT`` is in neither the game's catalog
             nor the engine's; the message names the class and the attribute.
+
+    A ``FONT_CATALOG_PACKAGE`` whose catalog cannot be read is refused first, with
+    ``GameFontCatalogError`` (``_check_named_catalog_package``).
     """
+    _check_named_catalog_package(game_class=game_class)
     game_package_name = game_font_package(game_class=game_class)
     named = [('FONTS', font_id.lower()) for font_id in game_class.FONTS]
     if game_class.SCREEN_FONT is not None:
@@ -935,6 +973,7 @@ def declared_font_ids(*, game_class: type[Scene], font_name_option: str | None) 
 
 
 __all__ = [
+    'ENGINE_PACKAGE',
     'GAME_FONT_CATALOG',
     'PINNED_FONTS_SLOT',
     'PYGAME_DEFAULT_FACE_ID',
@@ -942,6 +981,7 @@ __all__ = [
     'FontRecord',
     'FontRequest',
     'FontResolution',
+    'GameFontCatalogError',
     'MissingFontsPolicy',
     'PinnedFontProblem',
     'PinnedFontRefusal',

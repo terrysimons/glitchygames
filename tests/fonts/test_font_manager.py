@@ -1786,6 +1786,15 @@ class TestGamePackageScope:
         assert font_path.name == 'VeraBd.ttf'
         assert font_path.parent.parent.name == STAND_IN_GAME_PACKAGE
 
+    def test_a_game_naming_its_catalog_package_is_scoped_to_that_package(self):
+        """``Scene.FONT_CATALOG_PACKAGE``: lookups use the named package, not the class's own."""
+        game_class = game_naming_screen_font(None)
+        game_class.FONT_CATALOG_PACKAGE = 'some_catalog_package'
+        with EngineContext(name='named-catalog-package').active():
+            run_engine_of(game=game_class)
+
+            assert current_game_package() == 'some_catalog_package'
+
     def test_a_game_in_the_engines_own_package_has_no_game_catalog(self):
         """The engine's catalog is never loaded a second time as a game's."""
         with EngineContext(name='engine-game').active():

@@ -883,6 +883,11 @@ recordings, credits) runs in a real game.
   it to the pause screen's message (`ui/message_screen.py`) and the game-over screen's lines
   (`CenteredLineSprite`); a pixel face's size is rounded down to its grid. Brave names its face
   with the switch to its own downloaded face (below), so its recordings are rebaselined once.
+- A game names the package holding its font catalog once: `Scene.FONT_CATALOG_PACKAGE` (None,
+  the default, is the handed class's top-level package, so every other game is unchanged; a named
+  package that cannot be imported, has no catalog or is the engine's is refused at start). Brave
+  names `brave_adventurer_core`, so its launcher, both editions and their replays read one
+  catalog (the owner, 2026-12-07).
 - Recordings: Brave's goldens, demos and AI-behaviour capture are rebaselined from their
   committed paths as a reviewed step (inputs and frame times kept), staged for the owner.
 - Tests: Brave's title, HUD, pause and game-over text read from the screen in its face; a game

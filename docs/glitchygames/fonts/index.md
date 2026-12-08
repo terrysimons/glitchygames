@@ -263,6 +263,23 @@ or an `https` URL (fetched into `<font cache>/fonts/<id>/artifacts/` and verifie
 license text and copyright; CC-BY-4.0: license text and attribution; CC0-1.0: the text); an
 artifact with `shown_to_players` is reachable through `font_credits` in `fonts/credits.py`.
 
+The catalog is read from the top-level package of the scene class the engine is given. A game
+spread over several packages (Brave Adventurer: a launcher, two editions and a shared core, each
+its own package) names the package holding its catalog once, on each class an entry hands the
+engine, so every entry and every replay reads the same file:
+
+```python
+class MyGameScene(Scene):
+    FONT_CATALOG_PACKAGE = 'my_game_core'
+```
+
+`None`, the default, keeps the class's own top-level package, so a game in one package needs
+nothing. The named package is checked at start (`resolver.declared_font_ids`): one that cannot be
+imported, that holds no `fonts/catalog.toml`, or that is the engine's own (its catalog is never a
+game's) stops the start with `GameFontCatalogError`, naming the class and the package. The
+package is also what scopes the game's resolved fonts and font cache keys, so two games keep
+apart as long as each names its own.
+
 The game is the one the running engine was given (`GameEngine(game=...)`), so a font made in a
 scene's `setup()`, or drawn while the engine's pause or game-over screen is up, still comes from
 the game's catalog. A name is looked up in the game's catalog first, then in the engine's. If a

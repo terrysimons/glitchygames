@@ -1,0 +1,4 @@
+# Brave Adventurer's own font catalog: the faces only this game uses, beside the engine's catalog.
+# Every Brave entry (the launcher, both editions, their replays) reads it: their scene classes
+# name this package (Scene.FONT_CATALOG_PACKAGE, brave_adventurer_core/fonts.py).
+# scripts/font_catalog.py --catalog writes this file; edit through that tool.

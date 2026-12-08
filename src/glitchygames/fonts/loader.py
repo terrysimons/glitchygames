@@ -91,6 +91,7 @@ from glitchygames.fonts.resolver import (
     FontRequest,
     MissingFontsPolicy,
     declared_font_ids,
+    game_font_package,
     missing_fonts,
 )
 
@@ -288,13 +289,8 @@ def plan_declared_fonts(*, game_class: type[Scene], font_name_option: str | None
     Returns:
         FontPlan: The declared ids, the game's package and what is missing.
     """
-    # Imported here, as resolver.declared_font_ids does: the replay package imports the fonts
-    from glitchygames.fonts.font_manager import ENGINE_PACKAGE
-    from glitchygames.replay.tools.identity import game_package
-
-    package = game_package(game=game_class)
-    package_name = None if package == ENGINE_PACKAGE else package
     font_ids = declared_font_ids(game_class=game_class, font_name_option=font_name_option)
+    package_name = game_font_package(game_class=game_class)
     return FontPlan(
         font_ids=font_ids,
         game_package=package_name,

@@ -19,6 +19,10 @@ if TYPE_CHECKING:
 
 # The engine catalog's id of the game's face (an engine core face)
 GAME_FONT_ID: Final = 'press-start-2p-regular'
+# The package holding the game's own font catalog (fonts/catalog.toml beside this module): every
+# entry's scene class names it (Scene.FONT_CATALOG_PACKAGE), as the launcher, the classic edition
+# and Papyrus are each in a package of their own
+GAME_FONT_CATALOG_PACKAGE: Final = __name__.partition('.')[0]
 
 
 def game_font(*, size: int) -> TextFont:

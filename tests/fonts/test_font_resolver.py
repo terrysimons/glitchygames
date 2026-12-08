@@ -39,11 +39,13 @@ from glitchygames.fonts.resolver import (
     GAME_FONT_CATALOG,
     FontRecord,
     FontRequest,
+    GameFontCatalogError,
     PinnedFontProblem,
     catalog_faces,
     declared_font_ids,
     face_request,
     game_catalog,
+    game_font_package,
     missing_fonts,
     pin_fonts,
     pinned_font_refusal,
@@ -1049,6 +1051,70 @@ def test_declared_font_ids_knows_the_games_own_catalog(game_package: str):
     """An id only the game's catalog holds is known, and a catalog-id option from it is added."""
     game_class = _scene_class(module=f'{game_package}.scene', fonts=('vera',))
     assert declared_font_ids(game_class=game_class, font_name_option='vera') == ('vera',)
+
+
+# --- where a game's catalog lives (Scene.FONT_CATALOG_PACKAGE, the owner, 2026-12-07)
+
+
+def test_a_game_naming_no_catalog_package_reads_its_own_top_level_package(game_package: str):
+    """None, the default: the handed class's top-level package, as before the setting."""
+    game_class = _scene_class(module=f'{game_package}.scene')
+
+    assert game_class.FONT_CATALOG_PACKAGE is None
+    assert game_font_package(game_class=game_class) == game_package
+
+
+def test_a_game_in_the_engines_package_naming_none_has_no_game_catalog():
+    """The engine's own scenes have no game catalog, as before the setting."""
+    assert game_font_package(game_class=_scene_class(module='glitchygames.scenes.scene')) is None
+
+
+def test_a_named_catalog_package_is_read_whatever_package_the_class_is_in(game_package: str):
+    """A game spread over packages names the one holding its catalog: every entry reads it."""
+    launcher = _scene_class(module='some_launcher_package.title')
+    launcher.FONT_CATALOG_PACKAGE = game_package
+    edition = _scene_class(module='some_edition_package.game')
+    edition.FONT_CATALOG_PACKAGE = game_package
+
+    assert game_font_package(game_class=launcher) == game_package
+    assert game_font_package(game_class=edition) == game_package
+    # Its catalog is the one declared fonts are checked against
+    launcher.FONTS = ('vera',)
+    assert declared_font_ids(game_class=launcher, font_name_option=None) == ('vera',)
+
+
+def test_a_named_package_that_cannot_be_imported_is_refused_naming_the_class():
+    """A misspelled package stops the start, naming the attribute and what was looked for."""
+    game_class = _scene_class(module='some_launcher_package.title')
+    game_class.FONT_CATALOG_PACKAGE = 'no_such_package_anywhere'
+
+    with pytest.raises(
+        GameFontCatalogError,
+        match=(
+            r"StandInScene\.FONT_CATALOG_PACKAGE names 'no_such_package_anywhere'"
+            r'.*fonts/catalog\.toml'
+        ),
+    ):
+        declared_font_ids(game_class=game_class, font_name_option=None)
+
+
+def test_a_named_package_without_a_catalog_is_refused(game_package: str, tmp_path: Path):
+    """Planted defect: the package exists but holds no fonts/catalog.toml."""
+    (tmp_path / game_package / 'fonts' / 'catalog.toml').unlink()
+    game_class = _scene_class(module='some_launcher_package.title')
+    game_class.FONT_CATALOG_PACKAGE = game_package
+
+    with pytest.raises(GameFontCatalogError, match=rf'{game_package}.*no fonts/catalog\.toml'):
+        declared_font_ids(game_class=game_class, font_name_option=None)
+
+
+def test_naming_the_engines_own_package_is_refused():
+    """The engine's catalog is never read a second time as a game's."""
+    game_class = _scene_class(module='some_launcher_package.title')
+    game_class.FONT_CATALOG_PACKAGE = 'glitchygames'
+
+    with pytest.raises(GameFontCatalogError, match=r"'glitchygames'.*the engine's own"):
+        declared_font_ids(game_class=game_class, font_name_option=None)
 
 
 def test_a_scene_declares_no_fonts_by_default():

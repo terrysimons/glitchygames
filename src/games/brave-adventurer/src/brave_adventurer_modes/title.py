@@ -32,7 +32,7 @@ import pygame
 from brave_adventurer.game import BraveAdventurerScene
 from brave_adventurer_core.constants import HUD_SHADOW_COLOR, HUD_TEXT_COLOR, SKY_COLOR
 from brave_adventurer_core.drawing import draw_pyramids, draw_sky
-from brave_adventurer_core.fonts import GAME_FONT_ID, game_font
+from brave_adventurer_core.fonts import GAME_FONT_CATALOG_PACKAGE, GAME_FONT_ID, game_font
 from brave_adventurer_core.sounds import EFFECTS
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.fonts.font_manager import render_line
@@ -248,6 +248,7 @@ class TitleScene(Scene):
     SOUNDS = tuple(EFFECTS.values())
     # The face every line here is drawn in, made ready before the launcher starts (Scene.FONTS)
     FONTS = (GAME_FONT_ID,)
+    FONT_CATALOG_PACKAGE = GAME_FONT_CATALOG_PACKAGE
 
     def __init__(
         self: Self,

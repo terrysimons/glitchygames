@@ -35,7 +35,12 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.checks import required
 from glitchygames.engine_context import ContextSlot, current_context
 from glitchygames.fonts.fallback import fallback_for_name, pygame_default_font_path
-from glitchygames.fonts.resolver import CorruptBundledFontError, catalog_faces, resolve_font
+from glitchygames.fonts.resolver import (
+    CorruptBundledFontError,
+    catalog_faces,
+    game_font_package,
+    resolve_font,
+)
 from glitchygames.fonts.shaping import (
     SHAPING_SCRIPT_TEXT,
     ShapedLine,
@@ -425,8 +430,6 @@ def _font_options() -> dict[str, Any]:
 # The catalog id of the font drawn when a named font cannot load
 FALLBACK_FONT_ID = 'vera'
 
-# The engine's own top-level package: a game in it (the engine's scenes) has no game catalog
-ENGINE_PACKAGE = __name__.partition('.')[0]
 
 # The font files names resolved to, per engine context: (name in lower case, game package) to the
 # verified path (or the file drawn in its place when it failed: bundled_font_path), or None for a
@@ -446,18 +449,16 @@ def current_game_package() -> str | None:
     engine's own scenes (pause, game over, dialogs) are in package ``glitchygames``. The imports
     are made here because the engine and replay packages import this module.
 
+    The package is ``resolver.game_font_package``'s: the class's ``FONT_CATALOG_PACKAGE`` when
+    it names one, else the class's own top-level package.
+
     Returns:
         The package name, or None when the context has no engine (or its engine no game), or
         the game is in the engine's own package (the engine's catalog is never a game's).
 
     """
-    from glitchygames.replay.tools.identity import game_package
-
     game = current_game_class()
-    if game is None:
-        return None
-    package = game_package(game=game)
-    return None if package == ENGINE_PACKAGE else package
+    return None if game is None else game_font_package(game_class=game)
 
 
 def current_game_class() -> type[Scene] | None:

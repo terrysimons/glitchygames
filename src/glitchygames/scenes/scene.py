@@ -3334,6 +3334,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
     # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
     SCREEN_FONT: ClassVar[str | None] = None
+    # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
+    # hands GameEngine. None, the default, is that class's own top-level package (a game in one
+    # package needs nothing). A game spread over packages (a launcher, editions, shared core)
+    # names the one holding its catalog on each class an entry hands the engine, so every entry
+    # and replay reads the same catalog. A package that cannot be imported, has no catalog, or is
+    # the engine's is refused at start (glitchygames/fonts/resolver.py game_font_package)
+    FONT_CATALOG_PACKAGE: ClassVar[str | None] = None
 
     def __init__(
         self: Self,

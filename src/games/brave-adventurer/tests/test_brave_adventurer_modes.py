@@ -42,6 +42,7 @@ from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import engine_catalog
 from glitchygames.fonts.font_manager import render_line
+from glitchygames.fonts.resolver import declared_font_ids, game_catalog, game_font_package
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
@@ -355,6 +356,20 @@ class TestTheTitleScreen:
             assert 'code' in GAME_CHOICES[0].description
             assert 'Egyptian' in GAME_CHOICES[1].description
             assert 'sprite-sheet' in GAME_CHOICES[1].description
+
+    @pytest.mark.parametrize(
+        'entry_class', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
+    )
+    def test_every_entry_reads_the_one_catalog_in_brave_adventurer_core(self, entry_class):
+        """The launcher, classic and Papyrus (so their replays) name the same catalog package."""
+        assert entry_class.FONT_CATALOG_PACKAGE == 'brave_adventurer_core'
+        assert game_font_package(game_class=entry_class) == 'brave_adventurer_core'
+        catalog = game_catalog(game_package='brave_adventurer_core')
+        assert catalog is not None
+        # Every declared face is checked against it at start, without a refusal
+        assert 'press-start-2p-regular' in declared_font_ids(
+            game_class=entry_class, font_name_option=None
+        )
 
     def test_the_title_screen_declares_press_start_2p(self):
         """The launcher's first scene declares the face, so its loading screen fetches it."""
