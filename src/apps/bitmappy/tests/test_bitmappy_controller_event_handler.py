@@ -1116,7 +1116,8 @@ class TestTheFirstPressActsWhetherAOrStart:
             manager = scene.multi_controller_manager
             pad_color = manager.CONTROLLER_COLORS[0]
             assert manager.controllers[instance_id].color == pad_color
-            assert manager.next_color_index == 1
+            # The first free color, given once
+            assert [info.color for info in manager.controllers.values()] == [pad_color]
             editor.settle()
             assert pad_color in editor.film_strip_indicator_row_colors(
                 animation=first_animation, frame=0
@@ -1141,7 +1142,8 @@ class TestTheFirstPressActsWhetherAOrStart:
             assert selection.is_active()
             assert selection.get_selection() == (next(iter(scene.film_strips)), 0)
             assert scene.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
-            assert scene.multi_controller_manager.next_color_index == 1
+            manager = scene.multi_controller_manager
+            assert manager.controllers[pad.instance_id].color == manager.CONTROLLER_COLORS[0]
 
     @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
     def test_a_first_press_of_start_activates_and_colors_the_pad(self, arrival):
@@ -1154,7 +1156,9 @@ class TestTheFirstPressActsWhetherAOrStart:
             manager = scene.multi_controller_manager
             assert scene.controller_selections[0].is_active()
             assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[0]
-            assert manager.next_color_index == 1
+            assert [info.color for info in manager.controllers.values()] == [
+                manager.CONTROLLER_COLORS[0]
+            ]
 
     @pytest.mark.parametrize('arrival', ['present_at_the_start', 'plugged_in_mid_session'])
     @pytest.mark.parametrize(
@@ -1183,7 +1187,7 @@ class TestTheFirstPressActsWhetherAOrStart:
             assert scene.controller_selections[0].instance_id == instance_id
             assert scene.controller_selections[0].is_active()
             assert manager.controllers[instance_id].color == manager.CONTROLLER_COLORS[color_index]
-            assert manager.next_color_index == 1
+            assert len(manager.controllers) == 1
             _assert_every_selection_has_a_mode(editor)
 
 
@@ -1235,7 +1239,6 @@ class TestStartStepsAPadsColor:
                 self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_A)
 
             assert self._color_of(editor, instance_id=pad.instance_id) == colors[0]
-            assert editor.scene.multi_controller_manager.next_color_index == 1
 
     def test_a_pad_that_started_by_a_is_stepped_by_a_later_start(self):
         pad = HOT_PLUG_PADS[0]
@@ -1327,6 +1330,54 @@ class TestStartStepsAPadsColor:
             assert self._color_of(editor, instance_id=pad.instance_id) == colored
             self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
             assert self._color_of(editor, instance_id=pad.instance_id) != colored
+
+    def test_a_pad_plugged_back_in_alone_takes_red_again(self):
+        """No pad holds Red, so a pad back in under a new instance id takes Red, not Green.
+
+        The owner, 2026-12-07, on a real DualSense: "Unplug/replug turned me from red into green".
+        """
+        pad = HOT_PLUG_PADS[0]
+        pad_again = dataclasses.replace(pad, device_index=1, instance_id=55)
+        with running_editor_with_devices(descriptors=[pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            self._press(editor, pad=pad, button=pygame.CONTROLLER_BUTTON_START)
+            assert self._color_of(editor, instance_id=pad.instance_id) == colors[0]
+            editor.unplug(instance_id=pad.instance_id)
+            editor.run_frame()
+            editor.plug_in_new_device(descriptor=pad_again)
+            editor.run_frame()
+
+            self._press(editor, pad=pad_again, button=pygame.CONTROLLER_BUTTON_A)
+
+            assert self._color_of(editor, instance_id=pad_again.instance_id) == colors[0]
+
+    @pytest.mark.parametrize(
+        'first_button',
+        [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START],
+        ids=['a_first', 'start_first'],
+    )
+    def test_a_new_pad_takes_the_first_color_no_pad_holds(self, first_button):
+        """Red and Green held, Red leaves: a new pad takes Red, the first free color.
+
+        The owner, 2026-12-07: a pad's first color is the first color no present pad holds,
+        not the next in a count of activations (which gave Blue here).
+        """
+        red_pad, green_pad = HOT_PLUG_PADS[0], HOT_PLUG_PADS[1]
+        new_pad = dataclasses.replace(HOT_PLUG_PADS[2], instance_id=77)
+        with running_editor_with_devices(descriptors=[red_pad, green_pad]) as editor:
+            colors = editor.scene.multi_controller_manager.CONTROLLER_COLORS
+            self._press(editor, pad=red_pad, button=pygame.CONTROLLER_BUTTON_START)
+            self._press(editor, pad=green_pad, button=pygame.CONTROLLER_BUTTON_START)
+            assert self._color_of(editor, instance_id=green_pad.instance_id) == colors[1]
+            editor.unplug(instance_id=red_pad.instance_id)
+            editor.run_frame()
+            editor.plug_in_new_device(descriptor=new_pad)
+            editor.run_frame()
+
+            self._press(editor, pad=new_pad, button=first_button)
+
+            assert self._color_of(editor, instance_id=new_pad.instance_id) == colors[0]
+            assert self._color_of(editor, instance_id=green_pad.instance_id) == colors[1]
 
 
 @runs_the_editor_on_devices

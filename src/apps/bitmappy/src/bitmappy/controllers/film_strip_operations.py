@@ -166,7 +166,7 @@ class FilmStripOperations:
         controller_selection = self.handler.editor.controller_selections[controller_id]
         controller_selection.activate()
 
-        # Assign color based on activation order using singleton
+        # The first free color (the singleton manager's assign_color_to_controller)
         from .manager import MultiControllerManager
 
         manager = MultiControllerManager.get_instance()

@@ -96,7 +96,6 @@ class MultiControllerManager:
         self.assigned_controllers: dict[int, int] = {}  # instance_id -> controller_id
         # Devices present that take no slot and were logged as such (logged once while present)
         self.devices_without_a_slot: set[int] = set()
-        self.next_color_index = 0  # Track color assignment order
         self._initialized = True
 
         LOG.debug('MultiControllerManager singleton initialized')
@@ -245,10 +244,13 @@ class MultiControllerManager:
     def assign_color_to_controller(self, controller_id: int) -> None:
         """Give the controller in this slot its color, or move it to the next free one.
 
-        A controller still gray (``NO_COLOR_YET``) takes the next color in activation order. One
-        that has a color moves to the next color after its own, wrapping after the last. Either
-        way a color another controller holds is skipped; if every other color is held, a colored
-        controller keeps its own.
+        A controller still gray (``NO_COLOR_YET``) takes the first color no other controller
+        holds, in palette order (Red, Green, Blue, Yellow): what it gets depends only on the
+        controllers present, never on how many were colored before (an activation counter gave a
+        pad plugged back in alone Green, though no pad held Red). One that has a color moves to
+        the next color after its own, wrapping after the last. Either way a color another
+        controller holds is skipped; if every other color is held, a colored controller keeps
+        its own.
 
         Args:
             controller_id: The slot.
@@ -264,7 +266,7 @@ class MultiControllerManager:
             }
             is_first_color = info.color == NO_COLOR_YET
             if is_first_color:
-                first_candidate = self.next_color_index % len(palette)
+                first_candidate = 0
             else:
                 # A color outside the palette steps to the first one
                 own_position = palette.index(info.color) if info.color in palette else -1
@@ -277,13 +279,10 @@ class MultiControllerManager:
                     'Controller %s: color %s -> %s', controller_id, info.color, palette[candidate]
                 )
                 info.color = palette[candidate]
-                if is_first_color:
-                    self.next_color_index += 1
                 return
             # Only a gray controller gets here (a colored one's own color is always free to it):
-            # every color is held (more controllers than colors), so share the next one
+            # every color is held (more controllers than colors), so share the first one
             info.color = palette[first_candidate]
-            self.next_color_index += 1
             return
         LOG.debug(
             'Controller %s not found; controller_ids are %s',

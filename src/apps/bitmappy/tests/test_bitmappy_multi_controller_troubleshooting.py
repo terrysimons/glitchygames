@@ -68,7 +68,7 @@ class TestDuplicateMethodIssue:
 
         # Color should be assigned
         assert new_manager.controllers[0].color == (255, 0, 0)  # Red
-        assert new_manager.next_color_index == 1
+        assert new_manager is self.manager
 
 
 class TestButtonMappingIssues:
@@ -203,10 +203,9 @@ class TestControllerActivationFlow:
         # Verify activation and color assignment
         assert controller_selection.is_active()
         assert self.manager.controllers[0].color == (255, 0, 0)  # Red
-        assert self.manager.next_color_index == 1
 
     def test_multiple_controller_activation_order(self):
-        """Test activation order for multiple controllers."""
+        """Each controller colored takes the first color no other holds."""
         # Add multiple controllers
         for i in range(3):
             self.manager.controllers[i] = ControllerInfo(
@@ -227,7 +226,8 @@ class TestControllerActivationFlow:
         for i, controller_id in enumerate(activation_order):
             self.manager.assign_color_to_controller(controller_id)
             assert self.manager.controllers[controller_id].color == expected_colors[i]
-            assert self.manager.next_color_index == i + 1
+            held = {info.color for info in self.manager.controllers.values()}
+            assert held - {(128, 128, 128)} == set(expected_colors[: i + 1])
 
 
 class TestDebugOutputCleanup:

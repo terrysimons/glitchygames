@@ -4,12 +4,12 @@ This document provides a comprehensive guide to all controller controls and feat
 
 ## 🎮 **Multi-Controller System Overview**
 
-The Bitmappy tool supports up to **4 simultaneous controllers** with independent navigation, editing, and visual distinction. Each controller is assigned a color in activation order (`MultiControllerManager.CONTROLLER_COLORS` in `src/apps/bitmappy/src/bitmappy/controllers/manager.py`):
+The Bitmappy tool supports up to **4 simultaneous controllers** with independent navigation, editing, and visual distinction. Each controller is given the first free color, in this order (`MultiControllerManager.CONTROLLER_COLORS` in `src/apps/bitmappy/src/bitmappy/controllers/manager.py`): the first color no other controller holds, so a controller alone is always Red, and one plugged back in takes the color it left free:
 
-- **1st activation**: Red (255, 0, 0)
-- **2nd activation**: Green (0, 255, 0)
-- **3rd activation**: Blue (0, 0, 255)
-- **4th activation**: Yellow (255, 255, 0)
+- **Red** (255, 0, 0)
+- **Green** (0, 255, 0)
+- **Blue** (0, 0, 255)
+- **Yellow** (255, 255, 0)
 
 ### **Which Devices Bitmappy Uses**
 - **Mapped game controllers only**: Bitmappy uses a pad that SDL maps as a game controller (its
@@ -31,8 +31,8 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 - **Your first press acts, A or Start**: the first A selects your frame at once; Start activates
   your controller. Whichever comes first gives your controller its color and its film strip
   indicator; either order works (A then Start, or Start then A)
-- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller; it takes the next color if it has none yet
-- **Colors**: The first A or Start gives your controller the next color in order (Red, Green, Blue, Yellow). Each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow), so pressing Start again re-colors it; if every other color is held, it keeps its own. A never re-colors
+- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller; it takes the first free color if it has none yet
+- **Colors**: The first A or Start gives your controller the first free color (the first of Red, Green, Blue, Yellow that no other controller holds: Red and Green held, Red unplugged, a new controller takes Red). Each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow), so pressing Start again re-colors it; if every other color is held, it keeps its own. A never re-colors
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation
 
 ## 🔄 **Mode Switching System**
@@ -252,11 +252,11 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **D-Pad**: Navigation/Movement
 - **Shoulders**: Advanced navigation/Painting
 
-### **Controller Colors** (in activation order)
-- **1st**: Red
-- **2nd**: Green
-- **3rd**: Blue
-- **4th**: Yellow
+### **Controller Colors** (the first free color, in this order)
+- Red
+- Green
+- Blue
+- Yellow
 
 ## 🔧 **Technical Details**
 
