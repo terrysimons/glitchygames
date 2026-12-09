@@ -1363,9 +1363,13 @@ ENGINE_CREDITS_LINES = [
         ' (https://github.com/googlefonts/atkinson-hyperlegible-next)'
     ),
     'Lexend (lexend-regular, OFL-1.1), designed by Bonnie Shaver-Troup, Thomas Jockin',
-    # Each core face's line is its file's own name-table line (COPYRIGHT.txt), as the catalog
-    # tool pinned it; Lexend's names no Reserved Font Name (its OFL.txt's header does)
-    '    Copyright 2019 The Lexend Project Authors (https://github.com/googlefonts/lexend)',
+    # A Reserved Font Name face's line is its license header's, which names the reserved name
+    # (the catalog tool's rule: the owner, 2026-12-08); each other core face's is its file's own
+    # name-table line (COPYRIGHT.txt)
+    (
+        '    Copyright 2018 The Lexend Project Authors (https://github.com/googlefonts/lexend),'
+        ' with Reserved Font Name \u201cRevReading Lexend\u201d.'
+    ),
     (
         'JetBrains Mono (jetbrains-mono-regular, OFL-1.1), designed by Philipp Nurullin,'
         ' Konstantin Bulenkov'
@@ -1390,7 +1394,7 @@ ENGINE_CREDITS_LINES = [
     'Press Start 2P (press-start-2p-regular, OFL-1.1), designed by CodeMan38',
     (
         '    Copyright 2012 The Press Start 2P Project Authors (cody@zone38.net), with'
-        ' Reserved Font Name "Press Start 2P"'
+        ' Reserved Font Name "Press Start 2P".'
     ),
     'Monogram (monogram-regular, CC0-1.0), designed by Vinicius Menezio',
     '    Copyright Vinicius Menezio 2024',
@@ -1408,7 +1412,7 @@ ENGINE_CREDITS_LINES = [
     'Orbitron (orbitron-regular, OFL-1.1), designed by Matt McInerney',
     (
         '    Copyright 2018 The Orbitron Project Authors'
-        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron".'
+        ' (https://github.com/theleagueof/orbitron), with Reserved Font Name: "Orbitron"'
     ),
     'Noto Sans Arabic (noto-sans-arabic-regular, OFL-1.1), designed by Monotype Design Team',
     '    Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic)',
