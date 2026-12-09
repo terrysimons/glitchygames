@@ -32,6 +32,16 @@ Text in a shaping script (Arabic, Devanagari, Thai; Hebrew for direction) is dra
 render_label, the text box), never by their own render. Lines are cut into direction runs
 (`shaping.line_runs`; its docstring states the rule); full bidi is sub-plan 6.
 
+Only Vera ships in the package, the binaries and the browser bundles (the probe's two small files
+beside it); every other face is a catalog entry with a remote source, downloaded on first use.
+Only `fonts/fetch.py` opens a connection for fonts; a game declares what it draws with in
+`Scene.FONTS` (catalog ids; never fetch mid-game), names the package holding its catalog with
+`Scene.FONT_CATALOG_PACKAGE` and the font its engine screens use with `Scene.SCREEN_FONT`; fetched
+bytes are written under `font_cache_root` only, never a path into the package. Whether a start
+gets a download session is `downloads.reason_there_is_no_session`, the one decision (it imports
+no httpx2). The test harness sets `GLITCHYGAMES_FONT_DOWNLOADS=never` and warms
+`front_end_capabilities`, so no test downloads or probes at its first font.
+
 A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the loading screen
 (`fonts/loader.py`, its docstring is the contract) before the game is built; one still missing
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A

@@ -2,13 +2,12 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status: in progress 2026-12-06; the owner's decisions are written in below.** Task 1 was done on
-branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; Tasks 2 to 8 are done
-there. Execution order from here: 9, 10, 11, 12, 13, 14, 18, 19, 16, 17, 15 (Task 19, the owner, 2026-12-07: Brave Adventurer draws its text, the engine's pause and game-over screens included, in Tiny5, a face only its own catalog holds, downloaded through the engine, so a shipped game exercises the download path; its goldens and demos are rebaselined as a reviewed step). Written to the owner's plan
+**Status: done 2026-12-08 (Tasks 1 to 19; the owner's open calls are listed in `docs/glitchygames/fonts/index.md`, "Open questions").** Task 1 was done on
+branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; the rest on that branch. Execution order was 9, 10, 11, 12, 13, 14, 18, 19, 16, 17, 15 (Task 19, the owner, 2026-12-07: Brave Adventurer draws its text, the engine's pause and game-over screens included, in Tiny5, a face only its own catalog holds, downloaded through the engine, so a shipped game exercises the download path; its goldens and demos are rebaselined as a reviewed step). Written to the owner's plan
 rules: decisions, reasoning, files, interfaces and tests named as behaviors, no complete code.
 
 **Goal:** A live game gets the catalog fonts it declares (`FONTS`) that are not on disk yet,
-downloaded from Fontsource or a GitHub release (a plain asset or a file inside a release zip),
+downloaded from the font's own repository at a commit (`url`), a GitHub release (a plain asset or a file inside a release zip) or, for a game's own face, Fontsource,
 checked against the pinned SHA-256 and written to the font cache, together with everything each
 font's license requires (license text, notices, credits). The downloads happen behind the wrapper
 game's loading screen (its core is in this plan), on the desktop and in the browser alike,
@@ -140,7 +139,7 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    designer the people the font's own designer record (name table nameID 9) names, else its README, never the copyright holder (the owner, 2026-12-07), the description reviewed by hand). No sample of the face is
    drawn (it cannot be before the download).
 
-## Rulings (the designer's, written into the master plan by Task 15)
+## Rulings (the designer's; in the master plan since Task 15)
 
 - **HTTP client: httpx2**, already an engine dependency (`ai/local_service.py` uses it), so no
   new package or license review. `AsyncClient` follows GitHub's release redirects; every URL and

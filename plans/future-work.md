@@ -2901,9 +2901,19 @@ not). Found while bringing `tests/effects` under ty (plans/2026-11-26-ty-checks-
 
 Master plan: plans/2026-12-05-font-library.md (the engine's catalog, cache, fetcher, shaping,
 script packs, builds and loading screen). Sub-plan 1 (catalog, cache and bundled core) was done
-2026-12-05, and so was sub-plan 2 (front-end capabilities and rendering by script). **To do:**
-sub-plans 3 to 8, in the master's order: the fetcher and cache tools, builds, script packs
-(Japanese first), right-to-left, our mirror (the entry below) and the loading screen.
+2026-12-05, so was sub-plan 2 (front-end capabilities and rendering by script), and sub-plan 3
+(the fetcher, the loader and the cache tools; only Vera ships, the browser downloads too) on
+2026-12-08. **To do:** sub-plans 4 to 8, in the master's order: builds, script packs (Japanese
+first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-to-left, our
+mirror (the entry below) and the loading screen's vignettes.
+
+**Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
+questions"): Lexend's credit line (the name-table copyright lacks the Reserved Font Name
+sentence); the named exception that gives five faces (Noto Sans, Noto Sans Mono, JetBrains Mono)
+a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
+second, browser-readable sources for Bungee and Monogram; where the download prompt shows each
+license's address; opening input devices before the font step (below); a timeout for the browser
+flush (below).
 
 **To do (found in sub-plan 3's Task 13):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
@@ -2991,7 +3001,8 @@ first:**
   tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
   its loader did not plan.
 - A credits or about screen in the wrapper that shows players the font credits their license
-  requires (`font_credits`, sub-plan 3); until then the `font-credits` tool lists them.
+  requires (`font_credits`, sub-plan 3): the artifacts with `shown_to_players` set are listed by
+  the `font-credits` tool only until then.
 - Direction runs (the owner, 2026-12-06) differ from full bidi where sub-plan 6 takes over: a
   number right after an Arabic word in a left-to-right line stays after it ("Hi سلام 12"; full
   bidi puts 12 to the word's left), neutrals at a right-to-left run's edge stay left to right,
@@ -3052,18 +3063,21 @@ first:**
   fetch-only face by its family, site, license id and license page only: the catalog has no
   designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
   not shown). Add them to the catalog schema if the prompt should say who made the face and what
-  its terms allow. (Sub-plan 3, Task 14: every entry now has `designer` and `description`; the
-  prompt showing them and a use-terms field remain.)
+  its terms allow. (Sub-plan 3: every entry now has `designer` and `description`, and the
+  browser's prompt shows them with the copyright line; the desktop's fetch-only consent prompt
+  (`fonts/loading_screen.py`, whose docstring still says the catalog has no designer) does not,
+  and a use-terms field remains.)
 - Catalog tool follow-ups (sub-plan 3, Task 14):
   - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
     hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
     test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
   - Every engine family must pin a `copyright` artifact (the owner, 2026-12-07; the prompt shows
     the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
-    only `--fetch` derives it from the name table. Monogram's (`core/monogram/COPYRIGHT.txt`)
+    only `--fetch` derives it from the name table. Monogram's (`licenses/monogram/COPYRIGHT.txt`)
     was added to the catalog by hand. Let a local add derive it the same way.
-  - The prompt showing the designer and the copyright holder (read from the `copyright`
-    artifact) is not built yet; `shown_to_players` stays false on the core copyright artifacts.
+  - (Done in Task 17: the browser's prompt shows the designer and the copyright holder read from
+    the `copyright` artifact; the desktop's report does not, and a credits screen is the item
+    above.)
   - Russo One's designer record (name ID 9) reads "Jovanny lemonad" (lowercase l; its copyright
     line has "Lemonad"); the catalog takes the record as it is. An owner call whether to override.
   - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
@@ -3071,15 +3085,18 @@ first:**
     artifacts, but only a hand edit can make one.
   - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
     differs is refused, not given its own file.
-  - The core faces' license texts still live under `core/<family>/`; Task 16 moves them.
+  - (Done in Task 16: the core faces' license texts now live under `fonts/licenses/<family>/`.)
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 
 The font library (brainstormed 2026-12-05; research in the git-ignored
 `.superpowers/font-research/2026-12-05-font-candidates.md`) downloads each font a game declares
-from Fontsource (its jsDelivr CDN) or the font's GitHub release, pinned by version and SHA-256.
+from the font's own repository at a commit, its GitHub release or Fontsource (its jsDelivr CDN),
+pinned by SHA-256.
 **To do:** replicate those files on a host we control and make it the first source, with
-Fontsource and GitHub as fallbacks. Fontsource itself recommends self-hosting, and a mirror keeps
+the upstream hosts (raw.githubusercontent.com, GitHub releases, GitLab, Fontsource) as fallbacks.
+A mirror would also give Bungee and Monogram a browser-readable source (github.com and gitlab.com
+refuse cross-site reads). Fontsource itself recommends self-hosting, and a mirror keeps
 shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
 docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
 mirror is refreshed and checked against the pinned hashes.

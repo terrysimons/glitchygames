@@ -32,8 +32,10 @@ notofonts.github.io; Monogram from its author's GitLab repository), or of google
 for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face.
 Noto Sans, Noto Sans Mono and JetBrains Mono do have releases, but each is one zip far larger
 than the face (117 MB, 32 MB and 5.6 MB for faces of 0.8 MB, 0.6 MB and 0.3 MB), so their
-faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
-(JetBrains Mono's at its release tag's commit, the Noto faces' from notofonts.github.io).
+five faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
+(JetBrains Mono's at its release tag's commit, the Noto faces' from notofonts.github.io). That
+is a named exception to the rule that a face with a release uses it, and it waits for the
+owner's decision: if declined, the five faces move to release sources.
 Their license texts and notices stay committed under `src/glitchygames/fonts/licenses/<family>/`.
 
 | Kind | Face (ids) | Scripts | License |
@@ -256,6 +258,54 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     presses only once it is open, so no gamepad press arrives while these screens are up (the
     desktop's report, dismissed by any press, has the same gap for gamepads). Opening the
     devices before the font step is a to-do in plans/future-work.md (the font library).
+
+## Hosts, privacy and the one no-session decision
+
+A live game that has to download a font contacts the host named by that font's catalog source,
+and no other. The hosts today, by source kind:
+
+| Source kind | Host contacted | Used by |
+| --- | --- | --- |
+| `url` | `raw.githubusercontent.com` (a file of the family's repository, or of google/fonts, at a commit) | every core face but Bungee and Monogram |
+| `url` | `gitlab.com` (raw file at a commit) | Monogram |
+| `github-zip` | `github.com`, which redirects to GitHub's release storage (every redirect target must be https) | Bungee |
+| `fontsource` | `cdn.jsdelivr.net` | Brave Adventurer's Tiny5 (its own catalog) |
+
+The host sees the player's network address and which file was asked for; the request carries no key, identifier or cookie of ours (the client's own
+User-Agent aside), and nothing is sent to a host the catalog does not name.
+`--no-font-downloads`, `--headless`, a replay and `GLITCHYGAMES_FONT_DOWNLOADS=never` each open no
+connection at all (the gate above). In the browser nothing is contacted when the page loads: the
+download client's wheels come from the bundle itself, and the player's own Download starts the
+first request.
+
+Only `src/glitchygames/fonts/fetch.py` opens a connection for fonts. Whether a start gets a
+download session at all is one decision, `reason_there_is_no_session()`
+(`src/glitchygames/fonts/downloads.py`, which imports no httpx2): it answers nothing missing,
+downloads off, or a cache that cannot store, and both the loader and the session module ask it,
+so a start that needs no download never loads the client (the browser page has no httpx2 until
+the player says yes). Whether code runs in the browser is asked of
+`glitchygames.browser_platform.in_browser()`, never of a copy of `'emscripten'`.
+
+On the desktop, host-name lookup runs on asyncio's executor thread, because the system's lookup
+blocks; it touches no game state and closing the session releases it without waiting. That is the
+only thread the font download uses, and the browser has none (its page's fetch looks hosts up). A
+lookup that hangs can still delay the exit of a command-line tool that downloaded fonts (a
+to-do in plans/future-work.md).
+
+### Open questions (the owner's calls)
+
+These are recorded here as open; nothing in the engine depends on the answers yet.
+
+- Lexend's credit line: the catalog takes the font's name-table copyright line, which lacks the
+  Reserved Font Name sentence the family's own notice carries.
+- The five-face `url` exception above (Noto Sans, Noto Sans Mono, JetBrains Mono).
+- Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
+  so both are unavailable in the browser (the prompt says so, with the reason).
+- Where the download prompt shows each face's license terms: the license name is shown, its
+  address is not yet.
+- Opening the input devices before the font step, so a gamepad can answer the browser's screens
+  (see "No gamepad" above).
+- A timeout for the browser's IndexedDB flush, which can in principle never finish.
 
 ## The fallback chain
 

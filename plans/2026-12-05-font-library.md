@@ -7,6 +7,7 @@ sizes, coverage, browser findings, about 100 candidates):
 `.superpowers/font-research/2026-12-05-font-candidates.md` (git-ignored; the facts this design
 relies on are restated here). Its opening paragraph's architecture ("the wheel ships every
 supported font") predates the owner's decision to download instead: this document is current.
+Sub-plans 1 to 3 are done (sub-plan 3, the fetcher, loader and cache tools, 2026-12-08).
 
 ## Intent
 
@@ -21,12 +22,11 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
 
 - A game asks for a font by name (or by role and script) and gets it, whichever source holds it:
   the game's own files, the engine's bundled core, or a download the engine verified.
-- Every game runs offline: the engine ships a small core (Latin, Greek, Cyrillic), so the game
-  starts and its core-script text draws; other scripts show boxes until their fonts are fetched
-  (decision 10).
-- Fonts beyond the core are not distributed in the engine: the wrapper game downloads what a game
-  declares, from Fontsource or the font's GitHub release, pinned by version and SHA-256, into a
-  cache outside the engine (the owner, 2026-12-05).
+- Every game runs offline: the engine ships Vera only, so the game starts and its text draws in
+  Vera until the fonts it declares are downloaded (decisions 10 and 12).
+- No font but Vera is distributed in the engine: the wrapper game downloads what a game declares
+  (the core faces included), from the font's own repository at a commit or its GitHub release,
+  pinned by SHA-256, into a cache outside the engine (the owner, 2026-12-05 and 2026-12-06).
 - Text in scripts that need shaping (Arabic, Indic, Thai and others) draws correctly where the
   running pygame-ce can shape it, and right-to-left text reads in the right order.
 - Browser builds work: each font says whether it can run in the browser, and a browser game
@@ -60,11 +60,12 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
 3. **Download, not distribute**: the wrapper game (`GameHost`) downloads the fonts a game
    uses that are not already on disk, before the game starts, on the desktop and in the browser,
    behind its loading screen (asynchronous, the screen showing progress), so downloads never touch
-   gameplay. Sources: Fontsource and GitHub releases. A mirror of our own is a to-do. "We don't
-   want to be in the business of distributing a bunch of fonts" (the owner, 2026-12-06): the
-   package, binaries and browser bundles carry Vera only; every other face, the core included, is
-   downloaded on first use (sub-plan 3, Tasks 16 and 17). A thread is allowed for this on the
-   desktop (host-name lookup), never in the browser (the owner, 2026-12-06).
+   gameplay. Sources: a file of the font's own repository at a commit (`url`), a GitHub release
+   asset or a file inside a release zip, and Fontsource's CDN for a game's own face; a mirror of
+   our own is a to-do. "We don't want to be in the business of distributing a bunch of fonts"
+   (the owner, 2026-12-06): the package, binaries and browser bundles carry Vera only (and the
+   capability probe's two small files, which nothing draws with); every other face, the core
+   included, is downloaded on first use (sub-plan 3, Tasks 16 and 17), the browser too.
 4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
    cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
    (or copied) again.
@@ -76,7 +77,8 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
 6. **Formats**: TTF, OTF and WOFF load in the browser build; WOFF2 does not (its FreeType has no
    brotli). Desktop pygame-ce 2.5.8 loads WOFF2 in both renderers (measured 2026-12-05), and
    WOFF2 is about a third the size of the TTF (Fontsource's Abel: 9.6 KB, against 12.5 KB WOFF and
-   29 KB TTF), so desktop fetches WOFF2 where offered.
+   29 KB TTF), so desktop fetches WOFF2 where offered. The core's pins are TTF files from
+   upstream (no WOFF2 is cataloged yet); the resolver prefers WOFF2 when an entry has one.
 7. **Layers per front end**: what each front end (desktop, browser) can do is factored into its
    own layer, not scattered through the font code.
 8. **Browser compatibility is a property, not a filter**: a compelling desktop-only font is
@@ -91,6 +93,24 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    fallback` lets a player play anyway with the fallback chain's faces. A replay never downloads
    and refuses when a recorded font is missing. No offline fallback font for every script is
    bundled (sub-plan 3, decision 15).
+11. **The browser downloads its fonts too** (the owner, 2026-12-06), in the wrapper's loading
+   scene on the page's own loop, through httpx2's fetch transport (`httpx2-jsfetch`), with no
+   thread. The download client's three wheels ship in the bundle and install only after the
+   player presses Download, so no third-party request happens before consent; fonts are kept in
+   IndexedDB. The player chooses first (Download / Play without); a consent face is never
+   summarized in that prompt (it pages instead). A host that refuses cross-site reads
+   (github.com release downloads, gitlab.com) is unavailable there, shown with the reason.
+12. **We do not distribute fonts** (the owner, 2026-12-06): decision 3 holds for the core too.
+   Each core face is the full, uncut upstream file pinned by SHA-256 (the owner, 2026-12-08:
+   never a Fontsource subset, which would drop scripts and modify a Reserved Font Name face):
+   a GitHub release where the family has one, otherwise a commit-pinned `url` source. Five faces
+   (Noto Sans, Noto Sans Mono, JetBrains Mono) use `url` though their release exists, because
+   each release zip is 20 to 140 times the face: a named exception awaiting the owner.
+   Sub-plan 4's builds carry Vera only.
+13. **A thread is allowed on the desktop, never in the browser** (the owner, 2026-12-06): the
+   host-name lookup runs on asyncio's executor thread; the browser has none.
+Decisions 14 to 16 (the tests' filled font cache, the missing-font error, the prompt's font
+descriptions) are in the sub-plan 3 plan.
 
 ## Approaches considered
 
@@ -126,8 +146,9 @@ face:
   owner's recorded decision and date).
 - `files`: one per format offered, each with `format` (`ttf`, `otf`, `woff`, `woff2`, `bdf`...),
   `sha256`, `bytes`, and its `sources` in order of preference (`bundled` path; `fontsource` id,
-  version, subset, weight and style; `github` repository, release tag and asset name; later our
-  mirror).
+  version, subset, weight and style; `github` repository, release tag and asset name;
+  `github-zip` (a member of a release archive); `url` (an https file pinned at a commit); later
+  our mirror).
 - `desktop`/`browser`: derived, not typed in (a test computes them from the formats and the
   shaping a script needs), so they cannot drift.
 
@@ -145,20 +166,23 @@ The engine never reads font files it has not cataloged, except a game's own (lay
   `asyncio` streams with `ssl` remain the fallback if its async client proves unusable.
 - A GitHub source is a release asset or a file inside a release zip (`github-zip`: the zip is
   checked against its own pinned hash before it is opened, the member read by exact name and
-  checked against the file's hash).
+  checked against the file's hash). A `url` source is an https file at a commit-pinned address
+  (`raw.githubusercontent.com/<owner>/<name>/<40-hex commit>/<path>`, never a branch or tag).
 - One module (`fonts/fetch.py`) is the only code that opens a network connection for fonts. It
   takes a catalog file entry, tries its sources in order, and keeps the bytes only if their
   SHA-256 matches; otherwise it tries the next source and finally reports the font unavailable.
-- Fontsource: the versioned jsDelivr URL
+- Fontsource (a game's own face, never a core face: its files are per-script subsets): the
+  versioned jsDelivr URL
   `https://cdn.jsdelivr.net/fontsource/fonts/{id}@{version}/{subset}-{weight}-{style}.{ext}`
   (no key). GitHub: the release asset URL. Our mirror slots in first when it exists.
 - Network use is a product setting, on by default for live runs, off with a flag
   (`--no-font-downloads`; `feature_flags.py`, never read at import) and off under `--headless`,
-  in replays and in the test harness, which points the fetcher at nowhere and fails any test that
-  reaches it (a guard like `tests/test_ai_service_isolation_guard.py`). Tests use doubles built
-  from Fontsource's and GitHub's documented responses.
+  in replays and in the test harness (`GLITCHYGAMES_FONT_DOWNLOADS=never`), which fails any test
+  that reaches the fetcher (a guard like `tests/test_ai_service_isolation_guard.py`). Tests use
+  doubles built from the hosts' documented responses, and read the core faces from a font
+  cache that CI and the pre-push gate fill (decision 14).
 - Fetches happen at load, before the first scene, behind the wrapper game's loading screen (its
-  core is in sub-plan 3), with a short timeout per source, never mid-frame and never during a
+  core is in sub-plan 3, `fonts/loader.py`), with a short timeout per source, never mid-frame and never during a
   replay. A font first asked for mid-game is never fetched then: it resolves or falls back.
   Everything fetched is written under the engine's cache locations (`font_cache_root`), never a
   path built into the package (the owner, 2026-12-06). A recording
@@ -216,8 +240,9 @@ Probed once per process from the running build, never assumed from the platform 
   `FontManager` memoizes each answer per engine context, keyed on the name and the game package
   (`RESOLVED_FONT_PATHS_SLOT`), and keys its font cache on the resolved path. A failure at any step is logged once with the file and reason and falls
   through; text always draws.
-- Fallback chain by role and script: the core face for the role (pixel Press Start 2P, monospace
-  Noto Sans Mono, display Russo One, readable Noto Sans) if it covers the script, then the
+- Fallback chain by role and script, replacing a face that is not on disk (not a per-run
+  substitution): the core face for the role (pixel Press Start 2P, monospace
+  Noto Sans Mono, display Russo One, readable Noto Sans) if it is cached and covers the script, then the
   catalog's readable face for that script if cached, then GNU Unifont (when cached) for coverage
   of last resort, then Vera. Sub-plan 3 builds it as "which face replaces an unavailable face"
   (keyed on that face's kinds and scripts); substituting per run of text inside a line (a script
@@ -244,14 +269,15 @@ Probed once per process from the running build, never assumed from the platform 
 - A game declares the engine fonts it uses on its scene class, `FONTS` (catalog ids), as it
   declares `SOUNDS`, so tools and builds read them from the class without running the game. Not
   `[tool.glitchygames]`: that table is the repository's settings and is not in a game's wheel
-  (sub-plan 1's ruling, 2026-12-05). `FONTS` arrives in sub-plan 3, the first code that needs it.
+  (sub-plan 1's ruling, 2026-12-05). `FONTS` arrived in sub-plan 3, the first code that needs it; a game also names its catalog
+  package (`Scene.FONT_CATALOG_PACKAGE`) and the font its engine screens use (`Scene.SCREEN_FONT`).
 
 ### The loading screen (the wrapper game)
 
-- The core of the loading screen is in sub-plan 3 (the owner, 2026-12-06): the loader logic in
-  `GameHost` and a simple screen with a progress line, events pumped every frame (single-threaded),
-  the game started when the downloads finish or fail. Sub-plan 8 adds the vignettes and polish
-  below. Nothing waits in the CRT power-on.
+- The core of the loading screen is in sub-plan 3 (done; the owner, 2026-12-06): the loader logic
+  in `GameHost` and a simple screen with a progress line, events pumped every frame
+  (single-threaded), the game started when the downloads finish or fail. Sub-plan 8 adds the
+  vignettes and polish below. Nothing waits in the CRT power-on.
 - When a live game's declared fonts are not all in the cache and downloads are allowed, the
   wrapper game shows a loading screen while the fetcher runs; with the vignettes (sub-plan 8): a short animated pixel-art vignette
   drawn from our own games' sprites (the mascot owl, Mr. Muncher, the zombies and others), chosen
@@ -276,15 +302,16 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### Builds
 
-- The engine wheel ships the core (about 2.5 MB) and the catalog; nothing else.
-- The browser bundle and the Bitmappy binary carry the core plus the game's declared fonts (taken
-  from the cache by `fill`), in a format their front end loads (never WOFF2 for the browser). A
-  game declaring none gets the core.
+- The engine wheel ships Vera, the capability probe's two small files and the catalog; nothing
+  else (decision 12).
+- The browser bundle and the Bitmappy binary carry Vera only; they download what a game declares
+  at run time (the browser's three client wheels ship in the bundle and install after Download),
+  in a format their front end loads (never WOFF2 for the browser).
 
-### The core (shipped in sub-plan 1, 2026-12-05; downloaded on demand from sub-plan 3)
+### The core (cataloged in sub-plan 1, 2026-12-05; downloaded on demand since sub-plan 3)
 
 Sub-plan 1 bundled these; the owner's decision of 2026-12-06 (decision 3) keeps only Vera in the
-package: the others stay catalog entries with remote sources, downloaded on first use, and the
+package: the others are catalog entries with remote sources, downloaded on first use, and the
 tests read them from a font cache that CI and the pre-push gate fill with `font-cache-fill`
 before the tests run, kept in CI's cache; games and tests never use the network (sub-plan 3,
 Tasks 16 and 18; the owner, 2026-12-06). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
@@ -311,12 +338,13 @@ confirms each source still answers with the pinned bytes (the designer's call).
   repository's license file or, where there is none, the author's page stating it (Monogram's CC0
   is stated on its author's page; the URL is recorded), so a CC0 or custom text accepted by the
   rule needs no review entry (the designer's call).
-- A reserved-name face is never subset, in the browser bundle either: the core's four are small
-  enough to carry whole.
-- Every cataloged face's license text is committed (the owner, 2026-12-06): a bundled face ships
-  with it beside the font (as `bitstream_vera/COPYRIGHT.TXT` does), a fetched face's under
-  `src/glitchygames/fonts/licenses/<family-slug>/`, so the catalog test reads and checks every
-  license offline and no second download can fail.
+- A reserved-name face is never subset (the core's four, Lexend, Press Start 2P, Russo One and
+  Orbitron, are downloaded whole, which is also why no Fontsource subset is a core source).
+- Every cataloged face's license text is committed (the owner, 2026-12-06), never fetched at run
+  time: Vera's beside the font (`bitstream_vera/COPYRIGHT.TXT`), a downloaded face's under
+  `src/glitchygames/fonts/licenses/<family-slug>/` (a game's own under its catalog's
+  `licenses/`), pinned by SHA-256 and kept byte for byte (`-text` in `.gitattributes`), so the
+  catalog test reads and checks every license offline and no second download can fail.
 - Beyond the text, everything a license requires is obtained and kept with the face (the owner,
   2026-12-06): copyright notices, attribution or credit text, NOTICE files, and the authors or
   FONTLOG files a license names. The catalog records them per entry (`required_artifacts`: kind,
@@ -348,15 +376,20 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    run time, once per font, until CJK faces make that slow), the probe's browser check moved to
    sub-plan 4, lines draw by direction runs (the owner, 2026-12-06) and full bidi stays sub-plan 6, and the fallback chain by role and script and `FONTS` stay
    in sub-plan 3. Known gaps: `plans/future-work.md`, "The font library".
-3. **The fetcher, the loader and the cache tools** (plan:
-   `plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md`): Fontsource and GitHub sources,
-   verification, the license artifacts and credits, the network switch and harness guard, the
-   wrapper's loader with its simple loading screen, the fallback chain, `font-cache-*` and
-   `font-credits` tools, replay refusal, the four Noto script faces cataloged.
-4. **Builds**: the browser bundle and the Bitmappy binary carry Vera only (decision 3, the
-   owner, 2026-12-06); they download their declared fonts at run time like any game. What stays:
-   the probe's browser check (formats, shaping) in a real browser build, and the binaries' cache
-   location under the engine's cache root.
+3. **Done 2026-12-08.** **The fetcher, the loader and the cache tools** (plan:
+   `plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md`): `url`, GitHub (release and
+   release-zip) and Fontsource sources, verification, the license artifacts and credits, the
+   network switch and harness guard, the wrapper's loader with its simple loading screen and
+   its browser edition (consent prompt, IndexedDB), the fallback chain, `font-cache-*` and
+   `font-credits` tools, replay refusal, the core faces downloaded instead of bundled, CI's
+   filled font cache, the four Noto script faces cataloged, and Brave Adventurer's own
+   downloaded face. Decided on the way: the per-run script fallback stays sub-plan 5's, the
+   credits screen for `shown_to_players` artifacts is a to-do, and the open owner calls are in
+   `docs/glitchygames/fonts/index.md` ("Open questions").
+4. **Builds**: the browser bundle and the Bitmappy binary carry Vera only (decisions 3 and 12);
+   they download their declared fonts at run time like any game (the browser's side is built in
+   sub-plan 3). What stays: the probe's browser check (formats, shaping) in a real browser build,
+   and the binaries' cache location under the engine's cache root.
 5. **Script packs**, one at a time, Japanese first (the language RPG): readable, pixel and display
    faces per script, cataloged with sources, browser-sized choices noted (Ark Pixel's 0.55 MB
    10 px CJK; subsetting otherwise, which needs fontTools and RFN-free faces).
@@ -420,14 +453,19 @@ Each gets its own implementation plan, linking back here; ordered by what they u
   314 pins, and nothing was run: sub-plan 4's browser run confirms them first (moved from
   sub-plan 2, 2026-12-05), together with whether weak references to `pygame.font.Font`
   (`FontManager.PYGAME_FONT_FILES`) work there.
-- Fontsource's TTF is not confirmed for every subset and weight; the catalog lists only files
-  that exist (a tool checks each source answers with the pinned hash).
+- Fontsource serves per-script subsets, so it is not a source for a face that must stay whole;
+  the catalog lists only files that exist (`nox -s font-sources` checks each source answers with
+  the pinned hash).
+- Two core faces (Bungee, Monogram) cannot be downloaded in the browser: their hosts refuse
+  cross-site reads. A second, browser-readable source for each is an open owner call.
 - Hosts move or drop files: pinned hashes catch changes, the fallback keeps games running, and the
   mirror to-do removes the dependence.
-- Privacy: a live game contacts jsDelivr or GitHub (no personal data; the hosts see the address
-  and the fonts asked for). The flag turns it off; the docs say so.
+- Privacy: a live game contacts the hosts its fonts name (raw.githubusercontent.com, GitHub's
+  release storage, gitlab.com, and jsDelivr for Brave Adventurer's face); no personal data, the
+  hosts see the address and the files asked for. The flag turns it off; the fonts page says so.
 - Hashing cost on a Raspberry Pi: measured before the first-use check is settled.
-- Offline before a game's fonts were ever fetched: boxes, by the owner's decision 10. If that
+- Offline before a game's fonts were ever fetched: the game stops with an error, or with
+  `--missing-fonts fallback` draws with the fallback chain down to Vera (decision 10). If that
   becomes a problem, bundling GNU Unifont (about 5 MB) as the last fallback is the known answer.
 - Licenses held by the research until read at the source (Pixel Operator, Unscii, JF Dot,
   m3x6/m6x11) are not cataloged until then.
