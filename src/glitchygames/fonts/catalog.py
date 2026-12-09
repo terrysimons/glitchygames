@@ -3,7 +3,8 @@
 A catalog is a TOML file holding an array of ``[[font]]`` tables, each with a nested
 ``[font.license]`` table and ``[[font.files]]`` tables, each of which lists its
 ``[[font.files.sources]]``. Files marked ``bundled`` live beside the catalog; others are
-downloaded by later sub-plans. The engine's own catalog is ``catalog.toml`` in this package.
+downloaded on first use (glitchygames/fonts/fetch.py) into the font cache. The engine's own
+catalog is ``catalog.toml`` in this package.
 
 Source kinds:
 

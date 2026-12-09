@@ -16,9 +16,15 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    site it comes from, its license id and, when the catalog states the license on a page, that
    page's address (a license kept beside the catalog is a path in the package:
    ``BUNDLED_TERMS_NOTE`` instead). Nothing meant for the owner (the catalog's review note) is
-   shown. Then three choices, answered by a key (D, P, N or 1, 2, 3) or a click on the choice's
-   row (``choice_areas``, set when the prompt is drawn). The catalog has no use-terms field, so
-   the prompt shows the license page only.
+   shown. The catalog has no use-terms field, so the prompt shows the license page only. It is
+   laid out as rule 5's prompt, by the same code (``_draw_paged_prompt``): the title
+   (``CONSENT_PROMPT_TITLE``) at the top, the choices as buttons along the bottom, answered by a
+   key (D, P, N or 1, 2, 3) or a click inside a button (``choice_areas``, set when the prompt is
+   drawn), and the text between, cut above the buttons. Text too long for the window is paged,
+   turned by **Next** and **Previous** (N and B, or their buttons), the title saying which page
+   of how many; **Download it** and **Plain font, don't ask again** are offered only on the last
+   page (``consent_labels``), so every line was shown before the player says yes or answers for
+   good, and **Plain font** on every page. On the last page N is "don't ask again".
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
@@ -72,16 +78,18 @@ from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.opacity import make_opaque
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from glitchygames.fonts.font_manager import TextFont
     from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
     from glitchygames.fonts.session import FetchProgress
 
-# Rule 5: the browser's prompt's buttons: its two answers, and the page turns of a paged list
+# Rule 5: the browser's prompt's buttons: its two answers, and the page turns of a paged list;
+# rule 3: the consent prompt's, its three answers and the same page turns
 type PageTurn = Literal['next', 'previous']
 type PromptButton = DownloadChoice | PageTurn
+type ConsentButton = ConsentChoice | PageTurn
 
 # Rule 1: the plain background and the text colors
 BACKGROUND_COLOR: Final[tuple[int, int, int]] = (16, 18, 32)
@@ -101,11 +109,19 @@ WAITING_NOTE: Final[str] = 'Waiting for the font server...'
 LICENSE_PAGE_SCHEMES: Final[tuple[str, ...]] = ('https://', 'http://')
 BUNDLED_TERMS_NOTE: Final[str] = 'The full license text comes with this game.'
 
-# Rule 3: the choices, in the order drawn, and the keys that answer each
+# Rule 3: the consent prompt's title (and its paged form and that form's widest), its choices
+# in the order drawn, and the keys that answer each
+CONSENT_PROMPT_TITLE: Final[str] = 'This game uses a font you download only if you say yes:'
+CONSENT_PROMPT_PAGED_TITLE: Final[str] = (
+    'This game uses a font you download only if you say yes (page {page} of {pages}):'
+)
+WIDEST_CONSENT_PAGED_TITLE: Final[str] = (
+    'This game uses a font you download only if you say yes (page 999 of 999):'
+)
 CHOICE_LABELS: Final[dict[ConsentChoice, str]] = {
     'download': 'D: Download it',
-    'plain': 'P: Use the plain font',
-    'never_ask': "N: Use the plain font, and don't ask again",
+    'plain': 'P: Plain font',
+    'never_ask': "N: Plain font, don't ask again",
 }
 CHOICE_KEYS: Final[dict[int, ConsentChoice]] = {
     pygame.K_d: 'download',
@@ -383,8 +399,7 @@ def prompt_pages(
     Returns:
         The pages, each a tuple of lines that fits; none when not one line fits.
     """
-    lines_per_page = height // line_height(font=font)
-    if lines_per_page <= 0:
+    if height // line_height(font=font) <= 0:
         return ()
     items: tuple[tuple[str, ...], ...] = ()
     for summarize in (False, True):
@@ -392,6 +407,23 @@ def prompt_pages(
         joined = separated(items)
         if lines_height(lines=joined, font=font, width=width) <= height:
             return (joined,)
+    return cut_into_pages(items=items, font=font, width=width, height=height)
+
+
+def cut_into_pages(
+    *, items: Sequence[Sequence[str]], font: TextFont, width: int, height: int
+) -> tuple[tuple[str, ...], ...]:
+    """Cut items' wrapped lines into pages that fit (rules 3 and 5).
+
+    An item starts a page of its own when it would fit on one rather than straddle two, and
+    items on one page are separated by a blank line.
+
+    Returns:
+        The pages, each a tuple of lines that fits; none when not one line fits.
+    """
+    lines_per_page = height // line_height(font=font)
+    if lines_per_page <= 0:
+        return ()
     pages: list[list[str]] = [[]]
     for item in items:
         pieces = [piece for line in item for piece in wrapped(font=font, text=line, width=width)]
@@ -430,6 +462,31 @@ def page_turn_labels(*, page: int, pages: int) -> dict[PromptButton, str]:
     return labels
 
 
+def consent_labels(*, page: int, pages: int) -> dict[ConsentButton, str]:
+    """Give the consent prompt's buttons for one page: a yes only once every page was shown.
+
+    Rule 3, laid out as rule 5's prompt is. The plain font is an answer on every page; Download
+    it and the lasting "don't ask again" only on the last, after every line was shown.
+
+    Returns:
+        The labels in the order drawn: Previous after the first page, Next before the last,
+            Download it on the last, the plain font on every page, and "don't ask again" on the
+            last. With no page (not one line fits), the plain font alone.
+    """
+    labels: dict[ConsentButton, str] = {}
+    if page > 0:
+        labels['previous'] = PREVIOUS_PAGE_LABEL
+    last_page = pages > 0 and page >= pages - 1
+    if pages and not last_page:
+        labels['next'] = NEXT_PAGE_LABEL
+    if last_page:
+        labels['download'] = CHOICE_LABELS['download']
+    labels['plain'] = CHOICE_LABELS['plain']
+    if last_page:
+        labels['never_ask'] = CHOICE_LABELS['never_ask']
+    return labels
+
+
 def fitted_report(
     *, report: Sequence[str], font: TextFont, width: int, height: int
 ) -> tuple[str, ...]:
@@ -457,7 +514,11 @@ class LoadingScreen:
             screen: The game's display surface.
         """
         self.screen = screen
-        self.choice_areas: dict[ConsentChoice, pygame.Rect] = {}
+        # The consent prompt: its buttons as last drawn, and the page of its text shown
+        self.consent_labels: dict[ConsentButton, str] = {}
+        self.choice_areas: dict[ConsentButton, pygame.Rect] = {}
+        self.consent_page = 0
+        self._consent_prompt_font = ''
         # The browser's prompt: its buttons as last drawn, and the page of its list shown
         self.download_labels: dict[PromptButton, str] = {}
         self.download_choice_areas: dict[PromptButton, pygame.Rect] = {}
@@ -487,7 +548,7 @@ class LoadingScreen:
         """Say what the prompt tells the player about a fetch-only face (rule 3).
 
         Returns:
-            The lines, before the choices.
+            The lines under the title (``CONSENT_PROMPT_TITLE``), before the choices.
         """
         entry = request.entry
         # Only what a player can use: the license's page when it is one. The catalog's review
@@ -500,7 +561,6 @@ class LoadingScreen:
             else (BUNDLED_TERMS_NOTE,)
         )
         return (
-            'This game uses a font you download only if you say yes:',
             entry.family,
             *font_character_lines(request=request),
             f'From: {face_site(request=request)}',
@@ -513,34 +573,54 @@ class LoadingScreen:
     ) -> ConsentChoice | None:
         """Draw the prompt for a fetch-only face and read the frame's events (rule 3).
 
+        Laid out as the browser's prompt (rule 5): the choices are buttons along the bottom, the
+        text is cut above them, and text too long for the window is paged, turned by Next and
+        Previous (N and B, or their buttons). Download it and "don't ask again" answer only on
+        the last page; the plain font on any.
+
         Returns:
-            The choice a key or a click on a choice's row made, or None.
+            The choice a key or a click inside a button made, or None.
         """
-        self.screen.fill(BACKGROUND_COLOR)
-        top = self._draw_lines(
-            lines=self.consent_lines(request=request),
-            color=TEXT_COLOR,
-            top=MARGIN,
-            bottom=self.screen.get_height(),
-        )
-        font = core_font(size=DETAIL_SIZE)
-        line_step = line_height(font=font)
-        self.choice_areas = {}
-        top += line_step
-        for choice, label in CHOICE_LABELS.items():
-            rendered = render_line(font=font, text=label, color=CHOICE_COLOR)
-            self.screen.blit(rendered, (MARGIN, top))
-            self.choice_areas[choice] = pygame.Rect(0, top, self.screen.get_width(), line_step)
-            top += line_step
-        self._present()
+        if request.entry.id != self._consent_prompt_font:
+            self._consent_prompt_font = request.entry.id
+            self.consent_page = 0
+        self._draw_consent_prompt(request=request)
         for event in events:
-            if event.type == pygame.KEYDOWN and event.key in CHOICE_KEYS:
-                return CHOICE_KEYS[event.key]
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                for choice, area in self.choice_areas.items():
-                    if area.collidepoint(event.pos):
-                        return choice
+            button = self._pressed_prompt_button(
+                event=event,
+                labels=self.consent_labels,
+                areas=self.choice_areas,
+                keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
+            )
+            if button == 'next':
+                self.consent_page += 1
+            elif button == 'previous':
+                self.consent_page -= 1
+            elif button is not None:
+                return button
+            else:
+                continue
+            self._draw_consent_prompt(request=request)
         return None
+
+    def _draw_consent_prompt(self, *, request: FontRequest) -> None:
+        """Draw the consent prompt's current page: title, text and that page's buttons."""
+        font = core_font(size=DETAIL_SIZE)
+        width = self.screen.get_width() - 2 * MARGIN
+        lines = self.consent_lines(request=request)
+
+        def pages_for(height: int) -> tuple[tuple[str, ...], ...]:
+            if lines_height(lines=lines, font=font, width=width) <= height:
+                return (lines,)
+            return cut_into_pages(items=(lines,), font=font, width=width, height=height)
+
+        self.consent_page, self.consent_labels, self.choice_areas = self._draw_paged_prompt(
+            titles=(CONSENT_PROMPT_TITLE, CONSENT_PROMPT_PAGED_TITLE, WIDEST_CONSENT_PAGED_TITLE),
+            note=(),
+            pages_for=pages_for,
+            labels_for=consent_labels,
+            page=self.consent_page,
+        )
 
     def report_dismissed(
         self, *, report: Sequence[str], events: Sequence[pygame.event.Event]
@@ -572,7 +652,12 @@ class LoadingScreen:
             self.download_page = 0
         self._draw_download_prompt(requests=requests)
         for event in events:
-            button = self._pressed_prompt_button(event=event)
+            button = self._pressed_prompt_button(
+                event=event,
+                labels=self.download_labels,
+                areas=self.download_choice_areas,
+                keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
+            )
             if button == 'next':
                 self.download_page += 1
             elif button == 'previous':
@@ -584,17 +669,30 @@ class LoadingScreen:
             self._draw_download_prompt(requests=requests)
         return None
 
-    def _pressed_prompt_button(self, *, event: pygame.event.Event) -> PromptButton | None:
-        """Read which of the drawn prompt's buttons an event pressed (its key or a click in it).
+    @staticmethod
+    def _pressed_prompt_button[Button: str](
+        *,
+        event: pygame.event.Event,
+        labels: dict[Button, str],
+        areas: dict[Button, pygame.Rect],
+        keys: Sequence[Mapping[int, Button]],
+    ) -> Button | None:
+        """Read which of a drawn prompt's buttons an event pressed (its key or a click in it).
+
+        A key answers for the first button it names that the page shows (on the consent
+        prompt's last page N is "don't ask again", on the others Next).
 
         Returns:
             The button, or None for a press of no button the page shows.
         """
         if event.type == pygame.KEYDOWN:
-            button = DOWNLOAD_CHOICE_KEYS.get(event.key) or PAGE_TURN_KEYS.get(event.key)
-            return button if button in self.download_labels else None
+            for key_buttons in keys:
+                button = key_buttons.get(event.key)
+                if button is not None and button in labels:
+                    return button
+            return None
         if event.type == pygame.MOUSEBUTTONDOWN:
-            for button, area in self.download_choice_areas.items():
+            for button, area in areas.items():
                 if area.collidepoint(event.pos):
                     return button
         return None
@@ -603,40 +701,76 @@ class LoadingScreen:
         """Draw the prompt's current page: title, list, note and that page's buttons (rule 5)."""
         font = core_font(size=DETAIL_SIZE)
         width = self.screen.get_width() - 2 * MARGIN
-        note = (substitute_note_line(requests=requests),)
-        pages = prompt_pages(
-            requests=requests,
-            font=font,
-            width=width,
-            height=self._list_height(
-                note=note, labels=DOWNLOAD_CHOICE_LABELS, title=DOWNLOAD_PROMPT_TITLE
-            ),
+
+        def pages_for(height: int) -> tuple[tuple[str, ...], ...]:
+            return prompt_pages(requests=requests, font=font, width=width, height=height)
+
+        self.download_page, self.download_labels, self.download_choice_areas = (
+            self._draw_paged_prompt(
+                titles=(DOWNLOAD_PROMPT_TITLE, DOWNLOAD_PROMPT_PAGED_TITLE, WIDEST_PAGED_TITLE),
+                note=(substitute_note_line(requests=requests),),
+                pages_for=pages_for,
+                labels_for=page_turn_labels,
+                page=self.download_page,
+            )
+        )
+
+    def _draw_paged_prompt[Button: str](
+        self,
+        *,
+        titles: tuple[str, str, str],
+        note: Sequence[str],
+        pages_for: Callable[[int], tuple[tuple[str, ...], ...]],
+        labels_for: Callable[..., dict[Button, str]],
+        page: int,
+    ) -> tuple[int, dict[Button, str], dict[Button, pygame.Rect]]:
+        """Draw one page of a prompt: title, text, note and the page's buttons (rules 3 and 5).
+
+        The one layout both prompts share. The buttons are drawn along the bottom first, the note
+        just above them, the title at the top, and the text between, cut to fit; text that does
+        not fit at once is paged (the title then says which page of how many, and room is kept
+        for its widest form and for the widest page's buttons).
+
+        Args:
+            titles: The title, its paged form (``{page}`` and ``{pages}``), and that form's
+                widest.
+            note: The lines drawn just above the buttons (none for the consent prompt).
+            pages_for: Cuts the text into pages that fit a height in pixels.
+            labels_for: The buttons for a page (``page``, ``pages``).
+            page: The page asked for, clamped to the pages there are.
+
+        Returns:
+            The page drawn, its buttons' labels, and each button's area.
+        """
+        title, paged_title, widest_paged_title = titles
+        font = core_font(size=DETAIL_SIZE)
+        width = self.screen.get_width() - 2 * MARGIN
+        pages = pages_for(
+            self._list_height(note=note, labels=labels_for(page=0, pages=1), title=title)
         )
         if len(pages) > 1:
             paged_height = min(
-                self._list_height(note=note, labels=labels, title=WIDEST_PAGED_TITLE)
-                for labels in (
-                    page_turn_labels(page=0, pages=3),
-                    page_turn_labels(page=1, pages=3),
-                    page_turn_labels(page=2, pages=3),
+                self._list_height(
+                    note=note,
+                    labels=labels_for(page=index, pages=3),
+                    title=widest_paged_title,
                 )
+                for index in range(3)
             )
-            pages = prompt_pages(requests=requests, font=font, width=width, height=paged_height)
-        self.download_page = max(0, min(self.download_page, len(pages) - 1))
-        title = (
-            DOWNLOAD_PROMPT_PAGED_TITLE.format(page=self.download_page + 1, pages=len(pages))
-            if len(pages) > 1
-            else DOWNLOAD_PROMPT_TITLE
+            pages = pages_for(paged_height)
+        page = max(0, min(page, len(pages) - 1))
+        shown_title = (
+            paged_title.format(page=page + 1, pages=len(pages)) if len(pages) > 1 else title
         )
         self.screen.fill(BACKGROUND_COLOR)
-        self.download_labels = page_turn_labels(page=self.download_page, pages=len(pages))
-        self.download_choice_areas = self.draw_buttons(labels=self.download_labels)
-        text_bottom = min(area.top for area in self.download_choice_areas.values()) - MARGIN
+        labels = labels_for(page=page, pages=len(pages))
+        areas = self.draw_buttons(labels=labels)
+        text_bottom = min(area.top for area in areas.values()) - MARGIN
         note_top = text_bottom - lines_height(lines=note, font=font, width=width)
         list_top = self._draw_lines(
-            lines=(title, ''), color=TEXT_COLOR, top=MARGIN, bottom=note_top
+            lines=(shown_title, ''), color=TEXT_COLOR, top=MARGIN, bottom=note_top
         )
-        listed = pages[self.download_page] if pages else ()
+        listed = pages[page] if pages else ()
         self._draw_lines(
             lines=listed, color=TEXT_COLOR, top=list_top, bottom=note_top - line_height(font=font)
         )
@@ -644,6 +778,7 @@ class LoadingScreen:
             lines=note, color=TEXT_COLOR, top=max(note_top, MARGIN), bottom=text_bottom
         )
         self._present()
+        return page, labels, areas
 
     def _list_height[Button: str](
         self, *, note: Sequence[str], labels: dict[Button, str], title: str

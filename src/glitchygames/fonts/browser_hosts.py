@@ -13,6 +13,11 @@ Rules:
    that cannot be downloaded there, leaving it out of the sizes it states
    (``face_unreadable_in_the_browser``). This module imports no download client, so the prompt
    can ask it before a session exists.
+3. A file's planned download is the first remote source this platform can read
+   (``planned_file_download``): in the browser one on an unreadable host is passed over, as the
+   fetcher passes it over; on the desktop every remote source is readable. Its key, size and
+   host are what the prompt states (``loader.planned_download_bytes``, ``loader.face_site``)
+   and what the session's progress total counts, so the three never disagree.
 """
 
 from __future__ import annotations
@@ -21,7 +26,10 @@ import urllib.parse
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.fonts.catalog import BundledSource, download_url
+from pydantic import BaseModel, ConfigDict
+
+from glitchygames import browser_platform
+from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -90,10 +98,57 @@ def face_unreadable_in_the_browser(*, request: FontRequest) -> str | None:
     return None
 
 
+class PlannedFileDownload(BaseModel):
+    """What fetching a file transfers, from the first source this platform can read (rule 3).
+
+    Attributes:
+        key: What makes two downloads one: a release zip by its URL and hash (several faces may
+            need it), a plain file by its hash.
+        byte_count: The bytes it transfers (a release zip's whole size).
+        host: The host it comes from.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    key: tuple[str, ...]
+    byte_count: int
+    host: str
+
+
+def planned_file_download(*, request: FontRequest) -> PlannedFileDownload | None:
+    """Plan a request's file download: its first remote source this platform can read (rule 3).
+
+    The platform is read at each call (``browser_platform.in_browser``).
+
+    Returns:
+        The planned download, or None when the file has no remote source, or in the browser none
+            a page can read.
+    """
+    file = request.file
+    in_browser = browser_platform.in_browser()
+    for source in file.sources:
+        if isinstance(source, BundledSource):
+            continue
+        url = download_url(source=source, file_format=file.format)
+        if in_browser and unreadable_host_reason(url=url) is not None:
+            continue
+        key = (
+            ('asset', url, source.asset_sha256)
+            if isinstance(source, GithubZipSource)
+            else ('file', file.sha256)
+        )
+        return PlannedFileDownload(
+            key=key, byte_count=download_bytes(source=source, file=file), host=url_host(url=url)
+        )
+    return None
+
+
 __all__ = [
     'BROWSER_READABLE_HOSTS',
     'BROWSER_UNREADABLE_HOSTS',
+    'PlannedFileDownload',
     'face_unreadable_in_the_browser',
+    'planned_file_download',
     'unreadable_host_reason',
     'url_host',
 ]

@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 import pytest
 
 from glitchygames.fonts.browser_hosts import (
     BROWSER_UNREADABLE_HOSTS,
+    PlannedFileDownload,
     face_unreadable_in_the_browser,
+    planned_file_download,
     unreadable_host_reason,
     url_host,
 )
@@ -20,6 +23,7 @@ from glitchygames.fonts.catalog import (
     FontLicense,
     FontSource,
     GithubSource,
+    GithubZipSource,
     LicenseArtifact,
     UrlSource,
 )
@@ -31,6 +35,16 @@ GITLAB = UrlSource(kind='url', url='https://gitlab.com/example/face/-/raw/v1/Fac
 RAW = UrlSource(kind='url', url='https://raw.githubusercontent.com/example/face/v1/Face.ttf')
 RELEASE = GithubSource(kind='github', repository='example/face', tag='v1', asset='Face.ttf')
 BUNDLED = BundledSource(kind='bundled', path='core/face/Face.ttf')
+RELEASE_ZIP = GithubZipSource(
+    kind='github-zip',
+    repository='example/face',
+    tag='v1',
+    asset='Face.zip',
+    member='Face.ttf',
+    asset_sha256='2' * 64,
+    asset_bytes=50_000,
+)
+RELEASE_ZIP_URL = 'https://github.com/example/face/releases/download/v1/Face.zip'
 RELEASE_NOTICE = LicenseArtifact(
     kind='notice',
     origin='https://github.com/example/face/releases/download/v1/NOTICE',
@@ -118,3 +132,35 @@ def test_a_face_whose_artifacts_are_readable_or_committed_can_be_downloaded():
     request = request_with(sources=(RAW,), artifacts=(raw_notice, committed))
 
     assert face_unreadable_in_the_browser(request=request) is None
+
+
+def test_the_planned_download_is_the_first_source_this_platform_can_read(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A release zip first, a raw file second: the desktop plans the zip, a page the raw file."""
+    request = request_with(sources=(BUNDLED, RELEASE_ZIP, RAW))
+
+    assert planned_file_download(request=request) == PlannedFileDownload(
+        key=('asset', RELEASE_ZIP_URL, '2' * 64), byte_count=50_000, host='github.com'
+    )
+    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    assert planned_file_download(request=request) == PlannedFileDownload(
+        key=('file', '1' * 64), byte_count=100, host='raw.githubusercontent.com'
+    )
+
+
+def test_a_page_plans_no_download_when_no_source_is_readable(monkeypatch: pytest.MonkeyPatch):
+    """Every source refuses a page: nothing is planned there, while the desktop plans the first."""
+    request = request_with(sources=(RELEASE_ZIP, GITLAB))
+
+    desktop = planned_file_download(request=request)
+    monkeypatch.setattr(sys, 'platform', 'emscripten')
+
+    assert desktop is not None
+    assert desktop.host == 'github.com'
+    assert planned_file_download(request=request) is None
+
+
+def test_a_file_with_only_a_bundled_source_plans_no_download():
+    """A bundled file is read in place: there is nothing to download."""
+    assert planned_file_download(request=request_with(sources=(BUNDLED,))) is None

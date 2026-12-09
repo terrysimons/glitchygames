@@ -15,8 +15,8 @@ Rules:
 2. A face whose catalog entry is fetch-only (its license forbids our redistributing it) is never
    downloaded without the player's yes (decision 10). When the plan holds one, downloads are
    allowed and someone can answer (``player_can_answer``: not ``--headless``, not the dummy
-   driver), the screen asks first, per face, before any connection: "Download it", "Use the plain
-   font", or the plain font and don't ask again (stored in the font cache's own folder,
+   driver), the screen asks first, per face, before any connection: "Download it", "Plain font",
+   or the plain font and don't ask again (stored in the font cache's own folder,
    ``<root>/fonts/font-consent.toml``, never in the package). The file is read only when the plan
    holds a fetch-only face, and written with the font cache's atomic write. A file that cannot be
    read or is not a list of face ids remembers nothing (one WARNING naming it; every face is asked
@@ -26,8 +26,10 @@ Rules:
    drawn by the fallback whatever ``--missing-fonts`` says: the player's answer is the override.
    Where no one can be asked, a fetch-only face is not fetched, and is missing (rule 5).
    Redistributable faces are fetched without asking.
-3. A session (``session.prepared_font_session``) exists only when downloads are allowed and the
-   cache can store (enabled and not read-only: ``loading_screen_needed``); ``FontLoader`` then
+3. A session exists only when ``downloads.reason_there_is_no_session`` (the one decision) gives
+   no reason: something is missing, downloads are allowed and the cache can store (enabled and not
+   read-only: ``loading_screen_needed``). The loader then imports the session module and makes it
+   with ``session.font_download_session`` (``_session_for``); ``FontLoader`` then
    runs one loader frame at a time: pump the events, step the session ``LOADER_STEP_SECONDS``,
    draw the progress line, and on the blocking path sleep what is left of
    ``LOADER_FRAME_SECONDS`` through glitchygames/clock.py. It ends when the session is ``done``
@@ -94,7 +96,7 @@ import tomlkit
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames import browser_platform, clock
-from glitchygames.fonts.catalog import BundledSource, download_bytes, download_url
+from glitchygames.fonts.browser_hosts import planned_file_download
 from glitchygames.fonts.download_client import download_client_ready
 from glitchygames.fonts.downloads import reason_there_is_no_session
 from glitchygames.fonts.fetch_results import FetchFailure
@@ -135,7 +137,7 @@ NEVER_ASK_KEY: Final[str] = 'never_ask'
 CANCELLED_REASON: Final[str] = 'loading was cancelled (Esc) before it arrived'
 # Rule 7: the player chose Play without at the browser's prompt
 PLAYED_WITHOUT_REASON: Final[str] = 'the player chose to play without downloading it'
-# Rule 7: the platform where the player is asked before any download (a browser page)
+# Rule 2: a fetch-only face where no one can be asked (headless, the dummy driver)
 CONSENT_NOT_ASKED_REASON: Final[str] = (
     "its license lets it be downloaded only with the player's yes, which this run cannot ask "
     '(no window to answer in)'
@@ -325,18 +327,12 @@ def planned_download_bytes(*, request: FontRequest) -> int:
     """Count what downloading one face transfers, as its prompt states it (decision 16).
 
     Returns:
-        Its file's first remote source's bytes (a release zip's whole size) plus every license
-            artifact it fetches.
+        Its file's planned download's bytes (``browser_hosts.planned_file_download``: the first
+            remote source this platform can read; a release zip's whole size), or none without
+            one, plus every license artifact it fetches.
     """
-    file = request.file
-    file_bytes = next(
-        (
-            download_bytes(source=source, file=file)
-            for source in file.sources
-            if not isinstance(source, BundledSource)
-        ),
-        0,
-    )
+    planned = planned_file_download(request=request)
+    file_bytes = 0 if planned is None else planned.byte_count
     return file_bytes + sum(
         artifact.bytes for artifact in request.entry.required_artifacts if artifact.is_fetched
     )
@@ -425,22 +421,18 @@ def faces_never_to_ask() -> frozenset[str]:
     return frozenset(stored.never_ask)
 
 
-def remember_consent(*, answers: Sequence[ConsentAnswer]) -> None:
-    """Store the faces the player said never to ask about again, under the cache root (rule 2).
+def remember_consent(*, answers: Sequence[ConsentAnswer], stored: frozenset[str]) -> None:
+    """Add this launch's "never ask" answers to ``stored`` and write them under the cache root.
 
-    Nothing is stored without a cache root. Only ``never_ask`` is kept: a downloaded face is
-    found cached next launch, and a ``plain`` one is asked about again.
+    Rule 2. The loader reads the file once (``faces_never_to_ask``) and passes what it held as
+    ``stored``, so a damaged file warns once and is replaced by the answers. Nothing is stored
+    without a cache root. Only ``never_ask`` is kept: a downloaded face is found cached next
+    launch, and a ``plain`` one is asked about again. The file is written atomically; one that
+    cannot be written logs one WARNING, and the answers still apply to this run.
 
     Args:
         answers: This launch's answers.
-    """
-    _remember(answers=answers, stored=faces_never_to_ask())
-
-
-def _remember(*, answers: Sequence[ConsentAnswer], stored: frozenset[str]) -> None:
-    """Add this launch's "never ask" answers to ``stored`` and write the file atomically.
-
-    A file that cannot be written logs one WARNING: the answers still apply to this run.
+        stored: The faces the consent file already held.
     """
     path = _consent_path()
     never_ask = {answer.face_id for answer in answers if answer.choice == 'never_ask'}
@@ -460,24 +452,19 @@ def _remember(*, answers: Sequence[ConsentAnswer], stored: frozenset[str]) -> No
         )
 
 
-def consent_needed(*, requests: Sequence[FontRequest]) -> tuple[FontRequest, ...]:
+def consent_needed(
+    *, requests: Sequence[FontRequest], never_ask: frozenset[str]
+) -> tuple[FontRequest, ...]:
     """List the requests the player must be asked about first (rule 2).
 
     Args:
         requests: The plan's requests.
+        never_ask: The faces the player said never to ask about again (``faces_never_to_ask``,
+            which the loader reads only when the plan holds a fetch-only face).
 
     Returns:
-        The fetch-only faces' requests, but those the player said never to ask about again. The
-            consent file is read only when there is a fetch-only request.
+        The fetch-only faces' requests, but those in ``never_ask``.
     """
-    if not any(request.entry.fetch_only for request in requests):
-        return ()
-    return _needing_consent(requests=requests, never_ask=faces_never_to_ask())
-
-
-def _needing_consent(
-    *, requests: Sequence[FontRequest], never_ask: frozenset[str]
-) -> tuple[FontRequest, ...]:
     return tuple(
         request
         for request in requests
@@ -486,20 +473,27 @@ def _needing_consent(
 
 
 def face_site(*, request: FontRequest) -> str:
-    """Name the site a face is downloaded from: its file's first remote source's host.
+    """Name the site a face is downloaded from: its file's planned download's host.
+
+    The planned download is ``browser_hosts.planned_file_download``'s: the first remote source
+    this platform can read.
 
     Returns:
         The host name.
 
     Raises:
-        ValueError: If the file has no remote source (a plan's request always has one).
+        ValueError: If the file has no remote source this platform can read (a plan's request
+            always has one; in the browser the prompt names a face with none as one it cannot
+            download, and never asks its site).
     """
-    for source in request.file.sources:
-        if not isinstance(source, BundledSource):
-            url = download_url(source=source, file_format=request.file.format)
-            return url.removeprefix('https://').partition('/')[0]
-    message = f'font {request.entry.id!r} has no remote source to name a site from'
-    raise ValueError(message)
+    planned = planned_file_download(request=request)
+    if planned is None:
+        message = (
+            f'font {request.entry.id!r} has no remote source this platform can read to name a '
+            'site from'
+        )
+        raise ValueError(message)
+    return planned.host
 
 
 def missing_fonts_outcome(
@@ -615,7 +609,7 @@ class FontLoader:
         """Hold a session and how each frame pumps, draws and paces.
 
         Args:
-            session: The downloads (``prepared_font_session``).
+            session: The downloads (made by ``session.font_download_session``).
             pump_events: The host's doors' event pump.
             draw: Draws and presents the progress line.
             counter: Reads seconds for the blocking frames' pacing; None is glitchygames/
@@ -823,7 +817,7 @@ async def _asked_consent(
         for request in requests
         if request.entry.fetch_only and request.entry.id in never_ask
     }
-    to_ask = _needing_consent(requests=requests, never_ask=never_ask)
+    to_ask = consent_needed(requests=requests, never_ask=never_ask)
     if not to_ask or (start.asks_before_downloading and start.player_can_answer):
         # Rule 7: in the browser the one download prompt is the player's yes for these too
         return _Consent(declined=frozenset(declined), not_asked=frozenset())
@@ -835,7 +829,7 @@ async def _asked_consent(
     answers = await _consent_answers(requests=to_ask, screens=screens, drivers=drivers)
     if answers is None:
         return None
-    _remember(answers=answers, stored=never_ask)
+    remember_consent(answers=answers, stored=never_ask)
     declined |= {answer.face_id for answer in answers if answer.choice != 'download'}
     return _Consent(declined=frozenset(declined), not_asked=frozenset())
 

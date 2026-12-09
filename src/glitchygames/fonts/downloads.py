@@ -11,9 +11,12 @@ Font downloads (sub-plan 3 of the font library) are network requests to third pa
 2. ``GLITCHYGAMES_FONT_DOWNLOADS`` is read at call time. Unset means the gate goes on to the rest.
    ``never`` means no download in this process or its children, whatever was asked. Any other value
    (empty included) is refused with ``FontDownloadsVariableError``, so a typo never leaves
-   downloads on by accident. The test harness sets it to ``never`` for the whole session
-   (tests/harness.py, checked by tests/test_font_download_isolation_guard.py), so no test, and no
-   child of one, reaches the network.
+   downloads on by accident. A game refuses such a value as its engine is made, on every run,
+   with ``ExitCode.OPTIONS_REFUSED`` and the error's message (which names the variable and the
+   values it allows), and ``font-cache-fill`` refuses it the same way. The test harness sets it
+   to ``never`` for the whole session (tests/harness.py, checked by
+   tests/test_font_download_isolation_guard.py), so no test, and no child of one, reaches the
+   network.
 3. A caller that must not depend on a running engine (the ``font-cache-fill`` tool, which
    downloads even with ``--no-font-downloads``) asks only the variable:
    ``reason_the_variable_forbids_font_downloads()``.
@@ -116,9 +119,10 @@ def reason_font_downloads_are_off() -> str | None:
 def reason_there_is_no_session(*, requests: Sequence[FontRequest], root: Path | None) -> str | None:
     """Say why these requests get no download session, or None when one is made (rule 5).
 
-    The one decision: ``session.prepared_font_session`` and the font loader both ask it. It lives
-    here, which imports no httpx2 (the session module does), so the loader can decide before it
-    imports the session, and a start that needs no download never loads the client.
+    The one decision: the font loader asks it, then makes the session with
+    ``session.font_download_session`` only when it gives no reason. It lives here, which imports
+    no httpx2 (the session module does), so the loader can decide before it imports the session,
+    and a start that needs no download never loads the client.
 
     Args:
         requests: What is missing (``resolver.missing_fonts``).

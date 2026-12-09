@@ -98,7 +98,7 @@ download asks:
 | --- | --- |
 | unset | The gate goes on: a replay, `--headless` and `--no-font-downloads` each turn downloads off |
 | `never` | No download in this process or its children, whatever was asked (the test harness sets this) |
-| anything else | Refused with `FontDownloadsVariableError` (a typo never leaves downloads on) |
+| anything else | Refused (a typo never leaves downloads on): every game exits `OPTIONS_REFUSED` as it starts, whether or not a font is missing, with a message naming the variable and the values it allows; so does `font-cache-fill` |
 
 `--font-downloads` / `--no-font-downloads` (on by default) is the matching option of every game,
 in the browser too (see "The browser" below).
@@ -181,8 +181,10 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
 - **A fetch-only face asks first.** A face whose license forbids our redistributing it is
   downloaded only after the player says yes, on a prompt naming the face and describing it as the
   browser's prompt does (its description, scripts, designer and copyright line), then the site it
-  comes from, its license and the page stating it: "Download it", "Use the plain font", or the plain font and
-  don't ask again. That last answer is kept in `fonts/font-consent.toml` under the font cache
+  comes from, its license and the page stating it: "Download it", "Plain font", or the plain font
+  and don't ask again. The choices are buttons along the bottom, laid out as the browser's prompt;
+  in a window too small for the text it is paged (Next, Previous), and the two lasting answers
+  (Download it, don't ask again) are offered only on the last page. That last answer is kept in `fonts/font-consent.toml` under the font cache
   root, never in the package; a damaged or unwritable file only means the player is asked again
   (with a warning in the log), never a failed start. A
   declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,

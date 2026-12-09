@@ -47,12 +47,17 @@ from glitchygames.fonts.catalog import (
     FontLicense,
     FontsourceSource,
     GithubSource,
+    GithubZipSource,
     LicenseArtifact,
     UrlSource,
     download_url,
 )
 from glitchygames.fonts.download_client import install_download_client_installer
-from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, reason_font_downloads_are_off
+from glitchygames.fonts.downloads import (
+    FONT_DOWNLOADS_VARIABLE,
+    reason_font_downloads_are_off,
+    reason_there_is_no_session,
+)
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.fetch_results import FetchFailure
 from glitchygames.fonts.font_cache import (
@@ -68,6 +73,7 @@ from glitchygames.fonts.font_manager import (
     render_line,
 )
 from glitchygames.fonts.loader import (
+    BYTES_PER_KILOBYTE,
     CANCELLED_REASON,
     CONSENT_FILE_NAME,
     CONSENT_NOT_ASKED_REASON,
@@ -88,12 +94,14 @@ from glitchygames.fonts.loader import (
     loading_screen_needed,
     missing_fonts_outcome,
     plan_declared_fonts,
+    planned_download_bytes,
     player_can_answer,
     prepare_fonts,
     prepare_fonts_async,
     progress_line,
     remember_consent,
 )
+from glitchygames.fonts.loader import _session_for as session_for_the_decision
 from glitchygames.fonts.loading_screen import (
     BACKGROUND_COLOR,
     DETAIL_SIZE,
@@ -121,7 +129,7 @@ from glitchygames.fonts.loading_screen import (
     wrapped,
 )
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
-from glitchygames.fonts.session import FetchProgress, FontDownloadSession, prepared_font_session
+from glitchygames.fonts.session import FetchProgress, FontDownloadSession
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.tracing import read_trace_result
 from tests import demo_runs
@@ -392,7 +400,10 @@ def damaged_consent_file(*, root: Path, damage: str) -> Path:
     Returns:
         Path: The damaged file (wherever the loader keeps it).
     """
-    remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
+    remember_consent(
+        answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),),
+        stored=faces_never_to_ask(),
+    )
     (path,) = cached_files(root=root)
     written = path.read_text(encoding='utf-8')
     damaged = {
@@ -841,6 +852,36 @@ def test_a_faces_site_is_its_first_remote_sources_host(tmp_path):
         face_site(request=request_for(entry=only_bundled, tmp_path=tmp_path))
 
 
+def test_the_prompt_states_the_first_source_the_platform_can_read(tmp_path, monkeypatch):
+    """A release zip on github.com first, a raw file second: a page reads only the second.
+
+    So in the browser the prompt states the raw file's size and host, not the zip's; the
+    desktop, which reads both, states the zip's.
+    """
+    release_zip = GithubZipSource(
+        kind='github-zip',
+        repository='example/standin',
+        tag='v1',
+        asset='Standin.zip',
+        member='Standin.ttf',
+        asset_sha256='2' * 64,
+        asset_bytes=50 * BYTES_PER_KILOBYTE,
+    )
+    raw = UrlSource(
+        kind='url', url='https://raw.githubusercontent.com/example/standin/v1/Standin.ttf'
+    )
+    file = fetched_entry().files[0].model_copy(update={'sources': (release_zip, raw)})
+    request = request_for(
+        entry=fetched_entry().model_copy(update={'files': (file,)}), tmp_path=tmp_path
+    )
+
+    assert planned_download_bytes(request=request) == 50 * BYTES_PER_KILOBYTE
+    assert face_site(request=request) == 'github.com'
+    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    assert planned_download_bytes(request=request) == len(FONT_CONTENT)
+    assert face_site(request=request) == 'raw.githubusercontent.com'
+
+
 # --- the loader itself
 
 
@@ -1027,6 +1068,21 @@ class TestFontLoader:
 # --- whether there is a loading screen at all
 
 
+def decided_session(
+    *, requests: Sequence[FontRequest], root: Path | None
+) -> FontDownloadSession | None:
+    """Decide and make the session as the loader's flow does (rule 3).
+
+    Returns:
+        The session, or None when the one decision gives a reason.
+    """
+    return session_for_the_decision(
+        requests=requests,
+        root=root,
+        no_session_reason=reason_there_is_no_session(requests=requests, root=root),
+    )
+
+
 class TestLoadingScreenNeeded:
     """False for an empty plan, downloads off or a disabled cache; it agrees with the session."""
 
@@ -1047,7 +1103,7 @@ class TestLoadingScreenNeeded:
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen_needed(requests=requests) is False
-        assert prepared_font_session(requests=requests, root=None) is None
+        assert decided_session(requests=requests, root=None) is None
 
     def test_a_read_only_cache_needs_none(self, tmp_path, cache_root, monkeypatch, mocker):
         """The tests' filled cache (tests/filled_font_cache.py): nothing fetched could be stored."""
@@ -1058,7 +1114,7 @@ class TestLoadingScreenNeeded:
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen_needed(requests=requests) is False
-        assert prepared_font_session(requests=requests, root=cache_root) is None
+        assert decided_session(requests=requests, root=cache_root) is None
 
     def test_a_missing_font_with_downloads_allowed_and_a_cache_needs_one(
         self, tmp_path, cache_root, mocker
@@ -1069,7 +1125,7 @@ class TestLoadingScreenNeeded:
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen_needed(requests=requests) is True
-        session = prepared_font_session(requests=requests, root=cache_root)
+        session = decided_session(requests=requests, root=cache_root)
         assert session is not None
         session.close()
 
@@ -1132,16 +1188,14 @@ class TestConsentRecords:
         fetched = request_for(entry=fetched_entry(), tmp_path=tmp_path)
         fetch_only = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
-        assert consent_needed(requests=(fetched, fetch_only)) == (fetch_only,)
+        assert consent_needed(requests=(fetched, fetch_only), never_ask=frozenset()) == (
+            fetch_only,
+        )
 
-    def test_a_plan_with_no_fetch_only_face_never_reads_the_consent_file(
-        self, tmp_path, cache_root
-    ):
-        """Not read at all: a damaged file warns nobody whose game asks nothing."""
-        damaged_consent_file(root=cache_root, damage='malformed')
-        fetched = request_for(entry=fetched_entry(), tmp_path=tmp_path)
+    def test_a_face_said_never_to_ask_about_needs_no_consent(self, tmp_path):
+        fetch_only = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
-        assert consent_needed(requests=(fetched,)) == ()
+        assert consent_needed(requests=(fetch_only,), never_ask=frozenset({FETCH_ONLY_ID})) == ()
 
     def test_never_ask_is_stored_under_the_cache_root_and_honored(self, tmp_path, cache_root):
         fetch_only = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
@@ -1151,10 +1205,11 @@ class TestConsentRecords:
                 ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),
                 ConsentAnswer(face_id='asked-once', choice='plain'),
                 ConsentAnswer(face_id='fetched-once', choice='download'),
-            )
+            ),
+            stored=faces_never_to_ask(),
         )
 
-        assert consent_needed(requests=(fetch_only,)) == ()
+        assert consent_needed(requests=(fetch_only,), never_ask=faces_never_to_ask()) == ()
         assert faces_never_to_ask() == frozenset({FETCH_ONLY_ID})
         stored = tomllib.loads(
             (cache_root / FONTS_FOLDER / CONSENT_FILE_NAME).read_text(encoding='utf-8')
@@ -1162,21 +1217,33 @@ class TestConsentRecords:
         assert stored == {'never_ask': [FETCH_ONLY_ID]}
 
     def test_a_later_answer_adds_to_what_is_stored(self, cache_root):
-        remember_consent(answers=(ConsentAnswer(face_id='first-face', choice='never_ask'),))
-        remember_consent(answers=(ConsentAnswer(face_id='second-face', choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id='first-face', choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
+        remember_consent(
+            answers=(ConsentAnswer(face_id='second-face', choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
 
         assert faces_never_to_ask() == frozenset({'first-face', 'second-face'})
 
     def test_without_a_cache_root_nothing_is_stored_or_read(self, tmp_path, monkeypatch):
         """An empty root: no file anywhere, and every face is asked."""
         monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
-        remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
 
         assert faces_never_to_ask() == frozenset()
 
     def test_the_consent_file_sits_in_the_font_cache_folder(self, cache_root):
         """Beside the cached fonts (the font cache tools see it), not loose in the shared root."""
-        remember_consent(answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id=FETCH_ONLY_ID, choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
 
         assert cached_files(root=cache_root) == [cache_root / FONTS_FOLDER / CONSENT_FILE_NAME]
 
@@ -1194,18 +1261,27 @@ class TestConsentRecords:
     def test_an_unreadable_consent_file_is_replaced_by_the_next_answer(self, cache_root):
         damaged_consent_file(root=cache_root, damage='truncated')
 
-        remember_consent(answers=(ConsentAnswer(face_id='later-face', choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id='later-face', choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
 
         assert faces_never_to_ask() == frozenset({'later-face'})
 
     @pytest.mark.expected_log('WARNING', 'game.fonts', 'disk full', count=1)
     def test_an_interrupted_write_keeps_the_old_file_whole_and_warns(self, cache_root, mocker):
         """Written to a temporary file, then moved: a failed move leaves the old answers."""
-        remember_consent(answers=(ConsentAnswer(face_id='first-face', choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id='first-face', choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
         before = {path: path.read_text(encoding='utf-8') for path in cached_files(root=cache_root)}
         replace = mocker.patch('pathlib.Path.replace', side_effect=OSError('disk full'))
 
-        remember_consent(answers=(ConsentAnswer(face_id='second-face', choice='never_ask'),))
+        remember_consent(
+            answers=(ConsentAnswer(face_id='second-face', choice='never_ask'),),
+            stored=faces_never_to_ask(),
+        )
 
         replace.assert_called_once()
         after = {path: path.read_text(encoding='utf-8') for path in cached_files(root=cache_root)}
@@ -1570,6 +1646,18 @@ class TestPrepareFonts:
 
         assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
         assert screens.prompts == []
+
+    @pytest.mark.usefixtures('gate_open')
+    def test_a_plan_with_no_fetch_only_face_never_reads_the_consent_file(
+        self, loading_game_package, hosts, cache_root, caplog
+    ):
+        """Not read at all: a damaged file warns nobody whose game asks nothing."""
+        damaged_consent_file(root=cache_root, damage='malformed')
+        screens = RecordedScreens()
+        start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
+
+        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert UNREADABLE_CONSENT_WORDS not in caplog.text
 
     @pytest.mark.usefixtures('gate_open')
     def test_a_quit_at_the_prompt_quits(self, loading_game_package, hosts):
@@ -2042,6 +2130,28 @@ class TestTheEngineStart:
         engine.start()
 
         assert built_game(engine) is not None
+
+    @pytest.mark.parametrize(
+        ('fonts', 'value'),
+        [((), ''), ((), 'always'), ((FETCHED_ID,), ''), ((FETCHED_ID,), 'always')],
+        ids=['none-missing-empty', 'none-missing-typo', 'one-missing-empty', 'one-missing-typo'],
+    )
+    @pytest.mark.expected_log('ERROR', 'game.engine', FONT_DOWNLOADS_VARIABLE, count=1)
+    def test_a_bad_downloads_variable_is_refused_at_start_naming_it_and_its_values(
+        self, loading_game_package, mocker, caplog, fonts, value
+    ):
+        """A user's configuration error, not a crash: refused before anything runs.
+
+        Whether or not a declared font is missing, so a typo is found on every game.
+        """
+        mocker.patch.dict('os.environ', {FONT_DOWNLOADS_VARIABLE: value})
+
+        with pytest.raises(SystemExit) as exit_information:
+            build_engine(mocker, game=loading_game(package=loading_game_package, fonts=fonts))
+
+        assert exit_information.value.code == ExitCode.OPTIONS_REFUSED
+        assert "must be unset or 'never'" in caplog.text
+        assert repr(value) in caplog.text
 
     @pytest.mark.parametrize(
         'arguments',
@@ -3125,6 +3235,124 @@ class TestTheBrowserScreensFit:
         assert rows_from(surface, top=area.top - MARGIN) == rows_from(
             expected, top=area.top - MARGIN
         )
+
+
+LONG_DESCRIPTION = (
+    'A stand-in face for the tests whose description runs on long enough that the consent '
+    'prompt cannot hold it, its credit and its terms above its choices in a small window.'
+)
+
+
+@pytest.mark.draws_frames
+class TestTheConsentPromptFits:
+    """The desktop's consent prompt shares the browser prompt's layout (the Ledger's ruling).
+
+    Its choices are buttons anchored at the bottom, its text is cut above them, and a prompt too
+    long for the window is paged: Download it (and don't ask again) only on the last page, so
+    every line was shown before the player can say yes.
+    """
+
+    @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
+    def test_the_choices_stay_on_screen_and_every_line_is_shown_before_download(
+        self, tmp_path, size
+    ):
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+        font = core_font(size=DETAIL_SIZE)
+        width = size[0] - 2 * MARGIN
+        must_show = {
+            piece
+            for line in LoadingScreen.consent_lines(request=request)
+            for piece in wrapped(font=font, text=line, width=width)
+            if piece
+        }
+        seen: set[str] = set()
+
+        assert loading_screen.consent_answer(request=request, events=()) is None
+        for _page in range(50):
+            labels = loading_screen.consent_labels
+            areas = loading_screen.choice_areas
+            assert all(surface.get_rect().contains(area) for area in areas.values())
+            buttons_top = min(area.top for area in areas.values())
+            assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
+                buttons_alone(size=size, labels=labels), top=buttons_top - MARGIN
+            )
+            seen |= pieces_on_screen(surface, pieces=must_show, bottom=buttons_top - MARGIN)
+            if 'download' in labels:
+                break
+            assert set(labels) >= {'next', 'plain'}
+            assert (
+                loading_screen.consent_answer(request=request, events=(key_down(pygame.K_d),))
+                is None
+            )
+            assert (
+                loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+                is None
+            )
+        assert seen == must_show
+        assert 'never_ask' in loading_screen.consent_labels
+        assert (
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+            == 'never_ask'
+        )
+
+    def test_the_plain_font_is_an_answer_on_every_page(self, tmp_path):
+        surface = pygame.Surface((320, 240))
+        loading_screen = LoadingScreen(screen=surface)
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+
+        loading_screen.consent_answer(request=request, events=())
+
+        assert 'next' in loading_screen.consent_labels
+        assert (
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_p),))
+            == 'plain'
+        )
+
+    def test_a_window_too_short_for_any_line_offers_only_the_plain_font(self, tmp_path):
+        """Nothing of the face can be shown, so nothing can be agreed to: Plain font alone."""
+        size = (320, 60)
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
+
+        loading_screen.consent_answer(request=request, events=())
+
+        assert loading_screen.consent_labels == {'plain': 'P: Plain font'}
+        assert (
+            loading_screen.consent_answer(request=request, events=(key_down(pygame.K_d),)) is None
+        )
+        buttons_top = loading_screen.choice_areas['plain'].top
+        assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
+            buttons_alone(size=size, labels=loading_screen.consent_labels),
+            top=buttons_top - MARGIN,
+        )
+
+    def test_previous_goes_back_a_page(self, tmp_path):
+        """B, as on the browser's prompt, turns back to the page shown before."""
+        surface = pygame.Surface((320, 240))
+        loading_screen = LoadingScreen(screen=surface)
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+        loading_screen.consent_answer(request=request, events=())
+        first = rows_from(surface, top=0)
+
+        loading_screen.consent_answer(request=request, events=(key_down(pygame.K_n),))
+        assert rows_from(surface, top=0) != first
+        assert loading_screen.consent_labels['previous'] == PREVIOUS_PAGE_LABEL
+        loading_screen.consent_answer(request=request, events=(key_down(pygame.K_b),))
+
+        assert rows_from(surface, top=0) == first
+        assert 'previous' not in loading_screen.consent_labels
 
 
 def test_nothing_is_listed_or_reported_where_not_one_line_fits(tmp_path):

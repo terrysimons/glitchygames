@@ -37,11 +37,12 @@ from glitchygames.fonts.catalog import (
     LicenseArtifact,
     download_url,
 )
-from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
+from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, reason_there_is_no_session
 from glitchygames.fonts.fetch import NO_REMOTE_SOURCE, FontClient, font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path
 from glitchygames.fonts.font_licenses import fetched_artifact_path, missing_artifacts
 from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
+from glitchygames.fonts.loader import _session_for as session_for_the_decision
 from glitchygames.fonts.resolver import (
     FontRequest,
     missing_fonts,
@@ -52,7 +53,6 @@ from glitchygames.fonts.session import (
     SOURCE_DEADLINE_SECONDS,
     FetchProgress,
     FontDownloadSession,
-    prepared_font_session,
 )
 from tests.fonts.font_hosts import FontHosts
 
@@ -596,6 +596,35 @@ def test_one_artifact_two_faces_need_is_downloaded_once_and_stored_for_each(tmp_
     assert session.progress.bytes_received == expected_total
     assert missing_artifacts(entry=regular, root=tmp_path, directory=tmp_path) == ()
     assert missing_artifacts(entry=bold, root=tmp_path, directory=tmp_path) == ()
+
+
+def test_a_page_plans_the_first_source_it_can_read(
+    mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    """A release zip on github.com first, a jsDelivr file second: a page fetches the second.
+
+    So its progress total is the file's size, not the zip's (the desktop's total is the zip's).
+    """
+    release_zip = GithubZipSource(
+        kind='github-zip',
+        repository='example/test-sans',
+        tag='v1.0',
+        asset='TestSans.zip',
+        member='TestSans-Regular.ttf',
+        asset_sha256=sha256_of(b'a release zip'),
+        asset_bytes=50 * len(FONT_CONTENT),
+    )
+    entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(release_zip, fontsource())))
+    requests = (font_request(entry=entry, tmp_path=tmp_path),)
+
+    desktop = FontDownloadSession(requests=requests, root=tmp_path, client_factory=mocker.Mock())
+    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    browser = FontDownloadSession(requests=requests, root=tmp_path, client_factory=mocker.Mock())
+
+    assert desktop.progress.bytes_needed == 50 * len(FONT_CONTENT)
+    assert browser.progress.bytes_needed == len(FONT_CONTENT)
+    desktop.close()
+    browser.close()
 
 
 def test_bundled_sources_are_neither_planned_nor_fetched(tmp_path: Path):
@@ -1318,70 +1347,73 @@ def test_a_hung_lookup_is_left_behind_at_the_deadline_and_the_session_moves_on(
     assert not hung_host_lookup.release.is_set()
 
 
+def decided_session(
+    *, requests: tuple[FontRequest, ...], root: Path | None
+) -> FontDownloadSession | None:
+    """Decide and make a session the way the loader's flow does (its rule 3).
+
+    Returns:
+        The session, or None when ``reason_there_is_no_session`` gives a reason.
+    """
+    return session_for_the_decision(
+        requests=requests,
+        root=root,
+        no_session_reason=reason_there_is_no_session(requests=requests, root=root),
+    )
+
+
 def test_nothing_missing_makes_no_session(mocker: MockerFixture, tmp_path: Path):
     """No requests: no session, no gate asked, no loop."""
     gate = mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off')
     new_event_loop = mocker.spy(asyncio, 'new_event_loop')
 
-    assert prepared_font_session(requests=(), root=tmp_path) is None
+    assert reason_there_is_no_session(requests=(), root=tmp_path) == 'no declared font is missing'
+    assert decided_session(requests=(), root=tmp_path) is None
     gate.assert_not_called()
     new_event_loop.assert_not_called()
 
 
-def test_downloads_off_makes_no_session_and_opens_nothing(
-    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
-):
-    """The harness's ``never``: one INFO line with the reason, no client, no loop."""
+def test_downloads_off_makes_no_session_and_opens_nothing(mocker: MockerFixture, tmp_path: Path):
+    """The harness's ``never``: the reason names the variable; no client, no loop."""
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
+    requests = (font_request(entry=entry, tmp_path=tmp_path),)
     make_client = mocker.patch('glitchygames.fonts.session.font_client')
     new_event_loop = mocker.spy(asyncio, 'new_event_loop')
 
-    with caplog.at_level(logging.INFO, logger='game.fonts'):
-        session = prepared_font_session(
-            requests=(font_request(entry=entry, tmp_path=tmp_path),), root=tmp_path
-        )
+    reason = reason_there_is_no_session(requests=requests, root=tmp_path)
 
-    assert session is None
+    assert reason is not None
+    assert FONT_DOWNLOADS_VARIABLE in reason
+    assert decided_session(requests=requests, root=tmp_path) is None
     make_client.assert_not_called()
     new_event_loop.assert_not_called()
-    (record,) = [record for record in caplog.records if record.name == 'game.fonts']
-    assert record.levelno == logging.INFO
-    assert FONT_DOWNLOADS_VARIABLE in record.getMessage()
 
 
-def test_a_disabled_cache_makes_no_session_and_names_each_missing_font(
-    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
-):
-    """Nowhere to store: no session, and each missing font is logged unavailable once (INFO)."""
+def test_a_disabled_cache_makes_no_session_and_says_why(mocker: MockerFixture, tmp_path: Path):
+    """Nowhere to store: a reason (the loader reports it per face, its rule 5) and no session."""
     mocker.patch('glitchygames.fonts.downloads.reason_font_downloads_are_off', return_value=None)
     regular = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
     bold = font_entry(
         font_id='test-sans-bold', file=font_file(content=OTHER_FONT_CONTENT, sources=(GITHUB,))
     )
+    requests = (
+        font_request(entry=regular, tmp_path=tmp_path),
+        font_request(entry=bold, tmp_path=tmp_path),
+    )
 
-    with caplog.at_level(logging.INFO, logger='game.fonts'):
-        session = prepared_font_session(
-            requests=(
-                font_request(entry=regular, tmp_path=tmp_path),
-                font_request(entry=bold, tmp_path=tmp_path),
-            ),
-            root=None,
-        )
-
-    assert session is None
-    assert records_naming(caplog=caplog, font_id='test-sans-regular') == [logging.INFO]
-    assert records_naming(caplog=caplog, font_id='test-sans-bold') == [logging.INFO]
+    assert reason_there_is_no_session(requests=requests, root=None) is not None
+    assert decided_session(requests=requests, root=None) is None
 
 
-def test_a_decision_with_no_reason_for_a_disabled_cache_is_refused(
-    mocker: MockerFixture, tmp_path: Path
-):
-    """No reason yet no root: a contradiction raises, it never logs a reason of None."""
-    mocker.patch('glitchygames.fonts.session.reason_there_is_no_session', return_value=None)
+def test_no_reason_but_a_disabled_cache_still_makes_no_session(tmp_path: Path):
+    """A root of None never gets a session, whatever reason it is handed."""
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
 
-    with pytest.raises(ValueError, match='no reason for a disabled font cache'):
-        prepared_font_session(requests=(font_request(entry=entry, tmp_path=tmp_path),), root=None)
+    session = session_for_the_decision(
+        requests=(font_request(entry=entry, tmp_path=tmp_path),), root=None, no_session_reason=None
+    )
+
+    assert session is None
 
 
 def test_downloads_allowed_with_a_cache_makes_a_session_that_has_opened_nothing(
@@ -1392,7 +1424,7 @@ def test_downloads_allowed_with_a_cache_makes_a_session_that_has_opened_nothing(
     make_client = mocker.patch('glitchygames.fonts.session.font_client')
     entry = font_entry(file=font_file(content=FONT_CONTENT, sources=(fontsource(),)))
 
-    session = prepared_font_session(
+    session = decided_session(
         requests=(font_request(entry=entry, tmp_path=tmp_path),), root=tmp_path
     )
 

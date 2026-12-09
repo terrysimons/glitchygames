@@ -21,8 +21,9 @@ and app name. The rules:
    Once a file is in place, each observer ``observe_font_writes`` registered is told its path:
    the browser's page flushes its IndexedDB-backed cache folder there (browser/boot.py, Task 17),
    as it does for the sound cache. Nothing else here knows about the browser's storage.
-5. A file with no bundled source and no valid cached copy has no path (None): fetching it is a
-   later sub-plan's job.
+5. A file with no bundled source and no valid cached copy has no path (None): lookups never
+   fetch. The loading screen fetches a game's declared fonts before it is built
+   (glitchygames/fonts/loader.py, through ``session``), and ``fill`` fetches for the tools.
 6. Fetched bytes are stored by ``store_fetched`` (a font file) and by
    ``font_licenses.store_artifact`` (a license artifact) at the same place a bundled file is
    cached or an artifact is looked up, under the cache root only (never a path built from the

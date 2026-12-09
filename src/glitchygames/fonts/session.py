@@ -1,17 +1,18 @@
 """The font download session: a game's missing fonts fetched on a private loop, one slice a step.
 
 plans/2026-12-05-font-library.md, sub-plan 3 (its fetch rulings). The wrapper's loader asks
-``resolver.missing_fonts`` what the game's declared fonts lack, then ``prepared_font_session`` for
-a session, and steps it once per loader frame between event pumps until it is ``done``; the
-loading screen draws its progress line from ``progress``. A game whose fonts are all cached or
-bundled gets no session, so it starts at once.
+``resolver.missing_fonts`` what the game's declared fonts lack, asks
+``downloads.reason_there_is_no_session`` whether a session is made, makes it with
+``font_download_session``, and steps it once per loader frame between event pumps until it is
+``done``; the loading screen draws its progress line from ``progress``. A game whose fonts are
+all cached or bundled gets no session, so it starts at once.
 
 Rules:
 
-1. No session (None, and so no loop and no client) when nothing is missing, when
-   ``downloads.reason_there_is_no_session`` gives a reason (downloads off, or a font cache that
-   cannot store: disabled, or read-only; the one decision, shared with the loader), each missing
-   font logged unavailable once at INFO with that reason. Failures are
+1. No session (so no loop and no client) when ``downloads.reason_there_is_no_session`` gives a
+   reason (nothing missing, downloads off, or a font cache that cannot store: disabled, or
+   read-only). That is the one decision, and the loader asks it before it imports this module;
+   it reports each missing font with that reason (its rule 5). Failures are
    INFO, never WARNING: the loader reports the outcome (decision 15's report under
    ``--missing-fonts error``, the fallback chain's one WARNING per face under
    ``fallback``), so no face is warned about twice.
@@ -59,8 +60,10 @@ Rules:
    face that needs it (unless a later source answers) without being downloaded again. The counter
    is read as a step starts and after each loop iteration.
 7. ``progress``: ``bytes_needed`` counts each distinct planned download once (a file already
-   cached is not planned), a file by its first remote source (a zip asset shared by several
-   files once, keyed by its URL and asset hash; a plain file by its hash), artifacts included.
+   cached is not planned), a file by its first remote source this platform can read
+   (``browser_hosts.planned_file_download``, the one plan the prompt states too: a zip asset
+   shared by several files once, keyed by its URL and asset hash; a plain file by its hash),
+   artifacts included.
    ``bytes_received`` is every byte that arrived, clamped to ``bytes_needed`` (a failed attempt's
    bytes are not taken back, but cannot push the bar past full). ``waiting`` is true while no
    byte arrived in the last step. ``done`` is every request stored or failed, never the bar
@@ -87,8 +90,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames import browser_platform, clock
 from glitchygames.checks import required
-from glitchygames.fonts.catalog import BundledSource, GithubZipSource, download_bytes, download_url
-from glitchygames.fonts.downloads import reason_there_is_no_session
+from glitchygames.fonts.browser_hosts import planned_file_download
 from glitchygames.fonts.fetch import (
     SourceAbandonedError,
     fetch_artifact,
@@ -148,26 +150,6 @@ class FetchProgress(BaseModel):
     fonts_done: int
     fonts_needed: int
     waiting: bool
-
-
-def _planned_file_download(*, request: FontRequest) -> tuple[DownloadKey, int] | None:
-    """Name a request's planned file download and its size: its first remote source (rule 7).
-
-    Returns:
-        tuple[DownloadKey, int] | None: The key (a zip by URL and asset hash, a plain file by its
-            hash) and the bytes, or None when the file has no remote source.
-    """
-    file = request.file
-    for source in file.sources:
-        if isinstance(source, BundledSource):
-            continue
-        if isinstance(source, GithubZipSource):
-            url = download_url(source=source, file_format=file.format)
-            key: DownloadKey = ('asset', url, source.asset_sha256)
-        else:
-            key = ('file', file.sha256)
-        return key, download_bytes(source=source, file=file)
-    return None
 
 
 def _refuse_a_running_loop(*, message: str) -> None:
@@ -232,10 +214,10 @@ class FontDownloadSession:
             file_download = (
                 None
                 if self._file_cached[request.entry.id]
-                else _planned_file_download(request=request)
+                else planned_file_download(request=request)
             )
             if file_download is not None:
-                planned[file_download[0]] = file_download[1]
+                planned[file_download.key] = file_download.byte_count
             for artifact in self._artifacts[request.entry.id]:
                 planned[_artifact_key(artifact=artifact)] = artifact.bytes
         self._bytes_needed = sum(planned.values())
@@ -561,39 +543,6 @@ class FontDownloadSession:
             reasons_by_font.setdefault(failure.font_id, []).extend(failure.reasons)
         for font_id, reasons in reasons_by_font.items():
             log.info('Font %r is unavailable: %s', font_id, '; '.join(reasons))
-
-
-def prepared_font_session(
-    *, requests: Sequence[FontRequest], root: Path | None
-) -> FontDownloadSession | None:
-    """Make the session that fetches these requests, or None when there must be none (rule 1).
-
-    Args:
-        requests: What is missing (``resolver.missing_fonts``).
-        root: The font cache root (``font_cache.font_cache_root``), or None when it is disabled.
-
-    Returns:
-        FontDownloadSession | None: A session that has opened nothing yet, or None (also for a
-            root that cannot store: disabled or read-only).
-
-    Raises:
-        ValueError: If the decision gives no reason although the cache is disabled.
-    """
-    if not requests:
-        return None
-    reason = reason_there_is_no_session(requests=requests, root=root)
-    if reason is not None:
-        for request in requests:
-            log.info(
-                'Font %r is unavailable: %s, so it cannot be downloaded',
-                request.entry.id,
-                reason,
-            )
-        return None
-    if root is None:
-        message = 'reason_there_is_no_session gave no reason for a disabled font cache'
-        raise ValueError(message)
-    return font_download_session(requests=requests, root=root)
 
 
 def font_download_session(*, requests: Sequence[FontRequest], root: Path) -> FontDownloadSession:
