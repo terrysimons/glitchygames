@@ -37,7 +37,7 @@ def string_sources(*, module_source: str) -> list[str]:
             text = node.value
         elif isinstance(node, ast.JoinedStr):
             text = ''.join(
-                part.value if isinstance(part, ast.Constant) else 'X' for part in node.values
+                str(part.value) if isinstance(part, ast.Constant) else 'X' for part in node.values
             )
         else:
             continue
