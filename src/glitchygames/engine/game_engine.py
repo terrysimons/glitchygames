@@ -1985,6 +1985,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # power-on and the font screens (open_input_devices_before_the_game): the game is then
         # built with those managers and devices, never a second opening
         self._input_devices_opened_before_the_game = False
+        # True once a device came, went or was remapped before the game was built
+        # (follow_device_events): a recorded run then opens its devices again at the build
+        self._device_events_followed_before_the_game = False
         # The live devices while a playback scope plays on its own (enter_playback_devices)
         self._live_devices_behind_scope: LiveDevicesBehindScope | None = None
 
@@ -2382,7 +2385,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         they always do; ``_initialize_event_managers`` keeps them, so the game is built with the
         same managers and devices. Nothing is recorded differently: a recording takes the
         door's answers into its header when it starts, after the game is built, whenever they
-        were given. A replay and a hosted start open their devices with the game, as before.
+        were given; a recorded run whose devices changed before the build opens them again
+        there (``_reopen_devices_for_a_recording``). A replay and a hosted start open their
+        devices with the game, as before.
         """
         # The managers tell the scene manager what devices did; with no scene yet it passes
         # that on to this engine (unhandled device events are not errors), which the setter
@@ -2434,10 +2439,33 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         for pygame_event in pygame_events:
             if pygame_event.type in JOYSTICK_DEVICE_EVENTS:
+                self._device_events_followed_before_the_game = True
                 self.process_joystick_event(events.HashableEvent.from_pygame(pygame_event))
             elif pygame_event.type in CONTROLLER_DEVICE_EVENTS:
+                self._device_events_followed_before_the_game = True
                 self.process_controller_event(events.HashableEvent.from_pygame(pygame_event))
         return list(pygame_events)
+
+    def _reopen_devices_for_a_recording(self: Self) -> None:
+        """Open the devices again at the build when a recorded run followed a device event.
+
+        Review F2. A recording starts after the build, so a device event the power-on or the
+        font screens followed is in none of its frames, while its header holds every door
+        answer since the early open: the replay, which opens its devices with the game, would
+        open the devices as they were before the event. So when ``--record-trace`` is given and
+        a device came or went before the build, the door's records so far are dropped and the
+        managers are made again, opening the devices as they are now: the header then holds
+        what a run that opened them at the build would hold, and the replay opens the devices
+        the recorded game had. Only then is a device opened a second time (a live run that
+        records nothing keeps the early managers, whatever happened).
+        """
+        if not (self._device_events_followed_before_the_game and self.options.get('record_trace')):
+            return
+        registry = active_sources().devices()
+        registry.take_opened_descriptors()
+        registry.take_enumeration_answers()
+        registry.take_opened_midi_ports()
+        self.open_input_devices_before_the_game()
 
     def _initialize_event_managers(self: Self) -> None:
         """Initialize all event managers for the game engine."""
@@ -4530,6 +4558,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # loading its sound) gets an audio engine made from these options, where it once got
         # cache ram and the default partition whenever the CRT power-on had not made one first
         self.scene_manager.game_engine = self
+
+        # A recorded run whose devices changed before the build opens them again (review F2)
+        self._reopen_devices_for_a_recording()
 
         # Build the game's scene: engine.game stays its class, the scene is running_game.instance
         scene = self.game(options=self.options)

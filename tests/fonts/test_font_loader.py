@@ -36,7 +36,12 @@ from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
 from glitchygames.crt_power_on import PowerOnOutcome
 from glitchygames.engine import game_engine as game_engine_module
-from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT, DeviceFollowingPump
+from glitchygames.engine.game_engine import (
+    CONTROLLER_DEVICE_EVENTS,
+    CURRENT_ENGINE_SLOT,
+    JOYSTICK_DEVICE_EVENTS,
+    DeviceFollowingPump,
+)
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
@@ -136,7 +141,10 @@ from glitchygames.fonts.loading_screen import (
 )
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession
+from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
+from glitchygames.input.stand_in_devices import stand_in_registry
 from glitchygames.recording import DEVICE_ENUMERATION_FIELD, DEVICES_HEADER_FIELD
+from glitchygames.replay.tools import golden_traces as golden_traces_module
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.sources import active_sources
 from glitchygames.tracing import read_trace_result
@@ -144,6 +152,7 @@ from tests import demo_runs
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
+from tests.replay.replay_helpers import replay_through_engine
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -4236,3 +4245,97 @@ class TestThePadIsOpenBeforeTheFontStep:
         following = engine._pump_before_the_game(inner=doors)
         assert isinstance(following, DeviceFollowingPump)
         assert following.inner is doors
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.usefixtures('downloads_allowed')
+    @pytest.mark.parametrize('change', ['pulled', 'added'])
+    def test_a_device_pulled_or_added_during_a_recorded_loading_screen_replays(
+        self, loading_game_package, hosts, tmp_path, mocker, change
+    ):
+        """Review F2: the game's devices after a hot-plug in the loader are its replay's too.
+
+        Recording starts after the build, so the device event the loader followed is in no
+        frame; the replay must still open the devices the recorded game had.
+        """
+        mocker.patch('glitchygames.clock.raw_sleep')
+        demo_runs.serve_fixed_frame_time(mocker=mocker)
+        if change == 'added':
+            # Nothing plugged in at the start: the stick arrives during the loading screen
+            mocker.patch.object(
+                golden_traces_module,
+                'stand_in_registry',
+                functools.partial(stand_in_registry, plugged_in_at_start=False),
+            )
+        path = tmp_path / f'{change}.jsonl.gz'
+        game = loading_game(package=loading_game_package)
+        engine = pad_engine(
+            mocker, game=game, extra_arguments=('--record-trace', str(path), '--random-seed', '7')
+        )
+        # Queued before the start, so the loader's first frame pumps it (the devices are open
+        # by then: open_input_devices_before_the_game), before recording starts. SDL counts the
+        # devices attached when asked: after the change, one (the stick, at device index 0). The
+        # stand-ins repeat their last count, so the change's count is queued as SDL would give it
+        active_sources().devices().add_enumeration_answers(
+            answers=[
+                EnumerationAnswer(call=JOYSTICK_COUNT_CALL, device_index=None, value=1),
+                EnumerationAnswer(call=CONTROLLER_COUNT_CALL, device_index=None, value=1),
+            ]
+        )
+        if change == 'pulled':
+            instance_id = STAND_IN_PAD.instance_id
+            pygame.event.post(
+                pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+            )
+            pygame.event.post(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+        else:
+            pygame.event.post(
+                pygame.event.Event(pygame.JOYDEVICEADDED, device_index=STAND_IN_STICK.device_index)
+            )
+        draws = mocker.spy(LoadingScreen, 'draw_progress')
+        recorded_game_devices: list[set[int]] = []
+        build = GoldenTraceEngine._build_game
+
+        def note_the_devices_at_the_build(
+            built_engine: GoldenTraceEngine, *, paced_by_timer: bool
+        ) -> None:
+            build(built_engine, paced_by_timer=paced_by_timer)
+            recorded_game_devices.append({
+                device.instance_id for device in built_engine.input_devices
+            })
+
+        build_patch = mocker.patch.object(
+            GoldenTraceEngine, '_build_game', note_the_devices_at_the_build
+        )
+
+        engine.start()
+        mocker.stop(build_patch)
+        recorded_device_events = [
+            record['type']
+            for frame in read_trace_result(path=path).trace['frames']
+            for batch in frame.get('event_batches', [])
+            for record in batch
+            if record['type'] in JOYSTICK_DEVICE_EVENTS | CONTROLLER_DEVICE_EVENTS
+        ]
+        replay_devices: list[set[int]] = []
+        initialize = GoldenTraceEngine._initialize_event_managers
+
+        def note_the_replays_devices(replay_engine: GoldenTraceEngine) -> None:
+            initialize(replay_engine)
+            replay_devices.append({device.instance_id for device in replay_engine.input_devices})
+
+        mocker.patch.object(
+            GoldenTraceEngine, '_initialize_event_managers', note_the_replays_devices
+        )
+        replay = replay_through_engine(mocker=mocker, scene_class=game, path=path)
+
+        assert draws.call_count >= 1
+        # The loader followed the device event: no frame of the recording holds it
+        assert recorded_device_events == []
+        # Pulled: the pad went and the stick stayed; added: the stick came, alone
+        expected = {STAND_IN_STICK.instance_id}
+        assert recorded_game_devices == [expected]
+        assert replay_devices == [expected]
+        assert replay.exit_status == ExitCode.SUCCESS, replay.result.divergence

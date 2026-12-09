@@ -270,9 +270,13 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     desktop's report and skips the CRT power-on. A live run opens its joysticks and game
     controllers before the power-on and the font step
     (`GameEngine.open_input_devices_before_the_game`), and the game is built with those same
-    devices; a pad plugged in or pulled out meanwhile is followed. A recording holds the same device records either way (they go into its header as
-    it starts, after the game is built), so replays are unchanged. A joystick SDL has no mapping
-    for, or any pad under `--input-mode joystick`, does not answer these screens.
+    devices; a pad plugged in or pulled out meanwhile is followed. A recording holds the same
+    device records either way (they go into its header as it starts, after the game is built),
+    so replays are unchanged; a recorded run (`--record-trace`) in which a device came or went
+    before the build opens its devices again at the build, so its header holds the devices the
+    game was built with and its replay opens the same ones. A joystick SDL has no mapping for,
+    or any pad under `--input-mode joystick`, does not answer these screens (a to-do in
+    plans/future-work.md).
 
 ## Hosts, privacy and the one no-session decision
 
