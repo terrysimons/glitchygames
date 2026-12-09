@@ -119,7 +119,7 @@ from glitchygames.fonts.loading_screen import (
     DOWNLOAD_PROMPT_PAGED_TITLE,
     MARGIN,
     NEXT_PAGE_LABEL,
-    PAGE_TURN_ANSWER_HOLD_FRAMES,
+    PAGE_TURN_ANSWER_HOLD_SECONDS,
     PREVIOUS_PAGE_LABEL,
     REPORT_CUT_NOTE,
     SUBSTITUTE_LABEL,
@@ -3747,25 +3747,58 @@ class TestADoubleClickOnNextNeverAnswers:
         assert answers == [None] * len(answers)
         assert 'next' not in driver.labels()
 
-    def test_a_click_on_download_answers_once_the_hold_is_over(self, tmp_path):
-        """The hold is a count of frames: after it, Download's button answers as before."""
+    @pytest.mark.parametrize('frames_a_second', [60, 120, 240])
+    def test_the_hold_is_half_a_second_whatever_the_frame_rate(
+        self, tmp_path, mocker, frames_a_second
+    ):
+        """Review F3: the hold is time, so a fast display (a 120 Hz browser tick) holds as long.
+
+        A click on Download is passed over until ``PAGE_TURN_ANSWER_HOLD_SECONDS`` after the
+        page turn, frame after frame, then answers. The test clock does not advance on its own:
+        each frame moves the patched counter by one frame's time.
+        """
+        now = [100.0]
+        mocker.patch('glitchygames.clock.raw_counter_seconds', side_effect=lambda: now[0])
         loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
-        (request,) = consent_requests(count=1, tmp_path=tmp_path)
-        requests = (*consent_requests(count=4, tmp_path=tmp_path), request)
+        requests = consent_requests(count=5, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
-        while 'next' in loading_screen.download_labels:
+        for _page in range(PAGE_LIMIT):
+            if 'next' not in loading_screen.download_labels:
+                break
             loading_screen.download_answer(
                 requests=requests,
                 events=(mouse_click(loading_screen.download_choice_areas['next'].center),),
             )
+        turned_at = now[0]
         download = loading_screen.download_choice_areas['download'].center
+        held_frames = 0
 
-        for _frame in range(PAGE_TURN_ANSWER_HOLD_FRAMES):
-            assert (
-                loading_screen.download_answer(requests=requests, events=(mouse_click(download),))
-                is None
+        answer = None
+        while answer is None:
+            now[0] += 1 / frames_a_second
+            answer = loading_screen.download_answer(
+                requests=requests, events=(mouse_click(download),)
             )
+            held_frames += answer is None
+            assert held_frames <= frames_a_second
 
+        assert answer == 'download'
+        assert now[0] - turned_at >= PAGE_TURN_ANSWER_HOLD_SECONDS
+        assert now[0] - turned_at < PAGE_TURN_ANSWER_HOLD_SECONDS + 2 / frames_a_second
+
+    def test_a_screen_given_its_own_counter_holds_on_it(self, tmp_path):
+        """The counter is a parameter (CLAUDE.md's clocks rule); None reads the raw counter."""
+        now = [0.0]
+        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)), counter=lambda: now[0])
+        requests = consent_requests(count=1, tmp_path=tmp_path)
+        loading_screen.download_answer(requests=requests, events=())
+        download = loading_screen.download_choice_areas['download'].center
+        loading_screen.answer_hold_ends_at = PAGE_TURN_ANSWER_HOLD_SECONDS
+
+        held = loading_screen.download_answer(requests=requests, events=(mouse_click(download),))
+        now[0] = PAGE_TURN_ANSWER_HOLD_SECONDS
+
+        assert held is None
         assert (
             loading_screen.download_answer(requests=requests, events=(mouse_click(download),))
             == 'download'

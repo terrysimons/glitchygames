@@ -27,9 +27,13 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    good, and **Plain font** on every page. No answer shares a key with a page turn, and a page
    turn ends the frame's reading: a press after it in the same frame is ignored (it would
    answer a page never shown), so paging with a held or doubled N never answers. A click
-   answers nothing for ``PAGE_TURN_ANSWER_HOLD_FRAMES`` frames after a page turn (review F1):
+   answers nothing for ``PAGE_TURN_ANSWER_HOLD_SECONDS`` after a page turn (reviews F1, F3):
    Next's spot on the page before the last is an answer's on the last, so a double-click on
-   Next never answers (both prompts; keys are not held, as each names its own button).
+   Next never answers (both prompts; keys are not held, as each names its own button). The
+   hold is time, whatever the frame rate (a browser ticks at its display's, 120 Hz or more),
+   read on glitchygames/clock.py's raw counter: the frame clock stands still before the game,
+   as no frame closes while the loader runs, and the loader is never recorded or replayed (it
+   paces its frames on the same counter).
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
@@ -80,6 +84,7 @@ from typing import TYPE_CHECKING, Final, Literal
 
 import pygame
 
+from glitchygames import clock
 from glitchygames.fonts.browser_hosts import face_unreadable_in_the_browser
 from glitchygames.fonts.credits import font_notices
 from glitchygames.fonts.font_licenses import ACCEPTED_FONT_LICENSES, license_name
@@ -193,11 +198,11 @@ PAGE_TURN_PAD_BUTTONS: Final[dict[int, PageTurn]] = {
     pygame.CONTROLLER_BUTTON_LEFTSHOULDER: 'previous',
     pygame.CONTROLLER_BUTTON_DPAD_LEFT: 'previous',
 }
-# Rules 3 and 5 (review F1): frames after a page turn in which no click answers. Next's button
-# on the page before the last stands where an answer stands on the last page, so a double-click
-# on Next would land on that answer; half a second at 60 frames a second is past a double-click.
-# Counted in frames (one per answer call), never the wall clock
-PAGE_TURN_ANSWER_HOLD_FRAMES: Final[int] = 30
+# Rules 3 and 5 (reviews F1, F3): seconds after a page turn in which no click answers. Next's
+# button on the page before the last stands where an answer stands on the last page, so a
+# double-click on Next would land on that answer; half a second is past a double-click (Windows'
+# default interval is 500 ms)
+PAGE_TURN_ANSWER_HOLD_SECONDS: Final[float] = 0.5
 PAGE_TURN_BUTTONS: Final[frozenset[str]] = frozenset({'next', 'previous'})
 FETCH_ONLY_LICENSE_NOTE: Final[str] = 'this font comes only if you say yes'
 # Rule 5: a face the page cannot download, in full and in one line
@@ -571,12 +576,17 @@ def fitted_report(
 class LoadingScreen:
     """The loader's screens on one surface (rules in the module docstring)."""
 
-    def __init__(self, *, screen: pygame.Surface) -> None:
+    def __init__(
+        self, *, screen: pygame.Surface, counter: Callable[[], float] | None = None
+    ) -> None:
         """Draw on ``screen``.
 
         Args:
             screen: The game's display surface.
+            counter: Reads seconds for the click hold after a page turn (rule 3); None is
+                glitchygames/clock.py's raw counter, looked up when called.
         """
+        self._counter = counter
         self.screen = screen
         # The consent prompt: its buttons as last drawn, and the page of its text shown
         self.consent_labels: dict[ConsentButton, str] = {}
@@ -589,8 +599,8 @@ class LoadingScreen:
         self.download_page = 0
         self._download_prompt_fonts: tuple[str, ...] = ()
         self.substitute_area = pygame.Rect(0, 0, 0, 0)
-        # Frames left in which a paged prompt takes no answer, after its last page turn (F1)
-        self.answer_hold_frames = 0
+        # When the click hold after the last page turn ends, on the counter (reviews F1 and F3)
+        self.answer_hold_ends_at = -math.inf
 
     def draw_progress(self, progress: FetchProgress) -> None:
         """Draw the progress line, and the note while waiting (rule 2)."""
@@ -735,16 +745,16 @@ class LoadingScreen:
 
         The first press of a button the page shows counts. A page turn ends the frame's reading
         (its later presses would answer a page never shown) and starts the hold: for
-        ``PAGE_TURN_ANSWER_HOLD_FRAMES`` frames after it no click answers (a click on an answer
-        is passed over), so a double-click on Next never presses what the next page shows in
-        its place. Only clicks are held: a key or a pad button names its button wherever it
+        ``PAGE_TURN_ANSWER_HOLD_SECONDS`` after it no click answers (a click on an answer is
+        passed over), so a double-click on Next never presses what the next page shows in its
+        place. Only clicks are held: a key or a pad button names its button wherever it
         stands, and a page turn by either ends the frame (N1). Page turns are never held.
 
         Returns:
             The button pressed, or None.
         """
-        holding = self.answer_hold_frames > 0
-        self.answer_hold_frames = max(0, self.answer_hold_frames - 1)
+        now = clock.raw_counter_seconds() if self._counter is None else self._counter()
+        holding = now < self.answer_hold_ends_at
         for event in events:
             button = self._pressed_prompt_button(
                 event=event, labels=labels, areas=areas, keys=keys, pad_buttons=pad_buttons
@@ -752,7 +762,7 @@ class LoadingScreen:
             if button is None:
                 continue
             if button in PAGE_TURN_BUTTONS:
-                self.answer_hold_frames = PAGE_TURN_ANSWER_HOLD_FRAMES
+                self.answer_hold_ends_at = now + PAGE_TURN_ANSWER_HOLD_SECONDS
                 return button
             if not holding or event.type != pygame.MOUSEBUTTONDOWN:
                 return button

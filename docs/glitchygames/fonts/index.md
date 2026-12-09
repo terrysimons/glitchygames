@@ -186,10 +186,9 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   browser's prompt; in a window too small for the text it is paged (Next, Previous: N and B), and
   the two lasting answers are offered only on the last page. No answer shares a key with a page
   turn, and a press after a page turn in the same frame is ignored, so paging never answers. For
-  half a second (30 frames) after a page turn a click answers nothing, on both prompts: Next's spot
-  on the page before the last is an answer's on the last, so a double-click on Next never lands on
-  Download. The
-  "don't ask again" answer is kept in `fonts/font-consent.toml` under the font cache root, never
+  half a second after a page turn (timed, whatever the frame rate) a click answers nothing, on
+  both prompts: Next's spot on the page before the last is an answer's on the last, so a
+  double-click on Next never lands on Download. The "don't ask again" answer is kept in `fonts/font-consent.toml` under the font cache root, never
   in the package; a damaged or unwritable file only means the player is asked again (with a
   warning in the log), never a failed start. A declined face is drawn by the fallback font whatever `--missing-fonts` says. Nothing is asked,
   and nothing fetch-only fetched, with `--headless`, on the dummy driver, with downloads off or in
