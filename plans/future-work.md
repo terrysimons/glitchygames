@@ -2915,6 +2915,31 @@ host-lookup threads go without waiting (session rule 8), but a thread still bloc
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
 
+**To do (found in sub-plan 3's Task 17 re-review 2, R4; the owner's call pending): a gamepad
+answers the font screens.** No gamepad press reaches the loader's screens today (the browser's
+prompt and error screen, the desktop's report): the joystick and controller managers, the only
+code that opens devices, are made in `GameEngine._build_game` (`_initialize_event_managers`),
+after the font step, and SDL queues a device's button presses only once it is open
+(docs/glitchygames/fonts/index.md, "No gamepad"). The fix (Task 17's option 1): open the devices
+before `host.prepare_fonts[_async]`, then read them with the engine's existing mapping,
+`GamepadChoiceButtons` (`scenes/builtin_scenes/gamepad_choice.py`): A or Start for Download or
+Play with substitute fonts, B or Back for Play without; Next and Previous need buttons the
+engine has no mapping for yet (the shoulders or the D-pad). It changes when every live run opens
+its devices, so what a recording's device records hold and in what order: decide that first.
+Two siblings list gamepad presses that cannot arrive for the same reason, and would start
+working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
+`crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
+
+**To do (found in sub-plan 3's Task 17 fix round 3; the owner's call pending): a browser flush
+that never ends.** `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
+IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
+`db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
+there goes to the browser's event loop and the callback never runs. The boot's mounts (before
+the game starts) or that flush would then wait forever. Pyodide gives nothing to catch; the guard
+is a timeout, which needs decisions: how long, and what a timed-out load or flush means (the
+game starting without stored saves and fonts, a later flush retrying). Read from the source, not
+provoked in a page.
+
 **To do (found in sub-plan 3's Task 16 review, M3): prune the font cache of superseded pins.**
 A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
 Task 16 (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves

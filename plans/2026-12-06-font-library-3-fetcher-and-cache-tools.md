@@ -920,8 +920,10 @@ reload drew it again with no request to any font host (read from IndexedDB).
   reason (the error screen), never a dead page. browser_storage catches IDBFS's failures by
   their real types, measured in a page (FS.mount: JsException, or SystemError for a missing
   folder; a FS.syncfs that throws at once: JsException; a missing filesystem: AttributeError;
-  the callback's error as its text), no longer a blind except. Controller input on the browser
-  screens (re-review R4) is held: no device is open while the loader runs (the report).
+  the callback's error as its text, an FS.ErrnoError named by its errno), no longer a blind
+  except. A gamepad cannot answer the font screens (re-review R4; the Ledger: documented for
+  now): no device is open while the loader runs (docs/glitchygames/fonts/index.md, "No
+  gamepad"; the fix is a future-work to-do, as is a timeout for a flush that never ends).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.

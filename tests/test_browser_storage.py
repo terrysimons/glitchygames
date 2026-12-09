@@ -13,8 +13,10 @@ request).
 from __future__ import annotations
 
 import asyncio
+import errno
 import hashlib
 import importlib.util
+import os
 import types
 from typing import TYPE_CHECKING, Any
 
@@ -562,6 +564,38 @@ def test_a_load_whose_callback_reports_an_error_returns_its_text(
     report = asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
 
     assert report == {'path': str(tmp_path), 'mounted': True, 'load_error': text}
+
+
+class StandInErrnoError:
+    """Emscripten's FS.ErrnoError as a syncfs callback gets it (measured in Pyodide 314.0.3).
+
+    Its class is ``class{name="ErrnoError";constructor(errno){this.errno=errno}}``: no message,
+    so its text is JavaScript's default "[object Object]"; only ``errno`` says what failed.
+    """
+
+    name = 'ErrnoError'
+
+    def __init__(self, number: int) -> None:
+        """Hold the error number."""
+        self.errno = number
+
+    def __str__(self) -> str:
+        """Return the text of an object without a toString of its own."""
+        return '[object Object]'
+
+
+def test_a_load_whose_callback_gets_a_file_system_error_names_its_errno(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """IDBFS hands FS.ErrnoError to the callback: the report names it, not "[object Object]"."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    file_system.load_callback_error = StandInErrnoError(errno.ENOENT)
+
+    report = asyncio.run(storage.mount_persistent_directory(str(tmp_path)))
+
+    assert (
+        report['load_error'] == f'ErrnoError ENOENT ({errno.ENOENT}): {os.strerror(errno.ENOENT)}'
+    )
 
 
 def test_a_syncfs_that_throws_at_once_returns_its_text_instead_of_raising(

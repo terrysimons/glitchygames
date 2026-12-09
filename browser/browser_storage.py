@@ -14,6 +14,8 @@ plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
 """
 
 import asyncio
+import errno
+import os
 from pathlib import Path
 
 import js
@@ -34,6 +36,32 @@ file_system = pyodide_js.FS
 #   its text. Only IDBFS's first walk of a mounted folder (FS.readdir) is outside its try
 #   blocks: it throws out of FS.syncfs itself, JsException again.
 MOUNT_ERRORS: tuple[type[Exception], ...] = (JsException, SystemError, AttributeError)
+# FS.ErrnoError has no message (its class is only ``constructor(errno){this.errno=errno}``), so
+# its text is "[object Object]": error_text names it by its errno. Pyodide hands the object over
+# as it is only when IDBFS passes it to a syncfs callback. When it is thrown (every FS.mount
+# failure, and a syncfs that throws at once), Pyodide 314.0.3 replaces it with an Error of its
+# own that keeps no errno (measured: no errno, cause or reference to the thrown object), so
+# those reports can only say a JavaScript value was thrown.
+
+
+def error_text(error: object) -> str:
+    """Describe an error from Emscripten's file system for the log.
+
+    Args:
+        error: What was thrown or passed to a callback: an FS.ErrnoError (named by its errno),
+            or any other error or string (its text).
+
+    Returns:
+        The text.
+    """
+    try:
+        number = error.errno
+    except AttributeError:
+        return str(error)
+    if not isinstance(number, int):
+        return str(error)
+    return f'ErrnoError {errno.errorcode.get(number, "unknown")} ({number}): {os.strerror(number)}'
+
 
 # Flushes started without waiting for them (flush_in_background). Kept until done: the event
 # loop holds only weak references to tasks, and one nobody holds can be collected mid-flush
@@ -55,12 +83,12 @@ async def _sync(*, populate: bool) -> str | None:
     def done(error: object = None) -> None:
         # Emscripten passes JS null (pyodide.ffi.jsnull in Python) on success
         if not future.done():
-            future.set_result(None if error is None or error is jsnull else str(error))
+            future.set_result(None if error is None or error is jsnull else error_text(error))
 
     try:
         file_system.syncfs(populate, create_once_callable(done))
     except JsException as error:
-        return str(error)
+        return error_text(error)
     return await future
 
 
@@ -77,7 +105,7 @@ async def mount_persistent_directory(path: str) -> dict:
         file_system.mount(file_system.filesystems.IDBFS, js.Object.new(), path)
         report['mounted'] = True
     except MOUNT_ERRORS as error:
-        report['mounted'] = f'FAILED: {type(error).__name__}: {error}'
+        report['mounted'] = f'FAILED: {type(error).__name__}: {error_text(error)}'
         return report
     report['load_error'] = await _sync(populate=True)
     return report
