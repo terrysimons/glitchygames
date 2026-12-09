@@ -179,8 +179,9 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   every download is stored or failed. Esc cancels the downloads (nothing unfinished is stored);
   closing the window ends the run, as it always does.
 - **A fetch-only face asks first.** A face whose license forbids our redistributing it is
-  downloaded only after the player says yes, on a prompt naming the face, the site it comes from,
-  its license and the page stating it: "Download it", "Use the plain font", or the plain font and
+  downloaded only after the player says yes, on a prompt naming the face and describing it as the
+  browser's prompt does (its description, scripts, designer and copyright line), then the site it
+  comes from, its license and the page stating it: "Download it", "Use the plain font", or the plain font and
   don't ask again. That last answer is kept in `fonts/font-consent.toml` under the font cache
   root, never in the package; a damaged or unwritable file only means the player is asked again
   (with a warning in the log), never a failed start. A
@@ -209,7 +210,8 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   downloads its fonts too (the loader's rule 7). A page has no command line, so when a declared
   font is missing the player chooses first: the screen describes each font (its family, a
   one-line description, the scripts it covers, its designer and copyright line, its license by
-  name, its size and the host it comes from) and offers **Download** and **Play without**.
+  name, its size and the host it comes from; the desktop's consent prompt for a fetch-only face
+  gives the same description, from the same function, then its site, license and license page) and offers **Download** and **Play without**.
   Download runs the session and then decision 15 with `--missing-fonts error`; Play without
   opens no connection and starts the game with substitute fonts. That answer is not remembered:
   the next visit asks again, and once the fonts are stored nothing is missing and nothing is
@@ -269,7 +271,7 @@ and no other. The hosts today, by source kind:
 | `url` | `raw.githubusercontent.com` (a file of the family's repository, or of google/fonts, at a commit) | every core face but Bungee and Monogram |
 | `url` | `gitlab.com` (raw file at a commit) | Monogram |
 | `github-zip` | `github.com`, which redirects to GitHub's release storage (every redirect target must be https) | Bungee |
-| `fontsource` | `cdn.jsdelivr.net` | Brave Adventurer's Tiny5 (its own catalog) |
+| `fontsource` | `cdn.jsdelivr.net` | the engine's four Noto script faces (Arabic, Hebrew, Devanagari, Thai) and Brave Adventurer's Tiny5 (its own catalog) |
 
 The host sees the player's network address and which file was asked for; the request carries no key, identifier or cookie of ours (the client's own
 User-Agent aside), and nothing is sent to a host the catalog does not name.

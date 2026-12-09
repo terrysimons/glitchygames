@@ -10,13 +10,15 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    presented. One call is one frame.
 2. The progress screen is one centered line (``loader.progress_line``), and below it a note while
    the session is waiting for its first byte or a stalled host (``WAITING_NOTE``).
-3. The consent prompt for a fetch-only face names the face, the site it comes from, its license
-   id and, when the catalog states the license on a page, that page's address (a license kept
-   beside the catalog is a path in the package: ``BUNDLED_TERMS_NOTE`` instead). Nothing meant
-   for the owner (the catalog's review note) is shown. Then three choices, answered by a key (D,
-   P, N or 1, 2, 3) or a click on the choice's row (``choice_areas``, set when the prompt is
-   drawn). The catalog does not record a face's designer, foundry or use terms yet, so the
-   prompt cannot show them.
+3. The consent prompt for a fetch-only face names the face, describes it as the browser's prompt
+   does (``font_character_lines``, the one shared description: its description, the scripts it
+   covers, its designer and the copyright line of its pinned ``copyright`` artifact), then the
+   site it comes from, its license id and, when the catalog states the license on a page, that
+   page's address (a license kept beside the catalog is a path in the package:
+   ``BUNDLED_TERMS_NOTE`` instead). Nothing meant for the owner (the catalog's review note) is
+   shown. Then three choices, answered by a key (D, P, N or 1, 2, 3) or a click on the choice's
+   row (``choice_areas``, set when the prompt is drawn). The catalog has no use-terms field, so
+   the prompt shows the license page only.
 4. The missing-fonts report is drawn line by line from the top, each wrapped to the width, until
    a press (a key, a mouse or controller button) dismisses it. A report taller than the space
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
@@ -205,6 +207,24 @@ def kilobytes(byte_count: int) -> int:
     return math.ceil(byte_count / BYTES_PER_KILOBYTE)
 
 
+def font_character_lines(*, request: FontRequest) -> tuple[str, ...]:
+    """Describe a face the same way in both prompts (rule 3 and rule 5).
+
+    Returns:
+        Its description, the scripts it covers in plain words, and its credit: family and
+            designer, then the copyright line of its pinned ``copyright`` artifact when that can
+            be read before the download.
+    """
+    entry = request.entry
+    (notice,) = font_notices(font_ids=(entry.id,), catalogs=(request.catalog,))
+    credit = f'{entry.family}, by {entry.designer}'
+    return (
+        entry.description,
+        scripts_in_plain_words(scripts=entry.scripts),
+        credit if notice.copyright is None else f'{credit}, {notice.copyright}',
+    )
+
+
 def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
     """Describe one font for the browser's prompt (rule 5, decision 16).
 
@@ -216,8 +236,6 @@ def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
     unreadable_reason = face_unreadable_in_the_browser(request=request)
     if unreadable_reason is not None:
         return (entry.family, f'{UNREADABLE_IN_THE_BROWSER_NOTE}: {unreadable_reason}')
-    (notice,) = font_notices(font_ids=(entry.id,), catalogs=(request.catalog,))
-    credit = f'{entry.family}, by {entry.designer}'
     name = license_name(spdx=entry.license.spdx)
     if entry.fetch_only:
         license_line = f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})'
@@ -227,9 +245,7 @@ def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
         license_line = f'License: {name}'
     return (
         entry.family,
-        entry.description,
-        scripts_in_plain_words(scripts=entry.scripts),
-        credit if notice.copyright is None else f'{credit}, {notice.copyright}',
+        *font_character_lines(request=request),
         license_line,
         (
             f'{kilobytes(planned_download_bytes(request=request))} KB from '
@@ -486,6 +502,7 @@ class LoadingScreen:
         return (
             'This game uses a font you download only if you say yes:',
             entry.family,
+            *font_character_lines(request=request),
             f'From: {face_site(request=request)}',
             f'License: {entry.license.spdx}',
             *terms,

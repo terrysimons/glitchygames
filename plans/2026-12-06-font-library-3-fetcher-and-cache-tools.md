@@ -2,8 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Status: done 2026-12-08 (Tasks 1 to 19; the owner's open calls are listed in `docs/glitchygames/fonts/index.md`, "Open questions").** Task 1 was done on
-branch `fix/font-vera-fallback-cache-key`, merged into `feature/mascot-demo`; the rest on that branch. Execution order was 9, 10, 11, 12, 13, 14, 18, 19, 16, 17, 15 (Task 19, the owner, 2026-12-07: Brave Adventurer draws its text, the engine's pause and game-over screens included, in Tiny5, a face only its own catalog holds, downloaded through the engine, so a shipped game exercises the download path; its goldens and demos are rebaselined as a reviewed step). Written to the owner's plan
+**Status: done 2026-12-08; the owner's open calls are listed in `docs/glitchygames/fonts/index.md`, "Open questions".** Written to the owner's plan
 rules: decisions, reasoning, files, interfaces and tests named as behaviors, no complete code.
 
 **Goal:** A live game gets the catalog fonts it declares (`FONTS`) that are not on disk yet,

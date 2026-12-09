@@ -112,6 +112,7 @@ from glitchygames.fonts.loading_screen import (
     download_list_lines,
     download_prompt_lines,
     fitted_report,
+    font_character_lines,
     font_description_lines,
     font_summary_line,
     kilobytes,
@@ -739,6 +740,58 @@ def test_the_consent_prompt_names_the_face_its_site_and_terms(tmp_path):
     assert 'github.com' in text
     assert FETCH_ONLY_LICENSE_PAGE in text
     assert 'LicenseRef-Standin-Only' in text
+
+
+def test_the_consent_prompt_describes_the_face_as_the_browsers_prompt_does(tmp_path):
+    """Owner 2026-12-07: the prompt shows the designer and the copyright line, one description."""
+    entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path)
+    request = request_for(entry=entry, tmp_path=tmp_path)
+
+    lines = LoadingScreen.consent_lines(request=request)
+
+    browser_request = request_for(
+        entry=entry_with_a_copyright(entry=fetched_entry(), folder=tmp_path), tmp_path=tmp_path
+    )
+    for shared in font_character_lines(request=request):
+        assert shared in lines
+    for shared in font_character_lines(request=browser_request):
+        assert shared in font_description_lines(request=browser_request)
+    assert f'by Stand-in Designer, {VERA_COPYRIGHT_LINE_START}' in '\n'.join(lines)
+
+
+@pytest.mark.draws_frames
+def test_the_consent_prompt_draws_the_designer_and_copyright_lines_and_keeps_the_choices(
+    tmp_path,
+):
+    """Read the screen: the credit line is on it, and every choice row is inside the window."""
+    pygame.display.set_mode((640, 480))
+    screen = required(pygame.display.get_surface(), what='the harness display')
+    entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path)
+    request = request_for(entry=entry, tmp_path=tmp_path)
+    loading_screen = LoadingScreen(screen=screen)
+    loading_screen.consent_answer(request=request, events=())
+
+    credit = font_character_lines(request=request)[-1]
+    font = core_font(size=DETAIL_SIZE)
+    expected = render_line(
+        font=font,
+        text=wrapped(font=font, text=credit, width=screen.get_width() - 2 * MARGIN)[0],
+        color=TEXT_COLOR,
+    )
+    width, height = expected.get_size()
+    on_background = pygame.Surface((width, height))
+    on_background.fill(BACKGROUND_COLOR)
+    on_background.blit(expected, (0, 0))
+    expected_bytes = pygame.image.tobytes(on_background, 'RGB')
+    drawn_rows = [
+        row
+        for row in range(screen.get_height() - height)
+        if pygame.image.tobytes(screen.subsurface((MARGIN, row, width, height)).convert(), 'RGB')
+        == expected_bytes
+    ]
+    assert drawn_rows, 'the credit line (designer and copyright) is not drawn on the prompt'
+    for area in loading_screen.choice_areas.values():
+        assert area.bottom <= screen.get_height()
 
 
 def test_the_consent_prompt_shows_players_no_review_note_and_no_catalog_path(tmp_path):

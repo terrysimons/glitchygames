@@ -65,7 +65,7 @@ other script included (the owner, 2026-12-05). Today the engine bundles four Bit
    our own is a to-do. "We don't want to be in the business of distributing a bunch of fonts"
    (the owner, 2026-12-06): the package, binaries and browser bundles carry Vera only (and the
    capability probe's two small files, which nothing draws with); every other face, the core
-   included, is downloaded on first use (sub-plan 3, Tasks 16 and 17), the browser too.
+   included, is downloaded on first use (sub-plan 3), the browser too.
 4. **The cache**: fonts live in one engine-managed folder outside any game, beside the sound
    cache. A cached file whose SHA-256 differs from the manifest is treated as missing and fetched
    (or copied) again.
@@ -171,8 +171,8 @@ The engine never reads font files it has not cataloged, except a game's own (lay
 - One module (`fonts/fetch.py`) is the only code that opens a network connection for fonts. It
   takes a catalog file entry, tries its sources in order, and keeps the bytes only if their
   SHA-256 matches; otherwise it tries the next source and finally reports the font unavailable.
-- Fontsource (a game's own face, never a core face: its files are per-script subsets): the
-  versioned jsDelivr URL
+- Fontsource (the engine's four Noto script faces and a game's own face, never a core face: its
+  files are per-script subsets): the versioned jsDelivr URL
   `https://cdn.jsdelivr.net/fontsource/fonts/{id}@{version}/{subset}-{weight}-{style}.{ext}`
   (no key). GitHub: the release asset URL. Our mirror slots in first when it exists.
 - Network use is a product setting, on by default for live runs, off with a flag
@@ -192,7 +192,7 @@ The engine never reads font files it has not cataloged, except a game's own (lay
   re-recording (the designer's call).
 - The browser downloads at run time like the desktop (the owner, 2026-12-06), in the wrapper's
   loading scene on the page's own loop, through httpx2's fetch transport (no thread), its cache
-  kept in IndexedDB so a font is downloaded once (sub-plan 3, Task 17).
+  kept in IndexedDB so a font is downloaded once (sub-plan 3).
 
 ### 3. The cache (where fonts live on disk)
 
@@ -248,7 +248,7 @@ Probed once per process from the running build, never assumed from the platform 
   (keyed on that face's kinds and scripts); substituting per run of text inside a line (a script
   the chosen face lacks) is sub-plan 5's. Unifont's step is tested with a fixture entry until
   sub-plan 5 catalogs the real file with the plain-URL source kind (`url`, which sub-plan 3's
-  Task 16 adds for the core faces that have no release: the owner, 2026-12-08).
+  sub-plan 3 adds for the core faces that have no release: the owner, 2026-12-08).
 - Rendering: a line containing any character of a script that needs shaping (or a right-to-left
   one) is drawn with `pygame.font` wherever the capability layer says it shapes, cut into
   direction runs: runs of right-to-left letters (with the spaces, digits and punctuation between
@@ -314,7 +314,7 @@ Sub-plan 1 bundled these; the owner's decision of 2026-12-06 (decision 3) keeps 
 package: the others are catalog entries with remote sources, downloaded on first use, and the
 tests read them from a font cache that CI and the pre-push gate fill with `font-cache-fill`
 before the tests run, kept in CI's cache; games and tests never use the network (sub-plan 3,
-Tasks 16 and 18; the owner, 2026-12-06). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
+the owner, 2026-12-06). All OFL-1.1 unless noted, every file under 1 MB, about 2.5 MB. Coverage is what the catalog's
 character-map test measured: each face has the scripts of its entry, not always all three of
 Latin, Greek and Cyrillic (Atkinson, Lexend, Pixelify Sans, Silkscreen, Bungee and Orbitron are
 Latin only; Monogram is Latin and Greek; Russo One is Latin and Cyrillic):
@@ -397,7 +397,7 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    italic; https://www.gaelchlo.com/aongc.zip) is **fetch-only**: its terms
    (gaelchlo.com/clonna.html) forbid modifying or distributing it without Gaelchló's permission,
    so it is downloaded from gaelchlo.com on the player's machine after the player says yes in the
-   loading screen's consent prompt (sub-plan 3, Task 9), and never bundled, mirrored, subset or
+   loading screen's consent prompt (sub-plan 3), and never bundled, mirrored, subset or
    converted. It needs the `url` source kind and the catalog's fetch-only flag (the license check
    requires the flag on such a license; bundling, the mirror and the builds refuse a flagged
    face). Its terms allow any Celtic-language content and non-commercial content otherwise: the
@@ -461,7 +461,7 @@ Each gets its own implementation plan, linking back here; ordered by what they u
 - Hosts move or drop files: pinned hashes catch changes, the fallback keeps games running, and the
   mirror to-do removes the dependence.
 - Privacy: a live game contacts the hosts its fonts name (raw.githubusercontent.com, GitHub's
-  release storage, gitlab.com, and jsDelivr for Brave Adventurer's face); no personal data, the
+  release storage, gitlab.com, and jsDelivr for the four Noto script faces and Brave Adventurer's face); no personal data, the
   hosts see the address and the files asked for. The flag turns it off; the fonts page says so.
 - Hashing cost on a Raspberry Pi: measured before the first-use check is settled.
 - Offline before a game's fonts were ever fetched: the game stops with an error, or with

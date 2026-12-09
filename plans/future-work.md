@@ -2915,22 +2915,22 @@ second, browser-readable sources for Bungee and Monogram; where the download pro
 license's address; opening input devices before the font step (below); a timeout for the browser
 flush (below).
 
-**To do (found in sub-plan 3's Task 13):** a way for a player to reset the remembered "don't
+**To do (found in sub-plan 3):** a way for a player to reset the remembered "don't
 ask again" font consent (`fonts/font-consent.toml` under the font cache root, which
 `font-cache-clear` deliberately keeps): today it is only undone by deleting that file by hand.
 
-**To do (found in sub-plan 3's Task 13, carry 8):** a host lookup that hangs can delay the exit of
+**To do (found in sub-plan 3):** a host lookup that hangs can delay the exit of
 a CLI process that downloaded fonts (`font-cache-fill`): the download session lets its
 host-lookup threads go without waiting (session rule 8), but a thread still blocked in the
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
 
-**To do (found in sub-plan 3's Task 17 re-review 2, R4; the owner's call pending): a gamepad
+**To do (found in sub-plan 3; the owner's call pending): a gamepad
 answers the font screens.** No gamepad press reaches the loader's screens today (the browser's
 prompt and error screen, the desktop's report): the joystick and controller managers, the only
 code that opens devices, are made in `GameEngine._build_game` (`_initialize_event_managers`),
 after the font step, and SDL queues a device's button presses only once it is open
-(docs/glitchygames/fonts/index.md, "No gamepad"). The fix (Task 17's option 1): open the devices
+(docs/glitchygames/fonts/index.md, "No gamepad"). The fix: open the devices
 before `host.prepare_fonts[_async]`, then read them with the engine's existing mapping,
 `GamepadChoiceButtons` (`scenes/builtin_scenes/gamepad_choice.py`): A or Start for Download or
 Play with substitute fonts, B or Back for Play without; Next and Previous need buttons the
@@ -2940,7 +2940,7 @@ Two siblings list gamepad presses that cannot arrive for the same reason, and wo
 working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
 `crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
 
-**To do (found in sub-plan 3's Task 17 fix round 3; the owner's call pending): a browser flush
+**To do (found in sub-plan 3; the owner's call pending): a browser flush
 that never ends.** `browser/browser_storage.py` `_sync` waits for `FS.syncfs`'s callback, and
 IDBFS can fail to call it: Pyodide 314.0.3's Emscripten (`src/lib/libidbfs.js`) calls
 `db.transaction` in `reconcile` outside any try block, so after an asynchronous `getDB` a throw
@@ -2950,12 +2950,12 @@ is a timeout, which needs decisions: how long, and what a timed-out load or flus
 game starting without stored saves and fonts, a later flush retrying). Read from the source, not
 provoked in a page.
 
-**To do (found in sub-plan 3's Task 16 review, M3): prune the font cache of superseded pins.**
+**To do (found in sub-plan 3): prune the font cache of superseded pins.**
 A re-pin leaves the old file in every cache: `.cache/font-cache` held each core face twice after
-Task 16 (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves
+the core faces moved to downloads (the old bundled copy and the new pin), CI restores its font cache by key prefix and saves
 what the folder holds, so every re-pin adds files nothing removes, and players' platform caches do
 the same. Lookups go by hash and `font-cache-verify` lists them as "in no catalog", so nothing
-breaks; it is only growth. Not built in Task 16, because the safe rule needs decisions:
+breaks; it is only growth. Not built, because the safe rule needs decisions:
 
 - A prune by "no catalog pins it" would delete files a recording pins (a golden recorded with an
   older pin of a game's face, which the fill makes ready on purpose: rule 3); the files to keep
@@ -2995,7 +2995,7 @@ first:**
   for non-core scripts arrive). Sub-plan 3's fallback chain only replaces an unavailable face.
 - Live games inside the Arcade (the owner, 2026-12-06: "as long as the arcade calls setup on all of
   the games in its setup, that should be fine"): today only recordings run inner, and a tile's
-  replay refuses a missing font (sub-plan 3, Task 11). When live inner games arrive, the Arcade's
+  replay refuses a missing font (sub-plan 3). When live inner games arrive, the Arcade's
   own start gathers every tile game's declared fonts (each game's `FONTS` and catalog, read from
   the class without running it, as `font-cache-fill` does) into its one loading screen, so every
   tile's fonts are on disk before any tile starts; a test proves a tile never starts with a font
@@ -3059,15 +3059,11 @@ first:**
   module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
-- The loading screen's consent prompt (sub-plan 3, Task 9, `fonts/loading_screen.py`) names a
-  fetch-only face by its family, site, license id and license page only: the catalog has no
-  designer, foundry or player-facing use-terms field (`license.review` is the owner's note and is
-  not shown). Add them to the catalog schema if the prompt should say who made the face and what
-  its terms allow. (Sub-plan 3: every entry now has `designer` and `description`, and the
-  browser's prompt shows them with the copyright line; the desktop's fetch-only consent prompt
-  (`fonts/loading_screen.py`, whose docstring still says the catalog has no designer) does not,
-  and a use-terms field remains.)
-- Catalog tool follow-ups (sub-plan 3, Task 14):
+- The loading screen's prompts (sub-plan 3, `fonts/loading_screen.py`) show a face's family,
+  description, scripts, designer and copyright line (one shared description), its site and its
+  license; the catalog has no player-facing use-terms field (`license.review` is the owner's note
+  and is not shown). Add one if a prompt should say what a license's terms allow.
+- Catalog tool follow-ups (sub-plan 3):
   - A source guard limiting the real `httpx2.AsyncHTTPTransport()` in tests to the two
     hung-lookup tests in `tests/fonts/test_font_session.py` (the owner, 2026-12-07): every other
     test reaches a font host only through the `tests/fonts/font_hosts.py` doubles.
@@ -3075,17 +3071,16 @@ first:**
     the holder from it), but `add --font-path` (a local file, no `--fetch`) cannot write one:
     only `--fetch` derives it from the name table. Monogram's (`licenses/monogram/COPYRIGHT.txt`)
     was added to the catalog by hand. Let a local add derive it the same way.
-  - (Done in Task 17: the browser's prompt shows the designer and the copyright holder read from
-    the `copyright` artifact; the desktop's report does not, and a credits screen is the item
-    above.)
-  - Russo One's designer record (name ID 9) reads "Jovanny lemonad" (lowercase l; its copyright
-    line has "Lemonad"); the catalog takes the record as it is. An owner call whether to override.
+  - (Done: both prompts, the browser's and the desktop's fetch-only consent prompt, show the
+    designer and the copyright holder read from the `copyright` artifact.)
+  - Russo One's designer is stored as "Jovanny Lemonad" through `--designer` (the font's name
+    record reads "Jovanny lemonad", a typo; Google Fonts lists "Lemonad").
   - The tool always commits a downloaded artifact under `licenses/<family>/`; it cannot write an
     artifact whose origin stays a URL (fetched by the player). `nox -s font-sources` checks such
     artifacts, but only a hand edit can make one.
   - `COPYRIGHT.txt` is one file per family: a second face of the family whose name-table line
     differs is refused, not given its own file.
-  - (Done in Task 16: the core faces' license texts now live under `fonts/licenses/<family>/`.)
+  - (Done: the core faces' license texts now live under `fonts/licenses/<family>/`.)
 
 ## Self-host the font downloads (the owner, 2026-12-05)
 
