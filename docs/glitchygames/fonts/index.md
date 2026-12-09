@@ -214,9 +214,12 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   asked. If a download fails, the error screen names each font and why and offers **Play with
   substitute fonts**: only that button (or S) answers it, so a missed click never ends the
   game. This one prompt is also the player's yes for a fetch-only face. Both screens fit any
-  window: the title is at the top and the note just above the buttons, and the list between
-  shows each font in full, else one line per font, else as many as fit and how many more; a
-  report too long for its space ends by saying the whole report is in the log (the browser's
+  window: the title is at the top and the note just above the buttons. The prompt never hides
+  what the player agrees to: the list shows each font in full when that fits, else one line for
+  each face that needs no yes (its family, size, host and license name) with each fetch-only
+  face still in full, else that list on pages turned by **Next** and **Previous** (N and B),
+  with **Download** offered only on the last page and **Play without** on every page. A report
+  too long for its space ends by saying the whole report is in the log (the browser's
   console).
   - **Storage.** The page mounts the font cache root on IndexedDB before the game starts
     (`browser/browser_storage.py` `mount_engine_caches`; it is the sound cache's folder,

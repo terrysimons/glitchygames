@@ -4,6 +4,12 @@ The module runs only in Pyodide, where micropip installs packages. These tests l
 stand-in micropip built from micropip's contract: ``await micropip.install(requirements,
 deps=...)`` installs each requirement (a wheel's URL here) and raises when one cannot be
 fetched or installed. The real install was checked in Chrome (the Task 17 report).
+
+What a failed install raises was measured in Chrome with Pyodide 314.0.3's micropip 0.11.1 and
+read in that micropip's source, dumped from the page (the Task 17 report, fix round 2):
+``FAILED_INSTALLS`` holds one stand-in of each, named and based as the page's classes are
+(``micropip.metadata.UnsupportedWheel`` and ``pyodide.ffi.JsException`` are Exception
+subclasses there).
 """
 
 from __future__ import annotations
@@ -11,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import types
+import zipfile
 from typing import TYPE_CHECKING
 
 import pytest
@@ -49,15 +56,45 @@ class StandInMicropip(types.ModuleType):
             raise self.error
 
 
-def load_browser_font_client(
-    *, mocker: MockerFixture, micropip: StandInMicropip
-) -> types.ModuleType:
-    """Load browser/browser_font_client.py with micropip stood in for.
+class StandInUnsupportedWheelError(Exception):
+    """Stands in for ``micropip.metadata.UnsupportedWheel`` (a zip with no .dist-info)."""
+
+
+class StandInJsExceptionError(Exception):
+    """Stands in for ``pyodide.ffi.JsException`` (Pyodide's unpack of a wheel failed)."""
+
+
+def stand_in_module(name: str, **attributes: object) -> types.ModuleType:
+    """Make a module holding the given attributes.
 
     Returns:
         The module.
     """
-    mocker.patch.dict('sys.modules', {'micropip': micropip})
+    module = types.ModuleType(name)
+    for attribute, value in attributes.items():
+        setattr(module, attribute, value)
+    return module
+
+
+def load_browser_font_client(
+    *, mocker: MockerFixture, micropip: StandInMicropip
+) -> types.ModuleType:
+    """Load browser/browser_font_client.py with micropip and Pyodide's ffi stood in for.
+
+    Returns:
+        The module.
+    """
+    mocker.patch.dict(
+        'sys.modules',
+        {
+            'micropip': micropip,
+            'micropip.metadata': stand_in_module(
+                'micropip.metadata', UnsupportedWheel=StandInUnsupportedWheelError
+            ),
+            'pyodide': stand_in_module('pyodide'),
+            'pyodide.ffi': stand_in_module('pyodide.ffi', JsException=StandInJsExceptionError),
+        },
+    )
     specification = importlib.util.spec_from_file_location(
         'browser_font_client', BROWSER_FONT_CLIENT_PATH
     )
@@ -103,11 +140,30 @@ def test_a_second_download_in_the_page_installs_nothing_again(mocker: MockerFixt
     assert len(micropip.installs) == 1
 
 
-@pytest.mark.parametrize(
-    'error',
-    [OSError('Failed to fetch'), ValueError('not a wheel'), RuntimeError('install failed')],
-    ids=['fetch', 'wheel', 'install'],
-)
+# Each failure micropip.install raised, or by its source raises, for a wheel URL, as it said it
+FAILED_INSTALLS = {
+    # Measured: a 404 (micropip opens the error page's body as the wheel) and corrupt bytes
+    'missing or corrupt wheel': zipfile.BadZipFile('File is not a zip file'),
+    # Measured: a zip with no .dist-info
+    'not a wheel': StandInUnsupportedWheelError(
+        ".dist-info directory not found in wheel 'notawheel'"
+    ),
+    # Measured: a member that fails its CRC when Pyodide unpacks the wheel
+    'unpack failed': StandInJsExceptionError(
+        "zipfile.BadZipFile: Bad CRC-32 for file 'idna/idnadata.py'"
+    ),
+    # Measured: an origin that cannot be reached (micropip wraps the fetch's OSError)
+    'fetch failed': ValueError("Can't fetch wheel from 'http://127.0.0.1:9/x.whl'."),
+    # Source: a fetch's OSError for a file: or emfs: URL or the two CDN hosts, unwrapped
+    'fetch failed unwrapped': OSError('Failed to fetch'),
+    # Source: a checksum mismatch, or micropip's internal errors
+    'checksum': RuntimeError('Invalid checksum: expected a, got b'),
+    # Source: a URL whose scheme micropip cannot download from
+    'unsupported scheme': TypeError("Cannot download from a non-remote location: 'x.whl'"),
+}
+
+
+@pytest.mark.parametrize('error', list(FAILED_INSTALLS.values()), ids=list(FAILED_INSTALLS))
 def test_a_wheel_that_cannot_be_installed_is_the_reason_and_a_later_try_installs_again(
     mocker: MockerFixture, error: Exception
 ):
@@ -125,6 +181,17 @@ def test_a_wheel_that_cannot_be_installed_is_the_reason_and_a_later_try_installs
     micropip.error = None
     assert asyncio.run(install()) is None
     assert len(micropip.installs) == 2
+
+
+def test_an_error_micropip_never_raises_for_an_install_is_not_hidden(mocker: MockerFixture):
+    """Only micropip's failures become a reason: any other error is a bug, raised as it is."""
+    micropip = StandInMicropip(error=KeyError('a bug'))
+    install = load_browser_font_client(mocker=mocker, micropip=micropip).installer_for(
+        wheel_names=WHEEL_NAMES
+    )
+
+    with pytest.raises(KeyError, match='a bug'):
+        asyncio.run(install())
 
 
 def test_a_page_built_without_client_wheels_says_so_and_installs_nothing(mocker: MockerFixture):

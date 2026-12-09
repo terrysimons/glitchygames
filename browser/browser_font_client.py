@@ -16,6 +16,7 @@ suite; tests/test_browser_font_client.py loads it with a stand-in micropip.
 
 from __future__ import annotations
 
+import zipfile
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -23,9 +24,24 @@ if TYPE_CHECKING:
 
 # Where the bundle keeps its wheels, relative to the page
 WHEELS_FOLDER = './wheels/'
-# What micropip raises for a wheel it cannot fetch or install: a page fetch's failure (OSError),
-# a wheel it refuses (ValueError) and an install that fails (RuntimeError)
-INSTALL_ERRORS = (OSError, ValueError, RuntimeError)
+# What micropip.install raises for a wheel it cannot fetch or install (Pyodide 314.0.3's micropip
+# 0.11.1, measured in Chrome and read in its source; the Task 17 report, fix round 2):
+# - zipfile.BadZipFile: a missing wheel (micropip does not check a wheel fetch's HTTP status, so
+#   a 404 page's body is opened as the wheel) or corrupt bytes (measured)
+# - ValueError: an origin it cannot fetch from (it wraps the fetch's OSError; measured)
+# - OSError: that fetch failure unwrapped, for file: and emfs: URLs and two CDN hosts (source)
+# - RuntimeError: a checksum mismatch, or its internal errors (source)
+# - TypeError: a URL scheme it cannot download from (source)
+# Two more are the page's own classes, imported in the page when an install is tried
+# (installer_for): micropip.metadata.UnsupportedWheel (a zip with no .dist-info, measured) and
+# pyodide.ffi.JsException (Pyodide's unpack of the wheel failed, measured with a bad member)
+INSTALL_ERRORS: tuple[type[Exception], ...] = (
+    zipfile.BadZipFile,
+    ValueError,
+    OSError,
+    RuntimeError,
+    TypeError,
+)
 
 
 def installer_for(*, wheel_names: Sequence[str]) -> Callable[[], Awaitable[str | None]]:
@@ -46,10 +62,12 @@ def installer_for(*, wheel_names: Sequence[str]) -> Callable[[], Awaitable[str |
         if not wheel_names:
             return 'this page carries no font download client (its build named no wheels)'
         import micropip
+        from micropip.metadata import UnsupportedWheel
+        from pyodide.ffi import JsException
 
         try:
             await micropip.install([f'{WHEELS_FOLDER}{name}' for name in wheel_names], deps=False)
-        except INSTALL_ERRORS as error:
+        except (*INSTALL_ERRORS, UnsupportedWheel, JsException) as error:
             return f'the font download client could not be installed in this page ({error})'
         installed.append(True)
         return None

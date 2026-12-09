@@ -906,10 +906,15 @@ reload drew it again with no request to any font host (read from IndexedDB).
   (`browser/browser_font_client.py` behind `fonts/download_client.py`'s installer seam). Play
   without, stored fonts, no fonts and `--no-font-downloads` install nothing; a failed install is
   each font's reason. The bundle test fails if the three are back in pyscript.toml's packages.
-- Both browser screens fit any window: title at the top, note just above the buttons, the list
-  between in full, else one summary line per font, else as many as fit and "and N more"; a long
-  report ends by pointing at the log. Summarize, not scroll: the screens have no scrolling input
-  and every font stays named. Tests read the screen at 320x240, 640x480 and 800x480.
+- Both browser screens fit any window: title at the top, note just above the buttons; a long
+  report ends by pointing at the log. Tests read the screen at 320x240, 640x480 and 800x480.
+- **Fix round 2 (the Ledger's ruling on re-review R1): a prompt never hides what the player
+  agrees to.** The list is every font in full when that fits, else one line for each face that
+  needs no yes (family, size, host and license name) with each fetch-only face still in full,
+  else that list on pages (Next / Previous, keys N and B), Download offered only on the last
+  page and Play without on every page; Play without alone when not one line fits. ("And N
+  more", from round 1, is gone.) The page installer catches micropip's measured failure types
+  (see the Task 17 report's fix round 2).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.

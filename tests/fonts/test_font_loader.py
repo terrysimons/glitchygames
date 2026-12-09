@@ -60,10 +60,12 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_ROOT_VARIABLE,
     FONTS_FOLDER,
 )
+from glitchygames.fonts.font_licenses import license_name
 from glitchygames.fonts.font_manager import (
     RESOLVED_FONT_PATHS_SLOT,
     bundled_font_path,
     pygame_default_font_path,
+    render_line,
 )
 from glitchygames.fonts.loader import (
     CANCELLED_REASON,
@@ -96,10 +98,15 @@ from glitchygames.fonts.loading_screen import (
     BACKGROUND_COLOR,
     DETAIL_SIZE,
     DOWNLOAD_CHOICE_LABELS,
+    DOWNLOAD_PROMPT_PAGED_TITLE,
     MARGIN,
+    NEXT_PAGE_LABEL,
+    PREVIOUS_PAGE_LABEL,
     REPORT_CUT_NOTE,
     SUBSTITUTE_LABEL,
     SUBSTITUTE_NOTE,
+    TEXT_COLOR,
+    WIDEST_PAGED_TITLE,
     LoadingScreen,
     core_font,
     download_list_lines,
@@ -109,7 +116,7 @@ from glitchygames.fonts.loading_screen import (
     font_summary_line,
     kilobytes,
     line_height,
-    prompt_list_lines,
+    prompt_pages,
     wrapped,
 )
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
@@ -2858,6 +2865,34 @@ def buttons_alone[Choice: str](
     return surface
 
 
+def pieces_on_screen(surface: pygame.Surface, *, pieces: set[str], bottom: int) -> set[str]:
+    """Find which text lines are drawn at the left margin above ``bottom``, pixel for pixel.
+
+    Returns:
+        The lines found.
+    """
+    font = core_font(size=DETAIL_SIZE)
+    found: set[str] = set()
+    for piece in pieces:
+        rendered = render_line(font=font, text=piece, color=TEXT_COLOR)
+        expected = pygame.Surface(rendered.get_size())
+        expected.fill(BACKGROUND_COLOR)
+        expected.blit(rendered, (0, 0))
+        expected_bytes = pygame.image.tobytes(expected, 'RGB')
+        piece_width, piece_height = rendered.get_size()
+        if MARGIN + piece_width > surface.get_width():
+            piece_width = surface.get_width() - MARGIN
+            expected_bytes = pygame.image.tobytes(
+                expected.subsurface((0, 0, piece_width, piece_height)), 'RGB'
+            )
+        for top in range(bottom - piece_height + 1):
+            drawn = surface.subsurface((MARGIN, top, piece_width, piece_height))
+            if pygame.image.tobytes(drawn, 'RGB') == expected_bytes:
+                found.add(piece)
+                break
+    return found
+
+
 @pytest.mark.draws_frames
 class TestTheBrowserScreensFit:
     """Review I2: no text runs into the buttons, and the note under the list is always shown."""
@@ -2879,7 +2914,7 @@ class TestTheBrowserScreensFit:
         assert all(surface.get_rect().contains(area) for area in areas)
         assert not areas[0].colliderect(areas[1])
         # Below the gap over the buttons the screen is exactly the buttons on the background
-        expected = buttons_alone(size=size, labels=DOWNLOAD_CHOICE_LABELS)
+        expected = buttons_alone(size=size, labels=loading_screen.download_labels)
         assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
             expected, top=buttons_top - MARGIN
         )
@@ -2892,7 +2927,7 @@ class TestTheBrowserScreensFit:
         }
 
     def test_a_window_too_short_for_the_title_still_keeps_the_buttons_clear(self, tmp_path):
-        """Even the title is cut where it would reach the buttons; the buttons still answer."""
+        """Not one line of the list fits: nothing to agree to, so only Play without is offered."""
         size = (320, 60)
         surface = pygame.Surface(size)
         loading_screen = LoadingScreen(screen=surface)
@@ -2901,7 +2936,14 @@ class TestTheBrowserScreensFit:
         loading_screen.download_answer(requests=requests, events=())
 
         buttons_top = min(area.top for area in loading_screen.download_choice_areas.values())
-        expected = buttons_alone(size=size, labels=DOWNLOAD_CHOICE_LABELS)
+        assert loading_screen.download_labels == {
+            'play_without': DOWNLOAD_CHOICE_LABELS['play_without']
+        }
+        assert (
+            loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_d),))
+            is None
+        )
+        expected = buttons_alone(size=size, labels=loading_screen.download_labels)
         assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
             expected, top=buttons_top - MARGIN
         )
@@ -2912,6 +2954,98 @@ class TestTheBrowserScreensFit:
         )
         assert loading_screen.download_answer(requests=requests, events=(click,)) == (
             'play_without'
+        )
+
+    @pytest.mark.parametrize(
+        'size', [(320, 240), (800, 480)], ids=lambda size: f'{size[0]}x{size[1]}'
+    )
+    def test_every_yes_is_read_in_full_before_download_is_offered(self, tmp_path, size):
+        """Re-review R1: many fonts needing a yes are paged; Download is on the last page."""
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        consent = consent_requests(count=6, tmp_path=tmp_path)
+        plain = many_requests(count=6, tmp_path=tmp_path)
+        requests = (*consent, *plain)
+        width = size[0] - 2 * MARGIN
+        font = core_font(size=DETAIL_SIZE)
+        must_show = {
+            piece
+            for request in consent
+            for line in font_description_lines(request=request)
+            for piece in wrapped(font=font, text=line, width=width)
+        } | {
+            piece
+            for request in plain
+            for piece in wrapped(font=font, text=font_summary_line(request=request), width=width)
+        }
+        seen: set[str] = set()
+
+        assert loading_screen.download_answer(requests=requests, events=()) is None
+        for _page in range(200):
+            labels = loading_screen.download_labels
+            buttons_top = min(area.top for area in loading_screen.download_choice_areas.values())
+            assert rows_from(surface, top=buttons_top - MARGIN) == rows_from(
+                buttons_alone(size=size, labels=labels), top=buttons_top - MARGIN
+            )
+            seen |= pieces_on_screen(surface, pieces=must_show, bottom=buttons_top - MARGIN)
+            if 'download' in labels:
+                break
+            assert set(labels) >= {'next', 'play_without'}
+            # Download is not an answer before the last page, by key or anywhere
+            assert (
+                loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_d),))
+                is None
+            )
+            assert (
+                loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_n),))
+                is None
+            )
+        assert seen == must_show
+        assert 'next' not in loading_screen.download_labels
+        assert loading_screen.download_answer(
+            requests=requests, events=(key_down(pygame.K_d),)
+        ) == ('download')
+
+    def test_a_click_on_no_button_neither_answers_nor_turns_the_page(self, tmp_path):
+        """A missed click, a mouse move or a key release does nothing: the page stays."""
+        surface = pygame.Surface((320, 240))
+        loading_screen = LoadingScreen(screen=surface)
+        requests = consent_requests(count=3, tmp_path=tmp_path)
+        loading_screen.download_answer(requests=requests, events=())
+        before = rows_from(surface, top=0)
+        missed = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(MARGIN, MARGIN))
+        moved = pygame.event.Event(pygame.MOUSEMOTION, pos=(MARGIN, MARGIN), rel=(1, 1), buttons=())
+        released = pygame.event.Event(pygame.KEYUP, key=pygame.K_d, mod=0, scancode=0)
+
+        events = (missed, moved, released)
+        assert loading_screen.download_answer(requests=requests, events=events) is None
+        assert rows_from(surface, top=0) == before
+
+    def test_previous_goes_back_and_a_click_on_next_turns_the_page(self, tmp_path):
+        """Re-review R1: B or Previous goes back a page; Next by click as by key."""
+        surface = pygame.Surface((320, 240))
+        loading_screen = LoadingScreen(screen=surface)
+        requests = consent_requests(count=3, tmp_path=tmp_path)
+
+        loading_screen.download_answer(requests=requests, events=())
+        first = rows_from(surface, top=0)
+        assert 'previous' not in loading_screen.download_labels
+        click = pygame.event.Event(
+            pygame.MOUSEBUTTONDOWN,
+            button=1,
+            pos=loading_screen.download_choice_areas['next'].center,
+        )
+        loading_screen.download_answer(requests=requests, events=(click,))
+        assert rows_from(surface, top=0) != first
+        assert loading_screen.download_labels['previous'] == PREVIOUS_PAGE_LABEL
+        assert loading_screen.download_labels['next'] == NEXT_PAGE_LABEL
+        loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_b),))
+        assert rows_from(surface, top=0) == first
+        # Play without is an answer on any page
+        loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_n),))
+        assert (
+            loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_p),))
+            == 'play_without'
         )
 
     @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
@@ -2945,7 +3079,7 @@ def test_nothing_is_listed_or_reported_where_not_one_line_fits(tmp_path):
     font = core_font(size=DETAIL_SIZE)
     requests = many_requests(count=2, tmp_path=tmp_path)
 
-    assert prompt_list_lines(requests=requests, font=font, width=10_000, height=3) == ()
+    assert prompt_pages(requests=requests, font=font, width=10_000, height=3) == ()
     assert fitted_report(report=('a line',), font=font, width=10_000, height=3) == ()
 
 
@@ -2961,18 +3095,94 @@ def test_a_report_cut_short_says_where_the_rest_is():
     assert drawn[:-1] == report[: len(drawn) - 1]
 
 
-def test_the_prompts_list_is_whole_when_it_fits_then_one_line_a_font_then_counted(tmp_path):
-    """Review I2: all lines if they fit, else one line a font, else as many as fit and the rest."""
-    font = core_font(size=DETAIL_SIZE)
-    requests = many_requests(count=6, tmp_path=tmp_path)
-    full = download_list_lines(requests=requests)
-    line_step = line_height(font=font)
+def consent_requests(*, count: int, tmp_path: Path) -> tuple[FontRequest, ...]:
+    """Make ``count`` distinct fetch-only faces a page can download (each needs the player's yes).
 
-    assert prompt_list_lines(requests=requests, font=font, width=10_000, height=10_000) == full
-    one_each = prompt_list_lines(requests=requests, font=font, width=10_000, height=6 * line_step)
-    assert one_each == tuple(font_summary_line(request=request) for request in requests)
-    counted = prompt_list_lines(requests=requests, font=font, width=10_000, height=3 * line_step)
-    assert counted == (*one_each[:2], 'and 4 more fonts')
+    Returns:
+        The requests.
+    """
+    base = readable_fetch_only_entry()
+    return tuple(
+        request_for(
+            entry=base.model_copy(
+                update={'id': f'standin-only-{index}', 'family': f'Stand-in Only Number {index}'}
+            ),
+            tmp_path=tmp_path,
+        )
+        for index in range(count)
+    )
+
+
+def unblanked(pages: Sequence[Sequence[str]]) -> list[str]:
+    """Read pages' lines in order without the blank lines between fonts.
+
+    Returns:
+        The lines.
+    """
+    return [line for page in pages for line in page if line]
+
+
+def test_a_summary_keeps_the_faces_name_and_license_name(tmp_path):
+    """Re-review R1: a face folded to one line still says what it is and under which license."""
+    request = request_for(entry=fetched_entry(), tmp_path=tmp_path)
+    entry = request.entry
+
+    assert font_summary_line(request=request) == (
+        f'{entry.family}: {kilobytes(len(FONT_CONTENT))} KB from {face_site(request=request)}, '
+        f'{license_name(spdx=entry.license.spdx)}'
+    )
+
+
+def test_the_prompts_list_is_whole_when_it_fits_else_summarized_but_never_a_yes(tmp_path):
+    """Re-review R1: all lines if they fit, else one line for each face that needs no yes."""
+    font = core_font(size=DETAIL_SIZE)
+    plain = many_requests(count=6, tmp_path=tmp_path)
+    (consent,) = consent_requests(count=1, tmp_path=tmp_path)
+    requests = (*plain[:3], consent, *plain[3:])
+    line_step = line_height(font=font)
+    consent_lines = font_description_lines(request=consent)
+
+    assert prompt_pages(requests=requests, font=font, width=10_000, height=10_000) == (
+        download_list_lines(requests=requests),
+    )
+    # Six summaries, the consent face in full, and a blank line between each two fonts
+    space = (6 + len(consent_lines) + 6) * line_step
+    (page,) = prompt_pages(requests=requests, font=font, width=10_000, height=space)
+    summaries = [font_summary_line(request=request) for request in plain]
+    assert unblanked([page]) == [*summaries[:3], *consent_lines, *summaries[3:]]
+
+
+def test_the_layout_reserves_the_paged_titles_widest_form():
+    """The room kept for the paged title is that title at the most pages a prompt shows."""
+    assert DOWNLOAD_PROMPT_PAGED_TITLE.format(page=999, pages=999) == WIDEST_PAGED_TITLE
+
+
+@pytest.mark.parametrize('lines_per_page', [3, 5, 9, 40])
+def test_paged_lists_drop_nothing_and_each_page_fits(tmp_path, lines_per_page):
+    """Re-review R1: pages hold every line the one-page list would (summaries and whole yeses)."""
+    font = core_font(size=DETAIL_SIZE)
+    width = 304
+    requests = (
+        *consent_requests(count=4, tmp_path=tmp_path),
+        *many_requests(count=8, tmp_path=tmp_path),
+    )
+    height = lines_per_page * line_height(font=font)
+
+    pages = prompt_pages(requests=requests, font=font, width=width, height=height)
+
+    expected = [
+        piece
+        for request in requests
+        for line in (
+            font_description_lines(request=request)
+            if request.entry.fetch_only
+            else (font_summary_line(request=request),)
+        )
+        for piece in wrapped(font=font, text=line, width=width)
+    ]
+    assert unblanked(pages) == expected
+    assert all(0 < len(page) <= lines_per_page for page in pages)
+    assert all(page[0] and page[-1] for page in pages)
 
 
 def test_a_face_the_browser_cannot_download_is_named_so_and_left_out_of_the_total(tmp_path):

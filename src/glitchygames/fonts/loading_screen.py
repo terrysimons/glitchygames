@@ -33,10 +33,16 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    before the download. Two buttons at the bottom, **Download** and **Play without**, are
    answered by a key (D or 1, P or 2) or a click inside a button (``download_choice_areas``).
    The title is drawn at the top and the note just above the buttons; the list fills the space
-   between (review I2: a small window, or many fonts): every font in full when that fits, else
-   one line a font (``font_summary_line``: family, size and host), else as many of those as
-   fit and how many more (``prompt_list_lines``). Nothing is drawn within ``MARGIN`` of the
-   buttons, so a click on text never lands on a button.
+   between (review I2: a small window, or many fonts). A prompt never hides what the player
+   agrees to (re-review R1, the Ledger's ruling): every font in full when that fits; else each
+   face that needs no yes in one line (``font_summary_line``: family, size, host and license
+   name) and each face that does (fetch-only: ``needs_the_players_yes``) still in full; else
+   that list on pages (``prompt_pages``), turned by **Next** and **Previous** (N and B, or
+   their buttons), the title saying which page of how many. **Download** is offered only on
+   the last page, so every page was shown before it answers; **Play without** is on every
+   page; and when not one line of the list fits, Play without alone. Buttons that do not fit
+   one row wrap onto more. Nothing is drawn within ``MARGIN`` of the buttons, so a click on
+   text never lands on a button.
 6. The browser's report is rule 4's with a **Play with substitute fonts** button at the bottom:
    S or a click inside it (``substitute_area``) chooses substitutes, and nothing else answers it
    (a missed click must not end the game: the loader's rule 7); its text stops above the button
@@ -46,7 +52,7 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
 from __future__ import annotations
 
 import math
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 import pygame
 
@@ -70,6 +76,10 @@ if TYPE_CHECKING:
     from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
     from glitchygames.fonts.session import FetchProgress
+
+# Rule 5: the browser's prompt's buttons: its two answers, and the page turns of a paged list
+type PageTurn = Literal['next', 'previous']
+type PromptButton = DownloadChoice | PageTurn
 
 # Rule 1: the plain background and the text colors
 BACKGROUND_COLOR: Final[tuple[int, int, int]] = (16, 18, 32)
@@ -105,6 +115,14 @@ CHOICE_KEYS: Final[dict[int, ConsentChoice]] = {
 }
 # Rule 5: the browser's prompt: its title, the note under the list, and its buttons and keys
 DOWNLOAD_PROMPT_TITLE: Final[str] = 'This game uses fonts your browser does not have yet:'
+DOWNLOAD_PROMPT_PAGED_TITLE: Final[str] = (
+    'This game uses fonts your browser does not have yet (page {page} of {pages}):'
+)
+# The paged title's widest form (DOWNLOAD_PROMPT_PAGED_TITLE at page 999 of 999), which the
+# layout reserves room for whatever the page count
+WIDEST_PAGED_TITLE: Final[str] = (
+    'This game uses fonts your browser does not have yet (page 999 of 999):'
+)
 SUBSTITUTE_NOTE: Final[str] = "Without these fonts, the game's text uses a substitute font."
 DOWNLOAD_CHOICE_LABELS: Final[dict[DownloadChoice, str]] = {
     'download': 'D: Download',
@@ -116,6 +134,9 @@ DOWNLOAD_CHOICE_KEYS: Final[dict[int, DownloadChoice]] = {
     pygame.K_p: 'play_without',
     pygame.K_2: 'play_without',
 }
+NEXT_PAGE_LABEL: Final[str] = 'N: Next'
+PREVIOUS_PAGE_LABEL: Final[str] = 'B: Previous'
+PAGE_TURN_KEYS: Final[dict[int, PageTurn]] = {pygame.K_n: 'next', pygame.K_b: 'previous'}
 FETCH_ONLY_LICENSE_NOTE: Final[str] = 'this font comes only if you say yes'
 # Rule 5: a face the page cannot download, in full and in one line
 UNREADABLE_IN_THE_BROWSER_NOTE: Final[str] = (
@@ -221,13 +242,25 @@ def font_summary_line(*, request: FontRequest) -> str:
     """Describe one font in one line, for a prompt whose full list does not fit (rule 5).
 
     Returns:
-        Its family, size and host, or that the page cannot download it.
+        Its family, size, host and license name, or that the page cannot download it.
     """
     family = request.entry.family
     if face_unreadable_in_the_browser(request=request) is not None:
         return f'{family}: {UNREADABLE_IN_THE_BROWSER_SUMMARY}'
     kilobyte_count = kilobytes(planned_download_bytes(request=request))
-    return f'{family}: {kilobyte_count} KB from {face_site(request=request)}'
+    return (
+        f'{family}: {kilobyte_count} KB from {face_site(request=request)}, '
+        f'{license_name(spdx=request.entry.license.spdx)}'
+    )
+
+
+def needs_the_players_yes(*, request: FontRequest) -> bool:
+    """Say whether pressing Download is the player's yes to this face (a fetch-only face).
+
+    Returns:
+        True for a fetch-only face the page can download: rule 5 never summarizes it.
+    """
+    return request.entry.fetch_only and face_unreadable_in_the_browser(request=request) is None
 
 
 def download_list_lines(*, requests: Sequence[FontRequest]) -> tuple[str, ...]:
@@ -236,12 +269,7 @@ def download_list_lines(*, requests: Sequence[FontRequest]) -> tuple[str, ...]:
     Returns:
         The lines.
     """
-    lines: list[str] = []
-    for index, request in enumerate(requests):
-        if index:
-            lines.append('')
-        lines.extend(font_description_lines(request=request))
-    return tuple(lines)
+    return separated([font_description_lines(request=request) for request in requests])
 
 
 def substitute_note_line(*, requests: Sequence[FontRequest]) -> str:
@@ -294,26 +322,96 @@ def lines_height(*, lines: Sequence[str], font: TextFont, width: int) -> int:
     return pieces * line_height(font=font)
 
 
-def prompt_list_lines(
-    *, requests: Sequence[FontRequest], font: TextFont, width: int, height: int
-) -> tuple[str, ...]:
-    """Fit the browser's prompt's list into the space it has (rule 5).
+def prompt_items(
+    *, requests: Sequence[FontRequest], summarize: bool
+) -> tuple[tuple[str, ...], ...]:
+    """Give each font's lines in the prompt's list: in full, or summarized when it may be.
 
     Returns:
-        Every font in full when that fits, else one line a font, else as many of those as fit
-            and how many more (nothing when not even that line fits).
+        One tuple of lines a font; summarized, a face that needs no yes is its summary line,
+            and one that does is still in full (rule 5).
     """
-    full = download_list_lines(requests=requests)
-    if lines_height(lines=full, font=font, width=width) <= height:
-        return full
-    summaries = tuple(font_summary_line(request=request) for request in requests)
-    if lines_height(lines=summaries, font=font, width=width) <= height:
-        return summaries
-    for shown in range(len(summaries) - 1, -1, -1):
-        candidate = (*summaries[:shown], f'and {len(summaries) - shown} more fonts')
-        if lines_height(lines=candidate, font=font, width=width) <= height:
-            return candidate
-    return ()
+    return tuple(
+        (font_summary_line(request=request),)
+        if summarize and not needs_the_players_yes(request=request)
+        else font_description_lines(request=request)
+        for request in requests
+    )
+
+
+def separated(items: Sequence[Sequence[str]]) -> tuple[str, ...]:
+    """Join fonts' lines with a blank line between fonts.
+
+    Returns:
+        The lines.
+    """
+    lines: list[str] = []
+    for index, item in enumerate(items):
+        if index:
+            lines.append('')
+        lines.extend(item)
+    return tuple(lines)
+
+
+def prompt_pages(
+    *, requests: Sequence[FontRequest], font: TextFont, width: int, height: int
+) -> tuple[tuple[str, ...], ...]:
+    """Fit the browser's prompt's list into the space it has, on pages when it must (rule 5).
+
+    A prompt never hides what the player agrees to: every face is named with its license, and a
+    face that needs the player's yes is always in full. So the list is every font in full when
+    that fits, else the summarized list (``prompt_items``) when that fits, else the summarized
+    list's wrapped lines cut into pages, a font starting a page of its own when it would fit on
+    one rather than straddle two.
+
+    Returns:
+        The pages, each a tuple of lines that fits; none when not one line fits.
+    """
+    lines_per_page = height // line_height(font=font)
+    if lines_per_page <= 0:
+        return ()
+    items: tuple[tuple[str, ...], ...] = ()
+    for summarize in (False, True):
+        items = prompt_items(requests=requests, summarize=summarize)
+        joined = separated(items)
+        if lines_height(lines=joined, font=font, width=width) <= height:
+            return (joined,)
+    pages: list[list[str]] = [[]]
+    for item in items:
+        pieces = [piece for line in item for piece in wrapped(font=font, text=line, width=width)]
+        page = pages[-1]
+        if page and len(page) + 1 + len(pieces) > lines_per_page:
+            # It starts a page when it fits on one, or when not even its first line fits here
+            if len(pieces) <= lines_per_page or len(page) + 1 >= lines_per_page:
+                pages.append([])
+            else:
+                page.append('')
+        elif page:
+            page.append('')
+        for piece in pieces:
+            if len(pages[-1]) >= lines_per_page:
+                pages.append([])
+            pages[-1].append(piece)
+    return tuple(tuple(page) for page in pages)
+
+
+def page_turn_labels(*, page: int, pages: int) -> dict[PromptButton, str]:
+    """Give the prompt's buttons for one page: Download only once every page was shown (rule 5).
+
+    Returns:
+        The labels in the order drawn: Previous after the first page, Next before the last,
+            Download on the last, and Play without on every page. With no page (not one line
+            fits), Play without alone.
+    """
+    labels: dict[PromptButton, str] = {}
+    if page > 0:
+        labels['previous'] = PREVIOUS_PAGE_LABEL
+    if page < pages - 1:
+        labels['next'] = NEXT_PAGE_LABEL
+    elif pages:
+        labels['download'] = DOWNLOAD_CHOICE_LABELS['download']
+    labels['play_without'] = DOWNLOAD_CHOICE_LABELS['play_without']
+    return labels
 
 
 def fitted_report(
@@ -344,7 +442,11 @@ class LoadingScreen:
         """
         self.screen = screen
         self.choice_areas: dict[ConsentChoice, pygame.Rect] = {}
-        self.download_choice_areas: dict[DownloadChoice, pygame.Rect] = {}
+        # The browser's prompt: its buttons as last drawn, and the page of its list shown
+        self.download_labels: dict[PromptButton, str] = {}
+        self.download_choice_areas: dict[PromptButton, pygame.Rect] = {}
+        self.download_page = 0
+        self._download_prompt_fonts: tuple[str, ...] = ()
         self.substitute_area = pygame.Rect(0, 0, 0, 0)
 
     def draw_progress(self, progress: FetchProgress) -> None:
@@ -441,39 +543,107 @@ class LoadingScreen:
     ) -> DownloadChoice | None:
         """Draw the browser's prompt and read the frame's events (rule 5).
 
+        A list on pages turns with Next and Previous (keys N and B, or their buttons); Download
+        answers only on the last page, after every page was shown, and Play without on any.
+
         Returns:
             The choice a key or a click inside a button made, or None.
         """
-        self.screen.fill(BACKGROUND_COLOR)
-        self.download_choice_areas = self.draw_buttons(labels=DOWNLOAD_CHOICE_LABELS)
-        text_bottom = min(area.top for area in self.download_choice_areas.values()) - MARGIN
+        fonts = tuple(request.entry.id for request in requests)
+        if fonts != self._download_prompt_fonts:
+            self._download_prompt_fonts = fonts
+            self.download_page = 0
+        self._draw_download_prompt(requests=requests)
+        for event in events:
+            button = self._pressed_prompt_button(event=event)
+            if button == 'next':
+                self.download_page += 1
+            elif button == 'previous':
+                self.download_page -= 1
+            elif button is not None:
+                return button
+            else:
+                continue
+            self._draw_download_prompt(requests=requests)
+        return None
+
+    def _pressed_prompt_button(self, *, event: pygame.event.Event) -> PromptButton | None:
+        """Read which of the drawn prompt's buttons an event pressed (its key or a click in it).
+
+        Returns:
+            The button, or None for a press of no button the page shows.
+        """
+        if event.type == pygame.KEYDOWN:
+            button = DOWNLOAD_CHOICE_KEYS.get(event.key) or PAGE_TURN_KEYS.get(event.key)
+            return button if button in self.download_labels else None
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            for button, area in self.download_choice_areas.items():
+                if area.collidepoint(event.pos):
+                    return button
+        return None
+
+    def _draw_download_prompt(self, *, requests: Sequence[FontRequest]) -> None:
+        """Draw the prompt's current page: title, list, note and that page's buttons (rule 5)."""
         font = core_font(size=DETAIL_SIZE)
         width = self.screen.get_width() - 2 * MARGIN
-        line_step = line_height(font=font)
         note = (substitute_note_line(requests=requests),)
-        note_top = text_bottom - lines_height(lines=note, font=font, width=width)
-        list_top = self._draw_lines(
-            lines=(DOWNLOAD_PROMPT_TITLE, ''), color=TEXT_COLOR, top=MARGIN, bottom=note_top
-        )
-        listed = prompt_list_lines(
+        pages = prompt_pages(
             requests=requests,
             font=font,
             width=width,
-            height=max(0, note_top - line_step - list_top),
+            height=self._list_height(
+                note=note, labels=DOWNLOAD_CHOICE_LABELS, title=DOWNLOAD_PROMPT_TITLE
+            ),
         )
-        self._draw_lines(lines=listed, color=TEXT_COLOR, top=list_top, bottom=note_top)
+        if len(pages) > 1:
+            paged_height = min(
+                self._list_height(note=note, labels=labels, title=WIDEST_PAGED_TITLE)
+                for labels in (
+                    page_turn_labels(page=0, pages=3),
+                    page_turn_labels(page=1, pages=3),
+                    page_turn_labels(page=2, pages=3),
+                )
+            )
+            pages = prompt_pages(requests=requests, font=font, width=width, height=paged_height)
+        self.download_page = max(0, min(self.download_page, len(pages) - 1))
+        title = (
+            DOWNLOAD_PROMPT_PAGED_TITLE.format(page=self.download_page + 1, pages=len(pages))
+            if len(pages) > 1
+            else DOWNLOAD_PROMPT_TITLE
+        )
+        self.screen.fill(BACKGROUND_COLOR)
+        self.download_labels = page_turn_labels(page=self.download_page, pages=len(pages))
+        self.download_choice_areas = self.draw_buttons(labels=self.download_labels)
+        text_bottom = min(area.top for area in self.download_choice_areas.values()) - MARGIN
+        note_top = text_bottom - lines_height(lines=note, font=font, width=width)
+        list_top = self._draw_lines(
+            lines=(title, ''), color=TEXT_COLOR, top=MARGIN, bottom=note_top
+        )
+        listed = pages[self.download_page] if pages else ()
+        self._draw_lines(
+            lines=listed, color=TEXT_COLOR, top=list_top, bottom=note_top - line_height(font=font)
+        )
         self._draw_lines(
             lines=note, color=TEXT_COLOR, top=max(note_top, MARGIN), bottom=text_bottom
         )
         self._present()
-        for event in events:
-            if event.type == pygame.KEYDOWN and event.key in DOWNLOAD_CHOICE_KEYS:
-                return DOWNLOAD_CHOICE_KEYS[event.key]
-            if event.type == pygame.MOUSEBUTTONDOWN:
-                for choice, area in self.download_choice_areas.items():
-                    if area.collidepoint(event.pos):
-                        return choice
-        return None
+
+    def _list_height[Button: str](
+        self, *, note: Sequence[str], labels: dict[Button, str], title: str
+    ) -> int:
+        """Measure the room the prompt's list has between its title and its note (rule 5).
+
+        Returns:
+            The height in pixels, at least 0.
+        """
+        font = core_font(size=DETAIL_SIZE)
+        width = self.screen.get_width() - 2 * MARGIN
+        text_bottom = (
+            self.screen.get_height() - MARGIN - self.buttons_height(labels=labels) - MARGIN
+        )
+        note_top = text_bottom - lines_height(lines=note, font=font, width=width)
+        list_top = MARGIN + lines_height(lines=(title, ''), font=font, width=width)
+        return max(0, note_top - line_height(font=font) - list_top)
 
     def substitute_answer(
         self, *, report: Sequence[str], events: Sequence[pygame.event.Event]
@@ -498,24 +668,58 @@ class LoadingScreen:
                 return 'substitute'
         return None
 
+    def button_rows[Choice: str](
+        self, *, labels: dict[Choice, str]
+    ) -> list[list[tuple[Choice, pygame.Surface]]]:
+        """Lay buttons out in rows as wide as the screen, in order (rules 5 and 6).
+
+        Returns:
+            Each row's buttons and their rendered labels; a button too wide for any row has one
+                of its own.
+        """
+        font = core_font(size=LINE_SIZE)
+        rows: list[list[tuple[Choice, pygame.Surface]]] = [[]]
+        left = MARGIN
+        for choice, label in labels.items():
+            rendered = render_line(font=font, text=label, color=CHOICE_COLOR)
+            button_width = rendered.get_width() + 2 * BUTTON_PADDING
+            if rows[-1] and left + button_width > self.screen.get_width() - MARGIN:
+                rows.append([])
+                left = MARGIN
+            rows[-1].append((choice, rendered))
+            left += button_width + MARGIN
+        return rows
+
+    def buttons_height[Choice: str](self, *, labels: dict[Choice, str]) -> int:
+        """Measure how tall the buttons' rows are, the gaps between them included.
+
+        Returns:
+            The height in pixels.
+        """
+        row_count = len(self.button_rows(labels=labels))
+        button_height = line_height(font=core_font(size=LINE_SIZE)) + 2 * BUTTON_PADDING
+        return row_count * button_height + (row_count - 1) * MARGIN
+
     def draw_buttons[Choice: str](self, *, labels: dict[Choice, str]) -> dict[Choice, pygame.Rect]:
-        """Draw one outlined button per label in a row along the bottom (rules 5 and 6).
+        """Draw one outlined button per label, in rows along the bottom (rules 5 and 6).
 
         Returns:
             Each choice's button area, where a click answers it.
         """
-        font = core_font(size=LINE_SIZE)
-        height = line_height(font=font) + 2 * BUTTON_PADDING
-        top = self.screen.get_height() - MARGIN - height
-        left = MARGIN
+        button_height = line_height(font=core_font(size=LINE_SIZE)) + 2 * BUTTON_PADDING
+        top = self.screen.get_height() - MARGIN - self.buttons_height(labels=labels)
         areas: dict[Choice, pygame.Rect] = {}
-        for choice, label in labels.items():
-            rendered = render_line(font=font, text=label, color=CHOICE_COLOR)
-            area = pygame.Rect(left, top, rendered.get_width() + 2 * BUTTON_PADDING, height)
-            pygame.draw.rect(self.screen, CHOICE_COLOR, area, width=1)
-            self.screen.blit(rendered, (area.left + BUTTON_PADDING, area.top + BUTTON_PADDING))
-            areas[choice] = area
-            left = area.right + MARGIN
+        for row in self.button_rows(labels=labels):
+            left = MARGIN
+            for choice, rendered in row:
+                area = pygame.Rect(
+                    left, top, rendered.get_width() + 2 * BUTTON_PADDING, button_height
+                )
+                pygame.draw.rect(self.screen, CHOICE_COLOR, area, width=1)
+                self.screen.blit(rendered, (area.left + BUTTON_PADDING, area.top + BUTTON_PADDING))
+                areas[choice] = area
+                left = area.right + MARGIN
+            top += button_height + MARGIN
         return areas
 
     def _draw_report(self, *, report: Sequence[str], bottom: int) -> None:
