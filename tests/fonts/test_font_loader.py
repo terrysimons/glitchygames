@@ -11,7 +11,6 @@ does not advance), and no frame sleeps (the sleep is a stand-in that only counts
 from __future__ import annotations
 
 import argparse
-import ast
 import asyncio
 import contextlib
 import hashlib
@@ -133,6 +132,7 @@ from glitchygames.fonts.session import FetchProgress, FontDownloadSession
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.tracing import read_trace_result
 from tests import demo_runs
+from tests.ast_scanning import import_closure
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
 
@@ -1370,50 +1370,6 @@ class ConnectionWatchingScreens(RecordedScreens):
         return super().consent_answer(request=request, events=events)
 
 
-def is_type_checking_test(*, test: ast.expr) -> bool:
-    """Say whether an ``if`` test is ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``.
-
-    Returns:
-        bool: True when the block under it never runs.
-    """
-    return (isinstance(test, ast.Name) and test.id == 'TYPE_CHECKING') or (
-        isinstance(test, ast.Attribute) and test.attr == 'TYPE_CHECKING'
-    )
-
-
-def module_level_imports(*, node: ast.AST) -> list[str]:
-    """List the modules a module imports as it loads.
-
-    Everything runs but function bodies and ``if TYPE_CHECKING:`` blocks (class bodies, ``with``,
-    ``try``, ``match`` and loops are walked).
-
-    ``import a.b.c`` lists ``a.b.c``; ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may
-    be a module). Parent packages are not listed: the caller adds each prefix, since importing
-    ``a.b.c`` runs every parent's ``__init__``.
-
-    Returns:
-        list[str]: The dotted names.
-    """
-    names: list[str] = []
-    for child in ast.iter_child_nodes(node):
-        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda):
-            continue
-        if isinstance(child, ast.If) and is_type_checking_test(test=child.test):
-            for orelse_node in child.orelse:
-                names.extend(
-                    module_level_imports(node=ast.Module(body=[orelse_node], type_ignores=[]))
-                )
-            continue
-        if isinstance(child, ast.Import):
-            names.extend(alias.name for alias in child.names)
-        elif isinstance(child, ast.ImportFrom) and child.module is not None and child.level == 0:
-            names.append(child.module)
-            names.extend(f'{child.module}.{alias.name}' for alias in child.names)
-        else:
-            names.extend(module_level_imports(node=child))
-    return names
-
-
 def start_for(
     *,
     package: str,
@@ -1811,46 +1767,31 @@ class TestTheDownloadClientLoadsOnlyForASession:
     def test_the_loaders_import_closure_holds_no_download_client(self):
         """What every start imports never needs httpx2: only a session's module imports it.
 
-        Follows the imports that run as a module loads (see ``module_level_imports``, parent
-        packages included) from three entry points only: the font loader, its screens and the
-        engine, through every ``glitchygames`` module they reach. None may import httpx2: it is
-        imported by ``glitchygames.fonts.session`` only, which the loader imports once a session
-        will exist (``_session_for``). Other entry points are not checked.
+        Follows the imports that run as a module loads (tests/ast_scanning.py's
+        ``import_closure``, the walker the browser guards use: parent packages, relative imports
+        and a module ``__getattr__`` included) from three entry points only: the font loader, its
+        screens and the engine, through every ``glitchygames`` module they reach. None may import
+        httpx2: it is imported by ``glitchygames.fonts.session`` only, which the loader imports
+        once a session will exist (``_session_for``). Every page's entry points are checked by
+        tests/test_build_browser_bundle.py's ``TestBrowserCodePaths``.
         """
-        source_root = Path(loader_module.__file__).parents[2]
-        pending = [
-            'glitchygames.fonts.loader',
-            'glitchygames.fonts.loading_screen',
-            'glitchygames.engine.game_engine',
-        ]
-        seen: set[str] = set()
-        importers_of_the_client: list[str] = []
-        while pending:
-            module_name = pending.pop()
-            if module_name in seen:
-                continue
-            seen.add(module_name)
-            relative = Path(*module_name.split('.'))
-            file = next(
-                (
-                    candidate
-                    for candidate in (
-                        source_root / relative.with_suffix('.py'),
-                        source_root / relative / '__init__.py',
-                    )
-                    if candidate.is_file()
-                ),
-                None,
+        closure = import_closure(
+            entry_points=[
+                'glitchygames.fonts.loader',
+                'glitchygames.fonts.loading_screen',
+                'glitchygames.engine.game_engine',
+            ],
+            followed_packages=frozenset({'glitchygames'}),
+        )
+        importers_of_the_client = sorted(
+            module_name
+            for module_name, reached in closure.items()
+            if any(
+                imported.partition('.')[0] in {'httpx2', 'httpx'} for imported in reached.imports
             )
-            if file is None:
-                continue
-            for imported in module_level_imports(node=ast.parse(file.read_text())):
-                parts = imported.split('.')
-                if parts[0] in {'httpx2', 'httpx'}:
-                    importers_of_the_client.append(module_name)
-                elif parts[0] == 'glitchygames':
-                    pending.extend('.'.join(parts[:length]) for length in range(1, len(parts) + 1))
+        )
 
+        assert 'glitchygames.engine.game_engine' in closure
         assert importers_of_the_client == []
 
     @pytest.mark.expected_log('WARNING', 'game.fonts', 'unavailable', count=1)

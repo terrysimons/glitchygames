@@ -1353,7 +1353,9 @@ def test_the_browser_start_path_imports_with_only_the_browser_packages(module: s
 # for a type, and every Bitmappy page would have stopped. These read every module that loads
 # with what a page imports (tests/ast_scanning.py's import_closure), without importing it.
 
-# Modules no page has: the desktop's HTTP clients (only the AI service and font downloads use one)
+# Modules no page holds as it loads: the HTTP clients. A page installs httpx2 only when the
+# player presses Download for a font (FONT_DOWNLOAD_CLIENT), so a module importing it at load
+# stops every page before that
 DESKTOP_ONLY_MODULES: Final[frozenset[str]] = frozenset({'httpx2', 'httpx'})
 # The page's own files that import the engine and the game (boot.py imports the game's module by
 # name from boot_config.json, so each game's module is an entry point too)
