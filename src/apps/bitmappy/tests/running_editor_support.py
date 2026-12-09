@@ -11,6 +11,7 @@ frame) subclass ``RunningEditor`` for their own steps and open it with ``running
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import hashlib
 import itertools
 from typing import TYPE_CHECKING
@@ -19,11 +20,17 @@ import pygame
 
 from glitchygames import events
 from glitchygames.checks import required
+from glitchygames.input.devices import ReplayController, ReplayJoystick
+from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
     from pathlib import Path
+
+    from glitchygames.input.devices import DeviceDescriptor
+    from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
+    from glitchygames.replay.tools.scripted_sessions import PostedPolledInput
 
 # Idle frames that leave a running editor with nothing marked to redraw
 IDLE_FRAMES = 5
@@ -38,6 +45,18 @@ class RunningEditor:
         """Hold the frame manager and its active scene, the editor."""
         self.manager = manager
         self.scene = manager.active_scene
+
+    def undo_steps(self) -> int:
+        """Every step undo can take: the global stack and every frame's own stack.
+
+        Returns:
+            int: The count.
+
+        """
+        undo_redo = self.scene.undo_redo_manager
+        return len(undo_redo.undo_stack) + sum(
+            len(stack) for stack in undo_redo.frame_undo_stacks.values()
+        )
 
     def run_frame(self, *frame_events: pygame.event.Event) -> None:
         """Post the events, then run one frame of the editor."""
@@ -90,6 +109,28 @@ class RunningEditor:
         sprite = self.strip_sprite(animation)
         frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
         return (sprite.rect.x + frame_rect.centerx, sprite.rect.y + frame_rect.centery)
+
+    def film_strip_indicator_row_colors(
+        self, *, animation: str, frame: int
+    ) -> set[tuple[int, int, int]]:
+        """The screen's colors along the indicator row over a frame's thumbnail.
+
+        The indicators (the keyboard's white triangle and each colored controller's) sit 4 px
+        above the thumbnail, so this reads what the player sees there, after the frames drawn.
+
+        Returns:
+            set[tuple[int, int, int]]: The RGB colors across the thumbnail's width.
+
+        """
+        sprite = self.strip_sprite(animation)
+        frame_rect = sprite.film_strip_widget.frame_layouts[animation, frame]
+        screen = required(pygame.display.get_surface(), what='the display surface')
+        row_y = sprite.rect.y + frame_rect.top - 4
+        colors: set[tuple[int, int, int]] = set()
+        for x in range(frame_rect.left, frame_rect.right):
+            red, green, blue, _ = screen.get_at((sprite.rect.x + x, row_y))
+            colors.add((red, green, blue))
+        return colors
 
     def strip_position_off_the_frames(self, animation: str) -> tuple[int, int]:
         """A screen position on a film strip that is on none of its frames.
@@ -256,18 +297,6 @@ class UndoingEditor(RunningEditor):
         red, green, blue, *_ = self.scene.canvas.canvas_interface.get_pixel_at(x, y)
         return (red, green, blue)
 
-    def undo_steps(self) -> int:
-        """Every step undo can take: the global stack and every frame's own stack.
-
-        Returns:
-            int: The count.
-
-        """
-        undo_redo = self.scene.undo_redo_manager
-        return len(undo_redo.undo_stack) + sum(
-            len(stack) for stack in undo_redo.frame_undo_stacks.values()
-        )
-
     def state(self) -> tuple[dict[str, tuple[str, ...]], tuple[str, int]]:
         """What one undo must restore: every frame's pixels, by animation, and the selection.
 
@@ -297,10 +326,21 @@ def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
 
 
 @contextlib.contextmanager
-def running_editor_manager() -> Generator[object]:
+def running_editor_manager(
+    *,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] | None = None,
+    extra_arguments: Sequence[str] = (),
+) -> Generator[object]:
     """Run the real editor in the engine's frame harness, and stop it afterwards.
 
     Lucid Circuit is off: the editor would otherwise start its AI worker process for nothing.
+
+    Args:
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        stand_in_devices: Stand-in devices plugged in from the start, or None for none
+            (``running_editor_with_devices`` drives them).
+        extra_arguments: More command-line arguments for the editor (``--file PATH``).
 
     Yields:
         The frame manager (its ``active_scene`` is the editor).
@@ -310,6 +350,199 @@ def running_editor_manager() -> Generator[object]:
     from glitchygames.replay.tools.golden_traces import golden_game
 
     with golden_game(
-        scene_class=BitmapEditorScene, random_seed=1, extra_arguments=['--no-lucid-circuit']
+        scene_class=BitmapEditorScene,
+        random_seed=1,
+        extra_arguments=['--no-lucid-circuit', *extra_arguments],
+        input_mode=input_mode,
+        stand_in_devices=stand_in_devices,
     ) as manager:
         yield manager
+
+
+class DeviceDrivenEditor(RunningEditor):
+    """The running editor on stand-in devices, whose posted events the frame's snapshot shows.
+
+    Each posted event is followed by the session's ``PostedPolledInput``, so the frame's input
+    snapshot (``current_input()``) agrees with the events, layer by layer, as a real pad's does.
+    The events reach the editor through the engine's own dispatch (``InputDevices.dispatches``:
+    in auto mode a mapped pad's joystick-layer copy is dropped, rule 1).
+    """
+
+    def __init__(self, manager, *, posted_input: PostedPolledInput) -> None:
+        """Hold the frame manager, its editor and the posted input the snapshots show."""
+        super().__init__(manager)
+        self.posted_input = posted_input
+
+    @property
+    def engine(self) -> GoldenTraceEngine:
+        """The running engine (the harness's)."""
+        return required(self.manager.game_engine, what="the running editor's engine")
+
+    def run_frame(self, *frame_events: pygame.event.Event) -> None:
+        """Follow and post the events, then run one frame of the editor."""
+        for event in frame_events:
+            self.posted_input.follow(event)
+        super().run_frame(*frame_events)
+
+    def controller_press(self, *, instance_id: int, button: int) -> None:
+        """Press and release a controller-layer button in one frame."""
+        self.run_frame(
+            controller_button(instance_id=instance_id, button=button, pressed=True),
+            controller_button(instance_id=instance_id, button=button, pressed=False),
+        )
+
+    def controller_axis(self, *, instance_id: int, axis: int, value: int) -> None:
+        """Move a controller-layer axis (int scale; triggers 0..32767), then run a frame."""
+        self.run_frame(
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION, instance_id=instance_id, axis=axis, value=value
+            )
+        )
+
+    def unplug(self, *, instance_id: int) -> None:
+        """Unplug a mapped pad, on both layers, as SDL announces it leaving."""
+        self.engine.process_joystick_event(
+            events.JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
+        )
+        self.engine.process_controller_event(
+            events.ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+        )
+
+    def plug_in(self, *, device_index: int) -> None:
+        """Plug a mapped pad in at a device index, on both layers, as SDL announces it."""
+        self.engine.process_joystick_event(
+            events.JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=device_index, guid='g')
+        )
+        self.engine.process_controller_event(
+            events.ControllerDeviceAddedEvent(
+                pygame.CONTROLLERDEVICEADDED, device_index=device_index, guid='g'
+            )
+        )
+
+    def plug_in_new_device(self, *, descriptor: DeviceDescriptor) -> None:
+        """Plug in a mapped pad the run did not start with, as SDL announces a new device.
+
+        The run's stand-in registry learns the device first (as SDL would list it at its
+        device index, a game controller), and the snapshots follow it from then on; then the
+        device-added events arrive. A pad plugged back in under a new instance id is such a
+        device too (SDL gives a replugged device a new instance id).
+
+        Raises:
+            TypeError: If the run's devices are not stand-ins.
+
+        """
+        from glitchygames.input.devices import IS_CONTROLLER_CALL, EnumerationAnswer
+        from glitchygames.input.stand_in_devices import StandInDeviceRegistry
+        from glitchygames.sources import active_sources
+
+        registry = active_sources().devices()
+        if not isinstance(registry, StandInDeviceRegistry):
+            message = f'Only a run on stand-in devices can plug in a new one, not {registry!r}'
+            raise TypeError(message)
+        registry.add_descriptors(descriptors=[descriptor])
+        registry.add_enumeration_answers(
+            answers=[
+                EnumerationAnswer(
+                    call=IS_CONTROLLER_CALL, device_index=descriptor.device_index, value=True
+                )
+            ]
+        )
+        self.posted_input.plug_in(descriptor=descriptor)
+        self.plug_in(device_index=descriptor.device_index)
+
+
+def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
+    """Return a controller-layer button press or release, as SDL reports one.
+
+    Returns:
+        The CONTROLLERBUTTONDOWN (pressed) or CONTROLLERBUTTONUP event.
+
+    """
+    return pygame.event.Event(
+        pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP,
+        instance_id=instance_id,
+        button=button,
+    )
+
+
+@contextlib.contextmanager
+def running_editor_with_devices(
+    *,
+    descriptors: Sequence[DeviceDescriptor],
+    input_mode: InputMode = InputMode.AUTO,
+) -> Generator[DeviceDrivenEditor]:
+    """Run the real editor on stand-in devices, its snapshots following the posted events.
+
+    Args:
+        descriptors: The stand-in devices, plugged in from the start (tests/input/
+            stand_in_devices.py names the usual ones).
+        input_mode: The run's ``--input-mode`` (auto: a mapped pad on its controller layer).
+
+    Yields:
+        The running editor.
+
+    """
+    from glitchygames.replay.tools.scripted_sessions import (
+        PostedPolledInput,
+        polled_input_follows,
+    )
+
+    posted_input = PostedPolledInput(descriptors=descriptors)
+    with (
+        running_editor_manager(input_mode=input_mode, stand_in_devices=descriptors) as manager,
+        polled_input_follows(posted_input),
+    ):
+        yield DeviceDrivenEditor(manager, posted_input=posted_input)
+
+
+def connected(descriptor: DeviceDescriptor) -> ConnectedInputDevice:
+    """Return a stand-in device as the engine lists it in ``Scene.input_devices``.
+
+    The device objects are the engine's replay stand-ins (glitchygames/input/devices.py), which
+    answer from the descriptor: a CONTROLLER_KIND descriptor is a mapped pad with its controller
+    layer, anything else a joystick with the joystick layer only.
+
+    Returns:
+        The device.
+
+    """
+    from tests.input.stand_in_devices import STAND_IN_PAD
+
+    if descriptor.kind == STAND_IN_PAD.kind:
+        controller = ReplayController(descriptor=descriptor)
+        return ConnectedInputDevice(
+            descriptor=descriptor, joystick=controller.as_joystick(), controller=controller
+        )
+    return ConnectedInputDevice(
+        descriptor=descriptor, joystick=ReplayJoystick(descriptor=descriptor), controller=None
+    )
+
+
+def stand_in_pad(instance_id: int) -> DeviceDescriptor:
+    """Return a mapped stand-in pad with this instance id.
+
+    Returns:
+        Its descriptor.
+
+    """
+    from tests.input.stand_in_devices import STAND_IN_PAD
+
+    return dataclasses.replace(STAND_IN_PAD, instance_id=instance_id)
+
+
+def editor_sees_stand_in_pads(mocker, *, instance_ids: Sequence[int]) -> None:
+    """Make an editor built without an engine see these mapped stand-in pads plugged in.
+
+    Such an editor's ``input_devices`` (the engine's device list) is otherwise empty, so every
+    controller scan would drop the controllers a test sets up. The pads are the engine's own
+    stand-in devices; only the list that holds them is put in place, as the zombies game's
+    scene tests do.
+    """
+    from bitmappy.editor import BitmapEditorScene
+
+    mocker.patch.object(
+        BitmapEditorScene,
+        'input_devices',
+        new_callable=mocker.PropertyMock,
+        return_value=[connected(stand_in_pad(instance_id)) for instance_id in instance_ids],
+    )

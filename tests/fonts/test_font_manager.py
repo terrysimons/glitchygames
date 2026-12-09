@@ -33,7 +33,6 @@ from glitchygames.fonts import resolver as resolver_module
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     FontCatalog,
-    FontsourceSource,
     load_catalog,
 )
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
@@ -68,6 +67,7 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.scenes.scene import Scene, SceneManager
 from glitchygames.ui import InputBox
 from glitchygames.ui.message_screen import MessageScreen
+from tests.fonts.catalog_checks import filled_engine_face_path
 from tests.fonts.font_fixtures import (
     fixture_catalog,
     fixture_font_path,
@@ -1508,19 +1508,18 @@ def test_every_render_of_a_stacked_mark_face_fits_its_pygame_font_ink_extent(
 
 
 def test_ink_extent_of_noto_sans_14_leaves_room_for_its_devanagari_marks():
-    """Bundled Noto Sans holds the whole Devanagari block: its marks drop 7 below the baseline.
+    """Noto Sans holds the whole Devanagari block: its marks drop 7 below the baseline.
 
-    Latin alone needs 17 and 5; the owner accepted the taller spacing (2026-12-05): a face that
-    can draw Devanagari leaves room for its marks, on any build and for any text.
+    Latin alone drops 5; the owner accepted the taller spacing (2026-12-05): a face that can draw
+    Devanagari leaves room for its marks, on any build and for any text. Read from the filled
+    font cache (decision 14: it downloads on demand). The downloaded file (Noto Sans v2.015's
+    full build, Task 16) rises 16, where the bundled Google Fonts copy rose 17.
     """
-    engine_catalog = load_catalog(path=ENGINE_CATALOG_PATH)
-    entry = required(engine_catalog.entry(font_id='noto-sans-regular'), what='Noto Sans entry')
-    font_path = required(engine_catalog.bundled_path(file=entry.files[0]), what='its bundled file')
-    font = pygame.freetype.Font(font_path, 14)
+    font = pygame.freetype.Font(filled_engine_face_path(font_id='noto-sans-regular'), 14)
 
     extent = ink_extent(font=cast('GameFont', font))
 
-    assert (extent.rise, extent.drop) == (17, 7)
+    assert (extent.rise, extent.drop) == (16, 7)
 
 
 def test_ink_extent_of_vera_14_in_pygame_font_is_unchanged_by_scripts_it_lacks():
@@ -1621,9 +1620,6 @@ def test_ink_extent_refuses_a_font_of_neither_kind():
     """Anything else is a bug: refused, never a guessed height."""
     with pytest.raises(TypeError, match='line height'):
         ink_extent(font=cast('GameFont', object()))
-
-
-CORE_NOTO_SANS_REGULAR_FILE_NAME = 'NotoSans-Regular.ttf'
 
 
 class TestCatalogNames:
@@ -2067,18 +2063,17 @@ ENGINE_FONTS_FOLDER = ENGINE_CATALOG_PATH.parent
 
 
 def engine_catalog_with_corrupt_file(*, folder: Path, corrupt_file: str) -> FontCatalog:
-    """Copy the engine catalog with Vera and Noto Sans, one bundled file's first byte flipped.
+    """Copy the engine catalog with its bundled files (Vera's), one file's first byte flipped.
 
     Args:
         folder: Where the copy is made.
         corrupt_file: The corrupted file's path relative to the catalog's folder.
 
     Returns:
-        FontCatalog: The copy, loaded (its other faces' files are not copied).
+        FontCatalog: The copy, loaded (its license folders are not copied: only Vera is drawn).
     """
     shutil.copy(ENGINE_CATALOG_PATH, folder / ENGINE_CATALOG_PATH.name)
-    for data_folder in ('bitstream_vera', 'core/noto-sans'):
-        shutil.copytree(ENGINE_FONTS_FOLDER / data_folder, folder / data_folder)
+    shutil.copytree(ENGINE_FONTS_FOLDER / 'bitstream_vera', folder / 'bitstream_vera')
     corrupted = folder / corrupt_file
     content = bytearray(corrupted.read_bytes())
     content[0] ^= 0xFF
@@ -2096,24 +2091,29 @@ def pygame_pixels(font: pygame.font.Font) -> bytes:
 
 
 WHITE = (255, 255, 255)
+# A bundled engine face other than the regular Vera, which a test breaks (decision 12: only
+# Vera's faces are bundled, so a broken engine install breaks one of them)
+CORRUPT_ENGINE_FACE_ID = 'verabd'
+CORRUPT_ENGINE_FACE_FILE = 'bitstream_vera/VeraBd.ttf'
 
 
 class TestABrokenEngineFont:
     """A corrupt or missing engine font logs one ERROR and draws with Vera: the game still runs."""
 
-    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
-    def test_a_corrupt_core_face_draws_with_vera(self, tmp_path, mocker):
+    # The only bundled engine faces are Vera's (decision 12): its bold stands for a broken one
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'verabd'", count=1)
+    def test_a_corrupt_bundled_face_draws_with_vera(self, tmp_path, mocker):
         catalog = engine_catalog_with_corrupt_file(
-            folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
+            folder=tmp_path, corrupt_file=CORRUPT_ENGINE_FACE_FILE
         )
         mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
         vera_copy = tmp_path / 'bitstream_vera' / 'Vera.ttf'
 
-        with EngineContext(name='corrupt-noto').active():
-            FontManager.OPTIONS['font_name'] = 'noto-sans-regular'
+        with EngineContext(name='corrupt-vera-bold').active():
+            FontManager.OPTIONS['font_name'] = CORRUPT_ENGINE_FACE_ID
             freetype_font = cast(
                 'pygame.freetype.Font',
-                FontManager.font({'font_name': 'noto-sans-regular', 'font_size': 14}),
+                FontManager.font({'font_name': CORRUPT_ENGINE_FACE_ID, 'font_size': 14}),
             )
             line = bundled_font(bold=False, size=14)
 
@@ -2122,21 +2122,21 @@ class TestABrokenEngineFont:
                 pygame.font.Font(vera_copy, 14)
             )
 
-    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'verabd'", count=1)
     def test_a_failed_font_is_not_read_again(self, tmp_path, mocker):
         catalog = engine_catalog_with_corrupt_file(
-            folder=tmp_path, corrupt_file='core/noto-sans/NotoSans-Regular.ttf'
+            folder=tmp_path, corrupt_file=CORRUPT_ENGINE_FACE_FILE
         )
         mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
         spy = mocker.spy(font_manager_module, 'resolve_font')
 
-        with EngineContext(name='corrupt-noto-memo').active():
+        with EngineContext(name='corrupt-vera-bold-memo').active():
             for size in (14, 20):
-                FontManager.pygame_font({'font_name': 'noto-sans-regular', 'font_size': size})
-                FontManager.font({'font_name': 'noto-sans-regular', 'font_size': size})
+                FontManager.pygame_font({'font_name': CORRUPT_ENGINE_FACE_ID, 'font_size': size})
+                FontManager.font({'font_name': CORRUPT_ENGINE_FACE_ID, 'font_size': size})
 
         asked_names = [call.kwargs['font_name'] for call in spy.call_args_list]
-        assert asked_names.count('noto-sans-regular') == 1
+        assert asked_names.count(CORRUPT_ENGINE_FACE_ID) == 1
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'vera'", count=1)
     def test_a_corrupt_vera_draws_with_pygames_default_font(self, tmp_path, mocker):
@@ -2155,54 +2155,22 @@ class TestABrokenEngineFont:
                 pygame.font.Font(pygame_default_file, 14)
             )
 
-    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'noto-sans-regular'", count=1)
+    @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'verabd'", count=1)
     @pytest.mark.expected_log('ERROR', 'game.fonts', "Engine font 'vera'", count=1)
-    def test_a_missing_core_face_and_a_corrupt_vera_still_draw_text(self, tmp_path, mocker):
+    def test_a_missing_bundled_face_and_a_corrupt_vera_still_draw_text(self, tmp_path, mocker):
         catalog = engine_catalog_with_corrupt_file(
             folder=tmp_path, corrupt_file='bitstream_vera/Vera.ttf'
         )
-        (tmp_path / 'core' / 'noto-sans' / 'NotoSans-Regular.ttf').unlink()
+        (tmp_path / CORRUPT_ENGINE_FACE_FILE).unlink()
         mocker.patch.object(resolver_module, 'engine_catalog', return_value=catalog)
 
-        with EngineContext(name='missing-noto').active():
+        with EngineContext(name='missing-vera-bold').active():
             default_line = bundled_font(bold=False, size=14)
-            FontManager.OPTIONS['font_name'] = 'noto-sans-regular'
-            noto_line = bundled_font(bold=False, size=14)
+            FontManager.OPTIONS['font_name'] = CORRUPT_ENGINE_FACE_ID
+            named_line = bundled_font(bold=False, size=14)
 
             assert default_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
-            assert noto_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
-
-
-def engine_catalog_without_press_start_2p_on_disk() -> FontCatalog:
-    """The engine catalog with Press Start 2P downloadable only (Task 16's shape), never cached.
-
-    Returns:
-        FontCatalog: The changed catalog (every other face as it is).
-    """
-    catalog = load_catalog(path=ENGINE_CATALOG_PATH)
-    press_start = required(catalog.entry(font_id='press-start-2p-regular'), what='Press Start 2P')
-    remote_file = press_start.files[0].model_copy(
-        update={
-            'sources': (
-                FontsourceSource(
-                    kind='fontsource',
-                    font_id='press-start-2p',
-                    version='5.2.5',
-                    subset='latin',
-                    weight=400,
-                    style='normal',
-                ),
-            )
-        }
-    )
-    downloadable = press_start.model_copy(update={'files': (remote_file,)})
-    return catalog.model_copy(
-        update={
-            'fonts': tuple(
-                downloadable if entry.id == downloadable.id else entry for entry in catalog.fonts
-            )
-        }
-    )
+            assert named_line.render(SAMPLE_TEXT).get_bounding_rect().width > 0
 
 
 UNREADABLE_CATALOG_GAME_PACKAGE = 'standin_unreadable_catalog_game'
@@ -2221,19 +2189,15 @@ class TestACatalogNameWithNoFile:
         'WARNING', 'game.fonts', "Font 'press-start-2p-regular' is unavailable", count=1
     )
     def test_it_draws_with_the_chains_face_in_both_font_systems(self, mocker, monkeypatch, caplog):
-        # Not on disk: no bundled file, and no disk cache to hold a copy (the tests' filled
-        # cache holds one: tests/filled_font_cache.py)
+        # Not on disk: Press Start 2P downloads on demand (decision 12), and there is no disk
+        # cache to hold a copy (the tests' filled cache holds one: tests/filled_font_cache.py);
+        # no other core face is on disk either, so the chain ends at Vera
         monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
-        mocker.patch.object(
-            resolver_module,
-            'engine_catalog',
-            return_value=engine_catalog_without_press_start_2p_on_disk(),
-        )
         mocker.patch.object(pygame.font, 'SysFont', side_effect=AssertionError('SysFont called'))
         mocker.patch.object(
             pygame.freetype, 'SysFont', side_effect=AssertionError('freetype SysFont called')
         )
-        noto_file = ENGINE_FONTS_FOLDER / 'core' / 'noto-sans' / CORE_NOTO_SANS_REGULAR_FILE_NAME
+        vera_file = ENGINE_FONTS_FOLDER / 'bitstream_vera' / 'Vera.ttf'
 
         with EngineContext(name='press-start-not-on-disk').active():
             path = bundled_font_path(font_name='Press-Start-2P-Regular')
@@ -2246,9 +2210,9 @@ class TestACatalogNameWithNoFile:
                 FontManager.pygame_font({'font_name': 'press-start-2p-regular', 'font_size': 16}),
             )
 
-        assert path == noto_file
-        assert Path(freetype_font.path) == noto_file
-        assert pygame_pixels(pygame_font) == pygame_pixels(pygame.font.Font(noto_file, 16))
+        assert path == vera_file
+        assert Path(freetype_font.path) == vera_file
+        assert pygame_pixels(pygame_font) == pygame_pixels(pygame.font.Font(vera_file, 16))
         # The one WARNING says why the face is missing (the resolver's reason, review M3)
         (warning,) = [
             record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING
@@ -2646,7 +2610,7 @@ class TestTheGamesScreenFont:
             assert font.point_size == drawn_size
             drawn_file = font_file_of(font=font)
             assert drawn_file is not None
-            assert drawn_file.name == 'PressStart2P-Regular.ttf'
+            assert drawn_file == filled_engine_face_path(font_id='press-start-2p-regular')
 
     def test_a_face_without_a_grid_keeps_the_size_asked(self):
         with EngineContext(name='screen-font-readable').active():

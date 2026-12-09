@@ -10,6 +10,9 @@ Each double answers as the real host is documented to, whatever the fetcher woul
 - A file in a repository at a tag (``raw.githubusercontent.com/<owner>/<name>/<tag>/<path>``,
   where the catalog tool looks for a font's license and notices): 200 with the file's bytes, 404
   (``404: Not Found``) for a path the repository does not have at that tag.
+- A file in a GitLab repository at a commit (``gitlab.com/<owner>/<name>/-/raw/<commit>/<path>``,
+  a ``url`` source such as Monogram's): 200 with the file's bytes, 404 for a path it does not
+  have.
 - A host in trouble (``answer_status``): the URL answers the given status (503, say) with no
   body worth reading.
 - Any other host does not resolve: the transport raises ``httpx2.ConnectError``.
@@ -27,7 +30,8 @@ Each double answers as the real host is documented to, whatever the fetcher woul
   and never ends, as a host trickling slower than any per-operation timeout looks to a client
   that has not given up yet.
 
-A test fills the table (``serve_jsdelivr``, ``serve_github_asset``, ``serve_github_raw``), may
+A test fills the table (``serve_jsdelivr``, ``serve_github_asset``, ``serve_github_raw``,
+``serve_gitlab_raw``), may
 make a URL time out (the transport raises ``httpx2.ReadTimeout``, as httpx2 does when a host stops
 answering), and reads back every URL asked (``requested``), every body chunk handed out
 (``chunks_served``) and every response given (``responses``, to check each was closed).
@@ -49,6 +53,8 @@ JSDELIVR_HOST: Final[str] = 'cdn.jsdelivr.net'
 GITHUB_HOST: Final[str] = 'github.com'
 GITHUB_ASSET_HOST: Final[str] = 'objects.githubusercontent.com'
 GITHUB_RAW_HOST: Final[str] = 'raw.githubusercontent.com'
+GITLAB_HOST: Final[str] = 'gitlab.com'
+GITLAB_RAW_PATH: Final[str] = '/-/raw/'
 RELEASE_DOWNLOAD_PATH: Final[str] = '/releases/download/'
 ASSET_PATH_PREFIX: Final[str] = '/github-production-release-asset/'
 DEFAULT_CHUNK_SIZE: Final[int] = 1024
@@ -57,7 +63,7 @@ LocationForm = Literal['https', 'http', 'relative']
 
 
 class FontHosts:
-    """The jsDelivr and GitHub doubles behind one transport, answering from a table."""
+    """The jsDelivr, GitHub and GitLab doubles behind one transport, answering from a table."""
 
     def __init__(self, *, chunk_size: int = DEFAULT_CHUNK_SIZE) -> None:
         """Start with no files served, no timeouts and nothing asked.
@@ -69,6 +75,7 @@ class FontHosts:
         self.jsdelivr_files: dict[str, bytes] = {}
         self.github_assets: dict[str, bytes] = {}
         self.github_raw_files: dict[str, bytes] = {}
+        self.gitlab_raw_files: dict[str, bytes] = {}
         self.location_forms: dict[str, LocationForm] = {}
         self.body_failures: dict[str, type[httpx2.TransportError]] = {}
         self.timing_out: set[str] = set()
@@ -113,6 +120,15 @@ class FontHosts:
             content: The file's bytes.
         """
         self.github_raw_files[url] = content
+
+    def serve_gitlab_raw(self, *, url: str, content: bytes) -> None:
+        """Make a GitLab repository file answer 200 with these bytes at this URL.
+
+        Args:
+            url: The full ``https://gitlab.com/<owner>/<name>/-/raw/<commit>/<path>`` URL.
+            content: The file's bytes.
+        """
+        self.gitlab_raw_files[url] = content
 
     def fail_mid_body(self, *, url: str, error: type[httpx2.TransportError]) -> None:
         """Make this URL's body stop after its first chunk with a transport error.
@@ -182,7 +198,7 @@ class FontHosts:
             request: The request.
 
         The transport raises ``httpx2.ReadTimeout`` for a URL the test made time out and
-        ``httpx2.ConnectError`` for a host that is neither double.
+        ``httpx2.ConnectError`` for a host none of the doubles is.
 
         Returns:
             httpx2.Response: The host's answer.
@@ -205,6 +221,8 @@ class FontHosts:
             return self._jsdelivr(request=request)
         if host == GITHUB_RAW_HOST:
             return self._github_raw(request=request)
+        if host == GITLAB_HOST and GITLAB_RAW_PATH in request.url.path:
+            return self._gitlab_raw(request=request)
         if host == GITHUB_HOST and RELEASE_DOWNLOAD_PATH in request.url.path:
             return self._github_release_download(url=url)
         if host in {GITHUB_ASSET_HOST, GITHUB_HOST} and request.url.path.startswith(
@@ -238,6 +256,12 @@ class FontHosts:
         content = self.github_raw_files.get(str(request.url))
         if content is None:
             return httpx2.Response(status_code=404, text='404: Not Found')
+        return self._streamed_ok(request=request, content=content)
+
+    def _gitlab_raw(self, *, request: httpx2.Request) -> httpx2.Response:
+        content = self.gitlab_raw_files.get(str(request.url))
+        if content is None:
+            return httpx2.Response(status_code=404, text='404 Not Found')
         return self._streamed_ok(request=request, content=content)
 
     def _github_release_download(self, *, url: str) -> httpx2.Response:

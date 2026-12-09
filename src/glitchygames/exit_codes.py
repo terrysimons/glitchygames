@@ -27,7 +27,8 @@ Code  Member                       Meaning
 8     ``PROCESSING_SLOWER``        A replay matched, but its processing time exceeded the
                                    recording's by more than ``--max-processing-slowdown``
 64    ``OPTIONS_REFUSED``          The engine refuses the options given (a combination it will not
-                                   run)
+                                   run), or a configuration variable's value
+                                   (``GLITCHYGAMES_FONT_DOWNLOADS`` other than unset or ``never``)
 65    ``UNUSABLE_INPUT``           The recording or input data is unusable (another game's
                                    recording, an unsupported format version, a corrupt or
                                    unreadable file, a malformed response)

@@ -5,7 +5,11 @@ from pathlib import Path
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    editor_sees_stand_in_pads,
+    running_editor_manager,
+)
 
 from bitmappy import onion_skinning
 from bitmappy.controllers.manager import (
@@ -561,6 +565,8 @@ KEYBOARD_WHITE = (255, 255, 255)
 CONTROLLER_RED = (255, 0, 0)
 CONTROLLER_GREEN = (0, 255, 0)
 INDICATOR_SPACING = 8
+# The stand-in pads the real editor sees plugged in (their instance ids are the controller ids)
+PLUGGED_IN_CONTROLLER_IDS = (0, 1)
 
 
 @pytest.fixture
@@ -568,12 +574,15 @@ def real_editor(mocker) -> BitmapEditorScene:
     """Build a real Bitmappy editor on the real display, with a fresh controller manager.
 
     The editor starts with one animation ('strip_1') of one frame, selected by the keyboard.
+    It sees stand-in pads plugged in for controllers 0 and 1 (instance id = controller id), so
+    the scan each render makes keeps the controllers the tests connect.
 
     Returns:
         The editor.
 
     """
     mocker.patch.object(MultiControllerManager, '_instance', None)
+    editor_sees_stand_in_pads(mocker, instance_ids=PLUGGED_IN_CONTROLLER_IDS)
     return BitmapEditorScene(options={})
 
 
@@ -606,8 +615,6 @@ def connect_film_strip_controller(
         status=ControllerStatus.ACTIVE,
         color=color,
     )
-    # Just scanned: no joystick is plugged in, so a scan now would disconnect it
-    manager.last_scan_time = clock.elapsed_seconds()
     editor.controller_handler.render_visual_indicators()
     editor.controller_selections[controller_id].set_selection(animation, frame)
     editor.controller_handler.render_visual_indicators()

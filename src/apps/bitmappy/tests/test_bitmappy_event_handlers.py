@@ -159,7 +159,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.undo_redo_manager.undo_stack = []
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
-    editor.current_pixel_changes = []
     editor.current_pixel_changes_dict = {}
     editor._is_drag_operation = False
     editor.applying_undo_redo = False
@@ -1153,8 +1152,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_connected_controller_assigned(self, mock_editor, mocker):
         """Connected controller gets assigned on first press."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'connected'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.CONNECTED
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.assign_controller.return_value = 0
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
@@ -1168,8 +1168,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_canvas_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Canvas mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()
@@ -1185,8 +1186,9 @@ class TestOnControllerButtonDownEvent:
 
     def test_slider_mode_dispatches_to_strategy(self, mock_editor, mocker):
         """Slider mode dispatches to strategy's handle_button_down."""
-        controller_info = mocker.Mock()
-        controller_info.status.value = 'active'
+        controller_info = ControllerInfo(
+            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
+        )
         mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
         mock_editor.multi_controller_manager.get_controller_id.return_value = 0
         mock_strategy = mocker.Mock()
@@ -2203,43 +2205,21 @@ class TestSubmitPixelChangesIfReady:
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
 
-    def test_list_fallback_submits(self, mock_editor):
-        """List-based pixel changes are submitted as fallback."""
-        mock_editor.current_pixel_changes = [(1, 1, (0, 0, 0), (255, 0, 0))]
+    def test_the_submitted_changes_leave_the_collection(self, mock_editor):
+        """The submitted step holds the painted pixel, and the collection is emptied."""
+        change = (1, 1, (0, 0, 0), (255, 0, 0))
+        mock_editor.current_pixel_changes_dict = {(1, 1): change}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
-        mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_called_once()
+        submitted_changes = mock_editor.canvas_operation_tracker.add_frame_pixel_changes.call_args
+        assert submitted_changes.args[2] == [change]
+        assert mock_editor.current_pixel_changes_dict == {}
 
     def test_empty_no_submission(self, mock_editor):
         """Empty pixel changes don't trigger submission."""
-        mock_editor.current_pixel_changes = []
+        mock_editor.current_pixel_changes_dict = {}
         mock_editor._frame_operations.submit_pixel_changes_if_ready()
         mock_editor.canvas_operation_tracker.add_frame_pixel_changes.assert_not_called()
         mock_editor.canvas_operation_tracker.add_pixel_changes.assert_not_called()
-
-
-# ===========================================================================
-# 30. Controller ID from Event
-# ===========================================================================
-
-
-class TestGetControllerIdFromEvent:
-    """Tests for _get_controller_id_from_event."""
-
-    def test_instance_id_path(self, mock_editor, mocker):
-        """Gets controller ID from instance_id."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 2
-        event = mocker.Mock()
-        event.instance_id = 42
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 2
-
-    def test_joystick_fallback(self, mock_editor, mocker):
-        """Falls back to joy device index."""
-        event = mocker.Mock(spec=[])
-        event.joy = 3
-        # No instance_id attribute
-        result = mock_editor.controller_handler._get_controller_id_from_event(event)
-        assert result == 3
 
 
 class TestUpdateCanvasIndicators:
@@ -2315,11 +2295,10 @@ class TestUpdateCanvasIndicators:
     @pytest.mark.parametrize(
         'controller_state',
         [
-            {'active': False},
             {'mode': ControllerMode.FILM_STRIP},
             {'position_valid': False},
         ],
-        ids=['inactive', 'other_mode', 'invalid_position'],
+        ids=['other_mode', 'invalid_position'],
     )
     def test_no_canvas_controller_means_no_redraw(self, controller_state):
         """No controller in canvas mode at a valid position: the canvas image is left alone."""
@@ -2331,3 +2310,23 @@ class TestUpdateCanvasIndicators:
         canvas.repaint_if_requested()
 
         assert canvas.image is image_before
+
+    def test_an_inactive_controllers_marker_is_drawn_once_then_left_alone(self):
+        """The canvas draws an inactive controller's marker too, so its first update redraws.
+
+        The canvas redraws when the markers it would draw change (an unplugged pad's marker
+        used to stay on screen); a later update with the same markers leaves the image alone,
+        as nothing keeps an inactive controller's canvas redrawing.
+        """
+        indicators, canvas = self._make_indicators(active=False)
+        image_before = canvas.image
+
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+        image_with_the_marker = canvas.image
+        indicators._update_canvas_indicators()
+        canvas.repaint_if_requested()
+
+        assert image_with_the_marker is not image_before
+        assert tuple(image_with_the_marker.get_at((31, 41)))[:3] == (255, 0, 0)
+        assert canvas.image is image_with_the_marker

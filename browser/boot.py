@@ -8,13 +8,16 @@ directory. This bootstrap then:
 
 1. gives SDL the page's canvas;
 2. mounts IndexedDB-backed storage over ~/.local/share, where glitchygames.state keeps saves on
-   this platform, and over the sound cache's root (``sound_cache_root()``: ~/.cache/glitchygames
-   here), where compiled sounds are kept, so a later visit reads them instead of compiling; loads
-   what earlier visits stored, and flushes after every save (``observe_disk_save_changes``),
-   after each burst of written sounds (``observe_sound_writes``) and when the page is hidden;
+   this platform, and over the sound cache's and the font cache's roots
+   (``browser_storage.mount_engine_caches``: both ~/.cache/glitchygames here, one mount), where
+   compiled sounds and downloaded fonts are kept, so a later visit reads them instead of
+   compiling or downloading again; loads what earlier visits stored, and flushes after every
+   save (``observe_disk_save_changes``), after each burst of written sounds and stored fonts
+   (``observe_sound_writes``, ``observe_font_writes``) and when the page is hidden;
    installs the page's clipboard
-   (browser_clipboard.py) and the player's own files (browser_user_files.py: a file picker to
-   open, downloads to save);
+   (browser_clipboard.py), the player's own files (browser_user_files.py: a file picker to
+   open, downloads to save) and the font download client's installer (browser_font_client.py:
+   the client's wheels, in the bundle, are installed only after the player presses Download);
    In a measurement build (``frame_probe`` in boot_config.json) it also installs the
    frame-phase probe (``install_frame_probe``);
 3. waits for a click on the page (browsers start audio only after a user gesture);
@@ -35,6 +38,7 @@ import sys
 from pathlib import Path
 
 import browser_clipboard
+import browser_font_client
 import browser_storage
 import browser_user_files
 import js
@@ -107,11 +111,6 @@ def flush_soon(_path: Path) -> None:
     browser_storage.flush_in_background()
 
 
-def flush_after_written_sounds(_path: Path) -> None:
-    """Flush the sound cache once a burst of written sounds is over (glitchygames.audio)."""
-    browser_storage.flush_soon()
-
-
 def read_boot_config() -> dict[str, object]:
     """Read boot_config.json (written by `python -m scripts.build_browser_bundle`).
 
@@ -177,13 +176,8 @@ async def main() -> None:
 
     storage_report = await browser_storage.mount_persistent_directory(str(SAVE_ROOT))
     LOG.info('Save storage: %s', storage_report)
-    from glitchygames.audio.disk_cache import observe_sound_writes, sound_cache_root
-
-    sound_root = sound_cache_root()
-    if sound_root is not None:
-        sound_report = await browser_storage.mount_persistent_directory(str(sound_root))
-        LOG.info('Sound cache storage: %s', sound_report)
-        observe_sound_writes(observer=flush_after_written_sounds)
+    for cache_report in await browser_storage.mount_engine_caches():
+        LOG.info('Cache storage (sounds, fonts): %s', cache_report)
     browser_storage.flush_on_page_hide()
 
     # The engine parses its command line when it is constructed
@@ -201,6 +195,7 @@ async def main() -> None:
     install_user_files(
         user_files=browser_user_files.BrowserUserFiles(directory=OPENED_FILES_DIRECTORY)
     )
+    browser_font_client.install_from_boot_config(config=config)
     install_masterhub_bridge()  # bitmappy's hub mirror (skipped in bundles without the bridge)
     install_frame_probe(config=config)  # a measurement build's probe (nothing otherwise)
 

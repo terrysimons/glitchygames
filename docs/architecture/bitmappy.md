@@ -325,6 +325,38 @@ flowchart TD
     BES2 -->|"Slider area"| SLIDER
 ```
 
+### Quitting asks first with unsaved changes
+
+Every quit reaches the editor through the engine's hook: `SceneManager.on_quit_event` asks the
+active scene's `agrees_to_quit` before it ends the run (docs/architecture/event_system.md). The
+quits are Esc's or Q's release with no text box active, the window's close button, Cmd+Q on macOS
+(SDL sends the last two as QUIT), and a controller's Back (`on_controller_button_down_event` calls
+`scene_manager.quit()`).
+
+- Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write
+  (each animation's name, and each frame's size, duration and pixels). The editor keeps the
+  fingerprint from the last save that worked, the last load of a file of the user's (`--file`,
+  the Load dialog, a drop, the browser's opened file), or new canvas (`remember_content_as_saved`,
+  called by the canvas's save and load and by `on_new_file_event`), and `has_unsaved_changes`
+  compares. An AI answer is loaded with `on_load_file_event(..., counts_as_saved=False)`: its temp
+  file is deleted, so the sprite is unsaved. Undoing back to the saved picture gives the saved fingerprint again, so it counts as
+  saved; a failed save never updates it.
+- Nothing unsaved: `agrees_to_quit` says yes and the run ends.
+- Unsaved changes: it says no and shows the quit prompt, the engine's `ConfirmationDialogScene`
+  (Save..., focused; Quit without saving; Cancel). The prompt pauses the editor
+  (`PAUSES_PREVIOUS_SCENE`), so Cancel brings it back as it was, without a new `setup()`.
+  Save... opens `SaveDialogScene` with `on_saved=scene_manager.quit`; Quit without saving gives
+  the changes up (`remember_content_as_saved`) and posts QUIT again, which then goes through.
+- While the prompt or a Save dialog is open, a quit is passed to the editor by the dialog, and the
+  editor says no without opening another prompt: the dialog stays until it is answered.
+- Every dialog (the prompt, Save, Load, New, Delete) pauses the editor, so returning from one
+  never runs the editor's `setup()` again (which would reopen `--file` over the drawing).
+
+Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
+frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never
+appears in it; Bitmappy has no golden replay. A viewer's window close ends a replay whatever the
+game answers (`src/glitchygames/replay/driver.py`).
+
 ## UI Layout & Component Wiring
 
 How the UI components are arranged on screen and how data flows between them.
@@ -590,12 +622,17 @@ flowchart TD
 
 ## Multi-Controller System
 
-Up to 4 color-coded controllers can operate simultaneously. Each controller
+Up to 4 color-coded controllers can operate simultaneously: mapped game controllers only, from
+the engine's device list (`Scene.input_devices`), each read on SDL's controller layer (its
+triggers 0 released to 32767 pulled, its buttons by `CONTROLLER_BUTTON_*`), never the joystick
+layer. A joystick SDL has no mapping for, or any device under `--input-mode joystick`, takes no
+slot and does nothing, logged once as a warning. Each controller
 independently switches between film strip, canvas and slider (A, R, G, B) modes using the
 triggers: L2 steps forward, R2 steps back (R2 does nothing in film strip mode). B undoes
 and X redoes in film strip and canvas modes. A controller is assigned on its first button press
-and takes the next color (Red, Green, Blue, Yellow, in activation order) when its Start button
-activates it, so pressing Start again re-colors it. The full button list, known issues and
+and takes the first free color (the first of Red, Green, Blue, Yellow no other controller
+holds) on its first A or Start,
+whichever comes first; each later Start moves it to the next free color (A never re-colors it). The full button list, known issues and
 workarounds are in `CONTROLLER_CONTROLS_README.md` at the repository root; the code is
 `src/apps/bitmappy/src/bitmappy/controllers/`.
 
@@ -603,11 +640,11 @@ workarounds are in `CONTROLLER_CONTROLS_README.md` at the repository root; the c
 flowchart TD
     subgraph Assignment["Controller Assignment"]
         CONNECT["Controller connected"] --> FIRST["First button press\nMultiControllerManager.assign_controller()"]
-        FIRST --> START["Start in film strip mode:\nactivate and take the next color"]
-        START --> RED["1st activation: Red"]
-        START --> GREEN["2nd: Green"]
-        START --> BLUE["3rd: Blue"]
-        START --> YELLOW["4th: Yellow"]
+        FIRST --> START["First A or Start in film strip mode:\ntake the first free color"]
+        START --> RED["Red, if free"]
+        START --> GREEN["else Green"]
+        START --> BLUE["else Blue"]
+        START --> YELLOW["else Yellow"]
     end
 
     subgraph Modes["Mode Switching per Controller (ModeSwitcher)"]

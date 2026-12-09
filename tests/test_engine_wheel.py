@@ -17,6 +17,7 @@ from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.testing.sprite_files import is_sprite_text
+from tests.fonts.catalog_checks import SHIPPED_ENGINE_FONT_FILES, font_files
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -105,10 +106,26 @@ def test_a_sprite_file_outside_assets_is_stray_and_other_toml_is_not():
     ) == [f'{ENGINE_PACKAGE}/library/eraser.toml']
 
 
+def test_font_files_finds_every_font_format_in_any_case_and_nothing_else():
+    """Planted defects: a font of each format, any case, is found; other files are not."""
+    paths = [
+        'glitchygames/fonts/core/noto-sans/NotoSans-Regular.ttf',
+        'glitchygames/fonts/core/a/A.OTF',
+        'glitchygames/fonts/core/b/B.woff',
+        'glitchygames/fonts/core/c/C.Woff2',
+        'glitchygames/fonts/licenses/noto-sans/OFL.txt',
+        'glitchygames/fonts/catalog.toml',
+    ]
+
+    assert font_files(paths=paths) == sorted(paths[:4])
+
+
 def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
     """The engine wheel ships the engine, its four sounds and its two sprites, and no member.
 
-    Its metadata registers the replay pytest plugin, and only it, as a pytest11 entry point.
+    Its metadata registers the replay pytest plugin, and only it, as a pytest11 entry point. Its
+    one font family is Vera, beside the capability probe's specimens (decision 12: every other
+    face downloads on demand).
     """
     uv = shutil.which('uv')
     assert uv is not None, 'uv is not on PATH: it builds the engine wheel'
@@ -164,6 +181,7 @@ def test_the_engine_wheel_holds_the_engine_alone(tmp_path):
     ]
     sounds = sorted(name for name in names if name.startswith('glitchygames/resources/sounds/'))
     assert sounds == sorted(ENGINE_SOUND_WHEEL_PATHS)
+    assert font_files(paths=names) == sorted(SHIPPED_ENGINE_FONT_FILES)
 
     assert entry_points_in_group(text=entry_points_text, group=PYTEST_PLUGIN_GROUP) == {
         REPLAY_PLUGIN_MODULE: REPLAY_PLUGIN_MODULE
@@ -272,3 +290,9 @@ def test_every_member_wheel_holds_exactly_its_own_packages(tmp_path):
         )
     for distribution, data_path in MEMBER_DATA_WHEEL_PATHS.items():
         assert data_path in contents[distribution.replace('-', '_')]
+    # Decision 12: a member ships no font file (its faces download, as the engine's do)
+    assert {
+        distribution: font_files(paths=wheel_files)
+        for distribution, wheel_files in contents.items()
+        if distribution != ENGINE_PACKAGE and font_files(paths=wheel_files)
+    } == {}

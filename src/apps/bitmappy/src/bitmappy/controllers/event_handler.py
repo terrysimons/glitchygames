@@ -4,6 +4,14 @@ Manages all controller/joystick input, multi-controller support, visual indicato
 continuous movement, and mode switching. Extracted from BitmapEditorScene to reduce
 class complexity.
 
+Bitmappy uses mapped game controllers only (the owner, 2026-12-07), read on SDL's controller
+layer: their events (``on_controller_*``), and their positions from the frame's snapshot's
+controller layer (``controller_axis``, ``controller_button``), never the joystick layer's axes
+or buttons, whose order, rest and range SDL does not promise (SDL_joystick.h). In the default
+auto mode the engine drops a mapped pad's joystick-layer copy of each event; a joystick with no
+mapping gets no slot (``MultiControllerManager.scan_for_controllers``), so the ``on_joy_*``
+handlers do nothing but log.
+
 Domain-specific operations are provided by composition delegates:
 - CanvasOperations: Canvas painting, erasing, movement, line drawing
 - SliderOperations: Slider navigation and value adjustment
@@ -19,12 +27,12 @@ from typing import TYPE_CHECKING, Any
 import pygame
 
 from bitmappy.constants import (
+    CONTROLLER_TRIGGER_FULLY_PULLED,
     HAT_INPUT_MAGNITUDE_THRESHOLD,
     JOYSTICK_HAT_DOWN,
     JOYSTICK_HAT_LEFT,
     JOYSTICK_HAT_RIGHT,
     JOYSTICK_HAT_UP,
-    JOYSTICK_LEFT_SHOULDER_BUTTON,
 )
 from bitmappy.controllers.canvas_operations import CanvasOperations
 from bitmappy.controllers.film_strip_operations import FilmStripOperations
@@ -34,6 +42,7 @@ from bitmappy.controllers.selection import (
 )
 from bitmappy.controllers.slider_operations import SliderOperations
 from bitmappy.controllers.visual_indicators import VisualIndicators
+from bitmappy.history.commands import ControllerModeCommand, ControllerPositionCommand
 from glitchygames import (
     clock,
     events,
@@ -245,6 +254,76 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         self.film_strip.reinitialize_multi_controller_system(preserved_controller_selections)
 
     # ──────────────────────────────────────────────────────────────────────
+    # Following the connected controllers
+    # ──────────────────────────────────────────────────────────────────────
+
+    def scan_for_controllers(self) -> None:
+        """Follow the engine's mapped controllers, dropping the state of every slot freed."""
+        self.editor.multi_controller_manager.scan_for_controllers(
+            input_devices=self.editor.input_devices,
+            on_slot_freed=self.forget_slot,
+            on_slot_taken=self.set_up_slot,
+        )
+
+    def set_up_slot(self, controller_info: ControllerInfo) -> None:
+        """Set up a slot for the controller that now holds it: the one path for a found pad.
+
+        It gets a fresh, active selection on the first animation's frame 0 and Film Strip mode,
+        so its first press (even one in the frame it was found) acts: A selects that frame, and
+        Start activates the pad and gives it its color. The scan calls this for every controller it
+        gives a slot; the render calls it for a known slot left without a selection (a scene
+        recreated around the manager's controllers). ``forget_slot`` is its counterpart.
+
+        Args:
+            controller_info: The controller and the slot it holds.
+
+        """
+        controller_id = controller_info.controller_id
+        selection = ControllerSelection(
+            controller_id,
+            controller_info.instance_id,
+            frames=self.editor.frames_by_animation,
+        )
+        selection.activate()
+        self.film_strip.place_on_the_first_animation(selection)
+        self.editor.controller_selections[controller_id] = selection
+        self.editor.mode_switcher.register_controller(controller_id, ControllerMode.FILM_STRIP)
+        self.log.debug(
+            'Controller slot %s set up for instance %s (Film Strip)',
+            controller_id,
+            controller_info.instance_id,
+        )
+
+    def forget_slot(self, controller_id: int) -> None:
+        """Drop everything kept for a slot whose controller left, so its next occupant starts fresh.
+
+        A drag in progress ends as a release would (its pixels stay one undo step), and the
+        continuous movements stop; then the slot's mode and trigger history, selection, drag
+        record, indicators and its controller steps in the undo and redo history go. Slots are
+        the lowest free one, so the next occupant is often another pad, which must not inherit
+        a mode, a held trigger, a drag or the departed pad's undo and redo (a redo of its mode
+        change switched the new pad's mode).
+
+        Args:
+            controller_id: The freed slot.
+
+        """
+        self.canvas.handle_controller_drag_end(controller_id)
+        self.canvas.stop_canvas_continuous_movement(controller_id)
+        self.slider.stop_slider_continuous_adjustment(controller_id)
+        self.controller_drags.pop(controller_id, None)
+        self.editor.mode_switcher.unregister_controller(controller_id)
+        self.editor.controller_selections.pop(controller_id, None)
+        self.indicators.forget_slot(controller_id)
+        self.editor.undo_redo_manager.forget_editor_steps(
+            matching=lambda step: (
+                isinstance(step, (ControllerModeCommand, ControllerPositionCommand))
+                and step.controller_id == controller_id
+            )
+        )
+        self.log.debug('Controller slot %s freed: its state is dropped', controller_id)
+
+    # ──────────────────────────────────────────────────────────────────────
     # Core controller event dispatch
     # ──────────────────────────────────────────────────────────────────────
 
@@ -256,7 +335,7 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
 
         """
         # Scan for controllers and update manager
-        self.editor.multi_controller_manager.scan_for_controllers()
+        self.scan_for_controllers()
 
         # Get controller info
         instance_id = event.instance_id
@@ -267,18 +346,13 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
 
         self.log.debug('Controller button down: %s', event.button)
 
-        # Handle controller assignment on first button press
+        # The first press assigns the controller; it keeps the selection set_up_slot made, so
+        # that press acts at once (A selects the frame; Start activates and colors the pad)
         if controller_info.status.value == 'connected':
             # A known, connected controller is always assigned
-            controller_id = required(
+            required(
                 self.editor.multi_controller_manager.assign_controller(instance_id),
                 what=f'the controller id assigned to instance {instance_id}',
-            )
-            # Create controller selection for this controller
-            self.editor.controller_selections[controller_id] = ControllerSelection(
-                controller_id,
-                instance_id,
-                frames=self.editor.frames_by_animation,
             )
 
         # Get controller ID for this instance
@@ -286,13 +360,9 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
         if controller_id is None:
             return
 
-        # Get or create controller selection
+        # A slot that lost its selection (a scene recreated around the manager) is set up again
         if controller_id not in self.editor.controller_selections:
-            self.editor.controller_selections[controller_id] = ControllerSelection(
-                controller_id,
-                instance_id,
-                frames=self.editor.frames_by_animation,
-            )
+            self.set_up_slot(controller_info)
 
         controller_selection = self.editor.controller_selections[controller_id]
 
@@ -334,26 +404,21 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
     # ──────────────────────────────────────────────────────────────────────
 
     def on_joy_button_down_event(self, event: events.JoyButtonEvent) -> None:
-        """Handle joystick button down events (for controllers detected as joysticks).
+        """Ignore a joystick-layer button press: Bitmappy uses mapped game controllers only.
+
+        A mapped pad's presses arrive as controller events; a joystick with no mapping has no
+        slot (the module docstring). (This used to act on raw buttons 0 and 1 as A and B,
+        handing the device's instance id to the film strip as if it were a slot.)
 
         Args:
             event (JoyButtonEvent): The joystick button down event.
 
         """
-        # Map joystick buttons to controller actions
-        # Button 9 is likely LEFT SHOULDER button, not START
-        if event.button == JOYSTICK_LEFT_SHOULDER_BUTTON:
-            # Left shoulder button: Currently unhandled to prevent reset behavior
-            pass
-        elif event.button == 0:  # A button
-            # Use new multi-controller system instead of old single-controller system
-            controller_id = getattr(event, 'instance_id', 0)
-            self.multi_controller_select_current_frame(controller_id)
-        elif event.button == 1:  # B button
-            self.film_strip.controller_cancel()
-        else:
-            # Unknown joystick button - not handled
-            pass
+        self.log.debug(
+            'Joystick %s button %s: not a mapped game controller, ignored',
+            event.instance_id,
+            event.button,
+        )
 
     def on_joy_button_up_event(self, event: events.JoyButtonEvent) -> None:
         """Handle joystick button up events.
@@ -390,28 +455,20 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             )
 
     def on_joy_axis_motion_event(self, event: events.JoyAxisEvent) -> None:
-        """Handle joystick axis motion events - disabled to prevent jittery behavior.
+        """Ignore joystick-layer axis motion: the triggers are read on the controller layer.
+
+        (Axes 4 and 5 used to be taken for the triggers, an order and a rest SDL does not
+        promise on the joystick layer.)
 
         Args:
             event (JoyAxisEvent): The joystick axis motion event.
 
         """
-        # Handle trigger axis motion for mode switching (axes 4 and 5)
-        if event.axis in {4, 5}:  # TRIGGERLEFT and TRIGGERRIGHT
-            self.log.debug(
-                'DEBUG: Trigger axis motion detected: axis=%s, value=%s',
-                event.axis,
-                event.value,
-            )
-            self._handle_trigger_axis_motion(event)
-            return
-
         self.log.debug(
-            'DEBUG: Joystick axis motion (DISABLED): axis=%s, value=%s',
+            'Joystick %s axis %s motion: not a mapped game controller, ignored',
+            event.instance_id,
             event.axis,
-            event.value,
         )
-        # Disabled to prevent jittery behavior
 
     def on_joy_ball_motion_event(self, event: events.JoyBallEvent) -> None:
         """Handle joystick ball motion events - disabled to prevent jittery behavior.
@@ -447,14 +504,14 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
     # Trigger handling
     # ──────────────────────────────────────────────────────────────────────
 
-    def _handle_trigger_axis_motion(self, event: events.HashableEvent) -> None:
+    def _handle_trigger_axis_motion(self, event: events.ControllerAxisEvent) -> None:
         """Handle trigger axis motion for mode switching.
 
         Args:
-            event (pygame.event.Event): The controller/joystick axis motion event.
+            event: The controller-layer trigger motion.
 
         """
-        controller_id = self._get_controller_id_from_event(event)
+        controller_id = self.editor.multi_controller_manager.get_controller_id(event.instance_id)
         if controller_id is None:
             self.log.debug('DEBUG: No controller ID found for event')
             return
@@ -494,142 +551,38 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
                 r2_value,
             )
 
-    def _get_controller_id_from_event(self, event: events.HashableEvent) -> int | None:
-        """Extract the controller ID from a controller or joystick event.
-
-        Args:
-            event: The pygame event.
-
-        Returns:
-            The controller ID, or None if not found.
-
-        """
-        if hasattr(event, 'instance_id') and event.instance_id is not None:
-            instance_id = event.instance_id
-            controller_id = self.editor.multi_controller_manager.get_controller_id(instance_id)
-            self.log.debug(
-                'DEBUG: Controller event - instance_id=%s, controller_id=%s',
-                instance_id,
-                controller_id,
-            )
-            return controller_id
-
-        # Joystick event - use device index directly
-        device_index = event.joy
-        self.log.debug(
-            'DEBUG: Joystick event - using device index %s as controller ID %s',
-            device_index,
-            device_index,
-        )
-        return device_index
-
     def _read_trigger_values(
         self,
-        event: events.HashableEvent,
+        event: events.ControllerAxisEvent,
         controller_id: int,
     ) -> tuple[float, float]:
-        """Read L2 and R2 trigger values from a controller or joystick event.
+        """Read L2 and R2 from the controller layer, the moved one from the event itself.
+
+        SDL's controller layer gives a trigger from 0 (released) to SDL_JOYSTICK_AXIS_MAX
+        (32767, fully pulled; SDL_gamecontroller.h), so one physical pull reads the same on
+        every mapped pad (BUGS.md #67, #248: one input, one value on both layers). The trigger
+        that moved is the event's value; the other is the frame snapshot's controller layer.
+        (This used to read the joystick layer's axes 4 and 5 by the controller's instance id,
+        stretched from -1..1, so a released trigger read 0.5 and stepped the mode.)
 
         Args:
-            event: The pygame event.
-            controller_id: The controller ID.
+            event: The controller-layer trigger motion.
+            controller_id: Bitmappy's slot for the event's device (for the log).
 
         Returns:
-            Tuple of (l2_value, r2_value) normalized to 0.0..1.0 range.
+            Tuple of (l2_value, r2_value), each 0.0 (released) to 1.0 (fully pulled).
 
         """
-        if hasattr(event, 'instance_id'):
-            return self._read_controller_trigger_values(event, controller_id)
-        return self._read_joystick_trigger_values(event, controller_id)
-
-    def _read_controller_trigger_values(
-        self,
-        event: events.HashableEvent,
-        controller_id: int,
-    ) -> tuple[float, float]:
-        """Read trigger values from a controller event.
-
-        Args:
-            event: The pygame controller event.
-            controller_id: The controller ID.
-
-        Returns:
-            Tuple of (l2_value, r2_value) normalized to 0.0..1.0 range.
-
-        """
-        controller_info = self.editor.multi_controller_manager.get_controller_info(
-            event.instance_id,
-        )
-        self.log.debug(
-            'DEBUG: Controller info lookup - instance_id=%s, controller_info=%s',
-            event.instance_id,
-            controller_info,
-        )
-        if not controller_info:
-            self.log.debug('DEBUG: No controller info found for instance_id=%s', event.instance_id)
-            return 0.0, 0.0
-
-        # The frame's input snapshot (glitchygames/input/state.py) holds the joystick-layer
-        # axes by instance id. (This used to open a pygame joystick with the event's instance
-        # id, but pygame's joystick constructor takes a device index, which differs from the
-        # instance id after a reconnect, so it read the wrong device or raised pygame.error.)
         snapshot = current_input()
-        # Convert pygame trigger values (-1.0 to 1.0) to our expected range (0.0 to 1.0)
-        l2_raw = snapshot.axis(device_id=event.instance_id, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT)
-        r2_raw = snapshot.axis(
-            device_id=event.instance_id, axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT
-        )
-        l2_value = (l2_raw + 1.0) / 2.0
-        r2_value = (r2_raw + 1.0) / 2.0
+        positions = {
+            axis: snapshot.controller_axis(device_id=event.instance_id, axis=axis)
+            for axis in (pygame.CONTROLLER_AXIS_TRIGGERLEFT, pygame.CONTROLLER_AXIS_TRIGGERRIGHT)
+        }
+        positions[event.axis] = event.value
+        l2_value = _trigger_fraction(position=positions[pygame.CONTROLLER_AXIS_TRIGGERLEFT])
+        r2_value = _trigger_fraction(position=positions[pygame.CONTROLLER_AXIS_TRIGGERRIGHT])
         self.log.debug(
-            'DEBUG: Controller %s triggers - L2: %.2f, R2: %.2f',
-            controller_id,
-            l2_value,
-            r2_value,
-        )
-        return l2_value, r2_value
-
-    def _read_joystick_trigger_values(
-        self,
-        event: events.HashableEvent,
-        controller_id: int,
-    ) -> tuple[float, float]:
-        """Read trigger values from a joystick event.
-
-        Args:
-            event: The pygame joystick event.
-            controller_id: The controller ID.
-
-        Returns:
-            Tuple of (l2_value, r2_value) normalized to 0.0..1.0 range.
-
-        """
-        self.log.debug(
-            'DEBUG: Processing joystick event for controller %s, joy=%s',
-            controller_id,
-            event.joy,
-        )
-        # The frame's input snapshot (glitchygames/input/state.py), never the device mid-frame.
-        # Only events without an instance id come here (_read_trigger_values), so ``joy`` is
-        # the only id they carry.
-        snapshot = current_input()
-        l2_raw = snapshot.axis(device_id=event.joy, axis=4)  # TRIGGERLEFT
-        r2_raw = snapshot.axis(device_id=event.joy, axis=5)  # TRIGGERRIGHT
-
-        # Convert pygame 2's joystick axis values (-1.0 to 1.0) to 0.0..1.0, as the controller
-        # path does (this used pygame 1's -32768..32767 scale, so every position read about 0.5:
-        # BUGS.md #67)
-        l2_value = max(0.0, min(1.0, (l2_raw + 1.0) / 2.0))
-        r2_value = max(0.0, min(1.0, (r2_raw + 1.0) / 2.0))
-
-        self.log.debug(
-            'DEBUG: Joystick %s raw values - L2: %.2f, R2: %.2f',
-            controller_id,
-            l2_raw,
-            r2_raw,
-        )
-        self.log.debug(
-            'DEBUG: Joystick %s triggers - L2: %.2f, R2: %.2f',
+            'Controller %s triggers - L2: %.2f, R2: %.2f',
             controller_id,
             l2_value,
             r2_value,
@@ -672,24 +625,27 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
     # ──────────────────────────────────────────────────────────────────────
 
     def is_controller_button_held(self, controller_id: int, button: int) -> bool:
-        """Check if a controller button is currently held down.
+        """Check if a controller button is currently held down, on the controller layer.
 
-        Reads the frame's input snapshot (glitchygames/input/state.py) by the controller's
-        instance id. (This used to open a pygame joystick with the controller id, but the
-        controller id is Bitmappy's slot number, not a device index.)
+        Reads the frame's input snapshot's controller layer (glitchygames/input/state.py) by
+        the controller's instance id. (It read the joystick layer's buttons with a
+        CONTROLLER_BUTTON_* id, which names another button on pads whose raw numbering
+        differs; before that it opened a pygame joystick with the slot number.)
 
         Args:
             controller_id: Bitmappy's controller slot.
-            button: The joystick button index.
+            button: A pygame.CONTROLLER_BUTTON_* id.
 
         Returns:
-            bool: True if the condition is met, False otherwise.
+            bool: True when the controller holds the button; False for an unknown slot.
 
         """
         controller_info = self.find_controller_info(controller_id)
         if controller_info is None:
             return False
-        return current_input().button(device_id=controller_info.instance_id, button=button)
+        return current_input().controller_button(
+            device_id=controller_info.instance_id, button=button
+        )
 
     def find_controller_info(self, controller_id: int) -> ControllerInfo | None:
         """Find controller info by controller ID.
@@ -708,3 +664,13 @@ class ControllerEventHandler:  # ruff: ignore[too-many-public-methods]
             if info.controller_id == controller_id:
                 return info
         return None
+
+
+def _trigger_fraction(*, position: int) -> float:
+    """Return a controller-layer trigger position (0..32767) as 0.0 (released)..1.0 (pulled).
+
+    Returns:
+        The fraction, held to 0.0..1.0.
+
+    """
+    return max(0.0, min(1.0, position / CONTROLLER_TRIGGER_FULLY_PULLED))

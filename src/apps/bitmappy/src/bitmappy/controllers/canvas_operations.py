@@ -88,7 +88,12 @@ class CanvasOperations:
         _controller_id: int,
         drag_info: dict[str, Any],
     ) -> list[tuple[int, tuple[int, ...], tuple[int, ...]]]:
-        """Collect pixel changes from a drag operation, merging with pending changes.
+        """Collect a drag operation's pixel changes, in the order they were drawn.
+
+        (A branch here once merged a pending A-press pixel list into the drag and popped the
+        editor's latest undo step for it: nothing ever filled that list, and the pop would have
+        removed an unrelated step without its timeline entry. The owner had it deleted,
+        2026-12-07: bugs/2026-12-07-a-new-pad-redid-the-steps-of-the-pad-that-left.md.)
 
         Args:
             _controller_id: The controller ID (unused, kept for API consistency).
@@ -106,57 +111,6 @@ class CanvasOperations:
             old_color = pixel_info.get('old_color', (0, 0, 0))  # Use stored old color
             x, y = position[0], position[1]
             pixel_changes.append((x, y, old_color, color))  # type: ignore[arg-type] # ty: ignore[invalid-argument-type]
-
-        # Debug: Show undo stack before merging
-        self.handler.log.debug(
-            'DEBUG: Undo stack before merging has %s operations',
-            len(self.handler.editor.undo_redo_manager.undo_stack),
-        )
-        for i, op in enumerate(self.handler.editor.undo_redo_manager.undo_stack):
-            self.handler.log.debug(
-                'DEBUG:   Operation %s: %s - %s',
-                i,
-                op.operation_type,
-                op.description,
-            )
-
-        # Absorb any pending single pixel operation from canvas interface
-        # This merges the initial A button pixel with the drag pixels
-        if self.handler.editor.current_pixel_changes:
-            pending_count = len(self.handler.editor.current_pixel_changes)
-            self.handler.log.debug(
-                'DEBUG: Absorbing %s pending pixel(s) from canvas interface',
-                pending_count,
-            )
-            self.handler.log.debug(
-                'DEBUG: Pending pixels: %s',
-                self.handler.editor.current_pixel_changes,
-            )
-            # Add the pending pixels to the beginning of the controller drag pixels
-            pixel_changes = self.handler.editor.current_pixel_changes + pixel_changes
-            self.handler.log.debug(
-                'DEBUG: Merged pixel_changes now has %s pixels',
-                len(pixel_changes),
-            )
-            # Clear the pending pixels to prevent duplicate undo operation
-            self.handler.editor.current_pixel_changes = []
-
-            # Remove the old single pixel entry from the undo stack
-            # This prevents having two separate undo operations
-            if self.handler.editor.undo_redo_manager.undo_stack:
-                removed_operation = self.handler.editor.undo_redo_manager.undo_stack.pop()
-                self.handler.log.debug(
-                    'DEBUG: Removed single pixel operation from undo stack: %s',
-                    removed_operation.operation_type,
-                )
-                self.handler.log.debug(
-                    'DEBUG: Undo stack after removal has %s operations',
-                    len(self.handler.editor.undo_redo_manager.undo_stack),
-                )
-            else:
-                self.handler.log.debug('DEBUG: No operations in undo stack to remove')
-        else:
-            self.handler.log.debug('DEBUG: No pending pixels to absorb from canvas interface')
 
         return pixel_changes
 

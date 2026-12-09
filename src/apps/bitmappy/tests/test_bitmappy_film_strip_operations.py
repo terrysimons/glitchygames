@@ -18,6 +18,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
     write_sprite_of_colored_animations,
 )
 from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
 
 from bitmappy import onion_skinning
 from bitmappy.animated_canvas import AnimatedCanvasSprite
@@ -26,6 +27,7 @@ from bitmappy.controllers.manager import (
     ControllerStatus,
     MultiControllerManager,
 )
+from bitmappy.controllers.modes import ControllerMode
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmStripWidget
@@ -101,17 +103,22 @@ def spies(mocker) -> SimpleNamespace:
     )
 
 
+# The stand-in pads plugged in: add_controller_info's controllers 0 and 1 (instance id = 10 + id)
+PLUGGED_IN_INSTANCE_IDS = (10, 11)
+
+
 @pytest.fixture
-def editor(tmp_path, spies) -> BitmapEditorScene:
+def editor(tmp_path, spies, mocker) -> BitmapEditorScene:
     """Build a real editor with walk (4 frames), run (2) and jump (6) open.
+
+    It sees stand-in pads for controllers 0 and 1 plugged in, so a scan keeps them.
 
     Returns:
         BitmapEditorScene: The editor.
 
     """
+    editor_sees_stand_in_pads(mocker, instance_ids=PLUGGED_IN_INSTANCE_IDS)
     editor = BitmapEditorScene(options={'size': '2x2'})
-    # A scan just happened, so scans reuse the known controllers instead of enumerating devices
-    editor.multi_controller_manager.last_scan_time = 0.0
     _open(editor, tmp_path, ANIMATION_FRAME_COUNTS)
     for spy in vars(spies).values():
         spy.reset_mock()
@@ -882,8 +889,13 @@ class TestReinitializeMultiControllerSystem:
         assert selection.get_selection() == ('walk', 0)
         assert selection.is_active()
 
-    def test_creates_inactive_selection_for_new_controller(self, handler, editor):
-        """A connected controller without a selection gets a new, inactive one."""
+    def test_sets_up_a_known_controller_left_without_a_selection(self, handler, editor):
+        """A known controller with no selection is set up as a found pad is, mode included.
+
+        ``set_up_slot`` is the one path that sets up a slot: an active selection on the first
+        animation and Film Strip mode, so its presses reach a strategy. (The reinit used to make
+        an inactive selection with no mode, which the render's set-up then skipped.)
+        """
         add_selection(editor=editor, controller_id=0, animation='run', active=False)
         add_controller_info(editor=editor, controller_id=0, status=ControllerStatus.ASSIGNED)
         add_controller_info(editor=editor, controller_id=1, status=ControllerStatus.CONNECTED)
@@ -892,8 +904,35 @@ class TestReinitializeMultiControllerSystem:
 
         new_selection = editor.controller_selections[1]
         assert new_selection.instance_id == 11
-        assert new_selection.is_active() is False
+        assert new_selection.is_active()
+        assert new_selection.get_selection() == ('walk', 0)
+        assert editor.mode_switcher.get_controller_mode(1) is ControllerMode.FILM_STRIP
         assert editor.controller_selections[0].get_selection() == ('run', 0)
+
+    def test_a_pad_swapped_in_during_the_reinit_starts_fresh(self, handler, editor, mocker):
+        """A slot whose pad changed in the reinit's scan is the new pad's, set up fresh.
+
+        The old pad's preserved state (its frame, its mode) stays with the old pad: the new one
+        gets its own selection, Film Strip mode, the first animation's frame 0.
+        """
+        editor_sees_stand_in_pads(mocker, instance_ids=[10])
+        handler.scan_for_controllers()
+        old_selection = editor.controller_selections[0]
+        old_selection.set_selection('jump', 4)
+        editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        # The pad at slot 0 is swapped for another before the film strips are rebuilt
+        editor_sees_stand_in_pads(mocker, instance_ids=[20])
+
+        handler.film_strip.reinitialize_multi_controller_system(
+            preserved_controller_selections={0: ('jump', 4)},
+        )
+
+        new_selection = editor.controller_selections[0]
+        assert new_selection is not old_selection
+        assert new_selection.instance_id == 20
+        assert new_selection.get_selection() == ('walk', 0)
+        assert new_selection.is_active()
+        assert editor.mode_switcher.get_controller_mode(0) is ControllerMode.FILM_STRIP
 
     def test_skips_disconnected_controller(self, handler, editor):
         """A disconnected controller gets no selection."""

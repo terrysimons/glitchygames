@@ -2,7 +2,8 @@
 
 The service is its own project (``services/ai-service``, plans/lucid-circuit.md) and shares no code
 with the engine: this speaks its REST API and knows nothing else about it. A caller uses
-``create_chat_client()`` and the ``ChatClient`` Protocol, the OpenAI-style call they've always made,
+``create_chat_client()`` and the ``ChatClient`` Protocol (``glitchygames.ai.chat_models``, with the
+chat data, free of this module's httpx2), the OpenAI-style call they've always made,
 so another backend (a hosted one, later) would be a second implementation of that Protocol and one
 choice in the factory, with no caller changing.
 
@@ -17,12 +18,12 @@ import logging
 import sys
 from enum import Enum, auto
 from http import HTTPStatus
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 import httpx2
-from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock, process
+from glitchygames.ai.chat_models import ChatClient, ChatCompletion, StreamedPiece
 from glitchygames.ai_link import (
     EXIT_NOT_ENOUGH_MEMORY,
     ServiceLocations,
@@ -31,7 +32,7 @@ from glitchygames.ai_link import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator
 
 LOG = logging.getLogger('glitchygames.ai.local_service')
 
@@ -78,76 +79,6 @@ class LocalAIServiceError(Exception):
 
 class LocalAIServiceNotInstalledError(LocalAIServiceError, ValueError):
     """The service isn't on this machine, so trying again can't help (hence ValueError)."""
-
-
-class ChatMessage(BaseModel):
-    """A choice's message. Fields the service adds beyond these are ignored."""
-
-    model_config = ConfigDict(frozen=True, extra='ignore')
-
-    content: str | None = None
-
-
-class ChatChoice(BaseModel):
-    """One choice of a chat completion."""
-
-    model_config = ConfigDict(frozen=True, extra='ignore')
-
-    message: ChatMessage
-
-
-class StreamedPiece(BaseModel):
-    """One piece of a streamed answer: the answer itself, or the model's reasoning before it."""
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    text: str
-    is_answer: bool
-
-
-class ChatCompletion(BaseModel):
-    """A chat completion."""
-
-    model_config = ConfigDict(frozen=True, extra='ignore')
-
-    choices: tuple[ChatChoice, ...]
-
-
-class ChatResponse(Protocol):
-    """What a caller reads from a completion: ``choices[0].message.content``."""
-
-    @property
-    def choices(self) -> Sequence[Any]:
-        """The completion's choices."""
-        ...
-
-
-class ChatCompletions(Protocol):
-    """The chat completions endpoint."""
-
-    def create(
-        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int | None = None
-    ) -> ChatResponse:
-        """Request a chat completion."""
-        ...
-
-
-class ChatEndpoints(Protocol):
-    """The client's chat namespace."""
-
-    @property
-    def completions(self) -> ChatCompletions:
-        """The chat completions endpoint."""
-        ...
-
-
-class ChatClient(Protocol):
-    """What every AI caller uses, whatever answers it."""
-
-    @property
-    def chat(self) -> ChatEndpoints:
-        """The client's chat namespace."""
-        ...
 
 
 def pieces_of_stream_line(*, line: str) -> list[StreamedPiece]:

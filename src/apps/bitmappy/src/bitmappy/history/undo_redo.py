@@ -556,6 +556,64 @@ class UndoRedoManager:
 
     # -- History management -------------------------------------------------
 
+    def forget_editor_steps(self, *, matching: Callable[[UndoRedoCommand], bool]) -> int:
+        """Drop every step on the editor's stacks (undo and redo) that ``matching`` picks.
+
+        Each dropped step's timeline entry goes with it, so the timelines still name one
+        ``EDITOR_STACK`` entry per editor step, in order: the n-th editor entry of a timeline
+        is the n-th step of its stack. Used when a controller's slot is freed, so a pad that
+        takes the slot never undoes or redoes the departed pad's steps (the owner, 2026-12-07).
+
+        Args:
+            matching: Returns True for a step to drop.
+
+        Returns:
+            int: The number of steps dropped.
+
+        """
+        dropped = self._forget_matching_steps(
+            stack=self.undo_stack, timeline=self.undo_timeline, matching=matching
+        )
+        dropped += self._forget_matching_steps(
+            stack=self.redo_stack, timeline=self.redo_timeline, matching=matching
+        )
+        if not self.redo_stack:
+            self.at_head_of_history = True
+        if dropped:
+            LOG.debug('Forgot %s editor steps', dropped)
+        return dropped
+
+    @staticmethod
+    def _forget_matching_steps(
+        *,
+        stack: list[UndoRedoCommand],
+        timeline: list[Hashable],
+        matching: Callable[[UndoRedoCommand], bool],
+    ) -> int:
+        """Drop a stack's matching steps and their editor entries in its timeline, in place.
+
+        Returns:
+            int: The number of steps dropped.
+
+        """
+        dropped_positions = {position for position, step in enumerate(stack) if matching(step)}
+        if not dropped_positions:
+            return 0
+        kept_timeline: list[Hashable] = []
+        editor_position = 0
+        for entry in timeline:
+            if entry == EDITOR_STACK:
+                is_dropped = editor_position in dropped_positions
+                editor_position += 1
+                if is_dropped:
+                    continue
+            kept_timeline.append(entry)
+        timeline[:] = kept_timeline
+        stack[:] = [
+            step for position, step in enumerate(stack) if position not in dropped_positions
+        ]
+        return len(dropped_positions)
+
     def clear_history(self) -> None:
         """Clear all undo/redo history: the global stacks and every frame's stacks.
 

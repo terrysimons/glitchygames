@@ -47,7 +47,7 @@ from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts import loader as loader_module
-from glitchygames.fonts.catalog import FontEntry, download_url, engine_catalog
+from glitchygames.fonts.catalog import CORE_FACE_IDS, FontEntry, download_url, engine_catalog
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import (
@@ -82,6 +82,7 @@ from glitchygames.scenes import SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
 from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
+from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
@@ -962,12 +963,16 @@ class TestTheEngineDownloadsTheGamesFace:
         ],
         ids=['the-download-fails', 'downloads-refused'],
     )
-    @pytest.mark.usefixtures('empty_font_cache')
     @pytest.mark.expected_log('WARNING', 'game.fonts', TINY5_ID, count=1)
     def test_without_tiny5_the_fallback_policy_draws_press_start_2p(
-        self, pinned_tiny5, mocker, tmp_path, case
+        self, empty_font_cache, pinned_tiny5, mocker, tmp_path, case
     ):
-        """--missing-fonts fallback: the pixel role's core face draws the game's text."""
+        """--missing-fonts fallback: the pixel role's core face draws the game's text.
+
+        Press Start 2P downloads on demand like Tiny5 (only Vera ships): here an earlier launch
+        left it in the cache.
+        """
+        store_filled_engine_faces(root=empty_font_cache, font_ids=(PRESS_START_ID,))
         hosts = _hosts_serving(content=pinned_tiny5 if case.served else None, mocker=mocker)
 
         supervisor = _start_the_title_screen(
@@ -978,7 +983,7 @@ class TestTheEngineDownloadsTheGamesFace:
 
         assert hosts.requested == ([_tiny5_url()] if case.asked else [])
         assert not (tmp_path / 'font-cache' / 'fonts' / TINY5_ID).exists()
-        # The file drawn is Press Start 2P's (the bundled copy, or the loader's cached copy of it)
+        # The file drawn is Press Start 2P's cached copy
         assert supervisor.title_font_file is not None
         press_start = required(engine_catalog().entry(font_id=PRESS_START_ID), what='the face')
         assert hashlib.sha256(supervisor.title_font_file.read_bytes()).hexdigest() == (
@@ -1020,8 +1025,11 @@ class TestTheFontCacheFill:
     @pytest.mark.parametrize(
         'game', [TitleScene, BraveAdventurerScene, PapyrusBraveAdventurerScene]
     )
-    @pytest.mark.usefixtures('empty_font_cache')
-    def test_the_fill_fetches_tiny5_into_the_cache(self, pinned_tiny5, game, capsys):
+    def test_the_fill_fetches_tiny5_into_the_cache(
+        self, empty_font_cache, pinned_tiny5, game, capsys
+    ):
+        # The core faces an earlier fill downloaded (their hosts are not these doubles)
+        store_filled_engine_faces(root=empty_font_cache, font_ids=CORE_FACE_IDS)
         hosts = FontHosts()
         hosts.serve_jsdelivr(url=_tiny5_url(), content=pinned_tiny5)
 

@@ -87,6 +87,35 @@ SCRIPT_RANGES: Mapping[str, tuple[tuple[int, int], ...]] = MappingProxyType({
     'Thai': ((0x0E00, 0x0E7F),),
 })
 
+# ISO 15924 code to the script's name in plain words, as the download prompt names what a face
+# covers (decision 16): every code SCRIPT_CHARACTERS knows has one, listed in its order
+SCRIPT_NAMES: Mapping[str, str] = MappingProxyType({
+    'Latn': 'Latin',
+    'Grek': 'Greek',
+    'Cyrl': 'Cyrillic',
+    'Arab': 'Arabic',
+    'Hebr': 'Hebrew',
+    'Deva': 'Devanagari',
+    'Thai': 'Thai',
+})
+
+
+def scripts_in_plain_words(*, scripts: Iterable[str]) -> str:
+    """Name the scripts a face covers as a player reads them (decision 16).
+
+    Args:
+        scripts: ISO 15924 codes; a code ``SCRIPT_NAMES`` lacks is named by its code.
+
+    Returns:
+        For example ``'Latin letters'`` or ``'Latin, Greek and Cyrillic letters'``.
+    """
+    known = [name for code, name in SCRIPT_NAMES.items() if code in set(scripts)]
+    names = [*known, *sorted(set(scripts) - set(SCRIPT_NAMES))]
+    if len(names) <= 1:
+        return f'{"".join(names)} letters'
+    return f'{", ".join(names[:-1])} and {names[-1]} letters'
+
+
 # Scripts whose glyphs must be shaped (joined, reordered or stacked) before drawing.
 SHAPED_SCRIPTS: frozenset[str] = frozenset({'Arab', 'Deva', 'Thai'})
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -16,6 +17,7 @@ import pytest
 
 from glitchygames.audio import disk_cache
 from glitchygames.audio.disk_cache import DiskSoundCache
+from glitchygames.browser_platform import BROWSER_PLATFORM
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -337,7 +339,7 @@ def test_in_the_browser_a_write_lock_takes_no_lock_and_needs_no_filelock(
 
     The browser bundle does not install filelock, so an import of it there stops the page.
     """
-    mocker.patch.object(disk_cache, 'sys', mocker.Mock(platform=disk_cache.BROWSER_PLATFORM))
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     file_lock = mocker.patch('filelock.FileLock')
     cache = make_cache(tmp_path)
 
@@ -350,7 +352,7 @@ def test_in_the_browser_a_write_lock_takes_no_lock_and_needs_no_filelock(
 
 def test_a_sound_written_in_the_browser_reads_back(tmp_path: Path, mocker: MockerFixture) -> None:
     """Locking nothing changes nothing else: the write under it reads back exactly."""
-    mocker.patch.object(disk_cache, 'sys', mocker.Mock(platform=disk_cache.BROWSER_PLATFORM))
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     cache = make_cache(tmp_path)
     written = samples()
 

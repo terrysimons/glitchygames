@@ -1,5 +1,7 @@
 """Tests for the sound cache: modes, compile counts, memory limit, eviction and recompiles."""
 
+import sys
+
 import numpy as np
 import pygame
 import pytest
@@ -8,6 +10,7 @@ from glitchygames.audio.disk_cache import DiskSoundCache
 from glitchygames.audio.instrument import Instrument
 from glitchygames.audio.library import CacheMode, CacheStatistics
 from glitchygames.audio.pitch import Tuning
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from tests.audio.library_support import (
     FIXTURE_SOUNDS,
     PULSE_CHORD_INSTRUMENT,
@@ -1031,9 +1034,7 @@ def test_without_a_cache_root_engine_sounds_compile_in_memory_only(monkeypatch):
 
 def test_the_browser_builds_and_uses_the_engine_cache(mocker, tmp_path):
     """In the browser the engine folder is built and used by the same code (disk_cache rule 7)."""
-    from glitchygames.audio import disk_cache
-
-    mocker.patch.object(disk_cache.sys, 'platform', disk_cache.BROWSER_PLATFORM)
+    mocker.patch.object(sys, 'platform', BROWSER_PLATFORM)
     _new_process()
 
     sound = _engine_sound(_engine_audio(tmp_path))

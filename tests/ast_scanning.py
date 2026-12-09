@@ -10,6 +10,15 @@ none. ``writing_calls`` finds every call that writes a file in place (``write_te
 ``write_bytes``, a writing ``open``), for the guards that durable files are written whole
 (tests/test_ledger_write_source_guard.py).
 
+``import_closure`` follows what loads with a module, read from source without importing any of
+it (``module_level_imports``: the approach of the font loader's import invariant,
+tests/fonts/test_font_loader.py on feature/mascot-demo, widened by two rules: a relative import
+is resolved against its package, and a module's own ``__getattr__`` (PEP 562, a lazy attribute)
+loads with it, since ``from package import Name`` at a module's top runs it at once).
+``thread_and_process_starts`` lists every call that starts a thread or a process
+(``STARTERS_BY_RECEIVER``, ``STARTERS_BY_BARE_NAME``) by the function that makes it. The browser
+guards (tests/test_build_browser_bundle.py) use both.
+
 It imports no ``scripts.*`` (Part 3, Stage D, Task D9): what reads the workspace (the files the
 source guards scan, the members' packages) is in tests/workspace_sources.py.
 """
@@ -17,11 +26,14 @@ source guards scan, the members' packages) is in tests/workspace_sources.py.
 from __future__ import annotations
 
 import ast
+import importlib.machinery
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, Self
+from typing import TYPE_CHECKING, Final, NamedTuple, Self
+
+from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
@@ -295,8 +307,9 @@ def imported_module_names(
     package = module if is_package else module.rpartition('.')[0]
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.level > 0:
-            base = package.split('.')[: len(package.split('.')) - (node.level - 1)]
-            resolved = '.'.join([*base, *([node.module] if node.module else [])])
+            resolved = resolved_module(node=node, package=package)
+            if resolved is None:
+                continue
             named.add(resolved)
             named.update(f'{resolved}.{alias.name}' for alias in node.names)
     followed_parents = {
@@ -457,3 +470,320 @@ def untranslated_text_calls(*, source: str) -> list[tuple[str, int]]:
             if isinstance(call, ast.Call) and _skips_line_end_translation(call=call)
         )
     return found
+
+
+# A call ``receiver.name(...)`` starts a thread or a process when its receiver's last name is a
+# key here and its name is in the key's set: threading, the standard library's process and pool
+# starters, asyncio's thread and subprocess helpers, and glitchygames.process, the engine's one
+# launcher (``process.run_command``)
+STARTERS_BY_RECEIVER: Final[dict[str, frozenset[str]]] = {
+    'threading': frozenset({'Thread', 'Timer'}),
+    '_thread': frozenset({'start_new_thread', 'start_new'}),
+    'multiprocessing': frozenset({'Process', 'Pool'}),
+    'futures': frozenset({'ThreadPoolExecutor', 'ProcessPoolExecutor'}),
+    'subprocess': frozenset({
+        'Popen',
+        'run',
+        'call',
+        'check_call',
+        'check_output',
+        'getoutput',
+        'getstatusoutput',
+    }),
+    'os': frozenset({'fork', 'forkpty', 'system', 'popen', 'posix_spawn', 'posix_spawnp'}),
+    'asyncio': frozenset({'to_thread', 'create_subprocess_exec', 'create_subprocess_shell'}),
+    'process': frozenset({'run_command', 'start_command'}),
+}
+# os's spawn* and exec* families, matched by prefix on an ``os.`` call
+OS_STARTER_PREFIXES: Final[tuple[str, ...]] = ('spawn', 'exec')
+# A bare call of one of these names (imported by name) starts one
+STARTERS_BY_BARE_NAME: Final[frozenset[str]] = frozenset({
+    'Thread',
+    'Popen',
+    'ThreadPoolExecutor',
+    'ProcessPoolExecutor',
+    'start_new_thread',
+    'run_command',
+    'start_command',
+})
+# A call of this name starts a thread whatever its receiver (an event loop's executor)
+STARTERS_ON_ANY_RECEIVER: Final[frozenset[str]] = frozenset({'run_in_executor'})
+# The function name a module-level call is listed under
+MODULE_LEVEL: Final[str] = '<module>'
+
+
+class ReachedModule(BaseModel):
+    """A module the closure reached: its source file and the module that first imported it."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    name: str
+    file: Path
+    # None for an entry point
+    importer: str | None
+    # Every module it imports as it loads (``module_level_imports``), relative ones resolved
+    imports: tuple[str, ...]
+
+
+class StartSite(BaseModel):
+    """A call that starts a thread or a process, by the module and function that make it."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    module: str
+    # The dotted path of classes and functions around the call (``MODULE_LEVEL`` at the top)
+    function: str
+    line: int
+    call: str
+
+    @property
+    def key(self) -> str:
+        """The site's name in an audit: ``module:function``."""
+        return f'{self.module}:{self.function}'
+
+
+def is_type_checking_test(*, test: ast.expr) -> bool:
+    """Say whether an ``if`` test is ``TYPE_CHECKING`` or ``typing.TYPE_CHECKING``.
+
+    Returns:
+        bool: True when the block under it never runs.
+    """
+    return (isinstance(test, ast.Name) and test.id == 'TYPE_CHECKING') or (
+        isinstance(test, ast.Attribute) and test.attr == 'TYPE_CHECKING'
+    )
+
+
+def resolved_module(*, node: ast.ImportFrom, package: str) -> str | None:
+    """Return the module a ``from ... import`` names, a relative one resolved against ``package``.
+
+    Returns:
+        The dotted name, or None for a relative import with no package to resolve it against
+        (or one reaching above the top package).
+    """
+    if node.level == 0:
+        return node.module
+    if not package:
+        return None
+    parts = package.split('.')
+    if node.level - 1 >= len(parts):
+        return None
+    base = parts[: len(parts) - (node.level - 1)]
+    return '.'.join([*base, node.module] if node.module else base)
+
+
+def module_level_imports(*, node: ast.AST, package: str = '') -> list[str]:
+    """List the modules a module imports as it loads.
+
+    Everything runs but function bodies and ``if TYPE_CHECKING:`` blocks (class bodies, ``with``,
+    ``try``, ``match`` and loops are walked), except a module-level ``def __getattr__`` (PEP 562),
+    whose imports run the moment ``from module import Name`` asks it for a name, so they count.
+    Two limits of that rule: every module-level ``__getattr__`` is followed whether or not any
+    importer asks it for a lazy name (more is read than loads: the safe direction), and only its
+    ``import`` statements are, never a string import inside it (``importlib.import_module(...)``,
+    ``__import__``), which this reads nowhere.
+
+    ``import a.b.c`` lists ``a.b.c``; ``from a.b import c`` lists ``a.b`` and ``a.b.c`` (``c`` may
+    be a module). Parent packages are not listed: the caller adds each prefix, since importing
+    ``a.b.c`` runs every parent's ``__init__``. A relative import is resolved against
+    ``package`` (the module's own package: itself for an ``__init__``); with none it is skipped.
+
+    Returns:
+        list[str]: The dotted names.
+    """
+    names: list[str] = []
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, ast.Lambda):
+            continue
+        if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef):
+            if isinstance(node, ast.Module) and child.name == '__getattr__':
+                names.extend(
+                    imported
+                    for statement in child.body
+                    for inner in ast.walk(statement)
+                    if isinstance(inner, ast.Import | ast.ImportFrom)
+                    for imported in module_level_imports(
+                        node=ast.Module(body=[inner], type_ignores=[]), package=package
+                    )
+                )
+            continue
+        if isinstance(child, ast.If) and is_type_checking_test(test=child.test):
+            for orelse_node in child.orelse:
+                names.extend(
+                    module_level_imports(
+                        node=ast.Module(body=[orelse_node], type_ignores=[]), package=package
+                    )
+                )
+            continue
+        if isinstance(child, ast.Import):
+            names.extend(alias.name for alias in child.names)
+        elif isinstance(child, ast.ImportFrom):
+            module = resolved_module(node=child, package=package)
+            if module is not None:
+                names.append(module)
+                names.extend(f'{module}.{alias.name}' for alias in child.names)
+        else:
+            names.extend(module_level_imports(node=child, package=package))
+    return names
+
+
+def module_source(
+    *, module_name: str, search_locations: Sequence[str] | None = None
+) -> tuple[Path, bool] | None:
+    """Find a module's source file the way the import system would, without importing anything.
+
+    Args:
+        module_name: The dotted name.
+        search_locations: Where its top package is looked for; None is ``sys.path``.
+
+    Returns:
+        The source file and whether the module is a package (its ``__init__.py``), or None when
+        no Python source of that name is found (a name imported from a module, a builtin, an
+        extension).
+    """
+    parts = module_name.split('.')
+    specification = importlib.machinery.PathFinder.find_spec(
+        parts[0], None if search_locations is None else list(search_locations)
+    )
+    for length in range(2, len(parts) + 1):
+        if specification is None or specification.submodule_search_locations is None:
+            return None
+        specification = importlib.machinery.PathFinder.find_spec(
+            '.'.join(parts[:length]), list(specification.submodule_search_locations)
+        )
+    if specification is None or specification.origin is None:
+        return None
+    origin = Path(specification.origin)
+    if origin.suffix != '.py':
+        return None
+    return origin, specification.submodule_search_locations is not None
+
+
+def import_closure(
+    *,
+    entry_points: Iterable[str],
+    followed_packages: frozenset[str],
+    search_locations: Sequence[str] | None = None,
+) -> dict[str, ReachedModule]:
+    """Follow what loads with each entry point, through every module of the followed packages.
+
+    Each entry point's parent packages are read too, as Python runs every parent's
+    ``__init__`` before the module itself (their importer is the entry point). A module outside
+    ``followed_packages`` is listed among its importer's ``imports`` but not followed (the
+    standard library, third-party packages).
+
+    Args:
+        entry_points: The modules to start from.
+        followed_packages: The top-level packages whose modules are read and followed.
+        search_locations: Where top packages are looked for; None is ``sys.path``.
+
+    Returns:
+        Every reached module with a Python source, by name.
+    """
+    reached: dict[str, ReachedModule] = {}
+    pending: list[tuple[str, str | None]] = []
+    for entry_point in entry_points:
+        pending.append((entry_point, None))
+        pending.extend(
+            (parent, entry_point) for parent in sorted(parent_modules(module=entry_point))
+        )
+    looked_up: set[str] = set()
+    while pending:
+        module_name, importer = pending.pop(0)
+        if module_name in looked_up:
+            continue
+        looked_up.add(module_name)
+        found = module_source(module_name=module_name, search_locations=search_locations)
+        if found is None:
+            continue
+        file, is_package = found
+        package = module_name if is_package else module_name.rpartition('.')[0]
+        imports = tuple(
+            module_level_imports(node=ast.parse(file.read_text(encoding='utf-8')), package=package)
+        )
+        reached[module_name] = ReachedModule(
+            name=module_name, file=file, importer=importer, imports=imports
+        )
+        for imported in imports:
+            if imported.partition('.')[0] in followed_packages:
+                pending.extend(
+                    (name, module_name)
+                    for name in sorted(parent_modules(module=imported) | {imported})
+                )
+    return reached
+
+
+def import_chain(*, closure: dict[str, ReachedModule], module_name: str) -> list[str]:
+    """Return how the closure reached a module: from its entry point down to the module.
+
+    Returns:
+        The module names, the entry point first.
+    """
+    chain = [module_name]
+    importer = closure[module_name].importer
+    while importer is not None:
+        chain.append(importer)
+        importer = closure[importer].importer
+    return chain[::-1]
+
+
+def _receiver_name(*, node: ast.expr) -> str | None:
+    """Return the last name of a call's receiver (``process`` for ``glitchygames.process``).
+
+    Returns:
+        The name, or None for a receiver that is not a name or an attribute.
+    """
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return None
+
+
+def starts_a_thread_or_process(*, call: ast.Call) -> str | None:
+    """Say whether a call starts a thread or a process, by the rules above.
+
+    Returns:
+        The call as written (``threading.Thread``), or None for any other call.
+    """
+    function = call.func
+    if isinstance(function, ast.Name):
+        return function.id if function.id in STARTERS_BY_BARE_NAME else None
+    if not isinstance(function, ast.Attribute):
+        return None
+    receiver = _receiver_name(node=function.value)
+    starts = (
+        function.attr in STARTERS_ON_ANY_RECEIVER
+        or (receiver is not None and function.attr in STARTERS_BY_RECEIVER.get(receiver, ()))
+        or (receiver == 'os' and function.attr.startswith(OS_STARTER_PREFIXES))
+    )
+    return f'{receiver}.{function.attr}' if starts else None
+
+
+def thread_and_process_starts(*, module_name: str, source: str) -> list[StartSite]:
+    """List every call in a module's source that starts a thread or a process.
+
+    Returns:
+        The sites, in source order.
+    """
+    sites: list[StartSite] = []
+
+    def visit(node: ast.AST, scope: tuple[str, ...]) -> None:
+        for child in ast.iter_child_nodes(node):
+            inner_scope = scope
+            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+                inner_scope = (*scope, child.name)
+            elif isinstance(child, ast.Call):
+                written = starts_a_thread_or_process(call=child)
+                if written is not None:
+                    sites.append(
+                        StartSite(
+                            module=module_name,
+                            function='.'.join(scope) or MODULE_LEVEL,
+                            line=child.lineno,
+                            call=written,
+                        )
+                    )
+            visit(child, inner_scope)
+
+    visit(ast.parse(source), ())
+    return sites

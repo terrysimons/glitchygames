@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from bitmappy.scroll_arrow import ScrollArrowSprite
     from bitmappy.slider_manager import SliderManager
     from glitchygames.events import DropFileEvent, HashableEvent
+    from glitchygames.input.input_devices import InputDevices
     from glitchygames.sprites import AnimatedSprite
     from glitchygames.sprites.frame import SpriteFrame
     from glitchygames.ui import ColorWellSprite, SliderSprite, TabControlSprite
@@ -53,6 +54,10 @@ class CanvasEditorServices(Protocol):
 
     def start_new_undo_history(self) -> None:
         """Forget the undo/redo history (the canvas got another sprite)."""
+        ...
+
+    def remember_content_as_saved(self) -> None:
+        """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
         ...
 
     def convert_png_to_bitmappy(self, file_path: str) -> str | None:
@@ -96,12 +101,16 @@ class EditorContext(CanvasEditorServices, Protocol):
         """The color sliders' manager (the film strip sprite samples a color through it)."""
         ...
 
+    @property
+    def input_devices(self) -> InputDevices:
+        """The devices the game sees (``Scene.input_devices``): the controllers come from these."""
+        ...
+
     # ── State collections ────────────────────────────────────────────────
 
     controller_selections: dict[int, ControllerSelection]
     film_strips: dict[str, FilmStripWidget]
     film_strip_sprites: dict[str, FilmStripSprite]
-    current_pixel_changes: list[Any]
     current_pixel_changes_dict: dict[Any, Any]
 
     # ── Canvas & sprites ─────────────────────────────────────────────────
@@ -162,7 +171,6 @@ class EditorContext(CanvasEditorServices, Protocol):
 
     options: dict[str, Any]
     name: Any  # Class attribute NAME on Scene, type varies
-    confirmation_dialog: Any  # Confirmation dialog or None
     next_scene: Any  # Scene to switch to at the end of the frame (Scene | None)
 
     @property
@@ -290,8 +298,13 @@ class AICanvas(Protocol):
         """The animation the canvas shows ('' when none)."""
         ...
 
-    def on_load_file_event(self, event: HashableEvent | str) -> None:
-        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+    def on_load_file_event(
+        self, event: HashableEvent | str, *, counts_as_saved: bool = True
+    ) -> None:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas.
+
+        ``counts_as_saved`` is False for a sprite that is no file of the user's (an AI answer).
+        """
         ...
 
     def request_redraw(self) -> None:

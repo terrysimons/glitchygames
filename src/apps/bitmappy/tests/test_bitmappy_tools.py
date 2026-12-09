@@ -21,7 +21,7 @@ from bitmappy.sprite_inspection import (
     _pixels_have_alpha,
     _sprite_has_per_pixel_alpha,
 )
-from glitchygames.ai.local_service import ChatChoice, ChatMessage
+from glitchygames.ai.chat_models import ChatChoice, ChatMessage
 from glitchygames.sprites import BitmappySprite
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 

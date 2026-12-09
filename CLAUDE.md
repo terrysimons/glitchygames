@@ -84,7 +84,7 @@ uv run bitmappy              # dt-demo, joystick-demo, mascot-demo, sound-board-
 uv run glitchygames --help   # every recording/replay/measurement tool, with its options
 uv run paddleslap --record-trace run.jsonl.gz
 uv run paddleslap --replay-trace run.jsonl.gz --headless
-uv run glitchygames verify   # every game's goldens and bundled demos, headless
+uv run glitchygames verify   # every golden and bundled demo, headless (after nox -s font-cache)
 ```
 
 Every tool is described once in `src/glitchygames/replay/tools/registry.py` (`TOOLS`) and is both

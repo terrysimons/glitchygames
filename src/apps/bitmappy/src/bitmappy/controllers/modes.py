@@ -213,6 +213,11 @@ class TriggerDetector:
 
         return crossed_threshold
 
+    def forget_controller(self, controller_id: int) -> None:
+        """Drop a slot's trigger history, so its next occupant starts released and undebounced."""
+        self.last_trigger_states.pop(controller_id, None)
+        self.last_trigger_times.pop(controller_id, None)
+
     def get_trigger_state(self, controller_id: int, trigger_type: str) -> float:
         """Get current trigger state for a controller.
 
@@ -292,9 +297,10 @@ class ModeSwitcher:
         self.controller_modes[controller_id] = ControllerModeState(controller_id, initial_mode)
 
     def unregister_controller(self, controller_id: int) -> None:
-        """Unregister a controller."""
+        """Unregister a controller: its mode state and its trigger history."""
         if controller_id in self.controller_modes:
             del self.controller_modes[controller_id]
+        self.trigger_detector.forget_controller(controller_id)
 
     def get_controller_mode(self, controller_id: int) -> ControllerMode | None:
         """Get current mode for a controller.

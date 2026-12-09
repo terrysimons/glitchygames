@@ -1,9 +1,9 @@
 """Tests for glitchygames/fonts/fallback.py: which face draws a face that is unavailable.
 
-The core faces are still bundled today (Task 16 makes them download-on-demand), so these tests
-build the catalogs the chain will meet then: the engine catalog with every face but Vera made
-remote-only (its bundled source dropped), a face "cached" only when a test stores its bytes in
-the font cache. A stand-in game's catalog holds the fixture script faces the same way.
+Only Vera ships (decision 12, Task 16): the engine's core faces download on demand. These tests
+use the engine catalog as it is, with a font cache of their own: a core face is "cached" only
+when a test stores its bytes there, taken from the folder ``font-cache-fill`` filled (decision
+14). A stand-in game's catalog holds the fixture script faces, made remote-only the same way.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import pytest
 from glitchygames.engine_context import EngineContext
 from glitchygames.fonts import resolver
 from glitchygames.fonts.catalog import (
+    CORE_FACE_IDS,
     ENGINE_CATALOG_PATH,
     BundledSource,
     FontCatalog,
@@ -44,7 +45,9 @@ from glitchygames.fonts.font_cache import (
     CorruptBundledFontError,
     store_fetched,
 )
-from glitchygames.fonts.resolver import PYGAME_DEFAULT_FACE_ID, FontRecord
+from glitchygames.fonts.font_manager import bundled_font_path
+from glitchygames.fonts.resolver import PYGAME_DEFAULT_FACE_ID, FontRecord, missing_fonts
+from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera, fixture_catalog
 
 if TYPE_CHECKING:
@@ -73,7 +76,7 @@ def is_vera(*, path: Path) -> bool:
 
 
 def _remote_only(*, entry: FontEntry) -> FontEntry:
-    """Drop an entry's bundled sources, as Task 16 will (a Fontsource source when none is left).
+    """Drop an entry's bundled sources, as Task 16 did the core's (a placeholder if none is left).
 
     Returns:
         FontEntry: The same face, downloadable only.
@@ -154,7 +157,7 @@ def _bundled_bytes(*, catalog: FontCatalog, entry: FontEntry) -> bytes:
 
 
 class Catalogs:
-    """The engine's and the stand-in game's catalogs as Task 16 leaves them, and the font cache."""
+    """The engine's and the stand-in game's catalogs, and a font cache of the test's own."""
 
     def __init__(self, *, mocker: MockerFixture, cache_root: Path) -> None:
         """Make the catalogs and answer them in place of the real ones."""
@@ -196,19 +199,19 @@ class Catalogs:
     def cache_engine_face(self, *, font_id: str) -> Path:
         """Store an engine face's real bytes in the font cache, as a download would.
 
+        The bytes come from the filled font cache (a core face) or are Vera's (a fixture entry
+        pinned to them, such as the stand-in Unifont).
+
         Returns:
             Path: The cached file.
         """
+        if self.real_engine.entry(font_id=font_id) is not None:
+            (stored,) = store_filled_engine_faces(root=self.cache_root, font_ids=(font_id,))
+            return stored
         entry = self.engine.entry(font_id=font_id)
         assert entry is not None
-        original = self.real_engine.entry(font_id=font_id)
-        content = (
-            VERA_FILE.read_bytes()
-            if original is None
-            else _bundled_bytes(catalog=self.real_engine, entry=original)
-        )
         return store_fetched(
-            root=self.cache_root, entry=entry, file=entry.files[0], content=content
+            root=self.cache_root, entry=entry, file=entry.files[0], content=VERA_FILE.read_bytes()
         )
 
     def cache_game_face(self, *, font_id: str) -> Path:
@@ -243,7 +246,7 @@ def cache_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.fixture
 def catalogs(mocker: MockerFixture, cache_root: Path) -> Catalogs:
-    """The Task 16 catalogs, with nothing cached yet.
+    """The catalogs, with nothing cached yet.
 
     Returns:
         Catalogs: The catalogs and the cache.
@@ -372,7 +375,7 @@ def test_a_core_face_whose_license_artifact_is_missing_falls_through_like_a_miss
 @pytest.mark.usefixtures('fresh_context')
 @pytest.mark.expected_log('WARNING', 'game.fonts', "'standin-pixel' is unavailable", count=1)
 def test_a_core_face_whose_bundled_file_is_absent_falls_through_to_vera(catalogs: Catalogs):
-    """Today's shape: the core face is bundled, but its file is not on disk."""
+    """A core face given a bundled source whose file is not on disk falls through to Vera."""
     press_start = _engine_entry(font_id='press-start-2p-regular')
     absent = press_start.files[0].model_copy(
         update={'sources': (BundledSource(kind='bundled', path='core/absent/Absent.ttf'),)}
@@ -631,3 +634,31 @@ def test_a_recorded_face_whose_file_is_damaged_names_vera(mocker: MockerFixture)
     record = recorded_font(font_id='verabd', game_package=None)
 
     assert record.fallback_id == VERA_FONT_ID
+
+
+@pytest.mark.parametrize(
+    'font_id',
+    [
+        pytest.param(
+            font_id,
+            marks=pytest.mark.expected_log(
+                'WARNING', 'game.fonts', f"'{font_id}' is unavailable", count=1
+            ),
+            id=font_id,
+        )
+        for font_id in CORE_FACE_IDS
+    ],
+)
+@pytest.mark.usefixtures('fresh_context', 'cache_root')
+def test_with_an_empty_cache_a_core_face_is_missing_and_draws_with_vera(font_id: str):
+    """Decision 12: before any download a core face is planned for fetching and draws with Vera.
+
+    Nothing but Vera ships, so with an empty cache the real engine catalog's core face is listed
+    by ``missing_fonts`` and its name resolves, through the chain, to Vera.
+    """
+    planned = missing_fonts(font_ids=[font_id], game_package=None)
+    drawn = bundled_font_path(font_name=font_id)
+
+    assert [request.entry.id for request in planned] == [font_id]
+    assert drawn is not None
+    assert is_vera(path=drawn)

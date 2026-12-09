@@ -213,16 +213,10 @@ class FrameOperationManager:
         """Submit collected pixel changes if they're ready (single click or drag ended)."""
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
-        # The editor builds both collections empty before anything paints (EditorSetup's
-        # init_undo_redo_system), so they are read plainly
-        pixel_changes_list = []
-        if self.editor.current_pixel_changes_dict:
-            # Convert dict values to list format
-            pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
-            # Clear the dict after conversion
-            self.editor.current_pixel_changes_dict.clear()
-        elif self.editor.current_pixel_changes:
-            pixel_changes_list = self.editor.current_pixel_changes
+        # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
+        # fills it. The editor builds it empty before anything paints, so it is read plainly
+        pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
+        self.editor.current_pixel_changes_dict.clear()
 
         if pixel_changes_list:
             # The changes are the canvas frame's own: every canvas shows an animation and frame
@@ -239,18 +233,9 @@ class FrameOperationManager:
                 canvas.current_frame,
             )
 
-            # Clear both collections after submission
-            self.editor.current_pixel_changes = []
-            self.editor.current_pixel_changes_dict.clear()
-
     def check_single_click_timer(self) -> None:
         """Check if we should submit a single click based on timer."""
-        # Check dict first (new optimized path), then fallback to list
-        pixel_count = 0
-        if self.editor.current_pixel_changes_dict:
-            pixel_count = len(self.editor.current_pixel_changes_dict)
-        elif self.editor.current_pixel_changes:
-            pixel_count = len(self.editor.current_pixel_changes)
+        pixel_count = len(self.editor.current_pixel_changes_dict)
 
         # When the first pixel changed (frame clock), or None; compared with 'is not None'
         # because the frame clock reads 0.0 until the first frame closes

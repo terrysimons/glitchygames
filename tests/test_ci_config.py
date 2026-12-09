@@ -13,7 +13,7 @@ import shutil
 import socket
 import sys
 import tomllib
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -26,6 +26,10 @@ from glitchygames.process import OutputCapture, run_command
 from tests.ansible_inventory import raspberry_pi_hosts
 from tests.filled_font_cache_folder import FILLED_FONT_CACHE_FOLDER_VARIABLE
 from tests.ledger_repositories import environment_without_git_variables, git
+from tests.repository_sprite_files import (
+    REPOSITORY_ACTUAL_SPRITE_FILES,
+    repository_sprite_file_id,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -3337,6 +3341,34 @@ def test_taplo_leaves_the_worktrees_nested_in_this_checkout_alone():
     configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
 
     assert '.claude/**' in configuration['exclude']
+
+
+SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
+
+
+def test_taplo_leaves_the_files_the_engine_writes_alone():
+    """Every actual sprite file and the sound render fixture match a taplo exclude pattern.
+
+    The engine is their one writer and tests require its exact bytes; ``taplo format`` stripped
+    the blank line from 150 sprite files and expanded the render fixture (bugs/2026-12-08-taplo-
+    format-rewrites-engine-written-files.md). A new sprite file outside the covered paths fails
+    here, not 212 tests later.
+    """
+    configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
+    patterns = configuration['exclude']
+    engine_written_files = [
+        repository_sprite_file_id(sprite_file) for sprite_file in REPOSITORY_ACTUAL_SPRITE_FILES
+    ]
+    engine_written_files.append(SOUND_RENDER_FIXTURE)
+
+    left_to_taplo = [
+        relative
+        for relative in engine_written_files
+        if not any(PurePosixPath(relative).full_match(pattern) for pattern in patterns)
+    ]
+
+    assert engine_written_files
+    assert left_to_taplo == []
 
 
 # Every Linux job's memory guard limit, in MiB (tests/memory_guard.py; the owner, 2026-11-23)

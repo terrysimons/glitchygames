@@ -8,8 +8,10 @@ already exists, and re-loads the catalog after writing to prove it still parses.
 ``add`` measures a local file (``--font-path``) or, with ``--fetch``, downloads the file from
 every remote source given (through ``glitchygames.fonts.fetch``, into a new empty temporary
 folder), refuses sources that disagree, and measures the download; a ``--github-zip`` source's
-``asset_sha256`` and ``asset_bytes`` are measured from its archive. A remote-only entry needs no
-``--bundled`` source.
+``asset_sha256`` and ``asset_bytes`` are measured from its archive. A ``--url`` source is a
+plain https URL that is the font file itself: for a face no release carries, a file of the
+family's repository at a commit (``raw.githubusercontent.com/<owner>/<name>/<commit>/<path>``),
+so the URL never changes what it serves. A remote-only entry needs no ``--bundled`` source.
 
 ``add`` derives the license artifacts (decision 9) and refuses an entry that lacks one its
 license requires (``LICENSE_REQUIREMENTS``), naming it:
@@ -18,7 +20,9 @@ license requires (``LICENSE_REQUIREMENTS``), naming it:
 - ``--license-text PATH`` names a license text already beside the catalog;
 - with ``--fetch``, the font's repository is searched for what is still missing (the license
   text, NOTICE, AUTHORS and FONTLOG files): a Fontsource source's npm package on jsDelivr, a
-  GitHub source's repository at its tag (``raw.githubusercontent.com``);
+  GitHub source's repository at its tag, a ``--url`` repository file's own folder at its commit
+  (``raw.githubusercontent.com``; never that repository's root, whose files may be another
+  project's);
 - the copyright notice is the font's own name-table copyright line (written as
   ``COPYRIGHT.txt``), else the license text when it carries a copyright line.
 
@@ -41,7 +45,7 @@ Usage:
     uv run python -m scripts.font_catalog add --id ID --family NAME --description TEXT \\
         --kind readable --spdx OFL-1.1 (--font-path FILE | --fetch) [--weight 400] \\
         [--bundled PATH] [--fontsource ID:VERSION:SUBSET:WEIGHT:STYLE] \\
-        [--github REPOSITORY:TAG:ASSET] [--github-zip REPOSITORY:TAG:ASSET:MEMBER] \\
+        [--github REPOSITORY:TAG:ASSET] [--github-zip REPOSITORY:TAG:ASSET:MEMBER] [--url URL] \\
         [--format ttf] [--license-text PATH] [--artifact KIND=URL] [--shown-to-players] \\
         [--designer NAME] [--reserved-font-name NAME] [--review TEXT]
     uv run python -m scripts.font_catalog describe --descriptions FILE [--catalog PATH]
@@ -85,6 +89,7 @@ from glitchygames.fonts.catalog import (
     GithubZipSource,
     LicenseArtifact,
     OneLineOfText,
+    UrlSource,
     download_url,
     load_catalog,
 )
@@ -118,6 +123,8 @@ PROJECT_ROOT: Final[Path] = Path(__file__).resolve().parents[1]
 CHECKOUT_ENGINE_CATALOG_PATH: Final[Path] = (
     PROJECT_ROOT / 'src' / 'glitchygames' / 'fonts' / 'catalog.toml'
 )
+# A repository file's URL (owner, name, commit, then the file's path), whose folder is searched
+GITHUB_RAW_PREFIX: Final[str] = 'https://raw.githubusercontent.com/'
 # The file the font's own name-table copyright line is written to
 COPYRIGHT_FILE_NAME: Final[str] = 'COPYRIGHT.txt'
 # The most bytes a measured download (a font file or a release archive) may hold, and an
@@ -535,8 +542,11 @@ def repository_urls(*, sources: Sequence[SourceRequest]) -> list[str]:
     """Give the folders a font's license and notices are looked up in, one per remote source.
 
     A Fontsource source's npm package on jsDelivr (Fontsource publishes each font as the package
-    ``@fontsource/<id>``, which carries its license), and a GitHub source's repository at the
-    release tag. Bundled sources have none.
+    ``@fontsource/<id>``, which carries its license), a GitHub source's repository at the
+    release tag, and a ``url`` source's own folder at its commit when the URL is a repository
+    file (``raw.githubusercontent.com/<owner>/<name>/<commit>/...``): never the repository's
+    root, which in a repository of many families (google/fonts) holds the repository's own
+    AUTHORS, not the font's. Bundled sources, and a ``url`` source on any other host, have none.
 
     Args:
         sources: The entry's sources.
@@ -550,6 +560,8 @@ def repository_urls(*, sources: Sequence[SourceRequest]) -> list[str]:
             url = f'https://cdn.jsdelivr.net/npm/@fontsource/{source.font_id}@{source.version}/'
         elif isinstance(source, GithubSource | GithubZipSource | GithubZipRequest):
             url = f'https://raw.githubusercontent.com/{source.repository}/{source.tag}/'
+        elif isinstance(source, UrlSource) and source.url.startswith(GITHUB_RAW_PREFIX):
+            url = source.url.rsplit('/', maxsplit=1)[0] + '/'
         else:
             continue
         if url not in urls:
@@ -1201,6 +1213,18 @@ def _parse_github_zip_value(value: str) -> SourceRequest:
     return parse_github_zip(text=value)
 
 
+def _parse_url_value(value: str) -> SourceRequest:
+    """Parse ``--url``'s value (argparse ``type=``).
+
+    Args:
+        value: The command-line value.
+
+    Returns:
+        SourceRequest: The url source (an https URL with a host and a path, or refused).
+    """
+    return UrlSource.model_validate({'kind': 'url', 'url': value})
+
+
 def _parse_artifact_value(value: str) -> ArtifactRequest:
     """Parse ``--artifact``'s value (argparse ``type=``).
 
@@ -1276,6 +1300,7 @@ def _add_add_options(*, add: argparse.ArgumentParser) -> None:
         ('--fontsource', _parse_fontsource_value, 'ID:VERSION:SUBSET:WEIGHT:STYLE'),
         ('--github', _parse_github_value, 'REPOSITORY:TAG:ASSET'),
         ('--github-zip', _parse_github_zip_value, 'REPOSITORY:TAG:ASSET:MEMBER'),
+        ('--url', _parse_url_value, 'URL'),
     ):
         add.add_argument(option, dest='sources', action='append', type=parse, metavar=metavar)
 
@@ -1355,7 +1380,7 @@ def _check_add_options(*, parser: argparse.ArgumentParser, options: argparse.Nam
     """Refuse combinations of ``add``'s options it cannot run (a usage error, exit 2)."""
     sources: list[SourceRequest] = options.sources or []
     if not sources:
-        parser.error('give at least one of --bundled, --fontsource, --github, --github-zip')
+        parser.error('give at least one of --bundled, --fontsource, --github, --github-zip, --url')
     if options.fetch == (options.font_path is not None):
         parser.error('give --font-path or --fetch: the file is measured from one place')
     if not options.fetch:
@@ -1378,8 +1403,8 @@ def _fetch_format(*, options: argparse.Namespace) -> str:
     """Give the format of the file a fetch downloads.
 
     Returns:
-        str: ``--format``, else the suffix of the first release asset or zip member that is a
-            font format, else ``DEFAULT_FETCH_FORMAT``.
+        str: ``--format``, else the suffix of the first release asset, zip member or URL that
+            is a font format, else ``DEFAULT_FETCH_FORMAT``.
     """
     if options.file_format is not None:
         return options.file_format
@@ -1390,6 +1415,8 @@ def _fetch_format(*, options: argparse.Namespace) -> str:
             if isinstance(source, GithubZipRequest)
             else source.asset
             if isinstance(source, GithubSource)
+            else source.url
+            if isinstance(source, UrlSource)
             else ''
         )
         suffix = PurePosixPath(name).suffix.removeprefix('.').lower()

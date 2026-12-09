@@ -161,30 +161,30 @@ scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/noto-sans/OFL.txt"
+text = "licenses/noto-sans/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/noto-sans/OFL.txt"
+origin = "licenses/noto-sans/OFL.txt"
 sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
 bytes = 4489
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/noto-sans/OFL.txt"
-sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
-bytes = 4489
+origin = "licenses/noto-sans/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "fe8c022f48d8dd29f17b744d16f9346f4357e16f7d4f7be58b000ae7c291b614"
-bytes = 629024
+sha256 = "f5f552c8c5edb61fe6efb824baf4d4de47b1a8689ab4925ff43f7bd6a4ebece5"
+bytes = 825628
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/noto-sans/NotoSans-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSans/full/ttf/NotoSans-Regular.ttf"
 
 [[font]]
 id = "noto-sans-bold"
@@ -198,30 +198,30 @@ scripts = ["Cyrl", "Deva", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/noto-sans/OFL.txt"
+text = "licenses/noto-sans/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/noto-sans/OFL.txt"
+origin = "licenses/noto-sans/OFL.txt"
 sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
 bytes = 4489
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/noto-sans/OFL.txt"
-sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
-bytes = 4489
+origin = "licenses/noto-sans/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "13a813c49624ae3ba3c5c6e72c5ebffc4b9e1e6ea32f421c04069b037c6ad431"
-bytes = 630968
+sha256 = "3a08a47daa00cade516425c15c57615aef2fd418ec9811a7b9f465088f92cc05"
+bytes = 838072
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/noto-sans/NotoSans-Bold.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSans/full/ttf/NotoSans-Bold.ttf"
 
 [[font]]
 id = "atkinson-hyperlegible-next-regular"
@@ -235,30 +235,30 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/atkinson-hyperlegible-next/OFL.txt"
+text = "licenses/atkinson-hyperlegible-next/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/atkinson-hyperlegible-next/OFL.txt"
+origin = "licenses/atkinson-hyperlegible-next/OFL.txt"
 sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
 bytes = 4524
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/atkinson-hyperlegible-next/OFL.txt"
-sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
-bytes = 4524
+origin = "licenses/atkinson-hyperlegible-next/COPYRIGHT.txt"
+sha256 = "0e8094467345d8a1be4d4b7fdf467d382e8ed500fccd3f7c62d21ccdab1c2c7c"
+bytes = 127
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "60f8c1a1b2e7da47ff7af95c3e5b5b1232ca5b3771e93eb587784f08fb1e6650"
-bytes = 48064
+sha256 = "88ed5c31a71584c7772963b02d04bef1eb7e3d2e9c8b9cb204339b1f82cf432c"
+bytes = 65068
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/7925f50f649b3813257faf2f4c0b381011f434f1/fonts/ttf/AtkinsonHyperlegibleNext-Regular.ttf"
 
 [[font]]
 id = "atkinson-hyperlegible-next-bold"
@@ -272,30 +272,30 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/atkinson-hyperlegible-next/OFL.txt"
+text = "licenses/atkinson-hyperlegible-next/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/atkinson-hyperlegible-next/OFL.txt"
+origin = "licenses/atkinson-hyperlegible-next/OFL.txt"
 sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
 bytes = 4524
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/atkinson-hyperlegible-next/OFL.txt"
-sha256 = "b5b7a8bc1e0e92be9b64abd8abd92659488733aa5be8d982bc872c36dac73f08"
-bytes = 4524
+origin = "licenses/atkinson-hyperlegible-next/COPYRIGHT.txt"
+sha256 = "0e8094467345d8a1be4d4b7fdf467d382e8ed500fccd3f7c62d21ccdab1c2c7c"
+bytes = 127
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "4ba7415b7095e546720446b6d47daa95d6f482d9fd40c729793e21d67cc9f366"
-bytes = 47968
+sha256 = "994414047df66bb4998d01c1cb1eeb4a2ddc4622d1aa56bbb8adbeca7645b041"
+bytes = 66792
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/atkinson-hyperlegible-next/AtkinsonHyperlegibleNext-Bold.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/atkinson-hyperlegible-next/7925f50f649b3813257faf2f4c0b381011f434f1/fonts/ttf/AtkinsonHyperlegibleNext-Bold.ttf"
 
 [[font]]
 id = "lexend-regular"
@@ -309,31 +309,31 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/lexend/OFL.txt"
+text = "licenses/lexend/OFL.txt"
 reserved_font_name = "RevReading Lexend"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/lexend/OFL.txt"
+origin = "licenses/lexend/OFL.txt"
 sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
 bytes = 4529
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/lexend/OFL.txt"
-sha256 = "2350f3ac22769acdacf2ffa1d7e30e35131b75ff6a45e459b21a27edde058294"
-bytes = 4529
+origin = "licenses/lexend/COPYRIGHT.txt"
+sha256 = "0f109bf2e3f692b843fdb828a0e904bba300898f0007195d38adb2ceaf2948c3"
+bytes = 82
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "5f9ed62e28658e53a02cc8751566821e8515af753f18b02014669ed0341c9f5b"
-bytes = 78356
+sha256 = "e2082c28389e9871d5d77ae9163d5c0c1c259fe39bdac91f73d56a600b61f60f"
+bytes = 100264
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/lexend/Lexend-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/lexend/7894f02b2e7eabc48595f1d4eff3b17b48c6e651/fonts/lexend/ttf/Lexend-Regular.ttf"
 
 [[font]]
 id = "jetbrains-mono-regular"
@@ -347,30 +347,30 @@ scripts = ["Cyrl", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/jetbrains-mono/OFL.txt"
+text = "licenses/jetbrains-mono/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/jetbrains-mono/OFL.txt"
+origin = "licenses/jetbrains-mono/OFL.txt"
 sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
 bytes = 4492
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/jetbrains-mono/OFL.txt"
-sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
-bytes = 4492
+origin = "licenses/jetbrains-mono/COPYRIGHT.txt"
+sha256 = "a23c7537b5b8940f9ae554a6aa22e04cf1d42b50f9a903becda889d37106bed9"
+bytes = 95
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "b6b1ff4ddefe36d7f2a6174e1d001cab374e594519ee9049af028d577b64c5f5"
-bytes = 114904
+sha256 = "a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f"
+bytes = 273900
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/jetbrains-mono/JetBrainsMono-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/fonts/ttf/JetBrainsMono-Regular.ttf"
 
 [[font]]
 id = "jetbrains-mono-bold"
@@ -384,30 +384,30 @@ scripts = ["Cyrl", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/jetbrains-mono/OFL.txt"
+text = "licenses/jetbrains-mono/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/jetbrains-mono/OFL.txt"
+origin = "licenses/jetbrains-mono/OFL.txt"
 sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
 bytes = 4492
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/jetbrains-mono/OFL.txt"
-sha256 = "4d9694c4844a13ea377458c3f98c90d2bf83d3c214612dcae2b7808406520708"
-bytes = 4492
+origin = "licenses/jetbrains-mono/COPYRIGHT.txt"
+sha256 = "a23c7537b5b8940f9ae554a6aa22e04cf1d42b50f9a903becda889d37106bed9"
+bytes = 95
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "a2349098b9e45419e7bf0e2958d6c4937a049dded37387b08be725be4c7615f3"
-bytes = 114828
+sha256 = "5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb"
+bytes = 277828
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/jetbrains-mono/JetBrainsMono-Bold.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/JetBrains/JetBrainsMono/cd5227bd1f61dff3bbd6c814ceaf7ffd95e947d9/fonts/ttf/JetBrainsMono-Bold.ttf"
 
 [[font]]
 id = "noto-sans-mono-regular"
@@ -421,30 +421,30 @@ scripts = ["Cyrl", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/noto-sans-mono/OFL.txt"
+text = "licenses/noto-sans-mono/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/noto-sans-mono/OFL.txt"
+origin = "licenses/noto-sans-mono/OFL.txt"
 sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
 bytes = 4489
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/noto-sans-mono/OFL.txt"
-sha256 = "be2f3f8727ac2e18b714ad1c4336d4ddb3f3adbeb9a7f70bfab74d21f4d2b3fb"
-bytes = 4489
+origin = "licenses/noto-sans-mono/COPYRIGHT.txt"
+sha256 = "3efef4aa53b2e885be69f5332faba1dce24e51284373c1064e1dc76feda5b998"
+bytes = 92
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "11b5d661e57865bce89d3f103a654cfa4faf9347abebac252e30742be1e657b2"
-bytes = 405892
+sha256 = "65b5e2b2c4a1fba9ae8be1f026cb35b03dcb8886d9b2a4147054fde12f7e767d"
+bytes = 596428
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/noto-sans-mono/NotoSansMono-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/notofonts/notofonts.github.io/265bd13935d6ceead9fd47043e435612dccb7efa/fonts/NotoSansMono/hinted/ttf/NotoSansMono-Regular.ttf"
 
 [[font]]
 id = "press-start-2p-regular"
@@ -459,31 +459,38 @@ scripts = ["Cyrl", "Grek", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/press-start-2p/OFL.txt"
+text = "licenses/press-start-2p/OFL.txt"
 reserved_font_name = "Press Start 2P"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/press-start-2p/OFL.txt"
+origin = "licenses/press-start-2p/OFL.txt"
 sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
 bytes = 4508
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/press-start-2p/OFL.txt"
-sha256 = "3d8c34c1211e8f9b231de41a87f3bae476174cd3d5d3e0f09b109213b0828b45"
-bytes = 4508
+origin = "licenses/press-start-2p/COPYRIGHT.txt"
+sha256 = "fbc19d8e64e30251598fabdff442831c49c5601c8072a6d447b6694beb76edc5"
+bytes = 110
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "fontlog"
+origin = "licenses/press-start-2p/FONTLOG.txt"
+sha256 = "0dadb567c03f885bf44fbd2d71102021afce9490dc4a921c42c6d3b3734c858d"
+bytes = 3091
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "8d0248e41694fdd875dbcde859ee1bae5982ecfdc6c7e5e451b48950d29ba95a"
-bytes = 116008
+sha256 = "034c77f1f05ec89421e4a63f0e3a4ca1ecf852cc6d2bf611f126f275728e017d"
+bytes = 118204
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/press-start-2p/PressStart2P-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/pressstart2p/PressStart2P-Regular.ttf"
 
 [[font]]
 id = "monogram-regular"
@@ -498,32 +505,30 @@ scripts = ["Grek", "Latn"]
 
 [font.license]
 spdx = "CC0-1.0"
-text = "core/monogram/LICENSE.txt"
+text = "licenses/monogram/LICENSE.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/monogram/LICENSE.txt"
+origin = "licenses/monogram/LICENSE.txt"
 sha256 = "860d7a0d17d78cafa6259868eddc9d267f644f5e5572b8b23f6f274cd31784cb"
 bytes = 7420
 shown_to_players = false
 
-# The font's own name-table copyright line (name ID 0), shown to players beside the designer
-# (the owner, 2026-12-07); CC0 requires no notice
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/monogram/COPYRIGHT.txt"
+origin = "licenses/monogram/COPYRIGHT.txt"
 sha256 = "17a957ef3d9b84bb485265e4cb7dd19d8d41234609dcf1e46eed1fce1288d932"
 bytes = 32
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "eb506dd378fc5dbc813cb9fb6bdb2da576fc7b6f53176fd9e5c0b7be73779b1a"
-bytes = 60904
+sha256 = "0a9b4ec97046e0297bc9f40a12338bfaac0695c95349b6a15514f86618ef8e0a"
+bytes = 55364
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/monogram/monogram-extended.ttf"
+kind = "url"
+url = "https://gitlab.com/datagoblin/monogram/-/raw/19fde16e15d229f69e55520bec093d05aee5eca7/source/itch/html-tester/monogram-extended.ttf"
 
 [[font]]
 id = "pixelify-sans-regular"
@@ -537,30 +542,30 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/pixelify-sans/OFL.txt"
+text = "licenses/pixelify-sans/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/pixelify-sans/OFL.txt"
+origin = "licenses/pixelify-sans/OFL.txt"
 sha256 = "34b5d28aebcb26adae3e1fb74842b5c6a3915fb721036ea2b3444f18954331dd"
 bytes = 4488
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/pixelify-sans/OFL.txt"
-sha256 = "34b5d28aebcb26adae3e1fb74842b5c6a3915fb721036ea2b3444f18954331dd"
-bytes = 4488
+origin = "licenses/pixelify-sans/COPYRIGHT.txt"
+sha256 = "46b294b9bdf0ec80fed83c1b226b69f0d38552d2b47be2cf7b418f6e3bc8490c"
+bytes = 91
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "4835fe7fdb13aad2c9081d1cb6b2317f244b299b7ec9c6c275aaf5d67dd3bad1"
-bytes = 51312
+sha256 = "5436d485d1713afa376e1744911cbbcc0849eae1eb55ec9bc34c0753993ffef9"
+bytes = 93780
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/pixelify-sans/PixelifySans-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/eifetx/Pixelify-Sans/39df74aba80df8157546034b878e8be1eb565ced/fonts/ttf/PixelifySans-Regular.ttf"
 
 [[font]]
 id = "silkscreen-regular"
@@ -575,30 +580,30 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/silkscreen/OFL.txt"
+text = "licenses/silkscreen/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/silkscreen/OFL.txt"
+origin = "licenses/silkscreen/OFL.txt"
 sha256 = "b841352f14bfc3e79b872ede3c05aa49ba816218a53cb2a07c6624ccf38a2ea1"
 bytes = 4487
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/silkscreen/OFL.txt"
-sha256 = "b841352f14bfc3e79b872ede3c05aa49ba816218a53cb2a07c6624ccf38a2ea1"
-bytes = 4487
+origin = "licenses/silkscreen/COPYRIGHT.txt"
+sha256 = "3edbb5895c888be288227847bdd65a4e5b51b912146a1967c1af1815a222bdac"
+bytes = 90
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "49567408600809e25147e9225ac4f37f410e2df45a750696c45027531fb65f1b"
-bytes = 31960
+sha256 = "c845473330b94c2079ce9af01c51ac8ba2d99c24f4d14c039843bbb8e642ebd8"
+bytes = 32220
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/silkscreen/Silkscreen-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/googlefonts/silkscreen/48cdb7d5f6c18e0e14b3c325c942f57afcb370bb/fonts/ttf/Silkscreen-Regular.ttf"
 
 [[font]]
 id = "bungee-regular"
@@ -612,30 +617,42 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/bungee/OFL.txt"
+text = "licenses/bungee/OFL.txt"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/bungee/OFL.txt"
+origin = "licenses/bungee/OFL.txt"
 sha256 = "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"
 bytes = 4473
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/bungee/OFL.txt"
-sha256 = "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"
-bytes = 4473
+origin = "licenses/bungee/COPYRIGHT.txt"
+sha256 = "51a4efac0111122f135ee87247ec6171099e06b85d34723ad2f78621a11337bf"
+bytes = 76
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "authors"
+origin = "licenses/bungee/AUTHORS.txt"
+sha256 = "36e0167ccf981745f85099fddbe717672c271a1dca91d2db6fc48adaaed0733e"
+bytes = 289
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "b90c3ca443713b070cb1dec6a3bb1ef7572c2b565c431d9a85d74bbfa07e24cc"
-bytes = 118080
+sha256 = "2f49213ae06273aaf4c7d01c1a76a353d6afe0ecdc6a1ace45c240d91dfc0ea6"
+bytes = 118996
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/bungee/Bungee-Regular.ttf"
+kind = "github-zip"
+repository = "djrrb/Bungee"
+tag = "v2.001"
+asset = "Bungee-fonts.zip"
+member = "Bungee-fonts/Bungee_Basic/Bungee-Regular.ttf"
+asset_sha256 = "df293931cb01e8a8737defbcee3eb853db2af67271005d65e4508d541b6f592c"
+asset_bytes = 1161335
 
 [[font]]
 id = "russo-one-regular"
@@ -649,31 +666,38 @@ scripts = ["Cyrl", "Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/russo-one/OFL.txt"
+text = "licenses/russo-one/OFL.txt"
 reserved_font_name = "Russo"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/russo-one/OFL.txt"
+origin = "licenses/russo-one/OFL.txt"
 sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
 bytes = 4484
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/russo-one/OFL.txt"
-sha256 = "03c7ab438ff03031e2298851bc3aa9d6c3818469774a5a08d95b51f6d7ca04b6"
-bytes = 4484
+origin = "licenses/russo-one/COPYRIGHT.txt"
+sha256 = "42d6e7591e85ff245a133859e4c9c2243761836b88581052d7cc8da387227c33"
+bytes = 87
+shown_to_players = false
+
+[[font.required_artifacts]]
+kind = "fontlog"
+origin = "licenses/russo-one/FONTLOG.txt"
+sha256 = "9e60016bc61e7679a47f7341664c59e43039bc58c9bf402a867c601e8659bcb9"
+bytes = 1425
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "ba5a79c9a716c4c6cbf88539bbbcd6a60412d4e4b7b9362a252b575e80e6d87a"
-bytes = 37480
+sha256 = "bc0abcc660bd8b7ad3000ecb2898a27c58a29a50f7ec81652fa12e75148d09df"
+bytes = 39124
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/russo-one/RussoOne-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/russoone/RussoOne-Regular.ttf"
 
 [[font]]
 id = "orbitron-regular"
@@ -687,31 +711,31 @@ scripts = ["Latn"]
 
 [font.license]
 spdx = "OFL-1.1"
-text = "core/orbitron/OFL.txt"
+text = "licenses/orbitron/OFL.txt"
 reserved_font_name = "Orbitron"
 
 [[font.required_artifacts]]
 kind = "license-text"
-origin = "core/orbitron/OFL.txt"
+origin = "licenses/orbitron/OFL.txt"
 sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
 bytes = 4520
 shown_to_players = false
 
 [[font.required_artifacts]]
 kind = "copyright"
-origin = "core/orbitron/OFL.txt"
-sha256 = "8eac52bc8ada70d211e0cada8332542248af55a12e7ec9b32fbf9eba10ba4819"
-bytes = 4520
+origin = "licenses/orbitron/COPYRIGHT.txt"
+sha256 = "3b62574d0e52c30e602aabfdbf32da9547ed1d483c017ccfb9d9192402fcfc03"
+bytes = 124
 shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "739162ac8e6fcadb559226f2fee57f55baad126728cec901b321042c7224088e"
-bytes = 24716
+sha256 = "f42db2dd16e642258e35782916eceb1dcdbea06fb958d77ad71dc5963587e8fd"
+bytes = 38576
 
 [[font.files.sources]]
-kind = "bundled"
-path = "core/orbitron/Orbitron-Regular.ttf"
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/orbitron/Orbitron%5Bwght%5D.ttf"
 
 [[font]]
 id = "noto-sans-arabic-regular"

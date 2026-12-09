@@ -1114,10 +1114,15 @@ frames, as `--script-only` and every bundled demo do), `polled_input`, `input_on
 session, given as `DeviceDescriptor`s) are plugged in from the session's start and opened
 through the real devices door, so the game sees them as real pads, the recording's header holds
 them and its replay opens them again (a replay never sees real hardware). The script moves them
-with their events (`JOYAXISMOTION`, `JOYBUTTONDOWN`/`UP`, `JOYHATMOTION` by `instance_id`),
-which a game that polls (`current_input()`) sees only with `polled_input`. The golden-trace
-harness takes the same option (`GoldenTraceEngine(..., stand_in_devices=...)`). It has three
-cases:
+with their events (`JOYAXISMOTION`, `JOYBUTTONDOWN`/`UP`, `JOYHATMOTION` by `instance_id`, and
+for a mapped pad its controller layer's `CONTROLLERAXISMOTION`, `CONTROLLERBUTTONDOWN`/`UP`; each
+event moves only its own layer of the snapshot), which a game that polls (`current_input()`)
+sees only with `polled_input`. Stand-ins plugged in at the start are numbered 0..n-1 as SDL
+numbers devices, so a lone pad given at device index 1 is found at 0. The golden-trace
+harness takes the same option (`GoldenTraceEngine(..., stand_in_devices=...)`, and
+`golden_game(..., input_mode=..., stand_in_devices=...)` for a game's own tests; `golden_game`
+runs in `--input-mode joystick` with no devices by default, as every golden was recorded). It has
+three cases:
 
 - None (the default): the machine's real devices, as any run has.
 - An empty tuple: no devices at all. The session runs on stand-in doors around an empty

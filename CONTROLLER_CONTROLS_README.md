@@ -4,17 +4,37 @@ This document provides a comprehensive guide to all controller controls and feat
 
 ## 🎮 **Multi-Controller System Overview**
 
-The Bitmappy tool supports up to **4 simultaneous controllers** with independent navigation, editing, and visual distinction. Each controller is assigned a color in activation order (`MultiControllerManager.CONTROLLER_COLORS` in `src/apps/bitmappy/src/bitmappy/controllers/manager.py`):
+The Bitmappy tool supports up to **4 simultaneous controllers** with independent navigation, editing, and visual distinction. Each controller is given the first free color, in this order (`MultiControllerManager.CONTROLLER_COLORS` in `src/apps/bitmappy/src/bitmappy/controllers/manager.py`): the first color no other controller holds, so a controller alone is always Red, and one plugged back in takes the color it left free:
 
-- **1st activation**: Red (255, 0, 0)
-- **2nd activation**: Green (0, 255, 0)
-- **3rd activation**: Blue (0, 0, 255)
-- **4th activation**: Yellow (255, 255, 0)
+- **Red** (255, 0, 0)
+- **Green** (0, 255, 0)
+- **Blue** (0, 0, 255)
+- **Yellow** (255, 255, 0)
+
+### **Which Devices Bitmappy Uses**
+- **Mapped game controllers only**: Bitmappy uses a pad that SDL maps as a game controller (its
+  controller layer: `CONTROLLER_BUTTON_*` and `CONTROLLER_AXIS_*`, the same on every mapped pad),
+  as the engine lists it (`Scene.input_devices`). Every button and trigger is read on that layer.
+- **Unmapped devices are not used**: a joystick or pad SDL has no mapping for, and every device
+  when the game runs with `--input-mode joystick`, takes no controller slot and does nothing in
+  Bitmappy. It says so once in the log, as a warning naming the device.
+- **Up to four**: mapped controllers take slots 0 to 3 in the order they appear, each the lowest
+  free slot; a fifth takes none, and the log says so.
+- **A freed slot starts fresh**: when a controller is unplugged, its slot forgets everything:
+  mode, trigger positions, selection, indicators (its canvas marker goes from the screen in
+  that frame) and its own steps in the undo and redo history (mode changes and canvas moves),
+  so the next controller never undoes or redoes them. A drag in progress ends as if A were
+  released (its paint stays one undo step). The next controller to take the slot, often a
+  different one, starts in Film Strip Mode.
 
 ### **Controller Assignment Strategy**
-- **Assignment**: A connected controller is assigned a controller ID on its first button press
-- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller and take the next color
-- **Color "Stealing"**: Colors follow activation order, and every activation takes the next color (wrapping after Yellow), so pressing Start again re-colors your controller
+- **Assignment**: A controller holds a slot from the moment it is found, ready in Film Strip Mode
+  on the first frame of the first filmstrip; its first button press assigns it
+- **Your first press acts, A or Start**: the first A selects your frame at once; Start activates
+  your controller. Whichever comes first gives your controller its color and its film strip
+  indicator; either order works (A then Start, or Start then A)
+- **Start Button Activation**: Press the Start button (in Film Strip Mode) to activate your controller; it takes the first free color if it has none yet
+- **Colors**: The first A or Start gives your controller the first free color (the first of Red, Green, Blue, Yellow that no other controller holds: Red and Green held, Red unplugged, a new controller takes Red). Each later Start moves it to the next free color (skipping colors other controllers hold, wrapping after Yellow), so pressing Start again re-colors it; if every other color is held, it keeps its own. A never re-colors
 - **Initial Position**: Controller indicators start on the first frame of the first filmstrip after activation
 
 ## 🔄 **Mode Switching System**
@@ -22,14 +42,16 @@ The Bitmappy tool supports up to **4 simultaneous controllers** with independent
 Controllers step through the editing modes with the analog triggers (`ModeSwitcher.handle_trigger_input` in `src/apps/bitmappy/src/bitmappy/controllers/modes.py`). A press is the trigger crossing 40% of its travel, with a 100 ms debounce:
 
 ### **Mode Switching Controls**
-- **L2 Trigger**: Step forward: Film Strip -> Canvas -> R Slider -> G Slider -> B Slider -> Film Strip
-- **R2 Trigger**: Step back: B Slider -> G Slider -> R Slider -> Canvas -> Film Strip (R2 does nothing in Film Strip Mode)
-- **L2 + R2 together**: L2 wins (there is no chord)
+- **L2 Trigger**: Step forward: Film Strip -> Canvas -> A Slider -> R Slider -> G Slider -> B Slider -> Film Strip
+- **R2 Trigger**: Step back: B Slider -> G Slider -> R Slider -> A Slider -> Canvas -> Film Strip (R2 does nothing in Film Strip Mode)
+- **L2 + R2 together**: L2 wins (there is no chord), except in Film Strip Mode, where both together do nothing
+- **Trigger range**: a trigger reads 0% released to 100% fully pulled on the controller layer,
+  the same on every mapped pad; a released trigger never counts as a press
 
 ### **Available Modes**
 1. **Film Strip Mode** (Default) - Frame and animation navigation
 2. **Canvas Mode** - Pixel editing and painting
-3. **Slider Mode** - Color adjustment (R, G and B slider modes)
+3. **Slider Mode** - Color adjustment (A, R, G and B slider modes)
 
 ## 📱 **Film Strip Mode Controls**
 
@@ -106,8 +128,8 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 *Mode for color adjustment and palette editing*
 
 ### **Slider Navigation**
-- **D-Pad Up**: Navigate to previous slider (B → G → R)
-- **D-Pad Down**: Navigate to next slider (R → G → B)
+- **D-Pad Up**: Navigate to previous slider (B → G → R → A, wrapping)
+- **D-Pad Down**: Navigate to next slider (A → R → G → B, wrapping)
 
 ### **Slider Adjustment**
 - **D-Pad Left**: Start continuous decrease (hold for acceleration)
@@ -119,6 +141,7 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **A, B, X, Y**: No action in slider mode (switch modes to undo or redo)
 
 ### **Available Sliders**
+- **A Slider**: Alpha (opacity) component (0-255)
 - **R Slider**: Red color component (0-255)
 - **G Slider**: Green color component (0-255)
 - **B Slider**: Blue color component (0-255)
@@ -152,11 +175,32 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **M** (hold): Show transparent pixels as magenta instead of the checkerboard while held, on the
   canvas, the color well and the film strips (display only)
 - **Space**: Toggle animation play/pause
+- **Esc** or **Q** (released, with no text box active), the window's close button, or **Cmd+Q**
+  on macOS: quit. With unsaved changes (Save would write something other than what was last
+  saved, opened or made new; undoing back to the saved picture counts as saved) Bitmappy asks
+  first (see [Quitting](#quitting))
 
 ### **Navigation Controls**
 - **Left / Right Arrows**: Previous / next frame
 - **Up / Down Arrows**: Previous / next animation (previous / next slider while a controller is in Slider Mode)
 - **0-9**: Select specific frame (0-9)
+
+## 🚪 **Quitting**
+
+- **Back** (any controller, even one not yet activated): quit, as Esc does.
+- With nothing unsaved, every quit ends Bitmappy at once. With unsaved changes it shows the quit
+  prompt over the editor: **Save...** (focused), **Quit without saving**, **Cancel**.
+  - Keyboard: Left/Right or Tab move the focus, Enter or Space choose, Esc cancels.
+  - Controller: D-pad Left/Right move the focus, A chooses, B cancels.
+  - Mouse: click a button.
+- **Save...** opens the Save dialog; once the file is written, Bitmappy quits. Cancelling the Save
+  dialog, or a save that fails, goes back to the drawing with nothing lost.
+- Another quit while the prompt or a Save dialog is open (the close button again, Cmd+Q, Q) is
+  ignored: the dialog stays until it is answered.
+- A sprite the AI made counts as unsaved until you save it (it is in no file of yours).
+- Back, and the prompt's D-pad, A and B, are read from controllers SDL knows as game
+  controllers, as the rest of Bitmappy's controller support is; a pad it sees only as a joystick
+  can't open or answer the prompt (use the keyboard or the mouse).
 
 ## 🔄 **Undo/Redo System**
 
@@ -220,10 +264,11 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 ## 📋 **Quick Reference**
 
 ### **Mode Switching**
-- **L2**: Next mode (Film Strip -> Canvas -> R -> G -> B -> Film Strip)
-- **R2**: Previous mode (B -> G -> R -> Canvas -> Film Strip)
+- **L2**: Next mode (Film Strip -> Canvas -> A -> R -> G -> B -> Film Strip)
+- **R2**: Previous mode (B -> G -> R -> A -> Canvas -> Film Strip; nothing in Film Strip)
 
 ### **Common Controls**
+- **Back**: Quit (asks first with unsaved changes)
 - **A**: Select/Paint (mode dependent)
 - **B**: Undo (Film Strip and Canvas modes)
 - **X**: Redo (Film Strip and Canvas modes, while the selected frame is visible)
@@ -231,16 +276,16 @@ Controllers step through the editing modes with the analog triggers (`ModeSwitch
 - **D-Pad**: Navigation/Movement
 - **Shoulders**: Advanced navigation/Painting
 
-### **Controller Colors** (in activation order)
-- **1st**: Red
-- **2nd**: Green
-- **3rd**: Blue
-- **4th**: Yellow
+### **Controller Colors** (the first free color, in this order)
+- Red
+- Green
+- Blue
+- Yellow
 
 ## 🔧 **Technical Details**
 
 ### **System Requirements**
-- **Controllers**: Up to 4 simultaneous controllers
+- **Controllers**: Up to 4 simultaneous mapped game controllers (unmapped joysticks are not used)
 - **Input Support**: D-pad, triggers, face buttons, shoulder buttons and the left stick's click (L3); stick motion is ignored
 - **Visual System**: Triangles (film strip), 50% transparent squares (canvas) and circles (sliders), with collision avoidance
 - **Undo/Redo**: Comprehensive operation tracking and history management

@@ -10,10 +10,12 @@ from glitchygames.fonts.font_manager import BUNDLED_FONT_DIRECTORY
 from glitchygames.fonts.scripts import (
     RIGHT_TO_LEFT_SCRIPTS,
     SCRIPT_CHARACTERS,
+    SCRIPT_NAMES,
     SCRIPT_PATTERNS,
     SCRIPT_RANGES,
     SHAPED_SCRIPTS,
     covered_scripts,
+    scripts_in_plain_words,
     scripts_in_text,
 )
 
@@ -211,3 +213,22 @@ def test_presentation_forms_and_arabic_extended_a_are_their_script(character: st
 def test_common_characters_inside_the_presentation_blocks_name_no_script(character: str):
     """The ornate parentheses and the byte order mark are Common (Unicode Scripts.txt)."""
     assert scripts_in_text(text=character) == ()
+
+
+def test_every_script_code_has_a_plain_name_in_the_same_order():
+    """The download prompt names what a face covers (decision 16): no code is left unnamed."""
+    assert tuple(SCRIPT_NAMES) == tuple(SCRIPT_CHARACTERS)
+
+
+@pytest.mark.parametrize(
+    ('scripts', 'words'),
+    [
+        (('Latn',), 'Latin letters'),
+        (('Cyrl', 'Latn'), 'Latin and Cyrillic letters'),
+        (('Grek', 'Cyrl', 'Latn'), 'Latin, Greek and Cyrillic letters'),
+        (('Latn', 'Zzzz'), 'Latin and Zzzz letters'),
+    ],
+)
+def test_scripts_are_named_in_plain_words_in_the_tables_order(scripts, words):
+    """A code the table lacks is named by its code, after the named ones."""
+    assert scripts_in_plain_words(scripts=scripts) == words

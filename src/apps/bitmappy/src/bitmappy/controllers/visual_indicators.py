@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pygame
 
-from bitmappy.controllers.manager import controller_color_priority
+from bitmappy.controllers.manager import NO_COLOR_YET, controller_color_priority
 from bitmappy.controllers.modes import (
     SLIDER_CHANNELS_BY_MODE_VALUE,
     SLIDER_MODE_CHANNELS,
@@ -48,6 +48,8 @@ class VisualIndicators:
 
         """
         self.handler = handler
+        # The controller markers the canvas would draw, by pixel, as of the last frame's update
+        self.canvas_markers_last_frame: dict[int, tuple[int, int, int]] = {}
 
     # ------------------------------------------------------------------
     # Canvas visual indicator update
@@ -292,7 +294,7 @@ class VisualIndicators:
     def render_visual_indicators(self) -> None:
         """Render visual indicators for multi-controller system."""
         # Scan for new controllers
-        self.handler.editor.multi_controller_manager.scan_for_controllers()
+        self.handler.scan_for_controllers()
 
         # Register any new controllers
         self._register_new_controllers()
@@ -557,7 +559,7 @@ class VisualIndicators:
             return
 
         # Only include controllers that have been properly initialized (not default gray)
-        if not animation or controller_info.color == (128, 128, 128):
+        if not animation or controller_info.color == NO_COLOR_YET:
             return
 
         # Group by animation
@@ -575,15 +577,19 @@ class VisualIndicators:
     # ------------------------------------------------------------------
 
     def _update_canvas_indicators(self) -> None:
-        """Redraw the canvas while any controller is in canvas mode.
+        """Redraw the canvas while any controller is in canvas mode, or when its markers change.
 
-        The canvas draws controller "+" markers from live controller state on every
-        redraw (CanvasRenderer._draw_controller_indicators_only), so all this needs to do
-        is trigger the redraw. Markers left behind when a controller leaves canvas mode
-        are cleared by the redraw forced on every mode change.
+        The canvas draws controller markers from live controller state on every redraw
+        (CanvasRenderer.controller_indicator_colors_by_pixel), so all this needs to do is
+        trigger the redraw. The markers it would draw are compared with the last frame's, so a
+        marker that goes for any reason (a mode change, or a pad unplugged in canvas mode, which
+        left its marker on the screen until something else redrew the canvas) is cleared in
+        that frame.
         """
-        if self._has_controller_in_canvas_mode():
+        markers = self.handler.editor.canvas.canvas_renderer.controller_indicator_colors_by_pixel()
+        if markers != self.canvas_markers_last_frame or self._has_controller_in_canvas_mode():
             self.handler.editor.canvas.request_redraw()
+        self.canvas_markers_last_frame = markers
 
     def _has_controller_in_canvas_mode(self) -> bool:
         """Return True if an active, known controller is in canvas mode at a valid position.
@@ -614,39 +620,29 @@ class VisualIndicators:
     # ------------------------------------------------------------------
 
     def _register_new_controllers(self) -> None:
-        """Register any new controllers that have been detected."""
-        # Check for any controllers that aren't registered yet
-        for (
-            instance_id,
-            controller_info,
-        ) in self.handler.editor.multi_controller_manager.controllers.items():
-            controller_id = controller_info.controller_id
-            if controller_id not in self.handler.editor.controller_selections:
-                # Register new controller
-                from bitmappy.controllers.selection import ControllerSelection
+        """Set up every known slot left without a selection (``handler.set_up_slot``).
 
-                self.handler.editor.controller_selections[controller_id] = ControllerSelection(
-                    controller_id,
-                    instance_id,
-                    frames=self.handler.editor.frames_by_animation,
-                )
+        The scan sets up each slot it gives out; this catches the manager's controllers that
+        outlived the editor's selections (a scene recreated around the singleton manager).
+        """
+        for controller_info in self.handler.editor.multi_controller_manager.controllers.values():
+            if controller_info.controller_id not in self.handler.editor.controller_selections:
+                self.handler.set_up_slot(controller_info)
 
-                # Activate the controller
-                self.handler.editor.controller_selections[controller_id].activate()
+    def forget_slot(self, controller_id: int) -> None:
+        """Drop a freed slot's collision indicator.
 
-                # Register with mode switcher
-                from bitmappy.controllers.modes import ControllerMode
+        The slider indicators and film strip markers need nothing: each render clears them and
+        rebuilds them from the active selections, which no longer hold the slot, and nothing
+        reads them between the scan that frees a slot and that render. The canvas marker needs
+        nothing either: the render redraws the canvas when its markers change
+        (``_update_canvas_indicators``).
 
-                self.handler.editor.mode_switcher.register_controller(
-                    controller_id,
-                    ControllerMode.FILM_STRIP,
-                )
+        Args:
+            controller_id: The freed slot.
 
-                self.handler.log.debug(
-                    'BitmapEditorScene: Registered and activated new controller %s (instance %s)',
-                    controller_id,
-                    instance_id,
-                )
+        """
+        self.handler.editor.visual_collision_manager.remove_controller_indicator(controller_id)
 
     def _remove_slider_indicator(self, controller_id: int) -> None:
         """Remove slider indicator for a controller."""

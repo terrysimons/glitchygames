@@ -10,12 +10,15 @@ import asyncio
 import hashlib
 import io
 import struct
+import sys
 import zipfile
 from typing import TYPE_CHECKING
 
 import httpx2
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
+from glitchygames.fonts.browser_hosts import BROWSER_UNREADABLE_HOSTS
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontEntry,
@@ -25,6 +28,7 @@ from glitchygames.fonts.catalog import (
     GithubSource,
     GithubZipSource,
     LicenseArtifact,
+    UrlSource,
     download_url,
 )
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, FontDownloadsDisabledError
@@ -74,6 +78,11 @@ SECOND_GITHUB = GithubSource(
     kind='github', repository='example/test-sans', tag='v0.9', asset='TestSans-Regular.ttf'
 )
 BUNDLED = BundledSource(kind='bundled', path='test-sans/TestSans-Regular.ttf')
+# A commit-pinned repository file (the ``url`` kind, decision 12: a core face with no release)
+URL_SOURCE_URL = (
+    'https://raw.githubusercontent.com/example/test-sans/0123456789abcdef/ttf/TestSans-Regular.ttf'
+)
+URL_SOURCE = UrlSource(kind='url', url=URL_SOURCE_URL)
 
 
 def sha256_of(content: bytes) -> str:
@@ -203,6 +212,41 @@ def test_a_wrong_hash_is_a_reason_when_no_source_answers():
     assert len(result.reasons) == 1
     assert url_of(FONTSOURCE) in result.reasons[0]
     assert 'SHA-256' in result.reasons[0]
+
+
+def test_a_url_source_with_the_right_bytes_is_returned_from_its_url():
+    """A ``url`` source is asked for at exactly its URL and its pinned bytes are the result."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=URL_SOURCE_URL, content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(URL_SOURCE,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested == [URL_SOURCE_URL]
+
+
+@pytest.mark.parametrize(
+    ('served', 'reason'),
+    [
+        (FONT_CONTENT[:-1] + bytes([FONT_CONTENT[-1] ^ 1]), 'SHA-256'),
+        (FONT_CONTENT[:-1], 'bytes'),
+        (FONT_CONTENT + b'x', 'longer'),
+    ],
+    ids=['one-changed-byte', 'one-byte-short', 'one-byte-long'],
+)
+def test_a_url_source_is_verified_by_hash_and_size_like_the_others(served: bytes, reason: str):
+    """Planted defects: a ``url`` file of another hash or size is refused, naming its URL."""
+    hosts = FontHosts()
+    hosts.serve_github_raw(url=URL_SOURCE_URL, content=served)
+    file = font_file(content=FONT_CONTENT, sources=(URL_SOURCE,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert len(result.reasons) == 1
+    assert URL_SOURCE_URL in result.reasons[0]
+    assert reason in result.reasons[0]
 
 
 def test_a_github_redirect_to_an_https_asset_is_followed():
@@ -931,3 +975,126 @@ def test_an_unpinned_download_of_another_status_is_refused():
 
     with pytest.raises(UnpinnedDownloadError, match='HTTP 503'):
         fetch_unpinned_through(hosts=hosts, url=url, size_limit=10)
+
+
+# --- the browser: a host must let the page read its answer (Task 17's cross-site rule)
+
+BROWSER = BROWSER_PLATFORM
+GITLAB_URL_SOURCE = UrlSource(
+    kind='url',
+    url='https://gitlab.com/example/test-sans/-/raw/0123456789abcdef0123456789abcdef01234567/'
+    'TestSans-Regular.ttf',
+)
+TEST_ZIP_ARCHIVE = zip_archive(members={MEMBER_NAME: FONT_CONTENT})
+
+
+def serve_unreadable(*, hosts: FontHosts, source: FontSource) -> None:
+    """Serve a source the browser cannot read, so a desktop fetch of it would succeed."""
+    if isinstance(source, UrlSource):
+        hosts.serve_gitlab_raw(url=source.url, content=FONT_CONTENT)
+    elif isinstance(source, GithubZipSource):
+        hosts.serve_github_asset(url=url_of(source), content=TEST_ZIP_ARCHIVE)
+    else:
+        hosts.serve_github_asset(url=url_of(source), content=FONT_CONTENT)
+
+
+UNREADABLE_IN_THE_BROWSER = pytest.mark.parametrize(
+    'source',
+    [GITHUB, zip_source(archive=TEST_ZIP_ARCHIVE), GITLAB_URL_SOURCE],
+    ids=['github-release', 'github-release-zip', 'gitlab-raw'],
+)
+
+
+@UNREADABLE_IN_THE_BROWSER
+def test_in_the_browser_a_source_whose_host_refuses_cross_site_reads_is_skipped(
+    monkeypatch: pytest.MonkeyPatch, source: FontSource
+):
+    """Measured 2026-12-08: the page cannot read it, so it is skipped with why, never asked."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    hosts = FontHosts()
+    serve_unreadable(hosts=hosts, source=source)
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(source, FONTSOURCE))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=1)
+    assert hosts.requested == [url_of(FONTSOURCE)]
+
+
+@UNREADABLE_IN_THE_BROWSER
+def test_in_the_browser_an_unreadable_only_source_fails_naming_it_and_the_browser(
+    monkeypatch: pytest.MonkeyPatch, source: FontSource
+):
+    """The reason names the URL and that the browser cannot read that host."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    hosts = FontHosts()
+    serve_unreadable(hosts=hosts, source=source)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert isinstance(result, FetchFailure)
+    assert hosts.requested == []
+    (reason,) = result.reasons
+    assert url_of(source) in reason
+    assert 'browser' in reason
+    assert 'cross-site' in reason
+
+
+@UNREADABLE_IN_THE_BROWSER
+def test_on_the_desktop_the_same_source_is_asked(source: FontSource):
+    """The other branch: only the browser skips a host; the desktop has no cross-site rule."""
+    hosts = FontHosts()
+    serve_unreadable(hosts=hosts, source=source)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested[0] == url_of(source)
+
+
+@pytest.mark.parametrize('source', [FONTSOURCE, URL_SOURCE], ids=['jsdelivr', 'github-raw'])
+def test_in_the_browser_a_host_that_allows_cross_site_reads_is_asked(
+    monkeypatch: pytest.MonkeyPatch, source: FontSource
+):
+    """Hosts that answer with ``Access-Control-Allow-Origin: *`` (jsDelivr, GitHub raw files)."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    hosts = FontHosts()
+    hosts.serve_jsdelivr(url=url_of(FONTSOURCE), content=FONT_CONTENT)
+    hosts.serve_github_raw(url=URL_SOURCE_URL, content=FONT_CONTENT)
+    file = font_file(content=FONT_CONTENT, sources=(source,))
+
+    result = fetch_one(hosts=hosts, file=file)
+
+    assert result == FetchedFile(content=FONT_CONTENT, source_index=0)
+    assert hosts.requested == [url_of(source)]
+
+
+def test_in_the_browser_an_artifact_on_an_unreadable_host_is_a_failure_never_asked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A fetched license artifact follows the same rule as a font file."""
+    monkeypatch.setattr(sys, 'platform', BROWSER)
+    notice = b'Test Sans\nCopyright 2026 The Test Sans Authors\n'
+    artifact = license_artifact(content=notice)
+    hosts = FontHosts()
+    hosts.serve_github_asset(url=artifact.origin, content=notice)
+
+    result = run_with_client(
+        hosts=hosts,
+        work=lambda client: fetch_artifact(
+            entry=font_entry(), artifact=artifact, client=client, progress=ProgressRecord()
+        ),
+    )
+
+    assert isinstance(result, FetchFailure)
+    assert hosts.requested == []
+    assert 'browser' in result.reasons[0]
+
+
+def test_every_host_the_browser_skips_names_why():
+    """The table is the measured answers: each host has a reason a player can read."""
+    assert set(BROWSER_UNREADABLE_HOSTS) == {'github.com', 'gitlab.com'}
+    assert all('cross-site' in reason for reason in BROWSER_UNREADABLE_HOSTS.values())

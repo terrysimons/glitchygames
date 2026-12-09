@@ -828,7 +828,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         """Draw all visible frame pixels with controller indicators."""
         # Everything that does not change from pixel to pixel is read once per redraw
         image: pygame.Surface = self.canvas_sprite.image
-        indicator_colors_by_pixel = self._controller_indicator_colors_by_pixel()
+        indicator_colors_by_pixel = self.controller_indicator_colors_by_pixel()
         cells = self._pixel_cells(len(frame_pixels))
 
         for pixel_index, pixel in enumerate(frame_pixels):
@@ -855,7 +855,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
     ) -> None:
         """Draw only controller indicators (selected frame is hidden)."""
         image: pygame.Surface = self.canvas_sprite.image
-        indicator_colors_by_pixel = self._controller_indicator_colors_by_pixel()
+        indicator_colors_by_pixel = self.controller_indicator_colors_by_pixel()
         cells = self._pixel_cells(len(frame_pixels))
         # In pixel order, as each pixel's indicator was drawn when every pixel was visited
         for pixel_index in sorted(indicator_colors_by_pixel):
@@ -920,7 +920,7 @@ class AnimatedCanvasRenderer(CanvasRenderer):
         border_thickness = self.canvas_sprite.border_thickness
         cells = self._pixel_cells(len(pixels))
 
-        indicator_colors_by_pixel = self._controller_indicator_colors_by_pixel()
+        indicator_colors_by_pixel = self.controller_indicator_colors_by_pixel()
 
         # Pixel, indicator and border are drawn cell by cell, in this order: an indicator on
         # cells under 4 pixels wide reaches past its cell, so the order decides what shows
@@ -1022,9 +1022,9 @@ class AnimatedCanvasRenderer(CanvasRenderer):
             tuple[int, int, int] | None: The controller indicator for pixel.
 
         """
-        return self._controller_indicator_colors_by_pixel().get(pixel_index)
+        return self.controller_indicator_colors_by_pixel().get(pixel_index)
 
-    def _controller_indicator_colors_by_pixel(self) -> dict[int, tuple[int, int, int]]:
+    def controller_indicator_colors_by_pixel(self) -> dict[int, tuple[int, int, int]]:
         """Map each pixel a controller in canvas mode is on to that controller's colour.
 
         Read once per redraw, so the pixel loops never look controllers up per pixel. When

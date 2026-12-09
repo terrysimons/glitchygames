@@ -2286,3 +2286,46 @@ def test_port_names_are_read_as_bytes_or_text(mocker, interface, name):
     assert registry.midi_port_info(port_id=0) == KEYS_PORT
     registry.open_midi_input(port_id=0)
     assert registry.take_opened_midi_ports() == [KEYS_DESCRIPTOR]
+
+
+class TestStandInDeviceIndexesAreSdls:
+    """A stand-in set plugged in at the start is numbered as SDL numbers devices: 0..n-1.
+
+    SDL gives the devices present at start the device indexes 0..count-1, and the engine opens
+    exactly those (``open_connected_joysticks``). ``STAND_IN_PAD`` is at index 1, beside
+    ``STAND_IN_STICK`` at 0; used alone, it was a set SDL cannot produce, and an open at index
+    0 found no device there (an 'Unrecorded device 0' stand-in), so the pad was never seen.
+    """
+
+    def test_a_lone_pad_plugged_in_at_start_is_found_at_index_0(self):
+        registry = stand_in_registry(descriptors=[STAND_IN_PAD])
+
+        assert registry.joystick_count() == 1
+        assert registry.is_controller(device_index=0) is True
+        assert registry.open_joystick(device_index=0).get_instance_id() == STAND_IN_PAD.instance_id
+        assert (
+            registry.open_controller(device_index=0).as_joystick().get_instance_id()
+            == STAND_IN_PAD.instance_id
+        )
+        (opened, _) = registry.take_opened_descriptors()
+        assert opened == dataclasses.replace(STAND_IN_PAD, device_index=0)
+
+    def test_a_set_already_numbered_0_to_n_keeps_its_indexes_in_any_order(self):
+        registry = stand_in_registry(descriptors=[STAND_IN_PAD, STAND_IN_STICK])
+
+        assert registry.is_controller(device_index=STAND_IN_PAD.device_index) is True
+        assert registry.is_controller(device_index=STAND_IN_STICK.device_index) is False
+        assert (
+            registry.open_joystick(device_index=STAND_IN_PAD.device_index).get_instance_id()
+            == STAND_IN_PAD.instance_id
+        )
+
+    def test_devices_to_be_hot_plugged_keep_their_indexes(self):
+        """Not plugged in at the start: their device-added events name the indexes given."""
+        registry = stand_in_registry(descriptors=[STAND_IN_PAD], plugged_in_at_start=False)
+
+        assert registry.joystick_count() == 0
+        assert (
+            registry.open_joystick(device_index=STAND_IN_PAD.device_index).get_instance_id()
+            == STAND_IN_PAD.instance_id
+        )

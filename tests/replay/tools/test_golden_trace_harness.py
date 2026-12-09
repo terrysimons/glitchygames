@@ -21,9 +21,10 @@ import pygame
 import pytest
 
 from glitchygames.audio import Instrument
-from glitchygames.checks import MissingValueError
+from glitchygames.checks import MissingValueError, required
 from glitchygames.engine import GameEngine
 from glitchygames.exit_codes import ExitCode
+from glitchygames.input.input_devices import InputMode
 from glitchygames.logical_names import logical_name
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import random_stream
@@ -47,6 +48,7 @@ from glitchygames.replay.tools.registry import run_game_flag_tool
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.tracing import read_trace
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 from tests.stand_in_games import (
     STAND_IN_GAME_RESOLUTION,
     StandInGame,
@@ -788,3 +790,59 @@ def lazy_scene_module(tmp_path, monkeypatch):
     monkeypatch.delitem(sys.modules, STAND_IN_MODULE, raising=False)
     yield STAND_IN_MODULE
     sys.modules.pop(STAND_IN_MODULE, None)
+
+
+def test_a_golden_game_runs_in_joystick_mode_with_no_devices_by_default():
+    """The goldens were recorded so (their recorded options say joystick): the default holds."""
+    with golden_game(scene_class=NudgedScene, random_seed=RANDOM_SEED) as manager:
+        engine = required(manager.game_engine, what='the golden game engine')
+        assert engine.input_devices.input_mode is InputMode.JOYSTICK
+        assert list(engine.input_devices) == []
+        assert (
+            pygame.event.post(
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                )
+            )
+            is False
+        )
+
+
+def test_a_golden_game_can_run_stand_in_devices_on_both_layers():
+    """Given auto mode and stand-ins, the mapped pad is on the controller layer, the stick not.
+
+    So a game's tests drive both SDL layers through the engine: the pad's controller events
+    are accepted at SDL (joystick mode blocks them) and dispatch; the stick's joystick events do.
+    """
+    with golden_game(
+        scene_class=NudgedScene,
+        random_seed=RANDOM_SEED,
+        input_mode=InputMode.AUTO,
+        stand_in_devices=[STAND_IN_STICK, STAND_IN_PAD],
+    ) as manager:
+        engine = required(manager.game_engine, what='the golden game engine')
+        devices = engine.input_devices
+        pad = required(devices.get(instance_id=STAND_IN_PAD.instance_id), what='the pad')
+        stick = required(devices.get(instance_id=STAND_IN_STICK.instance_id), what='the stick')
+
+        assert devices.input_mode is InputMode.AUTO
+        assert pad.controller is not None
+        assert stick.controller is None
+        assert devices.dispatches(
+            event_type=pygame.CONTROLLERBUTTONDOWN, instance_id=STAND_IN_PAD.instance_id
+        )
+        assert devices.dispatches(
+            event_type=pygame.JOYBUTTONDOWN, instance_id=STAND_IN_STICK.instance_id
+        )
+        assert (
+            pygame.event.post(
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                )
+            )
+            is True
+        )
