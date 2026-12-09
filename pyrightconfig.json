@@ -16,9 +16,14 @@
     "src/demos/text-input-demo",
     "src/apps/bitmappy",
     "tests",
-    "scripts"
+    "scripts",
+    // The browser page's own modules (the owner, 2026-12-08); Pyodide's modules are stubbed in
+    // typings/
+    "browser"
   ],
-  "exclude": ["**/__pycache__"],
+  // browser/boot.py is one top-level await (PyScript's), invalid syntax to a type checker; all it
+  // runs is browser/browser_boot.py, which is checked
+  "exclude": ["**/__pycache__", "browser/boot.py"],
   "stubPath": "typings",
   "defineConstant": { "DEBUG": true },
   // The browser builds' Python (Pyodide 314): see requires-python in pyproject.toml
@@ -66,6 +71,12 @@
     {
       "root": "src/glitchygames",
       "extraPaths": ["src", "scripts"]
+    },
+    {
+      // The page's modules import frame_phase_probe by its own name: a measurement build copies
+      // scripts/frame_phase_probe.py beside them
+      "root": "browser",
+      "extraPaths": ["scripts"]
     },
     {
       "root": "tests",

@@ -126,6 +126,8 @@ _CODE_DIRS = [
     'src/apps/bitmappy',
     'scripts',
     'tests',
+    # The browser page's own modules, copied into each bundle (the owner, 2026-12-08)
+    'browser',
     # The website's CDK app and publisher: its own uv project (docs/specs/2026-10-27-glitchy-games-
     # website-design.md), formatted and linted by the same ruff rules
     'infra',

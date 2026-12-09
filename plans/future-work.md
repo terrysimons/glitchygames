@@ -2973,10 +2973,15 @@ that task's brief planned TTF for the browser and was followed, so no WOFF2 file
 per entry (today it writes one), and it changes what the desktop draws (the resolver prefers
 WOFF2 where an entry has one).
 
-**Owner call (a gate gap): `browser/` is outside ruff and both type checkers.** The page's own
-modules (`browser/browser_font_client.py`, `browser/browser_storage.py`) are excluded from the
-lint and type-check configuration; sub-plan 3's final review ran ruff on copies (clean), and no
-type checker covers them.
+**Done (the owner, 2026-12-08): `browser/` is under ruff and both type checkers.** The page's
+modules are in ruff's include, basedpyright's include and ty's src (noxfile `_CODE_DIRS` formats
+them); Pyodide's `js`, `pyodide_js`, `pyodide.ffi` and `micropip` are stubbed in `typings/`, and
+JavaScript values are typed `pyodide.ffi.JsProxy`. `browser/boot.py` is now only PyScript's
+top-level `await` of `browser_boot.main` (the bootstrap moved to `browser/browser_boot.py`), and
+is excluded from both type checkers, which read a top-level `await` as invalid syntax. Still
+open: basedpyright warns once per Pyodide import that the stub has no source
+(`reportMissingModuleSource`, 18 warnings), the owner's call (a scoped setting for `browser/`,
+or stand-in source modules).
 
 **Minor items deferred in sub-plan 3's task reviews** (kept here when the worktree's review
 ledger went; each was judged not to block a push), by area:

@@ -500,6 +500,7 @@ class TestGeneratedFiles:
         assert config['files']['./glitchygames.zip'] == './*'
         assert config['files']['./boot_config.json'] == './boot_config.json'
         for module in (
+            'browser_boot.py',
             'browser_storage.py',
             'browser_clipboard.py',
             'browser_user_files.py',
@@ -801,6 +802,7 @@ class TestMain:
         assert sorted(path.name for path in output.iterdir()) == [
             'boot.py',
             'boot_config.json',
+            'browser_boot.py',
             'browser_clipboard.py',
             'browser_font_client.py',
             'browser_storage.py',
