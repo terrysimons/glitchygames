@@ -2924,20 +2924,17 @@ host-lookup threads go without waiting (session rule 8), but a thread still bloc
 system's resolver keeps the interpreter from exiting until it returns. The tool tests use host
 doubles, so they never start such a thread and cannot show it.
 
-**To do (found in sub-plan 3; the owner's call pending): a gamepad
-answers the font screens.** No gamepad press reaches the loader's screens today (the browser's
-prompt and error screen, the desktop's report): the joystick and controller managers, the only
-code that opens devices, are made in `GameEngine._build_game` (`_initialize_event_managers`),
-after the font step, and SDL queues a device's button presses only once it is open
-(docs/glitchygames/fonts/index.md, "No gamepad"). The fix: open the devices
-before `host.prepare_fonts[_async]`, then read them with the engine's existing mapping,
-`GamepadChoiceButtons` (`scenes/builtin_scenes/gamepad_choice.py`): A or Start for Download or
-Play with substitute fonts, B or Back for Play without; Next and Previous need buttons the
-engine has no mapping for yet (the shoulders or the D-pad). It changes when every live run opens
-its devices, so what a recording's device records hold and in what order: decide that first.
-Two siblings list gamepad presses that cannot arrive for the same reason, and would start
-working with it: `fonts/loading_screen.py` `DISMISSING_EVENT_TYPES` (the desktop report) and
-`crt_power_on.py` `SKIP_EVENT_TYPES` (the power-on also runs before `_build_game`).
+**Done** 2026-12-08 (`feature/mascot-demo`, the owner: "do it now"): **a gamepad answers the
+font screens.** A live run opens its joysticks and game controllers before the CRT power-on and
+the font step (`GameEngine.open_input_devices_before_the_game`), through the devices door as
+before, and the game is built with those same managers and devices; device events the screens
+pump meanwhile go to the managers (`follow_device_events`). A or Start says yes, B or Back no
+(the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
+and the d-pad's left and right turn the pages (fonts/loading_screen.py rule 7); the desktop's
+report and the power-on take any button. A recording's device records are unchanged: they go
+into its header as recording starts, after the game is built. Left as is: a joystick SDL has no
+mapping for, or any pad under `--input-mode joystick`, does not answer (no common button
+numbers).
 
 **Decided, no time limit (the owner, 2026-12-08): a browser flush that never ends.** Neither the
 font cache's nor the sound cache's IndexedDB load or flush gets a timeout; what follows is the

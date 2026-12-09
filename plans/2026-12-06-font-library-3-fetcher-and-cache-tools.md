@@ -930,10 +930,10 @@ reload drew it again with no request to any font host (read from IndexedDB).
   their real types, measured in a page (FS.mount: JsException, or SystemError for a missing
   folder; a FS.syncfs that throws at once: JsException; a missing filesystem: AttributeError;
   the callback's error as its text, an FS.ErrnoError named by its errno), no longer a blind
-  except. A gamepad cannot answer the font screens (re-review R4; the Ledger: documented for
-  now): no device is open while the loader runs (docs/glitchygames/fonts/index.md, "No
-  gamepad"; the fix is a future-work to-do; a flush that never ends gets no time limit, for fonts or
-  sounds: the owner, 2026-12-08).
+  except. A gamepad answers the font screens (re-review R4; the owner, 2026-12-08: "do it
+  now"): a live run opens its devices before the power-on and the font step, and the game gets
+  the same ones (docs/glitchygames/fonts/index.md, "Gamepads"; loading_screen.py rule 7). A
+  flush that never ends gets no time limit, for fonts or sounds (the owner, 2026-12-08).
 - On the error screen only its button (or S) answers; other presses do nothing; closing the
   window refuses.
 - One browser check, `glitchygames.browser_platform.in_browser()`.

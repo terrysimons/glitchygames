@@ -14,6 +14,7 @@ import argparse
 import ast
 import asyncio
 import contextlib
+import functools
 import hashlib
 import importlib
 import importlib.resources
@@ -33,7 +34,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
-from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+from glitchygames.crt_power_on import PowerOnOutcome
+from glitchygames.engine import game_engine as game_engine_module
+from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT, DeviceFollowingPump
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
@@ -133,11 +136,14 @@ from glitchygames.fonts.loading_screen import (
 )
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession
+from glitchygames.recording import DEVICE_ENUMERATION_FIELD, DEVICES_HEADER_FIELD
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
+from glitchygames.sources import active_sources
 from glitchygames.tracing import read_trace_result
 from tests import demo_runs
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Iterator
@@ -3767,3 +3773,466 @@ class TestADoubleClickOnNextNeverAnswers:
         loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_b),))
 
         assert loading_screen.download_page == 1
+
+
+# --- a gamepad answers the font screens (the owner, 2026-12-08: "do it now")
+
+
+# The most pages a test turns through before it fails (a page turn that never happens)
+PAGE_LIMIT = 50
+
+
+def pad_press(button: int) -> pygame.event.Event:
+    """Make a game controller's button press, as SDL sends it for an opened mapped pad.
+
+    Returns:
+        The event (the stand-in pad's instance id).
+    """
+    return pygame.event.Event(
+        pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=STAND_IN_PAD.instance_id
+    )
+
+
+@pytest.mark.draws_frames
+class TestAGamepadAnswersTheFontScreens:
+    """A/Start says yes, B/Back no, shoulders and the d-pad turn pages, Y says don't ask again."""
+
+    @staticmethod
+    def paged_consent_prompt(*, tmp_path: Path) -> tuple[LoadingScreen, FontRequest]:
+        """Make a 320x240 consent prompt whose text takes several pages, drawn once.
+
+        Returns:
+            The screen and its request.
+        """
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
+            update={'description': VERY_LONG_DESCRIPTION}
+        )
+        request = request_for(entry=entry, tmp_path=tmp_path)
+        loading_screen.consent_answer(request=request, events=())
+        return loading_screen, request
+
+    @pytest.mark.parametrize(
+        ('button', 'answer'),
+        [
+            (pygame.CONTROLLER_BUTTON_A, 'download'),
+            (pygame.CONTROLLER_BUTTON_START, 'download'),
+            (pygame.CONTROLLER_BUTTON_B, 'plain'),
+            (pygame.CONTROLLER_BUTTON_BACK, 'plain'),
+            (pygame.CONTROLLER_BUTTON_Y, 'never_ask'),
+        ],
+    )
+    def test_the_consent_prompt_answers_on_its_last_page(self, tmp_path, button, answer):
+        loading_screen, request = self.paged_consent_prompt(tmp_path=tmp_path)
+        for _page in range(PAGE_LIMIT):
+            if 'next' not in loading_screen.consent_labels:
+                break
+            loading_screen.consent_answer(
+                request=request, events=(pad_press(pygame.CONTROLLER_BUTTON_RIGHTSHOULDER),)
+            )
+        assert 'next' not in loading_screen.consent_labels
+
+        assert loading_screen.consent_answer(request=request, events=(pad_press(button),)) == (
+            answer
+        )
+
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_Y],
+    )
+    def test_a_yes_or_dont_ask_again_answers_nothing_before_the_last_page(self, tmp_path, button):
+        loading_screen, request = self.paged_consent_prompt(tmp_path=tmp_path)
+
+        assert loading_screen.consent_answer(request=request, events=(pad_press(button),)) is None
+        assert loading_screen.consent_page == 0
+
+    @pytest.mark.parametrize(
+        ('forward', 'back'),
+        [
+            (pygame.CONTROLLER_BUTTON_RIGHTSHOULDER, pygame.CONTROLLER_BUTTON_LEFTSHOULDER),
+            (pygame.CONTROLLER_BUTTON_DPAD_RIGHT, pygame.CONTROLLER_BUTTON_DPAD_LEFT),
+        ],
+        ids=['shoulders', 'd-pad'],
+    )
+    def test_the_shoulders_and_the_d_pad_turn_the_pages(self, tmp_path, forward, back):
+        loading_screen, request = self.paged_consent_prompt(tmp_path=tmp_path)
+
+        loading_screen.consent_answer(request=request, events=(pad_press(forward),))
+        loading_screen.consent_answer(request=request, events=(pad_press(forward),))
+        loading_screen.consent_answer(request=request, events=(pad_press(back),))
+
+        assert loading_screen.consent_page == 1
+
+    def test_a_press_after_a_page_turn_in_one_frame_answers_nothing(self, tmp_path):
+        """N1 on the pad: turning onto the last page and pressing A in one frame is no yes."""
+        loading_screen, request = self.paged_consent_prompt(tmp_path=tmp_path)
+        for _page in range(PAGE_LIMIT):
+            loading_screen.consent_answer(request=request, events=())
+            before = loading_screen.consent_page
+            answer = loading_screen.consent_answer(
+                request=request,
+                events=(
+                    pad_press(pygame.CONTROLLER_BUTTON_RIGHTSHOULDER),
+                    pad_press(pygame.CONTROLLER_BUTTON_A),
+                    pad_press(pygame.CONTROLLER_BUTTON_Y),
+                ),
+            )
+            assert answer is None
+            assert loading_screen.consent_page == before + 1
+            if 'next' not in loading_screen.consent_labels:
+                break
+
+    @pytest.mark.parametrize(
+        ('button', 'answer'),
+        [
+            (pygame.CONTROLLER_BUTTON_A, 'download'),
+            (pygame.CONTROLLER_BUTTON_START, 'download'),
+            (pygame.CONTROLLER_BUTTON_B, 'play_without'),
+            (pygame.CONTROLLER_BUTTON_BACK, 'play_without'),
+            (pygame.CONTROLLER_BUTTON_Y, None),
+        ],
+    )
+    def test_the_browsers_prompt_answers(self, tmp_path, button, answer):
+        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)))
+        requests = consent_requests(count=1, tmp_path=tmp_path)
+        loading_screen.download_answer(requests=requests, events=())
+        assert 'next' not in loading_screen.download_labels
+
+        assert (
+            loading_screen.download_answer(requests=requests, events=(pad_press(button),)) == answer
+        )
+
+    def test_the_browsers_paged_prompt_turns_with_the_pad_and_says_yes_only_at_its_end(
+        self, tmp_path
+    ):
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        requests = consent_requests(count=6, tmp_path=tmp_path)
+        loading_screen.download_answer(requests=requests, events=())
+
+        assert (
+            loading_screen.download_answer(
+                requests=requests, events=(pad_press(pygame.CONTROLLER_BUTTON_A),)
+            )
+            is None
+        )
+        for _page in range(PAGE_LIMIT):
+            if 'next' not in loading_screen.download_labels:
+                break
+            loading_screen.download_answer(
+                requests=requests, events=(pad_press(pygame.CONTROLLER_BUTTON_DPAD_RIGHT),)
+            )
+        assert 'next' not in loading_screen.download_labels
+        assert (
+            loading_screen.download_answer(
+                requests=requests, events=(pad_press(pygame.CONTROLLER_BUTTON_A),)
+            )
+            == 'download'
+        )
+
+    @pytest.mark.parametrize(
+        ('button', 'answer'),
+        [
+            (pygame.CONTROLLER_BUTTON_A, 'substitute'),
+            (pygame.CONTROLLER_BUTTON_START, 'substitute'),
+            (pygame.CONTROLLER_BUTTON_B, None),
+        ],
+    )
+    def test_the_substitute_button_answers_to_a_and_start(self, button, answer):
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+
+        assert (
+            loading_screen.substitute_answer(report=('Missing',), events=(pad_press(button),))
+            == answer
+        )
+
+    def test_any_pad_button_dismisses_the_report(self):
+        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+
+        assert loading_screen.report_dismissed(
+            report=('Missing',), events=(pad_press(pygame.CONTROLLER_BUTTON_X),)
+        )
+
+
+def pad_engine(
+    mocker: MockerFixture, *, game: type[Scene], extra_arguments: tuple[str, ...] = ()
+) -> GoldenTraceEngine:
+    """Construct a real engine for ``game``, the stand-in stick and pad plugged in from its start.
+
+    Returns:
+        GoldenTraceEngine: The engine (not started).
+    """
+    mocker.patch.object(sys, 'argv', [COMMAND_NAME, *ENGINE_ARGUMENTS, *extra_arguments])
+    return GoldenTraceEngine(game=game, stand_in_devices=[STAND_IN_STICK, STAND_IN_PAD])
+
+
+class PadAtTheScreen:
+    """Where a screen first ran: the pad's device as the engine held it, then the pad's press.
+
+    Patched over one ``LoadingScreen`` method (or the engine's power-on): at its first call it
+    notes the engine's stand-in pad (None when not opened yet) and posts ``button`` from the
+    pad, which the screen's next frame pumps, as SDL queues a press of an opened pad.
+    """
+
+    def __init__(self, *, engine: GameEngine, original: Callable[..., Any], button: int) -> None:
+        """Watch ``engine``; call ``original`` for every call."""
+        self.engine = engine
+        self.original = original
+        self.button = button
+        self.calls = 0
+        self.device_at_first_call: Any = None
+        self.results: list[Any] = []
+
+    def __get__(self, instance: object, owner: type | None = None) -> Callable[..., Any]:
+        """Bind to the screen as the method it stands over (patched over a class's method).
+
+        Returns:
+            The watcher, called with the screen first.
+        """
+        return functools.partial(self, instance)
+
+    def __call__(self, *arguments: Any, **keyword_arguments: Any) -> Any:
+        """Note the pad and post its press at the first call, then run the screen.
+
+        Returns:
+            What the screen returns.
+        """
+        if self.calls == 0:
+            self.device_at_first_call = self.engine.input_devices.get(
+                instance_id=STAND_IN_PAD.instance_id
+            )
+            pygame.event.post(pad_press(self.button))
+        self.calls += 1
+        result = self.original(*arguments, **keyword_arguments)
+        self.results.append(result)
+        return result
+
+
+def pad_at(
+    mocker: MockerFixture, *, engine: GameEngine, owner: object, name: str, button: int
+) -> PadAtTheScreen:
+    """Patch ``owner.name`` with a ``PadAtTheScreen`` over it.
+
+    Returns:
+        The watcher.
+    """
+    watcher = PadAtTheScreen(engine=engine, original=getattr(owner, name), button=button)
+    mocker.patch.object(owner, name, watcher)
+    return watcher
+
+
+@pytest.mark.usefixtures('engine_run_environment', 'loading_game_package', 'cache_root')
+class TestThePadIsOpenBeforeTheFontStep:
+    """Devices open before the power-on and the font screens; the game gets the same ones."""
+
+    @pytest.fixture
+    def someone_to_answer(self, mocker: MockerFixture) -> None:
+        """A player at the window (the dummy driver has none; the screens are what is tested)."""
+        mocker.patch.object(loader_module, 'player_can_answer', return_value=True)
+
+    @staticmethod
+    def opened_controllers(mocker: MockerFixture) -> Any:
+        """Spy on every controller the devices door opens.
+
+        Returns:
+            The spy.
+        """
+        return mocker.spy(type(active_sources().devices()), 'open_controller')
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('someone_to_answer', 'downloads_allowed')
+    @pytest.mark.expected_log('WARNING', 'game.fonts', FETCH_ONLY_ID)
+    def test_the_desktop_consent_prompt_reads_the_pad_and_the_game_gets_the_same_pad(
+        self, loading_game_package, hosts, mocker
+    ):
+        engine = pad_engine(
+            mocker, game=loading_game(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
+        )
+        opens = self.opened_controllers(mocker)
+        prompt = pad_at(
+            mocker,
+            engine=engine,
+            owner=LoadingScreen,
+            name='consent_answer',
+            button=pygame.CONTROLLER_BUTTON_B,
+        )
+
+        engine.start()
+
+        assert prompt.device_at_first_call is not None
+        assert prompt.results[-1] == 'plain'
+        assert built_game(engine) is not None
+        assert engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is (
+            prompt.device_at_first_call
+        )
+        assert opens.call_count == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.usefixtures('someone_to_answer', 'downloads_allowed')
+    @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
+    def test_the_desktop_report_is_dismissed_by_the_pad(self, loading_game_package, hosts, mocker):
+        mocker.patch('glitchygames.clock.raw_sleep')
+        hosts.jsdelivr_files.clear()
+        engine = pad_engine(mocker, game=loading_game(package=loading_game_package))
+        report = pad_at(
+            mocker,
+            engine=engine,
+            owner=LoadingScreen,
+            name='report_dismissed',
+            button=pygame.CONTROLLER_BUTTON_A,
+        )
+
+        with pytest.raises(SystemExit) as exit_information:
+            engine.start()
+
+        assert exit_information.value.code == ExitCode.SERVICE_UNAVAILABLE
+        assert report.device_at_first_call is not None
+        assert report.results[-1] is True
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(reason='the power-on picture follows the real counter')
+    def test_the_power_on_is_skipped_by_the_pad(self, loading_game_package, mocker):
+        engine = pad_engine(mocker, game=loading_game(package=loading_game_package, fonts=()))
+        mocker.patch.object(engine, '_power_on_plays', return_value=True)
+        mocker.patch.object(engine, '_power_on_sound_cues', return_value=None)
+        power_on = pad_at(
+            mocker,
+            engine=engine,
+            owner=game_engine_module,
+            name='play_power_on',
+            button=pygame.CONTROLLER_BUTTON_START,
+        )
+
+        engine.start()
+
+        assert power_on.device_at_first_call is not None
+        assert power_on.results == [PowerOnOutcome.SKIPPED]
+        assert built_game(engine) is not None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('downloads_allowed')
+    @pytest.mark.expected_log('WARNING', 'game.fonts', SUBSTITUTED_FETCHED_WORDS, count=1)
+    def test_the_browsers_prompt_reads_the_pad(self, loading_game_package, hosts, mocker):
+        mocker.patch.object(loader_module, 'asks_before_downloading', return_value=True)
+        mocker.patch.object(loader_module, 'player_can_answer', return_value=True)
+        engine = pad_engine(mocker, game=loading_game(package=loading_game_package))
+        opens = self.opened_controllers(mocker)
+        prompt = pad_at(
+            mocker,
+            engine=engine,
+            owner=LoadingScreen,
+            name='download_answer',
+            button=pygame.CONTROLLER_BUTTON_B,
+        )
+
+        async def wait_for_tick() -> float:
+            await asyncio.sleep(0)
+            return 0.0
+
+        asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
+
+        assert prompt.device_at_first_call is not None
+        assert prompt.results[-1] == 'play_without'
+        assert built_game(engine) is not None
+        assert engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is (
+            prompt.device_at_first_call
+        )
+        assert opens.call_count == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.frames_vary(
+        reason='how many chunks arrive in each loader frame follows the real counter'
+    )
+    @pytest.mark.usefixtures('downloads_allowed')
+    def test_a_recording_with_the_pad_after_a_loading_screen_equals_one_with_everything_cached(
+        self, loading_game_package, hosts, tmp_path, mocker
+    ):
+        """Opening the devices before the font step changes nothing a recording holds.
+
+        The door's answers and opened devices are in the header (taken as recording starts,
+        after the game is built), the same whether the devices opened before a loading screen
+        or with the game; the frames are the same too, so the replay is exact.
+        """
+        mocker.patch('glitchygames.clock.raw_sleep')
+        demo_runs.serve_fixed_frame_time(mocker=mocker)
+        recordings: list[dict[str, Any]] = []
+        for run in ('after-loading', 'all-cached'):
+            path = tmp_path / f'{run}.jsonl.gz'
+            engine = pad_engine(
+                mocker,
+                game=loading_game(package=loading_game_package),
+                extra_arguments=('--record-trace', str(path), '--random-seed', '7'),
+            )
+            engine.start()
+            trace = read_trace_result(path=path).trace
+            for frame in trace['frames']:
+                del frame['processing_seconds']
+            recordings.append(trace)
+        after_loading, all_cached = recordings
+
+        assert hosts.requested == [FETCHED_URL]
+        assert after_loading[DEVICES_HEADER_FIELD] == all_cached[DEVICES_HEADER_FIELD]
+        # The pad on both layers (its controller, then its joystick view) and the stick
+        assert {device['instance_id'] for device in after_loading[DEVICES_HEADER_FIELD]} == {
+            STAND_IN_STICK.instance_id,
+            STAND_IN_PAD.instance_id,
+        }
+        assert after_loading[DEVICE_ENUMERATION_FIELD] == all_cached[DEVICE_ENUMERATION_FIELD]
+        assert after_loading['frames'] == all_cached['frames']
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('someone_to_answer', 'downloads_allowed')
+    @pytest.mark.expected_log('WARNING', 'game.fonts', FETCH_ONLY_ID)
+    def test_a_pad_pulled_out_during_the_font_step_is_gone_from_the_game(
+        self, loading_game_package, hosts, mocker
+    ):
+        """Device events the screens pump reach the managers, as the game's frames hand them."""
+        engine = pad_engine(
+            mocker, game=loading_game(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
+        )
+        original = LoadingScreen.consent_answer
+        posted: list[str] = []
+
+        def pull_the_pad_out_then_answer(
+            screen: LoadingScreen, *, request: FontRequest, events: Sequence[pygame.event.Event]
+        ) -> str | None:
+            if not posted:
+                instance_id = STAND_IN_PAD.instance_id
+                pygame.event.post(
+                    pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
+                )
+                pygame.event.post(
+                    pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
+                )
+                posted.append('removed')
+            elif (
+                len(posted) == 1
+                and engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is None
+            ):
+                pygame.event.post(key_down(pygame.K_p))
+                posted.append('answered')
+            return original(screen, request=request, events=events)
+
+        mocker.patch.object(LoadingScreen, 'consent_answer', pull_the_pad_out_then_answer)
+
+        engine.start()
+
+        assert posted == ['removed', 'answered']
+        assert built_game(engine) is not None
+        assert engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is None
+        assert engine.input_devices.get(instance_id=STAND_IN_STICK.instance_id) is not None
+
+    def test_the_screens_pump_the_doors_as_they_are_until_the_devices_open(
+        self, loading_game_package, mocker
+    ):
+        """Before the devices open (a replay never opens them early) a pump is left alone."""
+        engine = pad_engine(mocker, game=loading_game(package=loading_game_package, fonts=()))
+        doors = active_sources()
+
+        assert engine._pump_before_the_game(inner=doors) is doors
+        engine.open_input_devices_before_the_game()
+        following = engine._pump_before_the_game(inner=doors)
+        assert isinstance(following, DeviceFollowingPump)
+        assert following.inner is doors

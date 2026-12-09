@@ -51,6 +51,7 @@ from glitchygames.checks import required
 from glitchygames.color import PURPLE
 from glitchygames.crt_power_on import (
     CrtPowerOnMode,
+    EventPump,
     PowerOnOutcome,
     play_power_on,
     play_power_on_async,
@@ -249,6 +250,42 @@ UNKNOWN_SDL2_EVENT_TYPE_1543 = 1543
 # A declared default resolution is a (width, height) pair
 DECLARED_RESOLUTION_LENGTH = 2
 GAME_NOT_INITIALIZED_MSG = 'Game not initialized.  Pass a game class to the GameEngine constructor.'
+# Device events (a device came, went or was remapped), handed to the managers while the power-on
+# and the font screens pump the doors (GameEngine.follow_device_events)
+JOYSTICK_DEVICE_EVENTS: frozenset[int] = frozenset({pygame.JOYDEVICEADDED, pygame.JOYDEVICEREMOVED})
+CONTROLLER_DEVICE_EVENTS: frozenset[int] = frozenset({
+    pygame.CONTROLLERDEVICEADDED,
+    pygame.CONTROLLERDEVICEREMOVED,
+    pygame.CONTROLLERDEVICEREMAPPED,
+})
+
+
+class DeviceFollowingPump:
+    """A doors' pump whose batches pass through the engine's managers' device handling first.
+
+    The CRT power-on and the font screens pump the doors before the game is built
+    (``GameEngine.follow_device_events``).
+    """
+
+    def __init__(
+        self: Self,
+        *,
+        inner: EventPump,
+        follow: Callable[..., list[pygame.event.Event]],
+    ) -> None:
+        """Pump ``inner``, handing each batch to ``follow`` (its ``pygame_events``)."""
+        self.inner = inner
+        self.follow = follow
+
+    def pump_events(self: Self) -> list[pygame.event.Event]:
+        """Take ``inner``'s batch, its device events handed on first.
+
+        Returns:
+            The batch.
+        """
+        return self.follow(pygame_events=self.inner.pump_events())
+
+
 ASYNC_RUN_NEEDS_HOST_MSG = (
     'start_async() runs live games and watched replays only: a headless replay never gives '
     'control back between frames; run it with start()'
@@ -1944,6 +1981,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # Every joystick and game controller the game sees (glitchygames/input/input_devices.py),
         # following the joystick and controller managers; built with them
         self.input_devices: InputDevices = InputDevices()
+        # True once a live run opened its input devices before the game is built, for the CRT
+        # power-on and the font screens (open_input_devices_before_the_game): the game is then
+        # built with those managers and devices, never a second opening
+        self._input_devices_opened_before_the_game = False
         # The live devices while a playback scope plays on its own (enter_playback_devices)
         self._live_devices_behind_scope: LiveDevicesBehindScope | None = None
 
@@ -2332,23 +2373,29 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self.log.info('Window Title: %s', title)
         self.log.info('Icon Title: %s', icontitle)
 
-    def _initialize_event_managers(self: Self) -> None:
-        """Initialize all event managers for the game engine."""
-        self.registered_events = {}
-        # The managers are shared instances (ResourceManager): this run builds its own, opening
-        # devices through its own doors, instead of getting an earlier run's in this process
+    def open_input_devices_before_the_game(self: Self) -> None:
+        """Open the joysticks and game controllers before the power-on and the font screens.
+
+        A live run (``start``, ``start_async``) calls it before the CRT power-on and the font
+        step, so a game pad can skip the one and answer the other (glitchygames/fonts/
+        loading_screen.py, rule 7). The managers open the devices through the devices door as
+        they always do; ``_initialize_event_managers`` keeps them, so the game is built with the
+        same managers and devices. Nothing is recorded differently: a recording takes the
+        door's answers into its header when it starts, after the game is built, whenever they
+        were given. A replay and a hosted start open their devices with the game, as before.
+        """
+        # The managers tell the scene manager what devices did; with no scene yet it passes
+        # that on to this engine (unhandled device events are not errors), which the setter
+        # names here, before the game is built, rather than in _build_game. The engine's own
+        # audio before the build is made from this engine already (audio_for)
+        self.scene_manager.game_engine = self
+        # A new run's own managers, not an earlier run's in this process (as below)
         events.ResourceManager.release_shared_instances()
-        from glitchygames.events.app import AppEventManager
+        self._open_input_device_managers()
+        self._input_devices_opened_before_the_game = True
 
-        self.app_manager = AppEventManager(game=self.scene_manager)
-        self.audio_manager = AudioEventManager(game=self.scene_manager)
-
-        # Partition the mixer's channels now, before anything can play (sound engine impl spec
-        # 7.1), unless the game's construction already asked for audio
-        self.reserved_channel_partition()
-
-        self.drop_manager = DropEventManager(game=self.scene_manager)
-
+    def _open_input_device_managers(self: Self) -> None:
+        """Make the controller and joystick managers, opening the devices, and follow them."""
         # Which devices and events the game sees (glitchygames/input/input_devices.py, rule 2):
         # auto (the default) both layers, a mapped pad dispatching its controller events and
         # any other device its joystick events; joystick the joystick layer only; controller
@@ -2363,12 +2410,73 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         else:
             self.controller_manager = ControllerEventManager(game=self.scene_manager)
             LOG.info('Input mode: %s (SDL Game Controller API)', input_mode)
+        self.joystick_manager = JoystickEventManager(game=self.scene_manager)
+
+        # The devices the managers just opened (no scene is running yet to be told)
+        self.input_devices = InputDevices(input_mode=input_mode)
+        self._synchronize_input_devices()
+
+    def follow_device_events(
+        self: Self, *, pygame_events: Sequence[pygame.event.Event]
+    ) -> list[pygame.event.Event]:
+        """Hand a batch's device events to the managers before the game is built.
+
+        The power-on and the font screens pump the doors themselves; a pad plugged in or
+        pulled out meanwhile is opened or forgotten as the game's frames would do it, so the
+        game is built with it (``open_input_devices_before_the_game``). Input events are left
+        to the screens.
+
+        Args:
+            pygame_events: One pumped batch.
+
+        Returns:
+            The batch, unchanged.
+        """
+        for pygame_event in pygame_events:
+            if pygame_event.type in JOYSTICK_DEVICE_EVENTS:
+                self.process_joystick_event(events.HashableEvent.from_pygame(pygame_event))
+            elif pygame_event.type in CONTROLLER_DEVICE_EVENTS:
+                self.process_controller_event(events.HashableEvent.from_pygame(pygame_event))
+        return list(pygame_events)
+
+    def _initialize_event_managers(self: Self) -> None:
+        """Initialize all event managers for the game engine."""
+        self.registered_events = {}
+        opened_before = self._input_devices_opened_before_the_game
+        # The managers are shared instances (ResourceManager): this run builds its own, opening
+        # devices through its own doors, instead of getting an earlier run's in this process.
+        # Those it opened before the game was built are kept, with their devices
+        events.ResourceManager.release_shared_instances(
+            keeping=(
+                [
+                    manager
+                    for manager in (self.controller_manager, self.joystick_manager)
+                    if manager is not None
+                ]
+                if opened_before
+                else []
+            )
+        )
+        from glitchygames.events.app import AppEventManager
+
+        self.app_manager = AppEventManager(game=self.scene_manager)
+        self.audio_manager = AudioEventManager(game=self.scene_manager)
+
+        # Partition the mixer's channels now, before anything can play (sound engine impl spec
+        # 7.1), unless the game's construction already asked for audio
+        self.reserved_channel_partition()
+
+        self.drop_manager = DropEventManager(game=self.scene_manager)
+
+        # The joysticks and game controllers (opened, with the devices the game sees), unless
+        # this run opened them before the game was built
+        if not opened_before:
+            self._open_input_device_managers()
 
         self.touch_manager = TouchEventManager(game=self.scene_manager)
         # https://glitchy-games.atlassian.net/browse/GG-23
         self.font_manager = FontManager(game=self.scene_manager)
         self.game_manager = GameEventManager(game=self.scene_manager)
-        self.joystick_manager = JoystickEventManager(game=self.scene_manager)
         self.keyboard_manager = KeyboardEventManager(game=self.scene_manager)
         self.midi_manager = MidiEventManager(
             game=self.scene_manager,
@@ -2377,10 +2485,6 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
         self.mouse_manager = MouseEventManager(game=self.scene_manager)
         self.window_manager = WindowEventManager(game=self.scene_manager)
-
-        # The devices the managers just opened (no scene is running yet to be told)
-        self.input_devices = InputDevices(input_mode=input_mode)
-        self._synchronize_input_devices()
 
     def _synchronize_input_devices(self: Self) -> None:
         """Follow the managers' devices, telling the active scene which came and went.
@@ -4054,13 +4158,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         with self._crash_boundary(profiler=profiler):
             if self._begin_run():
                 font_start = self._font_start()
+                self._open_input_devices_for_a_live_run()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
                     startup_sounds = self._prepared_startup_sounds()
                     self._hand_back_power_on(
                         outcome=await play_power_on_async(
                             screen=self.screen,
-                            sources=active_sources(),
+                            sources=self._pump_before_the_game(inner=active_sources()),
                             wait_for_tick=wait_for_tick,
                             sound_cues=sound_cues,
                             idle_work=(
@@ -4071,7 +4176,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                     )
                 if self.host is not None and not self._fonts_let_the_game_start(
                     outcome=await self.host.prepare_fonts_async(
-                        start=font_start, screen=self.screen, wait_for_tick=wait_for_tick
+                        start=font_start,
+                        screen=self.screen,
+                        wait_for_tick=wait_for_tick,
+                        pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
                     )
                 ):
                     return
@@ -4219,25 +4327,50 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 exit_with(exit_code=ExitCode.INTERNAL_ERROR, cause=teardown_error)
         self._end_run(exit_code=exit_code, run_error=run_error)
 
+    def _open_input_devices_for_a_live_run(self: Self) -> None:
+        """Open the input devices before the power-on and the font step, in a live run only.
+
+        A live run has a host; a replay (no host) opens its recording's devices with the game,
+        as its doors serve them (``open_input_devices_before_the_game``).
+        """
+        if self.host is not None:
+            self.open_input_devices_before_the_game()
+
+    def _pump_before_the_game(self: Self, *, inner: EventPump) -> EventPump:
+        """Give the power-on and the font screens ``inner``'s pump, following device events.
+
+        Returns:
+            A pump handing each batch's device events to the managers first when they were
+                opened before the game (``follow_device_events``), else ``inner``.
+        """
+        if not self._input_devices_opened_before_the_game:
+            return inner
+        return DeviceFollowingPump(inner=inner, follow=self.follow_device_events)
+
     def _run_game(self: Self) -> None:
         """Construct the game and run its scenes: the whole run inside start()'s crash boundary."""
         if not self._begin_run():
             return
         font_start = self._font_start()
+        self._open_input_devices_for_a_live_run()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
             startup_sounds = self._prepared_startup_sounds()
             self._hand_back_power_on(
                 outcome=play_power_on(
                     screen=self.screen,
-                    sources=active_sources(),
+                    sources=self._pump_before_the_game(inner=active_sources()),
                     sound_cues=sound_cues,
                     idle_work=None if startup_sounds is None else startup_sounds.compile_for,
                 ),
                 sound_cues=sound_cues,
             )
         if self.host is not None and not self._fonts_let_the_game_start(
-            outcome=self.host.prepare_fonts(start=font_start, screen=self.screen)
+            outcome=self.host.prepare_fonts(
+                start=font_start,
+                screen=self.screen,
+                pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
+            )
         ):
             return
         self._build_game(paced_by_timer=True)
@@ -4291,8 +4424,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         Called only when the picture plays (``_power_on_plays``), so the sound keeps the
         picture's rules: never under ``--headless`` (auto), before a replay, an audit, a
         rebaseline or a recording (feature spec 12.1, AUD-CRT-002). The audio engine is made
-        here, before the game is built and so before ``SceneManager.game_engine`` is set, from
-        this engine's options and channel partition (``SceneManager.audio_for``): the game's
+        here, before the game is built, from this engine's options and channel partition
+        (``SceneManager.audio_for``, whether or not ``SceneManager.game_engine`` is set yet: a
+        live run sets it as it opens the input devices first): the game's
         ``scene_manager.audio`` is then this same engine (rulings R34, R35).
 
         Returns:

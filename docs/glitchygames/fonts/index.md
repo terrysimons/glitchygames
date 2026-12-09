@@ -263,12 +263,16 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     (`tests/test_font_catalog_browser_hosts.py`); measure a new host in a real browser first.
   - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
     probe says so, `resolver.preferred_formats`).
-  - **No gamepad.** A gamepad cannot answer the prompt or the error screen: the keyboard, a
-    click or a tap must. The engine opens joysticks and game controllers in `_build_game`
-    (`_initialize_event_managers`), after the font step, and SDL queues a device's button
-    presses only once it is open, so no gamepad press arrives while these screens are up (the
-    desktop's report, dismissed by any press, has the same gap for gamepads). Opening the
-    devices before the font step is a to-do in plans/future-work.md (the font library).
+  - **Gamepads.** A mapped gamepad answers every font screen, in the browser and on the
+    desktop: A or Start says yes (Download, Download it, Play with substitute fonts), B or Back
+    no (Play without, Plain font), Y is "don't ask again" (the desktop's consent prompt), and
+    the shoulders or the d-pad's left and right turn the pages; any button dismisses the
+    desktop's report and skips the CRT power-on. A live run opens its joysticks and game
+    controllers before the power-on and the font step
+    (`GameEngine.open_input_devices_before_the_game`), and the game is built with those same
+    devices; a pad plugged in or pulled out meanwhile is followed. A recording holds the same device records either way (they go into its header as
+    it starts, after the game is built), so replays are unchanged. A joystick SDL has no mapping
+    for, or any pad under `--input-mode joystick`, does not answer these screens.
 
 ## Hosts, privacy and the one no-session decision
 
@@ -316,8 +320,6 @@ These are recorded here as open; nothing in the engine depends on the answers ye
   to 2.000 would give it a browser-readable source with no pixel changed. Monogram's author
   keeps it on GitLab only; the copies on GitHub are other people's game projects, none of them
   byte for byte the pin.
-- Opening the input devices before the font step, so a gamepad can answer the browser's screens
-  (see "No gamepad" above).
 
 ## The fallback chain
 

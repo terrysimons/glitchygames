@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from glitchygames.audio.accounting import AudioFrameAccount
-    from glitchygames.fonts.loader import FontStart, FontStartOutcome
+    from glitchygames.fonts.loader import EventPump, FontStart, FontStartOutcome
     from glitchygames.input.devices import DeviceRegistry
     from glitchygames.input.state import InputSnapshot
     from glitchygames.replay.driver import FrameOverlay
@@ -484,7 +484,13 @@ class GameHost:
         self.sources = sources
         self.pacer = TickPacer()
 
-    def prepare_fonts(self: Self, *, start: FontStart, screen: pygame.Surface) -> FontStartOutcome:
+    def prepare_fonts(
+        self: Self,
+        *,
+        start: FontStart,
+        screen: pygame.Surface,
+        pump_events: EventPump | None = None,
+    ) -> FontStartOutcome:
         """Make the inner game's declared fonts ready, blocking, before it is built.
 
         The wrapper's font loader (glitchygames/fonts/loader.py ``prepare_fonts``) draws on
@@ -494,6 +500,8 @@ class GameHost:
         Args:
             start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
             screen: The game's display surface.
+            pump_events: These doors' pump as the engine hands it (following device events:
+                ``GameEngine.follow_device_events``); None pumps the doors as they are.
 
         Returns:
             Whether the game starts, the run ends (the window was closed), or the engine refuses
@@ -505,7 +513,9 @@ class GameHost:
         from glitchygames.fonts.loading_screen import LoadingScreen
 
         return prepare_fonts(
-            start=start, screens=LoadingScreen(screen=screen), pump_events=self.sources.pump_events
+            start=start,
+            screens=LoadingScreen(screen=screen),
+            pump_events=self.sources.pump_events if pump_events is None else pump_events,
         )
 
     async def prepare_fonts_async(
@@ -514,6 +524,7 @@ class GameHost:
         start: FontStart,
         screen: pygame.Surface,
         wait_for_tick: Callable[[], Awaitable[float]],
+        pump_events: EventPump | None = None,
     ) -> FontStartOutcome:
         """Make the inner game's declared fonts ready one awaited tick per loader frame.
 
@@ -524,6 +535,7 @@ class GameHost:
             start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
             screen: The game's display surface.
             wait_for_tick: Waits for the next outer tick and returns its timestamp (seconds).
+            pump_events: As ``prepare_fonts``'s.
 
         Returns:
             As ``prepare_fonts``.
@@ -535,7 +547,7 @@ class GameHost:
         return await prepare_fonts_async(
             start=start,
             screens=LoadingScreen(screen=screen),
-            pump_events=self.sources.pump_events,
+            pump_events=self.sources.pump_events if pump_events is None else pump_events,
             wait_for_tick=wait_for_tick,
         )
 

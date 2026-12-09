@@ -60,6 +60,17 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    S or a click inside it (``substitute_area``) chooses substitutes, and nothing else answers it
    (a missed click must not end the game: the loader's rule 7); its text stops above the button
    as rule 4 cuts it.
+7. A mapped game pad answers every screen, on its controller layer (``CONTROLLERBUTTONDOWN``,
+   the same button ids on every mapped pad; the engine opens the devices before the power-on and
+   the font step: ``GameEngine.open_input_devices_before_the_game``). As the engine's pause and
+   game-over screens (``gamepad_choice``): A or Start says yes (Download, Download it, Play with
+   substitute fonts), B or Back no (Play without, Plain font); Y is "don't ask again", a button
+   no page turn shares; the shoulders and the d-pad's left and right turn the pages
+   (``PAGE_TURN_PAD_BUTTONS``). A pad's button names its answer as a key does: it answers only
+   where the page shows that button, a page turn by it ends the frame's reading (rule 3), and it
+   is never held after a page turn as a click is. Any pad button dismisses the report (rule 4).
+   A joystick SDL has no mapping for (its joystick layer only, or ``--input-mode joystick``)
+   does not answer: its button numbers name nothing in common.
 """
 
 from __future__ import annotations
@@ -81,6 +92,7 @@ from glitchygames.fonts.loader import (
 )
 from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.opacity import make_opaque
+from glitchygames.scenes.builtin_scenes.gamepad_choice import CONTINUE_BUTTONS, QUIT_BUTTONS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -158,9 +170,29 @@ DOWNLOAD_CHOICE_KEYS: Final[dict[int, DownloadChoice]] = {
     pygame.K_p: 'play_without',
     pygame.K_2: 'play_without',
 }
+# Rule 7: a mapped game pad's buttons (SDL's controller layer, the same on every mapped pad).
+# The engine's other screens' buttons (gamepad_choice: pause, game over): A or Start says yes,
+# B or Back no; Y says "don't ask again" (no page turn shares it); the shoulders and the d-pad's
+# left and right turn the pages
+CONSENT_PAD_BUTTONS: Final[dict[int, ConsentChoice]] = {
+    **dict.fromkeys(CONTINUE_BUTTONS, 'download'),
+    **dict.fromkeys(QUIT_BUTTONS, 'plain'),
+    pygame.CONTROLLER_BUTTON_Y: 'never_ask',
+}
+DOWNLOAD_PAD_BUTTONS: Final[dict[int, DownloadChoice]] = {
+    **dict.fromkeys(CONTINUE_BUTTONS, 'download'),
+    **dict.fromkeys(QUIT_BUTTONS, 'play_without'),
+}
+SUBSTITUTE_PAD_BUTTONS: Final[frozenset[int]] = frozenset(CONTINUE_BUTTONS)
 NEXT_PAGE_LABEL: Final[str] = 'N: Next'
 PREVIOUS_PAGE_LABEL: Final[str] = 'B: Previous'
 PAGE_TURN_KEYS: Final[dict[int, PageTurn]] = {pygame.K_n: 'next', pygame.K_b: 'previous'}
+PAGE_TURN_PAD_BUTTONS: Final[dict[int, PageTurn]] = {
+    pygame.CONTROLLER_BUTTON_RIGHTSHOULDER: 'next',
+    pygame.CONTROLLER_BUTTON_DPAD_RIGHT: 'next',
+    pygame.CONTROLLER_BUTTON_LEFTSHOULDER: 'previous',
+    pygame.CONTROLLER_BUTTON_DPAD_LEFT: 'previous',
+}
 # Rules 3 and 5 (review F1): frames after a page turn in which no click answers. Next's button
 # on the page before the last stands where an answer stands on the last page, so a double-click
 # on Next would land on that answer; half a second at 60 frames a second is past a double-click.
@@ -615,6 +647,7 @@ class LoadingScreen:
             labels=self.consent_labels,
             areas=self.choice_areas,
             keys=(CHOICE_KEYS, PAGE_TURN_KEYS),
+            pad_buttons=(CONSENT_PAD_BUTTONS, PAGE_TURN_PAD_BUTTONS),
         )
         match button:
             case 'next' | 'previous':
@@ -678,6 +711,7 @@ class LoadingScreen:
             labels=self.download_labels,
             areas=self.download_choice_areas,
             keys=(DOWNLOAD_CHOICE_KEYS, PAGE_TURN_KEYS),
+            pad_buttons=(DOWNLOAD_PAD_BUTTONS, PAGE_TURN_PAD_BUTTONS),
         )
         match button:
             case 'next' | 'previous':
@@ -695,6 +729,7 @@ class LoadingScreen:
         labels: dict[Button, str],
         areas: dict[Button, pygame.Rect],
         keys: Sequence[Mapping[int, Button]],
+        pad_buttons: Sequence[Mapping[int, Button]],
     ) -> Button | None:
         """Read a paged prompt's one press this frame (rules 3 and 5; reviews N1 and F1).
 
@@ -702,8 +737,8 @@ class LoadingScreen:
         (its later presses would answer a page never shown) and starts the hold: for
         ``PAGE_TURN_ANSWER_HOLD_FRAMES`` frames after it no click answers (a click on an answer
         is passed over), so a double-click on Next never presses what the next page shows in
-        its place. Only clicks are held: a key names its button wherever it stands, and a page
-        turn by key ends the frame (N1). Page turns are never held.
+        its place. Only clicks are held: a key or a pad button names its button wherever it
+        stands, and a page turn by either ends the frame (N1). Page turns are never held.
 
         Returns:
             The button pressed, or None.
@@ -711,7 +746,9 @@ class LoadingScreen:
         holding = self.answer_hold_frames > 0
         self.answer_hold_frames = max(0, self.answer_hold_frames - 1)
         for event in events:
-            button = self._pressed_prompt_button(event=event, labels=labels, areas=areas, keys=keys)
+            button = self._pressed_prompt_button(
+                event=event, labels=labels, areas=areas, keys=keys, pad_buttons=pad_buttons
+            )
             if button is None:
                 continue
             if button in PAGE_TURN_BUTTONS:
@@ -728,21 +765,25 @@ class LoadingScreen:
         labels: dict[Button, str],
         areas: dict[Button, pygame.Rect],
         keys: Sequence[Mapping[int, Button]],
+        pad_buttons: Sequence[Mapping[int, Button]],
     ) -> Button | None:
-        """Read which of a drawn prompt's buttons an event pressed (its key or a click in it).
+        """Read which of a drawn prompt's buttons an event pressed (a key, a pad button, a click).
 
-        A key answers for the first button it names that the page shows; a key the page shows
-        no button for answers nothing.
+        A key or a game pad's button (its controller layer, rule 7) answers for the first button
+        it names that the page shows; one the page shows no button for answers nothing.
 
         Returns:
             The button, or None for a press of no button the page shows.
         """
-        if event.type == pygame.KEYDOWN:
-            for key_buttons in keys:
-                button = key_buttons.get(event.key)
-                if button is not None and button in labels:
-                    return button
-            return None
+        if event.type in {pygame.KEYDOWN, pygame.CONTROLLERBUTTONDOWN}:
+            named = (
+                (key_buttons.get(event.key) for key_buttons in keys)
+                if event.type == pygame.KEYDOWN
+                else (pad_map.get(event.button) for pad_map in pad_buttons)
+            )
+            return next(
+                (button for button in named if button is not None and button in labels), None
+            )
         if event.type == pygame.MOUSEBUTTONDOWN:
             for button, area in areas.items():
                 if area.collidepoint(event.pos):
@@ -855,7 +896,8 @@ class LoadingScreen:
         """Draw the browser's report with its substitute-fonts button and read the events (rule 6).
 
         Returns:
-            ``substitute`` for S or a click inside the button, else None: nothing else answers.
+            ``substitute`` for S, a pad's A or Start, or a click inside the button, else None:
+                nothing else answers.
         """
         self.screen.fill(BACKGROUND_COLOR)
         self.substitute_area = self.draw_buttons(labels={'substitute': SUBSTITUTE_LABEL})[
@@ -865,6 +907,8 @@ class LoadingScreen:
         self._present()
         for event in events:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_s:
+                return 'substitute'
+            if event.type == pygame.CONTROLLERBUTTONDOWN and event.button in SUBSTITUTE_PAD_BUTTONS:
                 return 'substitute'
             if event.type == pygame.MOUSEBUTTONDOWN and self.substitute_area.collidepoint(
                 event.pos
