@@ -30,7 +30,10 @@
   it off the page (`BROWSER_UNREACHED_STARTS`). It failed on this bug with
   `bitmappy.editor -> bitmappy -> bitmappy.ai_worker -> glitchygames.ai.local_service -> httpx2`
 - **Not covered**: imports inside functions are not followed by the static guard; they are listed
-  with their gates in `plans/future-work.md` (Code quality, "Browser code paths")
+  with their gates in `plans/future-work.md` (Code quality, "Browser code paths"). The run-time
+  guard (`test_every_browser_game_starts_no_thread_or_process_on_a_page`) runs each game's start
+  on the browser's platform with thread and process starts made to fail, but only the default
+  start with no input
 - **Files**: `src/glitchygames/ai/chat_models.py`, `src/glitchygames/ai/local_service.py`,
   `src/apps/bitmappy/src/bitmappy/ai_worker.py`, `tests/ast_scanning.py`,
   `tests/test_build_browser_bundle.py`

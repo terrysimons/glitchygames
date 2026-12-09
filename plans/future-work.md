@@ -2600,8 +2600,12 @@ standard library's `tomllib`. In order:
       (left out): `--record-golden-trace` only, a tool option no page passes.
     - `replay/tools/font_cache_tools.py` 396 -> `glitchygames.fonts.fetch` (httpx2): the
       font-cache fill tools only.
-    A run-time check would start each browser game under `sys.platform == 'emscripten'` for a
-    few frames with thread and process starts made to fail, and cover all of these.
+    Done in part (2026-12-08): `test_every_browser_game_starts_no_thread_or_process_on_a_page`
+    runs each browser game on the browser's platform through `start_async` for 10 ticks, every
+    thread and process start made to fail (it found `print_system_info`'s `uname -p`, now skipped
+    on a page). Open: it covers only a start with the page's default arguments and no input, so
+    paths behind a player's action (the AI console, a font Download, Load and Save) rest on their
+    gates; a scripted input per game would reach them.
   - Done (2026-12-08): the six starts once kept off a page only by what Pyodide lacks
     (`build_info._git_output`, `machine_state._tool_output`, ControllerAudio's three players,
     `VoiceAssistant.stop_listening_and_respond`) now check `browser_platform.in_browser()` first.

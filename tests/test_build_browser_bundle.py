@@ -62,6 +62,7 @@ from scripts.workspace_packages import (
     workspace_members,
 )
 
+from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay.tools.children import game_entry_point
 from tests.ast_scanning import (
@@ -1831,6 +1832,181 @@ class TestBrowserCodePaths:
         assert isinstance(node, ast.ImportFrom)
 
         assert resolved_module(node=node, package=package) == resolved
+
+
+# The run-time half of the browser guards: each game runs on the browser's platform, so the
+# lazily imported paths the static scan cannot see (imports inside functions) run as on a page.
+# How many outer ticks each game runs before the probe posts QUIT, and how many it may run
+# after that before the probe gives up on it
+BROWSER_RUN_TICKS: Final[int] = 10
+BROWSER_RUN_TICK_LIMIT: Final[int] = 200
+
+# Run in a child Python, one game each: import the game's module, then do as browser/boot.py
+# does (sys.argv the game's command, GameEngine(game=...), start_async on outer ticks) with
+# sys.platform the browser's (the way the engine's own tests fake a page) and every thread and
+# process start made to fail as Pyodide fails it (RuntimeError for a thread, OSError for a
+# process), each recorded with the call outside the standard library that made it. QUIT is
+# posted after BROWSER_RUN_TICKS ticks. The last line printed is the run as JSON
+BROWSER_RUN_PROBE = """
+import _thread, asyncio, importlib, json, os, subprocess, sys, sysconfig, threading, traceback
+
+module_name, scene_class, command, search_directory = sys.argv[1:5]
+run_ticks, tick_limit = int(sys.argv[5]), int(sys.argv[6])
+if search_directory:
+    sys.path.insert(0, search_directory)
+standard_library = sysconfig.get_paths()['stdlib']
+started = []
+
+
+def refuse(kind):
+    def refused(*arguments, **keywords):
+        stack = traceback.extract_stack()[:-1]
+        callers = [frame for frame in stack if not frame.filename.startswith(standard_library)]
+        caller = (callers or stack)[-1]
+        started.append(f'{kind} from {caller.filename}:{caller.lineno} ({caller.name})')
+        if kind == 'process':
+            raise OSError(38, 'a browser page cannot start a process')
+        raise RuntimeError("can't start new thread")
+
+    return refused
+
+
+game_class = getattr(importlib.import_module(module_name), scene_class)
+import pygame
+from glitchygames.browser_platform import BROWSER_PLATFORM
+from glitchygames.engine import GameEngine
+from glitchygames.recording import post_input_event
+
+sys.platform = BROWSER_PLATFORM
+threading.Thread.start = refuse('thread')
+_thread.start_new_thread = refuse('thread')
+subprocess.Popen.__init__ = refuse('process')
+for name in ('fork', 'forkpty', 'posix_spawn', 'posix_spawnp', 'system'):
+    if hasattr(os, name):
+        setattr(os, name, refuse('process'))
+sys.argv = [command]
+ticks = []
+
+
+async def wait_for_tick():
+    await asyncio.sleep(0)
+    ticks.append(len(ticks) / 60)
+    if len(ticks) == run_ticks:
+        post_input_event(pygame.event.Event(pygame.QUIT))
+    if len(ticks) > tick_limit:
+        raise RuntimeError(f'still running after {len(ticks)} ticks')
+    return ticks[-1]
+
+
+exit_code = 0
+try:
+    asyncio.run(GameEngine(game=game_class).start_async(wait_for_tick=wait_for_tick))
+except SystemExit as exit_request:
+    exit_code = exit_request.code
+print(json.dumps({'started': started, 'ticks': len(ticks), 'exit_code': exit_code}))
+"""
+
+
+class BrowserRun(BaseModel):
+    """What one game did on the browser's platform (``BROWSER_RUN_PROBE``'s last line)."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    # Each thread or process start, with the call that made it
+    started: list[str]
+    ticks: int
+    exit_code: int
+
+
+def run_on_the_browsers_platform(
+    *, module: str, scene_class: str, command: str, search_directory: Path | None = None
+) -> BrowserRun:
+    """Run one game for ``BROWSER_RUN_TICKS`` ticks as a page would, in a child Python.
+
+    Args:
+        module: The game's module (``GameSpecification.module``).
+        scene_class: The scene class in it.
+        command: The game's command, its ``sys.argv[0]``.
+        search_directory: A directory to import the module from first (a planted game).
+
+    Returns:
+        The run.
+
+    Raises:
+        AssertionError: If the probe itself failed (its output is in the message).
+    """
+    result = run_command(
+        command=[
+            sys.executable,
+            '-c',
+            BROWSER_RUN_PROBE,
+            module,
+            scene_class,
+            command,
+            '' if search_directory is None else str(search_directory),
+            str(BROWSER_RUN_TICKS),
+            str(BROWSER_RUN_TICK_LIMIT),
+        ],
+        environment=os.environ,
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+    )
+    last_line = result.stdout.strip().rpartition('\n')[2]
+    if result.returncode != 0 or not last_line.startswith('{'):
+        message = f'{module}: the probe failed (exit {result.returncode}):\n{result.stdout}'
+        raise AssertionError(message)
+    return BrowserRun.model_validate_json(last_line)
+
+
+@pytest.mark.parametrize('game', sorted(GAMES))
+def test_every_browser_game_starts_no_thread_or_process_on_a_page(game: str):
+    """A game run as a page runs it starts no thread or process, lazily imported paths included.
+
+    The static guards read only what loads with a page's modules; this runs each game, on the
+    browser's platform, through ``start_async`` as browser/boot.py does, with every start made to
+    fail, so a start behind a function-level import fails here.
+    """
+    specification = GAMES[game]
+
+    run = run_on_the_browsers_platform(
+        module=specification.module, scene_class=specification.scene_class, command=game
+    )
+
+    assert run.started == []
+    assert (run.exit_code, run.ticks) == (ExitCode.SUCCESS, BROWSER_RUN_TICKS)
+
+
+# A game whose first frame starts a thread behind an import inside a function, which the static
+# scan does not see (written to tmp_path; never imported by this process)
+PLANTED_LAZY_THREAD_GAME = """
+from glitchygames.scenes import Scene
+
+
+class PlantedLazyThreadGame(Scene):
+    NAME = 'PlantedLazyThreadGame'
+
+    def dt_tick(self, dt):
+        import threading
+
+        threading.Thread(target=print).start()
+"""
+
+
+def test_a_planted_lazy_thread_start_fails_the_run_on_a_page(tmp_path):
+    """A thread started behind a function-level import is caught, with the line that starts it."""
+    (tmp_path / 'planted_lazy_thread_game.py').write_text(PLANTED_LAZY_THREAD_GAME)
+
+    run = run_on_the_browsers_platform(
+        module='planted_lazy_thread_game',
+        scene_class='PlantedLazyThreadGame',
+        command='planted-lazy-thread-game',
+        search_directory=tmp_path,
+    )
+
+    assert run.started[:1] == [
+        f'thread from {tmp_path / "planted_lazy_thread_game.py"}:11 (dt_tick)'
+    ]
+    assert run.exit_code != ExitCode.SUCCESS
 
 
 def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocker):
