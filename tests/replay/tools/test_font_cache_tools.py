@@ -16,10 +16,8 @@ import argparse
 import hashlib
 import importlib
 import inspect
-import io
 import json
 import sys
-import zipfile
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
@@ -34,7 +32,6 @@ from glitchygames.fonts.catalog import (
     FontCatalog,
     FontsourceSource,
     GithubSource,
-    GithubZipSource,
     UrlSource,
     download_url,
     engine_catalog,
@@ -394,8 +391,8 @@ def keep_core_faces(*, root: Path) -> None:
     """Put every core face in the cache, as an earlier fill would have downloaded them.
 
     The core faces download from their upstream hosts, which these tests' doubles do not serve
-    (GitLab, a release zip): a fill on such a cache counts them kept and connects only for the
-    game's own faces.
+    (GitHub's and GitLab's raw files): a fill on such a cache counts them kept and connects only
+    for the game's own faces.
     """
     store_filled_engine_faces(root=root, font_ids=CORE_FACE_IDS)
 
@@ -904,50 +901,24 @@ def test_fill_on_the_game_fetches_its_declared_font_and_keeps_the_core_faces(
 def engine_catalog_served_by(*, hosts: FontHosts) -> FontCatalog:
     """Serve every core face from its own upstream URL through the doubles, with its real bytes.
 
-    A ``url`` source is served at its URL (GitHub's or GitLab's raw files). A ``github-zip``
-    source (Bungee's) is served a zip holding the face at its member path; the real release zip
-    is not a fixture, so the returned catalog pins that zip (its SHA-256 and size) instead, the
-    face's own file pin unchanged.
+    Every core face's source is a ``url`` (GitHub's or GitLab's raw files), served at its URL.
 
     Returns:
-        The engine catalog, its zip sources pinned to the doubles' zips.
+        The engine catalog, unchanged (its pins are the real files').
     """
     catalog = engine_catalog()
-    fonts = []
     for entry in catalog.fonts:
         if entry.id not in CORE_FACE_IDS:
-            fonts.append(entry)
             continue
         font_file = entry.files[0]
         content = filled_engine_face_path(font_id=entry.id).read_bytes()
-        sources = []
         for source in font_file.sources:
-            if isinstance(source, UrlSource):
-                if source.url.startswith(f'https://{GITLAB_HOST}/'):
-                    hosts.serve_gitlab_raw(url=source.url, content=content)
-                else:
-                    hosts.serve_github_raw(url=source.url, content=content)
-                sources.append(source)
+            assert isinstance(source, UrlSource), entry.id
+            if source.url.startswith(f'https://{GITLAB_HOST}/'):
+                hosts.serve_gitlab_raw(url=source.url, content=content)
             else:
-                assert isinstance(source, GithubZipSource), entry.id
-                archive = io.BytesIO()
-                with zipfile.ZipFile(archive, 'w') as writer:
-                    writer.writestr(source.member, content)
-                zipped = archive.getvalue()
-                hosts.serve_github_asset(
-                    url=download_url(source=source, file_format=font_file.format), content=zipped
-                )
-                sources.append(
-                    source.model_copy(
-                        update={
-                            'asset_sha256': hashlib.sha256(zipped).hexdigest(),
-                            'asset_bytes': len(zipped),
-                        }
-                    )
-                )
-        served = font_file.model_copy(update={'sources': tuple(sources)})
-        fonts.append(entry.model_copy(update={'files': (served,)}))
-    return catalog.model_copy(update={'fonts': tuple(fonts)})
+                hosts.serve_github_raw(url=source.url, content=content)
+    return catalog
 
 
 def test_a_fill_on_an_empty_cache_downloads_every_core_face_from_its_upstream_host(
@@ -956,7 +927,7 @@ def test_a_fill_on_an_empty_cache_downloads_every_core_face_from_its_upstream_ho
     """Decision 12: only Vera ships, so a fill fetches each core face from its own source.
 
     Through the doubles, every face's real bytes at the catalog's own URLs (GitHub raw, GitLab
-    raw, a release zip): each is verified by its pin and stored; nothing is copied.
+    raw): each is verified by its pin and stored; nothing is copied.
     """
     hosts = served_hosts()
     catalog = engine_catalog_served_by(hosts=hosts)

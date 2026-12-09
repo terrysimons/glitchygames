@@ -25,11 +25,15 @@ the binaries and the browser bundles carry no other font (decision 12 of the fet
 downloads on demand into the font cache, like any cataloged face, and until it is downloaded its
 text draws with Vera through the fallback chain. Each is the family's full, uncut TTF, pinned by
 SHA-256 (the owner, 2026-12-08: never a Fontsource subset, which would drop scripts and modify a
-Reserved Font Name face): Bungee from its GitHub release, every other family from a
+Reserved Font Name face): every family from a
 commit-pinned `url` source, a file of the family's own repository at a commit (JetBrains Mono at
 its v2.304 tag; Noto Sans and Noto Sans Mono from the Noto project's built fonts,
 notofonts.github.io; Monogram from its author's GitLab repository), or of google/fonts at a commit
-for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face.
+for Press Start 2P, Russo One and Orbitron, whose own repositories have no release of the face,
+and for Bungee, whose own repositories commit no font file: google/fonts' copy is Bungee 2.000,
+byte for byte its v2.000 release's `Bungee_Basic/Bungee-Regular.ttf` (re-pinned from the 2.001
+release zip by the owner, 2026-12-09, so the browser can read it; the glyphs are the same, only
+the version in the `head` and `name` tables differs).
 Noto Sans, Noto Sans Mono and JetBrains Mono do have releases, but each is one zip far larger
 than the face (117 MB, 32 MB and 5.6 MB for faces of 0.8 MB, 0.6 MB and 0.3 MB), so their
 five faces come from commit-pinned URLs serving the same file, byte for byte the zip's member
@@ -255,9 +259,9 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
     (`Access-Control-Allow-Origin`). Measured 2026-12-08: jsDelivr (Fontsource) and
     raw.githubusercontent.com allow it; GitHub's release downloads (github.com) and GitLab's raw
     files do not, so in the browser those sources are skipped with that reason
-    (`browser_hosts.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Bungee (a GitHub
-    release zip) and Monogram (GitLab) cannot be downloaded in the browser today: the prompt
-    says so for such a face, with the reason, and leaves it out of the total size. Every host a
+    (`browser_hosts.BROWSER_UNREADABLE_HOSTS`) and the next source is tried. Monogram
+    (GitLab) cannot be downloaded in the browser today: the prompt says so for such a face,
+    with the reason, and leaves it out of the total size. Every host a
     committed catalog downloads from must be one measured readable or unreadable
     (`tests/test_font_catalog_browser_hosts.py`); measure a new host in a real browser first.
   - **Formats.** The browser plans TTF, never WOFF2 (its FreeType has no brotli: the capability
@@ -284,9 +288,8 @@ and no other. The hosts today, by source kind:
 
 | Source kind | Host contacted | Used by |
 | --- | --- | --- |
-| `url` | `raw.githubusercontent.com` (a file of the family's repository, or of google/fonts, at a commit) | every core face but Bungee and Monogram |
+| `url` | `raw.githubusercontent.com` (a file of the family's repository, or of google/fonts, at a commit) | every core face but Monogram |
 | `url` | `gitlab.com` (raw file at a commit) | Monogram |
-| `github-zip` | `github.com`, which redirects to GitHub's release storage (every redirect target must be https) | Bungee |
 | `fontsource` | `cdn.jsdelivr.net` | the engine's four Noto script faces (Arabic, Hebrew, Devanagari, Thai) and Brave Adventurer's Tiny5 (its own catalog) |
 
 The host sees the player's network address and which file was asked for; the request carries no key, identifier or cookie of ours (the client's own
@@ -314,15 +317,11 @@ to-do in plans/future-work.md).
 
 These are recorded here as open; nothing in the engine depends on the answers yet.
 
-- Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
-  so both are unavailable in the browser (the prompt says so, with the reason). No
-  commit-pinned file on raw.githubusercontent.com is byte for byte the pinned one (looked up
-  2026-12-08). Bungee's own repositories (djrrb/Bungee, googlefonts/Bungee) commit no font
-  file; google/fonts' `ofl/bungee/Bungee-Regular.ttf` is Bungee 2.000, whose glyphs equal the
-  pinned 2.001's (only its `head` and `name` tables, the version, differ), so re-pinning Bungee
-  to 2.000 would give it a browser-readable source with no pixel changed. Monogram's author
-  keeps it on GitLab only; the copies on GitHub are other people's game projects, none of them
-  byte for byte the pin.
+- A second, browser-readable source for Monogram: GitLab refuses cross-site reads, so it is
+  unavailable in the browser (the prompt says so, with the reason). Monogram's author keeps it
+  on GitLab only; the copies on GitHub are other people's game projects, none of them byte for
+  byte the pin (looked up 2026-12-08). Bungee had the same question until the owner re-pinned
+  it to 2.000 from google/fonts (2026-12-09, above).
 
 ## The fallback chain
 

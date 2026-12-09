@@ -803,7 +803,10 @@ Sources as built, and two records the owner's rule did not settle:
   font, whose default instance is Regular and draws exactly as the old bundled file did). The
   Ledger's ruling named google/fonts for Press Start 2P and Russo One only; Orbitron's is the
   implementer's choice, for the same reason.
-- Bungee is its own release (`djrrb/Bungee` `v2.001`, a 1.16 MB zip); the four families with no
+- Bungee is google/fonts' file at the same commit (`1179807583…`, `ofl/bungee/Bungee-Regular.ttf`,
+  Bungee 2.000, byte for byte the `djrrb/Bungee` `v2.000` release's `Bungee_Basic` member): the
+  owner re-pinned it from the `v2.001` release zip (2026-12-09) so the browser can read it (same
+  glyphs; only the version in `head` and `name` differs). The four families with no
   release (Atkinson Hyperlegible Next, Lexend, Pixelify Sans, Silkscreen) and Monogram (its
   author's GitLab repository) are `url` sources at commits.
 
@@ -892,18 +895,18 @@ headers):
 | Source kind (who uses it) | Host | Page can read it? | Why |
 | --- | --- | --- | --- |
 | `fontsource` (Brave's Tiny5, the four Noto script faces) | cdn.jsdelivr.net | Yes (HTTP 200, 23,972 B read) | `Access-Control-Allow-Origin: *` |
-| `url` on GitHub raw (eleven core faces) | raw.githubusercontent.com | Yes (HTTP 200, 118,204 B read) | `Access-Control-Allow-Origin: *` |
+| `url` on GitHub raw (twelve core faces, Bungee among them since 2026-12-09) | raw.githubusercontent.com | Yes (HTTP 200, 118,204 B read) | `Access-Control-Allow-Origin: *` |
 | `url` on GitLab raw (Monogram) | gitlab.com | No (`TypeError: Failed to fetch`) | no `Access-Control-Allow-Origin` |
-| `github` / `github-zip` release download (Bungee) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
+| `github` / `github-zip` release download (no core face since Bungee's re-pin, 2026-12-09) | github.com, redirecting to release-assets.githubusercontent.com | No (`TypeError: Failed to fetch`) | github.com's 302 carries no `Access-Control-Allow-Origin`, so the redirect is refused before the asset host is asked |
 
 So in the browser the two unreadable hosts are skipped with their reason
-(`browser_hosts.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Bungee and Monogram cannot be
-downloaded in the browser today (each has only that source); the prompt says so for such a face,
+(`browser_hosts.BROWSER_UNREADABLE_HOSTS`, `fetch.py` rule 12): Monogram cannot be
+downloaded in the browser today (it has only that source; Bungee had the same until its re-pin
+to google/fonts, 2026-12-09); the prompt says so for such a face,
 with the reason, and leaves it out of the total, and a download still gets the error screen with
 **Play with substitute fonts**. Every catalog host must be one of the measured ones
-(`tests/test_font_catalog_browser_hosts.py`). A second, readable source for those two (a commit-pinned
-`url` on raw.githubusercontent.com, Bungee's release member byte for byte, as the named
-exception above does for three families) would fix it; that is the owner's call. The real
+(`tests/test_font_catalog_browser_hosts.py`). A second, readable source for Monogram would fix
+it; that is the owner's call (Bungee's was the google/fonts re-pin, above). The real
 browser run (Brave Adventurer, declaring Tiny5): the prompt drew each line of decision 16, D
 downloaded Tiny5 from jsDelivr with the progress line showing, the title drew in Tiny5, and a
 reload drew it again with no request to any font host (read from IndexedDB).

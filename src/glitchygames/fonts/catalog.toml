@@ -642,17 +642,12 @@ shown_to_players = false
 
 [[font.files]]
 format = "ttf"
-sha256 = "2f49213ae06273aaf4c7d01c1a76a353d6afe0ecdc6a1ace45c240d91dfc0ea6"
+sha256 = "c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f"
 bytes = 118996
 
 [[font.files.sources]]
-kind = "github-zip"
-repository = "djrrb/Bungee"
-tag = "v2.001"
-asset = "Bungee-fonts.zip"
-member = "Bungee-fonts/Bungee_Basic/Bungee-Regular.ttf"
-asset_sha256 = "df293931cb01e8a8737defbcee3eb853db2af67271005d65e4508d541b6f592c"
-asset_bytes = 1161335
+kind = "url"
+url = "https://raw.githubusercontent.com/google/fonts/1179807583d55291a13604e30b6affd988d08bb4/ofl/bungee/Bungee-Regular.ttf"
 
 [[font]]
 id = "russo-one-regular"

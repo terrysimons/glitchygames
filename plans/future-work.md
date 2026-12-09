@@ -2908,8 +2908,8 @@ first; the per-run script fallback, decision 2b, belongs to sub-plan 5), right-t
 mirror (the entry below) and the loading screen's vignettes.
 
 **Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
-questions"): second, browser-readable sources for Bungee and Monogram (none found byte for byte
-the pins; re-pinning Bungee to 2.000, glyph for glyph the same, would give it one); opening input
+questions"): a second, browser-readable source for Monogram (none found byte for byte the pin;
+Bungee was re-pinned to 2.000 from google/fonts by the owner, 2026-12-09, which gave it one); opening input
 devices before the font step (below). Decided 2026-12-08 by the owner: the five faces' `url`
 exception is accepted; the browser flush gets no time limit (below); WOFF2 is a follow-up after
 sub-plan 3's branch is pushed (below).
@@ -3173,8 +3173,8 @@ from the font's own repository at a commit, its GitHub release or Fontsource (it
 pinned by SHA-256.
 **To do:** replicate those files on a host we control and make it the first source, with
 the upstream hosts (raw.githubusercontent.com, GitHub releases, GitLab, Fontsource) as fallbacks.
-A mirror would also give Bungee and Monogram a browser-readable source (github.com and gitlab.com
-refuse cross-site reads). Fontsource itself recommends self-hosting, and a mirror keeps
+A mirror would also give Monogram a browser-readable source (gitlab.com refuses cross-site
+reads; github.com's release downloads do too, which a face on a release would meet). Fontsource itself recommends self-hosting, and a mirror keeps
 shipped games working if an upstream host moves or drops a file. Open: where it is hosted (the
 docs site's host, a GitHub release of our own, or a bucket), how the manifest names it, and how a
 mirror is refreshed and checked against the pinned hashes.

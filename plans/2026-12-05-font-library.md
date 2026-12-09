@@ -463,12 +463,12 @@ Each gets its own implementation plan, linking back here; ordered by what they u
 - Fontsource serves per-script subsets, so it is not a source for a face that must stay whole;
   the catalog lists only files that exist (`nox -s font-sources` checks each source answers with
   the pinned hash).
-- Two core faces (Bungee, Monogram) cannot be downloaded in the browser: their hosts refuse
-  cross-site reads. A second, browser-readable source for each is an open owner call.
+- One core face (Monogram) cannot be downloaded in the browser: GitLab refuses cross-site reads.
+  A second, browser-readable source for it is an open owner call. (Bungee had the same until the
+  owner re-pinned it to 2.000 from google/fonts, 2026-12-09.)
 - Hosts move or drop files: pinned hashes catch changes, the fallback keeps games running, and the
   mirror to-do removes the dependence.
-- Privacy: a live game contacts the hosts its fonts name (raw.githubusercontent.com, GitHub's
-  release storage, gitlab.com, and jsDelivr for the four Noto script faces and Brave Adventurer's face); no personal data, the
+- Privacy: a live game contacts the hosts its fonts name (raw.githubusercontent.com, gitlab.com, and jsDelivr for the four Noto script faces and Brave Adventurer's face); no personal data, the
   hosts see the address and the files asked for. The flag turns it off; the fonts page says so.
 - Hashing cost on a Raspberry Pi: measured before the first-use check is settled.
 - Offline before a game's fonts were ever fetched: the game stops with an error, or with
