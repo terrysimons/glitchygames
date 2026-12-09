@@ -213,8 +213,11 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   downloads its fonts too (the loader's rule 7). A page has no command line, so when a declared
   font is missing the player chooses first: the screen describes each font (its family, a
   one-line description, the scripts it covers, its designer and copyright line, its license by
-  name, its size and the host it comes from; the desktop's consent prompt for a fetch-only face
-  gives the same description, from the same function, then its site, license and license page) and offers **Download** and **Play without**.
+  name, for a fetch-only face where its terms are (the license page the catalog names, in the
+  same words as the desktop's consent prompt: "Read the terms: ADDRESS", or that the license text
+  comes with the game), its size and the host it comes from; the desktop's consent prompt for a
+  fetch-only face gives the same description, from the same function, then its site, license
+  and license page) and offers **Download** and **Play without**.
   Download runs the session and then decision 15 with `--missing-fonts error`; Play without
   opens no connection and starts the game with substitute fonts. That answer is not remembered:
   the next visit asks again, and once the fonts are stored nothing is missing and nothing is
@@ -304,8 +307,6 @@ These are recorded here as open; nothing in the engine depends on the answers ye
 - The five-face `url` exception above (Noto Sans, Noto Sans Mono, JetBrains Mono).
 - Second, browser-readable sources for Bungee and Monogram: their hosts refuse cross-site reads,
   so both are unavailable in the browser (the prompt says so, with the reason).
-- Where the download prompt shows each face's license terms: the license name is shown, its
-  address is not yet.
 - Opening the input devices before the font step, so a gamepad can answer the browser's screens
   (see "No gamepad" above).
 - A timeout for the browser's IndexedDB flush, which can in principle never finish.

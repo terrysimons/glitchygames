@@ -104,6 +104,7 @@ from glitchygames.fonts.loader import (
 from glitchygames.fonts.loader import _session_for as session_for_the_decision
 from glitchygames.fonts.loading_screen import (
     BACKGROUND_COLOR,
+    BUNDLED_TERMS_NOTE,
     DETAIL_SIZE,
     DOWNLOAD_CHOICE_LABELS,
     DOWNLOAD_PROMPT_PAGED_TITLE,
@@ -2817,6 +2818,50 @@ def test_a_fetch_only_faces_license_says_it_comes_only_with_a_yes(tmp_path):
     assert 'from raw.githubusercontent.com' in text
 
 
+def test_a_fetch_only_faces_browser_lines_say_where_its_terms_are(tmp_path):
+    """The owner (2026-12-08): the browser's prompt shows a fetch-only face's license page."""
+    request = request_for(entry=readable_fetch_only_entry(), tmp_path=tmp_path)
+
+    lines = font_description_lines(request=request)
+
+    assert f'Read the terms: {FETCH_ONLY_LICENSE_PAGE}' in lines
+    assert lines.index(f'Read the terms: {FETCH_ONLY_LICENSE_PAGE}') == (
+        next(index for index, line in enumerate(lines) if 'only if you say yes' in line) + 1
+    )
+
+
+def test_both_prompts_give_a_fetch_only_faces_terms_in_the_same_words(tmp_path):
+    """One wording for the terms line: the desktop's consent prompt and the browser's prompt."""
+    request = request_for(entry=readable_fetch_only_entry(), tmp_path=tmp_path)
+
+    terms = [line for line in font_description_lines(request=request) if 'terms' in line]
+
+    assert terms == [
+        line for line in LoadingScreen.consent_lines(request=request) if 'terms' in line
+    ]
+
+
+def test_a_fetch_only_face_whose_license_comes_with_the_game_says_so_in_the_browser(tmp_path):
+    """A license text kept beside the catalog is a package path, never shown as an address."""
+    entry = readable_fetch_only_entry()
+    entry = entry.model_copy(
+        update={'license': entry.license.model_copy(update={'text': 'licenses/standin/LICENSE'})}
+    )
+
+    lines = font_description_lines(request=request_for(entry=entry, tmp_path=tmp_path))
+
+    assert BUNDLED_TERMS_NOTE in lines
+    assert not any('licenses/standin' in line for line in lines)
+
+
+def test_a_face_that_needs_no_yes_gets_no_terms_line(tmp_path):
+    """Only a fetch-only face's terms are listed; a free face keeps its one license line."""
+    lines = font_description_lines(request=request_for(entry=fetched_entry(), tmp_path=tmp_path))
+
+    assert not any('terms' in line for line in lines)
+    assert BUNDLED_TERMS_NOTE not in lines
+
+
 def test_a_reviewed_license_the_engine_does_not_accept_is_named_without_free(tmp_path):
     """A redistributable face under a reviewed license is not called free."""
     entry = fetched_entry().model_copy(
@@ -3118,6 +3163,36 @@ class TestTheBrowserScreensFit:
         assert loading_screen.download_answer(requests=requests, events=(click,)) == (
             'play_without'
         )
+
+    @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
+    def test_a_fetch_only_faces_terms_address_is_on_screen_before_download(self, tmp_path, size):
+        """The owner (2026-12-08): the license page is drawn, within the pages, above buttons."""
+        surface = pygame.Surface(size)
+        loading_screen = LoadingScreen(screen=surface)
+        requests = (
+            *many_requests(count=4, tmp_path=tmp_path),
+            *consent_requests(count=1, tmp_path=tmp_path),
+        )
+        font = core_font(size=DETAIL_SIZE)
+        must_show = set(
+            wrapped(
+                font=font,
+                text=f'Read the terms: {FETCH_ONLY_LICENSE_PAGE}',
+                width=size[0] - 2 * MARGIN,
+            )
+        )
+        seen: set[str] = set()
+
+        assert loading_screen.download_answer(requests=requests, events=()) is None
+        for _page in range(50):
+            buttons_top = min(area.top for area in loading_screen.download_choice_areas.values())
+            seen |= pieces_on_screen(surface, pieces=must_show, bottom=buttons_top - MARGIN)
+            if 'download' in loading_screen.download_labels:
+                break
+            loading_screen.download_answer(requests=requests, events=(key_down(pygame.K_n),))
+
+        assert seen == must_show
+        assert 'download' in loading_screen.download_labels
 
     @pytest.mark.parametrize(
         'size', [(320, 240), (800, 480)], ids=lambda size: f'{size[0]}x{size[1]}'

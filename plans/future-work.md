@@ -2910,8 +2910,7 @@ mirror (the entry below) and the loading screen's vignettes.
 **Owner calls open after sub-plan 3** (details in docs/glitchygames/fonts/index.md, "Open
 questions"): the named exception that gives five faces (Noto Sans, Noto Sans Mono, JetBrains Mono)
 a `url` source though their releases exist (the release zips are 20 to 140 times the faces);
-second, browser-readable sources for Bungee and Monogram; where the download prompt shows each
-license's address; opening input devices before the font step (below); a timeout for the browser
+second, browser-readable sources for Bungee and Monogram; opening input devices before the font step (below); a timeout for the browser
 flush (below); when WOFF2 is cataloged (below); `browser/` outside lint and type checks (below).
 
 **To do (found in sub-plan 3):** a way for a player to reset the remembered "don't

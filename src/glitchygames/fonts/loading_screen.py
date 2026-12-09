@@ -32,27 +32,27 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    it has ends with ``REPORT_CUT_NOTE`` (the whole report is in the log, where the loader wrote
    it: a browser's console).
 5. The browser's prompt (the loader's rule 7, decisions 15 and 16) lists each font
-   (``font_description_lines``: its family; its description; the scripts it covers in plain
-   words; its designer and the copyright line of its pinned ``copyright`` artifact when that can
-   be read before the download (``credits.font_notices``); its license by name, "Free license"
-   for one the engine accepts, and for a fetch-only face that it comes only with the player's
-   yes; its size and the host it comes from), then ``SUBSTITUTE_NOTE`` with the total size when
-   several are listed (``download_prompt_lines``). A face the page cannot download (every
-   source on a host that refuses cross-site reads: ``browser_hosts``) is named with that reason
-   instead, and its bytes are left out of the total. No sample of a face is drawn: it cannot be
-   before the download. Two buttons at the bottom, **Download** and **Play without**, are
-   answered by a key (D or 1, P or 2) or a click inside a button (``download_choice_areas``).
-   The title is drawn at the top and the note just above the buttons; the list fills the space
-   between (review I2: a small window, or many fonts). A prompt never hides what the player
-   agrees to (re-review R1, the Ledger's ruling): every font in full when that fits; else each
-   face that needs no yes in one line (``font_summary_line``: family, size, host and license
-   name) and each face that does (fetch-only: ``needs_the_players_yes``) still in full; else
-   that list on pages (``prompt_pages``), turned by **Next** and **Previous** (N and B, or
-   their buttons), the title saying which page of how many. **Download** is offered only on
-   the last page, so every page was shown before it answers; **Play without** is on every
-   page; and when not one line of the list fits, Play without alone. Buttons that do not fit
-   one row wrap onto more. Nothing is drawn within ``MARGIN`` of the buttons, so a click on
-   text never lands on a button.
+   (``font_description_lines``: its family; its description; the scripts it covers in plain words;
+   its designer and the copyright line of its pinned ``copyright`` artifact when that can be read
+   before the download (``credits.font_notices``); its license by name, "Free license" for one the
+   engine accepts, and for a fetch-only face that it comes only with the player's yes and where its
+   terms are (``license_terms_line``, rule 3's line: its license page, or ``BUNDLED_TERMS_NOTE``);
+   its size and the host it comes from), then ``SUBSTITUTE_NOTE`` with the total size when several
+   are listed (``download_prompt_lines``). A face the page cannot download (every source on a host
+   that refuses cross-site reads: ``browser_hosts``) is named with that reason instead, and its
+   bytes are left out of the total. No sample of a face is drawn: it cannot be before the download.
+   Two buttons at the bottom, **Download** and **Play without**, are answered by a key (D or 1, P or
+   2) or a click inside a button (``download_choice_areas``). The title is drawn at the top and the
+   note just above the buttons; the list fills the space between (review I2: a small window, or many
+   fonts). A prompt never hides what the player agrees to (re-review R1, the Ledger's ruling): every
+   font in full when that fits; else each face that needs no yes in one line (``font_summary_line``:
+   family, size, host and license name) and each face that does (fetch-only:
+   ``needs_the_players_yes``) still in full; else that list on pages (``prompt_pages``), turned by
+   **Next** and **Previous** (N and B, or their buttons), the title saying which page of how many.
+   **Download** is offered only on the last page, so every page was shown before it answers; **Play
+   without** is on every page; and when not one line of the list fits, Play without alone. Buttons
+   that do not fit one row wrap onto more. Nothing is drawn within ``MARGIN`` of the buttons, so a
+   click on text never lands on a button.
 6. The browser's report is rule 4's with a **Play with substitute fonts** button at the bottom:
    S or a click inside it (``substitute_area``) chooses substitutes, and nothing else answers it
    (a missed click must not end the game: the loader's rule 7); its text stops above the button
@@ -82,6 +82,7 @@ from glitchygames.opacity import make_opaque
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
+    from glitchygames.fonts.catalog import FontEntry
     from glitchygames.fonts.font_manager import TextFont
     from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
@@ -243,12 +244,29 @@ def font_character_lines(*, request: FontRequest) -> tuple[str, ...]:
     )
 
 
+def license_terms_line(*, entry: FontEntry) -> str:
+    """Say where a face's license terms are, the same in both prompts (rules 3 and 5).
+
+    Only what a player can use: the license's page when the catalog states one. A license text
+    kept beside the catalog is a path in the package, not an address (``BUNDLED_TERMS_NOTE``
+    says the text comes with the game), and the catalog's review note is the owner's.
+
+    Returns:
+        The line.
+    """
+    license_text = entry.license.text
+    if license_text.startswith(LICENSE_PAGE_SCHEMES):
+        return f'Read the terms: {license_text}'
+    return BUNDLED_TERMS_NOTE
+
+
 def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
     """Describe one font for the browser's prompt (rule 5, decision 16).
 
     Returns:
-        The lines: family, description, scripts, credit, license, size and host; for a face the
-            page cannot download, its family and why (rule 5).
+        The lines: family, description, scripts, credit, license (and for a fetch-only face
+            where its terms are), size and host; for a face the page cannot download, its family
+            and why (rule 5).
     """
     entry = request.entry
     unreadable_reason = face_unreadable_in_the_browser(request=request)
@@ -256,15 +274,18 @@ def font_description_lines(*, request: FontRequest) -> tuple[str, ...]:
         return (entry.family, f'{UNREADABLE_IN_THE_BROWSER_NOTE}: {unreadable_reason}')
     name = license_name(spdx=entry.license.spdx)
     if entry.fetch_only:
-        license_line = f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})'
+        license_lines = (
+            f'License: {name} ({FETCH_ONLY_LICENSE_NOTE})',
+            license_terms_line(entry=entry),
+        )
     elif entry.license.spdx in ACCEPTED_FONT_LICENSES:
-        license_line = f'Free license: {name}'
+        license_lines = (f'Free license: {name}',)
     else:
-        license_line = f'License: {name}'
+        license_lines = (f'License: {name}',)
     return (
         entry.family,
         *font_character_lines(request=request),
-        license_line,
+        *license_lines,
         (
             f'{kilobytes(planned_download_bytes(request=request))} KB from '
             f'{face_site(request=request)}, kept so it downloads once'
@@ -553,21 +574,12 @@ class LoadingScreen:
             The lines under the title (``CONSENT_PROMPT_TITLE``), before the choices.
         """
         entry = request.entry
-        # Only what a player can use: the license's page when it is one. The catalog's review
-        # note is the owner's, and a license text kept beside the catalog is a path in the
-        # package, not an address (BUNDLED_TERMS_NOTE says the text comes with the game)
-        license_text = entry.license.text
-        terms = (
-            (f'Read the terms: {license_text}',)
-            if license_text.startswith(LICENSE_PAGE_SCHEMES)
-            else (BUNDLED_TERMS_NOTE,)
-        )
         return (
             entry.family,
             *font_character_lines(request=request),
             f'From: {face_site(request=request)}',
             f'License: {entry.license.spdx}',
-            *terms,
+            license_terms_line(entry=entry),
         )
 
     def consent_answer(

@@ -131,7 +131,9 @@ sub-plans: `plans/2026-12-05-font-library-1-catalog-cache-core.md`,
    designer, and its copyright line as the license requires it (read from the family's pinned
    `copyright` artifact, never a second copy in the catalog; the owner, 2026-12-07), for example
    "Lexend, by Bonnie Shaver-Troup and Thomas Jockin, (c) 2018 The Lexend Project Authors"; its
-   license by name ("Free license: SIL Open Font License 1.1"); its size
+   license by name ("Free license: SIL Open Font License 1.1"), and for a fetch-only face where
+   its terms are (its license page, as the desktop's consent prompt says it; the owner,
+   2026-12-08); its size
    and the host it comes from, kept so it downloads once; and, under the list, that without them
    the game's text uses a substitute font, with the total size when several are listed. Each
    catalog entry gains `designer` and `description` (Task 14: the catalog tool fills them, the
