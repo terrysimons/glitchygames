@@ -92,7 +92,7 @@ class TestRenderFramesSideBySide:
 
     def test_no_frames_renders_nothing(self):
         """No frames give an empty string."""
-        assert not render_frames_side_by_side(frames=[], renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        assert not render_frames_side_by_side(frames=[], renderer=PassThroughRenderer())
 
     def test_frames_that_fit_share_one_row(self, mocker):
         """Frames that fit in the terminal width are placed side by side."""
@@ -102,7 +102,7 @@ class TestRenderFramesSideBySide:
 
         output = render_frames_side_by_side(
             frames=[red_frame, blue_frame],
-            renderer=PassThroughRenderer(),  # type: ignore[arg-type]
+            renderer=PassThroughRenderer(),
             separator='  ',
         )
 
@@ -116,7 +116,7 @@ class TestRenderFramesSideBySide:
         mocker.patch('shutil.get_terminal_size', return_value=os.terminal_size((3, 24)))
         frames = [make_frame(pixels=[(255, 0, 0, 255)] * 4, width=2, height=2) for _ in range(3)]
 
-        output = render_frames_side_by_side(frames=frames, renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        output = render_frames_side_by_side(frames=frames, renderer=PassThroughRenderer())
 
         rows = output.split('\n\n')
         # A 3-column terminal holds one 2-wide frame per row (a second needs 2 + 2 + 2 columns)
@@ -131,7 +131,7 @@ class TestRenderFramesSideBySide:
 
         output = render_frames_side_by_side(
             frames=[empty_frame],
-            renderer=PassThroughRenderer(),  # type: ignore[arg-type]
+            renderer=PassThroughRenderer(),
         )
 
         assert not output
@@ -142,7 +142,7 @@ class TestRenderFramesSideBySide:
         mocker.patch('bitmappy.pixel_ops.render_frame_to_ascii', return_value='')
         frame = make_frame(pixels=[(1, 2, 3, 255)] * 6, width=3, height=2)
 
-        output = render_frames_side_by_side(frames=[frame], renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        output = render_frames_side_by_side(frames=[frame], renderer=PassThroughRenderer())
 
         assert output == '   \n   '
 
@@ -154,7 +154,7 @@ class TestRenderFrameToAscii:
         """When the renderer cannot colour the grid, the plain glyph grid is returned."""
         frame = make_frame(pixels=[(10, 10, 10, 255), (20, 20, 20, 255)], width=2, height=1)
 
-        output = render_frame_to_ascii(frame=frame, renderer=FailingRenderer())  # type: ignore[arg-type]
+        output = render_frame_to_ascii(frame=frame, renderer=FailingRenderer())
 
         assert len(output) == 2
         assert output[0] != output[1]
@@ -164,7 +164,7 @@ class TestRenderFrameToAscii:
         frame = mocker.Mock()
         frame.get_pixel_data.side_effect = ValueError('bad frame')
 
-        assert not render_frame_to_ascii(frame=frame, renderer=PassThroughRenderer())  # type: ignore[arg-type]
+        assert not render_frame_to_ascii(frame=frame, renderer=PassThroughRenderer())
 
     def test_renderer_bug_outside_the_colouring_fallback_propagates(self, mocker):
         """A renderer error the plain-glyph fallback does not cover is raised, not hidden.
@@ -177,7 +177,7 @@ class TestRenderFrameToAscii:
         mocker.patch.object(renderer, 'colorize_pixels', side_effect=ValueError('renderer bug'))
 
         with pytest.raises(ValueError, match='renderer bug'):
-            render_frame_to_ascii(frame=frame, renderer=renderer)  # type: ignore[arg-type]
+            render_frame_to_ascii(frame=frame, renderer=renderer)
 
     def test_frame_without_pixels_gives_empty_string(self, mocker):
         """A frame with no pixel data renders as an empty string without colouring anything."""
@@ -186,7 +186,7 @@ class TestRenderFrameToAscii:
         renderer = PassThroughRenderer()
         colorize = mocker.spy(renderer, 'colorize_pixels')
 
-        assert not render_frame_to_ascii(frame=frame, renderer=renderer)  # type: ignore[arg-type]
+        assert not render_frame_to_ascii(frame=frame, renderer=renderer)
         assert colorize.call_count == 0
 
 
@@ -235,7 +235,7 @@ class TestEveryColorKeepsItsOwnGlyph:
 
         render_frame_to_ascii(
             frame=make_frame(pixels=pixels, width=len(pixels), height=1),
-            renderer=renderer,  # type: ignore[arg-type]
+            renderer=renderer,
         )
 
         drawn = [renderer.colors[glyph] for glyph in renderer.pixels]

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import inspect
+
 import numpy as np
 import pydantic
 import pygame
@@ -172,13 +174,15 @@ def test_the_opaque_mask_flattens_outside_pixels() -> None:
 
 
 def test_the_opaque_mask_is_required() -> None:
-    """Leaving the mask out is a TypeError, never silently slanted outside pixels."""
-    with pytest.raises(TypeError, match='opaque'):
-        compute_normals(  # type: ignore[call-arg]  # ty: ignore[missing-argument]
-            name='sobel',
-            height=height_field(heights=np.zeros((3, 3))),
-            parameters=NormalParameters(),
-        )
+    """The mask is a required keyword with no default, never silently slanted outside pixels.
+
+    Read from the signature: a call leaving it out is a type error the checkers refuse, and a
+    TypeError at run time.
+    """
+    opaque = inspect.signature(compute_normals).parameters['opaque']
+
+    assert opaque.kind is inspect.Parameter.KEYWORD_ONLY
+    assert opaque.default is inspect.Parameter.empty
 
 
 def test_the_opaque_mask_must_match_the_height_field() -> None:
