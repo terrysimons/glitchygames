@@ -2616,7 +2616,7 @@ standard library's `tomllib`. In order:
   - Done (2026-12-08): every standard-library read of the processor, which asks `uname -p` in a
     child process, is skipped on a page: `print_system_info`, `replay/processing.py`
     `machine_description` and `machine_state`'s other-systems branch. Not gated:
-    `glitchygames/testing/text_metrics.py` (`platform.platform()`), as no bundle ships
+    `src/glitchygames/testing/text_metrics.py` (`platform.platform()`), as no bundle ships
     `glitchygames.testing`.
   - A `threading.Thread` subclass started by `.start()` is not seen by the scan.
   - Done (2026-12-08): the font loader invariant (`tests/fonts/test_font_loader.py`) uses
