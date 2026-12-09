@@ -8,6 +8,7 @@ it needs no game: stopped with SIGTERM to its group, the run leaves the child ru
 from __future__ import annotations
 
 import os
+import runpy
 import signal
 import sys
 import textwrap
@@ -28,11 +29,32 @@ from glitchygames.exit_codes import ExitCode
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from glitchygames.process import RunningProcess
+
 # How long a killed process may take to be reaped by launchd (or init)
 GONE_WITHIN_SECONDS = 10.0
+# How long the stand-in test may take to start its child, however loaded the machine
+CHILD_STARTED_WITHIN_SECONDS = 60.0
+# What a stand-in test runs to say "my child started": the pid file appears only once complete.
+# A file another process polls must never be seen half-written: ``write_text`` creates the file
+# empty, then writes, and a poller (or the stop that follows it) in between sees an empty pid
+# (bugs/2026-12-09-orphan-test-read-an-empty-pid-file.md). ``.partial`` is not the polled name.
+PUBLISH_PID_SOURCE = textwrap.dedent(
+    """
+    import os
+    from pathlib import Path
+
+
+    def publish_pid(path, pid):
+        path = Path(path)
+        partial = path.with_name(path.name + '.partial')
+        partial.write_text(str(pid), encoding='utf-8')
+        os.replace(partial, path)
+    """
+)
 # A stand-in test: a child in a session of its own (naming the test's tmp_path, as a test's
 # children do), its pid written to child.pid, then a wait; its cleanup ends the child
-STAND_IN_TEST = textwrap.dedent(
+STAND_IN_TEST = PUBLISH_PID_SOURCE + textwrap.dedent(
     """
     import subprocess
     import sys
@@ -45,7 +67,7 @@ STAND_IN_TEST = textwrap.dedent(
             start_new_session=True,
         )
         try:
-            (tmp_path / 'child.pid').write_text(str(child.pid), encoding='utf-8')
+            publish_pid(tmp_path / 'child.pid', child.pid)
             time.sleep(120)
         finally:
             child.kill()
@@ -133,6 +155,33 @@ def test_a_test_node_of_the_checkout_keeps_the_checkouts_rootdir(tmp_path):
     assert not [argument for argument in command if argument.startswith('--rootdir')]
 
 
+def test_the_pid_file_appears_only_once_it_holds_the_pid(tmp_path, mocker):
+    """A file another process polls is never seen half-written (the pid file's whole life).
+
+    The writer is paused at its last step: whatever it has done by then, the polled name must
+    not exist yet, or a poller that stops the run on seeing it reads an empty file
+    (bugs/2026-12-09-orphan-test-read-an-empty-pid-file.md).
+    """
+    publisher_path = tmp_path / 'publisher.py'
+    publisher_path.write_text(PUBLISH_PID_SOURCE, encoding='utf-8')
+    publish_pid = runpy.run_path(str(publisher_path))['publish_pid']
+    pid_path = tmp_path / 'child.pid'
+    seen_while_paused: list[bool] = []
+    real_replace = os.replace
+
+    def pause_before_publishing(source, destination):
+        seen_while_paused.append(pid_path.exists())
+        real_replace(source, destination)
+
+    mocker.patch.object(os, 'replace', pause_before_publishing)
+
+    publish_pid(pid_path, 4242)
+
+    assert seen_while_paused == [False]
+    assert pid_path.read_text(encoding='utf-8') == '4242'
+    assert not (tmp_path / 'child.pid.partial').exists()
+
+
 # Giving up ends the run's group (os.killpg), which Windows does not have; the script is POSIX
 @pytest.mark.skipif(sys.platform == 'win32', reason='process groups and SIGINT are POSIX')
 def test_a_run_that_never_reaches_the_moment_is_reported(tmp_path: Path, capsys):
@@ -151,27 +200,48 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     """Giving up still sweeps: the script must not leave the orphans it measures (final review).
 
     The stand-in starts its child, never writes ``child.pid`` (the ``game`` moment), and waits;
-    the script gives up after its (shortened) wait, stops the run and sweeps before the run's
-    temporary directory is removed.
+    the script gives up, stops the run and sweeps before the run's temporary directory is
+    removed. It gives up once the stand-in's child exists, not after a fixed wait: a 5-second wait
+    lost to a slow start under heavy load, giving up before the child it must sweep was started
+    (bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md, its 2026-12-02
+    recurrence). The give-up after a real timeout is tested by
+    test_a_run_that_never_reaches_the_moment_is_reported.
     """
-    mocker.patch.object(reproducer, 'MOMENT_TIMEOUT_SECONDS', 5.0)
     child_pid_path = tmp_path / 'stand-in-child.pid'
+
+    def give_up_once_the_child_has_started(
+        *, when: str, run: RunningProcess[str], temporary: Path
+    ) -> bool:
+        """Never reach the moment: give up once the stand-in's child exists, at any load.
+
+        Returns:
+            False: the moment never comes.
+
+        """
+        del when, temporary
+        deadline = time.monotonic() + CHILD_STARTED_WITHIN_SECONDS
+        while not child_pid_path.exists():
+            if run.poll() is not None or time.monotonic() > deadline:
+                break
+            time.sleep(0.05)
+        return False
+
+    mocker.patch.object(reproducer, 'reach_the_moment', give_up_once_the_child_has_started)
     test_path = tmp_path / 'test_never_ready.py'
     test_path.write_text(
-        textwrap.dedent(
+        PUBLISH_PID_SOURCE
+        + textwrap.dedent(
             f"""
             import subprocess
             import sys
             import time
-            from pathlib import Path
-
 
             def test_starts_a_child_and_never_gets_ready(tmp_path):
                 child = subprocess.Popen(
                     [sys.executable, '-c', 'import time; time.sleep(120)', str(tmp_path / 'tool')],
                     start_new_session=True,
                 )
-                Path({str(child_pid_path)!r}).write_text(str(child.pid), encoding='utf-8')
+                publish_pid({str(child_pid_path)!r}, child.pid)
                 time.sleep(120)
             """
         ),
@@ -181,6 +251,9 @@ def test_a_run_that_never_reaches_the_moment_leaves_nothing_running(tmp_path, mo
     status = main(['stop-command', 'game', '--test', str(test_path)])
 
     assert status == ExitCode.INTERNAL_ERROR
+    assert child_pid_path.exists(), (
+        f'the stand-in never started its child within {CHILD_STARTED_WITHIN_SECONDS} s'
+    )
     child_pid = int(child_pid_path.read_text(encoding='utf-8'))
     # A killed process lingers as a zombie until launchd (or init) reaps it: wait for it to go
     deadline = time.monotonic() + GONE_WITHIN_SECONDS

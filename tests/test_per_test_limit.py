@@ -59,7 +59,8 @@ TEST_WAITING_ON_A_CHILD = textwrap.dedent(
                 sys.executable,
                 '-c',
                 'import os, sys, time; '
-                'open(sys.argv[1], "w").write(str(os.getpid())); time.sleep(120)',
+                'open(sys.argv[1] + ".partial", "w").write(str(os.getpid())); '
+                'os.replace(sys.argv[1] + ".partial", sys.argv[1]); time.sleep(120)',
                 os.environ['STAND_IN_CHILD_PID'],
             ],
             environment=os.environ,
